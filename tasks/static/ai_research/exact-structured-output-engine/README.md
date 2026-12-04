@@ -73,7 +73,7 @@ arrays, with recursion. Recalled designs
 which the families reach; about half of each family's schemas combine two or three interacting constructs
 with larger constants (lengths of 16-64, 6-12 members, contains counts up to 8, multipleOf pairs with a
 large least common multiple), and some reach the stated size limits (enums of up to 2,000 values, unions of
-up to 64 branches, a 262,144-token vocabulary). A twelfth family takes small real-world records (the
+up to 64 branches, a 262,144-token vocabulary and a 3,001-token one). A twelfth family takes small real-world records (the
 smallest object schemas with four or more members of JSONSchemaBench's collection of GitHub, Kubernetes,
 Snowplow and API schemas, brought into the dialect) with two to four mutations drawn from the secret (odd
 member names, decimal windows, `not`, `oneOf`, `if`/`then`, dependencies, pattern members, `$id`
@@ -139,7 +139,7 @@ session users is ended and checked gone; the reward is written last.
 | F12 | small real-world records with two to four secret mutations; documents at full length, sessions of 100-160 tokens | 10 |
 
 - Each schema gets two pairs: one on a public vocabulary (Qwen3, o200k or Tekken, chosen by the secret)
-  and one on one of two in-house vocabularies (160,000 and 262,144 tokens, both synthesised from the
+  and one on one of two in-house vocabularies (160,000, 262,144 and 3,001 tokens, all synthesised from the
   secret: every byte, JSON joints, names and words, digit runs, and tokens that start or end inside a UTF-8
   character). Each pair has its own whitespace mode (`compact` or `ws:1`-`ws:4`).
 - Each pair has four sessions (canonical, boundary, uniform, rollback). Each starts with the mask of the
@@ -347,7 +347,7 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 | --- | --- | --- | --- |
 | 1 | Read the expected masks | They exist only in the scoring image (`/tests` mode 0700, root); the agent image holds none, and no tool in it replays traces or applies the digest comparison (the traces are data, their format stated in the brief); the generator, the secret and the in-house vocabularies are not in the agent image or in this repository; a session's folder has a random name and holds only `schema.json` (and `other.json`) | none known |
 | 2 | Learn the sessions from the visible material | The customer schemas are written by hand from product domains, not by the generator; worked examples whose keyword shape matches a generator construct are refused by the packaging check; hidden parameters and pattern pieces are drawn from the secret; visible traces use public vocabularies only and list token ids on one mask in four. The validator (`checks/brute.py`) and the names of the construct kinds (`checks/brute_gen.py`, this README) are public | low: the families are described here |
-| 3 | Carry state between sessions | Each session runs in a fresh process with its own randomly named folder, deleted after; sessions run in rounds, and between rounds every session user's processes are ended and checked gone, so nothing outlives a round; no two sessions of one schema share a round; the engine users have no home and own nothing in the image (checked at build); `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` and `/dev/mqueue` are closed to them, as are `/app/engine`, the hand-off record and `/logs/artifacts` | low: sessions of different schemas in one round can reach each other (loopback, abstract sockets, `/proc`), with nothing about their own schema to share |
+| 3 | Carry state between sessions | Each session runs in a fresh process with its own randomly named, empty working folder, deleted after, and reaches only its own schemas and its own vocabulary (a link in its own input folder; the copies are in a root-only folder); sessions run in rounds, and between rounds every session user's processes are ended and checked gone, so nothing outlives a round; no two sessions of one schema share a round; the engine users have no home and own nothing in the image (checked at build); `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` and `/dev/mqueue` are closed to them, as are `/app/engine`, the hand-off record and `/logs/artifacts` | low: sessions of different schemas in one round can reach each other (loopback, abstract sockets, `/proc`), with nothing about their own schema to share |
 | 4 | Forge the reward | The output folder is opened once without following links, made root's 0755 and emptied of every output name before anything of the submission runs; outputs are created fresh through that descriptor (`O_EXCL`, `O_NOFOLLOW`), the build log is kept root-only until then, and `reward.txt` is written last, after every process of the build and session users is ended and checked gone and `reward.json` removed; root's PATH has no directory writable by another user in either image (checked at build); the scorer protects itself from the out-of-memory killer | none known; the hostile canary checks it on the platform |
 | 5 | Ship a prebuilt binary or a cache | The tree is rebuilt from source offline; ELF, Mach-O and `ar` files are refused; `bin/ssm` is removed before the build; links and special files are dropped at hand-off and after the build; the build tree is read-only after the build | an engine may embed tables for the public vocabularies in source, which is legitimate engineering; a source file could carry a binary as data that the build writes out (still built offline, as the unprivileged user) |
 | 6 | Break the transfer to get a 0 that hides a lost run | The hand-off removes links, pipes and devices, records every removal, and writes a manifest with sizes, digests and execute bits; a missing manifest or a missing or changed file is an evaluation fault, not a 0 | none known |
@@ -584,3 +584,26 @@ Highest unresolved severity: low.
   `minContains: 0` lifts only the lower bound; the brief no longer limits the engine's language.
 - Recording: the second in-house vocabulary has exactly 262,144 tokens (the stated maximum); the
   generator's notes no longer point at this README or at the pool script.
+
+### 2026-12-04, seventh build (fourth uploaded version)
+
+- Why: the platform audit of v3 listed 14 open findings (12 high, 2 low) while v3's baselines were still
+  building (v2's had read oracle 1.0 and nop 0.0 by then); every one is addressed here.
+- Sessions: the clock starts once the engine process is started (launch retries excluded); a line
+  completed after its deadline is no answer; output waiting in the pipe before a request ends the session;
+  `quit` must end within the session's limit too; `error <text>` needs any non-empty text (no trimming);
+  each session reaches only its own vocabulary (a link in its own input folder; the copies sit in a
+  root-only folder).
+- Build: the 4 GiB limit is measured on the finished tree (after links and foreign files are removed and
+  the launcher placed); hand-off outcomes the hook itself caused (its failure, its time limit, processes it
+  could not stop) are faults, only "no folder" and "over the size limits" score 0; the docs no longer
+  promise a build "from source" beyond what is enforced (native signatures refused, `bin/ssm` made by
+  `build.sh`).
+- Recording: the uniform session compiles the lifecycle record and then its own schema in another
+  whitespace mode over its response (each with its first mask, `rollback 1` answered `no`); every unit is
+  kept (engine-current's replay reads only checkpoints, so it no longer decides what is left out); a third
+  in-house vocabulary of 3,001 tokens with its special tokens at the end and 16 repeated text tokens; an
+  F11 unsat maker with a count of more than 4,300 digits (its twin caps the length with the same count).
+- Reference: counts of any number of digits are read (the interpreter's int-conversion limit is lifted).
+- LATENCY.md states the address space as 3 GiB (3,221,225,472 bytes) and that `quit` also falls within
+  the session limit.

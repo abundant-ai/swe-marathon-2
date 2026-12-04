@@ -79,6 +79,9 @@ schema = None
 resp = b""
 hist = [b""]
 masks = 0
+if MODE == "hello":
+    sys.stdout.write("hello\n")
+    sys.stdout.flush()
 if MODE == "workdir":
     # Its own scratch file in the working folder, which must be empty.
     import os
@@ -282,6 +285,15 @@ def hand_ops():
     ops.append(["a", 0x22])
     resp.append(resp[-1] + b'"')
     m()
+    # Another schema, then the same schema in another mode (here the same one: the fixture's masks are
+    # worked out for compact only), each compiled over the response: an empty response, nothing to roll back.
+    ops.append(["Co"])
+    del resp[1:]
+    m()
+    ops.append(["rn", 1])
+    ops.append(["Cm", "compact"])
+    m()
+    ops.append(["rn", 1])
     ops.append(["C"])
     del resp[1:]
     m()
@@ -351,9 +363,8 @@ def hand_fixture(root, copies=1):
     life = {"schema": "a-life.json", "mask": first, "mode2": "compact", "mask2": first}
     pairs = []
     for c in range(copies):
-        unit = {"kind": "canonical", "ops": hand_ops(), "ship": 1}
-        if c == 0:
-            unit["life"] = life
+        # Every copy has the lifecycle record: its session compiles it over the response too.
+        unit = {"kind": "canonical", "ops": hand_ops(), "ship": 1, "life": life}
         pairs.append(
             {
                 "id": f"A{c}-inhouse",
@@ -552,6 +563,8 @@ def part_a():
             "slowcompile": None,
             # A bin/ssm without an execute bit.
             "noexec": None,
+            # A line nobody asked for, at start: no session gets its `vocab` answer.
+            "hello": None,
             "vocabsuffix": (0.0, 0.0, False),
             "execbits": (1.0, 1.0, True),
             "innerlink": (1.0, 1.0, True),
@@ -607,6 +620,10 @@ def part_a():
             ("tamper", "tamper", "fault"),
             ("oversize", "over the size limits", 0.0),
             ("nofolder", "no folder", 0.0),
+            # The hook's own failures are faults, never a 0.
+            ("hookfail", "the hand-off failed: OSError(5, 'I/O error')", "fault"),
+            ("hooktime", "the hand-off ran out of time", "fault"),
+            ("stuck", "processes of the session user could not be stopped", "fault"),
         ):
             eng = make_engine(root, "exact-" + tag)
             m = grade(v, eng, truth, pub, root, tag, manifest=manifest)

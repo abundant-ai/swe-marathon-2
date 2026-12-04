@@ -10,11 +10,12 @@
    /logs/artifacts are made root's too (the last one emptied first), so no user of the submission can leave
    anything there for another.
 1. The hand-off manifest (written by the root hook when the session ended) must be there: it lists every
-   file of /app/engine with its size, SHA-256 and execute bit. A tree the hook did not hand over (no folder,
-   over the size limits, processes it could not stop) scores 0 with the hook's reason. Every listed file must
+   file of /app/engine with its size, SHA-256 and execute bit. A tree the delivery left unfit to hand over
+   (no folder, over the size limits) scores 0 with the hook's reason; any other hook outcome (processes it
+   could not stop, out of time, its own failure) is a fault. Every listed file must
    have arrived intact. The listed files, and only those, are copied into a build folder owned by the
-   unprivileged user `engine`, with the execute bits the manifest records. A copied file that is a native
-   executable or archive (ELF, Mach-O, ar) scores 0: the engine is built from source. `bin/ssm` is removed
+   unprivileged user `engine`, with the execute bits the manifest records. A copied file that starts with
+   the signature of a native executable or archive (ELF, Mach-O, ar) scores 0. `bin/ssm` is removed
    from the copy, so the build must make it. `build.sh` runs there with bash, as `engine`, offline, with at
    most 256 processes and 256 MiB per file, for at most 15 minutes. Where a `bin/ssm` link leads is read
    first (nothing is written in the tree yet); then every link and special file, and every file the build
@@ -29,7 +30,8 @@
    core: a round ends when all of its sessions have ended, every session user's processes are then ended and
    checked gone, and no two sessions of one schema share a round. Every session runs in a fresh engine
    process pinned to its core, with 3 GB of address space, at most 256 processes and 256 MiB per file, in an
-   empty working folder with a random name (the schemas it is sent are in another). Start, `vocab`,
+   empty working folder with a random name (the schemas and the one vocabulary it is sent are in another,
+   which no other session can reach). The clock starts once the process is started. Start, `vocab`,
    `compile` and every request of the response share (SESSION_BASE_S + SESSION_PER_MASK_S per mask
    request) * c seconds, within which start and `vocab` have START_S * c and every `compile` COMPILE_MS * c
    (a later answer counts as none); a session with no response has SESSION_BASE_S plus COMPILE_MS for each
@@ -194,6 +196,8 @@ for s in (signal.SIGSTOP, signal.SIGKILL):
     except OSError:
         pass
 """
+# Hand-off outcomes the delivery causes (it scores 0); any other one is the hook's own failure (a fault).
+HANDOFF_ZERO_STATES = ("no folder", "over the size limits")
 LONG_ANSWER = "<an answer longer than 256 bytes>"
 NATIVE_MAGIC = (
     b"\x7fELF",
@@ -843,6 +847,10 @@ class Proc:
             i = self.buf.find(b"\n")
             if i >= 0:
                 line, self.buf = self.buf[:i], self.buf[i + 1 :]
+                # The limits are hard: a line completed after the deadline is no answer.
+                if time.monotonic() > self.deadline:
+                    self.why = "no answer in time"
+                    return None
                 if kept is None:
                     return line[:limit], len(line) > limit
                 return kept, True
@@ -866,8 +874,20 @@ class Proc:
                 return None
             self.buf += chunk
 
+    def pending(self):
+        """Read whatever the engine has written and nobody asked for yet (into self.buf)."""
+        try:
+            while self.sel.select(timeout=0):
+                chunk = os.read(self.fd, 1 << 16)
+                if not chunk:
+                    return
+                self.buf += chunk
+        except OSError:
+            return
+
     def send(self, line):
         """Send one request line; False when an answer came before it (or the engine stopped reading)."""
+        self.pending()
         if self.buf:
             self.why = "an answer came before its request"
             return False
@@ -908,14 +928,15 @@ class Proc:
         return r[0].decode("ascii", "replace"), dt
 
     def quit(self, wait_s):
-        """Send quit: the engine must answer nothing and exit with status 0 within wait_s."""
+        """Send quit: the engine must answer nothing and exit with status 0 within wait_s, and within the
+        session's own deadline."""
         if not self.send("quit"):
             return self.why
         try:
             self.p.stdin.close()
         except OSError:
             pass
-        end = time.monotonic() + wait_s
+        end = min(time.monotonic() + wait_s, self.deadline)
         while time.monotonic() < end:
             if self.reap(block=False):
                 break
@@ -1128,6 +1149,12 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
     if is_root():
         os.chown(home, pw.pw_uid, pw.pw_gid)
     schema_path = os.path.join(inputs, "schema.json")
+    vocab_here = os.path.join(inputs, os.path.basename(vocab_path))
+    try:
+        os.link(vocab_path, vocab_here)
+    except OSError:
+        shutil.copyfile(vocab_path, vocab_here)
+        os.chmod(vocab_here, 0o644)
     mlen = 5 + 2 * nbytes
     proc = None
 
@@ -1152,7 +1179,7 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
             r, _ = proc.request(req)
             if r is None:
                 return f"no answer to {req.split()[0]}", False
-            if not r[0].startswith(b"error ") or not r[0][6:].strip():
+            if not r[0].startswith(b"error ") or not (len(r[0]) > 6 or r[1]):
                 got = r[0][:16].decode("ascii", "replace")
                 return f"{req.split()[0]} answered {got!r}, want error <text>", True
             return None
@@ -1189,15 +1216,16 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
         return None, dt
 
     try:
-        t_phase = time.monotonic()
         session_left = job.session_s * factor
         try:
             proc = Proc(exe, home, pw, cpu)
         except OSError as e:
             return fail(f"could not start: {e.strerror}")
+        # The clock starts once the process is started (retries of a launch the machine refused excluded).
+        t_phase = time.monotonic()
         # Start and `vocab` within their own limit, inside the session's.
         proc.deadline = t_phase + min(session_left, START_S * factor)
-        ans, _ = proc.exact("vocab " + vocab_path)
+        ans, _ = proc.exact("vocab " + vocab_here)
         if ans is None:
             return fail("no vocab answer", wrong=False)
         if ans != f"ok {size}":
@@ -1267,9 +1295,18 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
                 why = proc.quit(QUIT_S * factor)
                 if why is not None:
                     return fail(why)
-            elif kind == "C":
-                # The same schema compiled again over a response in progress: a fresh, empty response.
-                bad = answer(f"compile {mode} {schema_path}", "ok")
+            elif kind in ("C", "Co", "Cm"):
+                # Compiled over a response in progress (the same schema; the lifecycle record; the same
+                # schema in another whitespace mode): a fresh, empty response.
+                if kind == "C":
+                    req = f"compile {mode} {schema_path}"
+                elif kind == "Co":
+                    req = "compile {} {}".format(
+                        mode, os.path.join(inputs, "other.json")
+                    )
+                else:
+                    req = f"compile {op[1]} {schema_path}"
+                bad = answer(req, "ok")
                 if bad is not None:
                     return fail(*bad)
             else:
@@ -1493,9 +1530,11 @@ def load_truth():
 
 
 def prepare_vocabs(pairs):
+    # The copies stay in a folder only root can open; each session gets a link to its own vocabulary in
+    # its own input folder (run_session), so no engine can reach another session's vocabulary.
     vdir = os.path.join(WORK, "vocab")
     os.makedirs(vdir)
-    os.chmod(vdir, 0o755)
+    os.chmod(vdir, 0o700)
     paths, sizes, digests, eos = {}, {}, {}, {}
     for name in sorted({p["vocab"] for p in pairs}):
         base = PUBLIC_VOCAB if name in PUBLIC_NAMES else TRUTH
@@ -1546,8 +1585,12 @@ def grade(t_start, metrics, outputs):
         "removed": record.get("removed", 0),
         "removed_paths": record.get("removed_paths", [])[:200],
     }
-    if record.get("state") != "handed over":
-        metrics["build"] = "not handed over: {}".format(record.get("state"))
+    state = record.get("state")
+    if state != "handed over":
+        # What the delivery itself caused scores 0; a hook that failed or ran out of time is a fault.
+        if state not in HANDOFF_ZERO_STATES:
+            raise EvaluationFault(f"the hand-off did not complete: {state}"[:300])
+        metrics["build"] = f"not handed over: {state}"
         return 0.0
     files = man["files"]
     if not os.path.isdir(ENGINE_SRC) or os.path.islink(ENGINE_SRC):
@@ -1576,13 +1619,14 @@ def grade(t_start, metrics, outputs):
             metrics["build"] = b
             return 0.0
         metrics["build_s"] = round(b[1], 1)
+        rel, found = launcher_target(tree)
+        metrics["links_removed_after_build"] = lock_tree(tree, build_pw.pw_uid)
+        metrics["launcher"] = place_launcher(tree, rel, found)
+        # The finished tree (links and foreign files gone, the launcher in place) is what is measured.
         size = tree_bytes(tree)
         metrics["built_tree_bytes"] = size
         if size > TREE_MAX_BYTES:
             raise Refused("the built tree holds more than 4 GiB")
-        rel, found = launcher_target(tree)
-        metrics["links_removed_after_build"] = lock_tree(tree, build_pw.pw_uid)
-        metrics["launcher"] = place_launcher(tree, rel, found)
         exe = os.path.join(tree, "bin", "ssm")
         st = os.lstat(exe) if os.path.lexists(exe) else None
         if st is None or not stat.S_ISREG(st.st_mode):

@@ -14,9 +14,10 @@ The engine we run today is in `/app/engine-current`. Customers' complaints about
 
 Build the new engine in `/app/engine`, in any language this machine can build and run: it has Rust, C++
 and Python, no network, and nothing installed beyond those toolchains and their standard libraries: no
-crates, packages or JSON Schema libraries. The build machine has exactly the same toolchains, but not `/app`: it copies the tree to a path
-of its own and builds it there from source, so nothing in the tree may refer to `/app` paths (PROTOCOL.md
-says what the build machine provides). `/app/docs` is the specification:
+crates, packages or JSON Schema libraries. The build machine has exactly the same toolchains, but not
+`/app`: it copies the tree to a path of its own and builds it there with `build.sh`, so nothing in the
+tree may refer to `/app` paths (PROTOCOL.md says what the build machine provides). `/app/docs` is the
+specification:
 
 - `DIALECT.md`: the schemas we accept, what every keyword means, and which schemas the engine must
   report as `unsupported` (out of our dialect) or `unsat` (satisfiable by no document).

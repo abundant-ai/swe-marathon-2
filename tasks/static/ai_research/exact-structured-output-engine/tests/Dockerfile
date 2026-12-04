@@ -92,7 +92,7 @@ COPY --from=vocab /out/ /opt/ssm-vocab/
 COPY vocab-license/ /opt/ssm-vocab/
 COPY test.sh verify.py /tests/
 COPY --from=record /record/out/pairs.jsonl /record/out/inhouse.vocab /record/out/inhouse2.vocab \
-     /record/out/audit.json /record/out/SHA256SUMS /tests/private/
+     /record/out/inhouse3.vocab /record/out/audit.json /record/out/SHA256SUMS /tests/private/
 COPY --from=record /record/out/schemas/ /tests/private/schemas/
 RUN mkdir -p /app /logs/verifier /var/lib/ssm-handoff/out \
     && (cd /tests/private && sha256sum -c SHA256SUMS) \

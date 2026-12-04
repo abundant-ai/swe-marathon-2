@@ -2,8 +2,8 @@
 
 ## Build
 
-`/app/engine` is the engine's source tree. When the session ends, our build machine receives it as it
-stands, as regular files and folders with their execute bits. What a source tree does not hold is left
+`/app/engine` is the engine's tree. When the session ends, our build machine receives it as it
+stands, as regular files and folders with their execute bits. What an engine's tree does not need is left
 out; the paths left out are counted, and the first 200 of them named, in the build report:
 - links, pipes, sockets and devices;
 - Cargo build folders (a folder holding Cargo's `CACHEDIR.TAG` and `.rustc_info.json` files beside a
@@ -13,7 +13,8 @@ out; the paths left out are counted, and the first 200 of them named, in the bui
 
 The tree must stay under 50,000 files and 1 GiB. A file that starts with the signature of a native
 executable or library (ELF, Mach-O, or an `ar` archive such as an `.rlib`) is refused, whether or not the
-rest of it is one: the engine is built from source on the build machine. `bin/ssm` is removed from the copy before the build, so the build must make it.
+rest of it is one: the engine is built on the build machine, by `build.sh`. `bin/ssm` is removed from the
+copy before the build, so the build must make it.
 
 The build machine copies the tree to a folder of its own, not `/app/engine`, and runs `build.sh` with bash
 (`bash ./build.sh`) from inside that copy, as an unprivileged user, with no network, at most 256 processes
