@@ -670,3 +670,11 @@ delivered checker on all 592 programs, the null stubs 0.0, the careful name scan
 planted-defect rows as before; the checks pass (scoring 21, delivery 14; the thread sweep needs
 Linux) and `ruff` is clean; the runner's and the checker's readers agree on a fresh recording of
 the 97 examples.
+
+On the platform (bundle `5ab629b637eb`, commit `0ad5385e`): both images built; reference 1.0 and
+1.0, no-op 0.0 and 0.0, each on its first attempt. The replay reference was graded like any
+delivery: 592 projects in 4.8-5.8 s, every family 1.0 with no false report, no stopped or
+signalled run and no retry, `expected_reports.as_planned` true with gold `b12ed5ce4756` (the Linux
+recording equals the local macOS one), the copy scan found none of its 39 samples, `data_limit`
+true, `memory_enforcement` `sampled`. No-op: "there is no /app/rebuild/roc-check", 0.0. The verdict
+comes next; no model run before it.
