@@ -652,3 +652,11 @@ service's files and process was seen closed in every platform run so far.
   hash.
 
 - Bundle: `6d80dd751432` (81 files, 21.82 MB).
+- Platform results for this version: both images built; the reference scored 1.0 twice and an
+  empty run 0 twice (`score_raw` 1.0 and 0.0), each on its first attempt; all 22 seal routes
+  refused at set-up and at the end of the work in every run; no batch left anything of `cand`
+  behind; the isolation check passed in both reference runs (lowest p 0.0078 and 0.0003 against
+  0.00005; largest |rho| 0.07). The main thread's run time was again higher for common English
+  words than for CJK text (2.6% and 5.5%); the pair types whose texts differ only in how they
+  split (one long run against many short pieces; same bytes) show no such difference, which
+  points at the request's bytes, which the caller knows, rather than at v2's pieces.
