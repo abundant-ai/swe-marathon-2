@@ -1432,3 +1432,38 @@ under the old rule, raw plasticity 0.642, raw retention 0.169, raw score
 version 7 as `-32`. `-27` (`codex`, version 7) finished at 09:30 UTC after
 39 minutes of agent time: reward 0.739, raw plasticity 0.527, raw
 retention 0.194, raw score 0.320. `-26`, `-29` and `-30` are running.
+
+### 2026-12-04 (nineteenth entry)
+
+Author request: analyse what `codex` `-27` (reward 0.739) did differently
+from `-20`/`-24` (0.283).
+
+Executed: downloaded the `-27` learner and trajectory, ran the learner on
+`cifar100-five-plus-one` on a CPU with the same diagnostics
+(`experiment/analysis/codex-27/probe.py`) and three variants, and ran the
+first learner with a stronger pull towards its initial weights. One seed
+each.
+
+- Both learners use replay of stored images, Adam at 0.002 and a periodic
+  pull of all weights towards their initial values. `-27` is simpler: one
+  uniform reservoir of 1,739 images (the first keeps 13 per class), no
+  logit prior, 562 lines against 903.
+- `-27` does not collapse: new-task accuracy 0.46 to 0.75 on every measured
+  task in the grader, head norm level near 65 locally.
+- Removing its pull towards the initial weights makes it collapse exactly
+  as the first learner did (0% from the tenth measured task, head norm
+  143, last-layer activation 0.01). Shrinking its memory to 750 or 300
+  images does not.
+- The pull is 0.0032 every 16 steps in `-27` and 0.004 every 32 steps in
+  the first learner, 1.6 times stronger per step. Raising the first
+  learner's to 0.0064 delays its collapse; 0.0128 removes it (mean
+  new-task accuracy 0.503 against 0.285).
+- Neither session tested a class-incremental stream longer than six tasks,
+  so `-27` did not find this by testing. Its session was shorter (39
+  minutes, 102 steps, 1.99 USD).
+
+Author question, not yet decided: "What are the theoretical floor and
+ceiling? We need these two values as fixed reference points for reward
+calculation." Answered that the theoretical bounds of the raw score are 0
+and 1, and that the current floor and ceiling are measured constants
+stored with the grader; no change made.
