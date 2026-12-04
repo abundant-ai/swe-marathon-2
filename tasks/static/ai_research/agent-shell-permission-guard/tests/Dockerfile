@@ -25,8 +25,12 @@ RUN gcc -O2 -std=c11 -Wall -Wextra -Werror /tests/native/sandbox.c -o /usr/local
     && chmod -R go-rwx /tests \
     && python3 -I -c 'import sys; assert sys.version_info[:3] == (3,13,5)' \
     && test "$(rustc --version | cut -d ' ' -f 2)" = 1.99.1 \
+    && for fixture in rust/Cargo.toml rust/Cargo.lock rust/build.sh rust/src/main.rs python/build.sh python/install.py python/guard.py; do \
+       test -f "/tests/native/build-selftest/$fixture" || exit 1; done \
     && python3 -I /tests/verify.py --validate-corpus \
     && for directory in /usr/local/cargo/bin /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do \
-       test -z "$(find -L "$directory" -maxdepth 1 \( ! -user root -o -perm /022 \) -print)"; \
+       test -d "$directory" || exit 1; \
+       guard_path_entries="$(find -L "$directory" -maxdepth 1 \( ! -user root -o -perm /022 \) -print)" || exit 1; \
+       test -z "$guard_path_entries" || exit 1; \
        done
 WORKDIR /work

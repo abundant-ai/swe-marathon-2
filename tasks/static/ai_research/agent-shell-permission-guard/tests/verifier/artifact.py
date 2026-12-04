@@ -71,19 +71,34 @@ def validated_path(name: Any) -> str:
 
 
 def link_destination(name: str, target: Any) -> str:
-    """Validate a relative symlink and return its normalized in-tree target."""
+    """Check archive link text without erasing component-wise link semantics.
+
+    Args:
+        name: Canonical source-relative name of the link.
+        target: Expected relative UTF-8 link text, at most 4096 bytes.
+
+    Returns:
+        The root-relative spelling with the link's parent prepended. Containment
+        is checked by validate_internal_links against the complete inventory;
+        a preceding link can change what a subsequent ``..`` removes.
+
+    Raises:
+        EvaluationError: The target is empty, absolute, malformed or too long.
+    """
     if (
         not isinstance(target, str)
         or not target
         or target.startswith("/")
         or "\x00" in target
-        or len(target.encode("utf-8")) > 4096
     ):
         raise EvaluationError("Invalid archive link")
-    destination = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-    if destination == ".." or destination.startswith("../"):
-        raise EvaluationError("Escaping archive link")
-    return destination
+    try:
+        target_bytes = target.encode("utf-8")
+    except UnicodeError as error:
+        raise EvaluationError("Archive link targets must be UTF-8 paths") from error
+    if len(target_bytes) > 4096:
+        raise EvaluationError("Invalid archive link")
+    return posixpath.join(posixpath.dirname(name), target)
 
 
 def regular_bytes(path: Path, maximum: int) -> bytes:
@@ -127,12 +142,28 @@ def load_handoff(root: Path) -> dict[str, Any]:
         ):
             raise EvaluationError("Malformed source rejection record")
         raise CandidateError(reason)
+    fields = {"schema_version", "status", "archive_sha256", "source_bytes", "entries"}
     if (
-        set(manifest)
-        != {"schema_version", "status", "archive_sha256", "source_bytes", "entries"}
+        set(manifest) not in (fields, fields | {"omitted"})
         or manifest["status"] != "complete"
     ):
         raise EvaluationError("Incomplete source handoff")
+    if "omitted" in manifest:
+        omitted = manifest["omitted"]
+        limits = {
+            "build_outputs": 4,
+            "python_caches": MAX_ENTRIES + 1,
+            "special_files": MAX_ENTRIES,
+        }
+        if (
+            not isinstance(omitted, dict)
+            or set(omitted) != set(limits)
+            or any(
+                type(omitted[key]) is not int or not 0 <= omitted[key] <= limit
+                for key, limit in limits.items()
+            )
+        ):
+            raise EvaluationError("Invalid collection omission counts")
     return manifest
 
 
@@ -141,6 +172,8 @@ def validate_records(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
     entries = manifest["entries"]
     if not isinstance(entries, list) or len(entries) > MAX_ENTRIES:
         raise EvaluationError("Invalid archive inventory")
+    if len(entries) + manifest.get("omitted", {}).get("special_files", 0) > MAX_ENTRIES:
+        raise EvaluationError("Invalid source traversal count")
     records: dict[str, dict[str, Any]] = {}
     size = 0
     for entry in entries:
@@ -190,48 +223,155 @@ def validate_records(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return records
 
 
+class _LinkNode:
+    """One inventory prefix, independent of any expanded path spelling."""
+
+    __slots__ = ("children", "target")
+
+    def __init__(self) -> None:
+        """Create an empty prefix for the resolver's private inventory trie."""
+        self.children: dict[str, _LinkNode] = {}
+        self.target: str | None = None
+
+
+class _ResolvedPath:
+    """An immutable path prefix shared by completed link destinations."""
+
+    __slots__ = ("component", "inventory", "parent")
+
+    def __init__(
+        self,
+        parent: "_ResolvedPath | None",
+        component: str,
+        inventory: _LinkNode | None,
+    ) -> None:
+        """Store one component without copying its parent's resolved path.
+
+        Args:
+            parent: Previous prefix, or None for the source root.
+            component: Literal component appended to the parent, empty at root.
+            inventory: Matching inventory prefix, or None beyond known paths.
+                Keeping it on each node restores lookup state after ``..``.
+        """
+        self.parent = parent
+        self.component = component
+        self.inventory = inventory
+
+
+class _LinkResolver:
+    """Resolve an immutable inventory with shared, completed-only link results."""
+
+    def __init__(self, records: dict[str, dict[str, Any]]) -> None:
+        """Index validated paths without modifying their records.
+
+        Args:
+            records: Complete idle source inventory with canonical path names.
+                Target strings are checked and retained in a private trie.
+
+        Raises:
+            EvaluationError: A recorded link target has an invalid spelling.
+        """
+        inventory = _LinkNode()
+        for name, entry in records.items():
+            node = inventory
+            for component in name.split("/"):
+                child = node.children.get(component)
+                if child is None:
+                    child = _LinkNode()
+                    node.children[component] = child
+                node = child
+            if entry["kind"] == "symlink":
+                target = entry["target"]
+                link_destination(name, target)
+                node.target = target
+        self.root = _ResolvedPath(None, "", inventory)
+        self.completed: dict[_LinkNode, _ResolvedPath] = {}
+
+    def resolve(self, path: str) -> _ResolvedPath:
+        """Return a shared canonical prefix, rejecting escapes and active cycles.
+
+        Args:
+            path: Source-relative path to resolve against this fixed inventory.
+
+        Returns:
+            A persistent path node; no expanded path string is constructed.
+            Each link target is consumed once across calls on this resolver.
+
+        Raises:
+            EvaluationError: Resolution leaves the root or revisits an active link.
+        """
+        pending: deque[str | _LinkNode] = deque(path.split("/"))
+        resolved = self.root
+        active: set[_LinkNode] = set()
+        while pending:
+            component = pending.popleft()
+            if isinstance(component, _LinkNode):
+                # A destination is reusable only after all its components finish.
+                active.remove(component)
+                self.completed[component] = resolved
+                continue
+            if component in ("", "."):
+                continue
+            if component == "..":
+                if resolved.parent is None:
+                    raise EvaluationError("Indirect escaping source link")
+                resolved = resolved.parent
+                continue
+            node = (
+                resolved.inventory.children.get(component)
+                if resolved.inventory is not None
+                else None
+            )
+            if node is not None and node.target is not None:
+                if node in active:
+                    raise EvaluationError("Cyclic source symlink")
+                if node in self.completed:
+                    # Cached targets replace the entire root-relative prefix.
+                    resolved = self.completed[node]
+                    continue
+                active.add(node)
+                pending.appendleft(node)
+                pending.extendleft(reversed(node.target.split("/")))
+            else:
+                resolved = _ResolvedPath(resolved, component, node)
+        return resolved
+
+
 def resolve_internal_path(path: str, records: dict[str, dict[str, Any]]) -> str:
-    """Resolve one validated relative path against the idle file inventory."""
-    pending = deque(path.split("/"))
-    resolved: list[str] = []
-    active: set[str] = set()
-    while pending:
-        component = pending.popleft()
-        if isinstance(component, tuple):
-            active.remove(component[0])
-            continue
-        if component in ("", "."):
-            continue
-        if component == "..":
-            if not resolved:
-                raise EvaluationError("Indirect escaping source link")
-            resolved.pop()
-            continue
-        current = "/".join([*resolved, component])
-        record = records.get(current)
-        if record is not None and record["kind"] == "symlink":
-            if current in active:
-                raise EvaluationError("Cyclic source symlink")
-            active.add(current)
-            pending.appendleft((current,))
-            pending.extendleft(reversed(record["target"].split("/")))
-        else:
-            resolved.append(component)
-    return "/".join(resolved)
+    """Resolve one relative path, with a fresh cache even for standalone callers.
+
+    Args:
+        path: Validated relative path, such as the installed entry point.
+        records: Complete idle inventory, unchanged by resolution.
+
+    Returns:
+        The canonical root-relative path, rendered once after resolution.
+
+    Raises:
+        EvaluationError: A link is malformed, leaves the source root or cycles.
+    """
+    resolved = _LinkResolver(records).resolve(path)
+    components: list[str] = []
+    while resolved.parent is not None:
+        components.append(resolved.component)
+        resolved = resolved.parent
+    return "/".join(reversed(components))
 
 
 def validate_internal_links(records: dict[str, dict[str, Any]]) -> None:
-    """Resolve symlink components with an active expansion stack, rejecting cycles.
+    """Check every link with one cache bound to this idle inventory.
 
-    A repeated link after a completed expansion is legitimate. Markers therefore
-    remove links from the active chain before later path components are resolved.
-    There is no additional arbitrary chain-length restriction.
+    Args:
+        records: Complete canonical inventory, unchanged by validation. Completed
+            destinations share persistent prefixes and are never flattened here.
+
+    Raises:
+        EvaluationError: Any target is malformed, escapes the source root or cycles.
     """
+    resolver = _LinkResolver(records)
     for path, entry in records.items():
-        if entry["kind"] != "symlink":
-            continue
-        link_destination(path, entry["target"])
-        resolve_internal_path(path, records)
+        if entry["kind"] == "symlink":
+            resolver.resolve(path)
 
 
 def open_parent(root: Path, relative: str) -> tuple[int, str]:

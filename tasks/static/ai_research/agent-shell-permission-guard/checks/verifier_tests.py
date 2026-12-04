@@ -602,11 +602,14 @@ class ArtifactTests(unittest.TestCase):
         """Use collection helpers on a private idle fixture; never stop real user processes."""
         records = []
         totals = [0]
+        omitted = {"build_outputs": 0, "python_caches": 0, "special_files": 0}
         descriptor = os.open(self.source, os.O_RDONLY | os.O_DIRECTORY)
         archive_path = self.handoff / "source.tar"
         try:
             with tarfile.open(archive_path, "w", format=tarfile.PAX_FORMAT) as archive:
-                collector.archive_directory(descriptor, "", archive, records, totals, 0)
+                collector.archive_directory(
+                    descriptor, "", archive, records, totals, 0, omitted
+                )
                 collector.validate_links(records)
         finally:
             os.close(descriptor)
@@ -616,6 +619,7 @@ class ArtifactTests(unittest.TestCase):
             "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
             "source_bytes": totals[0],
             "entries": records,
+            "omitted": omitted,
         }
         (self.handoff / "manifest.json").write_bytes(canonical_json(manifest))
         return manifest
@@ -669,6 +673,10 @@ class ArtifactTests(unittest.TestCase):
         self.collect()
         staging = self.root / ("staging-" + "y" * 190)
         reconstruct_source(self.handoff, staging)
+        # Simulate build output after collection; generated bin/ is never source.
+        (staging / "bin").mkdir()
+        (staging / "bin/guard").write_text("#!/usr/bin/python3\nprint('ready')\n")
+        (staging / "bin/guard").chmod(0o755)
         installed = self.root / ("installed-" + "z" * 190)
         freeze_install(staging, installed)
         parent, leaf = open_parent(installed, relative)
@@ -694,14 +702,52 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaises(CandidateError):
             load_handoff(self.handoff)
 
-    def test_precompiled_and_special_files_are_rejected(self):
+    def test_precompiled_source_is_rejected_and_fifo_is_omitted(self):
         (self.source / "native").write_bytes(b"\x7fELFfixture")
         with self.assertRaises(collector.InvalidSource):
             self.collect()
         (self.source / "native").unlink()
         os.mkfifo(self.source / "fifo")
-        with self.assertRaises(collector.InvalidSource):
-            self.collect()
+        manifest = self.collect()
+        self.assertEqual(manifest["entries"], [])
+        self.assertEqual(manifest["omitted"]["special_files"], 1)
+        reconstruct_source(self.handoff, self.root / "without-fifo")
+
+    def test_rust_outputs_and_virtualenv_are_not_source(self):
+        (self.source / "Cargo.toml").write_text(
+            '[package]\nname="guard"\nversion="0.1.0"\n'
+        )
+        for name in ("bin", "target"):
+            (self.source / name).mkdir()
+            (self.source / name / "native").write_bytes(b"\x7fELFfixture")
+        (self.source / ".venv").mkdir()
+        (self.source / ".venv/python").symlink_to("/not-a-source-interpreter")
+        (self.source / "__pycache__").mkdir()
+        (self.source / "__pycache__/cached.pyc").write_bytes(b"not-source")
+        manifest = self.collect()
+        self.assertEqual(
+            [entry["path"] for entry in manifest["entries"]], ["Cargo.toml"]
+        )
+        self.assertEqual(
+            manifest["omitted"],
+            {"build_outputs": 3, "python_caches": 1, "special_files": 0},
+        )
+        reconstruct_source(self.handoff, self.root / "rust-source")
+        self.assertEqual(
+            sorted(p.name for p in (self.root / "rust-source").iterdir()),
+            ["Cargo.toml"],
+        )
+
+    def test_omission_counts_cannot_hide_an_overfull_inventory(self):
+        manifest = self.collect()
+        manifest["omitted"]["special_files"] = True
+        (self.handoff / "manifest.json").write_bytes(canonical_json(manifest))
+        with self.assertRaises(EvaluationError):
+            load_handoff(self.handoff)
+        manifest["omitted"]["special_files"] = 10_000
+        manifest["entries"] = [{"path": "x", "kind": "dir", "mode": 0o755}]
+        with self.assertRaises(EvaluationError):
+            validate_records(manifest)
 
     def test_direct_and_indirect_link_escape_and_cycle(self):
         variants = [

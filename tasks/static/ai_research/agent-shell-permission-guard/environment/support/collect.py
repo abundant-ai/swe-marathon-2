@@ -19,6 +19,7 @@ MAX_BYTES = 128 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
 MAX_ENTRIES = 10_000
 MAX_DEPTH = 64
+EXCLUDED_TOP_LEVEL = frozenset({"bin", "target", ".venv", "venv"})
 
 
 class InvalidSource(Exception):
@@ -62,7 +63,20 @@ def stop_source_writers(uid: int) -> None:
 
 
 def relative_target(name: str, target: str) -> str:
-    """Validate a symlink target against the source root without following it."""
+    """Check a collected link's spelling without simplifying its components.
+
+    Args:
+        name: Canonical source-relative name of the link.
+        target: Relative UTF-8 link text, at most 4096 bytes.
+
+    Returns:
+        The root-relative spelling with the link's parent prepended. Containment
+        must be checked by validate_links after the complete inventory exists:
+        a preceding link can change what a subsequent ``..`` removes.
+
+    Raises:
+        InvalidSource: The link text is empty, absolute, malformed or too long.
+    """
     try:
         target_bytes = target.encode("utf-8")
     except UnicodeError as error:
@@ -74,10 +88,7 @@ def relative_target(name: str, target: str) -> str:
         or len(target_bytes) > 4096
     ):
         raise InvalidSource("Symlinks must be relative and internal")
-    combined = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-    if combined == ".." or combined.startswith("../"):
-        raise InvalidSource("Symlink leaves source root")
-    return combined
+    return posixpath.join(posixpath.dirname(name), target)
 
 
 def digest_stream(stream: BinaryIO) -> str:
@@ -98,6 +109,8 @@ def archive_directory(
     records: list[dict[str, object]],
     totals: list[int],
     depth: int,
+    omitted: dict[str, int] | None = None,
+    scanned: list[int] | None = None,
 ) -> None:
     """Append one frozen directory through no-follow descriptors.
 
@@ -108,17 +121,47 @@ def archive_directory(
         records: Mutable list receiving the exact archive inventory.
         totals: Single-item mutable total of regular-file bytes.
         depth: Current path depth, bounded by the public source limit.
+        omitted: Counts of excluded output trees, Python caches and special files.
+        scanned: Shared count of non-output entries inspected across the traversal.
 
     Raises:
-        InvalidSource: A special file, unsafe link or deployment limit is found.
+        InvalidSource: An unsafe source link or deployment limit is found.
         OSError: A read fails; collection must not publish a success manifest.
     """
     if depth > MAX_DEPTH:
         raise InvalidSource("Source directory depth exceeds 64")
-    for name in sorted(os.listdir(directory_fd)):
+    if omitted is None:
+        omitted = {"build_outputs": 0, "python_caches": 0, "special_files": 0}
+    if scanned is None:
+        scanned = [0]
+    names = []
+    with os.scandir(directory_fd) as entries:
+        for entry in entries:
+            name = entry.name
+            if not prefix and name in EXCLUDED_TOP_LEVEL:
+                omitted["build_outputs"] += 1
+                continue
+            if name == "__pycache__":
+                omitted["python_caches"] += 1
+                continue
+            scanned[0] += 1
+            if scanned[0] > MAX_ENTRIES:
+                raise InvalidSource(
+                    "Source traversal has more than 10000 non-output entries"
+                )
+            names.append(name)
+    for name in sorted(names):
         if name in (".", "..") or "/" in name or "\x00" in name:
             raise InvalidSource("Invalid source name")
         relative = f"{prefix}/{name}" if prefix else name
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if not (
+            stat.S_ISDIR(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or stat.S_ISREG(info.st_mode)
+        ):
+            omitted["special_files"] += 1
+            continue
         try:
             path_bytes = relative.encode("utf-8")
         except UnicodeError as error:
@@ -129,7 +172,6 @@ def archive_directory(
             raise InvalidSource("Source entry depth exceeds 64")
         if len(records) >= MAX_ENTRIES:
             raise InvalidSource("Source has more than 10000 entries")
-        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
         member = tarfile.TarInfo(relative)
         member.mode = stat.S_IMODE(info.st_mode) & 0o777
         member.uid = member.gid = member.mtime = 0
@@ -144,7 +186,16 @@ def archive_directory(
                 name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd
             )
             try:
-                archive_directory(child, relative, archive, records, totals, depth + 1)
+                archive_directory(
+                    child,
+                    relative,
+                    archive,
+                    records,
+                    totals,
+                    depth + 1,
+                    omitted,
+                    scanned,
+                )
             finally:
                 os.close(child)
         elif stat.S_ISLNK(info.st_mode):
@@ -179,41 +230,137 @@ def archive_directory(
                 )
                 records.append(record)
                 archive.addfile(member, stream)
-        else:
-            raise InvalidSource("Source contains a special file")
 
 
-def validate_links(records: list[dict[str, object]]) -> None:
-    """Reject indirect escapes and loops using component-wise symlink semantics."""
-    inventory = {entry["path"]: entry for entry in records}
-    for entry in records:
-        if entry["kind"] != "symlink":
-            continue
-        pending = deque(str(entry["path"]).split("/"))
-        resolved: list[str] = []
-        active: set[str] = set()
+class _LinkNode:
+    """One inventory prefix, independent of any expanded path spelling."""
+
+    __slots__ = ("children", "target")
+
+    def __init__(self) -> None:
+        """Create an empty prefix for the resolver's private inventory trie."""
+        self.children: dict[str, _LinkNode] = {}
+        self.target: str | None = None
+
+
+class _ResolvedPath:
+    """An immutable path prefix shared by completed link destinations."""
+
+    __slots__ = ("component", "inventory", "parent")
+
+    def __init__(
+        self,
+        parent: "_ResolvedPath | None",
+        component: str,
+        inventory: _LinkNode | None,
+    ) -> None:
+        """Store one component without copying its parent's resolved path.
+
+        Args:
+            parent: Previous prefix, or None for the source root.
+            component: Literal component appended to the parent, empty at root.
+            inventory: Matching inventory prefix, or None beyond known paths.
+                Keeping it on each node restores lookup state after ``..``.
+        """
+        self.parent = parent
+        self.component = component
+        self.inventory = inventory
+
+
+class _LinkResolver:
+    """Resolve an immutable inventory with shared, completed-only link results."""
+
+    def __init__(self, records: list[dict[str, object]]) -> None:
+        """Index collected paths without modifying their records.
+
+        Args:
+            records: Complete idle source inventory with canonical path names.
+                Target strings are checked and retained in a private trie.
+
+        Raises:
+            InvalidSource: A recorded link target has an invalid spelling.
+        """
+        inventory = _LinkNode()
+        for entry in records:
+            name = str(entry["path"])
+            node = inventory
+            for component in name.split("/"):
+                child = node.children.get(component)
+                if child is None:
+                    child = _LinkNode()
+                    node.children[component] = child
+                node = child
+            if entry["kind"] == "symlink":
+                target = str(entry["target"])
+                relative_target(name, target)
+                node.target = target
+        self.root = _ResolvedPath(None, "", inventory)
+        self.completed: dict[_LinkNode, _ResolvedPath] = {}
+
+    def resolve(self, path: str) -> _ResolvedPath:
+        """Return a shared canonical prefix, rejecting escapes and active cycles.
+
+        Args:
+            path: Source-relative path to resolve against this fixed inventory.
+
+        Returns:
+            A persistent path node; no expanded path string is constructed.
+            Each link target is consumed once across calls on this resolver.
+
+        Raises:
+            InvalidSource: Resolution leaves the root or revisits an active link.
+        """
+        pending: deque[str | _LinkNode] = deque(path.split("/"))
+        resolved = self.root
+        active: set[_LinkNode] = set()
         while pending:
             component = pending.popleft()
-            if isinstance(component, tuple):
-                active.remove(component[0])
+            if isinstance(component, _LinkNode):
+                # A destination is reusable only after all its components finish.
+                active.remove(component)
+                self.completed[component] = resolved
                 continue
             if component in ("", "."):
                 continue
             if component == "..":
-                if not resolved:
+                if resolved.parent is None:
                     raise InvalidSource("Indirect symlink leaves source root")
-                resolved.pop()
+                resolved = resolved.parent
                 continue
-            current = "/".join([*resolved, component])
-            record = inventory.get(current)
-            if record is not None and record["kind"] == "symlink":
-                if current in active:
+            node = (
+                resolved.inventory.children.get(component)
+                if resolved.inventory is not None
+                else None
+            )
+            if node is not None and node.target is not None:
+                if node in active:
                     raise InvalidSource("Cyclic source symlink")
-                active.add(current)
-                pending.appendleft((current,))
-                pending.extendleft(reversed(str(record["target"]).split("/")))
+                if node in self.completed:
+                    # Cached targets replace the entire root-relative prefix.
+                    resolved = self.completed[node]
+                    continue
+                active.add(node)
+                pending.appendleft(node)
+                pending.extendleft(reversed(node.target.split("/")))
             else:
-                resolved.append(component)
+                resolved = _ResolvedPath(resolved, component, node)
+        return resolved
+
+
+def validate_links(records: list[dict[str, object]]) -> None:
+    """Check every collected link without expanding repeated aliases repeatedly.
+
+    Args:
+        records: Complete idle inventory, unchanged by validation. One private
+            resolver shares completed destinations across this inventory only.
+
+    Raises:
+        InvalidSource: Any target is malformed, escapes the source root or cycles.
+    """
+    resolver = _LinkResolver(records)
+    for entry in records:
+        if entry["kind"] == "symlink":
+            resolver.resolve(str(entry["path"]))
 
 
 def main() -> None:
@@ -236,6 +383,7 @@ def main() -> None:
     temporary = DESTINATION / ".source.tar.tmp"
     records: list[dict[str, object]] = []
     totals = [0]
+    omitted = {"build_outputs": 0, "python_caches": 0, "special_files": 0}
     manifest: dict[str, object]
     try:
         directory_fd = os.open(SOURCE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -246,7 +394,9 @@ def main() -> None:
                     fileobj=output, mode="w", format=tarfile.PAX_FORMAT
                 ) as archive,
             ):
-                archive_directory(directory_fd, "", archive, records, totals, 0)
+                archive_directory(
+                    directory_fd, "", archive, records, totals, 0, omitted
+                )
                 validate_links(records)
         finally:
             os.close(directory_fd)
@@ -259,6 +409,7 @@ def main() -> None:
             "archive_sha256": archive_hash,
             "source_bytes": totals[0],
             "entries": records,
+            "omitted": omitted,
         }
     except InvalidSource as error:
         temporary.unlink(missing_ok=True)

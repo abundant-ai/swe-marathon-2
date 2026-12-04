@@ -41,8 +41,11 @@ RUN chmod -R go-w /app /usr/local/lib/guard-handoff \
     && test "$(rustc --version | cut -d ' ' -f 2)" = 1.99.1 \
     && ! python3 -I -c 'import pip' 2>/dev/null \
     && ! python3 -I -c 'import ensurepip' 2>/dev/null \
-    && for tool in zsh git node npm make sudo rsync ssh strace gdb wget; do ! command -v "$tool"; done \
+    && for tool in zsh git node npm make sudo rsync ssh strace gdb wget; do \
+       if command -v "$tool"; then exit 1; fi; done \
     && for directory in /usr/local/cargo/bin /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do \
-       test -z "$(find -L "$directory" -maxdepth 1 \( ! -user root -o -perm /022 \) -print)"; \
+       test -d "$directory" || exit 1; \
+       guard_path_entries="$(find -L "$directory" -maxdepth 1 \( ! -user root -o -perm /022 \) -print)" || exit 1; \
+       test -z "$guard_path_entries" || exit 1; \
        done
 WORKDIR /app

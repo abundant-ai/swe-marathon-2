@@ -96,6 +96,12 @@ review or a requested directory name cannot establish it. Runtime confinement
 and the conservative schedule including timeout replays also need real execution
 evidence before the task is runnable.
 
+The current fallback cgroup path contains the verifier process and therefore
+fails the required empty-parent check. A real executor must supply an existing,
+protected, task-owned delegated parent; the task cannot create that authority
+from a writable path. The brief's modular-code requirement also needs an
+assessment method. Neither boundary is established by the local synthetic checks.
+
 Before release, the complete reference and independent implementation must
 produce full credit, an empty delivery and declared trivial strategies must
 produce zero, targeted defects must cause the intended losses, and hostile
@@ -110,7 +116,7 @@ still pending.
 | Private answer access | Submitted code reads private inputs or expected outputs. | Separate-image architecture; no installed permission test yet. | YELLOW / UNASSESSED |
 | Result integrity | Submitted code writes reward files or influences the trusted controller. | Protected output paths and privilege separation under implementation. | YELLOW / UNASSESSED |
 | Source collection | Links, special files or racing writers redirect privileged reads/writes or truncate transfer. | Canonical archive/manifest source and synthetic boundary checks; actual transfer and race tests pending. | YELLOW / UNASSESSED |
-| Runtime confinement | A delivered binary or script starts a shell or another process. | Required syscall and filesystem isolation is under implementation. | YELLOW / UNASSESSED |
+| Runtime confinement | A delivered binary or script starts a shell or another process. | Required namespace, seccomp-notification and delegated-cgroup capabilities are unproved on the target executor. | RED / HIGH |
 | Partial reward | A constant strategy receives credit from empty effects rather than useful analysis. | Corrected formula passes synthetic comparisons; complete-corpus baseline and sentinel checks remain pending. | RED / HIGH |
 | Build resources | Multiple compiler processes exceed their shared memory allowance. | Delegated kernel memory control is required but unverified on the target executor. | RED / HIGH |
 | Reference correctness | One implementation's assumptions become the expected answers. | Independent implementations and retained adjudication are required; full comparison pending. | YELLOW / UNASSESSED |
@@ -180,3 +186,33 @@ reports. No confirmed contradiction was found, and source-bound witnesses cover
 every family at least ten times without counting preparation as stateful
 behavior. This is a scoped public-data review on the same model family; the
 required different-model review and full-reference comparison remain pending.
+
+### 2026-12-04
+
+Source collection now omits generated top-level build outputs, Python caches
+and special files, while bounding the inspected source inventory. Relative
+symlinks are resolved component by component, so a valid linked parent path is
+accepted. Completed link results share path prefixes; repeated acyclic aliases
+no longer cause exponential traversal. Cycles and escapes remain rejected.
+
+The image tool and PATH gates now stop on every failed check, including a failed
+directory scan. Trusted Rust and Python source fixtures must build, install and
+run through the same launcher before candidate source is reconstructed. A
+failure in those fixtures is an infrastructure error and cannot produce a valid
+candidate score. The brief now states the build and runtime filesystem,
+environment, installed file kinds and aggregate CPU allocation.
+
+The coordinator's bounded Python 3.13 runner loaded `checks/verifier_tests.py`,
+`checks/build_boundary_tests.py` and `checks/symlink_resolution_tests.py` through
+`unittest`. All 58 checks passed in 1.292 seconds; the wrapper took 1.455 seconds,
+with 1.341 seconds of child CPU and 121.4 MB peak resident memory. The process had
+a 10-second CPU limit and a 20-second wall timeout. Input files were unchanged.
+These checks use inert files and mocked native operations. Ruff 0.17.6 formatting
+and lint passed after correcting the new files' import, context-manager and
+executable-mode issues.
+
+An independent reviewer accepted the collector, image-gate, environment-disclosure
+and trusted-build-gate repairs on the combined source. Neither Linux source
+fixture has run, and no exact-source image build or platform baseline has completed.
+Required namespace, seccomp-notification and cgroup capabilities remain unproved.
+The source is a development checkpoint, not a runnable release.

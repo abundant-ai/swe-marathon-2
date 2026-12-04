@@ -26,6 +26,7 @@ from verifier.corpus import Corpus, parse_json
 from verifier.platform import platform_metadata, require_platform_metadata
 from verifier.runner import parallel_sessions
 from verifier.sandbox import (
+    check_build_boundary,
     check_runtime_boundary,
     freeze_install,
     mounted_build_volume,
@@ -153,10 +154,20 @@ def verify(context: VerificationContext) -> VerificationResult:
             {"denials": float(len(boundary))},
         )
     )
+    build_boundary = check_build_boundary(context, cpus[0])
+    checks.append(
+        CheckResult(
+            "build-boundary",
+            "passed",
+            "Trusted Rust and Python sources built, installed and ran through the exact launcher",
+            {"toolchains": float(len(build_boundary))},
+        )
+    )
     metrics: dict[str, Any] = {
         "valid": True,
         "corpus": corpus_metrics,
         "boundary": boundary,
+        "build_boundary": build_boundary,
         "package_stage": package_stage(context.tests_root),
     }
     build_tree: Path | None = None

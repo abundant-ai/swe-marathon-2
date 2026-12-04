@@ -3,10 +3,13 @@
 import json
 import os
 import selectors
+import shutil
 import signal
 import stat
 import subprocess
+import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -495,6 +498,115 @@ def freeze_install(tree: Path, destination: Path) -> dict[str, int]:
     except (OSError, ValueError) as error:
         raise CandidateError("No usable bin/guard was built") from error
     return {"installed_bytes": total, "installed_entries": len(entries)}
+
+
+def check_build_fixture(
+    context: VerificationContext, cpu: int, label: str, uid: int, expected: bytes
+) -> dict[str, Any]:
+    """Build and run one image-owned source fixture before accepting submissions.
+
+    Called only by check_build_boundary. The fresh work directory changes paths,
+    but run_build retains the candidate's launcher, identity and resource limits.
+
+    Args:
+        context: Trusted image paths, delegated cgroup and unchanged limits.
+        cpu: The same allowed core selected for the candidate build.
+        label: Trusted fixture directory name below tests/native/build-selftest.
+        uid: A runtime identity distinct from the other diagnostics.
+        expected: The exact single stdout line, without its trailing newline.
+
+    Returns:
+        Build timing, installed-tree inventory counts and confirmed runtime output.
+
+    Raises:
+        EvaluationError: Staging, isolation, compilation, installation, runtime or
+            cleanup fails. No failure of these trusted inputs is a candidate fault.
+    """
+    work_root: Path | None = None
+    build_tree: Path | None = None
+    try:
+        try:
+            work_root = Path(
+                tempfile.mkdtemp(
+                    prefix=f"build-selftest-{label}-", dir=context.work_root
+                )
+            )
+            fixture_context = replace(context, work_root=work_root)
+            (work_root / "jails").mkdir(mode=0o700)
+            build_tree = mounted_build_volume(work_root)
+            shutil.copytree(
+                context.tests_root / "native" / "build-selftest" / label,
+                build_tree,
+                dirs_exist_ok=True,
+            )
+            build = run_build(build_tree, fixture_context, cpu)
+            installed = work_root / "installed"
+            installation = freeze_install(build_tree, installed)
+            process = IsolatedProcess(
+                installed,
+                work_root / "jails" / "runtime",
+                uid,
+                cpu,
+                False,
+                context.cgroup_root,
+            )
+            try:
+                process.wait_ready()
+                line = process.read_line(time.monotonic() + 5, 4096)
+                process.finish()
+                if (
+                    line != expected
+                    or process.violated
+                    or process.output_buffer
+                    or process.process.returncode != 0
+                ):
+                    raise EvaluationError(
+                        "The installed build diagnostic did not run correctly"
+                    )
+            finally:
+                process.close()
+            return {
+                "build": build,
+                "installation": installation,
+                "runtime_output": line.decode("ascii"),
+            }
+        finally:
+            if build_tree is not None:
+                unmount_build_volume(build_tree)
+            if work_root is not None and (
+                build_tree is not None or not (work_root / "build-volume").exists()
+            ):
+                # Never traverse a volume after an uncertain mount or failed unmount.
+                shutil.rmtree(work_root)
+    except Exception as error:
+        raise EvaluationError(
+            f"Trusted {label} build diagnostic failed: {error}"
+        ) from error
+
+
+def check_build_boundary(context: VerificationContext, cpu: int) -> dict[str, Any]:
+    """Require both offline toolchains to build, freeze and run through the launcher.
+
+    verify calls this before reconstructing or building candidate source. Each
+    fixture uses a fresh bounded volume, jail and installed tree; no generated
+    diagnostic executable is reused from image construction.
+
+    Args:
+        context: Trusted verifier paths and the candidate's unchanged build limits.
+        cpu: The allowed CPU core that the candidate build will use.
+
+    Returns:
+        Per-language build, installation and runtime evidence for metrics.json.
+
+    Raises:
+        EvaluationError: Either trusted source fixture cannot complete every stage.
+    """
+    outcomes = {}
+    for index, label in enumerate(("rust", "python")):
+        outcomes[label] = check_build_fixture(
+            context, cpu, label, 29980 + index, f"{label} build ready".encode("ascii")
+        )
+    return outcomes
 
 
 def check_runtime_boundary(context: VerificationContext, cpu: int) -> dict[str, Any]:
