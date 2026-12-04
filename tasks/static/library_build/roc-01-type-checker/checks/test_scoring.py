@@ -67,35 +67,78 @@ def test_blocks_follow_a_colon_line_with_at_most_one_blank():
         "Prose that does not end in a colon",
         "    indented but not a block",
     ]
-    assert report.blocks(body) == ["I64 => I64", "I64 -> I64", "Circle(_) Dot"]
+    assert report.blocks(body) == [["I64 => I64"], ["I64 -> I64"], ["Circle(_)", "Dot"]]
+
+
+def test_only_a_colon_as_the_last_character_introduces_type_text():
+    # a space or tab after the colon: prose, not an introducer (C3)
+    body = [
+        "It has the type:",
+        "",
+        "    I64",
+        "",
+        "Notes: ",
+        "    I64",
+        "",
+        "More notes:\t",
+        "    Str",
+    ]
+    assert report.blocks(body) == [["I64"]]
+    assert not report.introduces("Notes: ") and report.introduces("Notes:")
+    # a carriage return before the line break is not part of the line
+    text = "\r\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:2:9"),
+            "It has the type:",
+            "",
+            "    U8",
+        ]
+    )
+    assert report.reports(text)[0]["types"] == ["U8"]
+
+
+def nt(*blocks, patterns=False):
+    """normal_types over blocks given as strings, each line of a block on its own line."""
+    return report.normal_types([b.split("\n") for b in blocks], patterns)
 
 
 def test_normal_form_ignores_spacing_trailing_commas_and_variable_names():
-    a = report.normal_types(
-        [
-            "{ x: a, y: b }",
-            "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]",
-        ]
+    a = nt(
+        "{ x: a, y: b }",
+        "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]",
     )
-    b = report.normal_types(
-        [
-            "{x:zed,y:_q}",
-            "zed where [ zed.from_numeral : Numeral -> Try(zed, [InvalidNumeral(Str)]), ]",
-        ]
+    b = nt(
+        "{x:zed,y:_q}",
+        "zed where [\n zed.from_numeral : Numeral -> Try(zed, [InvalidNumeral(Str)]),\n]",
     )
     assert a == b
     # the same variable must keep one name across the report
-    c = report.normal_types(["{ x: a, y: a }"])
-    d = report.normal_types(["{ x: a, y: b }"])
-    assert c != d
+    assert nt("{ x: a, y: a }") != nt("{ x: a, y: b }")
     # field names, method names and type names are not renamed
-    assert report.normal_types(["{ total: I64 }"]) != report.normal_types(
-        ["{ count: I64 }"]
+    assert nt("{ total: I64 }") != nt("{ count: I64 }")
+    assert nt("a where [a.to_str : a -> Str]") != nt("a where [a.show : a -> Str]")
+    assert nt("List(Str)") != nt("List(I64)")
+
+
+def test_white_space_inside_a_name_or_number_matters():
+    assert nt("[VividWorker]") != nt("[Vivid Worker]")
+    assert nt("[VividWorker]") != nt("[Vivid\nWorker]")
+    assert nt("List(U8)") == nt("List( U8 )")
+    assert nt("Try(a, [Big(U128)])") != nt("Try(a, [Big(U1 28)])")
+
+
+def test_each_missing_pattern_keeps_its_own_line():
+    subject = "[HollowRebate, VividWorker, WaryMortgage]"
+    one = nt(subject, "VividWorker", patterns=True)
+    assert one != nt(subject, "Vivid\nWorker", patterns=True)
+    two = nt(subject, "Awe\nZest", patterns=True)
+    assert two != nt(subject, "Awe Zest", patterns=True)
+    assert two != nt(subject, "Zest\nAwe", patterns=True)
+    assert two == nt(subject, "Awe \n  Zest", patterns=True)
+    # the subject's type is still one piece of text, whatever its line breaks
+    assert nt("{ a: I64,\n b: Str }", "Awe", patterns=True) == nt(
+        "{ a: I64, b: Str }", "Awe", patterns=True
     )
-    assert report.normal_types(
-        ["a where [a.to_str : a -> Str]"]
-    ) != report.normal_types(["a where [a.show : a -> Str]"])
-    assert report.normal_types(["List(Str)"]) != report.normal_types(["List(I64)"])
 
 
 def test_only_typed_titles_carry_types():
@@ -214,10 +257,10 @@ def test_failing_every_clean_twin_costs_what_a_flood_would():
 
 def test_bare_underscore_is_a_pattern_not_a_variable():
     # `Err(_)` and `Err(x)` are different missing patterns; `_ret` is a variable like `a`
-    assert report.normal_types(["Err(_)"]) != report.normal_types(["Err(x)"])
-    assert report.normal_types(["Err(_)"]) == ["Err(_)"]
-    assert report.normal_types(["[_, _, ..]"]) == ["[_,_,..]"]
-    assert report.normal_types(["_ret -> _arg"]) == report.normal_types(["a -> b"])
+    assert nt("Err(_)") != nt("Err(x)")
+    assert nt("Err(_)") == ["Err ( _ )"]
+    assert nt("[_, _, ..]") == ["[ _ , _ , . . ]"]
+    assert nt("_ret -> _arg") == nt("a -> b")
 
 
 def test_false_reports_per_project_are_capped_at_twice_the_expected_plus_two():
@@ -295,8 +338,8 @@ def test_an_oversized_location_is_not_read_as_a_number():
 def test_where_is_not_a_type_variable():
     block = "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]"
     other = block.replace("where", "nonsense", 1)
-    assert report.normal_types([block]) != report.normal_types([other])
-    assert "where" in report.normal_types([block])[0]
+    assert nt(block) != nt(other)
+    assert "where" in nt(block)[0]
 
 
 def test_each_stream_is_read_on_its_own():
@@ -323,13 +366,18 @@ def test_the_example_runner_reads_types_as_the_checker_does():
     import run_examples
 
     fixtures = [
-        ["{ x: a, y: b }", "a where [a.from_numeral : Numeral -> Try(a, [X(Str)])]"],
-        ["Try(I64, [A, B(Str)])", "Ok(_) Err(B(_))"],
-        ["_ret -> { total: _arg, .. }", "[_, _, ..]"],
-        ["Str, I64 => Str", "(I64 -> I64), List(c) -> c"],
+        [
+            ["{ x: a, y: b }"],
+            ["a where [a.from_numeral : Numeral -> Try(a, [X(Str)])]"],
+        ],
+        [["Try(I64, [A, B(Str)])"], ["Ok(_)", "Err(B(_))"]],
+        [["_ret -> { total: _arg, .. }"], ["[_, _, ..]"]],
+        [["Str, I64 => Str"], ["(I64 -> I64), List(c)", "-> c"]],
+        [["[VividWorker]"], ["Vivid", "Worker"]],
     ]
     for f in fixtures:
-        assert run_examples.normal(f) == report.normal_types(f)
+        for patterns in (False, True):
+            assert run_examples.normal(f, patterns) == report.normal_types(f, patterns)
     body = [
         "It has the type:",
         "",
@@ -338,13 +386,16 @@ def test_the_example_runner_reads_types_as_the_checker_does():
         "Missing patterns:",
         "        Circle(_)",
         "",
+        "Notes: ",
+        "    I64",
+        "",
         "Did you mean:",
         "",
         "    - name",
     ]
     assert run_examples.blocks(body) == report.blocks(body)
-    block = "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]"
-    assert run_examples.normal([block]) == report.normal_types([block])
+    block = [["a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]"]]
+    assert run_examples.normal(block) == report.normal_types(block)
     text = "\n".join(
         [
             header("✗", "type mismatch", "main.roc:3:5"),

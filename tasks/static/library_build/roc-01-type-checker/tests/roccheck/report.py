@@ -11,14 +11,21 @@ every line after its header up to the next header or summary line; any other lin
 starts with, is part of the body.
 
 For the titles in TYPED, a report's type text is the list of its blocks: a block is a run of
-lines indented by four or more spaces that comes right after a line ending in a colon that starts
-with neither a space nor a tab, with at most one blank line between them, and whose first line
-does not start with "- " (a list of suggestions). A block ends at its first blank line or at a
-line indented by fewer than four spaces. Each block is compared in a normal form (normal_types):
-whitespace removed, a comma right before a closing bracket removed, and type variables renamed in
-order of first appearance across the report's blocks. A type variable is a lower-case name or `_`
+lines indented by four or more spaces that comes right after an introducing line, with at most one
+blank line between them, and whose first line does not start with "- " (a list of suggestions).
+An introducing line starts with neither a space nor a tab and its last character is a colon
+(nothing, not even a space, after it; a carriage return before the line break is not part of the
+line). A block ends at its first blank line or at a line indented by fewer than four spaces.
+
+Each block is compared in a normal form (normal_types): the block is split into tokens (a name, a
+run of digits, or any other single character that is not white space), so white space and line
+breaks only separate tokens; a comma right before a closing bracket is dropped; type variables are
+renamed in order of first appearance across the report's blocks; and the tokens are joined with
+one space, so two names apart are never read as one. A type variable is a lower-case name or `_`
 followed by a name; a bare `_` (a catch-all in a missing pattern) is not a variable and is kept as
-it is, and neither is a word of the type syntax itself (`where`).
+it is, and neither is a word of the type syntax itself (`where`). For the titles in PATTERNS, the
+second block is the list of missing patterns, one per line: each line is put in normal form on
+its own, so the list keeps where one pattern ends and the next begins.
 """
 
 import re
@@ -26,7 +33,8 @@ import re
 HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S.*)$")
 SUMMARY = re.compile(r"^── \d+ (error|warning)s?( and \d+ (error|warning)s?)? ─")
 LOCATION = re.compile(r"^(.*):(\d{1,9}):(\d{1,9})$")
-TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\S")
+TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\S")
+CLOSING = {"]", ")", "}"}
 TYPE_SYNTAX = {"where"}
 
 TYPED = {
@@ -36,6 +44,8 @@ TYPED = {
     "non exhaustive match",
     "non exhaustive destructure",
 }
+PATTERNS = {"non exhaustive match", "non exhaustive destructure"}
+PATTERN_BLOCK = 1
 
 
 def headers_and_bodies(text):
@@ -72,12 +82,19 @@ def unread_rules(text):
     ]
 
 
+def introduces(line):
+    """Whether a line introduces type text: it starts with neither a space nor a tab and its last
+    character is a colon."""
+    return line.endswith(":") and line[:1] not in (" ", "\t")
+
+
 def blocks(body):
+    """The type text of one report's body: a list of blocks, each a list of its lines without
+    their indentation."""
     out = []
     i, n = 0, len(body)
     while i < n:
-        line = body[i]
-        if line.rstrip().endswith(":") and line[:1] not in (" ", "\t"):
+        if introduces(body[i]):
             j = i + 1
             if j < n and body[j].strip() == "":
                 j += 1
@@ -86,7 +103,7 @@ def blocks(body):
                 run.append(body[j].strip())
                 j += 1
             if run and not run[0].startswith("- "):
-                out.append(" ".join(run))
+                out.append(run)
             i = j if run else i + 1
         else:
             i += 1
@@ -101,11 +118,8 @@ def suggestions(body):
 
 
 def introduces_types(body):
-    """Whether the body has a line that could introduce type text (one ending in a colon that
-    starts with neither a space nor a tab)."""
-    return any(
-        line.rstrip().endswith(":") and line[:1] not in (" ", "\t") for line in body
-    )
+    """Whether the body has a line that could introduce type text."""
+    return any(introduces(line) for line in body)
 
 
 def is_variable(tok, prev, nxt):
@@ -116,24 +130,33 @@ def is_variable(tok, prev, nxt):
     return nxt != ":" and prev != "."
 
 
-def normal_types(block_list):
-    """The blocks of one report in normal form (see the module docstring)."""
+def _normal(text, names):
+    """One piece of type text in normal form; names maps the report's type variables so far."""
+    toks = TOKEN.findall(text)
+    res = []
+    for k, t in enumerate(toks):
+        nxt = toks[k + 1] if k + 1 < len(toks) else ""
+        prev = toks[k - 1] if k > 0 else ""
+        if t == "," and nxt in CLOSING:
+            continue
+        if is_variable(t, prev, nxt):
+            if t not in names:
+                names[t] = f"'{len(names)}"
+            t = names[t]
+        res.append(t)
+    return " ".join(res)
+
+
+def normal_types(block_list, patterns=False):
+    """The blocks of one report in normal form (see the module docstring). With patterns, the
+    block at PATTERN_BLOCK is a list of missing patterns, one per line."""
     names = {}
     out = []
-    for b in block_list:
-        toks = TOKEN.findall(b)
-        res = []
-        for k, t in enumerate(toks):
-            nxt = toks[k + 1] if k + 1 < len(toks) else ""
-            prev = toks[k - 1] if k > 0 else ""
-            if is_variable(t, prev, nxt):
-                if t not in names:
-                    names[t] = f"'{len(names)}"
-                t = names[t]
-            res.append(t)
-        s = "".join(res)
-        s = re.sub(r",(?=[\]\)\}])", "", s)
-        out.append(s)
+    for i, lines in enumerate(block_list):
+        if patterns and i == PATTERN_BLOCK:
+            out.append("\n".join(_normal(line, names) for line in lines))
+        else:
+            out.append(_normal(" ".join(lines), names))
     return out
 
 
@@ -142,7 +165,9 @@ def reports(text):
     out = []
     for marker, title, path, ln, col, body in headers_and_bodies(text):
         key = (marker, title, path, ln, col)
-        types = normal_types(blocks(body)) if title in TYPED else None
+        types = (
+            normal_types(blocks(body), title in PATTERNS) if title in TYPED else None
+        )
         out.append({"key": key, "types": types})
     return out
 

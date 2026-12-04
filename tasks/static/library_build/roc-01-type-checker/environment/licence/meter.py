@@ -185,7 +185,7 @@ def type_bytes(body):
     total, i, n = 0, 0, len(body)
     while i < n:
         line = body[i]
-        if line.rstrip().endswith(b":") and line[:1] not in (b" ", b"\t"):
+        if line.endswith(b":") and line[:1] not in (b" ", b"\t"):
             j = i + 1
             if j < n and body[j].strip() == b"":
                 j += 1

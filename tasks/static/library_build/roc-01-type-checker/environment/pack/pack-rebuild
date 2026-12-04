@@ -3,16 +3,19 @@
 
 1. Close the folders on root's PATH (and their parents) and Python's package folders to other
    users, then stop, then end, every process of the user `dev`, reading every thread of every
-   process; if any of them is still alive afterwards, the folder is refused.
+   process; if any of them is still alive afterwards, this step has failed (4).
 2. If /app/rebuild is not a folder, it is moved aside and an empty folder takes its place.
 3. Walk the folder without following links: pipes, sockets and device files are removed. A link
    whose target, read as written from the link's own folder, and whose resolved target both lie
-   inside the folder is kept as it is (a target written as an absolute path inside the folder is
-   rewritten as the same path relative to the link's folder), even when nothing is there yet; any
-   other link is removed.
+   inside the folder is kept. A relative target is kept as written, even when nothing is there
+   yet. An absolute target (which the copy cannot carry) is rewritten as the path, relative to the
+   link's folder, of the entry it resolves to now, so it names the same entry after the copy; an
+   absolute link that resolves to nothing is removed. Any other link is removed.
 4. If the folder then holds over 100,000 entries or over 500 MB of file data (every name of a
    file counted with its full size), it is moved aside and an empty folder takes its place, and
-   the record says why. Any error while doing this also moves it aside and is recorded.
+   the record says why (`refused`). A failure of this step itself (an error while preparing the
+   folder, or a process of `dev` that cannot be ended) also moves it aside and is recorded as
+   `error`: the folder was not delivered, which is no result, not a refusal.
 5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
    and type, a file's size, digest, mode and modification time, and a link's target. The licence
    meter's usage log is copied beside it, at most its first 2 MB.
@@ -51,6 +54,10 @@ GONE = ("Z", "X")
 
 class Refused(Exception):
     """The folder cannot be copied as it is."""
+
+
+class Failed(Exception):
+    """This step itself could not prepare the folder."""
 
 
 def close_entry(path):
@@ -182,10 +189,18 @@ def tidy():
                 here = os.path.realpath(dirpath)
                 lexical = os.path.normpath(os.path.join(here, target))
                 resolved = os.path.realpath(path)
+                keep = (
+                    inside(lexical)
+                    and inside(resolved)
+                    and lexical != os.path.join(here, name)
+                )
+                if keep and os.path.isabs(target):
+                    # the entry the link names now, by the kernel's resolution (links in the
+                    # target followed, then `..`), not by the target's text
+                    keep = os.path.exists(path)
+                    target = os.path.relpath(resolved, here)
                 os.unlink(path)
-                if inside(lexical) and inside(resolved) and lexical != os.path.join(here, name):
-                    if os.path.isabs(target):
-                        target = os.path.relpath(lexical, here)
+                if keep:
                     os.symlink(target, path)
                 if name in dirnames:
                     dirnames.remove(name)
@@ -241,7 +256,7 @@ def pack():
     except KeyError:
         uid = None
     if uid is not None and not end_user(uid):
-        raise Refused("a process of dev could not be ended")
+        raise Failed("a process of dev could not be ended")
     st = os.lstat(TREE) if os.path.lexists(TREE) else None
     refused = None
     if st is None or not stat.S_ISDIR(st.st_mode):
@@ -275,16 +290,25 @@ def copy_usage():
 def main():
     os.makedirs(OUT, mode=0o700, exist_ok=True)
     close_root_path()
+    error = None
     try:
         entries, refused = pack()
-    except (Refused, OSError) as e:
-        entries = []
-        why = str(e) if isinstance(e, Refused) else f"the folder could not be prepared: {e}"
+    except (Refused, Failed, OSError) as e:
+        entries, refused = [], None
+        if isinstance(e, Refused):
+            refused = str(e)
+        elif isinstance(e, Failed):
+            error = str(e)
+        else:
+            error = f"the folder could not be prepared: {e}"
         try:
-            refused = move_aside(why)
+            move_aside(refused or error)
         except OSError as again:
-            refused = f"{why}; it could not be moved aside either: {again}"
-    write_json(os.path.join(OUT, "manifest.json"), {"entries": entries, "refused": refused})
+            error = f"{refused or error}; it could not be moved aside either: {again}"
+    write_json(
+        os.path.join(OUT, "manifest.json"),
+        {"entries": entries, "refused": refused, "error": error},
+    )
     copy_usage()
 
 

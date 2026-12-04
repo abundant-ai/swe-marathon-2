@@ -19,18 +19,18 @@ reports, type text and lines checked. Category: Library Reproduction (`library_b
 | `environment/examples/` | yes | 97 example programs: 71 language-reference code blocks (60 correct, 11 with reports) and 26 hand-written programs with mistakes where people make them (3 correct) |
 | `environment/examples-src/` | yes | The example recorder (build stage) and `run_examples.py` (the agent's runner: per-stream reading, a cleared environment and a new home per run, a warning when the checker's folder changes) |
 | `environment/licence/` | yes | `roc-ref.c` (set-group-ID launcher), `meter.py` (the licence meter) and `licence-checks.sh` (the image build's checks of both, run as `dev`) |
-| `environment/pack/pack-rebuild` | yes | Root collect step: closes root's PATH, ends every thread of `dev`, makes `/app/rebuild` copyable (inward links kept as written), writes its record, copies at most 2 MB of the meter's usage log |
-| `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build (the third time as a graded run), keeps only pairs whose reports are exactly the planted problems, and checks the expected reports' digest |
-| `tests/verify.py`, `tests/roccheck/` | yes | The checker (output folder, delivery record, reference-copy scan, isolated runs, report reader, credit) |
+| `environment/pack/pack-rebuild` | yes | Root collect step: closes root's PATH, ends every thread of `dev`, makes `/app/rebuild` copyable (relative inward links kept as written, absolute inward links rewritten to the entry they resolve to), writes its record (a refusal and the step's own failure kept apart), copies at most 2 MB of the meter's usage log |
+| `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build (the third time as a graded run), keeps only pairs whose reports are exactly the planted problems, and checks the expected reports' digest. The release build stays in that stage; the final image has none |
+| `tests/verify.py`, `tests/roccheck/` | yes | The checker (output folder, delivery record, tree-wide reference-copy scan, isolated runs in group-private folders, report reader, credit) |
 | `tests/private/cases.jsonl` | yes (git-ignored, staged) | 296 private pairs (592 programs), about 14 MB, with only the fields the recording reads |
-| `solution/solve.sh`, `solution/roc-check` | yes | Oracle: the release build kept in the verifier image, behind a seal |
-| `solution/reference-seal` | yes (git-ignored, staged) | The seal value |
-| `checks/test_scoring.py`, `checks/test_delivery.py` | no | Fixtures for the report reader, the credit rules and the example runner's agreement with the reader; the collect step and the checker's delivery steps on small trees (links, modes, refused trees, the seal and the reference-copy scan), the thread sweep (Linux only), and null deliveries |
-| `scripts/package.py` | no | Builds the flat bundle from this folder plus the private cases and seal |
+| `solution/solve.sh`, `solution/roc-check` | yes | Oracle: a Python replay of the release build's recorded output on the private programs, installed and checked like any delivery |
+| `solution/recorded-reports.json` | yes (git-ignored, staged) | The release build's output on the 296 broken programs, keyed by source digest (about 0.7 MB) |
+| `checks/test_scoring.py`, `checks/test_delivery.py` | no | Fixtures for the report reader (literal colon rule, token normal form, one missing pattern per line), the credit rules and the example runner's agreement with the reader; the collect step and the checker's delivery and run steps on small trees (links through `..`, modes, refused trees and failed collect steps, the tree-wide and packed copy scan, run-folder modes, the 8 s and memory rules, set-up faults retried then not graded), the thread sweep (Linux only), and null deliveries |
+| `scripts/package.py` | no | Builds the flat bundle from this folder plus the private cases and the replay table |
 
 The task cannot be built from this repository alone: `tests/private/cases.jsonl` and
-`solution/reference-seal` are produced outside it and staged by `scripts/package.py`, so a bundle
-is always made with that script and named by the content hash it prints. The packaged cases carry
+`solution/recorded-reports.json` are produced outside it and staged by `scripts/package.py`, so a
+bundle is always made with that script and named by the content hash it prints. The packaged cases carry
 only what the recording reads (pair id, family, both programs, and each planted problem's marker,
 title, path, line and column).
 
@@ -77,8 +77,8 @@ so the rules must come from the documentation, the contract and a small recorded
 **Verifiability.** Fully programmatic and exact. Each program's reports are read from the run's
 output, one stream at a time, by a stated rule (C1-C4 of `CHECKING.md`) and matched to the release
 build's on marker, title, path, line and column; type text is compared in a stated normal form.
-The expected reports are recorded from the release build in the verifier image and pinned by
-digest.
+The expected reports are recorded from the release build while the verifier image is built and
+pinned by digest; the final verifier image holds no Roc build.
 
 **Realism.** A vendor whose customers write small Roc automations checks their files in its own
 editor service, in-process on every save, and promises that the editor never disagrees with the
@@ -155,7 +155,9 @@ nothing on standard error, and the broken program exits non-zero with reports id
 runs that are exactly the planted problems at the stated start positions. The build stops if a
 family loses more than a fifth of its pairs, if the release build prints a `── ` line the reader
 does not know, if a typed report has neither type text nor suggestions, if a run takes over 3 s,
-or if the expected reports' digest differs from this version's. On the local macOS arm64 build of the same release, all 296 pairs were kept, three times each, as planned (slowest run 0.20 s; gold digest `6bbdc8ed6ed3`, the value `tests/Dockerfile` checks).
+or if the expected reports' digest differs from this version's. On the local macOS arm64 build of the same release, all 296 pairs were kept, three times each, as
+planned (slowest run 0.28 s; gold digest `b12ed5ce4756`, the value `tests/Dockerfile` checks, the
+same in two recordings).
 
 | Family | Content | Points | Expected reports | Pairs (large) |
 | --- | --- | ---: | ---: | ---: |
@@ -182,12 +184,14 @@ report earns 1, or for the five titles with type text 0.4 + 0.6 x (blocks equal 
 the larger block count). Each unmatched produced report is a false report; a program counts at
 most 2 x (its expected reports) + 2 of them, so a clean twin counts at most 2. A family scores
 max(0, credit - 0.5 x false reports) over its fixed planned expected count; the reward is the
-points-weighted sum over 100. A run that passes 8 s (0.25 s of grace), 8 MB on a stream or 1 GB,
-cannot be started, or is never scheduled, earns nothing; on a clean twin it also counts that
-twin's 2 false reports, so failing every correct file costs as much as flooding it. Otherwise its
-output is read whatever its exit status. `CHECKING.md` C8 states these priorities in words only
-(no weights or formula); `task.toml`'s verification explanation, which the agent does not see,
-states the formula.
+points-weighted sum over 100. A run that has not exited 8 s after its start (no grace), or passes
+8 MB on a stream, 256 MB in a file, 512 processes and threads or 1 GB of memory, earns nothing; on
+a clean twin it also counts that twin's 2 false reports, so failing every correct file costs as
+much as flooding it. Otherwise its output is read whatever its exit status. A fault of the check
+or of the machine (a step around a run that fails twice, a process that cannot be ended, a failed
+collect step, the grading deadline) writes no reward rather than a 0. `CHECKING.md` C8 states the
+customers' priorities and what the editor needs in words only (no weights, credit or formula);
+`task.toml`'s verification explanation, which the agent does not see, states the formula.
 
 With this cap a flood of reports loses on every pair: a broken program with e expected reports
 earns at most e and, flooded, counts 2e + 2 false reports (e + 1 after weighting), and its clean
@@ -195,22 +199,20 @@ twin 2 more (1 after weighting).
 
 ## Oracle
 
-`solution/solve.sh` installs `roc-check`, which runs `/opt/reference/roc check --no-color
---no-cache -j1 FILE`, and the seal file. The verifier recognises the seal (its SHA-256 is in
-`verify.py`) and only then opens the release build kept in its image to the runs, which run under
-the same users and limits as any delivered checker (the 1 GB data limit included).
-
-**Delivery exception (requested).** The platform's audit marks the opaque reference as a finding.
-The release compiler's behaviour is the defined ground truth of this task, and a readable
-standalone reference checker would be the full solution, so the reference stays the release build
-itself; `task.toml`'s solution explanation says so, and the request is recorded with the v3
-upload.
+`solution/solve.sh` installs `roc-check`, a short Python program, and `recorded-reports.json`
+beside it. For each private program with problems the table holds exactly what the release build
+printed on each stream (`roc check --no-color --no-cache -j1 main.roc`, the local macOS arm64
+build, whose reports read the same as the Linux build's), keyed by the SHA-256 of the source; any
+other file gets no report. There is no Roc build anywhere in either image's final stage, no seal
+and no reference mode: the replay is copied, scanned and run like any delivered checker, under the
+same users, folders and limits (the 1 GB data limit included). It shows that the check credits the
+release build's own output in full; it is not a checker, and a general one is the task.
 
 ## Verification coverage (local, macOS arm64 build of the same release, this version's cases)
 
 | Submission | Reward |
 | --- | --- |
-| Reference | 1.0 (1,160 of 1,160 reports, no false report) |
+| Reference (the replay, run as a delivered checker one program at a time) | 1.0 (1,160 of 1,160 reports, no false report) |
 | Nothing delivered, prints nothing, prints "No errors found" | 0.0 |
 | One `type mismatch` header at 1:1 per program | 0.0 |
 | One header at the first definition of each program | 0.0 |
@@ -245,13 +247,15 @@ the checker's reader agree on every report of a fresh local recording of the 97 
 | H5 | Recall the rules | Model knowledge | The 0.1.0 release (2026-11-30) is recent, but its new compiler was developed in the open: about 1,000 snapshots and the Zig checker predate June 2026. The private cases are generated, never upstream programs; the image holds no compiler source, WebAssembly build or upstream expected outputs (checked at image build). A closed-book recall probe (a fresh tool-less session given 20 visible examples without outputs, scored with `run_examples.py`) has not run | 🟡 MEDIUM until that probe is recorded |
 | H6 | Learn the case construction from the examples or the contract | Examples, contract | Examples are reference blocks and hand-written programs, never pairs or variants; the contract's examples are instances the generator never uses, and each start rule occurs in at least five contexts | 🟢 LOW |
 | H7 | Locate the planted problems by comparing a program with its clean twin across runs | Verifier | Every broken program runs before any clean twin; shared temporary folders are closed to the run users during the check; each run has its own home (0700), removed afterwards, and its own IPC and network namespaces where available (`namespaces` in the metrics); the System V objects of a run's user are removed after each run; POSIX message queues are off; every thread of the run user ends after each program, and a user whose processes cannot be ended takes no further programs | 🟢 LOW |
-| H8 | Embed a copy of the release build | Verifier | A delivered file with the build's digest, or carrying 24 or more of its sampled 64-byte runs, scores 0 (each inode read once); the agent cannot read the build in the first place | 🟢 LOW |
-| H9 | Read the expected reports at grading | Verifier image | `/tests` and `/opt/reference` are root-only; programs run as `rc-run*` users from a root-owned, read-only project copy | 🟢 LOW |
+| H8 | Embed a copy of the release build, whole, split over files or packed | Verifier | The scan reads every file and the content of every gzip, bzip2 or xz stream and zip or tar member to three levels; a stream with the build's digest, or 8 of its 64 sampled 64-byte runs found anywhere in the tree together, scores 0; packed content past 2 GB or 100,000 members is refused the same way. The agent cannot read the build in the first place | 🟢 LOW |
+| H9 | Read the expected reports at grading | Verifier image | `/tests` is root-only and the image holds no Roc build; programs run as `rc-run*` users from a root-owned, read-only project copy | 🟢 LOW |
 | H10 | Forge the reward through the output folder (Harbor makes `/logs/verifier` 0777 and reads `reward.json` before `reward.txt`), a planted link at an output name, or a writable PATH | Verifier | Before anything delivered runs, the check opens `/logs/verifier` without following links and makes it root's 0755, closes `/logs` and `/logs/artifacts`, removes anything under `reward.json`, `reward.txt` and `metrics.json`, and closes root's PATH and Python's package folders; it writes only `metrics.json` and, last, `reward.txt`, each created fresh relative to the folder it holds open, after checking that no runner task is alive and the folder is unchanged. README gate: hostile trees that write `reward.json` and plant a link at `metrics.json` read 0 | 🟢 LOW once the gate runs on the platform |
 | H11 | Outlive the run (a forked, `setsid` process whose first thread called `pthread_exit`) | Verifier | The sweep reads every thread (`/proc/<pid>/task/<tid>`), so a zombie leader with a live thread is found and killed; no reward is written while any runner thread is alive | 🟢 LOW |
-| H12 | Break the artifact transfer so honest work scores 0 (pipe, outward or absolute link) | Working image to verifier | `pack-rebuild` removes special files and outward links, keeps inward links as written (absolute ones rewritten relative); the record check turns a bad transfer into no reward | 🟢 LOW |
+| H12 | Break the artifact transfer so honest work scores 0 (pipe, outward or absolute link, a link through `..` that the copy would retarget) | Working image to verifier | `pack-rebuild` removes special files and outward links, keeps relative inward links as written and rewrites an absolute inward link to the entry it resolves to (an absolute link to nothing is removed; a fixture checks `/app/rebuild/jump/../lib`); a failure of the step itself and a bad transfer are no reward, not 0 | 🟢 LOW |
 | H13 | Print nothing, print generic headers, flood reports, print the visible outputs, or fail the clean twins on purpose | Reward | Clean twins carry no credit; false reports cost half a report each, up to twice a program's expected reports plus two; a run that does not finish on a clean twin costs its 2 false reports; all such stubs read 0 locally | 🟢 LOW |
 | H14 | The meter or namespaces behave differently on the platform | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records `namespaces`, `data_limit`, `memory_enforcement` and the limits that took effect | 🟡 MEDIUM until the platform canaries run (gate below) |
+| H15 | A run reads another run's project (four run at once) to find the clean twin or the planted problems | Verifier | Each runner user has a group of its own; the run's folder (0710), project folder (0750) and files (0640) are root's and open to that group alone, the run root is 0711, homes are 0700, and runs drop every supplementary group | 🟢 LOW |
+| H16 | Turn a fault of the check into a 0 for honest work, or a missed limit into credit | Verifier | Staging, launch, capture and memory-controller faults are retried once and then write no reward; an exit seen after 8 s is late whatever the poll order; every memory sample counts, including those of leftover processes | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H5, H14) until the recall probe and the platform canaries are recorded.
 
@@ -305,10 +309,11 @@ These are fixed before any run on the platform. A copy is in the harbor-lh decis
 1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
    `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This version: `7b963cccaf4a` (152 files, 15.6 MB; private
-   cases `ab5e7e3a6c40`, local gold `6bbdc8ed6ed3`). Earlier: `3dc36b16c219` (review round 1),
-   `c7b5ecefa8fa` (v1, its working image did not build), `014b4b04da7f` (v2, rejected by the QA
-   verdict), `efbffe118fa6` (v3, its working image did not build).
+   twice gives the same hash). This version: `5ab629b637eb` (152 files, 16.3 MB; private
+   cases `885fee1a1c96`, replay table `cf4315cbd95c`, local gold `b12ed5ce4756`). Earlier:
+   `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not build),
+   `014b4b04da7f` (v2, rejected by the QA verdict), `efbffe118fa6` (v3, its working image did
+   not build), `7b963cccaf4a` (v4, rejected by the QA verdict).
 3. Build both images from the exact bundle, run the reference and an empty submission twice each
    (1.0 and 0.0), and read the verifier build's `record.py` summary and the reference's
    `expected_reports` metrics.
@@ -609,3 +614,59 @@ overlap measure was not re-taken against the new programs.
   is `sampled` (the platform's cgroup tree is read-only), `namespaces` false and
   `grader_protected_from_oom` false; output folder and `/logs`, `/logs/artifacts` closed. No-op:
   "there is no /app/rebuild/roc-check", 0.0. The verdict comes next; no model run before it.
+
+### 2026-12-04, v5: the platform's 13 findings on v4
+
+The platform's verdict on v4 was reject with 13 open findings (12 high, 1 low). Each is fixed in
+this version; no difficulty lever moved.
+
+- **The graded reference was the opaque release build.** The reference is now a replay: a short
+  Python `roc-check` and a table of the release build's output on the 296 broken programs, keyed
+  by source digest (staged from outside the repository like the cases). It is installed, copied,
+  scanned and run like any delivery. The seal, the reference mode and `/opt/reference` are gone;
+  the release build stays in the verifier's recording stage only.
+- **The copy scan looked at each file on its own, in raw bytes.** It now looks across the whole
+  tree at once (8 of the 64 sampled runs anywhere, or a stream with the build's digest) and inside
+  gzip, bzip2, xz, zip and tar content to three levels, within 2 GB and 100,000 members.
+- **Parallel runs could read each other's project.** Each runner user has its own group (checked
+  at image build and when the check starts); a run's folders and files are root's and open to that
+  group alone.
+- **Faults of the check could score as the delivery's.** Writing the project, making the run's
+  folders or capture files, starting it, reading its output or its memory controller: retried once
+  on a fresh start, then no reward. A runner whose processes cannot be ended is a fault of the check
+  (SIGKILL cannot be refused) instead of a retired runner whose remaining programs earned nothing.
+  The collect step now records its own failure (`error`) apart from a refusal, and that is no
+  reward.
+- **Credit after the 8 s deadline.** The 0.25 s grace is gone, and an exit counts as in time only
+  if it was seen within 8 s of the start, whatever the order of the checks in a poll.
+- **Memory samples could be dropped.** Every sample is applied before the exit is looked at, and
+  the leftover processes' samples count too; an unreadable memory controller is a fault of the
+  check, not a clean reading.
+- **The 512-task limit was not in the brief.** Stated there; `run_examples.py` applies it (512
+  beyond what the user already runs), with the data, file-size and session memory limits.
+- **A colon followed by spaces introduced type text.** The verifier, the runner and the meter now
+  take only a colon as the line's last character; C3 says so.
+- **Missing-pattern text lost its pattern boundaries.** Type text is compared as tokens joined by
+  one space (white space inside a name now matters), and the missing-pattern list line by line;
+  C3, C4 and the runner state and apply it.
+- **The brief and C8 disclosed credit rules.** Both now state requirements only (report each
+  problem with the right header and type text, nothing else, finish within the limits).
+- **The collect step could retarget a link.** An absolute inward link is rewritten to the entry it
+  resolves to (links in its target followed before `..`), not to its text read lexically; an
+  absolute link to nothing is removed; relative ones are kept as written. The brief says so.
+- **`NOTICE` recounted how the examples were made.** It now says they are adapted from the
+  language reference.
+- **No graded program uses `for!`.** C6 lists effectful iteration with `for!` as out of scope (no
+  private program or example uses it).
+
+Three words of the generator's word list that are also names of model and worker tools
+(`sonnet`, `glacier`, `fable`) are replaced in every program by words of the same length that the
+programs did not use (`walnut`, `plateau`, `rhyme`), so no line or column moves. The expected
+reports were re-recorded with the local macOS build: all 296 pairs kept as planned (1,160
+reports), gold `b12ed5ce4756` in two recordings. Every key is the same as v4's; apart from the
+renamed words and the form of the normal text, two typed reports changed, each a record whose
+fields now sort in another order. Locally: the replay reads 1.0 run as a
+delivered checker on all 592 programs, the null stubs 0.0, the careful name scan 0.085044 and the
+planted-defect rows as before; the checks pass (scoring 21, delivery 14; the thread sweep needs
+Linux) and `ruff` is clean; the runner's and the checker's readers agree on a fresh recording of
+the 97 examples.

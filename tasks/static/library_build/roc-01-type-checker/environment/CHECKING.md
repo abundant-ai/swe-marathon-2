@@ -28,8 +28,8 @@ from both streams, each stream on its own: a report's text runs from its header 
 header or summary line on the same stream, and a report printed on both streams is read twice.
 Any other line, whatever it starts with, is part of the report above it. It does not read the
 summary line, the exit status, the prose, the source excerpt or the carets under it, and it does
-not read the order of the reports. It reads at most 8 MB of each stream; a run that prints more
-on either one is treated as a run that did not finish (C8).
+not read the order of the reports. It reads at most 8 MB of each stream, so a run must print no
+more than that on either one (the brief's limits).
 
 ## C2. Titles and where each report starts
 
@@ -145,13 +145,15 @@ the first character of the qualified name.
 ## C3. Type text
 
 For the titles marked "types" in C2, the editor reads the report's type text: its blocks, in the
-order printed. A block starts right after a line that ends in a colon and starts in column 1 (with
-neither a space nor a tab before it), with at most one blank line between them; it is the run of
-lines indented by four or more spaces that follows, and it ends at its first blank line or at a
-line indented by fewer than four spaces. A block whose first line starts with `- ` is a list of
-suggestions, not type text. Some reports of these titles print no type text at all (a field
-name that is not in the record prints only suggestions, and two literals of different kinds that
-nothing else gives a type print none); their type text is empty. For example, in
+order printed. A block starts right after a line whose last character is a colon (nothing after
+it, not even a space; a carriage return before the line break is not part of the line) and that
+starts in column 1 (with neither a space nor a tab before it), with at most one blank line between
+them; it is the run of lines indented by four or more spaces that follows, and it ends at its
+first blank line or at a line indented by fewer than four spaces. A block whose first line starts
+with `- ` is a list of suggestions, not type text. Some reports of these titles print no type
+text at all (a field name that is not in the record prints only suggestions, and two literals of
+different kinds that nothing else gives a type print none); their type text is empty. For
+example, in
 
     It has the type:
 
@@ -161,10 +163,13 @@ nothing else gives a type print none); their type text is empty. For example, in
 
         I64 -> I64
 
-the type text is `I64 => I64` then `I64 -> I64`. The editor compares type text in a normal form,
-so these never matter: line breaks and spaces, a comma right before a closing bracket, and the
-names of type variables as long as the same variable has the same name everywhere in the report.
-Everything else does. Types print as follows:
+the type text is `I64 => I64` then `I64 -> I64`. The editor compares type text in a normal form
+made of tokens (a name, a run of digits, or any other single character that is not white space),
+so these never matter: line breaks and spaces between tokens, a comma right before a closing
+bracket, and the names of type variables as long as the same variable has the same name everywhere
+in the report. Everything else does, including white space inside a name or a number (which makes
+two tokens of it) and, in a list of missing patterns (C4), which line each pattern is on. Types
+print as follows:
 
 - Builtin and nominal types by name: `Str`, `Bool`, `I64`, `U8`, `Dec`, `List(Str)`,
   `Try(I64, [ListWasEmpty])`, and a nominal type `Ledger` by its name, never by its backing type.
@@ -215,6 +220,8 @@ and `Circle(r) = shape`, where `shape` is a `[Circle(Dec), Square(Dec)]`, prints
             Square(_)
 
 so the type text is `Priority` then `Urgent`, and `[Circle(Dec), Square(Dec)]` then `Square(_)`.
+Each missing pattern is on a line of its own, and the list is compared line by line, in order: two
+patterns on one line, or one pattern split over two lines, is a different list.
 A missing pattern prints as a tag with its payloads as `_` (`Circle(_)`, `Err(_)`), `[]` or `[_]`
 for list lengths, `False` for a Boolean, and `_` where only a catch-all would do (numbers,
 strings).
@@ -249,7 +256,8 @@ error produces no second report). Correct files produce no report at all.
   has its inferred type, generalised, `where` clause included, and calls to it are checked
   against that type.
 - Out of scope: imports of other modules or files, packages, platforms, `expect`, `crash`, `dbg`,
-  `var`, `return`, and anything whose report would come from code run at compile time.
+  `var`, `return`, effectful iteration with `for!` (and `stream` and `next!`), and anything whose
+  report would come from code run at compile time.
 
 ## C7. The licensed build
 
@@ -283,9 +291,7 @@ other kind of problem in C2 matters too, each less: effects, generalisation, rec
 numbers, names, and the problems of plain files whose functions are all annotated and use only
 plain types (`Str`, `I64`, `Bool`, lists of them, closed records and tags without payloads).
 
-- A report with the right header counts for that problem; for the titles with type text, how much
-  of its type text is printed the same matters as well.
-- A report the release build would not print counts against the file.
-- A run that does not finish within its limits (C1 and the brief), or cannot be started, counts as
-  wrong: it earns nothing on a file with problems, and on a correct file it counts as wrong
-  reports would. Otherwise what it printed is read whatever its exit status.
+On every file the editor needs each problem's report with the release build's header and, for
+the titles with type text, its type text printed as the release build prints it; no report the
+release build would not print; and a run that finishes within its limits (C1 and the brief). What
+a finished run printed is read whatever its exit status.

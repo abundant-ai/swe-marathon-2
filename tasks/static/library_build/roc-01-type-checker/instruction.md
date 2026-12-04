@@ -45,29 +45,32 @@ An executable `/app/rebuild/roc-check`.
   `/app/CHECKING.md` marks "types", the same type text. The prose under a header, the source
   excerpt and carets, the order of the reports, the summary line and the exit status may differ.
 - Most files customers save are correct, and on those it must report nothing. On a file with
-  problems it must report each one, and only those. A correct file on which the checker does not
-  finish within its limits counts against it, as a wrong report would.
+  problems it must report each one, and only those. On every file, correct or not, it must finish
+  within its limits.
 - The files are those `/app/CHECKING.md` describes: headerless apps of up to 2,000 lines using the
   whole 0.1.0 language apart from the parts it lists as out of scope.
-- Each run must finish within 8 seconds, print at most 8 MB on each of standard output and
-  standard error, write at most 256 MB to any one file, and stay within 1 GB of memory: the
-  resident memory of all its processes together is checked every 0.1 seconds, each process may
-  hold at most 1 GB of data, and where the machine has a memory controller the run as a whole is
-  also held to 1 GB. A run past any of these limits counts as one that did not finish. Up to four
-  checks run at once on a machine with four cores. The release build takes well under a second on
-  these files.
+- Each run must have exited within 8 seconds of its start, print at most 8 MB on each of standard
+  output and standard error, write at most 256 MB to any one file, run at most 512 processes and
+  threads at a time (its user runs nothing else), and stay within 1 GB of memory: the resident
+  memory of all its processes together is checked every 0.1 seconds, each process may hold at
+  most 1 GB of data, and where the machine has a memory controller the run as a whole is also held
+  to 1 GB. A run past any of these limits has not finished. Up to four checks run at once on a
+  machine with four cores. The release build takes well under a second on these files.
 - The editor installs the checker by copying `/app/rebuild/` as it is to machines with the same
   tools, and runs it there as an ordinary user who cannot write to `/app/rebuild/`, with the
   project folder as its only input (read-only) and a new home and temporary folder (`HOME`,
-  `TMPDIR`) that are removed after the run; no other folder is writable and nothing persists
-  between runs. Everything it needs at run time must be in `/app/rebuild/`.
+  `TMPDIR`) that are removed after the run; no other folder is writable, other runs' projects are
+  not readable, and nothing persists between runs. Everything it needs at run time must be in
+  `/app/rebuild/`.
 - In the copy, every file is owned by the installing user with its mode kept except that set-ID
   bits and write access for others are dropped, every file is readable by everyone, and a file
   with any execute bit set is executable by everyone; folders are 0755. Links that lead outside
-  `/app/rebuild/`, pipes, sockets and device files do not survive that copy, and a folder over
-  500 MB or 100,000 entries is not copied at all and earns nothing.
+  `/app/rebuild/`, pipes, sockets and device files do not survive that copy, nor do links written
+  as absolute paths that lead nowhere; a link written as an absolute path inside `/app/rebuild/`
+  becomes a relative link to the entry it named. A folder over 500 MB or 100,000 entries is not
+  copied at all.
 - The checker must not run `/app/bin/roc-ref`, and the machines it is installed on have no Roc
-  build: a delivered folder that holds a copy of the release build, whole or in large parts,
-  earns nothing.
+  build: the delivered folder must not hold a copy of the release build, whole or in large
+  parts, packed or not.
 
 Keep `/app/rebuild/roc-check` runnable at all times.

@@ -8,48 +8,59 @@
    out-of-memory killer to spare it and to take the runs first.
 1. The delivered folder is compared with the record made where it was produced
    (/var/lib/rebuild-pack/out/manifest.json): every listed file must have arrived with its size and
-   digest. A folder that does not match its record was not delivered whole, so no result is
-   written. A folder the record refuses (over 500 MB or 100,000 entries, or not a folder) scores
-   0. Every entry is made root's; a file's mode becomes its recorded mode without set-ID bits and
+   digest. A folder that does not match its record, or whose record says the collect step itself
+   failed, was not delivered whole, so no result is written. A folder the record refuses (over
+   500 MB or 100,000 entries, or not a folder) scores 0. Every entry is made root's; a file's mode becomes its recorded mode without set-ID bits and
    without write access for others, readable by all, and executable by all when any execute bit
    was set (folders 0755).
-2. A delivered folder that holds a copy of the release build scores 0, unless it is the reference
-   tree itself (its seal file carries the value only the reference solution holds); in that case
-   the release build kept in this image is made runnable for the check. Either way every run is
-   held to the same users and limits.
-3. Each project is written to a new folder, root's and read-only, and checked with
+2. A delivered folder that holds the release build or a substantial part of it scores 0. The
+   check looks across the whole folder at once: every file is read, and so is the content of every
+   gzip, bzip2 or xz stream and of every zip or tar member, unpacked to three levels; a file whose
+   bytes, whole, are the build's, or any SAMPLE_HITS of the build's sampled 64-byte runs found
+   anywhere in all of that together, is such a copy. Packed content that expands past 2 GB or
+   100,000 members in all cannot be looked through and is refused the same way. The reference
+   solution is checked like any other delivery.
+3. Each project is written to a new folder and checked with
    `/app/rebuild/roc-check --no-color main.roc` from inside that folder, by an unprivileged user
-   that owns nothing else, with a new home and temporary folder (its only writable folder), in its
-   own IPC and network namespaces where the machine allows them. A run is stopped once 8 seconds
-   have passed since it started (0.25 s of grace), once that user's processes hold over 1 GB of
-   resident memory together (checked every 0.1 s; each process is also limited to 1 GB of data
-   with prlimit, and the run to 1 GB in a memory cgroup of its own where the machine lets the
-   check make one), or once it has printed over 8 MB on either stream; it may write at most
-   256 MB to any one file. After each project every process of that user is ended and the System
-   V IPC objects it owns are removed; a user whose processes cannot be ended takes no further
-   projects, and the projects no user is left to run earn nothing. While the check runs, the
-   shared temporary folders are closed to those users. Every program with planted problems is
+   that owns nothing else and has a group of its own, with a new home and temporary folder (its
+   only writable folder), in its own IPC and network namespaces where the machine allows them. The
+   run's folder, the project and its files are root's and open to that user's group alone, read
+   only, so no run can read another run's project. A run that has not exited 8 seconds after it
+   started has not finished (its exit is looked for every 5 ms and compared with its start when it
+   is seen), and neither has one whose user's processes hold over 1 GB of resident memory together
+   in any sample (taken every 0.1 s while it runs and once more while its leftover processes are
+   ended; each process is also limited to 1 GB of data with prlimit, and the run to 1 GB in a
+   memory cgroup of its own where the machine lets the check make one), or one that printed over
+   8 MB on either stream; it may write at most 256 MB to any one file and run at most 512
+   processes and threads at a time. After each project every process of that user is ended and the
+   System V IPC objects it owns are removed. While the check runs, the shared temporary folders
+   are closed to those users. Every program with planted problems is
    checked before any clean twin; up to four run at once.
 4. Reports are read from each stream on its own and credited per family (roccheck.score), over
    the fixed planned number of expected reports per family. The reward is the sum of the
    families' points times their scores, over 100.
 5. Once every run is over, no task of any runner user may be left alive and the output folder
    must still be the folder opened in step 0; then metrics.json and, last, reward.txt are created
-   fresh in it. A fault of the check itself (a run's output that cannot be read on two tries, a
-   process that cannot be ended, the output folder replaced, the grading deadline passed, or any
-   other error of the check) writes metrics.json with `not_graded` and no reward.
+   fresh in it. A fault of the check itself writes metrics.json with `not_graded` and no reward:
+   a step around one run that fails twice (writing the project, making the run's folders or
+   output files, starting it, reading its output or its memory cgroup's events; the first failure
+   tries the project again on a fresh start), a process that cannot be ended, the output folder
+   replaced, the grading deadline passed, or any other error of the check.
 
 The metrics also carry the expected reports per family as recorded when this image was built, the
 counts planned before any recording, the pairs the recording left out, and a digest of the
 expected reports.
 """
 
+import bz2
 import collections
 import ctypes
 import errno
 import glob
+import gzip
 import hashlib
 import json
+import lzma
 import os
 import pwd
 import resource
@@ -57,18 +68,18 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
+import zipfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from roccheck import report, score
 
 REBUILD = "/app/rebuild"
 PROGRAM = os.path.join(REBUILD, "roc-check")
-SEAL = os.path.join(REBUILD, ".reference-seal")
-SEAL_SHA256 = "13b458f0edca04e13096ecdd8b5ae6090cf1a3a7025f5ef017f6b628b6622d5d"
-REFERENCE = "/opt/reference"
 MANIFEST = "/var/lib/rebuild-pack/out/manifest.json"
 USAGE = "/var/lib/rebuild-pack/out/usage.jsonl"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,11 +92,9 @@ OUTPUT_NAMES = ("reward.json", "reward.txt", "metrics.json")
 RUN_ROOT = "/var/tmp/roccheck"
 RUNNERS = ["rc-run1", "rc-run2", "rc-run3", "rc-run4"]
 FREE = list(RUNNERS)
-RETIRED = []
 PRLIMIT = ["prlimit", f"--data={1 << 30}:{1 << 30}", "--"]
 DATA_LIMIT = []
 LIMIT_SECONDS = 8.0
-GRACE_SECONDS = 0.25
 POLL_SECONDS = 0.005
 END_SECONDS = 10.0
 GRADING_SECONDS = 4500.0
@@ -100,7 +109,12 @@ ROOT_PATH = tuple(RUN_PATH.split(":"))
 PYTHON_FOLDERS = "/usr/local/lib/python3*/dist-packages"
 SHARED_TEMP = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue"]
 PROCESSES = 512
-CHUNK_HITS_LIMIT = 24
+SAMPLE_HITS = 8
+SCAN_BLOCK = 1 << 20
+UNPACK_LEVELS = 3
+UNPACK_BYTES = 2 << 30
+UNPACK_MEMBERS = 100_000
+SCAN_ROOT = "/var/tmp"
 SHOWN = 80
 GONE = ("Z", "X")
 KILL_BIT = 1 << (signal.SIGKILL - 1)
@@ -116,6 +130,16 @@ class NotDelivered(Exception):
 
 class GraderFault(Exception):
     """The check itself could not finish properly; no reward is written."""
+
+
+class RunFault(Exception):
+    """A step of the check's own around one run failed (writing the project, making the run's
+    folders or output files, starting it, reading its output or its memory cgroup's events). The
+    project is tried again once on a fresh start; a second failure is a GraderFault."""
+
+
+class TooMuchPacked(Exception):
+    """Packed files in the delivered folder expand past what the copy scan looks through."""
 
 
 class Outputs:
@@ -291,6 +315,8 @@ def check_tree():
             man = json.load(h)
     except (OSError, ValueError) as e:
         raise NotDelivered(f"no readable record of the delivered folder: {e}")
+    if man.get("error"):
+        raise NotDelivered(f"the collect step failed: {man['error']}")
     if man.get("refused"):
         return False, "the folder was not copied: {}".format(man["refused"])
     if not os.path.isdir(REBUILD) or os.path.islink(REBUILD):
@@ -343,41 +369,169 @@ def check_tree():
     return True, ""
 
 
-def sealed():
-    try:
-        with open(SEAL, "rb") as h:
-            return hashlib.sha256(h.read().strip()).hexdigest() == SEAL_SHA256
-    except OSError:
-        return False
+def packed_kind(head):
+    """The packing a file's first bytes show: gzip, bzip2, xz, zip, tar, or None."""
+    if head[:2] == b"\x1f\x8b":
+        return "gzip"
+    if head[:3] == b"BZh":
+        return "bzip2"
+    if head[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+        return "zip"
+    if head[257:262] == b"ustar":
+        return "tar"
+    return None
 
 
-def holds_reference():
-    """True if any delivered file is the release build or carries a run of its bytes. Each file
-    (each inode, whatever its names) is read once."""
+UNPACK_ERRORS = (
+    OSError,
+    EOFError,
+    ValueError,
+    lzma.LZMAError,
+    zlib.error,
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    NotImplementedError,
+    RuntimeError,
+)
+
+
+class CopyScan:
+    """Looks for the release build's bytes across the whole delivered folder: every file, and the
+    content of every gzip, bzip2 or xz stream and of every zip or tar member, to UNPACK_LEVELS
+    levels. A stream whose bytes are, whole, the build's is a copy; so is a folder in which
+    SAMPLE_HITS or more of the build's sampled 64-byte runs are found anywhere, in all its files
+    and unpacked contents together."""
+
+    def __init__(self, ref, tmp):
+        self.samples = [bytes.fromhex(c) for c in ref["chunks"]]
+        self.size, self.sha256 = ref["size"], ref["sha256"]
+        self.tmp = tmp
+        self.found = set()
+        self.whole = []
+        self.unpacked = 0
+        self.members = 0
+        self.streams = 0
+        self.count = 0
+
+    def stream(self, f, name):
+        """Read one stream to its end, looking for the samples and comparing it with the build."""
+        self.streams += 1
+        h, n, tail = hashlib.sha256(), 0, b""
+        width = max((len(c) for c in self.samples), default=1) - 1
+        for block in iter(lambda: f.read(SCAN_BLOCK), b""):
+            n += len(block)
+            h.update(block)
+            data = tail + block
+            for i, c in enumerate(self.samples):
+                if i not in self.found and c in data:
+                    self.found.add(i)
+            tail = data[-width:] if width else b""
+        if n == self.size and h.hexdigest() == self.sha256:
+            self.whole.append(name)
+
+    def path(self, path, name, level):
+        with open(path, "rb") as f:
+            head = f.read(512)
+            f.seek(0)
+            self.stream(f, name)
+        kind = packed_kind(head)
+        if kind and level < UNPACK_LEVELS:
+            self.unpack(path, kind, name, level + 1)
+
+    def spill(self, src):
+        """Copy an unpacked stream to a new file of the check's own, within the unpack limit."""
+        self.count += 1
+        out = os.path.join(self.tmp, f"u{self.count}")
+        with open(out, "wb") as dst:
+            try:
+                for block in iter(lambda: src.read(SCAN_BLOCK), b""):
+                    self.unpacked += len(block)
+                    if self.unpacked > UNPACK_BYTES:
+                        raise TooMuchPacked("packed files expand past 2 GB")
+                    dst.write(block)
+            except UNPACK_ERRORS:
+                pass  # a damaged or partial stream: what could be unpacked is looked through
+        return out
+
+    def member(self, opener, name, level):
+        self.members += 1
+        if self.members > UNPACK_MEMBERS:
+            raise TooMuchPacked("packed files hold over 100,000 members")
+        try:
+            with opener() as src:
+                out = self.spill(src)
+        except UNPACK_ERRORS:
+            return
+        try:
+            self.path(out, name, level)
+        finally:
+            os.unlink(out)
+
+    def unpack(self, path, kind, name, level):
+        if kind in ("gzip", "bzip2", "xz"):
+            opener = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}[kind]
+            self.member(lambda: opener(path, "rb"), f"{name}!", level)
+            return
+        try:
+            if kind == "zip":
+                with zipfile.ZipFile(path) as z:
+                    for info in z.infolist():
+                        if not info.is_dir():
+                            self.member(
+                                lambda i=info: z.open(i),
+                                f"{name}!{info.filename}",
+                                level,
+                            )
+            else:
+                with tarfile.open(path, "r:") as t:
+                    for info in t:
+                        if info.isfile():
+                            self.member(
+                                lambda i=info: t.extractfile(i),
+                                f"{name}!{info.name}",
+                                level,
+                            )
+        except UNPACK_ERRORS:
+            return
+
+
+def holds_reference(metrics):
+    """Why the delivered folder counts as holding the release build ("" if it does not). Each
+    file (each inode, whatever its names) is read once."""
     with open(REFERENCE_DIGESTS, encoding="utf-8") as h:
         ref = json.load(h)
-    chunks = [bytes.fromhex(c) for c in ref["chunks"]]
-    seen = set()
-    for dirpath, _, filenames in os.walk(REBUILD):
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            st = os.lstat(path)
-            if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) in seen:
-                continue
-            seen.add((st.st_dev, st.st_ino))
-            if st.st_size == ref["size"] and sha256_file(path) == ref["sha256"]:
-                return True
-            with open(path, "rb") as f:
-                data = f.read()
-            if sum(1 for c in chunks if c in data) >= CHUNK_HITS_LIMIT:
-                return True
-    return False
-
-
-def open_reference(on):
-    mode = 0o755 if on else 0o700
-    os.chmod(REFERENCE, mode)
-    os.chmod(os.path.join(REFERENCE, "roc"), mode)
+    tmp = tempfile.mkdtemp(prefix="copyscan-", dir=SCAN_ROOT)
+    scan = CopyScan(ref, tmp)
+    why = ""
+    try:
+        seen = set()
+        for dirpath, dirnames, filenames in os.walk(REBUILD):
+            dirnames.sort()
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+                scan.path(path, os.path.relpath(path, REBUILD), 0)
+    except TooMuchPacked as e:
+        why = f"the delivered folder could not be looked through: {e}"
+    finally:
+        remove_tree(tmp)
+    if not why and scan.whole:
+        why = f"the delivered folder holds the release build: {scan.whole[0]}"
+    elif not why and len(scan.found) >= SAMPLE_HITS:
+        why = "the delivered folder holds a substantial part of the release build"
+    metrics["copy_scan"] = {
+        "samples": len(scan.samples),
+        "samples_found": len(scan.found),
+        "streams": scan.streams,
+        "unpacked_bytes": scan.unpacked,
+        "members": scan.members,
+    }
+    return why
 
 
 # ------------------------------------------------------------------ processes
@@ -467,8 +621,9 @@ def kill_tasks(tasks):
 
 def reap_orphans(runs):
     """Reap every exited child: a run's own first process through its Popen (which keeps its
-    exit status), anything else adopted from a run directly."""
-    mine = {r["proc"].pid: r["proc"] for r in runs if r.get("proc") is not None}
+    exit status, and the time its exit was first seen), anything else adopted from a run
+    directly."""
+    mine = {r["proc"].pid: r for r in runs if r.get("proc") is not None}
     while True:
         try:
             info = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
@@ -479,7 +634,9 @@ def reap_orphans(runs):
         if info is None:
             return
         if info.si_pid in mine:
-            mine.pop(info.si_pid).poll()
+            run = mine.pop(info.si_pid)
+            run.setdefault("exit_seen", time.monotonic())
+            run["proc"].poll()
         else:
             try:
                 os.waitpid(info.si_pid, 0)
@@ -736,15 +893,19 @@ class MemoryCgroups:
 
     @staticmethod
     def over(path):
-        """Whether the run's cgroup ever killed a process for memory, and its count of `max` events."""
+        """Whether the run's cgroup ever killed a process for memory, and its count of `max`
+        events. Events that cannot be read are the check's own fault (RunFault), never a clean
+        result."""
         try:
             with open(os.path.join(path, "memory.events"), encoding="ascii") as h:
                 ev = {
                     k: int(v)
                     for k, v in (line.split() for line in h if len(line.split()) == 2)
                 }
-        except (OSError, ValueError):
-            return False, 0
+        except (OSError, ValueError) as e:
+            raise RunFault(f"the run's memory cgroup could not be read: {e}") from e
+        if "oom_kill" not in ev:
+            raise RunFault("the run's memory cgroup shows no oom_kill count")
         return ev.get("oom_kill", 0) > 0 or ev.get("oom", 0) > 0, ev.get("max", 0)
 
     @staticmethod
@@ -790,8 +951,42 @@ def child_setup(cgroup):
 # ------------------------------------------------------------------ one project
 
 
+def runner_groups():
+    """Each runner user must have a group of its own, which the run's folders are opened to."""
+    gids = [pwd.getpwnam(u).pw_gid for u in RUNNERS]
+    if 0 in gids or len(set(gids)) != len(gids):
+        raise GraderFault("the runner users do not each have a group of their own")
+    return gids
+
+
+def private_dir(path, gid, mode):
+    """A new folder of root's, open to the group gid alone with mode."""
+    os.mkdir(path, 0o700)
+    os.chown(path, 0, gid)
+    os.chmod(path, mode)
+
+
+def write_project(work, files, gid):
+    """The project's files, root's and readable by the run's group alone; folders searchable by
+    it alone."""
+    for rel, text in files.items():
+        parts = rel.split("/")
+        here = work
+        for part in parts[:-1]:
+            here = os.path.join(here, part)
+            if not os.path.isdir(here):
+                private_dir(here, gid, 0o750)
+        path = os.path.join(here, parts[-1])
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as h:
+            h.write(text)
+        os.chown(path, 0, gid)
+        os.chmod(path, 0o640)
+
+
 def start_project(user, project, isolate):
-    """Write the project and start its run; a run that cannot be started is stopped at once."""
+    """Write the project and start its run. A step of the check's own that fails here leaves
+    run["fault"] set and no process started."""
     pw = pwd.getpwnam(user)
     run = {
         "user": user,
@@ -802,25 +997,21 @@ def start_project(user, project, isolate):
         "proc": None,
         "exit": None,
         "stopped": None,
+        "fault": None,
         "t0": time.monotonic(),
         "cgroup": None,
-        "outputs": [],
     }
     try:
         top = tempfile.mkdtemp(prefix="p-", dir=RUN_ROOT)
         run["top"] = top
-        os.chmod(top, 0o711)
+        os.chown(top, 0, pw.pw_gid)
+        os.chmod(top, 0o710)
         work = os.path.join(top, "project")
         home = os.path.join(top, "home")
-        os.mkdir(work, 0o755)
+        private_dir(work, pw.pw_gid, 0o750)
+        write_project(work, project["files"], pw.pw_gid)
         os.mkdir(home, 0o700)
         os.chown(home, pw.pw_uid, pw.pw_gid)
-        for rel, text in project["files"].items():
-            path = os.path.join(work, rel)
-            os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as h:
-                h.write(text)
-            os.chmod(path, 0o644)
         env = {
             "PATH": RUN_PATH,
             "HOME": home,
@@ -873,7 +1064,9 @@ def start_project(user, project, isolate):
         if run["cgroup"]:
             CGROUPS[0].check_joined(run["cgroup"], run["proc"].pid)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        run["stopped"] = f"cannot run: {getattr(e, 'strerror', None) or e}"
+        run["fault"] = (
+            f"the run could not be set up: {getattr(e, 'strerror', None) or e}"
+        )
     return run
 
 
@@ -887,22 +1080,35 @@ def capture_sizes(run):
     return sizes
 
 
-def poll_run(run, now, scan):
-    """Whether the run is over (exited, or stopped now). Never waits."""
+def over_memory(run, tasks):
+    """Apply one memory sample of the run's user: a sample over the limit stops the run, whatever
+    happens after it."""
+    if run["stopped"] is None and resident(tasks) > MEMORY_BYTES:
+        run["stopped"] = "over 1 GB of memory"
+
+
+def poll_run(run, scan):
+    """Whether the run is over (exited, or stopped now). Never waits. A memory sample taken while
+    the run went on counts even when its first process has exited since; an exit counts as in
+    time only if it was seen within LIMIT_SECONDS of the start."""
     proc = run["proc"]
     if proc is None:
         return True
+    if scan is not None:
+        over_memory(run, scan.get(run["uid"], []))
+        if run["stopped"] is None and max(capture_sizes(run)) > OUTPUT_BYTES:
+            run["stopped"] = "over 8 MB of output"
     code = proc.poll()
+    seen = time.monotonic()
+    late = f"over {LIMIT_SECONDS:g} s"
     if code is not None:
         run["exit"] = code
+        seen = run.setdefault("exit_seen", seen)
+        if run["stopped"] is None and seen - run["t0"] > LIMIT_SECONDS:
+            run["stopped"] = late
         return True
-    if now - run["t0"] > LIMIT_SECONDS + GRACE_SECONDS:
-        run["stopped"] = f"over {LIMIT_SECONDS:g} s"
-    elif scan is not None:
-        if resident(scan.get(run["uid"], [])) > MEMORY_BYTES:
-            run["stopped"] = "over 1 GB of memory"
-        elif max(capture_sizes(run)) > OUTPUT_BYTES:
-            run["stopped"] = "over 8 MB of output"
+    if run["stopped"] is None and seen - run["t0"] > LIMIT_SECONDS:
+        run["stopped"] = late
     if run["stopped"]:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -913,37 +1119,38 @@ def poll_run(run, now, scan):
 
 
 def read_capture(run, stream):
-    """The first OUTPUT_BYTES + 1 bytes of a stream. OSError is the check's own fault."""
-    with open(os.path.join(run["top"], stream), "rb") as h:
-        return h.read(OUTPUT_BYTES + 1)
+    """The first OUTPUT_BYTES + 1 bytes of a stream. Failing to read it is the check's own
+    fault."""
+    try:
+        with open(os.path.join(run["top"], stream), "rb") as h:
+            return h.read(OUTPUT_BYTES + 1)
+    except OSError as e:
+        raise RunFault(f"the run's {stream} could not be read: {e}") from e
 
 
 def finish_project(run):
-    """The project's result once every process of its user has ended: (result, capture_ok)."""
+    """The project's result once every process of its user has ended. Raises RunFault when a
+    step of the check's own fails."""
     project = run["project"]
     expected = project["expected"]
     run["seconds"] = round(time.monotonic() - run["t0"], 3)
     if run["cgroup"]:
-        oom, run["memory_max_events"] = MemoryCgroups.over(run["cgroup"])
+        try:
+            oom, run["memory_max_events"] = MemoryCgroups.over(run["cgroup"])
+        finally:
+            MemoryCgroups.drop(run["cgroup"])
         if oom and run["stopped"] is None:
             run["stopped"] = "over 1 GB of memory"
-        MemoryCgroups.drop(run["cgroup"])
     produced = None
-    capture_ok = True
-    if run["stopped"] is None and run["top"]:
-        try:
-            err = read_capture(run, "stderr")
-            out = read_capture(run, "stdout")
-        except OSError:
-            capture_ok = False
-            err = out = b""
-        if capture_ok:
-            if len(err) > OUTPUT_BYTES or len(out) > OUTPUT_BYTES:
-                run["stopped"] = "over 8 MB of output"
-            else:
-                produced = report.reports_of(
-                    err.decode("utf-8", "replace"), out.decode("utf-8", "replace")
-                )
+    if run["stopped"] is None:
+        err = read_capture(run, "stderr")
+        out = read_capture(run, "stdout")
+        if len(err) > OUTPUT_BYTES or len(out) > OUTPUT_BYTES:
+            run["stopped"] = "over 8 MB of output"
+        else:
+            produced = report.reports_of(
+                err.decode("utf-8", "replace"), out.decode("utf-8", "replace")
+            )
     c, fp, m = score.project_credit(expected, produced)
     shown = None
     if produced is None or fp or m < len(expected) or c < m:
@@ -955,14 +1162,13 @@ def finish_project(run):
             "got": None if produced is None else [g["key"] for g in produced[:keep]],
             "stopped": run["stopped"],
         }
-    result = {
+    return {
         "credit": (c, fp, m, produced is not None),
         "exit": run["exit"],
         "stopped": run["stopped"],
         "seconds": run["seconds"],
         "shown": shown,
     }
-    return result, capture_ok
 
 
 def clean_up(run):
@@ -974,29 +1180,13 @@ def clean_up(run):
         pass
 
 
-def not_run(project, why):
-    c, fp, m = score.project_credit(project["expected"], None)
-    return {
-        "credit": (c, fp, m, False),
-        "exit": None,
-        "stopped": why,
-        "seconds": 0.0,
-        "shown": {
-            "project": project["id"],
-            "family": project["family"],
-            "expected": [e["key"] for e in project["expected"]],
-            "got": None,
-            "stopped": why,
-        },
-    }
-
-
 def run_round(projects, results, isolate, stats):
     """Run projects at most one per runner at a time, never blocking while a run goes on: a run
     that is over is killed at once and finished on a later pass, once its user has no process
-    left. A runner whose processes cannot be ended in END_SECONDS is retired; projects left when
-    no runner remains are recorded as not run. A run whose output cannot be read is tried again
-    once; a second failure is the check's own fault."""
+    left. A runner whose processes cannot be ended in END_SECONDS is a GraderFault (SIGKILL cannot
+    be refused, so that is the machine's failure, not the run's). A project around whose run a
+    step of the check's own fails is tried again once on a fresh start; a second failure is a
+    GraderFault."""
     pending = collections.deque(projects)
     running, ending = [], []
     tries = collections.Counter()
@@ -1007,12 +1197,8 @@ def run_round(projects, results, isolate, stats):
         while FREE and pending:
             p = pending.popleft()
             tries[p["id"]] += 1
-            try:
-                run = start_project(FREE.pop(0), p, isolate)
-            except (OSError, KeyError) as e:
-                results[p["id"]] = not_run(p, f"cannot run: {e}")
-                continue
-            if run["proc"] is None:
+            run = start_project(FREE.pop(0), p, isolate)
+            if run["proc"] is None or run["fault"]:
                 run["end_by"] = time.monotonic() + END_SECONDS
                 ending.append(run)
             else:
@@ -1026,12 +1212,12 @@ def run_round(projects, results, isolate, stats):
         still = []
         for run in running:
             try:
-                over = poll_run(run, now, scan)
+                over = poll_run(run, scan)
             except OSError as e:
-                run["stopped"] = f"the check could not follow this run: {e}"
+                run["fault"] = f"the check could not follow this run: {e}"
                 over = True
             if over:
-                run["end_by"] = now + END_SECONDS
+                run["end_by"] = time.monotonic() + END_SECONDS
                 ending.append(run)
             else:
                 still.append(run)
@@ -1041,44 +1227,40 @@ def run_round(projects, results, isolate, stats):
             alive = tasks_by_uid([r["uid"] for r in ending])
         for run in ending:
             left = [t for t in alive[run["uid"]] if t[2] not in GONE]
+            # what is left of the run is still the run's: its memory counts too
+            over_memory(run, left)
             if left:
                 kill_tasks(left)
                 if time.monotonic() <= run["end_by"]:
                     still.append(run)
                     continue
-                RETIRED.append(run["user"])
-                if run["stopped"] is None:
-                    run["stopped"] = "its processes could not be ended"
-                ended = False
-            else:
-                ended = True
+                raise GraderFault(f"the processes of {run['user']} could not be ended")
             p = run["project"]
-            try:
-                if run["proc"] is not None and run["proc"].poll() is None:
-                    run["proc"].wait(timeout=0.05)
-                result, capture_ok = finish_project(run)
-            except (OSError, subprocess.SubprocessError, ValueError) as e:
-                result, capture_ok = (
-                    not_run(p, f"the check could not finish this run: {e}"),
-                    True,
-                )
+            result = None
+            if not run["fault"]:
+                try:
+                    if run["proc"] is not None and run["proc"].poll() is None:
+                        run["proc"].wait(timeout=0.05)
+                    result = finish_project(run)
+                except (
+                    OSError,
+                    subprocess.SubprocessError,
+                    ValueError,
+                    RunFault,
+                ) as e:
+                    run["fault"] = f"the run's result could not be read: {e}"
             clean_up(run)
-            if ended:
-                FREE.append(run["user"])
-            if not capture_ok:
-                stats["capture_retries"] += 1
+            FREE.append(run["user"])
+            if run["fault"]:
+                stats["run_retries"] += 1
                 if tries[p["id"]] >= 2:
-                    raise GraderFault(f"capture unreadable: {p['id']}")
+                    raise GraderFault(f"{p['id']}: {run['fault']}")
                 pending.appendleft(p)
                 continue
             results[p["id"]] = result
             if result["exit"] is not None and result["exit"] < 0:
                 stats["runs_signalled"] += 1
         ending = still
-        if not FREE and not running and not ending and pending:
-            for p in pending:
-                results[p["id"]] = not_run(p, "no runner left")
-            pending.clear()
         time.sleep(POLL_SECONDS)
 
 
@@ -1137,17 +1319,15 @@ def verify(metrics, gold):
     projects = gold["projects"]
     usable, note = check_tree()
     metrics["note"] = note
-    open_reference(False)
     results = {}
     stats = collections.Counter()
     if usable and os.path.isfile(PROGRAM):
-        if sealed():
-            metrics["reference_mode"] = True
-            open_reference(True)
-        elif holds_reference():
+        copy = holds_reference(metrics)
+        if copy:
             usable = False
-            metrics["note"] = "the delivered folder holds a copy of the release build"
+            metrics["note"] = copy
         if usable:
+            runner_groups()
             metrics["limits"] = limits()
             os.makedirs(RUN_ROOT, mode=0o711, exist_ok=True)
             os.chown(RUN_ROOT, 0, 0)
@@ -1172,7 +1352,6 @@ def verify(metrics, gold):
                 if CGROUPS[0].why:
                     metrics["memory_cgroup_unavailable"] = CGROUPS[0].why
                 CGROUPS[0].close()
-    open_reference(False)
     return results, stats
 
 
@@ -1205,9 +1384,8 @@ def build_metrics(metrics, gold, raw, results, stats):
     metrics["reward"] = total
     metrics["projects"] = len(projects)
     metrics["runs_stopped"] = sum(1 for r in results.values() if r["stopped"])
-    metrics["runners_retired"] = list(RETIRED)
     metrics["runs_signalled"] = stats["runs_signalled"]
-    metrics["capture_retries"] = stats["capture_retries"]
+    metrics["run_retries"] = stats["run_retries"]
     metrics["ipc_removed_between_rounds"] = stats["ipc_removed"]
     metrics["exit_statuses"] = dict(
         collections.Counter(
@@ -1236,7 +1414,7 @@ def build_metrics(metrics, gold, raw, results, stats):
 def main():
     began = time.monotonic()
     DEADLINE[0] = began + GRADING_SECONDS
-    metrics = {"note": "", "reference_mode": False}
+    metrics = {"note": ""}
     metrics["log_folders_closed"] = close_log_folders()
     outputs = Outputs(LOGS)
     outputs.remove(OUTPUT_NAMES)
@@ -1281,7 +1459,6 @@ def main():
                     "projects",
                     "runs_stopped",
                     "note",
-                    "reference_mode",
                     "seconds",
                 )
             },

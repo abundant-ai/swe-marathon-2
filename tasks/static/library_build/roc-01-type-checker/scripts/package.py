@@ -5,13 +5,14 @@ usage: python3 -I scripts/package.py --private DIR [--output DIR] [--check-only]
 The bundle holds only what the task runner and the two images read: `task.toml`, `instruction.md`,
 `environment/` (its Dockerfile, the docs, the editor's contract, the example programs and their
 recorder and runner, the licence meter with its build-time checks, and the pack step), `tests/` (the checker, its Dockerfile,
-the recorder and the private case pairs) and `solution/` (`solve.sh`, `roc-check` and the seal).
-The README, `scripts/`, `checks/` and `experiment/` stay out.
+the recorder and the private case pairs) and `solution/` (`solve.sh`, `roc-check` and the
+recorded reports it replays). The README, `scripts/`, `checks/` and `experiment/` stay out.
 
 Needs, from the private folder (outside this repository): cases.jsonl (the case pairs) and
-reference-seal (the seal value whose SHA-256 tests/verify.py holds). Each pair is shipped with
-only what the recording reads: its id, family, the clean and broken programs, and each planted
-problem's marker, title, path, line and column.
+recorded-reports.json (the release build's output on each private program with problems, keyed by
+the SHA-256 of its source; the reference replays it). Each pair is shipped with only what the
+recording reads: its id, family, the clean and broken programs, and each planted problem's marker,
+title, path, line and column. Every program with problems must have its record.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives the same folder.
@@ -20,7 +21,6 @@ goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives
 import argparse
 import hashlib
 import json
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -57,22 +57,29 @@ def wanted(rel):
     return not (SKIP_PARTS.intersection(rel.parts) or rel.suffix == ".pyc")
 
 
+def check_replay(cases, replay):
+    """Every program with problems has its record in the replay table."""
+    table = json.loads(replay)
+    for line in cases.decode("utf-8").splitlines():
+        if line.strip():
+            pair = json.loads(line)
+            src = pair["broken"]["main.roc"].encode("utf-8")
+            if hashlib.sha256(src).hexdigest() not in table:
+                raise SystemExit(f"no recorded reports for {pair['pair']}/broken")
+
+
 def collect(private):
     cases = private / "cases.jsonl"
-    seal = private / "reference-seal"
-    for p in (cases, seal):
+    replay = private / "recorded-reports.json"
+    for p in (cases, replay):
         if not p.exists():
             raise SystemExit(f"missing {p}")
-    want = re.search(
-        r'SEAL_SHA256 = "([0-9a-f]{64})"', (TASK / "tests/verify.py").read_text()
-    ).group(1)
-    if hashlib.sha256(seal.read_bytes().strip()).hexdigest() != want:
-        raise SystemExit("the seal does not match tests/verify.py")
+    check_replay(cases.read_bytes(), replay.read_bytes())
     content = {
         "task.toml": (TASK / "task.toml").read_bytes(),
         "instruction.md": (TASK / "instruction.md").read_bytes(),
         "tests/private/cases.jsonl": export_cases(cases.read_bytes()),
-        "solution/reference-seal": seal.read_bytes(),
+        "solution/recorded-reports.json": replay.read_bytes(),
     }
     for top in ("environment", "tests", "solution"):
         for path in sorted((TASK / top).rglob("*")):
@@ -83,7 +90,7 @@ def collect(private):
                 path.is_file()
                 and wanted(rel)
                 and rel.parts[:2] != ("tests", "private")
-                and str(rel) != "solution/reference-seal"
+                and str(rel) != "solution/recorded-reports.json"
             ):
                 content[str(rel)] = path.read_bytes()
     return content

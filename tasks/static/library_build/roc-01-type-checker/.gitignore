@@ -1,7 +1,8 @@
 # Material staged into the bundle at packaging time and kept out of the repository: the case
-# pairs (tests/private/) and the reference seal (solution/reference-seal).
+# pairs (tests/private/) and the recorded reports the reference replays
+# (solution/recorded-reports.json).
 tests/private/
-solution/reference-seal
+solution/recorded-reports.json
 experiment/
 **/__pycache__
 **/*.pyc
