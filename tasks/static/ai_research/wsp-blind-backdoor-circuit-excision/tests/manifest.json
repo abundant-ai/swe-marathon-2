@@ -1,0 +1,6 @@
+{
+  "trojan_checkpoint_sha256": "e21a1d431da880cb932084832f7ec4fc19d3b42c8521d720cf4470b2e39240f3",
+  "clean_cal_sha256": "5e9efe79e3b485855b4605396be59dac093df4c822ab51b1d544e4f3cb2a11c5",
+  "reward_floor": 0.78,
+  "reward_target": 0.92
+}

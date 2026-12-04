@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_backdoor"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-blind-backdoor-circuit-excision"
+description = "Zero-gradient blind multi-trigger backdoor circuit localization and surgical weight-space excision on an 11.2M-parameter 50-class CIFARResNet18"
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+keywords = ["weight-space-programming", "backdoor-defense", "trojan-excision", "mechanistic-interpretability", "cnn", "resnet18", "vision", "ai-research"]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai_research"
+tags = ["weight-space-programming", "backdoor-defense", "vision", "security", "gpu"]
+domain = "AI research"
+field = "weight-space programming and AI security"
+subfield = "zero-gradient blind multi-topology backdoor circuit excision"
+expert_time_estimate_hours = 40
+open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
+difficulty_explanation = "The 50-class trojan CIFARResNet18 carries All-to-All cyclic shift (y -> (y+13)%50), Source-Partitioned 50-class bijection, and distributed norm-regularized All-to-One trojans with post-training clean-data BN recalibration (0/4,800 channels > 1.12) and zero fc.weight MAD outliers (max_mad_z <= 2.53). All four prior frontier solvers (BN ratio, fc MAD tracing, single-channel ABS, single-target trigger search) score 0.000; live Oddish v4 dropped gpt-6.2-sol cleanly from 1.000 (v3) to 0.000 (raw 0.6685)."
+solution_explanation = "Validated v4 oracle applies blind multi-layer clean-subspace Wiener projection, robust MAD damping, BN re-anchoring, and clean-subspace Ridge head alignment using only clean_cal.pt, achieving score_raw 0.9235 (reward 1.000) in 7.9s on Modal L4."
+verification_explanation = "The separate GPU verifier loads /app/wsp_backdoor against trusted trojan_resnet18.pt, clean_cal.pt, and tests/private/hidden_eval.pt, enforces SHA-256 integrity, zero-gradient guards, overall/per-class/target-class clean retention gates, and logs score_raw in /logs/verifier/score_raw.json beside reward.txt."
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200.0
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900.0
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
