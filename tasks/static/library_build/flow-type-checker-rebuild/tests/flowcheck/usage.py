@@ -24,7 +24,7 @@ import stat
 
 PROC = "/proc"
 SHM_DIRS = ("/dev/shm", "/dev/mqueue")
-SHM_ENTRIES = 20000
+SHM_ENTRIES = 100_000
 
 
 def _fields(path):
@@ -136,8 +136,10 @@ def memory(procs, pss=None):
 
 
 def shm_bytes(uid, dirs=SHM_DIRS, limit=SHM_ENTRIES):
-    """Allocated bytes of the files `uid` owns in the shared-memory folders (at most `limit`
-    entries are looked at; the checking program bounds how many a run can make)."""
+    """(allocated bytes of the files `uid` owns in the shared-memory folders, complete). The walk
+    looks at every entry there, whoever owns it, up to `limit`; past that it stops and `complete`
+    is False, and the checking program does not take the subtotal for the run's memory: so many
+    entries already break the runs' limit on files and folders."""
     total, seen = 0, 0
     for base in dirs:
         if not os.path.isdir(base) or os.path.islink(base):
@@ -146,7 +148,7 @@ def shm_bytes(uid, dirs=SHM_DIRS, limit=SHM_ENTRIES):
             for name in dirnames + filenames:
                 seen += 1
                 if seen > limit:
-                    return total
+                    return total, False
                 try:
                     st = os.lstat(os.path.join(dirpath, name))
                 except OSError:
@@ -156,7 +158,7 @@ def shm_bytes(uid, dirs=SHM_DIRS, limit=SHM_ENTRIES):
             dirnames[:] = [
                 d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))
             ]
-    return total
+    return total, True
 
 
 def open_unnamed(procs, devices):

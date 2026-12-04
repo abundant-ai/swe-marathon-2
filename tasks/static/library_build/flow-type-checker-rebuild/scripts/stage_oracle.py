@@ -82,9 +82,7 @@ macro_rules! tslib_patched_file {
     };
 }
 """,
-        """/// A library from `tslib/` with the Flow-specific changes applied: `tslib_patched/<name>.d.ts` is
-/// `tslib/<name>.d.ts` with Flow's changes in place (the tag's `tslib_patches/<name>.diff`, applied
-/// hunk by hunk as `apply_patch` applies it).
+        """/// A library from `tslib/` with the Flow-specific changes, read from `tslib_patched/<name>.d.ts`.
 macro_rules! tslib_patched_file {
     ($vis:vis $name:ident, $filename:literal) => {
         $vis static $name: LazyLock<String> = LazyLock::new(|| {

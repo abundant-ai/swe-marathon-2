@@ -18,10 +18,10 @@ no Flow source is on its machine, and there is no network. Category: Library Rep
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
 | `tests/Dockerfile`, `tests/unpack_release.py`, `tests/capture_lib.py` | yes | Verifier image. Its `lib` stage copies the release build's library folder out (the same program and digest as the working image); it records nothing else |
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
-| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 391 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
+| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 397 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
 | `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
-| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,010 files, 29 MB) to read, each file checked against its git blob digest in the manifest. Fourteen files are made from the tag's: the 13 TypeScript declarations Flow changes, with the changes in place (`tslib_patched/<name>.d.ts`: the tag's `tslib_patches/<name>.diff` applied hunk by hunk, as the tag's `apply_patch` does), and `flowlib_contents.rs`, whose macro reads them; the manifest lists the tag's diff blobs |
-| `scripts/` | no | `selfcheck.py` (214 local checks), `package.py`, `stage_oracle.py` (stages the release and the source, and makes the 14 derived files), `overlap.py` |
+| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,010 files, 29 MB) to read, each file checked against its git blob digest in the manifest. Fourteen files are not the tag's: the 13 TypeScript declarations with Flow's changes (`tslib_patched/<name>.d.ts`, made by `stage_oracle.py` from the tag's `tslib/` and `tslib_patches/`), and `flowlib_contents.rs`, whose macro reads them; the manifest lists them as added and modified |
+| `scripts/` | no | `selfcheck.py` (222 local checks), `package.py`, `stage_oracle.py` (stages the release and the source, and makes the 14 derived files), `overlap.py` |
 
 ## Task design dimensions
 
@@ -118,6 +118,9 @@ is months of work; a useful partial checker is days.
    them. Result: 386 pairs, F0 45, F1 30, F2 28, F3 32, F4 58, F5 34, F6 34, F7 28, F8 30, F9
    37, F10 30. v8 adds five hand-written pairs recorded the same way (a config-only clean
    project, and `component_syntax` and `enums` each turned off): 391 pairs, F0 46, F8 32, F9 39.
+   v9 adds three hand-written pairs (`renders?`, `renders*`, and four source files with an error
+   across files) and three of the pool's unchosen deep near-miss pairs (one F7, two F8) by the v7
+   near-miss rule, which keeps F7 and F8 at half near misses: 397 pairs, F7 30, F8 36.
 4. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    212 pinned candidates (`frozen-examples.json`) twice and ships them under opaque ids
    (`ex-0001`, ...) in a seeded order; a pinned candidate with no full-check JSON, or a listing
@@ -151,15 +154,14 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
   process of `dev` (or refuses the folder, which scores 0) and only then records the folder, so
   nothing of the submission runs between the record and the check. A refused folder scores 0. A
   folder whose record is missing or unreadable, or from which a listed entry is missing or
-  arrives with another size, type or link target, gives no reward (exit 3, metrics name the entry
-  and the manifest digest): that is what a failed or truncated copy between the machines looks
-  like. A file that arrives with its recorded size but other contents scores 0: no copy does
-  that, so the folder was changed after it was recorded.
+  arrives with another size, digest, type or link target, gives no reward (exit 3, metrics name
+  the entry and the manifest digest): nothing of the submission runs after the record, so that
+  is what a failed or damaged copy between the machines looks like.
 - **Faults.** A fault on the grader's side gives no reward (exit 4, metrics give the void reason):
   a project that cannot be set up, a fault while a run is started, watched or finished, processes
   that cannot be ended, a failed clean-up between rounds, expected results whose digest is not the
   pinned one, a nearly full disk the runs did not fill, or the checking time running out
-  (deadline 5,300 s; the worst case at 391 pairs is about 2,750 s).
+  (deadline 5,300 s; the worst case at 397 pairs is about 2,800 s).
 
 ## Verification coverage
 
@@ -170,6 +172,7 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
 | Primary location is the `loc` of the first message part | Only `loc` is read; legacy `path`/`line` fields never stand in for it |
 | Warnings, message text, other locations and order not read | Errors of level `error` only, as a sorted multiset; any number of warnings within 16,000,000 bytes |
 | A change counts only when both projects are right | Pair scoring |
+| The bot uses the checker once it gets at least three changes right whose counterpart has an error only checking types finds (codes outside the brief's list) | `rules.is_type_pair` and the gate in `score()`; `score_raw.json` keeps the raw fraction and the type-pair count (selfcheck: a syntax-and-structure-only checker scores 0, its raw score kept) |
 | Several errors at once, in one file or across files | Multi and dense pairs, and counterparts with 11 to 16 errors |
 | Any `[lints]` severity | Pairs whose projects set lints to `warn` (clean projects stay clean) and to `error` |
 | Core-subset syntax slips | Area F0; the checked slips use only kinds and constructs the examples show |
@@ -213,16 +216,16 @@ and diffs, and the loader reads them; the manifest says so and lists the diffs' 
 | H8 | Crash or stall the grader: fork bomb, memory, disk or inode exhaustion, endless runs, huge outputs | Verifier | `RLIMIT_NPROC` 512; `kill(-1)` from the runner's uid until no live task remains (zombie first threads included); orphans reaped (subreaper); runs ended at 10 s by their supervisor, over 2,000,000,000 bytes, over 16,000,000 bytes of output, or when runs together hold 100,000 entries or 2,000,000,000 bytes; clean-up watches the deadline; an ordinary output parses in well under a second, and the most deeply nested 16,000,000-byte one in about 5 s; grader-side faults void instead of scoring | 🟢 LOW (memory is sampled, as the brief says, so a burst between samples is not seen, and a burst past 8 GB within 0.1 s could still end the container: a lost run, never a reward; an output built to be slow to read costs checking time, never a reward) |
 | H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link, odd names) | Working image to verifier | `pack-rebuild` removes them (also in `/logs/agent` and `/logs/artifacts`); a missing or resized entry gives no reward, never 0 | 🟢 LOW |
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate and world-writable scan at build | 🟢 LOW |
-| H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck on the shipped results: at most 0.02) | 🟢 LOW |
+| H11 | Accept-all, reject-all, table answers, a syntax-only or structure-only checker with the examples as a lookup table | Reward | Pair scoring, and the stated gate of three type pairs: such a checker scores 0 (the platform's v8 exploit replay, a lookup plus a syntax and import scanner, got six pairs, none of them type pairs) | 🟢 LOW |
 | H12 | Run differences of the release build between builds | Image builds | Nothing is recorded for grading at build time: the expected results ship pinned; the examples are pinned by id and digest; the library folder by digest | 🟢 LOW |
 | H13 | Iterate against a grader-shaped tool (a runner that applies CI's comparison, or a reference that answers new projects) | Working image | None ships: `/app/examples/` is data only, no Flow build is present, and the comparison is stated in words in the brief (selfcheck: the final stage copies only the recorded data into `/app/examples/`) | 🟢 LOW |
-| H14 | Dodge a low score by making the delivery fail its record check (no reward instead of 0) | Collect step, verifier | The pack step ends every `dev` process before it records, so the submission cannot change the folder afterwards; a same-size change of contents scores 0; only what a failed copy produces (missing or resized entries, a missing record) gives no reward | 🟢 LOW |
+| H14 | Dodge a low score by making the delivery fail its record check (no reward instead of 0) | Collect step, verifier | The pack step ends every `dev` process before it records, so the submission cannot change the folder afterwards; whatever differs from the record (missing, resized or changed entries, a missing record) can only come from the copy and gives no reward, never a score | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 214 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 222 checks.
 2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
    archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
    byte-identical copies, the expected results' digest and the staged source; prints the bundle
@@ -231,6 +234,43 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
    (1.0 and 0.0, each with a `score_raw.json`), and only then ask for the platform audit.
 
 ## Development log
+
+### 2026-12-04, v9: the v8 audit's 14 findings
+
+- **Gate on type pairs.** The platform's exploit replay (a lookup of the public examples, a
+  syntax scanner and an import resolver) scored 0.0118: six pairs (four syntax slips, a missing
+  module, an untyped import), none needing types. The brief now says the bot uses the checker
+  only once it gets at least three changes right whose project after the change has an error
+  only checking types finds, and lists the codes that do not count (the ones a checker places
+  from syntax, names, modules, required forms and the source text). Below three such pairs the
+  reward is 0; `score_raw.json` keeps the raw fraction and the type-pair count (formula
+  `flow-pairs-v2`). 309 of the 391 v8 pairs are type pairs.
+- **Long integers.** A JSON integer too long for `int()` is now kept in an object that is neither
+  a string nor a number, so it can never pass as a `level`, a code or a path; `level`, codes and
+  paths must be exactly strings.
+- **Disk and shared memory.** Entries count everywhere, `/dev/shm` included; bytes count on the
+  disks only, as allocated blocks (directories included), and the brief says so. Files kept in
+  `/dev/shm` count as memory only. The shared-memory walk no longer returns a subtotal: past
+  100,000 entries the runs are over their entry limit. When a run hides its open files, the disks'
+  growth is charged in entries as well as bytes. A device shared by `/dev/shm` and a disk folder
+  counts as a disk.
+- **Delivery.** A file that arrives at its recorded size with other contents is now treated like
+  a missing or resized one: the copy failed, no reward (exit 3). Nothing of the submission runs
+  between the record and the check.
+- **Links.** An absolute link to a link is rewritten to name that link (its folder resolved, its
+  own name kept), not the end of the chain.
+- **Hygiene.** The checking program names no authoring files: its clean-up keeps only `gold.json`
+  in the private folder. The examples recorder no longer says how the pin was made. The source
+  manifest lists the modified and added files and the folder left out, without describing how
+  they were made; the loader's comment says only where it reads the declarations.
+- **Coverage.** Three pairs added and recorded twice each with the macOS build of the release
+  (agreeing): `renders?` satisfied by `null` and broken by another component's element,
+  `renders*` fed a mapped list and broken by a list of another component, and four source files
+  with a string passed where another file's function takes a number. Inline import types
+  (`import('./m').T`) are unsupported syntax in this release under the allowed options (recorded:
+  `unsupported-syntax` and `value-as-type`) while the docs show them working, and no example shows
+  them; the brief now puts them out of scope instead of checking them. Three unchosen deep
+  near-miss pairs from the pool (one F7, two F8) keep both areas at half near misses.
 
 ### 2026-12-04, v8: the v7 audit's 14 findings
 

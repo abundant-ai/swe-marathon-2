@@ -11,10 +11,10 @@ settings. REFERENCE is the launcher, with the release build beside it in `flow-0
 The examples are pinned (frozen-examples.json beside this file: the chosen candidate ids and the
 digest of the listing they make). Only those candidates are recorded, each twice from two
 differently named folders with the same fixed environment, and the first recording that prints
-full-check JSON is shipped; a pinned candidate with no such recording stops the build. The pin
-was made by the choice below, which an unpinned build still makes.
+full-check JSON is shipped; a pinned candidate with no such recording stops the build.
 
-Recording, unpinned. Each candidate is checked twice. A candidate is usable when both runs print
+Without a pin (frozen-examples.json with "pinned": false), every candidate is recorded and the
+choice below is made. Each candidate is checked twice. A candidate is usable when both runs print
 full-check JSON with the same signature (flowcheck.signature) and no error's primary location is
 in the library folder the build unpacks to a new temporary folder on every run.
 

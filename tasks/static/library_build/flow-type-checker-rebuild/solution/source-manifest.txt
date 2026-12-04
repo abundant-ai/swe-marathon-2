@@ -1,29 +1,11 @@
 # Flow 0.343.0's source at tag v0.343.0 (commit e0a92e99f4294a3266258c6af1dedf70926f20df, tree
-# 2b9d112f56e331acb22292c0366baa4105a0ff3c), under its MIT licence (LICENSE): the files of the build
-# the reference installs, each as git blob SHA-1, size and path. Every listed file is the tag's file,
-# except these 14:
-# - rust_port/crates/flow_flowlib/src/tslib_patched/<name>.d.ts (13 files): TypeScript's library
-#   declarations with Flow's changes in place. Each is the tag's tslib/<name>.d.ts with the tag's
-#   rust_port/crates/flow_flowlib/src/tslib_patches/<name>.diff applied hunk by hunk, the way the
-#   tag's apply_patch() in flowlib_contents.rs applies it when the libraries are loaded, so the build
-#   carries the same library text. The tag's diffs, as git blob SHA-1, size and path:
-#   fb7d3a1a94d1ab4adb55b8b497cfd497dab306e0 3185 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.collection.diff
-#   5e143c6e132295e09ef70606ca0796b07fe5c500 6988 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.core.diff
-#   ab69f09eed1e239bfdcf3977da1cf381a39710aa 1575 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.iterable.diff
-#   55f6f13720601a2193a6cc69e7e06a0f948af7e4 2717 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.promise.diff
-#   5ec1c6e0bb5d098c1efd98690c958243d391e413 873 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2016.array.include.diff
-#   e2c061ed750310ec21e68277f8bf0d9f17703892 642 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2017.object.diff
-#   e6c04b1713eed597234df5d40c23f9ff01cf0ca6 816 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2019.array.diff
-#   1bb3031750d1292360ee4009de8682346cc9a10b 724 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2019.object.diff
-#   399b0692cad423d821e1f91fba95cabcf4c99260 1274 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2020.promise.diff
-#   66acb48be5e116740b705fb3fb889a72c11b5878 321 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2024.object.diff
-#   5a64df928c02a8d9eb41014420b5198379633dc1 3396 rust_port/crates/flow_flowlib/src/tslib_patches/lib.esnext.collection.diff
-#   4c126389e99f360cb585596fbeb8f069958f18ae 1803 rust_port/crates/flow_flowlib/src/tslib_patches/lib.esnext.iterator.diff
-#   7029a59719b7346dac8bbc23eb7e19561f585aaa 8641 rust_port/crates/flow_flowlib/src/tslib_patches/react-dom.diff
-# - rust_port/crates/flow_flowlib/src/flowlib_contents.rs: the tag's file (blob a81c862d72ee39695dc72571b7ceddb0d3736951,
-#   14205 bytes) with its tslib_patched_file! macro reading tslib_patched/<name>.d.ts in
-#   place of applying the diff; apply_patch() is kept for its unit test.
-# The tag's tslib_patches/ folder (the 13 diffs and a .gitignore) is not listed.
+# 2b9d112f56e331acb22292c0366baa4105a0ff3c), MIT licence (LICENSE, copyright Meta Platforms, Inc.
+# and affiliates): each file as git blob SHA-1, size and path.
+# Modified from the tag: rust_port/crates/flow_flowlib/src/flowlib_contents.rs (the tag's blob
+#   a81c862d72ee39695dc72571b7ceddb0d3736951).
+# Added: rust_port/crates/flow_flowlib/src/tslib_patched/ (13 TypeScript library declarations
+#   with Flow's changes, from the tag's tslib/ and rust_port/crates/flow_flowlib/src/tslib_patches/).
+# Not included: the tag's rust_port/crates/flow_flowlib/src/tslib_patches/ folder.
 b93be90515ccd0b9daedaa589e42bf5929693f1f 1088 LICENSE
 b468b1d7443bf2b03933bea29e0641ffd75a28bb 4506 README.md
 1c2997ea4ff52f050d42d196ce1a82a3e97b5310 61 lib/.flowconfig
@@ -313,7 +295,7 @@ c4119e422ab4493b5017d991e2f2edb7f4fd363e 196587 rust_port/crates/flow_env_builde
 9f46a2f32c4a8cce7e52850b9ced7d526ad0c423 261 rust_port/crates/flow_event_logger_lwt/Cargo.toml
 28f256b60cd17506ec6894e089af12ba54b90293 1249 rust_port/crates/flow_event_logger_lwt/src/lib.rs
 63258a841f46945e4db3f19ae3b2a93a6c6ccb6c 423 rust_port/crates/flow_flowlib/Cargo.toml
-ab7a9bd7d906836cffb4c0cb2a1dc7a2dd18d755 14031 rust_port/crates/flow_flowlib/src/flowlib_contents.rs
+079b16c5f759fc4aedfaed1d3c5da61da081d1f7 13883 rust_port/crates/flow_flowlib/src/flowlib_contents.rs
 6b8bc3743a6bd270150ce34f9a962e712a569bf2 1332 rust_port/crates/flow_flowlib/src/flowlib_with_lib_dom_d_ts_contents.rs
 91c977fff14ee19a92dd4f7bab9c814b9213b263 6231 rust_port/crates/flow_flowlib/src/lib.rs
 fbb6653c1d92db174449805c05a1638bf7c384ce 761 rust_port/crates/flow_flowlib/src/prelude_contents.rs

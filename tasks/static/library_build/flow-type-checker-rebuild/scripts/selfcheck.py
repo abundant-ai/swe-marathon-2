@@ -39,8 +39,7 @@ syntax error at every `@@`. Toy expected results are written from those rules. T
 - the pack step (relative inward links kept as written, absolute inward links made relative,
   outward and dangling links, pipes, long paths and odd names removed, the entry limit, a user
   whose processes cannot be ended, the log folders) and the delivery check against its record
-  (a file with other contents at its recorded size scores 0; a missing or resized one is not
-  graded);
+  (a file that is missing, resized or has other contents at its recorded size is not graded);
 - the rounds (random from a seed, mixed, twins and counterparts of one clean project apart);
 - verify.py's grading with the toy checker: delivered (1.0), nothing (0), accept-all and
   reject-all (at most 0.02), right only on clean projects (0), wrong on one area, a number for
@@ -66,6 +65,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -726,8 +726,10 @@ def check_score_end_to_end(gold):
             - r2
         )
         < 1e-6
-        and raw["reward_formula"] == "sum(points*pairs_counted/pairs)/100"
-        and raw["reward_formula_version"],
+        and raw["type_pairs_counted"] >= rules.GATE_PAIRS
+        and raw["reward_formula"]
+        == "sum(points*pairs_counted/pairs)/100 if type_pairs_counted >= 3 else 0"
+        and raw["reward_formula_version"] == "flow-pairs-v2",
         json.dumps(raw)[:200],
     )
     stopped = copy.deepcopy(results)
@@ -1054,6 +1056,21 @@ def check_brief():
         "the brief states the diagnostic shape (string level, error_codes a list)",
         "string `level`" in flat
         and "an empty list for an error without a code" in flat,
+    )
+    listed = flat.split("without inferring types, which are:", 1)[-1].split(
+        "A syntax", 1
+    )[0]
+    check(
+        "the brief states the type-pair gate with exactly the codes the checking program uses",
+        "at least three changes" in flat
+        and set(re.findall(r"`([a-z-]+)`", listed)) - {"react-rule-hook"}
+        == set(rules.STRUCTURAL_CODES)
+        and "`react-rule-hook`" in listed
+        and rules.GATE_PAIRS == 3,
+    )
+    check(
+        "the brief puts inline import types out of scope (the release rejects them)",
+        "inline import types" in flat,
     )
     check(
         "the brief counts eight source files besides the root .flowconfig",
@@ -1557,11 +1574,22 @@ def check_unnamed_files(work):
         under = verify.runner_usage({os.getuid()})
 
         class Grown:
+            def __init__(self, nbytes, entries):
+                self.got = (nbytes, entries)
+
             def growth(self, devices):
-                return 2_100_000_000
+                return self.got
 
         verify.unnamed_as = lambda uid, gid, devices: (0, 0, 1)
-        hidden_over = verify.runner_usage({os.getuid()}, disk=Grown())
+        hidden_over = verify.runner_usage({os.getuid()}, disk=Grown(2_100_000_000, 0))
+        hidden_entries = verify.runner_usage({os.getuid()}, disk=Grown(0, 100_001))
+        hidden_at = verify.runner_usage(
+            {os.getuid()}, disk=Grown(2_000_000_000, 100_000)
+        )
+        verify.unnamed_as = lambda uid, gid, devices: (0, 0, 0)
+        seen_all = verify.runner_usage(
+            {os.getuid()}, disk=Grown(2_100_000_000, 100_001)
+        )
     finally:
         verify.held, verify.unnamed_as, verify.disk_devices = saved
     check(
@@ -1570,9 +1598,19 @@ def check_unnamed_files(work):
         f"{over} / {under}",
     )
     check(
-        "when open files cannot be read, the disks' growth since the round began is charged",
-        bool(hidden_over),
+        "when open files cannot be read, the disks' growth in bytes is charged",
+        bool(hidden_over) and "bytes" in hidden_over,
         str(hidden_over),
+    )
+    check(
+        "when open files cannot be read, the disks' growth in entries is charged too",
+        bool(hidden_entries) and "files and folders" in hidden_entries,
+        str(hidden_entries),
+    )
+    check(
+        "growth at exactly the limits is not over; with every open file seen it is not used",
+        hidden_at is None and seen_all is None,
+        f"{hidden_at} / {seen_all}",
     )
 
 
@@ -1623,6 +1661,24 @@ def check_disk_measure(work):
         check(
             "other users' files are not counted",
             verify.held({os.getuid() + 12345}, staged)[0] == 0,
+        )
+        shm = os.path.join(work, "shm-like")
+        os.makedirs(shm)
+        with open(os.path.join(shm, "seg"), "wb") as h:
+            h.write(b"s" * 200_000)
+        saved_shm = verify.shm_devices
+        verify.shm_devices = lambda: {os.stat(shm).st_dev}
+        try:
+            entries_shm, bytes_shm = verify.held({os.getuid()}, roots=[(shm, None)])
+        finally:
+            verify.shm_devices = saved_shm
+        entries_disk, bytes_disk = verify.held({os.getuid()}, roots=[(shm, None)])
+        check(
+            "files in the shared-memory folders count as entries, and their bytes only as memory",
+            entries_shm == entries_disk == 1
+            and bytes_shm == 0
+            and bytes_disk >= 200_000,
+            f"{entries_shm} {bytes_shm} / {entries_disk} {bytes_disk}",
         )
     finally:
         verify.SHARED_DIRS, verify.RUN_ROOT = saved
@@ -1675,9 +1731,15 @@ def check_usage(work):
     os.makedirs(shm)
     with open(os.path.join(shm, "seg"), "wb") as h:
         h.write(b"x" * 100000)
+    got, complete = usage.shm_bytes(os.getuid(), dirs=(shm,))
+    check("files a user keeps in /dev/shm count", got >= 100000 and complete)
+    for k in range(5):
+        with open(os.path.join(shm, f"e{k}"), "w") as h:
+            h.write("e")
+    got, complete = usage.shm_bytes(os.getuid(), dirs=(shm,), limit=3)
     check(
-        "files a user keeps in /dev/shm count",
-        usage.shm_bytes(os.getuid(), dirs=(shm,)) >= 100000,
+        "a shared-memory walk past its entry bound says it is incomplete (no subtotal)",
+        not complete,
     )
     calls = {"n": 0}
     real_kill_as, real_tasks = verify.kill_as, usage.tasks
@@ -1750,6 +1812,14 @@ def check_pack(work):
         os.path.join(os.path.realpath(tree), "bin", "main"), os.path.join(tree, "flow")
     )
     os.symlink("./bin/../bin/main", os.path.join(tree, "selected"))
+    os.makedirs(os.path.join(tree, "impl"))
+    with open(os.path.join(tree, "impl", "run"), "w") as h:
+        h.write("#!/bin/sh\n")
+    os.symlink("../impl/run", os.path.join(tree, "bin", "current"))
+    os.symlink(
+        os.path.join(os.path.realpath(tree), "bin", "current"),
+        os.path.join(tree, "chained"),
+    )
     os.symlink("../data.txt", os.path.join(tree, "bin", "up"))
     os.symlink("../../outside", os.path.join(tree, "bin", "away"))
     os.symlink("missing", os.path.join(tree, "dangling"))
@@ -1791,6 +1861,12 @@ def check_pack(work):
         "the pack makes an absolute inward link relative",
         names.get("flow", {}).get("target") == os.path.join("bin", "main"),
         str(names.get("flow")),
+    )
+    check(
+        "an absolute link to a link is rewritten to name that link, not the end of the chain",
+        names.get("chained", {}).get("target") == os.path.join("bin", "current")
+        and names.get("bin/current", {}).get("target") == "../impl/run",
+        str((names.get("chained"), names.get("bin/current"))),
     )
     check("the record keeps a file's mode", names["bin/main"]["mode"] & 0o111)
     check(
@@ -1845,12 +1921,15 @@ def check_pack(work):
     pack.main()
     with open(os.path.join(tree, "data.txt"), "w") as h:
         h.write("y" * 100)
-    usable, note, info = verify.check_tree()
-    check(
-        "a file with its recorded size but other contents scores 0",
-        not usable and info.get("changed_after_record") == ["data.txt"],
-        note,
-    )
+    try:
+        verify.check_tree()
+        check("a file with its recorded size but other contents is not graded", False)
+    except verify.NotDelivered as e:
+        check(
+            "a file with its recorded size but other contents is not graded (the copy failed)",
+            e.entry == "data.txt",
+            e.entry,
+        )
     pack.main()
     with open(os.path.join(tree, "data.txt"), "w") as h:
         h.write("y" * 50)
@@ -2009,6 +2088,8 @@ def check_verify(work, gold_dir):
         again = (
             sum(c["points"] * c["passed"] / c["total"] for c in comps.values()) / 100
         )
+        if r["type_pairs_counted"] < rules.GATE_PAIRS:
+            again = 0.0
         return (
             0.0 <= r["score_raw"] <= 1.0
             and abs(r["score_raw"] - passed / total) < 1e-6
@@ -2041,8 +2122,8 @@ def check_verify(work, gold_dir):
         and "peak_mb_max" in m,
     )
     check(
-        "harden_tests removes a private pool from the checking machine",
-        not os.path.exists(os.path.join(tests, "private", "pool.jsonl")),
+        "harden_tests leaves only gold.json in the private folder of the checking machine",
+        sorted(os.listdir(os.path.join(tests, "private"))) == ["gold.json"],
     )
     check(
         "the access times are reset between rounds",
@@ -2081,6 +2162,26 @@ def check_verify(work, gold_dir):
         and raw_matches(raw(), want_r)
         and raw()["score_raw"] == round(1 - m["areas"]["F4"]["pairs"] / m["pairs"], 6),
         json.dumps(raw())[:160],
+    )
+    structural_only = (
+        f"STRUCT = set({sorted(rules.STRUCTURAL_CODES)!r}); "
+        + PRINT.replace(
+            '"errors": errors,',
+            '"errors": [e for e in errors if set(e["error_codes"]) <= STRUCT],',
+        )
+    )
+    deliver("pass", structural_only)
+    m = metrics()
+    check(
+        "a checker right only on syntax slips and codes placed without types scores 0, "
+        "its raw score kept",
+        reward() == 0.0
+        and m["gate"]["type_pairs_counted"] == 0
+        and m["pairs_counted"] > 0
+        and raw() is not None
+        and raw()["score_raw"] > 0
+        and raw_matches(raw(), 0.0),
+        json.dumps(m.get("gate")),
     )
     deliver("pass", PRINT.replace('"passed": not bad', '"passed": 0 if bad else 1'))
     check("a number for passed does not match", reward() == 0.0, str(reward()))
@@ -2346,12 +2447,10 @@ def check_verify(work, gold_dir):
     code = verify.main()
     m = metrics()
     check(
-        "a file that arrived at its size with other contents scores 0 (changed after it was "
-        "recorded)",
-        code == 0
-        and reward() == 0.0
-        and m["delivery"].get("changed_after_record") == ["flow"],
-        str((code, reward(), m.get("note"))),
+        "a file that arrived at its size with other contents is not graded (exit 3), the "
+        "metrics name it, and no score_raw.json is left",
+        code == 3 and m.get("entry") == "flow" and reward() is None and raw() is None,
+        str((code, reward(), m.get("entry"))),
     )
     deliver()
     os.unlink(verify.MANIFEST)

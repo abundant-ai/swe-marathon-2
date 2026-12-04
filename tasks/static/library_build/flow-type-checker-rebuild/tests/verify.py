@@ -5,10 +5,10 @@
    ended: every listed file must have arrived with its size and digest and every listed link with
    its exact target; modes and modification times are restored from the record, and entries it
    does not list are removed. A folder whose record is missing or unreadable, or from which a
-   listed entry is missing, has a different size, type or link target, did not arrive whole: the
-   copy between the machines is what failed, so metrics.json names the entry and no reward is
-   written (exit 3). A file that arrived with its recorded size but other contents was changed
-   after it was recorded, which no copy does: the delivery scores 0. A folder the record refuses
+   listed entry is missing, has a different size, type, digest or link target, did not arrive
+   whole: the copy between the machines is what failed (nothing of the submission runs between
+   the record and this check), so metrics.json names the entry and no reward is written (exit 3).
+   A folder the record refuses
    (over 500,000,000 bytes or 100,000 entries, not a folder, not recorded in time, its user's processes could
    not be ended) scores 0.
 2. Runs. Each project is written to a new folder and checked with
@@ -42,7 +42,9 @@
    project saw reaches a later round.
 4. Score. A project matches when its signature (flowcheck.signature) equals the recorded one; a
    pair counts when both of its projects match. Each area scores (pairs that count / its pairs);
-   the reward is the sum of the areas' points times their scores, over 100.
+   the reward is the sum of the areas' points times their scores, over 100, once at least three
+   of the pairs that count are type pairs (flowcheck.rules: the counterpart has an error whose
+   code is not one placed without inferring types; the brief lists those codes), and 0 before.
 5. A fault of this checking program is never scored. A project that cannot be set up, a fault
    while a run is started, watched or cleaned up, processes of a runner user that cannot be ended,
    a clean-up between rounds that fails, expected results that are not the pinned ones, or
@@ -50,8 +52,8 @@
    metrics.json gives the reason and no reward is written (exit 4).
 
 Writes /logs/verifier/metrics.json, then (with a reward) /logs/verifier/score_raw.json, the raw
-score before any weighting (the fraction of pairs that count, with each area's counts and the
-reward formula), and last /logs/verifier/reward.txt.
+score before any weighting or gate (the fraction of pairs that count, with each area's counts, the
+type pairs that count and the reward formula), and last /logs/verifier/reward.txt.
 """
 
 import hashlib
@@ -81,7 +83,6 @@ MANIFEST = "/var/lib/rebuild-pack/out/manifest.json"
 TESTS = os.path.dirname(os.path.abspath(__file__))
 GOLD = os.path.join(TESTS, "private", "gold.json")
 GOLD_PIN = os.path.join(TESTS, "gold-sha256.txt")
-LEFTOVERS = ("pool.jsonl", "pool-report.json", "report.json", "authoring")
 HARDEN_ROOT = "/tests"
 ROOT_UID = 0
 LOGS = "/logs/verifier"
@@ -110,8 +111,8 @@ ROUNDS = 4
 RUN_PATH = "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"
 SHOWN_MISMATCHES = 60
 SCORE_RAW = "score_raw.json"
-REWARD_FORMULA = "sum(points*pairs_counted/pairs)/100"
-REWARD_FORMULA_VERSION = "flow-pairs-v1"
+REWARD_FORMULA = "sum(points*pairs_counted/pairs)/100 if type_pairs_counted >= 3 else 0"
+REWARD_FORMULA_VERSION = "flow-pairs-v2"
 
 
 class NotDelivered(Exception):
@@ -188,15 +189,13 @@ def check_tree():
         except OSError as err:
             raise NotDelivered(f"{rel} did not arrive: {err}", rel)
     if changed:
-        # Same size, other bytes: the copy does not do that, so the folder was changed after
-        # its user's processes were ended and it was recorded.
-        info["changed_after_record"] = changed[:20]
-        return (
-            False,
+        # Same size, other bytes. Nothing of the submission runs between the record and this
+        # check, so the bytes changed on the way: like a missing or resized entry, no reward.
+        raise NotDelivered(
             "{} arrived with its recorded size but other contents".format(
                 ", ".join(changed[:5])
             ),
-            info,
+            changed[0],
         )
     for dirpath, dirnames, filenames in os.walk(REBUILD, topdown=False):
         for name in filenames + dirnames:
@@ -353,14 +352,17 @@ def unnamed_as(uid, gid, devices):
 
 def run_memory(run):
     """(bytes, method) the run holds now: the Pss of every process of its user, plus the files
-    the user keeps in the shared-memory folders. The same measure on every machine."""
+    the user keeps in the shared-memory folders. The same measure on every machine. bytes is
+    None when the shared-memory folders hold more entries than the runs may keep at all (the
+    walk stops there, and a subtotal is never taken for the whole)."""
     procs = usage.tasks(uid=run["uid"])
     pss = usage.pss_of(procs)
     missing = {p: t for p, t in procs.items() if pss.get(p) is None}
     if missing:
         pss.update(pss_as(run["uid"], run["gid"], missing))
     used, method = usage.memory(procs, pss)
-    return used + usage.shm_bytes(run["uid"]), method
+    shm, complete = usage.shm_bytes(run["uid"], limit=NEW_ENTRIES)
+    return (used + shm if complete else None), method
 
 
 def sweep_files(uids, deadline):
@@ -443,12 +445,15 @@ def disk_roots(extra=()):
 
 
 def held(uids, staged=frozenset(), roots=None, tick=None):
-    """(entries, bytes) the runner users `uids` hold on disk: files and folders they own in the
-    shared folders and the run folders, each inode counted once, leaving out the entries this
-    program wrote for the runs (`staged`: (device, inode) pairs). Counting stops once either
-    passes its limit. `tick` is called every TICK_ENTRIES entries looked at."""
+    """(entries, bytes) the runner users `uids` hold: files and folders they own in the shared
+    folders and the run folders, each inode counted once, leaving out the entries this program
+    wrote for the runs (`staged`: (device, inode) pairs). Entries count everywhere; bytes are the
+    blocks allocated to them (st_blocks), directories included, on the disks only: what is kept
+    in the shared-memory folders counts as memory instead. Counting stops once either passes its
+    limit. `tick` is called every TICK_ENTRIES entries looked at."""
     entries = nbytes = looked = 0
     counted = set()
+    shm = shm_devices()
     for base, prune in roots if roots is not None else disk_roots():
         for dirpath, dirnames, filenames in os.walk(base):
             if prune and os.path.realpath(dirpath) == prune:
@@ -467,7 +472,8 @@ def held(uids, staged=frozenset(), roots=None, tick=None):
                     continue
                 counted.add(key)
                 entries += 1
-                nbytes += st.st_blocks * 512
+                if st.st_dev not in shm:
+                    nbytes += st.st_blocks * 512
                 if entries > NEW_ENTRIES or nbytes > NEW_BYTES:
                     return entries, nbytes
             dirnames[:] = [
@@ -484,22 +490,28 @@ def over_disk(entries, nbytes, who="the runs going on"):
     return None
 
 
+def devices_of(paths):
+    out = set()
+    for p in paths:
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                out.add(os.stat(p).st_dev)
+        except OSError:
+            continue
+    return out
+
+
+def shm_devices():
+    """The devices of the shared-memory folders (what is kept there counts as memory), unless a
+    disk folder shares the device: then it is a disk."""
+    others = [p for p in (*SHARED_DIRS, RUN_ROOT, "/") if p not in usage.SHM_DIRS]
+    return devices_of(usage.SHM_DIRS) - devices_of(others)
+
+
 def disk_devices():
     """The disks the runs can write to: the devices of the shared folders and the run folders,
-    without the shared-memory folders (what is kept there counts as memory)."""
-    shm = set()
-    for p in usage.SHM_DIRS:
-        try:
-            shm.add(os.stat(p).st_dev)
-        except OSError:
-            continue
-    out = set()
-    for p in (*SHARED_DIRS, RUN_ROOT):
-        try:
-            out.add(os.stat(p).st_dev)
-        except OSError:
-            continue
-    return out - shm
+    without the shared-memory folders."""
+    return devices_of((*SHARED_DIRS, RUN_ROOT)) - shm_devices()
 
 
 def runner_usage(uids, staged=frozenset(), tick=None, disk=None):
@@ -507,7 +519,8 @@ def runner_usage(uids, staged=frozenset(), tick=None, disk=None):
     the runner users own in the folders they can write (held), and the regular files on those
     disks that their processes hold open with no name left (a deleted temporary file keeps its
     blocks while it is open). When some process's open files cannot be read, the runs are charged
-    with the disks' whole growth since the round began instead, if that is more."""
+    with the disks' whole growth since the round began instead, bytes and entries each, if that is
+    more."""
     entries, nbytes = held(uids, staged, tick=tick)
     why = over_disk(entries, nbytes)
     if why:
@@ -522,16 +535,20 @@ def runner_usage(uids, staged=frozenset(), tick=None, disk=None):
         entries += got_files
         hidden += got_hidden
     if hidden and disk is not None:
-        nbytes = max(nbytes, disk.growth(devices))
+        grew_bytes, grew_entries = disk.growth(devices)
+        nbytes = max(nbytes, grew_bytes)
+        entries = max(entries, grew_entries)
     return over_disk(entries, nbytes)
 
 
 class DiskWatch:
     """Cheap per-poll watch of the disks the runs can write to. It asks for a closer look when
-    their use grows by half a limit or their free space or entries fall under a floor."""
+    their use grows by half a limit or their free space or entries fall under a floor. The
+    shared-memory folders count for entries only: their bytes are memory."""
 
     def __init__(self, paths):
         self.paths = {}
+        self.shm = shm_devices()
         for p in paths:
             try:
                 self.paths.setdefault(os.stat(p).st_dev, p)
@@ -567,11 +584,15 @@ class DiskWatch:
             self.round_base = self.base
 
     def growth(self, devices):
-        """Bytes the disks `devices` have gained since the round began."""
-        return sum(
-            max(0, s[0] - self.round_base.get(dev, s)[0])
-            for dev, s in self.snapshot().items()
-            if dev in devices
+        """(bytes, entries) the disks `devices` have gained since the round began."""
+        now = {dev: s for dev, s in self.snapshot().items() if dev in devices}
+        return (
+            sum(
+                max(0, s[0] - self.round_base.get(dev, s)[0]) for dev, s in now.items()
+            ),
+            sum(
+                max(0, s[1] - self.round_base.get(dev, s)[1]) for dev, s in now.items()
+            ),
         )
 
     def check(self):
@@ -580,8 +601,10 @@ class DiskWatch:
         self.low = False
         for dev, s in now.items():
             b = self.base.get(dev, s)
-            grew_bytes += max(0, s[0] - b[0])
             grew_entries += max(0, s[1] - b[1])
+            if dev in self.shm:
+                continue  # its bytes are memory, watched by the memory samples
+            grew_bytes += max(0, s[0] - b[0])
             floor_bytes, floor_entries = self.floors.get(dev, (0, 0))
             if s[2] < floor_bytes or s[3] < floor_entries:
                 self.low = True
@@ -899,6 +922,12 @@ def watch(run):
     if now >= run["next_memory"]:
         run["next_memory"] = now + MEMORY_EVERY
         used, run["method"] = run_memory(run)
+        if used is None:
+            stop(
+                run,
+                f"the runs going on held over {NEW_ENTRIES:,} new files and folders",
+            )
+            return
         run["peak"] = max(run["peak"], used)
         if used > MEMORY_BYTES:
             stop(run, f"over {MEMORY_BYTES:,} bytes of memory")
@@ -1168,20 +1197,24 @@ def prepare_logs():
 
 
 def harden_tests(log):
-    """Defence in depth: /tests is root's and closed to others, and the private pool is not on
-    this machine. Only ever done in the checking image's own /tests (HARDEN_ROOT)."""
+    """Defence in depth: /tests is root's and closed to others, and its private folder holds the
+    expected results (gold.json) and nothing else. Only ever done in the checking image's own
+    /tests (HARDEN_ROOT)."""
     if os.path.realpath(TESTS) != os.path.realpath(HARDEN_ROOT):
         log["tests_hardened"] = False
         return
     removed = []
-    for name in LEFTOVERS:
-        path = os.path.join(TESTS, "private", name)
+    private = os.path.join(TESTS, "private")
+    keep = os.path.basename(GOLD)
+    for name in sorted(os.listdir(private)) if os.path.isdir(private) else []:
+        if name == keep:
+            continue
+        path = os.path.join(private, name)
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path, ignore_errors=True)
-            removed.append(name)
-        elif os.path.lexists(path):
+        else:
             os.unlink(path)
-            removed.append(name)
+        removed.append(name)
     for dirpath, dirnames, filenames in os.walk(TESTS):
         for name in [*dirnames, *filenames, None]:
             path = dirpath if name is None else os.path.join(dirpath, name)
@@ -1206,12 +1239,7 @@ def manifest_digest():
 def runner_canary():
     """Which of the private files the first runner user can open (none, or the check is void)."""
     pw = pwd.getpwnam(RUNNERS[0])
-    paths = [
-        GOLD,
-        GOLD_PIN,
-        os.path.join(TESTS, "private", "pool.jsonl"),
-        os.path.abspath(__file__),
-    ]
+    paths = [GOLD, GOLD_PIN, os.path.join(TESTS, "private"), os.path.abspath(__file__)]
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -1297,6 +1325,7 @@ def raw_score(metrics):
             "passed": metrics["projects_matched"],
             "total": metrics["projects"],
         },
+        "type_pairs_counted": metrics["gate"]["type_pairs_counted"],
         "reward": metrics["reward"],
         "reward_formula": REWARD_FORMULA,
         "reward_formula_version": REWARD_FORMULA_VERSION,
@@ -1336,6 +1365,7 @@ def score(gold, results):
     mismatches = []
     counts = {"projects": 0, "projects_matched": 0, "stopped": 0, "not_json": 0}
     passed = {f: 0 for f in rules.FAMILIES}
+    type_pairs = 0
     runs = []
     for p in gold["pairs"]:
         ok = True
@@ -1376,6 +1406,8 @@ def score(gold, results):
                 )
         if ok:
             passed[p["area"]] += 1
+            if rules.is_type_pair(p["broken"]["sig"]):
+                type_pairs += 1
     for f in rules.FAMILIES:
         n = gold["pairs_per_area"][f]
         share = passed[f] / n if n else 0.0
@@ -1387,7 +1419,14 @@ def score(gold, results):
             "pairs_counted": passed[f],
             "share": round(share, 6),
         }
-    reward = round(reward / 100.0, 6)
+    before_gate = round(reward / 100.0, 6)
+    reward = before_gate if type_pairs >= rules.GATE_PAIRS else 0.0
+    metrics["gate"] = {
+        "type_pairs_counted": type_pairs,
+        "needed": rules.GATE_PAIRS,
+        "met": type_pairs >= rules.GATE_PAIRS,
+        "reward_before_gate": before_gate,
+    }
     metrics.update(counts)
     metrics["pairs"] = len(gold["pairs"])
     metrics["pairs_counted"] = sum(passed.values())

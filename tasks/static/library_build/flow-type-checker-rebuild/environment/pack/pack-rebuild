@@ -140,7 +140,10 @@ def remove(path):
 
 def fix_link(path, here, top):
     """Keep an inward relative link as written, make an inward absolute link relative, remove any
-    other link."""
+    other link. Whether a link leads inside is decided on its fully resolved target. An absolute
+    link is rewritten to name the same entry it names: its target's folder resolved, and the
+    target's own last name kept, so a link to a link stays a link to that link rather than to the
+    end of the chain. If that entry is outside the folder, the fully resolved target is named."""
     try:
         target = os.readlink(path)
         real = os.path.realpath(path)
@@ -148,8 +151,14 @@ def fix_link(path, here, top):
         if not good:
             os.unlink(path)
         elif os.path.isabs(target):
+            named = os.path.normpath(target)
+            named = os.path.join(
+                os.path.realpath(os.path.dirname(named)), os.path.basename(named)
+            )
+            if not os.path.basename(named) or not inside(named, top):
+                named = real
             os.unlink(path)
-            os.symlink(os.path.relpath(real, os.path.realpath(here)), path)
+            os.symlink(os.path.relpath(named, os.path.realpath(here)), path)
     except OSError:
         remove(path)
 

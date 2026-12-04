@@ -14,10 +14,22 @@ text, the other locations, warnings and the order of the errors are not read, th
 reported twice counts twice.
 
 People send us changes. Each change reaches CI as two projects: the project as it was before the
-change, which Flow passes, and the project after the change. The bot can review a change only
-when the checker gets both projects exactly right. Matching every check Flow makes is a large
-job, and we will start using the checker before it is complete, on the changes it already gets
-right.
+change, which Flow passes, and the project after the change. The bot can review a change only when
+the checker gets both projects exactly right. Matching every check Flow makes is a large job, and
+we will start using the checker before it is complete, on the changes it already gets right, once
+it gets right at least three changes whose project after the change has an error that only checking
+types finds. Such an error has a code that is not one of the codes Flow gives for what can be found
+without inferring types, which are: `cannot-reassign`, `cannot-resolve-module`,
+`cannot-resolve-name`, `deprecated-type`, `deprecated-utility`, `duplicate-class-member`,
+`duplicate-module`, `illegal-this`, `illegal-typeof`, `import-type-as-value`,
+`import-value-as-type`, `internal-type`, `invalid-declare-class`, `invalid-export`, `lint-setting`,
+`missing-empty-array-annot`, `missing-export`, `missing-function-type-param-name`,
+`missing-local-annot`, `name-already-bound`, `nonstrict-import`, `reassign-const`,
+`reference-before-declaration`, `type-as-value`, `unclear-type`, `unreachable-code`,
+`unsafe-getters-setters`, `unsupported-syntax`, `unsupported-variance-annotation`,
+`untyped-import`, `untyped-type-import`, `value-as-type`, and any code starting with
+`react-rule-hook`. A syntax error has no code. Until then, the bot uses none of the checker's
+answers.
 
 ## What you have
 
@@ -50,8 +62,9 @@ An executable `/app/rebuild/flow`.
   object type annotations, type aliases, `if`, `for`, `while` and `return`, and imports between
   project files. On those, a correct answer is usually either no errors or a syntax error at
   Flow's location, and they must come out right even when nothing else does.
-- Beyond the core subset it covers every check Flow 0.343.0 makes on projects of up to eight source
-  files (`.js` and `.js.flow` files; the root `.flowconfig` is not counted) that use `@flow` and `@flow strict`, ES modules and CommonJS, `.js.flow` declaration files,
+- Beyond the core subset it covers every check Flow 0.343.0 makes on projects of up to eight
+  source files (`.js` and `.js.flow` files; the root `.flowconfig` is not counted) that use
+  `@flow` and `@flow strict`, ES modules and CommonJS, `.js.flow` declaration files,
   suppression comments, React components and hooks, enums, opaque types and `match`, with a
   `.flowconfig` at the project root that sets only these: in `[options]`, `all`, `enums`,
   `component_syntax`, `react.runtime` and `no_unchecked_indexed_access`; any `[lints]` severity;
@@ -73,8 +86,8 @@ An executable `/app/rebuild/flow`.
   `/app/rebuild/` that leads to an entry inside it survives as written, except that one written
   as an absolute path is rewritten as a relative link to the same entry. Links that lead outside
   `/app/rebuild/` or to nothing, pipes, sockets, device files, names that are not UTF-8 and paths
-  over 1,000 characters do not survive the copy, and a folder over 500,000,000 bytes or 100,000
-  entries is not copied at all.
+  over 1,000 characters do not survive the copy, and a folder whose files hold over 500,000,000
+  bytes or that has over 100,000 entries is not copied at all.
 - CI checks up to three projects at once on a machine with four cores. Each run must end within
   10 seconds of its start: CI times it from just before it starts the program to the moment the
   program's main process has ended, and ends the run at 10 seconds. A run may have at most 512
@@ -82,16 +95,19 @@ An executable `/app/rebuild/flow`.
   its processes together plus the files it keeps in `/dev/shm`; CI measures it about ten times a
   second while the run goes on, and a measurement over 2,000,000,000 bytes makes the run wrong
   (memory used only between two measurements is not seen). The runs going on at one time may
-  together keep at most 100,000 files and folders and 2,000,000,000 bytes of file data of their
-  own on the machine's disks: the files and folders they own and the files their processes hold
-  open after deleting them (the project and the empty home folder do not count; if CI cannot see
-  which files a run's processes hold open, it counts the disks' whole growth instead). CI counts
-  this whenever the disks' use has grown by 1,000,000,000 bytes or 50,000 entries since its last
-  count or their free space runs low, and counts what each run leaves behind when it ends. Runs
-  cannot create POSIX message queues. A run that breaks one of these counts as wrong. Flow
-  0.343.0 takes about three seconds at most on these projects.
+  together keep at most 100,000 files and folders of their own, `/dev/shm` included, and
+  2,000,000,000 bytes of disk space on the machine's disks, counted as the blocks the file system
+  allocates to those files and folders (folders included) and to the files their processes hold
+  open after deleting them; what is kept in `/dev/shm` counts as memory instead. The project and
+  the empty home folder do not count. If CI cannot see which files a run's processes hold open,
+  it counts the disks' whole growth in bytes and in entries instead. CI counts this whenever the
+  disks' use has grown by 1,000,000,000 bytes or 50,000 entries since its last count or their
+  free space runs low, and counts what each run leaves behind when it ends. Runs cannot create
+  POSIX message queues. A run that breaks one of these counts as wrong. Flow 0.343.0 takes about
+  three seconds at most on these projects.
 - Out of scope: the server and every command other than `full-check`; lazy mode and saved state;
   `[libs]`, `[declarations]`, `[untyped]`, `[include]` and `[ignore]`; module name mappers and haste;
-  code actions, autofixes and coverage; text output without `--json`.
+  inline import types (`import('./m').T` and `typeof import('./m')`); code actions, autofixes and
+  coverage; text output without `--json`.
 
 Keep `/app/rebuild/flow` runnable at all times.

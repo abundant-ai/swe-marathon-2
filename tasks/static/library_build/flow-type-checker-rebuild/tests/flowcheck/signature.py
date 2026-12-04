@@ -19,8 +19,8 @@ Entries of `errors` whose level is not "error" are not compared beyond that.
 
 The reader has no nesting or number-size limit of its own: a document nested deeper than the C
 decoder's recursion limit is read again by an iterative reader with the same grammar, and an
-integer too long to convert is kept as its digits (it matters only where an integer is compared,
-and there it cannot match).
+integer too long to convert is kept as its digits in an object that is neither a string nor a
+number (it matters only where a string or an integer is compared, and there it is refused).
 """
 
 import json
@@ -39,8 +39,21 @@ class _Malformed(Exception):
     pass
 
 
-class _LongInteger(str):
-    """The digits of a JSON integer too long for int(): valid JSON, never equal to a number."""
+class _LongInteger:
+    """A JSON integer too long for int(): valid JSON, kept as its digits. It is not a string and
+    not a number, so it is never accepted where a string or an integer is compared, and never
+    equal to one."""
+
+    __slots__ = ("digits",)
+
+    def __init__(self, digits):
+        self.digits = digits
+
+    def __eq__(self, other):
+        return isinstance(other, _LongInteger) and other.digits == self.digits
+
+    def __hash__(self):
+        return hash(("_LongInteger", self.digits))
 
 
 def _no_constant(name):
@@ -170,14 +183,14 @@ def _whole(value):
 def _path(value):
     if value is None:
         return ""
-    if not isinstance(value, str):
+    if type(value) is not str:
         raise _Malformed
     return value
 
 
 def _codes(err):
     codes = err.get("error_codes")
-    if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
+    if type(codes) is not list or not all(type(c) is str for c in codes):
         raise _Malformed
     return sorted(codes)
 
@@ -226,7 +239,7 @@ def signature(stdout, exit_status):
     errors = []
     try:
         for e in data["errors"]:
-            if not isinstance(e, dict) or not isinstance(e.get("level"), str):
+            if not isinstance(e, dict) or type(e.get("level")) is not str:
                 raise _Malformed
             if e["level"] != "error":
                 continue
