@@ -8,19 +8,23 @@
    /var/lib/agent-handover/manifest.json, which is handed over beside the tree, so that a file lost
    on the way is noticed rather than missed.
 
-A tree with more than 20,000 entries or more than 5 MB of files, or one that cannot be walked, is
+A tree with more than 20,000 entries or more than 5 MB of files is
 not handed over: it is moved aside, an empty /app/agent takes its place, and the record says the
 hand-over is incomplete.
 """
 
+import errno
 import hashlib
 import json
 import os
 import pwd
+import secrets
 import shutil
-import signal
 import stat
-import time
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import lane_processes
 
 TREE = "/app/agent"
 ASIDE = "/app/.agent-not-handed-over"
@@ -37,30 +41,19 @@ class TooLarge(Exception):
 
 
 def stop_user():
-    uid = pwd.getpwnam(USER).pw_uid
-    for _ in range(50):
-        pids = []
-        for name in os.listdir("/proc"):
-            if name.isdigit():
-                try:
-                    if os.stat(f"/proc/{name}").st_uid == uid:
-                        pids.append(int(name))
-                except OSError:
-                    pass
-        if not pids:
-            return
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.1)
+    lane_processes.clear(pwd.getpwnam(USER).pw_uid)
+
+
+def walk_error(error):
+    raise error
 
 
 def neutralise(changes):
-    real_root = os.path.realpath(TREE)
+    real_root = os.path.realpath(TREE, strict=True)
     seen = 0
-    for dirpath, dirnames, filenames in os.walk(TREE, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(
+        TREE, followlinks=False, onerror=walk_error
+    ):
         for name in list(dirnames) + filenames:
             seen += 1
             if seen > MAX_ENTRIES:
@@ -69,12 +62,19 @@ def neutralise(changes):
             mode = os.lstat(path).st_mode
             rel = os.path.relpath(path, TREE)
             if stat.S_ISLNK(mode):
-                target = os.path.realpath(path)
+                try:
+                    target = os.path.realpath(path, strict=True)
+                except (FileNotFoundError, NotADirectoryError):
+                    target = None
+                except OSError as exc:
+                    if exc.errno != errno.ELOOP:
+                        raise
+                    target = None
                 os.unlink(path)
                 if (
-                    target.startswith(real_root + os.sep)
-                    and os.path.isfile(target)
-                    and not os.path.islink(target)
+                    target is not None
+                    and target.startswith(real_root + os.sep)
+                    and stat.S_ISREG(os.lstat(target).st_mode)
                 ):
                     shutil.copyfile(target, path)
                     changes.append(f"{rel}: link replaced by a copy")
@@ -90,13 +90,13 @@ def neutralise(changes):
 def record():
     files, modes = {}, {}
     total = 0
-    for dirpath, dirnames, filenames in os.walk(TREE):
+    for dirpath, dirnames, filenames in os.walk(TREE, onerror=walk_error):
         dirnames.sort()
         for name in sorted(filenames):
             path = os.path.join(dirpath, name)
             info = os.lstat(path)
             if not stat.S_ISREG(info.st_mode):
-                continue
+                raise RuntimeError("the collected tree changed during inventory")
             total += info.st_size
             if total > MAX_BYTES:
                 raise TooLarge("more than 5 MB of files")
@@ -111,51 +111,106 @@ def record():
 
 
 def set_aside(reason, changes):
-    if os.path.lexists(ASIDE):
-        shutil.rmtree(ASIDE, ignore_errors=True)
-    if os.path.lexists(TREE):
-        os.rename(TREE, ASIDE)
+    try:
+        prior = os.lstat(ASIDE)
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISDIR(prior.st_mode):
+            shutil.rmtree(ASIDE)
+        else:
+            os.unlink(ASIDE)
+    os.rename(TREE, ASIDE)
     os.mkdir(TREE, 0o755)
     changes.append(f"not handed over: {reason}")
 
 
-def main():
+def collect():
     stop_user()
-    os.makedirs(OUT, exist_ok=True)
-    os.chmod(OUT, 0o755)
     changes = []
     files, modes = {}, {}
-    complete = True
-    if os.path.isdir(TREE) and not os.path.islink(TREE):
-        try:
-            neutralise(changes)
-            files, modes = record()
-        except TooLarge as exc:
-            complete = False
-            files, modes = {}, {}
-            set_aside(exc.reason, changes)
-        except OSError as exc:
-            complete = False
-            files, modes = {}, {}
-            set_aside(f"the tree could not be walked ({type(exc).__name__})", changes)
-        if complete and len(files) > MAX_ENTRIES:
-            complete = False
-            files, modes = {}, {}
-            set_aside(f"more than {MAX_ENTRIES} files", changes)
+    refusal = None
+    try:
+        entry = os.lstat(TREE)
+    except FileNotFoundError:
+        refusal = "absent or non-directory tree"
+        os.mkdir(TREE, 0o755)
+        changes.append("not handed over: /app/agent is missing")
     else:
-        complete = False
-        if os.path.lexists(TREE):
+        if not stat.S_ISDIR(entry.st_mode):
+            refusal = "absent or non-directory tree"
             set_aside("/app/agent is not a directory", changes)
-    with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as handle:
-        json.dump(
-            {
-                "files": files,
-                "modes": modes,
-                "changes": changes[:200],
-                "complete": complete,
-            },
-            handle,
+        else:
+            try:
+                neutralise(changes)
+                files, modes = record()
+                if len(files) > MAX_ENTRIES:
+                    raise TooLarge(f"more than {MAX_ENTRIES} files")
+            except TooLarge as exc:
+                refusal = "tree limit"
+                files, modes = {}, {}
+                set_aside(exc.reason, changes)
+    return {
+        "files": files,
+        "modes": modes,
+        "changes": changes[:200],
+        "complete": refusal is None,
+        "refusal": refusal,
+    }
+
+
+def main():
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        directory = os.open(OUT, flags)
+    except FileNotFoundError:
+        os.mkdir(OUT, 0o755)
+        directory = os.open(OUT, flags)
+    published = False
+    try:
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise RuntimeError("the hand-over directory is not trusted")
+        manifest = "manifest.json"
+        try:
+            os.unlink(manifest, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+        os.fchmod(directory, 0o755)
+        record_data = collect()
+        temporary = f".manifest-{secrets.token_hex(12)}"
+        fd = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=directory,
         )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(record_data, handle)
+            os.replace(temporary, manifest, src_dir_fd=directory, dst_dir_fd=directory)
+            published = True
+        except BaseException:
+            for name in (manifest, temporary):
+                try:
+                    os.unlink(name, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+            raise
+    finally:
+        try:
+            os.close(directory)
+        except BaseException:
+            if published:
+                # close may already have released the descriptor. Recheck identity
+                # before withdrawing a completed receipt through the trusted path.
+                recovery = os.open(OUT, flags)
+                try:
+                    if os.path.samestat(info, os.fstat(recovery)):
+                        os.unlink(manifest, dir_fd=recovery)
+                finally:
+                    os.close(recovery)
+            raise
 
 
 if __name__ == "__main__":

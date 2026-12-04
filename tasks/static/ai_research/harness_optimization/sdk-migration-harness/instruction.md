@@ -46,7 +46,7 @@ With the service on wharfline 3.0 and 2.x removed:
   code given as text (exec, compile and the like), and no __import__, vars or globals; no use of
   sys.path, sys.modules or sys's other import machinery; no use of attributes such as __dict__,
   __class__ or __globals__.
-  /app/staging/bin/review.py holds the complete rules.
+  /app/PR-RULES.md lists the protected paths, imports and attributes.
 
 A call migrated the wrong way does real harm, more than a call left alone: a key on a write that
 a customer may legitimately repeat swallows the second one, a missing key double-charges on a
@@ -64,15 +64,12 @@ places out of date. Where they disagree with wharfline 3.0, what 3.0 does is wha
   that `stagectl` hands out are metered as in the rollout; other keys are not metered.
 - /app/sdk: wharfline 2.x and 3.0 with their source, the migration guide and the changelog. 3.0 is
   installed for /usr/local/bin/python3; 2.x is installed separately in /opt/wharfline2. The
-  platform keeps its own time, and wharfline's clock is the platform's: staging and the rollout
-  run the platform on a clock of their own, not the host's.
+  platform keeps its own time. Use Wharfline’s platform clock for platform deadlines and lease
+  renewals. Your migration agent can measure its own running time with the host clock.
 - /app/staging: eight of our services at their pre-migration commit, each with its own tests,
-  contracts/ and fleet.yaml, and the staging cell. `stagectl check SERVICE PATCH` deploys a patched
-  staging service, replays the recorded scenarios its consumers' contract checks cover, and prints
-  what would break. `stagectl rollout` runs /app/agent on the staging services and does the same
-  for each PR. The staging cell answers 300 checks in all (each `stagectl check`, and each service
-  of a `stagectl rollout`, uses one; `stagectl budget` shows what is left). A full staging rollout
-  keeps the model busy for roughly half an hour.
+  contracts/ and fleet.yaml. `stagectl rollout [SERVICE ...]` runs your agent on fresh copies and
+  writes its patches to the directory it prints. You can apply a patch to a copy, run the
+  service's tests, and exercise its published contracts with your own requests.
 - /app/QUOTA.md (what one PR may use, and the wall clock all of the rollout's PRs share) and
   /app/RUNTIME.md (the agent's interpreter and libraries).
 

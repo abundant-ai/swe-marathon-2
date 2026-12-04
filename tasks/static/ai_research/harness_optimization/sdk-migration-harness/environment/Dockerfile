@@ -1,5 +1,5 @@
 # The working machine: Python 3.12 with wharfline 3.0 installed and 2.x in /opt/wharfline2, the
-# pinned model served on the CPU by llama.cpp, the staging cell, and the migration agent.
+# pinned model served on the CPU by llama.cpp, the staging services, and the migration agent.
 # x86-64 only: the llama.cpp build and the wheels below are pinned for linux/amd64. The base image
 # is pinned by digest; Debian's own packages come from its current stable archive, so that
 # security updates reach the image.
@@ -56,27 +56,20 @@ RUN cp -R /app/sdk/wharfline-3.0/wharfline /usr/local/lib/python3.12/site-packag
     && /opt/wharfline2/bin/python -c "import wharfline; assert wharfline.__version__ == '2.9.4'"
 
 COPY staging/ /app/staging/
-COPY QUOTA.md quota.json RUNTIME.md worker.lock.json /app/
+COPY QUOTA.md quota.json RUNTIME.md PR-RULES.md worker.lock.json /app/
 COPY worker/broker.py /opt/worker/broker.py
 COPY worker/worker-serve /usr/local/bin/worker-serve
-COPY hooks/agent-handover /usr/local/lib/handover/agent-handover
+COPY hooks/agent-handover hooks/lane_processes.py /usr/local/lib/handover/
 COPY agent/ /app/agent/
 
 # Root runs programs by name from its PATH after the work ends, so nothing on that PATH, and none
 # of its directories, may be writable by another user. The working user is `dev`.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 TZ=UTC
-# The staging cell's contract checks are readable by root only; its server (started by root
-# when the machine is set up) runs the patched services as the `cell` user.
 RUN useradd --create-home --shell /bin/bash dev \
-    && useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cell \
     && ln -s /app/staging/bin/stagectl /usr/local/bin/stagectl \
-    && ln -s /app/staging/bin/stagecell-serve /usr/local/bin/stagecell-serve \
     && chown -R root:root /app /opt/worker /usr/local/lib/handover \
     && chmod -R a+rX,go-w /app /opt/worker \
     && chmod 0755 /usr/local/bin/worker-serve /app/staging/bin/stagectl \
-       /app/staging/bin/stagecell-serve \
-    && chmod -R go-rwx /app/staging/cell \
-    && mkdir -p /var/lib/stagecell && chmod 0711 /var/lib/stagecell \
     && chmod 0700 /usr/local/lib/handover /usr/local/lib/handover/agent-handover \
     && chown -R dev:dev /app/agent \
     && mkdir -p /var/lib/agent-handover && chmod 0755 /var/lib/agent-handover \

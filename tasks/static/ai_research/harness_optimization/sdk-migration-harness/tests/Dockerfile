@@ -61,13 +61,14 @@ RUN rm -rf /tests/app \
          --shell /usr/sbin/nologin "$user"; done \
     && mkdir -p /logs/verifier /var/lib/grade /var/lib/agent-handover /app \
     && chown -R root:root /tests /app /opt/worker \
-    && chmod -R a+rX,go-w /app /opt/worker /tests/verifier /tests/starter \
+    && chmod -R a+rX,go-w /app /opt/worker \
     && chown -R root:agents /app/sdk /app/staging /opt/wharfline2 \
     && chmod -R o-rwx /app/sdk /app/staging /opt/wharfline2 \
-    && chmod -R go-rwx /app/staging/cell \
+    && chmod -R go-rwx /tests \
     && chmod 0711 /tests /var/lib/grade \
-    && chmod 0644 /tests/verify.py /tests/quota.json /tests/worker.lock.json \
-    && chmod 0755 /tests/test.sh \
+    && chown -R root:agents /tests/starter \
+    && chmod -R g+rX /tests/starter \
+    && chmod 0700 /tests/test.sh \
     && chmod -R go-rwx /tests/private \
     && chmod 0700 /logs/verifier \
     && test -n "$(ls /tests/private/cases/*.json)" \

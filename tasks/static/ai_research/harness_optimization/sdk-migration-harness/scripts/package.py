@@ -31,8 +31,6 @@ EXECUTABLE = {
     "environment/worker/worker-serve",
     "environment/hooks/agent-handover",
     "environment/staging/bin/stagectl",
-    "environment/staging/bin/stagecell-serve",
-    "tests/app/staging/bin/stagecell-serve",
     "tests/test.sh",
     "tests/starter/agent",
     "tests/app/staging/bin/stagectl",
@@ -45,6 +43,13 @@ LIMIT = 100 << 20
 def wanted(rel: Path) -> bool:
     if SKIP.intersection(rel.parts) or rel.suffix == ".pyc":
         return False
+    for root in (Path("environment/staging"), Path("tests/app/staging")):
+        if rel.is_relative_to(root):
+            parts = rel.relative_to(root).parts
+            if parts[0] == "cell" or (
+                parts[0] == "bin" and parts != ("bin", "stagectl")
+            ):
+                return False
     return rel.parts[:3] != ("tests", "private", "gen")
 
 

@@ -4,8 +4,7 @@
     python3 scripts/sync.py --check   # exit 1 if any copy differs from its original
 
 The grader is built from tests/ alone, so it carries its own copy of what the agent sees at /app
-(the SDKs, the staging services, the quota and runtime notes), the starter agent, the shared review,
-gate and replay code, and the model meter. The two wharfline packages also share their testing
+(the SDKs, the staging services, the quota and runtime notes), the starter agent, the process cleanup helper and the model meter. The two wharfline packages also share their testing
 fake, which lives in the 3.0 tree and is copied into 2.x.
 """
 
@@ -26,6 +25,8 @@ TREES = {
     ENV / "agent": TESTS / "starter",
 }
 FILES = {
+    ENV / "hooks" / "lane_processes.py": TESTS / "verifier" / "lane_processes.py",
+    ENV / "PR-RULES.md": TESTS / "app" / "PR-RULES.md",
     ENV / "QUOTA.md": TESTS / "app" / "QUOTA.md",
     ENV / "quota.json": [TESTS / "app" / "quota.json", TESTS / "quota.json"],
     ENV / "RUNTIME.md": TESTS / "app" / "RUNTIME.md",
@@ -36,9 +37,6 @@ FILES = {
     ENV / "requirements.txt": TESTS / "requirements.txt",
     ENV / "requirements-2x.txt": TESTS / "requirements-2x.txt",
     ENV / "worker" / "broker.py": TESTS / "verifier" / "broker.py",
-    ENV / "staging" / "bin" / "cellrun.py": TESTS / "verifier" / "cellrun.py",
-    ENV / "staging" / "bin" / "review.py": TESTS / "verifier" / "review.py",
-    ENV / "staging" / "bin" / "gate.py": TESTS / "verifier" / "gate.py",
     ENV / "sdk" / "wharfline-3.0" / "wharfline" / "testing" / "_platform.py": ENV
     / "sdk"
     / "wharfline-2.9"

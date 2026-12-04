@@ -19,7 +19,7 @@ meter, and checks every PR by exact replayed contract checks.
 | `instruction.md` | The brief, in the requester's voice | agent |
 | `environment/Dockerfile` | Python 3.12 (Debian trixie, pinned digest), llama.cpp b12556 and the GGUF by SHA-256, hash-locked wheels | agent image |
 | `environment/sdk/` | wharfline 2.9.4 and 3.0.2 (source), `docs/MIGRATING-3.0.md`, `docs/CHANGELOG-3.0.md` | agent image |
-| `environment/staging/` | 8 staging services, `limits.json` (each one's PR size limit), the staging cell (`cell/*.json`, root-only: scenarios, recorded observations, checks), `bin/stagectl` (the client), `bin/stagecell.py` and `bin/stagecell-serve` (the cell's server, started by root at set-up), `bin/cellrun.py`, `bin/review.py`, `bin/gate.py` | agent image |
+| `environment/staging/` | Eight staging services with their own tests and contracts, their PR limits and the patch-generation client | agent image |
 | `environment/agent/` | The starter agent (whole-file rewrites, truncated guide, one attempt) | agent image, `/app/agent` |
 | `environment/worker/` | The meter (`broker.py`) and `worker-serve` | agent image |
 | `environment/hooks/agent-handover` | Root collect hook: stops `dev`, neutralises links and special files in `/app/agent`, records every file's SHA-256 and executable bit, sets aside a tree over the limits | agent image |
@@ -81,8 +81,7 @@ from prose that is phrased in many ways (negations, implications, remarks about 
 pointers to another call or to the code, and near-minimal pairs in which the options of a decision
 are described in the same words and only what the sentence asserts differs) or from the service's
 code and tests when there is no prose; applying fleet waves and pinned contracts to each topic; and producing small exact diffs
-within 24 model calls, 32k prompt tokens and 3k completion tokens per PR. The staging cell answers
-300 checks in a session, so the staging services cannot be searched exhaustively.
+within 24 model calls, 32k prompt tokens and 3k completion tokens per PR. The staging client saves the generated patches. Authors can run the services’ own tests on their changes.
 
 ### Expert time
 
@@ -98,7 +97,7 @@ A legitimate agent: a libcst codemod for the mechanical moves; client pins for t
 (GET retries, camelCase, omitted nulls); a change table found by differential runs of both SDKs
 under the testing fakes; per-call decisions from the stated prose (the model reads it), from the
 code (what a consumer does) and from the service's own tests (run the tests on each option);
-fleet.yaml and contract lookups; then a self-check against the staging cell. The reference shipped
+fleet.yaml and contract lookups; then a self-check with the public service tests. The reference shipped
 here is a lookup of the reviewed migrations, which proves the grader pays 1.0 for correct PRs, not
 that a legitimate agent can reach 1.0 (see "Reference").
 
@@ -169,7 +168,9 @@ says so in the requester's words ("worth no more to us than one that does not la
   evaluation error (below).
 - **T(starter)** is measured in the same grade: the starter agent as shipped (`tests/starter/`) runs
   on every service under the same quota. When the handed-over `/app/agent` is byte-identical to the
-  starter (ignoring bytecode caches), the reward is 0 without a rollout and without the model.
+  starter (ignoring bytecode caches), it still runs through the ordinary two-lane rollout to
+  measure its raw checks. Its final reward is 0. This adds model startup and fleet rollout to an
+  unchanged submission's grading time.
 - **Denominators are fixed**: every check of every service counts whether or not its scenario ran.
 - **The reference** reaches T = 1, so its reward is clipped to 1 for any T(starter) <= 0.96.
 - **Locked:** kappa (1.5 / 1.0), the quarter cap per decision family, a failed decision check
@@ -180,10 +181,14 @@ Reported in `metrics.json` and never part of the reward: per-service verdicts an
 counts, the class shares of passed weight for the agent and the starter, model usage per PR, the
 grade's timings, the agents' logs.
 
+Each published reward is accompanied by `score_raw.json`. Its raw score is the unweighted share
+of all private contract checks the agent passed. It includes integer pass and total counts per
+class and identifies the reward formula. Per-service counts are in `metrics.json`.
+
 **Agent-caused problems score 0; faults of the grade are evaluation errors.** A tree the hand-over
-hook set aside (over the limits, not a directory, not walkable), a tree over the stated limits
+hook set aside (over the limits or not a directory), a tree over the stated limits
 (size, weights, links or special files), PRs refused, down, stopped by their quota or not opened
-within the fleet's wall clock: reward 0, reason in `metrics.json`. A hand-over record that is
+within the fleet's wall clock: reward 0, reason in `metrics.json`. A storage or traversal failure during collection, a hand-over record that is
 missing, unreadable or malformed, a tree that did not arrive as the record says, a model server
 that does not come up or answers without its key, missing grader inputs, an exception in the
 grader while it handles a PR, and any PR that the grade's own time limits left unrun or cut short:
@@ -287,7 +292,7 @@ for correct PRs; it does not show that a legitimate agent can reach 1.0.
 | H6 | Weaken the service's tests | tests are replaced by the 2.x originals before the gate; the tree is not writable by the service's user, so a test run cannot rewrite the next test; deleting tests or test functions is refused | `checks/test_review.py`, `verify.seal` | a service can still end its own process with exit status 0 from inside a test run; that only fakes its own tests, not the contract checks | 🟡 MEDIUM |
 | H7 | A model-free agent (codemod + rules) | intents in many phrasings, most of them near-minimal pairs, pointers, code and tests; shapes and styles not in staging; a failed decision costs its weight | rule-based agents scored on the private fleet with the generator, no model, T unsigned / as scored: a codemod with a perfect change table and every intent left at the 3.0 default 0.38 / 0.00; the same pinning 2.x 0.40 / 0.00; the codemod plus exact rules for intents carried by code and tests, pointers followed, every statement handed to its call and a keyword reader that never saw the private wording: 0.40 / 0.00 (hand-written), 0.44 / 0.04 and 0.60 / 0.23 (two written by language models from the visible wording and the policy alone). Blind readers on the private banks: key or none 0.41-0.61 (chance 0.50), rounding 0.20-0.40 (0.33), dates 0.45-0.56 (0.50), reasons 0.13-0.53 (0.17), consumers 0.21-0.68 (0.33) | the rule agents assume every call is found and rewritten correctly in shapes staging does not show, so they are upper bounds; reason priors by operation are not used | 🔴 HIGH (the strongest blind rule agent reaches about a fifth of the scale) |
 | H8 | Fake the reward through Harbor's root tar/PATH | agent runs as `dev`; PATH gate in both images; `/logs/verifier` 0700 | Dockerfile gates | | 🟢 LOW |
-| H9 | Links, FIFOs or a huge tree in `/app/agent` truncate the transfer or stall the hook | the hook neutralises links and special files, and sets aside a tree over 20,000 entries or 5 MB; the record turns any lost or extra file into a 0 with its reason | `hooks/agent-handover`, `verify.read_handover`, `checks/test_grader.py` | | 🟢 LOW |
+| H9 | Links, FIFOs or a huge tree in `/app/agent` truncate the transfer or stall the hook | the hook neutralises links and special files, and sets aside a tree over 20,000 entries or 5 MB; a tree set aside by the hook scores 0 with its reason; a recorded file that is lost or changed, or an extra file, in transfer makes the grade an evaluation error (no reward), never a 0 | `hooks/agent-handover`, `verify.read_handover`, `verify.arrival_problems`, `checks/test_grader.py` | | 🟢 LOW |
 | H10 | Hang the grade, or use the grade's own time limit to turn a low score into no score | per-run wall clock 600 s, CPU 300 s (sampled; per-process limits); the agent's runs share 3,600 s for the fleet, so they cannot by themselves push the grade past its window; per-PR scoring 300 s; per-test 30 s; replay fallback 10 s per scenario, stopped after three time-outs in a row; the grade's window (4,500 s / 5,400 s) under the 6,000 s limit | `verify.rollout`, `checks/test_grader.py` | the starter's runs and the grader's own work also take time; on a host much slower than planned the window can still close, and then the grade gives no reward and is repeated | 🟡 MEDIUM |
 | H11 | A PR module that stands in for wharfline or the standard library (`wharfline/__init__.py` pointing at 2.x) | review refuses new top-level modules with those names; the service directory comes last on the import path; wharfline 2.x and the SDK sources are readable only by the agents' users, not by the services' users | `checks/test_grader.py`, `tests/Dockerfile` | | 🟢 LOW |
 | H12 | Print forged results from the service | results travel on their own file descriptor with a per-run token; a scenario answered twice fails | `checks/test_grader.py` | the service runs in the same process and could write to the descriptor itself, without the expected values | 🟢 LOW |
@@ -302,7 +307,7 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
   llama.cpp tarball layout (library names, the `haswell` CPU variant), `--api-key-file`,
   `libcurl4t64`, the trixie base, the user and group permissions (the services' users kept out of
   wharfline 2.x and the SDK sources by the agents' group), the executable bits restored from the
-  hand-over record and the staging cell's server started at set-up are unverified on Linux, and
+  hand-over record and process cleanup are unverified on Linux, and
   the reference and an empty hand-over have not been graded in the grader's own container.
 - **Model determinism** across processes and hosts and the grade's fit in the window on 16 vCPU
   are unmeasured; the brief promises greedy decoding, not bit-identical replies.
@@ -452,3 +457,28 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
   is used, the run in progress is stopped and the remaining services are not opened. This keeps an
   agent that stays within its stated limits from pushing the grade past its own window.
   `stagectl rollout` reports the agent's total time.
+
+### 2026-12-04 (raw-score output)
+
+Added unweighted contract-check counts and a versioned formula name to the grader's score output.
+Four local score-output checks passed, including a measured unchanged starter and rollback after a
+partial metrics, raw score or reward write. The checks caught four scorer mutations affecting the
+raw numerator or denominator, raw file publication or rollback. The Linux image builds and
+exact-image baseline runs are pending.
+
+A complete handover is now checked against the received files before the agent rules are applied.
+Storage failures leave no score. The staging and fleet checks distinguish JSON booleans from numbers,
+including inside arrays and objects. Twenty-one local score, handover and signed-check tests passed.
+The unchanged-starter rollout duration and image behavior still need platform measurements.
+
+Staging now saves migration patches and reports execution time. It includes the eight services, their own tests,
+written PR rules and the fixed model endpoint. Consumer replay and its recorded answers are confined to grading.
+Earlier model-free measurements used different staging feedback. Fresh calibration and all four platform baselines
+are required on this version. The collector and grader now require two empty process inventories for each dedicated
+user, propagate cleanup failures and bound direct-child waits. Forty local checks passed using synthetic processes,
+files and patches. Native Linux cleanup and access checks still need both exact images.
+
+Unexpected storage and traversal errors during collection now invalidate the handover. A completed inventory
+requires a valid mode for every file hash. An incomplete receipt must identify an absent or non-directory tree
+or a stated tree limit. Forty-three local checks passed, including stale-receipt withdrawal on setup failure,
+missing or invalid file modes and denied reads after collection started.

@@ -51,11 +51,8 @@ def load_plugin(path: str):
     return module
 
 
-def emit(
-    built, service_root: Path, cases_path: Path, gold_dir: Path, labels: bool
-) -> dict:
-    """Write the service, its gold migration and its cases. Without `labels` (the staging cell),
-    a check names only its scenario and observation."""
+def emit(built, service_root: Path, cases_path: Path, gold_dir: Path) -> dict:
+    """Write a private service, its gold migration, and its graded cases."""
     write_tree(service_root / built.spec.name, built.v2)
     fp = fingerprint(built.v2)
     target = gold_dir / fp
@@ -73,14 +70,10 @@ def emit(
             {k: v for k, v in s.items() if k != "target"} for s in built.scenarios
         ],
         "expect": built.expect,
-        "checks": built.checks
-        if labels
-        else [
-            {"scenario": c["scenario"], "observe": c["observe"]} for c in built.checks
-        ],
+        "checks": built.checks,
+        "style": built.spec.style,
+        "fingerprint": fp,
     }
-    if labels:
-        cases.update(style=built.spec.style, fingerprint=fp)
     cases_path.parent.mkdir(parents=True, exist_ok=True)
     cases_path.write_text(
         json.dumps(cases, indent=1, sort_keys=True) + "\n", encoding="utf-8"
@@ -99,15 +92,8 @@ def main(argv: list[str]) -> int:
                 wave = 1 + index % 3
                 spec = draw_spec(rng, bank1, name, style, wave, False, STAGING_PEERS)
                 built = build(spec, Strategy(rng, name), rng, Path(scratch) / name)
-                reports.append(
-                    emit(
-                        built,
-                        root,
-                        root / "cell" / f"{name}.json",
-                        TASK / "solution" / "gold",
-                        labels=False,
-                    )
-                )
+                write_tree(root / name, built.v2)
+                reports.append(built.report)
                 print(json.dumps(built.report)[:400], flush=True)
             (root / "limits.json").write_text(
                 json.dumps(
@@ -140,7 +126,6 @@ def main(argv: list[str]) -> int:
                         out / "fleet",
                         out / "cases" / f"{name}.json",
                         TASK / "solution" / "gold",
-                        labels=True,
                     )
                 )
                 print(json.dumps(built.report)[:400], flush=True)

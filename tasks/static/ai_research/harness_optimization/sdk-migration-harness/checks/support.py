@@ -16,14 +16,14 @@ TASK = Path(__file__).resolve().parent.parent
 SDK2 = TASK / "environment" / "sdk" / "wharfline-2.9"
 SDK3 = TASK / "environment" / "sdk" / "wharfline-3.0"
 BIN = TASK / "environment" / "staging" / "bin"
-CELLRUN = BIN / "cellrun.py"
+CELLRUN = TASK / "tests" / "verifier" / "cellrun.py"
 STAGING = TASK / "environment" / "staging"
 PRIVATE = TASK / "tests" / "private"
 GOLD = TASK / "solution" / "gold"
 REFERENCE = TASK / "solution" / "reference" / "agent"
 EXPERIMENT = TASK / "experiment"
 
-sys.path[:0] = [str(BIN), str(TASK / "tests" / "verifier"), str(TASK / "tests")]
+sys.path[:0] = [str(TASK / "tests" / "verifier"), str(TASK / "tests"), str(BIN)]
 
 import gate
 import review

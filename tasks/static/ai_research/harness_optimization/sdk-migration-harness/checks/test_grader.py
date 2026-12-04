@@ -376,6 +376,22 @@ def test_the_hook_records_modes_and_neutralises_links(tmp_path):
     assert not os.path.lexists(tree / "outside")
 
 
+def test_handover_storage_fault_leaves_no_candidate_refusal(tmp_path, monkeypatch):
+    hook = load_hook(tmp_path)
+    write(Path(hook.TREE), {"agent": "synthetic"})
+    hook.main()
+    manifest = tmp_path / "handover" / "manifest.json"
+    assert manifest.exists()
+
+    def storage_fault():
+        raise OSError(5, "synthetic storage error")
+
+    monkeypatch.setattr(hook, "record", storage_fault)
+    with pytest.raises(OSError, match="synthetic storage error"):
+        hook.main()
+    assert not manifest.exists()
+
+
 def test_the_hook_fails_closed_on_a_huge_tree(tmp_path):
     hook = load_hook(tmp_path)
     hook.MAX_ENTRIES = 5
@@ -406,7 +422,12 @@ def manifest(agent: Path, handover: Path, **extra) -> None:
         for p in agent.rglob("*")
         if p.is_file()
     }
-    handover.write_text(json.dumps({"files": files, "complete": True, **extra}))
+    modes = {
+        rel: "755" if (agent / rel).stat().st_mode & 0o111 else "644" for rel in files
+    }
+    handover.write_text(
+        json.dumps({"files": files, "modes": modes, "complete": True, **extra})
+    )
 
 
 def test_a_missing_or_malformed_record_is_an_evaluation_error(grade_paths):
@@ -428,6 +449,9 @@ def test_an_incomplete_hand_over_is_a_problem(grade_paths):
         agent,
         handover,
         complete=False,
+        files={},
+        modes={},
+        refusal="tree limit",
         changes=["not handed over: more than 20000 entries"],
     )
     _record, problems = verify.read_handover()
@@ -455,11 +479,13 @@ def test_a_tree_that_did_not_arrive_as_recorded_is_an_evaluation_error(grade_pat
     assert metrics["handover"]["arrival"]
 
 
-def test_a_tree_over_the_limits_is_a_zero_not_an_error(grade_paths):
+def test_a_tree_over_the_limits_is_a_zero_not_an_error(grade_paths, monkeypatch):
     agent, handover = grade_paths
-    manifest(agent, handover)
+    fleet = [({"service": "sample", "checks": [{"class": "I", "kappa": 1.5}]}, agent)]
+    monkeypatch.setattr(verify, "load_fleet", lambda: fleet)
     with open(agent / "model.gguf", "wb") as handle:
         handle.write(b"\0" * 16)
+    manifest(agent, handover)
     metrics: dict = {}
     assert verify.grade(metrics, [], time.monotonic()) == 0.0
     assert any("model weights" in p for p in metrics["agent"]["refused"])
@@ -632,49 +658,6 @@ def test_the_starter_is_queued_before_the_agent_for_each_service():
         'jobs.append(("starter", STARTER, case, service))\n        jobs.append(("agent"'
         in source
     )
-
-
-# --- the staging cell's budget ----------------------------------------------------------------
-
-
-def test_the_staging_cell_refuses_checks_past_its_budget(tmp_path, monkeypatch):
-    sys.path.insert(0, str(TASK / "environment" / "staging" / "bin"))
-    import stagecell
-
-    cell = tmp_path / "cell"
-    cell.mkdir()
-    (cell / "svc-a.json").write_text("{}")
-    monkeypatch.setattr(stagecell, "STATE", tmp_path / "state")
-    monkeypatch.setattr(stagecell, "CELL", cell)
-    monkeypatch.setattr(stagecell, "BUDGET", 3)
-    monkeypatch.setattr(
-        stagecell, "deploy", lambda name, patch: ("lands", ["1 changed lines"])
-    )
-    (tmp_path / "state").mkdir()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), stagecell.Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}"
-    statuses = []
-    try:
-        for _ in range(4):
-            request = urllib.request.Request(
-                url + "/check",
-                data=json.dumps({"service": "svc-a", "patch": ""}).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=10) as reply:
-                    statuses.append(reply.status)
-            except urllib.error.HTTPError as exc:
-                statuses.append(exc.code)
-        with urllib.request.urlopen(url + "/budget", timeout=10) as reply:
-            budget = json.loads(reply.read())
-    finally:
-        server.shutdown()
-    assert statuses == [200, 200, 200, 429]
-    assert budget == {"budget": 3, "used": 3}
-    log = (tmp_path / "state" / "log.jsonl").read_text().splitlines()
-    assert len(log) == 3
 
 
 # --- signed credit ----------------------------------------------------------------------------

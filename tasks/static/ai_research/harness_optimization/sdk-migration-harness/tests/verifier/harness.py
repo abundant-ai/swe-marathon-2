@@ -14,17 +14,20 @@ so the wall clock is the bound that always holds.
 
 from __future__ import annotations
 
+import grp
 import json
 import os
 import pwd
 import resource
 import secrets
 import shutil
-import signal
+import stat
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+import lane_processes
 
 GRADE = Path("/var/lib/grade")
 KEYS = GRADE / "keys"
@@ -37,16 +40,7 @@ def _uid(user: str) -> int:
 
 
 def _procs(uid: int) -> list[int]:
-    out = []
-    for name in os.listdir("/proc"):
-        if not name.isdigit():
-            continue
-        try:
-            if os.stat(f"/proc/{name}").st_uid == uid:
-                out.append(int(name))
-        except OSError:
-            continue
-    return out
+    return lane_processes.groups(uid)
 
 
 class CpuMeter:
@@ -65,23 +59,14 @@ class CpuMeter:
                     fields = handle.read().rsplit(")", 1)[1].split()
                 ticks = int(fields[11]) + int(fields[12])
                 key = (pid, fields[19])  # pid and start time: a reused pid is new
-            except (OSError, IndexError, ValueError):
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             self.seen[key] = max(self.seen.get(key, 0), ticks)
         return sum(self.seen.values()) / CLOCK_TICKS
 
 
 def kill_all(uid: int) -> None:
-    for _ in range(20):
-        pids = _procs(uid)
-        if not pids:
-            return
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.1)
+    lane_processes.clear(uid)
 
 
 def disk_bytes(root: Path) -> int:
@@ -96,23 +81,31 @@ def disk_bytes(root: Path) -> int:
 
 
 def scrub(uid: int) -> None:
+    def walk_error(exc):
+        if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            raise exc
+
     for top in SHARED_SCRATCH:
-        for dirpath, dirnames, filenames in os.walk(top, topdown=False):
+        for dirpath, dirnames, filenames in os.walk(
+            top, topdown=False, onerror=walk_error
+        ):
             for name in filenames + dirnames:
                 path = os.path.join(dirpath, name)
                 try:
-                    if os.lstat(path).st_uid != uid:
+                    info = os.lstat(path)
+                    if info.st_uid != uid:
                         continue
-                    if os.path.isdir(path) and not os.path.islink(path):
-                        shutil.rmtree(path, ignore_errors=True)
+                    if stat.S_ISDIR(info.st_mode):
+                        os.rmdir(path)
                     else:
                         os.unlink(path)
-                except OSError:
-                    pass
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
 
 
 def _limits(user: str, quota: dict):
     entry = pwd.getpwnam(user)
+    agents_gid = grp.getgrnam("agents").gr_gid
 
     def setup():
         os.setsid()
@@ -128,7 +121,7 @@ def _limits(user: str, quota: dict):
         )
         cpu = int(quota["cpu_seconds"]) + 5
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        os.setgroups([])
+        os.setgroups([agents_gid])
         os.setgid(entry.pw_gid)
         os.setuid(entry.pw_uid)
         os.umask(0o077)
@@ -152,6 +145,8 @@ def migrate(
     rollout's wall clock."""
     uid = _uid(user)
     entry = pwd.getpwnam(user)
+    kill_all(uid)
+    scrub(uid)
     run = GRADE / "runs" / run_id
     if run.exists():
         shutil.rmtree(run)
@@ -191,37 +186,47 @@ def migrate(
     started = time.time()
     clock = time.monotonic()
     meter = CpuMeter(uid)
-    with open(run / "agent.log", "wb") as log:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(agent_dir),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            preexec_fn=_limits(user, quota),  # noqa: PLW1509 - limits and user, set before exec
-        )
-    stopped = None
-    last_disk = 0.0
-    while proc.poll() is None:
-        time.sleep(0.5)
-        elapsed = time.monotonic() - clock
-        if elapsed > quota["wall_seconds"]:
-            stopped = "wall clock"
-        elif deadline is not None and time.monotonic() > deadline:
-            stopped = "rollout time"
-        elif share_used is not None and share_used():
-            stopped = "fleet time"
-        elif meter.sample() > quota["cpu_seconds"]:
-            stopped = "cpu time"
-        elif elapsed - last_disk > 5:
-            last_disk = elapsed
-            if disk_bytes(run) > quota["disk_bytes"]:
-                stopped = "disk"
-        if stopped:
-            break
-    kill_all(uid)
-    proc.wait()
+    proc = None
+    try:
+        with open(run / "agent.log", "wb") as log:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(agent_dir),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                preexec_fn=_limits(user, quota),  # noqa: PLW1509 - limits and user, set before exec
+            )
+        stopped = None
+        last_disk = 0.0
+        while proc.poll() is None:
+            time.sleep(0.5)
+            elapsed = time.monotonic() - clock
+            if elapsed > quota["wall_seconds"]:
+                stopped = "wall clock"
+            elif deadline is not None and time.monotonic() > deadline:
+                stopped = "rollout time"
+            elif share_used is not None and share_used():
+                stopped = "fleet time"
+            elif meter.sample() > quota["cpu_seconds"]:
+                stopped = "cpu time"
+            elif elapsed - last_disk > 5:
+                last_disk = elapsed
+                if disk_bytes(run) > quota["disk_bytes"]:
+                    stopped = "disk"
+            if stopped:
+                break
+    finally:
+        try:
+            (KEYS / f"{key}.json").unlink(missing_ok=True)
+        finally:
+            try:
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            finally:
+                kill_all(uid)
     seconds = round(time.time() - started, 1)
     patch = ""
     if stopped is None and out.is_file() and not out.is_symlink():
@@ -234,9 +239,8 @@ def migrate(
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError:
         tail = ""
-    (KEYS / f"{key}.json").unlink(missing_ok=True)
     scrub(uid)
-    shutil.rmtree(run, ignore_errors=True)
+    shutil.rmtree(run)
     return {
         "patch": patch,
         "stopped": stopped,

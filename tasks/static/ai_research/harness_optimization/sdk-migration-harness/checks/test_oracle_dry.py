@@ -12,7 +12,6 @@ from support import (
     PRIVATE,
     REFERENCE,
     SDK3,
-    STAGING,
     gate,
     python3_with_sdk3,
     replay,
@@ -20,18 +19,7 @@ from support import (
     verify,
 )
 
-CASES = sorted((STAGING / "cell").glob("*.json")) + sorted(
-    (PRIVATE / "cases").glob("*.json")
-)
-
-
-def tree_of(case_path):
-    name = json.loads(case_path.read_text())["service"]
-    return (
-        (STAGING / name)
-        if case_path.parent.name == "cell"
-        else (PRIVATE / "fleet" / name)
-    )
+CASES = sorted((PRIVATE / "cases").glob("*.json"))
 
 
 def reference_agent(tmp_path):
@@ -44,7 +32,7 @@ def reference_agent(tmp_path):
 
 def roll_out(case_path, agent, tmp_path, patch=None):
     case = json.loads(case_path.read_text())
-    original = tree_of(case_path)
+    original = PRIVATE / "fleet" / case["service"]
     repo = tmp_path / "repo"
     shutil.copytree(original, repo)
     if patch is None:
@@ -74,9 +62,6 @@ def roll_out(case_path, agent, tmp_path, patch=None):
     inputs = [
         {k: v for k, v in s.items() if k != "condition"} for s in case["scenarios"]
     ]
-    if case_path.parent.name == "cell":
-        # The staging cell carries no weights: every check counts the same.
-        case = {**case, "checks": [{**c, "kappa": 1.0} for c in case["checks"]]}
     return verify.score_checks(case, replay(root, inputs, SDK3))[0], []
 
 

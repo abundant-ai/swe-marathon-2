@@ -8,10 +8,10 @@ check(root, ...) returns {"starts": bool, "tests": {test id: passed}, "problems"
 from __future__ import annotations
 
 import ast
+import math
 import os
 import pwd
 import resource
-import signal
 import subprocess
 import sys
 import time
@@ -30,6 +30,29 @@ START = (
 START_SECONDS = 60
 TEST_SECONDS = 30
 PROCESSES = 64
+
+
+def same_json(observed, expected) -> bool:
+    """Compare decoded JSON recursively, keeping booleans distinct from numbers."""
+    pending = [(observed, expected)]
+    while pending:
+        left, right = pending.pop()
+        if isinstance(left, dict) and isinstance(right, dict):
+            if left.keys() != right.keys():
+                return False
+            pending.extend((value, right[key]) for key, value in left.items())
+        elif isinstance(left, list) and isinstance(right, list):
+            if len(left) != len(right):
+                return False
+            pending.extend(zip(left, right))
+        elif type(left) in (int, float) and type(right) in (int, float):
+            if isinstance(left, float) and not math.isfinite(left):
+                return False
+            if left != right:
+                return False
+        elif type(left) is not type(right) or left != right:
+            return False
+    return True
 
 
 def _drop(user: str | None, seconds: int):
@@ -89,13 +112,17 @@ def run(
     )
     try:
         out, _ = proc.communicate(input=stdin, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        out, _ = proc.communicate()
-        return -9, (out or b"").decode("utf-8", "replace")[-4000:]
+    except subprocess.TimeoutExpired as exc:
+        # A descendant can still hold the output pipe after the direct child exits.
+        # Retain the observed prefix and leave domain cleanup to the grade's UID sweep.
+        if proc.stdin is not None:
+            proc.stdin.close()
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=2)
+        return -9, (exc.output or b"").decode("utf-8", "replace")[-4000:]
     return proc.returncode, (out or b"").decode("utf-8", "replace")[-4000:]
 
 

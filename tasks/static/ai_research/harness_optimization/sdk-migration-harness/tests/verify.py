@@ -2,8 +2,8 @@
 
 1. Check the hand-over: /app/agent arrived whole (against the record written when the work ended)
    and keeps to the stated limits (size, no weights, no links or special files). An agent that
-   fails this scores 0, and so does the agent exactly as it was handed over at the start; neither
-   needs the model.
+   fails this scores 0 without a rollout. An unchanged starter still rolls out to measure its
+   raw contract-check score, and receives a final reward of 0.
 2. Start the pinned model: two llama-server processes behind the meter, keyed so that only the
    meter can reach them; check that they answer.
 3. Run the agent once per service of the fleet, as the rollout does (verifier/harness.py), and the
@@ -109,7 +109,7 @@ def sha256_file(path: Path) -> str:
 
 def digest_tree(root: Path) -> str:
     digest = hashlib.sha256()
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
         for name in sorted(filenames):
             if name.endswith(".pyc"):
@@ -137,16 +137,45 @@ def read_handover() -> tuple[dict, list[str]]:
         ) from None
     files = record.get("files") if isinstance(record, dict) else None
     if not isinstance(files, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in files.items()
+        isinstance(k, str)
+        and isinstance(v, str)
+        and len(v) == 64
+        and all(c in "0123456789abcdef" for c in v)
+        for k, v in files.items()
     ):
         raise EvaluationError("the hand-over record is malformed")
+    modes = record.get("modes")
+    if (
+        not isinstance(modes, dict)
+        or modes.keys() != files.keys()
+        or not all(mode in ("644", "755") for mode in modes.values())
+    ):
+        raise EvaluationError("the hand-over record has invalid file modes")
+    changes = record.get("changes", [])
+    if not isinstance(changes, list) or not all(
+        isinstance(change, str) for change in changes
+    ):
+        raise EvaluationError("the hand-over record is malformed")
+    if type(record.get("complete")) is not bool:
+        raise EvaluationError("the hand-over record is malformed")
     problems = []
-    if record.get("complete") is not True:
+    if record["complete"] and record.get("refusal") is not None:
+        raise EvaluationError("the hand-over record has inconsistent completion status")
+    if not record["complete"]:
+        if files or record.get("refusal") not in (
+            "absent or non-directory tree",
+            "tree limit",
+        ):
+            raise EvaluationError("the hand-over record has no valid refusal")
         problems.append("/app/agent was not handed over whole")
         for change in record.get("changes") or []:
             if isinstance(change, str) and change.startswith("not handed over"):
                 problems.append(change)
     return record, problems
+
+
+def raise_walk_error(error: OSError) -> None:
+    raise error
 
 
 def agent_problems(root: Path) -> list[str]:
@@ -157,7 +186,7 @@ def agent_problems(root: Path) -> list[str]:
     if not (root / "agent").is_file() or (root / "agent").is_symlink():
         problems.append("there is no /app/agent/agent")
     total = entries = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=raise_walk_error):
         for name in dirnames + filenames:
             entries += 1
             if entries > AGENT_LIMIT_ENTRIES:
@@ -194,23 +223,56 @@ def arrival_problems(record: dict, root: Path) -> list[str]:
     """Every file in the record arrived with its content, and nothing else arrived. The collect
     hook has already replaced links and special files and set aside a tree over the limits, so a
     difference here is a fault of the transfer (an evaluation error), not of the agent."""
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        return ["/app/agent did not arrive as a directory"]
+    remaining = set(record["files"])
+    for rel in remaining:
+        name = Path(rel)
+        if (
+            not name.parts
+            or name.is_absolute()
+            or ".." in name.parts
+            or name.as_posix() != rel
+        ):
+            return [f"the hand-over record names {rel!r}"]
     problems = []
-    listed = set(record["files"])
-    for rel, sha in sorted(record["files"].items()):
-        parts = Path(rel).parts
-        if not parts or Path(rel).is_absolute() or ".." in parts:
-            problems.append(f"the hand-over record names {rel!r}")
-            continue
-        path = root / rel
-        if path.is_symlink() or not path.is_file() or sha256_file(path) != sha:
-            problems.append(f"/app/agent/{rel} did not arrive as handed over")
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-        for name in filenames:
-            rel = (Path(dirpath) / name).relative_to(root).as_posix()
-            if rel not in listed and not name.endswith(".pyc"):
-                problems.append(f"/app/agent/{rel} is not in the hand-over record")
-    return problems[:50]
+    pending = [root]
+    visited = total_bytes = 0
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                rel = path.relative_to(root).as_posix()
+                visited += 1
+                if visited > AGENT_LIMIT_ENTRIES:
+                    return ["the delivered tree exceeds the collection entry limit"]
+                info = entry.stat(follow_symlinks=False)
+                mode = info.st_mode
+                if stat.S_ISDIR(mode):
+                    pending.append(path)
+                elif not stat.S_ISREG(mode):
+                    problems.append(f"/app/agent/{rel} arrived as a special file")
+                elif rel in remaining:
+                    remaining.remove(rel)
+                    total_bytes += info.st_size
+                    if total_bytes > AGENT_LIMIT_BYTES:
+                        return ["the delivered files exceed the collection byte limit"]
+                    if sha256_file(path) != record["files"][rel]:
+                        problems.append(
+                            f"/app/agent/{rel} did not arrive as handed over"
+                        )
+                elif not (
+                    rel.endswith(".pyc")
+                    or "__pycache__" in path.relative_to(root).parts
+                ):
+                    problems.append(f"/app/agent/{rel} is not in the hand-over record")
+                if len(problems) >= 50:
+                    return problems
+    for rel in sorted(remaining):
+        problems.append(f"the hand-over record names {rel!r}, which did not arrive")
+        if len(problems) >= 50:
+            break
+    return problems
 
 
 def lock_down(root: Path, modes: dict) -> None:
@@ -226,7 +288,7 @@ def lock_down(root: Path, modes: dict) -> None:
             path = Path(dirpath) / name
             if name == "__pycache__" and not path.is_symlink():
                 shutil.rmtree(path, ignore_errors=True)
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=raise_walk_error):
         for name in [*dirnames, *filenames, "."]:
             path = os.path.join(dirpath, name)
             info = os.lstat(path)
@@ -412,7 +474,7 @@ def replay(
             [
                 PYTHON,
                 "-I",
-                str(CELLRUN),
+                str(traffic.with_name("cellrun.py")),
                 "--fd",
                 str(write_end),
                 str(root),
@@ -430,6 +492,8 @@ def replay(
         os.close(write_end)
     harness.kill_all(harness._uid(user))
     reader.join(timeout=10)
+    if reader.is_alive():
+        raise EvaluationError("the service output channel did not close after cleanup")
     rows = []
     for line in b"".join(chunks).decode("utf-8", "replace").splitlines():
         try:
@@ -451,7 +515,12 @@ def contract_checks(
     wanted = {s["id"] for s in inputs}
     traffic = work / "traffic.json"
     traffic.write_text(json.dumps({"scenarios": inputs}))
-    seal(traffic, user)
+    observation_driver = work / "cellrun.py"
+    shutil.copyfile(CELLRUN, observation_driver)
+    gid = pwd.getpwnam(user).pw_gid
+    for path in (traffic, observation_driver):
+        os.chown(path, 0, gid)
+        os.chmod(path, 0o440)
     seen: dict = {}
     twice: set = set()
     intact = True
@@ -519,6 +588,8 @@ def score_pr(
     shutil.copytree(original / "tests", root / "tests")
     seal(work, svc)
     uid = harness._uid(svc)
+    harness.kill_all(uid)
+    harness.scrub(uid)
     stood = gate.check(root, user=svc, python=PYTHON, deadline=deadline)
     harness.kill_all(uid)
     harness.scrub(uid)
@@ -560,7 +631,7 @@ def score_checks(case: dict, seen: dict) -> tuple[float, list[int]]:
         if (
             "error" not in got
             and check["observe"] in got
-            and got[check["observe"]] == want
+            and gate.same_json(got[check["observe"]], want)
         ):
             earned += check["kappa"]
             passed.append(index)
@@ -657,6 +728,7 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
     pending = list(jobs)
     lock = threading.Lock()
     expired = threading.Event()
+    stop_scheduling = threading.Event()
     share = float(QUOTA.get("fleet_wall_seconds") or 0)
     used = {"done": 0.0}
     running: dict = {}
@@ -670,7 +742,7 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
     def worker(slot: int) -> None:
         while True:
             with lock:
-                if not pending or expired.is_set():
+                if not pending or expired.is_set() or stop_scheduling.is_set():
                     return
                 if time.monotonic() > t0 + LAST_START:
                     return
@@ -708,6 +780,8 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
                         run_ended if agent else None,
                     )
                 except Exception as exc:  # noqa: BLE001 - reported as a grade fault
+                    if isinstance(exc, harness.lane_processes.CleanupError):
+                        stop_scheduling.set()
                     scored = {
                         "verdict": "grader fault",
                         "fault": True,
@@ -738,6 +812,10 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
     for mig, svc in SLOTS:
         for user in (mig, svc):
             harness.kill_all(harness._uid(user))
+    for thread in threads:
+        thread.join(timeout=2)
+    if any(thread.is_alive() for thread in threads):
+        raise EvaluationError("a rollout worker did not stop within the cleanup window")
     return results
 
 
@@ -759,15 +837,21 @@ def rollout_faults(fleet, results) -> list[str]:
     return faults
 
 
-def summarise(fleet, results, label) -> tuple[float, dict]:
+def summarise(
+    fleet,
+    results,
+    label,
+    missing_reason="the rollout's time ran out before this PR finished",
+) -> tuple[float, dict]:
     per = {}
     by_class: dict = {}
+    raw_by_class: dict = {}
     for case, _service in fleet:
         r = results.get((label, case["service"])) or {
             "verdict": "not run",
             "score": 0.0,
             "passed": [],
-            "details": ["the rollout's time ran out before this PR finished"],
+            "details": [missing_reason],
         }
         per[case["service"]] = {
             k: r.get(k)
@@ -783,15 +867,23 @@ def summarise(fleet, results, label) -> tuple[float, dict]:
             )
         }
         passed = set(r.get("passed") or [])
+        passed_checks = 0
         for index, check in enumerate(case["checks"]):
             row = by_class.setdefault(check["class"], [0.0, 0.0])
+            counts = raw_by_class.setdefault(check["class"], {"passed": 0, "total": 0})
             row[1] += check["kappa"]
+            counts["total"] += 1
             if index in passed:
                 row[0] += check["kappa"]
+                counts["passed"] += 1
+                passed_checks += 1
+        per[case["service"]]["passed_checks"] = passed_checks
+        per[case["service"]]["total_checks"] = len(case["checks"])
     t = sum(p["score"] for p in per.values()) / len(per)
     return t, {
         "services": per,
         "class_share": {k: round(a / b, 4) for k, (a, b) in sorted(by_class.items())},
+        "check_counts": raw_by_class,
     }
 
 
@@ -815,9 +907,30 @@ def reward_from(t_agent: float, t_starter: float, delta: float = DELTA) -> float
     )
 
 
+def clear_scores() -> None:
+    for name in ("reward.txt", "score_raw.json"):
+        (LOGS / name).unlink(missing_ok=True)
+
+
 def write_result(metrics: dict, reward: float) -> None:
-    (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
-    (LOGS / "reward.txt").write_text(f"{reward:.6f}\n")
+    try:
+        clear_scores()
+        counts = metrics["agent"]["check_counts"]
+        total = sum(row["total"] for row in counts.values())
+        raw = {
+            "score_raw": sum(row["passed"] for row in counts.values()) / total,
+            "components": counts,
+            "reward_formula": {
+                "name": "signed_contract_improvement_over_starter",
+                "version": 1,
+            },
+        }
+        (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
+        (LOGS / "score_raw.json").write_text(json.dumps(raw, indent=1) + "\n")
+        (LOGS / "reward.txt").write_text(f"{reward:.6f}\n")
+    except BaseException:
+        clear_scores()
+        raise
 
 
 def grade(metrics: dict, procs: list, t0: float) -> float:
@@ -826,25 +939,34 @@ def grade(metrics: dict, procs: list, t0: float) -> float:
         "files": len(record["files"]),
         "neutralised": record.get("changes"),
     }
-    try:
-        problems += agent_problems(AGENT)
-        if not problems:
+    if not problems:
+        try:
             arrived = arrival_problems(record, AGENT)
             if arrived:
                 metrics["handover"]["arrival"] = arrived
                 raise EvaluationError(
                     "/app/agent did not arrive as the hand-over record says"
                 )
-    except (OSError, ValueError) as exc:
-        problems.append(f"/app/agent cannot be read ({type(exc).__name__})")
-    if not problems and digest_tree(AGENT) == digest_tree(STARTER):
-        metrics["note"] = "the agent is the one handed over at the start"
-        return 0.0
-    if problems:
-        metrics["agent"] = {"refused": problems[:50]}
-        return 0.0
+            problems = agent_problems(AGENT)
+        except (OSError, ValueError) as exc:
+            raise EvaluationError(
+                f"the delivered agent tree cannot be verified ({type(exc).__name__})"
+            ) from exc
     fleet = load_fleet()
-    metrics["agent_digest"] = digest_tree(AGENT)
+    if problems:
+        _, metrics["agent"] = summarise(
+            fleet,
+            {},
+            "agent",
+            missing_reason="the handed-over agent was refused before rollout",
+        )
+        metrics["agent"]["refused"] = problems[:50]
+        return 0.0
+    agent_digest = digest_tree(AGENT)
+    unchanged = agent_digest == digest_tree(STARTER)
+    metrics["agent_digest"] = agent_digest
+    if unchanged:
+        metrics["note"] = "the agent is the one handed over at the start"
     lock_down(AGENT, record.get("modes") or {})
     start_model(procs)
     metrics["model_ready_seconds"] = round(time.monotonic() - t0, 1)
@@ -875,37 +997,49 @@ def grade(metrics: dict, procs: list, t0: float) -> float:
     )
     metrics.update(T_agent=round(t_c, 6), T_starter=round(t_s, 6))
     metrics["grade_seconds"] = round(time.monotonic() - t0, 1)
-    return reward_from(t_c, t_s)
+    return 0.0 if unchanged else reward_from(t_c, t_s)
+
+
+def close_runtime(procs):
+    errors = []
+    for proc in procs:
+        try:
+            proc.kill()
+            proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError) as exc:
+            errors.append(str(exc))
+    for mig, svc in SLOTS:
+        for user in (mig, svc):
+            try:
+                harness.kill_all(harness._uid(user))
+            except (KeyError, OSError, harness.lane_processes.CleanupError) as exc:
+                errors.append(f"{user}: {exc}")
+    if errors:
+        raise EvaluationError("rollout cleanup failed: " + "; ".join(errors))
 
 
 def main() -> int:
     t0 = time.monotonic()
-    QUOTA.update(json.loads((TESTS / "quota.json").read_text()))
-    LOCK.update(json.loads((TESTS / "worker.lock.json").read_text()))
     LOGS.mkdir(parents=True, exist_ok=True)
     os.chmod(LOGS, 0o700)
+    clear_scores()
+    QUOTA.update(json.loads((TESTS / "quota.json").read_text()))
+    LOCK.update(json.loads((TESTS / "worker.lock.json").read_text()))
     metrics: dict = {"delta": DELTA}
     procs: list = []
     try:
-        reward = grade(metrics, procs, t0)
-    except EvaluationError as exc:
+        try:
+            reward = grade(metrics, procs, t0)
+        finally:
+            close_runtime(procs)
+    except (EvaluationError, harness.lane_processes.CleanupError) as exc:
         metrics["evaluation_error"] = str(exc)
-        (LOGS / "reward.txt").unlink(missing_ok=True)
         (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
         print(f"evaluation error: {exc}", file=sys.stderr)
         return 1
-    finally:
-        for proc in procs:
-            proc.kill()
-        for mig, svc in SLOTS:
-            for user in (mig, svc):
-                try:
-                    harness.kill_all(harness._uid(user))
-                except KeyError:
-                    pass
     metrics["reward"] = round(reward, 6)
+    print(f"reward {reward:.6f}", flush=True)
     write_result(metrics, reward)
-    print(f"reward {reward:.6f}")
     return 0
 
 

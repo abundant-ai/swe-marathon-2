@@ -1,4 +1,4 @@
-"""Replay recorded traffic against one service in the staging cell and print what it did.
+"""Replay recorded traffic against one service in the grading image and print what it did.
 
     python3 cellrun.py [--fd N] SERVICE_DIR TRAFFIC_JSON [ID ...]
 

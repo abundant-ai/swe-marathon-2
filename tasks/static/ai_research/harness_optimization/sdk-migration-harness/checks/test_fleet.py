@@ -1,6 +1,6 @@
 """The generated fleet hangs together: every case file, service tree and gold migration agree, the
 gold migration passes review, decisions carry most of the weight and no decision family more than
-a quarter of it, the staging cell carries no labels, and the private services share no phrasing
+a quarter of it, staging holds only the service sources and their ordinary tools, and the private services share no phrasing
 with the staging ones."""
 
 import hashlib
@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 from support import EXPERIMENT, GOLD, PRIVATE, STAGING, TASK, reference_diff, review
 
-STAGING_CASES = sorted((STAGING / "cell").glob("*.json"))
+STAGING_SERVICES = set(json.loads((STAGING / "limits.json").read_text()))
 PRIVATE_CASES = sorted((PRIVATE / "cases").glob("*.json"))
-CASES = STAGING_CASES + PRIVATE_CASES
 FAMILY = {
     "I1": "I1",
     "I2": "I2",
@@ -25,15 +24,6 @@ FAMILY = {
     "I8": "I8",
     "X": "X",
 }
-
-
-def tree_of(case_path: Path) -> Path:
-    name = json.loads(case_path.read_text())["service"]
-    return (
-        (STAGING / name)
-        if case_path.parent.name == "cell"
-        else (PRIVATE / "fleet" / name)
-    )
 
 
 def fingerprint(root: Path) -> str:
@@ -48,29 +38,19 @@ def fingerprint(root: Path) -> str:
 
 
 def test_there_are_eight_staging_and_twelve_other_services():
-    assert len(STAGING_CASES) == 8
-    limits = json.loads((STAGING / "limits.json").read_text())
-    assert sorted(limits) == sorted(
-        json.loads(c.read_text())["service"] for c in STAGING_CASES
-    )
+    assert len(STAGING_SERVICES) == 8
+    assert {
+        p.name for p in STAGING.iterdir() if p.is_dir() and p.name != "bin"
+    } == STAGING_SERVICES
+    assert {p.name for p in (STAGING / "bin").iterdir() if p.is_file()} == {"stagectl"}
     if PRIVATE.joinpath("cases").exists():
         assert len(PRIVATE_CASES) == 12
 
 
-@pytest.mark.parametrize("case_path", STAGING_CASES, ids=lambda p: p.stem)
-def test_the_staging_cell_carries_no_labels(case_path):
-    case = json.loads(case_path.read_text())
-    assert set(case) == {"service", "calls", "limit", "scenarios", "expect", "checks"}
-    for check in case["checks"]:
-        assert set(check) == {"scenario", "observe"}
-    for scenario in case["scenarios"]:
-        assert "target" not in scenario
-
-
-@pytest.mark.parametrize("case_path", CASES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("case_path", PRIVATE_CASES, ids=lambda p: p.stem)
 def test_case_tree_and_gold_agree(case_path, tmp_path):
     case = json.loads(case_path.read_text())
-    root = tree_of(case_path)
+    root = PRIVATE / "fleet" / case["service"]
     fp = fingerprint(root)
     if "fingerprint" in case:
         assert fp == case["fingerprint"]
@@ -116,7 +96,7 @@ def test_every_decision_kind_in_a_service_has_a_twin(case_path):
 def test_the_rest_of_the_fleet_has_shapes_staging_does_not():
     if not PRIVATE_CASES:
         pytest.skip("no private fleet in this checkout")
-    staging = {json.loads(c.read_text())["service"] for c in STAGING_CASES}
+    staging = STAGING_SERVICES
     styles = {json.loads(c.read_text())["style"] for c in PRIVATE_CASES}
     assert {"F6", "F7", "F8", "F9"} <= styles
     shapes = (
