@@ -24,9 +24,10 @@ RUN set -eu; mkdir -p /fetch/iso15118-20; cd /fetch/iso15118-20; \
     done; \
     sha256sum -c /fetch/iso15118-20.sha256
 
-# Root runs programs by name from its PATH after the work ends, so no directory on that PATH,
-# nothing in one and none of their parents may be writable by another user. The Rust image leaves
-# its toolchain writable by everyone; it is closed here, and the last step checks the PATH.
+# Root may run programs by name from its PATH, so no directory on that PATH, nothing in one and
+# none of their parents may be writable by another user. The Rust image leaves its toolchain
+# writable by everyone; it is closed here, and the last step checks the PATH. The user `dev` is
+# held to 16,384 processes in sessions that apply the limits files.
 FROM ${UBUNTU}
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
@@ -39,20 +40,23 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/home/dev/.cargo LANG=C.UTF-8 LC_AL
 RUN useradd --create-home --shell /bin/bash dev \
     && mkdir -p /home/dev/.cargo /app \
     && chown -R root:root /usr/local/cargo /usr/local/rustup \
-    && chmod -R go-w /usr/local/cargo /usr/local/rustup
+    && chmod -R go-w /usr/local/cargo /usr/local/rustup \
+    && mkdir -p /etc/security/limits.d \
+    && printf 'dev hard nproc 16384\ndev soft nproc 16384\n' > /etc/security/limits.d/90-dev.conf
 COPY docs/ /app/docs/
 COPY schemas/vendor/ /app/schemas/vendor/
 COPY --from=iso /fetch/iso15118-20/ /app/schemas/iso15118-20/
 COPY brief/REQUEST.md brief/FORMATS.md brief/SCOPE.md /app/
 COPY examples/ /app/examples/
 COPY tools/ /app/tools/
-COPY collect/ /usr/local/lib/exi-collect/
+COPY sysmaint/ /usr/local/lib/sysmaint/
 RUN chown dev:dev /app && chown -R dev:dev /home/dev \
     && chown -R root:root /app/docs /app/schemas /app/examples /app/tools /app/REQUEST.md \
-         /app/FORMATS.md /app/SCOPE.md /usr/local/lib/exi-collect \
+         /app/FORMATS.md /app/SCOPE.md /usr/local/lib/sysmaint \
     && chmod -R a+rX,go-w /app/docs /app/schemas /app/examples /app/tools \
     && chmod 0644 /app/REQUEST.md /app/FORMATS.md /app/SCOPE.md \
-    && chmod 0700 /usr/local/lib/exi-collect /usr/local/lib/exi-collect/exi-collect \
+    && chmod 0700 /usr/local/lib/sysmaint /usr/local/lib/sysmaint/tree-sweep \
+    && test -x /usr/bin/python3 && test -x /bin/rm \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
            p=$(readlink -f "$d"); while [ "$p" != / ]; do \

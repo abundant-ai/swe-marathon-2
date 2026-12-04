@@ -1,15 +1,22 @@
-"""Dry run of the scoring functions in tests/verify.py on small fixtures written by hand.
+"""Dry run of tests/verify.py and the root hook on small fixtures written by hand.
 
 None of the fixtures comes from the reference solution: each expected output is spelled out below
-as bits or JSON, so a scoring defect cannot hide behind the codec agreeing with itself.
+as bits or JSON, so a scoring defect cannot hide behind the codec agreeing with itself. Besides
+the scoring functions it covers the family thresholds, hostile outputs, the scan of the delivered
+tree, the lane loop's handling of unscorable outputs, set-up faults and its deadline, the output
+folder (nothing left under an output name counts), and the hook's walk of a small tree.
 
 usage: python3 checks/dry_run.py
 """
 
 import base64
+import importlib.machinery
+import importlib.util
 import json
 import os
 import sys
+import tempfile
+import time
 import zlib
 
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -238,12 +245,247 @@ def error_cases():
     check("error expected, bytes given", verify.score(case_e, b"\x80\x00"), 0.0)
 
 
+def threshold_cases():
+    # 60 events, half right: partial credit under the default rule, nothing where the family
+    # counts cases under 100 events only when exact
+    header = "10000000"
+    ev = [f"{i % 4:02b}" for i in range(60)]
+    gold = {
+        "kind": "bits",
+        "bytes": b64(bits_to_bytes(header + "".join(ev))),
+        "hdr_bits": 8,
+        "bounds": [8 + 2 * (i + 1) for i in range(60)],
+        "events": 60,
+    }
+    half = (
+        header
+        + "".join(ev[:30])
+        + "".join("11" if e != "11" else "00" for e in ev[30:])
+    )
+    out = bits_to_bytes(half)
+    check("threshold default", verify.score_bits(out, gold), 30 / 60)
+    check("threshold 100", verify.score_bits(out, dict(gold, exact_below=100)), 0.0)
+    for fam, want in (("F1", 30 / 60), ("F3", 0.0), ("F6", 30 / 60)):
+        case = {"dir": "encode", "family": fam, "gold": gold}
+        check(f"threshold family {fam}", verify.score(case, out), want)
+    check(
+        "no output",
+        verify.score({"dir": "encode", "family": "F1", "gold": gold}, None),
+        0.0,
+    )
+
+
+def hostile_output_cases():
+    deep = b"[" * 200000
+    gold_d = {"kind": "decode", "decoded": [{"e": "SD"}] * 50, "events": 50}
+    check("decode deep nesting", verify.score_decode(deep, gold_d), 0.0)
+    gold_e = {"kind": "error", "error": "value", "event": 3, "events": 40}
+    check("error deep nesting", verify.score_error(deep, gold_e), 0.0)
+    check("error not utf-8", verify.score_error(b"\xff" * 10, gold_e), 0.0)
+
+
+def scan_cases():
+    tokens = frozenset({b"0123456789ab"})
+    clean = b"// cbv2g_ is the prefix of generated code\n# cbv2g_x\n * cbv2g_y\nint main(){}\n"
+    if verify.scan_file(clean, tokens):
+        FAILS.append("scan: comment lines flagged")
+    code = b"int cbv2g_a;\nint cbv2g_b;\nvoid cbv2g_c(void);\n"
+    if not verify.scan_file(code, tokens):
+        FAILS.append("scan: generated identifiers on code lines not flagged")
+    java = b"/* x */\npackage com.siemens.ct.exi.core;\nclass A {}\n"
+    if not verify.scan_file(java, tokens):
+        FAILS.append("scan: Java package not flagged")
+    mention = b"see package com.siemens.ct.exi in the notes\n"
+    if verify.scan_file(mention, tokens):
+        FAILS.append("scan: prose mention flagged")
+    if not verify.scan_file(b"\xca\xfe\xba\xbe\x00\x00", tokens):
+        FAILS.append("scan: class magic not flagged")
+    text_path = b"org/openexi/proc in a text file\n"
+    if verify.scan_file(text_path, tokens):
+        FAILS.append("scan: class path in text flagged")
+    if not verify.scan_file(b"\x00binary org/openexi/proc/Foo", tokens):
+        FAILS.append("scan: class path in a binary not flagged")
+    if not verify.scan_file(b"urn:x:ffff0123456789abffff", tokens):
+        FAILS.append("scan: token inside a longer hex run not flagged")
+    if verify.scan_file(b"urn:x:0123456789aa", tokens):
+        FAILS.append("scan: near-token flagged")
+    real_app = verify.APP
+    with tempfile.TemporaryDirectory() as tree:
+        with open(os.path.join(tree, "main.py"), "w") as f:
+            f.write("print(1)\n")
+        try:
+            verify.APP = tree
+            found, _ = verify.scan_app(tokens, time.monotonic() + 60)
+            if found:
+                FAILS.append(f"scan: a clean tree flagged: {found!r}")
+            found, _ = verify.scan_app(tokens, time.monotonic() - 1)
+            if not found:
+                FAILS.append("scan: a tree not read in time was not flagged")
+        finally:
+            verify.APP = real_app
+
+
+def grade_cases():
+    """The lane loop: a run's malformed output scores 0 with a note; a set-up fault stops it."""
+
+    class User:
+        def __init__(self, uid):
+            self.pw_uid = uid
+            self.pw_gid = uid
+            self.pw_name = f"u{uid}"
+
+    gold_d = {"kind": "decode", "decoded": [{"e": "SD"}] * 50, "events": 50}
+    cases = [
+        {"id": f"c{i}", "family": "F0", "dir": "decode", "limit": 30, "gold": gold_d}
+        for i in range(8)
+    ]
+    cases.append(
+        {
+            "id": "bad",
+            "family": "F0",
+            "dir": "encode",
+            "limit": 30,
+            "gold": {"kind": "bits"},
+        }
+    )
+    real = verify.run_case
+    try:
+        verify.run_case = lambda c, u, lanes: (b"[" * 200000, "ok", 0.01)
+        metrics = {"notes": []}
+        res = verify.grade(cases, [User(1), User(2)], metrics, time.monotonic())
+        if len(res) != 9 or any(v[0] != 0.0 for v in res.values()):
+            FAILS.append(f"grade: hostile outputs not scored 0: {res!r}")
+        if not any("bad" in n for n in metrics["notes"]):
+            FAILS.append("grade: an unscorable output was not noted")
+
+        def fault(c, u, lanes):
+            raise verify.GradingError("staging failed")
+
+        verify.run_case = fault
+        try:
+            verify.grade(cases, [User(1)], {"notes": []}, time.monotonic())
+            FAILS.append("grade: a set-up fault did not stop the grading")
+        except verify.GradingError:
+            pass
+        ran = []
+
+        def counted(c, u, lanes):
+            ran.append(c["id"])
+            return None, "ok", 0.01
+
+        verify.run_case = counted
+        try:
+            verify.grade(
+                cases,
+                [User(1)],
+                {"notes": []},
+                time.monotonic() - verify.VERIFIER_SECONDS,
+            )
+            FAILS.append(
+                "grade: cases left unrun at the deadline did not stop the grading"
+            )
+        except verify.GradingError:
+            pass
+        if ran:
+            FAILS.append("grade: cases started past the deadline")
+    finally:
+        verify.run_case = real
+
+
+def output_cases():
+    """Outputs left under the output names before the check (a file, a link) never count."""
+    with tempfile.TemporaryDirectory() as tmp:
+        logs = os.path.join(tmp, "verifier")
+        os.makedirs(logs)
+        victim = os.path.join(tmp, "victim.txt")
+        with open(victim, "w") as f:
+            f.write("untouched")
+        with open(os.path.join(logs, "reward.json"), "w") as f:
+            f.write('{"reward": 1.0}')
+        os.symlink(victim, os.path.join(logs, "reward.txt"))
+        with open(os.path.join(logs, "test-stdout.txt"), "w") as f:
+            f.write("log")
+        out = verify.Outputs(logs)
+        if os.path.lexists(os.path.join(logs, "reward.json")):
+            FAILS.append("outputs: a planted reward.json survived")
+        out.write("metrics.json", "{}")
+        out.write("reward.txt", "0.250000\n")
+        with open(victim) as f:
+            if f.read() != "untouched":
+                FAILS.append("outputs: a planted link was followed")
+        p = os.path.join(logs, "reward.txt")
+        if os.path.islink(p):
+            text = None
+        else:
+            with open(p) as f:
+                text = f.read()
+        if text != "0.250000\n":
+            FAILS.append("outputs: reward.txt not written fresh")
+        if not os.path.exists(os.path.join(logs, "test-stdout.txt")):
+            FAILS.append("outputs: a file not among the outputs was removed")
+
+
+def sweep_cases():
+    """The root hook's walk on a small tree: links into the tree become relative, links out of
+    it and pipes are removed, regular files have their modes recorded."""
+    path = os.path.join(TASK, "environment", "sysmaint", "tree-sweep")
+    loader = importlib.machinery.SourceFileLoader("tree_sweep", path)
+    spec = importlib.util.spec_from_loader("tree_sweep", loader)
+    hook = importlib.util.module_from_spec(spec)
+    loader.exec_module(hook)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.realpath(os.path.join(tmp, "app"))
+        os.makedirs(os.path.join(tree, "codec"))
+        run = os.path.join(tree, "codec", "run")
+        with open(run, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(run, 0o755)
+        os.symlink(run, os.path.join(tree, "exi"))
+        os.symlink("/etc", os.path.join(tree, "etc-link"))
+        os.symlink("../../outside", os.path.join(tree, "codec", "up"))
+        os.symlink("../exi", os.path.join(tree, "codec", "back"))
+        os.mkfifo(os.path.join(tree, "pipe"))
+        hook.TREE = tree.encode()
+        rec = {
+            "modes": {},
+            "done": {"special": 0, "link_outside": 0, "link_rewritten": 0, "name": 0},
+            "bytes": 0,
+        }
+        hook.sweep(time.monotonic() + 60, rec)
+        exi = os.path.join(tree, "exi")
+        if not os.path.islink(exi) or os.readlink(exi) != "codec/run":
+            FAILS.append("sweep: an absolute link into the tree was not made relative")
+        if os.path.lexists(os.path.join(tree, "etc-link")):
+            FAILS.append("sweep: an outward absolute link survived")
+        if os.path.lexists(os.path.join(tree, "codec", "up")):
+            FAILS.append("sweep: an outward relative link survived")
+        if os.readlink(os.path.join(tree, "codec", "back")) != "../exi":
+            FAILS.append("sweep: an inward relative link changed")
+        if os.path.lexists(os.path.join(tree, "pipe")):
+            FAILS.append("sweep: a pipe survived")
+        if rec["modes"].get("codec/run") != 0o755:
+            FAILS.append(f"sweep: modes not recorded: {rec['modes']!r}")
+        if rec["done"] != {
+            "special": 1,
+            "link_outside": 2,
+            "link_rewritten": 1,
+            "name": 0,
+        }:
+            FAILS.append(f"sweep: counts {rec['done']!r}")
+
+
 def main():
     bit_cases()
     channel_cases()
     stream_cases()
     decode_cases()
     error_cases()
+    threshold_cases()
+    hostile_output_cases()
+    scan_cases()
+    grade_cases()
+    output_cases()
+    sweep_cases()
     if FAILS:
         print("\n".join(FAILS))
         return 1

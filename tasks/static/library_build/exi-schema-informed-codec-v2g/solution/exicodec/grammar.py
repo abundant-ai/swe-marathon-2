@@ -373,7 +373,9 @@ class Builder:
             w1 = nfa.new("attr")
             nfa.final[w0] = True
             nfa.final[w1] = True
-            grams.append(Frag(w0, [w0]))
+            # G(n-1, 1) is never reached, but concatenation still joins it to the content: it is
+            # the non-terminal with index 'content' and the source of Element(i, content2)
+            grams.append(Frag(w0, [w0, w1]))
             wc = t.attribute_wildcard
             for g in grams:
                 if wc.constraint[0] in ("any", "not"):
@@ -530,7 +532,7 @@ def normalize(nfa, start, content_nt):
     clos = Closures(nfa)
     states = {}
     order = []
-    todo = []
+    worklist = []
 
     def get(targets):
         key = clos.of(targets)
@@ -539,12 +541,12 @@ def normalize(nfa, start, content_nt):
             st = DState(key)
             states[key] = st
             order.append(st)
-            todo.append(st)
+            worklist.append(st)
         return st
 
     first = get([start])
-    while todo:
-        st = todo.pop()
+    while worklist:
+        st = worklist.pop()
         st.prods = _productions(nfa, st.key & clos.core, get)
     for st in order:
         st.cls = _classify(nfa, clos, st.key, content_nt)

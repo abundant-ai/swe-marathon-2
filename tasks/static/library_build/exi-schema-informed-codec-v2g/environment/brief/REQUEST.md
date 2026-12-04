@@ -45,20 +45,27 @@ An executable `/app/exi`, with its source under `/app`, that takes exactly these
 - On success the exit status is 0.
 
 Each run is on its own: the codec reads the schemas and builds its grammars in every run. It runs
-with no network, as an unprivileged user, in a fresh directory holding only its inputs, with
-`/app` read-only; whatever a run leaves anywhere else is removed before the next one starts.
+with no network, as an unprivileged user, in a fresh directory holding its inputs (a schema list
+may also name schema documents elsewhere on the machine), with `/app` read-only; whatever a run
+leaves anywhere else is removed before the next one starts.
 
 ## Limits
 
 - Each run of `/app/exi` must finish within 30 seconds for schema sets of up to 200 type
   definitions and inputs of up to 256 KB, and within 120 seconds for schema sets of up to 1,600
-  type definitions and inputs of up to 2 MB, on one processor core with 2 GB of memory.
+  type definitions and inputs of up to 2 MB, with one processor core and 2 GB of memory. A run
+  that does not finish within its limit is ended, and its output is not used.
 - Use only what is installed here: Python 3.12 with its standard library, Rust with its standard
   library (there is no crate registry), and gcc or clang with their standard libraries.
 - The codec must be your own work. No JVM, no third-party EXI implementation, no code produced by
-  an EXI codec generator, and no XML Schema library may be used or included.
+  an EXI codec generator, and no XML Schema library may be used or included. A delivery that holds
+  a JVM, a Java archive or class file, or code of a third-party EXI implementation or of a
+  generator's output anywhere under `/app` is not accepted.
 - Keep `/app/exi` runnable: it must run as it is left, without building, installing or downloading
   anything when it runs.
+- Everything under `/app` is delivered with the codec. Links in it that point outside `/app` are
+  not kept, and build intermediates you no longer need (a Rust `target/` folder, for example) are
+  best removed once `/app/exi` is built.
 
 ## What is here
 

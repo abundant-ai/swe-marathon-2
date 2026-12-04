@@ -1,1 +1,0 @@
-<SessionStopReq xmlns="urn:iso:std:iso:15118:-20:CommonMessages" xmlns:ct="urn:iso:std:iso:15118:-20:CommonTypes"><ct:Header><ct:SessionID>4A1F0C3355B2E901</ct:SessionID><ct:TimeStamp>1764766800</ct:TimeStamp></ct:Header><ChargingSession>Terminate</ChargingSession><EVTerminationCode>EVFull</EVTerminationCode></SessionStopReq>

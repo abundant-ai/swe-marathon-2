@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/app", "/var/lib/exi-collect/out"]
+artifacts = ["/app", "/var/lib/sysmaint/out"]
 
 [task]
 name = "abundant/swe-m2_software-engineering_exi-schema-informed-codec-v2g"
@@ -14,10 +14,10 @@ domain = "software-engineering"
 field = "data-formats"
 subfield = "binary-xml-codecs"
 tags = ["exi", "xml-schema", "iso-15118-20", "codec", "bit-exact", "specification", "python", "rust", "c"]
-expert_time_estimate_hours = 60
+expert_time_estimate_hours = 44
 difficulty_explanation = "EXI turns XML Schema into grammars through a long chain of exact steps: the schema component model (derivation by extension and restriction, attribute and element wildcards with namespace constraints, substitution groups, all groups, list and union types), proto-grammar construction, normalisation, event-code assignment, and the undeclared productions that strict and non-strict grammars add. Datatype representations (bounded integers, enumerations, restricted character sets derived from patterns, date-times, floats), the string table with its capacity and length limits, the options header, byte alignment, channels and compression all have to agree to the bit. A single wrong production, sort order or code width changes every later bit of the stream, and the decisions a strict encoder must make on near-miss documents (which event fails, and whether the failure is structural or a value) depend on all of it at once."
 solution_explanation = "The reference solution is a Python 3.12 codec using only the standard library, written from the Recommendation: an XML Schema component model, proto-grammars normalised by subset construction, event-code assignment and undeclared productions, built-in grammars with learning, all datatype representations including restricted character sets from patterns, the string table, the options document encoded with the options schema, channels and blocks for pre-compression and compression, and a decoder that renders events in the stated JSON form."
-verification_explanation = "The codec runs once per case in a fresh directory as an unprivileged user, with no network and fixed time and memory limits, on 1,520 private cases in seven families with fixed weights: schema-less documents 0.05, ISO 15118-20 messages 0.15, valid documents of private vendor-style schemas 0.20, near-miss documents (strict decisions and non-strict deviation streams) 0.30, combinations of EXI options 0.20, Canonical EXI with the options header 0.05, and large schemas and documents 0.05. Expected outputs were fixed in advance from two independent EXI implementations that agree on every case. An encoding earns the share of events whose bits match before the first differing bit (pre-compression by channel, compression by inflated stream); a decoding earns the share of matching events; a strict-mode error report earns full credit for the right event and kind and half for the right event; cases under 40 events count only when exact, and cases of 2,000 events or more earn half of their partial credit."
+verification_explanation = "The codec runs once per case in a fresh directory as an unprivileged user, with no network and fixed time and memory limits, on 1,520 private cases in seven families with fixed weights: schema-less documents 0.05, ISO 15118-20 messages 0.10, valid documents of private vendor-style schemas 0.15, near-miss documents (strict decisions on near-miss and still-valid documents, and non-strict deviation streams) 0.35, combinations of EXI options 0.25, Canonical EXI with the options header 0.05, and large schemas and documents 0.05. Expected outputs were fixed in advance and kept only where independent EXI implementations agree. An encoding earns the share of events whose bits match before the first differing bit (pre-compression by channel, compression by inflated stream); a decoding earns the share of matching events; a strict-mode error report earns full credit for the right event and kind and half for the right event. Cases under 40 events (under 100 in the vendor-schema, near-miss and option families) count only when exact, cases of 2,000 events or more earn half of their partial credit, and a run that exceeds its time limit scores 0. A delivery that includes a JVM, Java class files or a third-party EXI implementation scores 0."
 open_internet_justification = "No phase of the task has network access: the work and the checking of the codec have none. Only the two image builds fetch their inputs: system packages, a pinned Rust toolchain image for the working machine, and the ISO 15118-20 schemas as ISO publishes them, each checked against its SHA-256."
 
 [agent]
@@ -41,7 +41,7 @@ timeout_sec = 14400
 user = "root"
 
 [[verifier.collect]]
-command = "/usr/local/lib/exi-collect/exi-collect"
+command = "/usr/local/lib/sysmaint/tree-sweep"
 user = "root"
 timeout_sec = 600
 
