@@ -16,10 +16,14 @@ Needs the private generator in scripts/private/agen and its seeds in scripts/pri
 Stops when a rendering form or feed operation of the grading draw is not shown at least twice in
 today's data, a family of rulings has fewer than two cases, a reading of the identity rules
 (checks/identity_check.py) disagrees with the generator's customers after any stage of either draw,
-the reference service misses any expected result, fewer than half of a request set is aimed at the
-records the misreadings place differently, single-source kinds pass SINGLE_SOURCE_MAX of the
-requests, a metric would be left out of the reward, a trivial delivery scores above 0 or earns S
-above checks/stubs.py's S_MAX, or a gate of checks/mutants.py fails.
+the reference service misses any expected result (every metric 1.0 and an export that differs from
+the expected one in no line), fewer than half of a request set is aimed at the
+records and names the misreadings place differently, single-source kinds pass SINGLE_SOURCE_MAX of
+the requests, a metric would be left out of the reward, a trivial delivery scores above 0 or earns S
+above checks/stubs.py's S_MAX, a corruption of the reference's results (checks/corruptions.py) costs
+less than it must, or a gate of checks/mutants.py fails. Reports, and exits 1 after the
+other checks, when a misreading of the identity rules places fewer than MISREAD_MIN records
+differently at a stage where it applies (the two that concern merges apply from the first night).
 """
 
 from __future__ import annotations
@@ -43,6 +47,8 @@ METRICS = tuple(score.WEIGHTS)
 AIMED_MIN = 0.5
 SINGLE_SOURCE = ("tier", "owner", "on_call")
 SINGLE_SOURCE_MAX = 0.20
+MISREAD_MIN = 100
+FROM_FIRST_NIGHT = ("merges last", "merges forgotten with their winner")
 
 
 def run(cmd, **kw):
@@ -152,8 +158,16 @@ def main():
         raise SystemExit(f"single-source kinds are {single:.2f} of the requests")
     print(f"aimed share per set {grade['aimed']}; single-source kinds {single:.3f}")
     print("records each misreading places differently, per stage:")
+    thin_stages = []
     for i, m in enumerate(grade["misreadings"]):
         print(f"  stage {i}: {m}")
+        thin_stages += [
+            (i, k, v)
+            for k, v in m.items()
+            if v < MISREAD_MIN and (i > 0 or k not in FROM_FIRST_NIGHT)
+        ]
+    if thin_stages:
+        print(f"misreadings under {MISREAD_MIN} records: {thin_stages}")
 
     cur = os.path.join(data, "current")
     run(
@@ -204,12 +218,14 @@ def main():
     with open(os.path.join(work, "oracle.json"), "w") as f:
         json.dump(got, f, indent=1, default=str)
     missed = {m: got["raw"][m] for m in METRICS if got["raw"][m] != 1.0}
+    if got["raw"]["census"]["total"]:
+        missed["census"] = got["raw"]["census"]
     if missed:
         raise SystemExit(f"the reference service misses expected results: {missed}")
     print("reference service: every metric 1.0; seconds per command:")
     print(json.dumps({k: v["seconds"] for k, v in got["timing"].items()}))
     if a.skip_anchors:
-        return 0
+        return 1 if thin_stages else 0
 
     unchanged = session(
         a.python,
@@ -239,8 +255,18 @@ def main():
         )
     )
     run([a.python, "-I", os.path.join(CHECKS, "stubs.py")])
+    run(
+        [
+            a.python,
+            "-I",
+            os.path.join(CHECKS, "corruptions.py"),
+            os.path.join(work, "oracle"),
+            os.path.join(private, "key"),
+            os.path.join(private, "anchors.json"),
+        ]
+    )
     if a.skip_gates:
-        return 0
+        return 1 if thin_stages else 0
     run(
         [
             a.python,
@@ -253,7 +279,7 @@ def main():
             a.python,
         ]
     )
-    return 0
+    return 1 if thin_stages else 0
 
 
 if __name__ == "__main__":

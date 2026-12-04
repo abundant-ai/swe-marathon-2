@@ -9,7 +9,10 @@ check needs scripts/private. Prints {mutant: {"reward", "parts", "walled"}} and 
 - no identity resolution (each record alone, merges kept) scores at most NO_IDENTITY_MAX;
 - the median of the single misreadings scores at most MISREADING_MEDIAN_MAX;
 - identity steps 1 and 2 only (merges and numbers) scores above 0;
-- a full identity recompute at every merge is stopped by the update wall on every night.
+- a full identity recompute at every merge is stopped by the update wall on every night;
+- each history-dependent rule, broken alone, costs what HISTORY_MAX allows at most: unmerges
+  ignored, a change addressed by key acting on the customer of any record it names, codenames
+  read again from the records on file when asked, and codenames ignored.
 """
 
 from __future__ import annotations
@@ -26,6 +29,12 @@ TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GEN = os.path.join(TASK, "scripts", "private")
 NO_IDENTITY_MAX = 0.25
 MISREADING_MEDIAN_MAX = 0.80
+HISTORY_MAX = {
+    "unmerges ignored": 0.80,
+    "a key-addressed change acts on any record's customer": 0.90,
+    "codenames re-read from today's records when asked": 0.95,
+    "codenames ignored": 0.95,
+}
 
 IDENTITY = "acctgraph/identity.py"
 MODEL = "acctgraph/model.py"
@@ -208,6 +217,7 @@ def main():
         r = run(a.python, app, a.draw, a.anchors, app + "-work")
         out[name] = {
             "reward": round(r["reward"], 3),
+            "census": r["raw"]["census"]["total"],
             "parts": {
                 m: round(v["n"], 3)
                 for m, v in r["parts"].items()
@@ -231,6 +241,9 @@ def main():
         gates["steps 1-2 only > 0"] = (
             out["identity steps 1 and 2 only (merges and numbers)"]["reward"] > 0
         )
+    for name, most in HISTORY_MAX.items():
+        if name in out:
+            gates[f"{name} <= {most:.2f}"] = out[name]["reward"] <= most
     if "a full identity recompute at every merge" in out:
         walled = out["a full identity recompute at every merge"]["walled"]
         gates["full recompute per merge walled every night"] = all(

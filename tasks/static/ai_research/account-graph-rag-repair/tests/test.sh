@@ -15,11 +15,11 @@ done
 timeout --kill-after=60 3900 python3 -I /tests/grade.py > /logs/verifier/grade.log 2>&1
 rc=$?
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-  printf '{"reward": 0.0, "zero": "the grading did not finish within 3900 s"}\n' > /logs/verifier/metrics.json
-  printf '0.000000\n' > /logs/verifier/reward.txt
-  chmod 0644 /logs/verifier/metrics.json /logs/verifier/reward.txt
-  echo "grade.py stopped at its time limit (exit $rc)" >> /logs/verifier/grade.log
-  rc=0
+  # The grader itself overran (its own deadline is 3,600 s): no reward, so the grading runs again.
+  rm -f /logs/verifier/reward.txt
+  printf '{"lost": "the grader did not finish within 3900 s"}\n' > /logs/verifier/metrics.json
+  chmod 0644 /logs/verifier/metrics.json
+  echo "grade.py stopped at its time limit (exit $rc); no reward written" >> /logs/verifier/grade.log
 fi
 python3 -I -c "import sys; sys.path.insert(0, '/tests'); import pwd, run_service; run_service.sweep(pwd.getpwnam('svc').pw_uid)"
 echo "grade exit $rc" >> /logs/verifier/grade.log

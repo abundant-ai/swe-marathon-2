@@ -75,6 +75,9 @@ inclusive, `null` where the type has none or the period is open-ended:
 A stretch starts on the day a change takes effect and ends the day before the next change of that
 fact (or at the end of the contract's life); consecutive days with the same fact are one stretch.
 
+Every line of either file holds exactly the fields shown. Each customer is one line and each edge is
+one line, never repeated, and every CRM record on file appears in exactly one customer's line.
+
 For example (made-up ids), a customer and two of its edges:
 
 ```

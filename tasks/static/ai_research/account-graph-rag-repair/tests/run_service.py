@@ -9,7 +9,10 @@ folder of their own, taken out of svc's reach when the command ends. Between com
 of svc is killed and everything svc owns outside the index is removed. Each command's output is
 kept up to LOG_KEEP bytes.
 
-One monotonic deadline bounds the whole grading: every wait, sweep and removal stops at it.
+One monotonic deadline bounds the whole grading: every wait, sweep and removal stops at it. When it
+would cut a command short of its full wall, or it cuts a sweep or a removal short, the session
+raises Overrun (the grader writes no reward and the grading runs again); a command is never scored
+on less time than its wall.
 
 Outcomes the delivered service causes end the session with `zero` set in the record (a process of
 svc that survives the stop, files of svc that cannot be removed within the cleanup budget, an index
@@ -45,7 +48,7 @@ _deadline = [None]
 
 
 class Overrun(Exception):
-    """The grading deadline passed."""
+    """The grading deadline was reached before the session could finish on its own terms."""
 
 
 class Staging(Exception):
@@ -429,6 +432,10 @@ def session(draw, work, walls, user_name="svc"):
 
     for name, given, out in steps():
         check_deadline(name)
+        if left() < wall_of(name, walls) + CLEANUP:
+            raise Overrun(
+                f"the grading deadline would cut {name} short of its wall and cleanup"
+            )
         got = staged(prepare, name, given, out, index=index, what=name)
         if "zero" in got:
             record["zero"] = got["zero"]
@@ -464,6 +471,7 @@ def session(draw, work, walls, user_name="svc"):
         swept = sweep(uid)
         record["swept"][name] = swept
         if not swept:
+            check_deadline(f"the sweep after {name}")
             record["zero"] = f"processes of svc kept running after {name}"
             break
         reader.join(timeout=max(0.0, left(30)))
@@ -480,6 +488,7 @@ def session(draw, work, walls, user_name="svc"):
         stray = remove_owned(uid, [index])
         record["stray_removed"][name] = stray
         if stray["left"] or stray["cut"]:
+            check_deadline(f"the cleanup after {name}")
             record["zero"] = (
                 f"files of svc left after {name} could not be removed in time"
             )

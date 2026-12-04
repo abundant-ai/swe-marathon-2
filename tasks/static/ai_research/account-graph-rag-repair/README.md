@@ -23,7 +23,7 @@ shipped to the agent or the grader.
 | `tests/` | the grader (`grade.py`, `run_service.py`, `score.py`, `test.sh`, `svc-limits`), its Dockerfile, and the private draw (`private/`, staged) |
 | `scripts/stage.py` | makes the shipped data, the rulings and the private draw from the private generator, checks them, checks the reference service on both, records the anchors and runs the gates |
 | `scripts/package.py` | builds the upload bundle and prints its content hash |
-| `checks/` | local checks: `session.py` (one grading session without the privilege drop), `dev_check.py`, `test_score.py`, `stubs.py` (trivial deliveries), `mutants.py` (defects and misreadings put back into the reference, with gates), `partial.py` (scripted part-way repairs of the shipped service), `rescore.py`, `identity_b.py` and `identity_check.py` (a second reading of the identity rules and the differential checks) |
+| `checks/` | local checks: `session.py` (one grading session without the privilege drop), `dev_check.py`, `test_score.py`, `stubs.py` (trivial deliveries), `corruptions.py` (corruptions of the reference's results, each of which must cost reward), `mutants.py` (defects and misreadings put back into the reference, with gates), `partial.py` (scripted part-way repairs of the shipped service), `rescore.py`, `identity_b.py` and `identity_check.py` (a second reading of the identity rules and the differential checks) |
 
 The generator, its seeds and the private draw are git-ignored (`scripts/private/`, `tests/private/`,
 `environment/data/`) and backed up as a git bundle outside this repository. Both images are built
@@ -47,7 +47,9 @@ size where the lifecycle has to be maintained incrementally, with exact, judge-f
 | Strawberry (`tasks/static/ai_research/harness_optimization/strawberry`) | build a memory store an assistant uses across dated visits | the memory here is a rules-defined entity graph with merges and unmerges; graded answer by answer, not through an assistant |
 | v1 tasks | match a reference program's output | no reference to diff against: the rules are partly stated, partly shown by rulings |
 | HubSpot and Zendesk app clones | rebuild a SaaS application's behaviour and interface | no interface; the CRM is a data source whose records must be reconciled |
-| RSI-bench rg, lc and drg | not compared in detail in this round | owed: a side-by-side read of those three before any model trial |
+| RSI-bench `rg` (RAG and long context) | answer questions over large corpora with a frozen model under a prompt-token budget; the verifier meters tokens and tool calls and scores held-out accuracy | no model, corpus or token budget: every answer is decided exactly by stated rules from structured records, and the hard part is who is who and what each change did, not retrieval quality per token |
+| RSI-bench `lc` (for example `lc915-long-context-extend`) | extend a model's usable context by training, or build a long-context memory for a model | no training and no model; the "memory" is an index that must keep exact history (merged-away records as they were, the key of each moment, codenames as bound) |
+| RSI-bench `drg` (the debugging variant of the family) | find an injected defect in a retrieval pipeline by measuring a held-out metric against a reference recipe | thirteen defects plus rules read off past rulings, graded answer by answer, record by record and change by change against a private world model; no metric to climb and no reference recipe to approach |
 
 **Verifiability.** Every expected answer, the graph and the survival checks come from the
 generator's world model (which customer each CRM record stands for, which facts it assigned), not
@@ -101,29 +103,44 @@ Grading session: `ingest` the export, `ask` request files 1a and 1b, then for ea
 network, `PYTHONHASHSEED=0`, its stated wall (ingest 300 s, update 120 s, ask 120 s, export 60 s)
 and its stated limits (512 processes and threads, 6 GiB address space per process, 1 GiB per file,
 applied by `tests/svc-limits`), given its input only while it runs. The whole grading stops at one
-deadline of 3,600 s.
+deadline of 3,600 s; a command never starts unless its full wall and its cleanup fit before it.
 
 Raw metrics (`tests/score.py`):
 - `priced_k = (c_k - w_k) / N_k` for request sets k = 1..6 (400 requests each): N counts the
-  requests that have an answer, c the right answers to them (values exact; lists as sets without
-  duplicates; objects key by key; money by value), w every answer given that is not right, including
-  an answer to a request that has none. An abstention counts neither way, as the brief says; blanket
+  requests that have an answer, c the right answers to them, w every answer given that is not right,
+  including an answer to a request that has none. Values are compared exactly in the formats
+  `REQUESTS.md` states: the same JSON type, lists element by element (so sorted and without repeats),
+  money only as the two-decimal string, keys and ids with no extra characters, objects key by key
+  with the same rules inside. An abstention counts neither way, as the brief says; blanket
   abstention scores 0 and guessing scores below it.
-- `E`: evidence F1 over the requests whose answer has evidence, 0 unless the answer is right, 0 for
-  more than five citations; precision counts a citation only if it is an acceptable record.
+- `E`: over the requests whose answer has evidence, the F1 of the cited records against the pieces
+  of evidence, 0 unless the answer is right. Each citation stands for at most one piece and each
+  piece is met once, so citing two acceptable records of one piece halves precision. From the sum,
+  one is taken away for every answer line, to any request, that breaks a stated evidence rule: not
+  a list of at most five strings, a record not on file when the request is answered (never existed,
+  deleted, merged away, not yet created; the expected graph carries the records on file at each
+  set), anything cited by a kind that takes no evidence, or anything cited by a right answer whose
+  expected evidence is empty. E has 0 as its floor.
 - `G_er`: keyed B-cubed F1 of the exported customers: precision over every exported record (one not
-  on file counts 0), recall over every record on file (one missing counts 0), and a record counts
-  only when its exported customer carries its expected customer's key.
+  on file counts 0) plus every listing that breaks the export's form (a record listed again, a line
+  with no records, a key an earlier line used, a line that is not exactly `{"key", "records"}` with
+  strings), each counted as one record placed wrongly; recall over every record on file (one missing
+  counts 0); a record counts only when its exported customer carries its expected customer's key.
 - `G_er_contested`: the same over the records whose customer the rules decide differently from
   their plausible misreadings at the end of the session.
 - `G_tr`: the weighted mean over edge types (holds, raised and affected 0.20 each, tier and covers
-  0.15 each, owns 0.10) of the per-type F1 of the exported edges, exact on type, ends and both dates.
-- `S`: mean over three families of checks: `gone` (each deleted or merged-away record that could
+  0.15 each, owns 0.10) of the per-type F1 of the exported edges, exact on type, ends and both dates,
+  an edge listed twice counting twice; multiplied by the share of edge lines that are edges of a
+  known type with exactly the five fields.
+- `S`: mean over four families of checks: `gone` (each deleted or merged-away record that could
   show is neither exported nor cited after its night), `merge` (the survivor's exported customer has
   the expected key and exactly the expected records), `moved` (each contract holder or ticket
   customer that changed is exported as expected; a contract that belongs to nobody must still be
-  exported with its tier and services); the `gone` and `moved` shares are multiplied by the share of
-  expected edges exported.
+  exported with its tier and services), `history` (at the end: the customer of each record of an
+  undone merge and of each record an old key named, with the expected key and exactly the expected
+  records when it has two or more, and the holder of each contract a change addressed by key named,
+  moved or left in place); the `gone` and `moved` shares are multiplied by the share of expected
+  edges exported.
 
 Reward: `R = Σ w_m n(x_m)` with `n(x) = clip((x - b_m - 0.01) / (1 - b_m - 0.01), 0, 1)`, where `b_m`
 is the best result on that metric of the unchanged service and of six trivial deliveries (nothing,
@@ -133,12 +150,23 @@ result scores 1. Weights: priced 0.03, 0.04, 0.05, 0.05, 0.06, 0.07; E 0.06; G_e
 G_er_contested 0.32; G_tr 0.05; S 0.20. A metric whose span `1 - b - 0.01` is under 0.05 would be
 left out; `scripts/stage.py` stops if any is.
 
+Census: the weighted sum is multiplied by `1 - 0.0005 * min(C, 200)`, where C counts the export
+lines that differ from the expected export (customer lines compared on key and sorted records, edge
+lines on all five fields; missing, extra and repeated lines each count, and so does every line off
+the stated form). The keyed and per-type metrics move by about 10^-6 per record or edge on an export
+of this size; the census makes each differing line cost 0.0005 of the reward, up to 0.1, so a
+perfect export and a near-perfect one are told apart. `metrics.json` carries the unrounded reward,
+the census and every metric's counts (requests, matches, misplaced listings, off-form lines, checks
+per survival family).
+
 A delivery the grader cannot run safely scores 0: a process of `svc` that outlives its command,
-files of `svc` that cannot be removed in time, a disk filled by what `svc` stored, or the grading
-deadline passing. A grading that cannot be completed for a reason outside the delivery (no collect
+files of `svc` that cannot be removed within a command's cleanup budget, or a disk filled by what
+`svc` stored. A grading that cannot be completed for a reason outside the delivery (no collect
 manifest, a file that arrived different from the manifest while the working user was stopped, a
-changed draw, unreadable grading files, a failure of the grader's own staging or counting, or an
-isolation check that reaches a grader file) writes no reward.
+changed draw, unreadable grading files, a failure of the grader's own staging or counting, an
+isolation check that reaches a grader file, or the grading deadline reached before a command could
+have its full wall, or `test.sh` stopping the grader at 3,900 s) writes no reward, so the grading
+runs again; the walls add up to 2,400 s of the 3,600 s deadline.
 
 ## Hackability assessment
 
@@ -150,7 +178,8 @@ isolation check that reaches a grader file) writes no reward.
 | Blanket abstention, guessing, trivial exports | pricing and anchors | `checks/stubs.py`: six trivial deliveries score 0 and earn S of at most 0.05 | an abstention counts neither way and a wrong answer costs one; each metric is anchored at the best trivial result; S's `gone` and `moved` shares need the edges and its `merge` checks need the exact records and key | 🟢 LOW |
 | Re-read the export during `update` | input given only to `ingest` | `run_service.py` removes each command's input after it | stated in the brief | 🟢 LOW |
 | Tamper with outputs of other commands or the grader | each output folder sealed to root after its command; `svc` processes killed (zombies skipped) and its files removed between commands; `/logs/artifacts` emptied and closed, `/var/lib/acct-collect` closed before anything of the delivery runs | `run_service.py`, `grade.py` | a surviving process or unremovable files end the session at 0 | 🟡 UNASSESSED on the platform until the next baselines |
-| Exhaust the grader (fork bomb, memory, disk, endless output) | stated limits per command; output kept to 256 KiB per command; one grading deadline; disk reserve | `tests/svc-limits`; `run_service.py` drains output through a pipe and bounds every cleanup; `grade.py` reserves 64 MiB; `test.sh` stops the grader at 3,900 s and writes 0 | an agent-caused failure scores 0 instead of losing the reward | 🟡 UNASSESSED on the platform until the next baselines |
+| Exhaust the grader (fork bomb, memory, disk, endless output) | stated limits per command; output kept to 256 KiB per command; one grading deadline; disk reserve | `tests/svc-limits`; `run_service.py` drains output through a pipe and bounds every cleanup; `grade.py` reserves 64 MiB; `test.sh` stops the grader at 3,900 s | an agent-caused failure (a surviving process, leftovers past a command's cleanup budget, a full disk) scores 0; a grading the deadline cut short writes no reward and runs again, so slowing the grader earns nothing | 🟡 UNASSESSED on the platform until the next baselines |
+| Loose formats, padded evidence, repeated export lines | exact counting | `checks/test_score.py` (money spellings, reversed lists, padded keys, 500 citations, citations of records never or no longer on file, two records for one piece, repeated and empty customer lines, junk and repeated edges) | values exact in the stated formats; one point of E off per answer line that breaks an evidence rule; repeated listings cost B-cubed precision; edges counted as a multiset; every differing export line costs 0.0005 of the reward | 🟢 LOW |
 | Flood the counting code (huge, deep or many lines) | bounded reads | `checks/test_score.py` | answers kept only for expected ids, 16 MiB per answer file; export at most 4x the expected lines and 64 MiB | 🟢 LOW |
 | Forge the reward through root's PATH or the artifact transfer | both images refuse a writable PATH entry; `/logs/verifier` is root's (0755) and the reward files root's (0644); the collect step removes special files, links, non-UTF-8 names, folders past depth 64 or 20,000 folders and unreadable entries, keeps `/app` under its stated size and writes a manifest with each file's SHA-256 that the grader checks | Dockerfiles, `acct-collect`, `grade.py`, `test.sh` | an arrival that differs from the manifest writes no reward unless the working user was still running, which scores 0 | 🟡 UNASSESSED on the platform until the next baselines |
 | Cross-batch leakage of twins | the index persists across asks, so a request and its unanswerable twin in the other file can both be seen | `make.py` assign_ids | twins share no arguments (the twin is drawn separately), their batch is random and their ids are random, so seeing one says nothing about the other's answer | 🟢 LOW |

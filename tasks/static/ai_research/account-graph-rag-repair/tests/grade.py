@@ -10,9 +10,10 @@
 A grading that cannot be completed for a reason the delivery does not control (no manifest, a
 delivery that arrived different from what was collected while the working user was stopped, a
 changed draw, missing grading files, a failure of the grader's own staging or counting, an
-isolation check that reaches a grader file) writes metrics.json with the reason and no reward.
+isolation check that reaches a grader file, the grading deadline reached before every command had
+its full wall) writes metrics.json with the reason and no reward, so the grading is run again.
 Failures the delivered service causes score 0: a process of svc that outlives its command, files of
-svc that cannot be removed in time, a disk filled by what svc stored, the grading deadline passed.
+svc that cannot be removed within a command's cleanup budget, a disk filled by what svc stored.
 """
 
 from __future__ import annotations
@@ -161,6 +162,8 @@ def load_key():
         raise Lost(f"grading files unreadable: {exc}") from exc
     if not gold:
         raise Lost("no expected answers")
+    if not isinstance(graph, dict) or "on_file" not in graph:
+        raise Lost("the expected graph has no on-file record")
     return info, gold, graph, checks, anchors
 
 
@@ -237,11 +240,7 @@ def grade(result):
         raise Lost(f"svc reached grader files: {reached}")
     try:
         rec = run_service.session(DRAW, WORK, WALLS)
-    except run_service.Overrun as exc:
-        release()
-        result["zero"] = str(exc)
-        return 0.0
-    except run_service.Staging as exc:
+    except (run_service.Overrun, run_service.Staging) as exc:
         raise Lost(str(exc)) from exc
     result["session"] = {
         k: rec[k]
@@ -282,6 +281,7 @@ def main():
         result["error"] = traceback.format_exc()[-4000:]
     else:
         result["reward"] = round(reward, 6)
+        result["reward_unrounded"] = reward
         copy_log()
         write("metrics.json", json.dumps(result, indent=1, sort_keys=True, default=str))
         write("reward.txt", f"{reward:.6f}\n")
