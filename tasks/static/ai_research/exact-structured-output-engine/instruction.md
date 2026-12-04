@@ -49,10 +49,13 @@ The requirements, in short:
 - `/app/engine-current`: the current engine (Python), with its tests.
 - `/app/tickets`: twelve customer tickets, each with the schema and the response or token involved.
 - `/app/customers`: thirty schemas from our customers' products.
-- `/app/traces`: recorded sessions on those schemas: for each step, the request, and the answer an exact
-  engine gives (each mask as a SHA-256 digest with its token count; on some steps also the allowed or
-  refused token ids, when there are few). `/app/tools/check_traces` replays them against an engine and
-  shows where it differs.
+- `/app/traces`: recorded sessions on those schemas, with the answers an exact engine gives. Each file
+  names a customer schema, a vocabulary and a whitespace mode, gives the `compile` answer, and lists the
+  steps in order. A mask step gives the SHA-256 of the mask's raw bytes (its hex string decoded), the
+  number of tokens it allows (on some steps, when there are few, also their ids) and the `accepting`
+  answer that follows it. Between masks come advances, rollbacks and resets, with their answers (`ok`
+  when none is given). Each session ran in a fresh engine process: `vocab`, `compile`, for a schema that
+  compiles `ok` also `free`, `compile` again and `reset`, then the steps, then `quit`.
 - `/app/vocab`, `/app/docs`, `/app/bin/calibrate`.
 
 ## How it goes live

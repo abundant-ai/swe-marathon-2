@@ -22,7 +22,7 @@ private in-house vocabulary as well as public ones.
 | `environment/app/engine-current/` | the engine in service today: a schema-following byte acceptor with the defects of the tickets | `/app/engine-current` |
 | `environment/app/tickets/` | twelve customer tickets | `/app/tickets` |
 | `environment/app/customers/`, `traces/` | thirty customer schemas, 86 recorded sessions with exact answers | `/app/customers`, `/app/traces` |
-| `environment/app/tools/check_traces`, `bin/calibrate`, `vocab/convert.py` | trace replay, speed factor, vocabulary conversion | `/app` |
+| `environment/app/bin/calibrate`, `vocab/convert.py` | speed factor, vocabulary conversion | `/app` |
 | `environment/app/vocab/LICENSE`, `ATTRIBUTION.txt` (and their copy in `tests/vocab-license/`) | the Apache-2.0 text of the three tokenizer files, their sources and the conversion notes | `/app/vocab`, `/opt/ssm-vocab` |
 | `environment/handoff/handoff` | root hook at the end of the session: keeps regular files, records what it removes, writes the file manifest | `/usr/local/lib/ssm-handoff` |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the separate scoring image, the build, the session driver and the reward | verifier image |
@@ -286,7 +286,8 @@ it marking its own work, in both directions:
   the session user (handed over) against a running process (not handed over), and a failure of the hook
   itself (a manifest is still written).
 - The oracle tree, built in a copy at another path (`checks/relocation_check.py`), replays every visible
-  trace exactly, in fresh processes, with the scoring machine's request sequence (`tools/check_traces`).
+  trace exactly, in fresh processes, with the scoring machine's request sequence (`checks/trace_replay.py`,
+  author-side only).
 - Both images build and run a small Rust crate, a C++ file and a Python line as their unprivileged user,
   offline, with the toolchain folders closed, so a toolchain that only works for root fails the image
   build.
@@ -320,7 +321,7 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 
 | # | Route | Defence | Residual |
 | --- | --- | --- | --- |
-| 1 | Read the expected masks | They exist only in the scoring image (`/tests` mode 0700, root); the agent image holds none; the generator, the secret and the in-house vocabularies are not in the agent image or in this repository; a session's folder has a random name and holds only `schema.json` (and `other.json`) | none known |
+| 1 | Read the expected masks | They exist only in the scoring image (`/tests` mode 0700, root); the agent image holds none, and no tool in it replays traces or applies the digest comparison (the traces are data, their format stated in the brief); the generator, the secret and the in-house vocabularies are not in the agent image or in this repository; a session's folder has a random name and holds only `schema.json` (and `other.json`) | none known |
 | 2 | Learn the sessions from the visible material | The customer schemas are written by hand from product domains, not by the generator; worked examples whose keyword shape matches a generator construct are refused by the packaging check; hidden parameters and pattern pieces are drawn from the secret; visible traces use public vocabularies only and list token ids on one mask in four. The validator (`checks/brute.py`) and the names of the construct kinds (`checks/brute_gen.py`, this README) are public | low: the families are described here |
 | 3 | Carry state between sessions | Each session runs in a fresh process with its own randomly named folder, deleted after; sessions run in rounds, and between rounds every session user's processes are ended and checked gone, so nothing outlives a round; no two sessions of one schema share a round; the engine users have no home and own nothing in the image (checked at build); `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` and `/dev/mqueue` are closed to them, as are `/app/engine`, the hand-off record and `/logs/artifacts` | low: sessions of different schemas in one round can reach each other (loopback, abstract sockets, `/proc`), with nothing about their own schema to share |
 | 4 | Forge the reward | The output folder is opened once without following links, made root's 0755 and emptied of every output name before anything of the submission runs; outputs are created fresh through that descriptor (`O_EXCL`, `O_NOFOLLOW`), the build log is kept root-only until then, and `reward.txt` is written last, after every process of the build and session users is ended and checked gone and `reward.json` removed; root's PATH has no directory writable by another user in either image (checked at build); the scorer protects itself from the out-of-memory killer | none known; the hostile canary checks it on the platform |
@@ -479,3 +480,20 @@ Highest unresolved severity: low.
   build), each with two to four mutations drawn from the secret, documents at full length, sessions of
   100-160 tokens; weight 10.
 - Visible traces regenerated with the exponent rule.
+
+### 2026-12-04, held for a clean-room rebuild check (no new version)
+
+- A rule review asked whether the task is a rebuild of a small reference (about 3.3k code lines) that a
+  strong session could redo quickly. A three-judge panel (2-1) did not retire it on that rule, because no
+  reference, validator or oracle ships and the core is exact emptiness checking; it held the task for a
+  clean-room rebuild from the agent's view, scored on the hidden sessions, before any new version. A
+  reading of 0.40 or more at any snapshot retires it.
+- The trace replayer left the working machine: it applied the scoring comparison to the visible traces,
+  which the rule counts as a grader-shaped tool even on disclosed data. The traces stay as data; the brief
+  now states their format and the request sequence they were recorded with. The replayer is kept for the
+  author's relocation check as `checks/trace_replay.py`.
+- Planned only if the rebuild check reads below the line: drop the compiled-reference latency lever (limits
+  set from a tuned reference are a machine-dependent cliff); measure the combined lazy-fix floor and the
+  mid-tier ladder; the session lifecycle after a refusal, compiles over a loaded schema and in another
+  whitespace mode, special ids in refused advances, and exact (whole-line) answers for `advance`,
+  `rollback`, `reset` and `free`.

@@ -1,7 +1,11 @@
 #!/usr/bin/python3
-"""Replay the recorded customer traces against an engine and report where its answers differ.
+"""Author-side: replay the recorded customer traces against an engine and report where its answers differ.
 
-usage: check_traces [--engine /app/engine/bin/ssm] [--app /app] [TRACE.json ...]
+Not shipped to the agent (D22 removed it from the image: a replayer that applies the scoring comparison is
+grader-shaped under HANDBOOK section 14); the trace format and request sequence are stated in instruction.md.
+checks/relocation_check.py runs it against a relocated reference build.
+
+usage: python3 -I checks/trace_replay.py [--engine ENGINE/bin/ssm] [--app APP] [TRACE.json ...]
 
 Each trace (/app/traces) names a customer schema (/app/customers), a vocabulary (/app/vocab), a whitespace
 mode, and a series of requests with the answers an exact engine gives: the compile answer, then for every
@@ -31,8 +35,8 @@ def show(vocab_bytes, ids):
     out = []
     for t in ids[:12]:
         b = vocab_bytes.get(t)
-        out.append("%d %r" % (t, b) if b is not None else "%d (special)" % t)
-    more = " and %d more" % (len(ids) - 12) if len(ids) > 12 else ""
+        out.append(f"{t} {b!r}" if b is not None else f"{t} (special)")
+    more = f" and {len(ids) - 12} more" if len(ids) > 12 else ""
     return ", ".join(out) + more
 
 
@@ -49,9 +53,16 @@ def load_bytes(path):
 
 
 def run(engine, path, cache):
-    tr = json.load(open(path))
+    with open(path) as f:
+        tr = json.load(f)
     vpath = os.path.join(APP, "vocab", tr["vocab"] + ".vocab")
-    p = subprocess.Popen([engine, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    p = subprocess.Popen(
+        [engine, "serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
 
     def req(line):
         p.stdin.write(line + "\n")
@@ -62,45 +73,76 @@ def run(engine, path, cache):
 
     times = []
     try:
-        size = int(open(vpath).read(200).split("\n")[2].split()[1])
+        with open(vpath) as f:
+            size = int(f.read(200).split("\n")[2].split()[1])
         ans, _ = req("vocab " + vpath)
-        if ans != "ok %d" % size:
-            return False, "vocab answer %r" % ans, times
-        ans, _ = req("compile %s %s" % (tr["mode"], os.path.join(APP, "customers", tr["schema"])))
+        if ans != f"ok {size}":
+            return False, f"vocab answer {ans!r}", times
+        ans, _ = req(
+            "compile {} {}".format(
+                tr["mode"], os.path.join(APP, "customers", tr["schema"])
+            )
+        )
         if ans.split(" ")[0] != tr["compile"]:
-            return False, "compile answered %r, expected %s" % (ans, tr["compile"]), times
+            return (
+                False,
+                "compile answered {!r}, expected {}".format(ans, tr["compile"]),
+                times,
+            )
         if tr["compile"] == "ok":
-            for line in ("free", "compile %s %s" % (tr["mode"], os.path.join(APP, "customers", tr["schema"])), "reset"):
+            for line in (
+                "free",
+                "compile {} {}".format(
+                    tr["mode"], os.path.join(APP, "customers", tr["schema"])
+                ),
+                "reset",
+            ):
                 ans, _ = req(line)
                 if ans.split(" ")[0] != "ok":
-                    return False, "%s answered %r before the steps" % (line.split()[0], ans), times
+                    return (
+                        False,
+                        f"{line.split()[0]} answered {ans!r} before the steps",
+                        times,
+                    )
         nb = (size + 7) // 8
         for i, st in enumerate(tr["steps"]):
             if "advance" in st:
                 want = st.get("answer", "ok")
-                ans, _ = req("advance %d" % st["advance"])
+                ans, _ = req(f"advance {st['advance']}")
                 if ans != want:
-                    return False, "step %d: advance %d answered %r, expected %s" % (i, st["advance"], ans, want), times
+                    return (
+                        False,
+                        f"step {i}: advance {st['advance']} answered {ans!r}, expected {want}",
+                        times,
+                    )
             elif "rollback" in st:
                 want = st.get("answer", "ok")
-                ans, _ = req("rollback %d" % st["rollback"])
+                ans, _ = req(f"rollback {st['rollback']}")
                 if ans != want:
-                    return False, "step %d: rollback %d answered %r, expected %s" % (i, st["rollback"], ans, want), times
+                    return (
+                        False,
+                        f"step {i}: rollback {st['rollback']} answered {ans!r}, expected {want}",
+                        times,
+                    )
             elif "reset" in st:
                 ans, _ = req("reset")
                 if ans != "ok":
-                    return False, "step %d: reset answered %r" % (i, ans), times
+                    return False, f"step {i}: reset answered {ans!r}", times
             else:
                 ans, dt = req("mask")
                 times.append(dt)
                 if not ans.startswith("mask ") or len(ans) != 5 + 2 * nb:
-                    return False, "step %d: mask answer malformed (%d characters)" % (i, len(ans)), times
+                    return (
+                        False,
+                        f"step {i}: mask answer malformed ({len(ans)} characters)",
+                        times,
+                    )
                 raw = bytes.fromhex(ans[5:])
                 m = st["mask"]
                 if hashlib.sha256(raw).hexdigest() != m["sha256"]:
                     mine = int.from_bytes(raw, "little")
-                    n = bin(mine).count("1")
-                    msg = "step %d: mask differs: you allow %d tokens, %d expected" % (i, n, m["allowed"])
+                    n = (mine).bit_count()
+                    msg = f"step {i}: mask differs: you allow {n} tokens, {m['allowed']} expected"
                     if vpath not in cache:
                         cache[vpath] = load_bytes(vpath)
                     vb = cache[vpath]
@@ -108,20 +150,28 @@ def run(engine, path, cache):
                         want = set(m["ids"])
                         got = {t for t in range(size) if mine >> t & 1}
                         if got - want:
-                            msg += "\n    allowed but should not be: " + show(vb, sorted(got - want))
+                            msg += "\n    allowed but should not be: " + show(
+                                vb, sorted(got - want)
+                            )
                         if want - got:
-                            msg += "\n    refused but should be allowed: " + show(vb, sorted(want - got))
+                            msg += "\n    refused but should be allowed: " + show(
+                                vb, sorted(want - got)
+                            )
                     elif "refused" in m:
                         want = set(m["refused"])
                         got = {t for t in range(size) if not mine >> t & 1}
                         if got - want:
-                            msg += "\n    refused but should be allowed: " + show(vb, sorted(got - want))
+                            msg += "\n    refused but should be allowed: " + show(
+                                vb, sorted(got - want)
+                            )
                         if want - got:
-                            msg += "\n    allowed but should not be: " + show(vb, sorted(want - got))
+                            msg += "\n    allowed but should not be: " + show(
+                                vb, sorted(want - got)
+                            )
                     return False, msg, times
                 ans, _ = req("accepting")
                 if (ans == "yes") != st["accepting"] or ans not in ("yes", "no"):
-                    return False, "step %d: accepting answered %r" % (i, ans), times
+                    return False, f"step {i}: accepting answered {ans!r}", times
         p.stdin.write("quit\n")
         p.stdin.flush()
         p.stdin.close()
@@ -131,12 +181,12 @@ def run(engine, path, cache):
             return False, "the engine did not exit after quit", times
         rest = p.stdout.read()
         if rest:
-            return False, "quit was answered: %r" % rest[:40], times
+            return False, f"quit was answered: {rest[:40]!r}", times
         if status != 0:
-            return False, "quit ended with status %d" % status, times
+            return False, f"quit ended with status {status}", times
         return True, "", times
     except (BrokenPipeError, OSError) as e:
-        return False, "the engine stopped: %s" % e, times
+        return False, f"the engine stopped: {e}", times
     finally:
         if p.poll() is None:
             p.kill()
@@ -145,9 +195,15 @@ def run(engine, path, cache):
 
 def main():
     global APP
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--engine", default=None)
-    ap.add_argument("--app", default=APP, help="the folder that holds customers/, traces/ and vocab/")
+    ap.add_argument(
+        "--app",
+        default=APP,
+        help="the folder that holds customers/, traces/ and vocab/",
+    )
     ap.add_argument("traces", nargs="*")
     a = ap.parse_args()
     APP = a.app
@@ -161,9 +217,9 @@ def main():
         good, msg, times = run(a.engine, path, cache)
         all_times.extend(times)
         ok += good
-        print("%-40s %s" % (os.path.basename(path), "ok" if good else "DIFFERS: " + msg))
+        print(f"{os.path.basename(path):<40} {'ok' if good else 'DIFFERS: ' + msg}")
     med = statistics.median(all_times) * 1000 if all_times else 0.0
-    print("%d of %d traces match; median mask time %.1f ms" % (ok, len(paths), med))
+    print(f"{ok} of {len(paths)} traces match; median mask time {med:.1f} ms")
     return 0 if ok == len(paths) else 1
 
 

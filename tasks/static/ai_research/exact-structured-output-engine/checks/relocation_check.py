@@ -1,6 +1,6 @@
 """The reference engine built and served from another path, as the build machine does: the tree is copied
 to a temporary folder (no `/app` path inside), built there with `bash ./build.sh` (which must make
-bin/ssm), and every visible trace is replayed against the copy with tools/check_traces, which runs the
+bin/ssm), and every visible trace is replayed against the copy with checks/trace_replay.py, which runs the
 scoring machine's sequence (vocab, compile, free, compile, reset, the steps, quit).
 
 usage: python3 -I checks/relocation_check.py PUBLIC_VOCAB_DIR
@@ -43,7 +43,7 @@ def main():
             [
                 sys.executable,
                 "-I",
-                os.path.join(TASK, "environment", "app", "tools", "check_traces"),
+                os.path.join(TASK, "checks", "trace_replay.py"),
                 "--engine",
                 exe,
                 "--app",
