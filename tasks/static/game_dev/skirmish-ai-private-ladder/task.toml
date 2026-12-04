@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app/bot.wasm", "/var/lib/veinfront/receipt.json"]
+
+[task]
+name = "abundant/swe-m2_game-development_skirmish-ai-private-ladder"
+description = "Write the shipped single-player opponent for Veinfront, a simultaneous-turn hex strategy game with economy, combat and sieges: a fuel-metered WebAssembly AI module that must destroy the Hearths of the studio's five house AIs on maps and rule settings it has never seen, and answer review positions from the design team's blunder book with orders that keep the most material that can be guaranteed over one or three turns."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+category = "game_dev"
+tags = ["game-development", "game-ai", "simultaneous-move-search", "minimax", "webassembly"]
+reward_type = "continuous"
+difficulty = "hard"
+domain = "games"
+field = "game-development"
+subfield = "game-ai"
+expert_time_estimate_hours = 60
+difficulty_explanation = "Every unit of both players moves at once, so a turn's joint orders number in the millions as soon as a few units meet, and one turn is resolved through coupled interactions: head-on clashes, weight contests, bounces that pass back along a line, pins, braced Guards, strikes aimed at where a unit will be after movement, siege damage to a Hearth from every enemy fighter within three cells, contested builds and spawns, Tap captures and supply that grows with Taps. Only a destroyed Hearth wins: a game that reaches the map's last turn is a draw and counts nothing, so a module has to turn an advantage into a siege that breaks a defended Hearth. A strong opponent needs a fast exact resolver, a search that decomposes the joint decision, an evaluation that values economy, position, siege pressure and material together, and timing for expansion and attack, all inside 200 million fuel units per turn. Most of the weight is on the three strongest house AIs, which search the joint decision against several predicted enemy replies; the sparring AIs given for practice are far weaker, and the sign-off maps come in more layouts and rule settings than the designer maps show, so progress must be judged from the module's own play. The blunder book asks for exact maximin orders at horizons of one and three turns; at horizon three, most orders that are best over one turn give material away later."
+solution_explanation = "The reference is a replay build that shows every scored game can be won and every book position answered. For each sign-off game it carries orders found by best-responding, turn by turn, to the house AI's actual orders of that turn with a search AI's tactical layer (coordinate ascent over each engaged unit's orders, each candidate scored with the real turn resolution and an evaluation of material, Hearth damage, siege rings and reach); the lines against the five house AIs share their orders until the house AIs' own play tells them apart, so one table serves all five. For each book position it carries one sound order list from the exact certifier. It looks its orders up by a hash of the board text and the turn text it is shown, and anywhere else falls back to the search AI (a strategic layer that gives every unit a goal, siege goals round the enemy Hearth included, and a tactical layer that best-responds to several predicted enemy replies while fuel lasts) and to an exact review search. It is built for wasm32-wasip1 with the standard library only."
+verification_explanation = "A separate image compiles the delivered module once (within the 60 seconds the interface states; one that does not compile, lacks an export or takes longer scores 0 everywhere), checks the five house AI modules against their SHA-256 digests, then plays the module against them on 30 private sign-off maps, once from each seat, 300 games, each in its own judge process with its own fixed seed and two sandboxed seat hosts running as an unprivileged user, under the fuel, memory and wall-time limits the interface states. Only a win counts: a destroyed enemy Hearth scores 1, while a draw (the map's last turn reached, or both Hearths destroyed in one turn), a loss and a forfeit under the wall-time rules score 0. It also plays the 40 blunder-book positions (10 at horizon 1 and 30 at horizon 3); for each, the orders that stand after validation are checked by exact alpha-beta search over every order list either player could give at each turn of the horizon, and they count when the least material they guarantee equals the position's stored value. The reward is 0.9 times the level-weighted share of wins (0.02, 0.06, 0.24, 0.30, 0.38 for levels 1 to 5) plus 0.1 times the share of sound positions; score_raw.json beside it holds the plain share of games won and positions answered soundly, with the wins, draws and losses per level and the sound positions per horizon and kind behind it, and the formula's name and version. A known-good game and position run first. A game in which a house AI does not load or reaches a wall-time limit is played once more. Faults of the checking machine (a judge or a seat host on either seat that fails, hangs or breaks the protocol twice; a house AI that misbehaves twice; a house module that differs from its digest; a stored value a reply contradicts; a missing or mismatched transfer receipt; work left at the hard stop) publish no reward."
+open_internet_justification = "No phase of the task has network access: the work and the check both run offline. Only the two image builds fetch their pinned inputs, each by sha256: the official Rust and Python base images, the wasm32-wasip1 standard library (working image only) and the wasmtime 51.0.0 C API."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/veinfront/veinfront-collect"
+user = "root"
+timeout_sec = 120
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0
