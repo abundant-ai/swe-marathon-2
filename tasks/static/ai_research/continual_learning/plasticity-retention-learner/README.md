@@ -2041,3 +2041,34 @@ instruction's rule against keeping examples). The byte limit alone would
 not bind here, since one network-sized slot is about 45 MB, so the rule in
 the instruction is the only constraint on storage and the grader does not
 check it.
+
+### 2026-12-04 (forty-sixth entry)
+
+Finished trials:
+
+- Main task, trial 50 (deepseek-v4.1-flash, version 12, 6.5 hours):
+  reward 0. Every stream failed with "The learner depends on state that is
+  not in its saved file"; the restored learner's predictions diverged from
+  the uninterrupted one's on about half of the probes (0.517, 0.535).
+  Measured before the failure: plasticity 0.787, 0.795, 0.807; retention
+  0.214, 0.194, 0.207, which would have scored about 0.40; 765 to 822 s of
+  900. Not re-graded on version 14: the restore check is the same there.
+- `…-resnet18-nostore`, gpt-6.2-sol (trial 0): plasticity 0.549, 0.515,
+  0.534; retention 0.235, 0.175, 0.215; reward 0.333; 190 to 202 s of 1,800.
+  Its report: train ResNet-18 for 480 batches with an auxiliary spatial
+  loss, freeze it, keep class means and a shared covariance of pooled
+  features, and refit the head in closed form every eight batches. No
+  examples are stored; the checkpoint is 91 MB of a 180 MB limit.
+  Its own measurement of plain Adam on ResNet-18: 66.4% online accuracy on
+  the last five tasks against 72.0% for a network started fresh at task 20,
+  so the loss of plasticity in this stream is about 6 points.
+
+Still running: ResNet-18 task trial 2 (deepseek).
+
+The author asked to reconsider the problem definition. Assessment given:
+the joint problem is recognised (stability and plasticity; Elsayed and
+Mahmood, ICLR 2024), but this stream is too short for plasticity loss to
+matter, so the score is decided by forgetting. Options put forward: keep
+and describe as memory-limited class-incremental learning; lengthen the
+stream until plain training stops learning; adopt the standard protocol;
+or make the no-storage variant the main task. No decision yet.
