@@ -27,8 +27,9 @@ def merge_adapters(
 
     Returns:
         A complete `state_dict` matching `base_model.state_dict()` keys and shapes,
-        with finite `torch.float32` tensors (`max(abs) <= 1e5`) for floating-point
-        entries and non-negative integer tensors for `num_batches_tracked` counters.
+        with dense strided finite `torch.float32` tensors (`max(abs) <= 1e5`) for
+        floating-point entries and dense strided non-negative integer tensors fitting
+        in `int64` for `num_batches_tracked` counters.
     """
     # Placeholder: returns unmerged base weights. Replace with your zero-gradient WSP merger.
     return {k: v.detach().cpu().clone() for k, v in base_model.state_dict().items()}

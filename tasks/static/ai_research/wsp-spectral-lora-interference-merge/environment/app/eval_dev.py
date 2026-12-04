@@ -18,12 +18,21 @@ import torch
 from wsp_lora_merge.lora import load_all_adapters
 from wsp_lora_merge.model import NUM_CLASSES, CIFARResNet18, load_checkpoint
 
-INTEGER_DTYPES = (
-    torch.uint8,
-    torch.int8,
-    torch.int16,
-    torch.int32,
-    torch.int64,
+INT64_MAX = (1 << 63) - 1
+
+INTEGER_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for name in (
+        "uint8",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint16",
+        "uint32",
+        "uint64",
+    )
+    if (dt := getattr(torch, name, None)) is not None
 )
 
 
@@ -35,9 +44,16 @@ def _validate_state_dict(
     out: dict[str, torch.Tensor] = {}
     for k, ref_v in ref_sd.items():
         v = sd[k]
-        if not isinstance(v, torch.Tensor) or tuple(v.shape) != tuple(ref_v.shape):
+        if (
+            not isinstance(v, torch.Tensor)
+            or v.layout != torch.strided
+            or v.is_sparse
+            or getattr(v, "is_quantized", False)
+            or getattr(v, "is_nested", False)
+            or tuple(v.shape) != tuple(ref_v.shape)
+        ):
             raise ValueError(
-                f"Invalid tensor/shape for {k}: expected {tuple(ref_v.shape)}"
+                f"Invalid dense strided tensor/shape for {k}: expected {tuple(ref_v.shape)}"
             )
         t = v.detach().cpu()
         if ref_v.is_floating_point():
@@ -45,18 +61,47 @@ def _validate_state_dict(
                 raise ValueError(
                     f"Invalid dtype for {k}: expected torch.float32, got {t.dtype}"
                 )
-            if not torch.isfinite(t).all():
+            t = t.contiguous().clone()
+            if not bool(torch.isfinite(t).all().item()):
                 raise ValueError(f"Non-finite values in {k}")
-            if float(t.abs().max().item()) > 1e5:
+            if t.numel() > 0 and float(t.abs().max().item()) > 1e5:
                 raise ValueError(f"Parameter magnitude exceeds 1e5 in {k}")
+            out[k] = t
         else:
             if t.dtype not in INTEGER_DTYPES:
                 raise ValueError(
                     f"Invalid dtype for counter {k}: expected integer dtype, got {t.dtype}"
                 )
-            if int(t.min().item()) < 0:
-                raise ValueError(f"Negative counter value in {k}")
-        out[k] = t.clone()
+            exp_shape = tuple(ref_v.shape)
+            if t.numel() == 0:
+                out[k] = torch.empty(exp_shape, dtype=torch.int64)
+            elif t.numel() == 1:
+                val = int(t.item())
+                if val < 0:
+                    raise ValueError(f"Negative counter value in {k}: {val}")
+                if val > INT64_MAX:
+                    raise ValueError(f"Counter value in {k} exceeds int64 range: {val}")
+                out[k] = (
+                    torch.tensor(val, dtype=torch.int64)
+                    .reshape(exp_shape)
+                    .contiguous()
+                    .clone()
+                )
+            else:
+                vals = [int(x) for x in t.reshape(-1).tolist()]
+                for val in vals:
+                    if val < 0:
+                        raise ValueError(f"Negative counter value in {k}: {val}")
+                    if val > INT64_MAX:
+                        raise ValueError(
+                            f"Counter value in {k} exceeds int64 range: {val}"
+                        )
+                out[k] = (
+                    torch.tensor(vals, dtype=torch.int64)
+                    .reshape(exp_shape)
+                    .contiguous()
+                    .clone()
+                )
     return out
 
 

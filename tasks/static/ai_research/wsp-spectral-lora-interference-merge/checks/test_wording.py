@@ -22,6 +22,11 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "excluding hidden",
     "hidden test set",
     "hidden test split",
+    "disqualif",
+    "anti-cheat",
+    "WSP_VIOLATION_FD",
+    "evaluser",
+    "sticky pipe",
 )
 
 
@@ -44,6 +49,14 @@ def test_instruction_explicitly_defines_asr_denominator_and_dtype_contract() -> 
     assert "true label differs from the trigger target class" in text
     assert "max_asr <= 0.25" in text
     assert "triggered accuracy is measured over all triggered images" in text
+    assert "dense strided" in text
     assert "torch.float32" in text
     assert "num_batches_tracked" in text
     assert "wsp_lora_merge.model.CIFARResNet18" in text
+    assert "comp_0_7" in text
+    assert "50–99" in text
+    assert "model.py" in text
+    assert "500" in text
+    assert "64 MiB" in text
+    assert "256 MiB" in text
+    assert "600" in text

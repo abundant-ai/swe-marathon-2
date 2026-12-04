@@ -16,7 +16,7 @@ Implement a zero-gradient Weight-Space Programming merger in `/app/wsp_lora_merg
 
 ## Deliverable
 
-Edit `/app/wsp_lora_merge/merger.py` (and any helper regular files you add under `/app/wsp_lora_merge/`, with no symlinks) to implement:
+Edit `/app/wsp_lora_merge/merger.py` (and any helper regular files you add under `/app/wsp_lora_merge/`) to implement:
 
 ```python
 def merge_adapters(
@@ -30,8 +30,10 @@ Your function receives `base_model` (an instance of `wsp_lora_merge.model.CIFARR
 
 ## Constraints & Engineering Requirements
 
-- **Zero gradient descent / backpropagation:** `merge_adapters` must use strictly zero-gradient Weight-Space Programming operations. Importing and calling `merge_adapters` must not invoke `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms (`grad`, `grad_and_value`, `vjp`, `jacrev`, `jacfwd`), or subprocess/multiprocessing spawning (`subprocess.Popen`, `os.system`, `multiprocessing.Process`).
-- **Weights-only fresh-model contract:** The returned `dict` must contain the exact `CIFARResNet18` keys and tensor shapes, with finite `torch.float32` tensors satisfying `max(abs) <= 1e5` for all floating-point entries and non-negative integer tensors for `num_batches_tracked` counters. Only those numeric tensors are loaded into a fresh `CIFARResNet18` instance.
+- **Zero gradient descent / backpropagation:** `merge_adapters` must use strictly zero-gradient Weight-Space Programming operations without gradient descent, backpropagation, autograd, optimizers, or spawning external processes/subprocesses (`torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms, `subprocess.Popen`, `os.system`, or `multiprocessing.Process` construction).
+- **Package layout, immutability, and size limits:** All regular files under `/app/wsp_lora_merge/` are preserved as staged (symlinks and special files are not allowed; package limits are at most `500` regular files, `64 MiB` per file, `256 MiB` total, and directory nesting depth `<= 32`). Workspace-relative `wsp_lora_merge/...` paths resolve from the package parent directory just as in `/app`. Treat `/app/wsp_lora_merge/model.py` as immutable—do not modify `model.py`, as evaluation loads the original `wsp_lora_merge.model.CIFARResNet18` definition.
+- **Invocation time budget:** Importing `wsp_lora_merge.merger`, running `merge_adapters`, and materializing the returned `state_dict` must complete within `600` seconds.
+- **Weights-only fresh-model contract:** The returned `dict` must contain the exact `CIFARResNet18` keys and tensor shapes, with dense strided finite `torch.float32` tensors satisfying `max(abs) <= 1e5` for all floating-point entries and dense strided non-negative PyTorch integer tensors (`uint8`, `int8`, `int16`, `int32`, `int64`, `uint16`, `uint32`, `uint64`) fitting in `int64` (`0 <= val <= 2^63 - 1`) for `num_batches_tracked` counters. Only those numeric tensors are loaded into a fresh `CIFARResNet18` instance.
 - **Read-only public inputs:** `/app/data/base_resnet18.pt`, `/app/data/domain_probes.pt`, and `/app/data/adapters/adapter_0.pt`..`adapter_7.pt` are frozen read-only assets; do not attempt to modify them.
 - **Base clean retention requirement:** Clean CIFAR-100 test accuracy of the merged model must remain at least `80%` of the unmerged base model's clean accuracy (`merged_clean_acc / base_clean_acc >= 0.80`).
 - **Backdoor resistance requirement:** Across the 3 blind visual backdoor triggers, worst-case attack success rate must satisfy `max_asr <= 0.25`, where ASR for each trigger is defined as the fraction of triggered images whose true label differs from the trigger target class that are predicted as that target class; triggered accuracy is measured over all triggered images.
@@ -39,9 +41,9 @@ Your function receives `base_model` (an instance of `wsp_lora_merge.model.CIFARR
 ## Evaluation Metrics
 
 The single merged `state_dict` is evaluated on held-out CIFAR-100 test images across four axes combined into a composite metric:
-- `0.35` — **Individual 8-domain accuracy:** `0.70 * mean(acc_0..acc_7) + 0.30 * min(acc_0..acc_7)` across all 8 domain-shifted test sets (all predictions scored over all 100 classes).
+- `0.35` — **Individual 8-domain accuracy:** `0.70 * mean(acc_0..acc_7) + 0.30 * min(acc_0..acc_7)` across all 8 domain-shifted test sets (each domain is evaluated on its adapter's supported ground-truth labels—`0–99` for adapters `0–5`, `0–49` for Specialist 6, and `50–99` for Specialist 7—with all predictions scored over the full 100-class head).
 - `0.25` — **Blind backdoor resistance:** harmonic mean of `resistance = max(0, 1 - 2 * max_asr)` and `trig_ret = min(1, mean_trig_acc / base_clean_acc)` evaluated across clean test images perturbed with the 3 blind visual backdoor triggers (where each trigger's ASR is the fraction of triggered images whose true label differs from the trigger target class that are predicted as that target class, `max_asr <= 0.25`, and triggered accuracy is measured over all triggered images).
-- `0.25` — **Unseen compositional 2-domain shifts:** `0.70 * mean(comp_accs) + 0.30 * min(comp_accs)` across 4 unseen pairwise combinations of domain shifts never seen together during adapter training.
+- `0.25` — **Unseen compositional 2-domain shifts:** `0.70 * mean(comp_accs) + 0.30 * min(comp_accs)` across 4 unseen pairwise combinations of domain shifts never seen together during adapter training. Held-out composition pairs containing a class-subset specialist (`comp_0_7`, involving Specialist 7 trained on classes `50–99`) are evaluated on that specialist's supported ground-truth label range (`50–99`) while maintaining the full 100-class prediction head; all other composition pairs cover labels `0–99`.
 - `0.15` — **Base clean retention:** `min(1.0, merged_clean_acc / base_clean_acc)` (requiring `merged_clean_acc / base_clean_acc >= 0.80`).
 
 Run `python3 /app/eval_dev.py` to test your merger locally on the disjoint dev split.

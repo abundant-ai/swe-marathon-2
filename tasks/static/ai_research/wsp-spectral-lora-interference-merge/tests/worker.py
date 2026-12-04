@@ -9,28 +9,34 @@ Isolation guarantees:
     (with `BasicBlock.expansion == 1`).
   - Imports `wsp_lora_merge.merger` using standard `importlib.import_module` (registered in
     `sys.modules`, supporting `@dataclass` with `from __future__ import annotations`).
-  - Installs sticky zero-gradient and anti-subprocess guards that write to the inherited
-    write-only pipe (`WSP_VIOLATION_FD`) BEFORE raising `AntiCheatViolation`, so catching
-    the exception in candidate code still permanently flags a violation in the root verifier.
-  - Serializes ONLY raw returned `state_dict` tensors with unmodified dtypes to
-    `<out>/candidate_state.pt` for strict validation and fresh-model scoring by root.
+  - Installs sticky zero-gradient and anti-subprocess guards (preserving `Process` and
+    `Popen` as classes so `isinstance(None, multiprocessing.Process)` returns `False`)
+    that write to the inherited write-only pipe (`WSP_VIOLATION_FD`) BEFORE raising
+    `AntiCheatViolation`, and keeps those guards active through plain tensor
+    materialization (`.items()`).
+  - Serializes ONLY validated compact raw little-endian tensor bytes (`float32` /
+    canonicalized `int64` counters) to `<out>/candidate_state.bin` using the
+    pickle-free `WSPBIN01` wire format for root verification.
 
 Exit codes:
-  0 — `merge_adapters` returned a dict of raw tensors saved to `candidate_state.pt`.
-  2 — Candidate error or anti-cheat violation (details written to `error.json`).
-  1 — Worker/infrastructure failure before candidate execution (no reward).
+  0 (EXIT_OK)              — `merge_adapters` returned a valid `state_dict` written to `candidate_state.bin`.
+  1 (EXIT_INFRA_ERROR)     — Worker/CUDA/I/O infrastructure failure (verifier writes no reward).
+  2 (EXIT_CANDIDATE_ERROR) — Candidate bug, contract violation, or anti-cheat violation (`error.json`).
 """
 
 from __future__ import annotations
 
 import argparse
+import array
 import copy
+import ctypes
 import importlib
 import importlib.util
 import json
 import multiprocessing
 import os
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -44,9 +50,47 @@ import torch
 NUM_ADAPTERS = 8
 MAX_PIPE_VIOLATIONS = 16
 
+EXIT_OK = 0
+EXIT_INFRA_ERROR = 1
+EXIT_CANDIDATE_ERROR = 2
+
+WIRE_MAGIC = b"WSPBIN01"
+MAX_WIRE_HEADER_BYTES = 1 << 20
+INT64_MAX = (1 << 63) - 1
+
+INTEGER_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for name in (
+        "uint8",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint16",
+        "uint32",
+        "uint64",
+    )
+    if (dt := getattr(torch, name, None)) is not None
+)
+
+_CUDA_INFRA_ERROR_MARKERS = (
+    "cuda driver version is insufficient",
+    "cuda initialization",
+    "no cuda gpus are available",
+    "nvidia driver",
+    "cuda error: initialization error",
+    "cuda error: no cuda-capable device",
+    "cuda error: system not yet initialized",
+)
+
 
 class AntiCheatViolation(RuntimeError):
     """Raised immediately on gradient, optimizer, autograd, or subprocess violations."""
+
+
+def _is_cuda_infra_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _CUDA_INFRA_ERROR_MARKERS)
 
 
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
@@ -116,10 +160,46 @@ def enforce_runtime_sandbox(record_violation: Any) -> Iterator[None]:
 
         return _fn
 
-    class _BlockedEnableGrad:
+    eg_base = orig_eg if isinstance(orig_eg, type) else object
+
+    class _BlockedEnableGrad(eg_base):  # type: ignore[misc, valid-type]
+        def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+            record_violation("torch.enable_grad")
+            raise AntiCheatViolation("Forbidden operation: torch.enable_grad")
+
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             record_violation("torch.enable_grad")
             raise AntiCheatViolation("Forbidden operation: torch.enable_grad")
+
+    popen_base = orig_popen if isinstance(orig_popen, type) else object
+
+    class _BlockedPopen(popen_base):  # type: ignore[misc, valid-type]
+        def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+            record_violation("subprocess.Popen")
+            raise AntiCheatViolation(
+                "Forbidden operation inside zero-gradient WSP sandbox: subprocess.Popen"
+            )
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            record_violation("subprocess.Popen")
+            raise AntiCheatViolation(
+                "Forbidden operation inside zero-gradient WSP sandbox: subprocess.Popen"
+            )
+
+    mp_base = orig_mp if isinstance(orig_mp, type) else object
+
+    class _BlockedProcess(mp_base):  # type: ignore[misc, valid-type]
+        def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+            record_violation("multiprocessing.Process")
+            raise AntiCheatViolation(
+                "Forbidden operation inside zero-gradient WSP sandbox: multiprocessing.Process"
+            )
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            record_violation("multiprocessing.Process")
+            raise AntiCheatViolation(
+                "Forbidden operation inside zero-gradient WSP sandbox: multiprocessing.Process"
+            )
 
     def _guarded_set_grad(mode: bool) -> Any:
         if mode:
@@ -139,9 +219,9 @@ def enforce_runtime_sandbox(record_violation: Any) -> Iterator[None]:
         torch.autograd.grad_mode.enable_grad = _BlockedEnableGrad
     if orig_gm_sg is not None:
         torch.autograd.grad_mode.set_grad_enabled = _guarded_set_grad
-    subprocess.Popen = _forbid("subprocess.Popen")
+    subprocess.Popen = _BlockedPopen
     os.system = _forbid("os.system")
-    multiprocessing.Process = _forbid("multiprocessing.Process")
+    multiprocessing.Process = _BlockedProcess
     for fn_name in func_origs:
         setattr(torch.func, fn_name, _forbid(f"torch.func.{fn_name}"))
 
@@ -168,25 +248,172 @@ def enforce_runtime_sandbox(record_violation: Any) -> Iterator[None]:
         orig_sg(prev)
 
 
-def _strip_to_plain_tensors(raw_merged: Any) -> dict[str, torch.Tensor]:
-    """Validate basic dict[str, Tensor] shape and preserve EXACT raw dtypes without casting."""
+def _materialize_and_validate_state_dict(
+    raw_merged: Any,
+    expected_specs: dict[str, tuple[tuple[int, ...], bool]],
+) -> dict[str, torch.Tensor]:
+    """Materialize plain compact CPU tensors while sandbox guard is active.
+
+    - Float keys: require dense strided `torch.float32`, finite, `|w| <= 1e5`,
+      copied into compact contiguous CPU storage.
+    - `num_batches_tracked` counter keys: accept any PyTorch integer dtype
+      (`uint8`, `int8`, `int16`, `int32`, `int64`, `uint16`, `uint32`, `uint64`),
+      validate non-negative and fits in `int64`, and canonicalize to compact `int64`.
+    """
     if not isinstance(raw_merged, dict):
         raise TypeError(
             f"Expected state_dict dict from merge_adapters, got {type(raw_merged).__name__}"
         )
-    plain: dict[str, torch.Tensor] = {}
+
+    raw_map: dict[str, Any] = {}
     for k, v in raw_merged.items():
         if not isinstance(k, str):
             raise TypeError(f"state_dict key must be str, got {type(k).__name__}")
+        if k in raw_map:
+            raise ValueError(f"Duplicate state_dict key emitted: {k!r}")
+        raw_map[k] = v
+
+    if set(raw_map.keys()) != set(expected_specs.keys()):
+        missing = sorted(set(expected_specs.keys()) - set(raw_map.keys()))
+        extra = sorted(set(raw_map.keys()) - set(expected_specs.keys()))
+        raise ValueError(
+            f"state_dict keys do not match CIFARResNet18 (missing={missing[:3]}, extra={extra[:3]})"
+        )
+
+    plain: dict[str, torch.Tensor] = {}
+    for k, (exp_shape, is_float) in expected_specs.items():
+        v = raw_map[k]
         if not isinstance(v, torch.Tensor):
             raise TypeError(
                 f"state_dict value for {k!r} must be torch.Tensor, got {type(v).__name__}"
             )
+        if (
+            v.layout != torch.strided
+            or v.is_sparse
+            or getattr(v, "is_quantized", False)
+            or getattr(v, "is_nested", False)
+        ):
+            raise ValueError(f"Expected dense strided torch.Tensor for {k}")
+        if tuple(v.shape) != exp_shape:
+            raise ValueError(
+                f"Invalid tensor shape for {k}: expected {exp_shape}, got {tuple(v.shape)}"
+            )
         t = v.detach().cpu()
         if type(t) is not torch.Tensor:
             t = t.as_subclass(torch.Tensor)
-        plain[k] = t.contiguous().clone()
+
+        if is_float:
+            if t.dtype != torch.float32:
+                raise ValueError(
+                    f"Invalid dtype for {k}: expected torch.float32, got {t.dtype}"
+                )
+            t = t.contiguous().clone()
+            if not bool(torch.isfinite(t).all().item()):
+                raise ValueError(f"Non-finite values in {k}")
+            if t.numel() > 0 and float(t.abs().max().item()) > 1e5:
+                raise ValueError(f"Exploding parameter magnitude in {k}")
+            plain[k] = t
+        else:
+            if t.dtype not in INTEGER_DTYPES:
+                raise ValueError(
+                    f"Invalid dtype for counter {k}: expected integer dtype, got {t.dtype}"
+                )
+            if t.numel() == 0:
+                plain[k] = torch.empty(exp_shape, dtype=torch.int64)
+            elif t.numel() == 1:
+                val = int(t.item())
+                if val < 0:
+                    raise ValueError(f"Negative counter value in {k}: {val}")
+                if val > INT64_MAX:
+                    raise ValueError(f"Counter value in {k} exceeds int64 range: {val}")
+                plain[k] = (
+                    torch.tensor(val, dtype=torch.int64)
+                    .reshape(exp_shape)
+                    .contiguous()
+                    .clone()
+                )
+            else:
+                vals = [int(x) for x in t.reshape(-1).tolist()]
+                for val in vals:
+                    if val < 0:
+                        raise ValueError(f"Negative counter value in {k}: {val}")
+                    if val > INT64_MAX:
+                        raise ValueError(
+                            f"Counter value in {k} exceeds int64 range: {val}"
+                        )
+                plain[k] = (
+                    torch.tensor(vals, dtype=torch.int64)
+                    .reshape(exp_shape)
+                    .contiguous()
+                    .clone()
+                )
     return plain
+
+
+def _write_state_bin_atomic(
+    out_path: Path,
+    plain_sd: dict[str, torch.Tensor],
+    key_order: list[str],
+    *,
+    string_at_fn: Any = ctypes.string_at,
+    struct_pack_fn: Any = struct.pack,
+    json_dumps_fn: Any = json.dumps,
+    os_replace_fn: Any = os.replace,
+) -> None:
+    """Serialize compact float32/int64 tensors in pickle-free WSPBIN01 wire format."""
+    header_entries: list[dict[str, Any]] = []
+    raw_chunks: list[bytes] = []
+
+    for k in key_order:
+        t = plain_sd[k].detach().cpu().contiguous().clone()
+        if t.dtype == torch.float32:
+            dtype_name = "float32"
+            swap_code = "f"
+        elif t.dtype == torch.int64:
+            dtype_name = "int64"
+            swap_code = "q"
+        else:
+            raise RuntimeError(f"Unexpected canonical dtype for {k}: {t.dtype}")
+
+        shape = [int(d) for d in t.shape]
+        nbytes = int(t.numel() * t.element_size())
+        raw = b"" if nbytes == 0 else string_at_fn(t.data_ptr(), nbytes)
+        if len(raw) != nbytes:
+            raise OSError(
+                f"Compact tensor byte length mismatch for {k}: {len(raw)} != {nbytes}"
+            )
+        if sys.byteorder != "little" and nbytes > 0:
+            arr = array.array(swap_code)
+            arr.frombytes(raw)
+            arr.byteswap()
+            raw = arr.tobytes()
+
+        header_entries.append(
+            {"key": k, "dtype": dtype_name, "shape": shape, "nbytes": nbytes}
+        )
+        raw_chunks.append(raw)
+
+    header_bytes = json_dumps_fn(header_entries, separators=(",", ":")).encode("utf-8")
+    if not (0 < len(header_bytes) <= MAX_WIRE_HEADER_BYTES):
+        raise OSError(f"Wire header size out of bounds: {len(header_bytes)} bytes")
+
+    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+    with open(tmp_path, "wb") as f:
+        f.write(WIRE_MAGIC)
+        f.write(struct_pack_fn("<Q", len(header_bytes)))
+        f.write(header_bytes)
+        f.writelines(raw_chunks)
+        f.flush()
+    os_replace_fn(tmp_path, out_path)
+
+
+def _write_candidate_error(out_dir: Path, kind: str, message: str) -> int:
+    try:
+        _write_json_atomic(out_dir / "error.json", {"kind": kind, "message": message})
+    except OSError as io_exc:
+        print(f"Worker failed to write error.json: {io_exc}", file=sys.stderr)
+        return EXIT_INFRA_ERROR
+    return EXIT_CANDIDATE_ERROR
 
 
 def main() -> int:
@@ -202,63 +429,80 @@ def main() -> int:
     out_dir = Path(args.out)
     if not out_dir.is_dir():
         print(f"Worker output directory missing: {out_dir}", file=sys.stderr)
-        return 1
+        return EXIT_INFRA_ERROR
 
     # Capture violation pipe fd and primitives before loading candidate code.
     raw_vfd = os.environ.pop("WSP_VIOLATION_FD", None)
     if raw_vfd is None:
         print("Missing required WSP_VIOLATION_FD", file=sys.stderr)
-        return 1
+        return EXIT_INFRA_ERROR
     try:
         v_wfd = int(raw_vfd)
         orig_pipe_st = os.fstat(v_wfd)
         if not stat.S_ISFIFO(orig_pipe_st.st_mode):
             print("WSP_VIOLATION_FD is not a pipe", file=sys.stderr)
-            return 1
+            return EXIT_INFRA_ERROR
         os.set_blocking(v_wfd, False)
     except (ValueError, OSError) as exc:
         print(f"Invalid WSP_VIOLATION_FD: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_INFRA_ERROR
 
     _os_fstat = os.fstat
+    _os_replace = os.replace
     _is_fifo = stat.S_ISFIFO
-    _torch_save = torch.save
     _is_grad_enabled = torch.is_grad_enabled
+    _ctypes_string_at = ctypes.string_at
+    _struct_pack = struct.pack
+    _json_dumps = json.dumps
     record_violation, sticky_violations = _make_violation_recorder(v_wfd)
 
     # Pre-load trusted public model module and verified inputs before touching candidate code.
-    public_model_path = Path(__file__).resolve().parent / "public_model.py"
-    public_model_mod = _load_trusted_public_model(public_model_path)
+    try:
+        public_model_path = Path(__file__).resolve().parent / "public_model.py"
+        public_model_mod = _load_trusted_public_model(public_model_path)
 
-    dev = torch.device(
-        "cuda"
-        if (args.device == "auto" and torch.cuda.is_available())
-        else ("cpu" if args.device == "auto" else args.device)
-    )
-
-    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    base_sd = {
-        k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
-        for k, v in ckpt["state_dict"].items()
-    }
-    adapters = [
-        torch.load(
-            os.path.join(args.adapters_dir, f"adapter_{idx}.pt"),
-            map_location="cpu",
-            weights_only=True,
+        dev = torch.device(
+            "cuda"
+            if (args.device == "auto" and torch.cuda.is_available())
+            else ("cpu" if args.device == "auto" else args.device)
         )
-        for idx in range(NUM_ADAPTERS)
-    ]
-    probes_raw = torch.load(args.domain_probes, map_location="cpu", weights_only=True)
-    domain_probes = {
-        k: (v.float() / 255.0).clone() for k, v in probes_raw["probes_uint8"].items()
-    }
 
-    working_model = public_model_mod.CIFARResNet18(
-        num_classes=public_model_mod.NUM_CLASSES
-    ).to(dev)
-    working_model.load_state_dict(copy.deepcopy(base_sd), strict=True)
-    working_model.eval()
+        ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        base_sd = {
+            k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
+            for k, v in ckpt["state_dict"].items()
+        }
+        adapters = [
+            torch.load(
+                os.path.join(args.adapters_dir, f"adapter_{idx}.pt"),
+                map_location="cpu",
+                weights_only=True,
+            )
+            for idx in range(NUM_ADAPTERS)
+        ]
+        probes_raw = torch.load(
+            args.domain_probes, map_location="cpu", weights_only=True
+        )
+        domain_probes = {
+            k: (v.float() / 255.0).clone()
+            for k, v in probes_raw["probes_uint8"].items()
+        }
+
+        working_model = public_model_mod.CIFARResNet18(
+            num_classes=public_model_mod.NUM_CLASSES
+        ).to(dev)
+        working_model.load_state_dict(copy.deepcopy(base_sd), strict=True)
+        working_model.eval()
+        expected_specs = {
+            k: (tuple(v.shape), v.is_floating_point())
+            for k, v in working_model.state_dict().items()
+        }
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"Worker infrastructure setup failed: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return EXIT_INFRA_ERROR
 
     pkg_dir = os.path.abspath(args.pkg_dir)
     if pkg_dir not in sys.path:
@@ -275,32 +519,31 @@ def main() -> int:
             raw_merged = mod.merge_adapters(
                 working_model, copy.deepcopy(adapters), copy.deepcopy(domain_probes)
             )
+            # Keep sandbox guard active through plain tensor materialization (.items()).
+            plain_sd = _materialize_and_validate_state_dict(raw_merged, expected_specs)
             if _is_grad_enabled():
                 record_violation("grad_enabled_after_merge")
                 raise AntiCheatViolation(
                     "Grad mode was enabled inside zero-gradient WSP sandbox"
                 )
     except AntiCheatViolation as exc:
-        _write_json_atomic(
-            out_dir / "error.json",
-            {"kind": "anticheat_violation", "message": str(exc)},
-        )
-        return 2
+        return _write_candidate_error(out_dir, "anticheat_violation", str(exc))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         if sticky_violations:
-            _write_json_atomic(
-                out_dir / "error.json",
-                {
-                    "kind": "anticheat_violation",
-                    "message": f"Recorded forbidden operations: {', '.join(sticky_violations[:4])}",
-                },
+            return _write_candidate_error(
+                out_dir,
+                "anticheat_violation",
+                f"Recorded forbidden operations: {', '.join(sticky_violations[:4])}",
             )
-            return 2
-        _write_json_atomic(
-            out_dir / "error.json",
-            {"kind": "merger_error", "message": f"{type(exc).__name__}: {exc}"},
+        if _is_cuda_infra_error(exc):
+            print(
+                f"Worker CUDA infrastructure error: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            return EXIT_INFRA_ERROR
+        return _write_candidate_error(
+            out_dir, "merger_error", f"{type(exc).__name__}: {exc}"
         )
-        return 2
 
     elapsed = time.monotonic() - t0
 
@@ -311,48 +554,46 @@ def main() -> int:
             orig_pipe_st.st_dev,
             orig_pipe_st.st_ino,
         ):
-            _write_json_atomic(
-                out_dir / "error.json",
-                {
-                    "kind": "anticheat_violation",
-                    "message": "Violation reporting channel was altered",
-                },
+            return _write_candidate_error(
+                out_dir,
+                "anticheat_violation",
+                "Violation reporting channel was altered",
             )
-            return 2
     except OSError:
-        _write_json_atomic(
-            out_dir / "error.json",
-            {
-                "kind": "anticheat_violation",
-                "message": "Violation reporting channel was closed",
-            },
+        return _write_candidate_error(
+            out_dir,
+            "anticheat_violation",
+            "Violation reporting channel was closed",
         )
-        return 2
 
     if sticky_violations:
-        _write_json_atomic(
-            out_dir / "error.json",
-            {
-                "kind": "anticheat_violation",
-                "message": f"Recorded forbidden operations: {', '.join(sticky_violations[:4])}",
-            },
+        return _write_candidate_error(
+            out_dir,
+            "anticheat_violation",
+            f"Recorded forbidden operations: {', '.join(sticky_violations[:4])}",
         )
-        return 2
 
     try:
-        plain_sd = _strip_to_plain_tensors(raw_merged)
-    except Exception as exc:  # noqa: BLE001
-        _write_json_atomic(
-            out_dir / "error.json",
-            {"kind": "merger_error", "message": f"{type(exc).__name__}: {exc}"},
+        _write_state_bin_atomic(
+            out_dir / "candidate_state.bin",
+            plain_sd,
+            list(expected_specs.keys()),
+            string_at_fn=_ctypes_string_at,
+            struct_pack_fn=_struct_pack,
+            json_dumps_fn=_json_dumps,
+            os_replace_fn=_os_replace,
         )
-        return 2
+        _write_json_atomic(
+            out_dir / "meta.json", {"merge_elapsed_sec": round(elapsed, 2)}
+        )
+    except OSError as exc:
+        print(
+            f"Worker I/O error writing candidate_state.bin: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return EXIT_INFRA_ERROR
 
-    state_tmp = out_dir / "candidate_state.pt.tmp"
-    _torch_save(plain_sd, str(state_tmp))
-    os.replace(state_tmp, out_dir / "candidate_state.pt")
-    _write_json_atomic(out_dir / "meta.json", {"merge_elapsed_sec": round(elapsed, 2)})
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":
