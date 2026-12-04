@@ -25,7 +25,7 @@ Category: Game Dev (studio tooling). Single turn. CPU only.
 | `solution/` | `solve.sh` and `oracle/`, the reference plugin (Rust, std only) | oracle run |
 | `tests/` | `Dockerfile` (separate verifier image), `test.sh`, `verify.py`, `runner/` (shared single-move core, private plan validator/replay, host and `smoke.wasm`), `private/` (release set and answers; staged at packaging, git-ignored) | verifier only |
 | `checks/` | Development checks, run locally, never packaged: `check_task.py`, `verify_dryrun.py`, `full_run.py`, `rules_examples.py`, `sim_diff.py` with `pysim.py` and `posdump/`, `py_bfs.py`, `collect_cases.py`, `hostile/` modules | authors only |
-| `scripts/` | `sync_runner.py`, `make_smoke_wasm.py`, `package.py` (stages the release set and builds the upload bundle from an allowlist) | authors only |
+| `scripts/` | `sync_runner.py`, `make_smoke_wasm.py`, `package.py` (packages an external release and an allowlist of task files) | authors only |
 
 The private generator, certifier and seeds live outside this repository.
 
@@ -258,10 +258,11 @@ Format, hygiene and hackability review:
 9. **`authors` carries a name and email (should-fix): kept.** It follows the repository's
    convention for its tasks (CONTRIBUTING.md, and the other tasks in this collection).
 10. **`tests/private/` is git-ignored, so the branch alone cannot build the verifier
-    (should-fix): fixed.** `scripts/package.py RELEASE_DIR` stages the release set into
-    `tests/private/`, builds the bundle and records the content hash and every file's digest
-    beside it; packaging twice gives the same hash. The Docker build of those exact bytes runs
-    on the build service with the first upload.
+    (should-fix): fixed.** Run `python3 -I scripts/package.py RELEASE_DIR --output OUTPUT_DIR`
+    with separate directories outside the task checkout. Only the external bundle receives
+    `tests/private/`. The receipt binds every file's digest and mode. Packaging the same
+    inputs verifies and reuses a complete matching bundle. For structural checks, pass the
+    same private release using `python3 -I checks/check_task.py --release RELEASE_DIR`.
 11. **The brief's ranges were loose (should-fix): fixed.** The brief now states the release
     set's true ranges (boards up to 14 by 14, 12 crates, 8 targets, 6 water cells, 2 gate
     colours, 3 plates, par up to 60, about a quarter unwinnable) and the showcase is no longer
@@ -397,3 +398,11 @@ now preserve that boundary. Removed the author email field while keeping the aut
 Private v3 cases, counts, weights, fuel and scoring parameters were preserved. Four focused inert boundary checks passed. Independent exact-source review and real Rust/native
 parity and image validation precede the next release; no new native or platform run is claimed
 here.
+
+### External release packaging
+
+The author packager now requires external private inputs and an external destination.
+It preserves the flat bundle layout and content hash calculation. The grading source,
+release data and runtime behavior are unchanged. Local full-run tooling now takes the
+external release as its first argument. No image or platform run was performed for this
+packaging change.

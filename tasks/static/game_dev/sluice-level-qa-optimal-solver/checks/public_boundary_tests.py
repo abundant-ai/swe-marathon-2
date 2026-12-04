@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+import json
 import tempfile
 import tomllib
 import unittest
@@ -108,7 +109,7 @@ class PublicBoundaryChecks(unittest.TestCase):
     def test_package_keeps_developer_tool_outside_agent_context(self) -> None:
         """The allowlist keeps the moved wrapper out while retaining grader source."""
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             files = {
                 "task.toml": "name",
                 "instruction.md": "request",
@@ -135,6 +136,77 @@ class PublicBoundaryChecks(unittest.TestCase):
             self.assertEqual(
                 agent, {"environment/app/sim/src/lib.rs": b"ordinary moves"}
             )
+
+
+class ExternalPackagingChecks(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.task, self.release, self.output = (
+            self.root / name for name in ("task", "release", "output")
+        )
+        for name, data in {
+            "task.toml": '[task]\nname = "abundant/test-sluice"\n',
+            "instruction.md": "request",
+            "environment/app/audit/build.sh": "starter",
+            "tests/verify.py": "verifier",
+            "tests/private/gold.json": "legacy must stay untouched",
+            "solution/solve.sh": "reference",
+        }.items():
+            path = self.task / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        (self.release / "levels").mkdir(parents=True)
+        (self.release / "levels/one.lvl").write_text("fixture")
+        self.gold = self.release / "gold.json"
+        self.gold.write_text(json.dumps({"levels": [{"file": "levels/one.lvl"}]}))
+        active = patch.object(package, "TASK", self.task)
+        active.start()
+        self.addCleanup(active.stop)
+
+    def test_external_repeat_and_tamper(self) -> None:
+        record = package.package(self.release, self.output)
+        target = Path(record["task_path"])
+        self.assertEqual(package.package(self.release, self.output), record)
+        self.assertEqual(
+            (target / "tests/private/gold.json").read_bytes(), self.gold.read_bytes()
+        )
+        self.assertEqual(
+            (self.task / "tests/private/gold.json").read_text(),
+            "legacy must stay untouched",
+        )
+        build = target / "environment/app/audit/build.sh"
+        self.assertEqual(build.stat().st_mode & 0o777, 0o755)
+        build.write_text("changed")
+        with self.assertRaises(ValueError):
+            package.package(self.release, self.output)
+        self.assertEqual(build.read_text(), "changed")
+
+    def test_overlap_and_symlink_paths_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            package.package(self.release, self.task / "dist")
+        alias = self.root / "alias"
+        alias.symlink_to(self.root / "uncreated")
+        with self.assertRaises(OSError):
+            package.package(self.release, alias / "dist")
+        self.assertFalse((self.root / "uncreated").exists())
+        level = self.release / "levels/one.lvl"
+        level.unlink()
+        level.symlink_to(self.task / "instruction.md")
+        with self.assertRaises(OSError):
+            package.package(self.release, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_private_manifest_escape_and_extra_rejected(self) -> None:
+        self.gold.write_text(json.dumps({"levels": [{"file": "levels/../gold.json"}]}))
+        with self.assertRaises(ValueError):
+            package.package(self.release, self.output)
+        self.gold.write_text(json.dumps({"levels": [{"file": "levels/one.lvl"}]}))
+        (self.release / "levels/extra.lvl").write_text("extra")
+        with self.assertRaises(ValueError):
+            package.package(self.release, self.output)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

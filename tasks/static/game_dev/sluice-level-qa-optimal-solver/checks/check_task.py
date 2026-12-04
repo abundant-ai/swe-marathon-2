@@ -9,6 +9,7 @@ that all cannot be won; the members of each design-variant pair differ in one sm
 name the same features; and in every group and feature kind, `needed` answers are no more than
 `skippable` ones."""
 
+import argparse
 import json
 import re
 import sys
@@ -140,7 +141,7 @@ def check_words():
             fail(f"{rel}: local path")
 
 
-def check_limits():
+def check_limits(release):
     host = (TASK / "environment/app/host/sluice_host.c").read_text()
     fuel = int(re.search(r"#define RELEASE_FUEL (\d+)ULL", host).group(1))
     mib = int(re.search(r"#define RELEASE_MEMORY_MIB (\d+)ULL", host).group(1))
@@ -168,7 +169,7 @@ def check_limits():
             fail(f"{name} does not state the release memory {mib} MiB")
         if f"{wall} seconds" not in t:
             fail(f"{name} does not state the wall-time limit of {wall} seconds")
-    gold = TASK / "tests/private/gold.json"
+    gold = release / "gold.json"
     if gold.exists():
         spec = json.loads(gold.read_text())
         bad = {lv["fuel"] for lv in spec["levels"]} - {fuel}
@@ -182,10 +183,10 @@ def check_limits():
                 fail(f"{df.relative_to(TASK)} copies development tooling: {m.group(0)}")
 
 
-def check_gold():
-    gold = TASK / "tests/private/gold.json"
+def check_gold(release):
+    gold = release / "gold.json"
     if not gold.exists():
-        fail("tests/private/gold.json is missing")
+        fail("external release gold.json is missing")
         return
     spec = json.loads(gold.read_text())
     ids = set()
@@ -195,7 +196,7 @@ def check_gold():
         if lv["id"] in ids:
             fail(f"duplicate level id {lv['id']}")
         ids.add(lv["id"])
-        path = TASK / "tests/private" / lv["file"]
+        path = release / lv["file"]
         if not path.exists():
             fail(f"missing level file {lv['file']}")
             continue
@@ -343,11 +344,14 @@ def check_release_files(spec, texts):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", type=Path, required=True)
+    release = parser.parse_args().release
     check_runner_copies()
     check_instruction()
     check_words()
-    check_limits()
-    check_gold()
+    check_limits(release)
+    check_gold(release)
     for f in FAILS:
         print("FAIL", f)
     print(f"{len(FAILS)} problems")
