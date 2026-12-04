@@ -49,8 +49,14 @@ modules, and `applications/test`.
 ## Reward formula
 
 ```
-reward = checks_passed / checks_kept
+raw_score = checks_passed / checks_kept
+reward    = max(0, 10 * raw_score - 9)
 ```
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
 
 `checks_kept` is fixed by the dataset revision (102,243 at `d964394`). A failed build passes no
 check; a program that cannot be started, or a run whose exit code or file changes differ from
@@ -96,6 +102,12 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 | `checks/` | Verifier regression tests |
 
 ## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
 
 ### 2026-11-25
 

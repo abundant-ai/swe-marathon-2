@@ -12,7 +12,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python -I
 
 from verifier import recorded as R
-from verifier.contracts import EvaluationError, Test, VerificationContext
+from verifier.contracts import (
+    EvaluationError,
+    Test,
+    VerificationContext,
+    VerificationResult,
+)
 from verifier.runner import verify
 
 APP = Path("/app/rebuild")
@@ -58,9 +63,22 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
     return tuple(tests)
 
 
-def write_report(output: Path, context, result, error):
+def write_report(
+    output: Path,
+    context: VerificationContext | None,
+    result: VerificationResult | None,
+    error: str | None,
+) -> None:
+    """Save the diagnostic report and publish scores for a completed evaluation.
+
+    Args:
+        output: Directory that holds this trial's verifier artifacts.
+        context: Per-case outcomes when evaluation reached the grading stage.
+        result: Completed evaluation, including its raw aggregate and final reward.
+        error: Diagnostic message if grading failed.
+    """
     report = {"error": error}
-    if result is not None:
+    if result is not None and context is not None:
         report |= {
             "metrics": dict(result.metrics),
             "checks": [
@@ -79,14 +97,25 @@ def write_report(output: Path, context, result, error):
         }
     (output / "report.json").write_text(json.dumps(report, indent=1))
     if result is not None and error is None:
+        raw_scores = {
+            key: value for key, value in result.metrics.items() if key != "reward"
+        }
+        (output / "raw_scores.json").write_text(
+            json.dumps(raw_scores, allow_nan=False) + "\n"
+        )
         (output / "reward.json").write_text(
             json.dumps({"reward": result.metrics["reward"]}) + "\n"
         )
 
 
 def main() -> int:
+    """Run the verifier and publish raw scores before the final reward.
+
+    Returns:
+        Zero for a graded submission or one if evaluation fails.
+    """
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name in ("reward.json", "reward.txt"):
+    for name in ("raw_scores.json", "reward.json", "reward.txt"):
         (OUTPUT / name).unlink(missing_ok=True)
     context = None
     try:
@@ -114,6 +143,8 @@ def main() -> int:
         print(json.dumps(dict(result.metrics)))
         return 0
     except Exception as e:  # noqa: BLE001 - Handle failures at the task boundary.
+        for name in ("raw_scores.json", "reward.json"):
+            (OUTPUT / name).unlink(missing_ok=True)
         write_report(OUTPUT, context, None, f"{type(e).__name__}: {e}")
         print(f"evaluation error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1

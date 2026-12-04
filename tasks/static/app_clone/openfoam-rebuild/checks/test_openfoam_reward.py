@@ -1,4 +1,6 @@
-"""reward = checks_passed / checks_kept; a failed build passes no check."""
+"""Check the raw fraction and linear reward above 90%."""
+
+from pathlib import Path
 
 import pytest
 from openfoam_verifier import runner
@@ -55,20 +57,26 @@ def test_failed_build_scores_zero_even_if_runs_would_pass(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    "passed, reward, resolved, almost",
-    [(0, 0.0, 0.0, 0.0), (3, 0.75, 0.0, 0.0), (4, 1.0, 1.0, 1.0)],
+    ("passed", "reward"),
+    [(0, 0), (75, 0), (90, 0), (91, 0.1), (95, 0.5), (99, 0.9), (100, 1)],
 )
-def test_reward_is_share_of_checks(
-    tmp_path, monkeypatch, passed, reward, resolved, almost
-):
+def test_reward_ramp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passed: int, reward: float
+) -> None:
+    """Check the final reward and the original check-based diagnostics.
+
+    Args:
+        tmp_path: Isolated verifier workspace.
+        monkeypatch: Replaces the build and replay stages.
+        passed: Number of passing checks in a suite of 100.
+        reward: Expected final reward for this number of passes.
+    """
     with_checks(monkeypatch, "passed", passed)
-    m = runner.verify(context(tmp_path)).metrics
-    assert (m["reward"], m["resolved"], m["almost"], m["checks"]) == (
-        reward,
-        resolved,
-        almost,
-        4.0,
-    )
+    metrics = runner.verify(context(tmp_path, (100,))).metrics
+    assert metrics["raw_score"] == passed / 100
+    assert metrics["reward"] == pytest.approx(reward)
+    assert metrics["resolved"] == (passed == 100)
+    assert metrics["almost"] == (passed >= 95)
 
 
 def test_almost_at_95_percent(tmp_path, monkeypatch):
