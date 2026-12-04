@@ -326,6 +326,12 @@ hostile trees on the platform.
   `environment/.dockerignore` and `tests/.dockerignore` keep `.git` folders and Python caches
   out of both image builds. No file the images or the checking program read changed. The
   upload's own check passes on the bundle.
+- First platform reading of this version: the reference scores 1.0 twice, and the Linux release
+  build reproduces every recorded unit (no entry in `reference-mismatches.json` over all 2,554
+  checks), so the cross-platform recording holds and no unit is dropped. An empty submission
+  scores 0 twice, with `score_raw` 0. On both, the lane check passed (the lane users cannot
+  read `/tests`), the results folder stayed closed to them, and no shared path was left open.
+  Both images built on the platform.
 
 ## Hackability assessment
 
