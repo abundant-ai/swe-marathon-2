@@ -1862,3 +1862,38 @@ the example stream on a CPU (348 s; file 135 MB of 182 MB allowed).
 Submitted one trial each: reference agent, codex with openai/gpt-6.2-sol,
 claude-code with relace/deepseek-v4.1-flash. This variant is not in the
 committed task.
+
+### 2026-12-04 (thirty-seventh entry)
+
+Results on the single-stream design, one GPU run each.
+
+Trial -49, codex with openai/gpt-6.2-sol on version 12, finished 1 h 50 min
+after it started (agent and evaluation together):
+
+| Hidden stream | Plasticity | Retention | Score | `observe` seconds (limit 900) |
+| --- | --- | --- | --- | --- |
+| `cifar100-incremental-test-1` | 0.760 | 0.283 | 0.464 | 657 |
+| `cifar100-incremental-test-2` | 0.764 | 0.306 | 0.483 | 694 |
+| `cifar100-incremental-test-3` | 0.733 | 0.352 | 0.508 | 709 |
+
+Reward 0.485, against `A` = 0.283 for the reference method. Its report
+describes: SiLU with layer normalisation; a class-balanced replay archive
+of images compressed to 384 bytes (70 per class at 100 classes); three
+AdamW updates per batch at 2e-3, each with 128 replayed images;
+augmentation; a pull to the start of 7.5e-5; output biases of unseen
+classes held at -16. It passed the old MLP interface check. Submitted a
+second evaluation of it on version 13.
+
+Its report gives 346 to 372 s of `observe` on its own GPU; the evaluation
+measured 657 to 709 s for the same learner. The evaluation machine ran it
+about 1.9 times slower, which leaves a quarter of the 900 s limit. Cause
+not investigated.
+
+Task `…-c11-cbp-resnet18`, continual backpropagation on ResNet-18:
+plasticity 0.654, 0.674, 0.651; retention 0 on all three; reward 0;
+594 to 639 s per stream. Against the small CNN (entry thirty-one)
+plasticity rises from 0.54 to 0.66 and retention stays 0.
+
+The reference solution is now weaker than an agent's learner. Per the
+author's standing request to adopt a better method, a stronger reference
+is being prepared.
