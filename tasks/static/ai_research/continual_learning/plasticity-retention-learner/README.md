@@ -1295,3 +1295,18 @@ walk-through of the sandbox, the files that may change, the five
 development streams and the hidden stream; a toy example of training,
 saving and the two tests with made-up numbers; and a worked example on
 `cifar100-five-plus-one` with the two finished trials.
+
+### 2026-12-04 (tenth entry)
+
+Author request: open the explanatory page with the research problem itself,
+"concise, clearly and simple": the plain Adam learner's source, a stream
+illustration with dataset figures and the learner's input, output, loss and
+backpropagation, and the definitions of plasticity and retention. Added an
+opening section with three parts: real sample images from `mnist-permuted`,
+`cifar10-incremental` and `cifar10-random-label`, drawn with the runtime's
+own stream code; one training step shown beside `adam_learner.py`
+(docstrings and type hints removed, long lines wrapped); and the two
+definitions with the measured anchors as evidence (plain Adam 18% against
+95% for a fresh network on `mnist-random-label`; 0% against 53% for joint
+training on `cifar10-incremental`). The scores and loss drawn in the
+training step are illustrative and labelled so.
