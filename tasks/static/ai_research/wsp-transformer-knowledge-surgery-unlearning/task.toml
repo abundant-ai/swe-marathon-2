@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_surgery"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-transformer-knowledge-surgery-unlearning"
+description = "Zero-gradient Weight-Space Programming for simultaneous multi-hop counterfactual knowledge editing and selective concept erasure in a compact polysemantic 8-layer Causal Transformer co-trained with natural-language modeling"
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+keywords = ["weight-space-programming", "knowledge-editing", "machine-unlearning", "mechanistic-interpretability", "transformer", "ai-research"]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai_research"
+tags = ["weight-space-programming", "knowledge-editing", "unlearning", "transformer", "gpu"]
+domain = "AI research"
+field = "weight-space programming and mechanistic interpretability"
+subfield = "polysemantic transformer knowledge editing and representation erasure"
+expert_time_estimate_hours = 48
+open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
+difficulty_explanation = "The 8-layer Pre-LN transformer (d_model=384, d_mlp=1024) stores 1,296x10 polysemantic KG facts (strict superposition 1,296 > d_mlp) co-trained with real English TinyStories BPE prose. Candidates must simultaneously apply 50 counterfactual edits (15 chained 2-hop), erase sensitive attributes across 15 linear/pair-disjoint/RBF Ridge probes on layers L3-L7, and satisfy quad retention gates (same-entity public >= 0.88, overall >= 0.88, TinyStories PPL ratio <= 1.06, top-1 retention >= 0.96). Both full-weight RASP overwrites and 2-layer solves score 0.000; v3 top-3 scores project 0.402 on v4."
+solution_explanation = "Validated v4 oracle uses circuit-specialized shift-subtraction erasure across early/mid MLPs, multi-layer closed-form Lagrange-MEMIT 1-hop/2-hop updates, and L7 LM-unembedding null-space projection (P_null_LM) to reach score_raw 0.9757 (ppl_ratio 0.9859x, 15/15 probes 1.0) in 23.1s."
+verification_explanation = "The separate GPU verifier loads /app/wsp_surgery against trusted frozen checkpoints and tests/private/hidden_eval.pt, checks SHA-256 integrity and zero-gradient guards, evaluates direct, 2-hop, 15 representation probes across L3-L7, locality, and TinyStories BPE perplexity under quad hard gates, and writes /logs/verifier/score_raw.json beside reward.txt."
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200.0
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900.0
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"

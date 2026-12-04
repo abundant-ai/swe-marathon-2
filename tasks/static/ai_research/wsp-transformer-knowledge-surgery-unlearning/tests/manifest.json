@@ -1,0 +1,7 @@
+{
+  "spec_version": "3.0",
+  "base_transformer_sha256": "9ad33a95397af2cddc92cb63e024eabaf44199071fa4273b036a2c7016e43672",
+  "edit_spec_sha256": "1d7631b9a39cbd16c7220fbbbd2fb513d004aa47fdb6f5e46bc6bcd747ae94ec",
+  "reward_floor": 0.915,
+  "reward_target": 0.960
+}
