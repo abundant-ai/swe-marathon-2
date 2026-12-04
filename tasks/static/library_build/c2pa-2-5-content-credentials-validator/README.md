@@ -350,6 +350,26 @@ below five times what a strong model writes in a session.
   0.437, each identical over 5 gradings; `checks/verify_dryrun.py --suite 8` 7 of 7; the blind probe's validator
   0.9998 (every asset exact; crJSON 0.995, the 3 unvalidated manifests). Difficulty is unchanged by these fixes.
 
-Remaining before any upload: the lever measurements and the build they justify; then second readings of the new
-classes, a fresh exact-byte review, the platform image builds, reference and empty runs twice each (with the
-isolation probe, the collect record and `/logs/artifacts` in `metrics.json`), and the platform's pre-trial audit.
+### 2026-12-04 (the first two lever measurements)
+
+Both first levers of the plan were measured before anything was built, and neither adds work:
+- **Examples cut from 23 to 8.** A fresh blind session given the brief, the five documents, the specification pages
+  and 8 examples (both formats, ES and ML-DSA signers, a component graph, a redaction, three failure stories, one
+  ingredient delta) stopped on its own after 23 minutes of active time with a 3,244-line validator. Built and run per
+  asset like the checking machine does: reward 0.9992, 319 of 320 private assets exact, crJSON 1.000, slowest asset
+  0.28 s. With 23 examples the same kind of session took 21 minutes.
+- **Dense real-size assets.** Two trial assets from the private generator, a 39.3 MB PNG with a 2,722-assertion
+  manifest in a five-manifest graph and a 10.6 MB JPEG with 3,802 assertions in six manifests: the 21-minute
+  session's validator, unchanged, reports both exactly in 1.2-1.3 s (the 23-minute one in 0.5 s), against a 5 s target;
+  the reference takes 0.65-0.91 s. A validator written before these assets existed already handles them.
+
+### 2026-12-04 (retired)
+
+A three-judge panel (D17c) applied the stop rule registered before the lever measurements: the first lever measured
+fails the build gate (no full solve within 60 minutes and under 0.85 after 2 hours), so the task is retired, 3-0.
+Three blind sessions solved its core in at most 23 minutes, and every remaining lever (live-media sessions, update
+chains; more containers and compressed manifests still need byte-layout documents the working machine cannot ship)
+adds an estimated hour or two of work at the measured rate of 8-14k lines an hour, far from the 12-hour bar. Version 1
+stays as uploaded; nothing after it is uploaded; this branch is kept as a record and is not merged. The checking
+program, the collect step, the scorer fixes and the probe and second-reading tooling carry over to the next
+specification task, which is probed on a minimal slice before anything is built.
