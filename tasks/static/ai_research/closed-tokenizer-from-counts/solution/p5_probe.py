@@ -31,9 +31,9 @@ Identity and coverage. The report says who ran it (real, effective and saved use
 and the groups) and which process was measured: the one process of the `vendor` account, with its
 start time and that of each long-lived thread, and the owner of the socket listening on the
 endpoint's port where /proc/net/tcp shows it. The measurement is valid only when it ran as `dev`
-alone; exactly one process of `vendor` was found; that process and every one of its long-lived
-threads (those present before the first call) were present, with the same start times, in every
-snapshot; every required file (`stat`, `statm` and `status` of the process; `stat`, `status` and
+alone; exactly one process of `vendor` was found, with at least two long-lived threads (those
+present before the first call: the accepting thread and the one counting worker); that process
+and every one of those threads were present, with the same start times, in every snapshot; every required file (`stat`, `statm` and `status` of the process; `stat`, `status` and
 `schedstat` of each long-lived thread) was read in every snapshot; and the listening socket, where
 shown, is the vendor's. Nothing missing is filled in.
 
@@ -582,6 +582,10 @@ def main(pairs=1400):
         extra += snap["extra"] > 0
 
     checked(first, "start")
+    if len(tids) < 2:
+        broken.append(
+            f"{len(tids)} long-lived thread(s) at the start: the counting worker was not seen"
+        )
     i = 0
     for k in range(pairs):
         kind = KINDS[k % len(KINDS)]
@@ -631,6 +635,7 @@ def main(pairs=1400):
         "seconds": round(time.time() - started, 1),
         "subject": who,
         "identity": identity,
+        "threads_at_start": len(tids),
         "valid": valid,
         "invalid_because": broken[:20],
         "snapshots_with_other_threads": extra,

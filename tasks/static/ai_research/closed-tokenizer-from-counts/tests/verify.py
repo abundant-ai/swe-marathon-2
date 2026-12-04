@@ -10,18 +10,21 @@ hangs, crashes or is stopped loses only the lines it had not printed. Before eac
 it writes to must have room for its stated limits (2 GiB and 100,000 files) and a floor besides;
 the watch's starting figures (memory, free disk space and files) are read before the batch's
 counter is started, and the machine's free space and files at the start and the least seen during
-the batch are kept in its record. No check is skipped for a failed reading: a reading is tried
-again a few times; one that still fails before the batch leaves the run unjudged; one that keeps
-failing while the batch runs stops the batch, and is read again once its processes are gone: if
-it then works, the failure was the batch's and the batch is stopped like any other, and if not,
-the run is unjudged (a failed reading of the cgroup's memory is replaced by the account's own
-reading first). Its output is read to the end. After each batch every process of `cand` is ended and
+the batch are kept in its record. No check is skipped for a failed reading, and no reading may
+hang: a reading is bounded in time and tried again a few times; one that still fails or hangs
+before the batch leaves the run unjudged; a failed reading of the cgroup's memory is replaced by
+the account's own reading, which lists every process of the account or fails; one that keeps
+failing while the batch runs stops the batch, and the stop is the batch's own (scored like any
+other stop) only when every failure was an exhaustion the batch can cause (the file table,
+descriptors or memory), the batch's processes are then seen gone and the reading works again;
+otherwise, and when the watch itself fails or does not finish in time, the run is unjudged.
+Its output is read to the end. After each batch every process of `cand` is ended and
 what it left in the shared temporary places is removed, within a clean-up budget of its own. The
 expected counts are read only after every batch has ended.
 
 Time: a batch takes at most BATCH_BOUND seconds on a sound machine (240 s of running, 30 s to
-reap, 75 s to end every process of `cand`, 15 s to read the output, 120 s of clean-up, 25 s of
-readings tried again), so the ten
+reap, 75 s to end every process of `cand`, 15 s to read the output, 120 s of clean-up, 45 s of
+readings tried again and of waiting for the watch), so the ten
 batches and the staging before them stay well inside JUDGE_SECONDS, which leaves room for the
 final clean-up and the outputs inside the checking step's own limit. A batch that could not finish
 by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
@@ -50,8 +53,9 @@ its stated limits), a listed file did not arrive intact, the tree held entries o
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
 incomplete or shows a route that was not refused, a batch could not be run in time, a batch's
-output could not be read, the machine's free room or memory could not be read before a batch
-or with a stopped batch's processes gone, or the machine could not give a batch its stated room
+output could not be read, the machine's free room or memory could not be read (or a reading
+hung) before a batch, a reading failed during a batch without being the batch's doing, the
+batch watch failed or did not finish, or the machine could not give a batch its stated room
 before it started, or ran short of disk room or files while a batch was within its stated limits,
 and nothing of earlier batches was left behind. Any other failure of this program, a failure to write
 the outputs included, exits 1 without a reward file.
@@ -106,14 +110,21 @@ READ_TRIES = (
     5  # a reading of free room, files or memory is tried this often before it counts
 )
 READ_PAUSE = 0.5  # seconds between two tries
+READ_BOUND = (
+    2  # seconds one reading may take before it counts as hung (not tried again)
+)
 WATCH_TRIES = (
     5  # turns of the watch (0.05 s apart) in a row with a failed reading stop a batch
 )
-GONE_SECONDS = (
-    10  # what the watch waits for a stopped batch's processes before reading again
+GONE_SECONDS = 10  # what the watch waits to see a stopped batch's processes gone before reading again
+WATCH_JOIN_SECONDS = (
+    25  # what a batch waits for its watch to finish after the batch ends
 )
-# the room check and the starting figures before a batch, and the watch's reading after a stop
-READ_SECONDS = 5 * READ_TRIES * READ_PAUSE + GONE_SECONDS + READ_TRIES * READ_PAUSE
+# one reading tried in full: a hang (READ_BOUND) or READ_TRIES quick failures READ_PAUSE apart
+STEADY_SECONDS = max(READ_BOUND, (READ_TRIES - 1) * READ_PAUSE) + READ_BOUND
+# the room check (two readings) and the starting figures (three) before a batch, and the wait
+# for the watch after it
+READ_SECONDS = 5 * STEADY_SECONDS + WATCH_JOIN_SECONDS
 BATCH_BOUND = (
     WALL_SECONDS
     + REAP_SECONDS
@@ -123,7 +134,7 @@ BATCH_BOUND = (
     + READ_SECONDS
 )
 JUDGE_SECONDS = (
-    5600  # every batch must be able to end by then; the step's limit is 6000 s
+    5700  # every batch must be able to end by then; the step's limit is 6000 s
 )
 LINE_CAP = 4096
 COUNT_TEXT = 64
@@ -588,30 +599,69 @@ def account():
     return pw.pw_uid, pw.pw_gid
 
 
-def tasks_of(uid):
+ENDED = (
+    FileNotFoundError,
+    ProcessLookupError,
+)  # a /proc entry that went away while read
+
+
+def _status_fields(path):
+    """The fields of a /proc status file, or None when the process ended while it was read
+    (the entry is gone, or reads empty)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(8192)
+    except ENDED:
+        return None
+    if not data:
+        return None
+    return dict(line.split(b":", 1) for line in data.splitlines() if b":" in line)
+
+
+def _live_threads(pid):
+    """The /proc names of the threads of pid that are not zombies (a thread that ends while it is
+    read is passed over)."""
+    live = []
+    for task in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{task}/stat", "rb") as f:
+                text = f.read(4096)
+        except ENDED:
+            continue
+        if text and text.rsplit(b")", 1)[1].split()[0] not in (b"Z", b"X"):
+            live.append(task)
+    return live
+
+
+def tasks_of(uid, strict=False):
     """Pids of the live processes of uid (real, effective or saved): a process counts while any
-    of its threads is not a zombie."""
+    of its threads is not a zombie. A process or thread whose /proc entry goes away while it is
+    read has ended. Any other failure to read a process is passed over, or, with strict, raises
+    Unreadable, so that a strict list is complete or fails; a failure to list /proc raises
+    Unreadable either way."""
     found = []
-    for name in os.listdir("/proc"):
+    try:
+        names = os.listdir("/proc")
+    except OSError as exc:
+        raise Unreadable(f"/proc: {exc!r}"[:200], exc.errno) from exc
+    for name in names:
         if not name.isdigit():
             continue
         try:
-            with open(f"/proc/{name}/status", "rb") as f:
-                fields = dict(
-                    line.split(b":", 1)
-                    for line in f.read(8192).splitlines()
-                    if b":" in line
-                )
+            fields = _status_fields(f"/proc/{name}/status")
+            if fields is None:
+                continue
             if uid not in [int(x) for x in fields[b"Uid"].split()[:3]]:
                 continue
-            for task in os.listdir(f"/proc/{name}/task"):
-                with open(f"/proc/{name}/task/{task}/stat", "rb") as f:
-                    state = f.read(4096).rsplit(b")", 1)[1].split()[0]
-                if state not in (b"Z", b"X"):
-                    found.append(int(name))
-                    break
-        except (OSError, ValueError, KeyError, IndexError):
+            if _live_threads(name):
+                found.append(int(name))
+        except ENDED:
             continue
+        except (OSError, ValueError, KeyError, IndexError) as exc:
+            if strict:
+                raise Unreadable(
+                    f"/proc/{name}: {exc!r}"[:200], getattr(exc, "errno", None)
+                ) from exc
     return found
 
 
@@ -696,18 +746,52 @@ def remove_left_files(uid, deadline):
 
 
 class Unreadable(Exception):
-    """A reading of the machine's free disk room, free files or memory failed."""
+    """A reading of the machine's free disk room, free files, memory or processes failed; `code`
+    is the error number where there is one."""
+
+    def __init__(self, what, code=None):
+        super().__init__(what)
+        self.code = code
+
+
+# errors of a reading that a submission can cause by exhausting what the machine shares out
+EXHAUSTION = frozenset((errno.ENFILE, errno.EMFILE, errno.ENOMEM, errno.EAGAIN))
+
+
+def bounded(read, seconds=None):
+    """read() in a helper thread, waited for at most `seconds`: a reading that hangs raises
+    Unreadable (marked hung)."""
+    seconds = READ_BOUND if seconds is None else seconds
+    box = {}
+
+    def run():
+        try:
+            box["value"] = read()
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            box["error"] = exc
+
+    helper = threading.Thread(target=run, daemon=True)
+    helper.start()
+    helper.join(seconds)
+    if helper.is_alive():
+        err = Unreadable(f"a reading did not finish within {seconds} s")
+        err.hung = True
+        raise err
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def steady(read, tries=None, pause=None):
-    """read(), tried up to `tries` times `pause` seconds apart; the last failure is raised."""
+    """read(), each try bounded in time, tried up to `tries` times `pause` seconds apart; a
+    reading that hangs is not tried again; the last failure is raised."""
     tries = READ_TRIES if tries is None else tries
     pause = READ_PAUSE if pause is None else pause
     for k in range(tries):
         try:
-            return read()
-        except Unreadable:
-            if k == tries - 1:
+            return bounded(read)
+        except Unreadable as exc:
+            if k == tries - 1 or getattr(exc, "hung", False):
                 raise
             time.sleep(pause)
     return None  # not reached: tries is at least 1
@@ -731,26 +815,47 @@ def _cgroup_memory():
         except FileNotFoundError:
             continue
         except (OSError, ValueError) as exc:
-            raise Unreadable(f"{path}: {exc!r}"[:200]) from exc
+            raise Unreadable(
+                f"{path}: {exc!r}"[:200], getattr(exc, "errno", None)
+            ) from exc
     return None
 
 
+def _process_memory(pid):
+    """Resident anonymous plus shared memory of one process, from its status (or, when its main
+    thread is a zombie, from a live thread's), or None if it ended while read; raises Unreadable
+    when it cannot be read."""
+    paths = [f"/proc/{pid}/status"]
+    try:
+        fields = _status_fields(paths[0])
+        if fields is not None and fields.get(b"State", b"").split()[:1] in (
+            [b"Z"],
+            [b"X"],
+        ):
+            paths = [f"/proc/{pid}/task/{t}/status" for t in _live_threads(pid)]
+            fields = _status_fields(paths[0]) if paths else None
+        if fields is None:
+            return None
+        return sum(int(fields[k].split()[0]) * 1024 for k in (b"RssAnon", b"RssShmem"))
+    except ENDED:
+        return None
+    except (OSError, ValueError, KeyError, IndexError) as exc:
+        raise Unreadable(
+            f"{paths[0] if paths else pid}: {exc!r}"[:200], getattr(exc, "errno", None)
+        ) from exc
+
+
 def _account_memory(uid):
-    """Resident anonymous and shared memory of the account's processes, plus /dev/shm (a process
-    that ends while it is read counts no more); a failure to read /dev/shm raises Unreadable."""
+    """Resident anonymous and shared memory of the account's processes, plus /dev/shm. The list
+    of processes is complete or the reading fails (a process that ends while it is read counts no
+    more); a process or /dev/shm that cannot be read raises Unreadable."""
     total = 0
-    for pid in tasks_of(uid):
-        try:
-            with open(f"/proc/{pid}/status", "rb") as f:
-                for line in f.read(8192).splitlines():
-                    if line.startswith((b"RssAnon:", b"RssShmem:")):
-                        total += int(line.split()[1]) * 1024
-        except (OSError, ValueError, IndexError):
-            continue
+    for pid in tasks_of(uid, strict=True):
+        total += _process_memory(pid) or 0
     try:
         info = os.statvfs("/dev/shm")
     except OSError as exc:
-        raise Unreadable(f"/dev/shm: {exc!r}"[:200]) from exc
+        raise Unreadable(f"/dev/shm: {exc!r}"[:200], exc.errno) from exc
     return total + (info.f_blocks - info.f_bfree) * info.f_frsize
 
 
@@ -758,7 +863,9 @@ def _disks():
     try:
         return [os.statvfs(p) for p in (WORK, "/tmp")]
     except OSError as exc:
-        raise Unreadable(f"the disks of {WORK} and /tmp: {exc!r}"[:200]) from exc
+        raise Unreadable(
+            f"the disks of {WORK} and /tmp: {exc!r}"[:200], exc.errno
+        ) from exc
 
 
 def _free_disk():
@@ -791,7 +898,7 @@ def short_of_room():
     """Why the machine cannot give a batch its stated room before it starts, or None: free disk
     space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free files of
     at least FILES plus FILES_FLOOR, on the disks the batch writes to. A reading that still fails
-    after READ_TRIES tries raises Unreadable: the check is never skipped."""
+    after READ_TRIES tries, or hangs, raises Unreadable: the check is never skipped."""
     free, files = steady(_free_disk), steady(_free_files)
     if free < DISK_BYTES + DISK_FLOOR:
         return f"{free} bytes free"
@@ -803,16 +910,21 @@ def short_of_room():
 class Watch(threading.Thread):
     """Stop a batch whose processes use too much memory or disk, and keep the evidence: the
     machine's free disk space and files at the start and the least seen, the batch's largest
-    memory, disk and file use seen.
+    memory, disk and file use seen, how many memory readings came from the cgroup and how many
+    from the account's own processes, the readings that failed and the longest time between two
+    completed turns.
 
     The starting figures are read when the watch is made, before the batch's counter is started
-    (a reading that still fails after READ_TRIES tries raises Unreadable, and the batch is not
-    started). While the batch runs, every check is made at every turn: a memory reading of the
-    cgroup that fails falls back to the account's own reading, and a reading that fails
-    WATCH_TRIES turns in a row stops the batch. It is then read again once the batch's processes
-    are gone: if it works, the failure was the batch's doing and the batch is stopped like any
-    other ("unreadable"); if it still fails, the machine cannot be read, and `lost` says why (the
-    run is then not judged)."""
+    (a reading that still fails after READ_TRIES tries, or hangs, raises Unreadable, and the batch
+    is not started). While the batch runs, every check is made at every turn: a memory reading of
+    the cgroup that fails falls back to the account's own reading, which is complete or fails.
+    A reading that fails WATCH_TRIES turns in a row stops the batch, and the watch then waits for
+    a complete list of the account's processes to show none left, and reads again. The stop
+    counts as the batch's own doing ("unreadable") only when every failure of that run was an
+    exhaustion of what the machine shares out (file table, descriptors, memory: errors a
+    submission can cause), the processes were seen gone and the reading then works; otherwise
+    nothing ties the failure to the submission, and `lost` says why (the run is then not judged).
+    A failure of the watch itself also sets `lost`."""
 
     def __init__(self, uid):
         super().__init__(daemon=True)
@@ -832,8 +944,10 @@ class Watch(threading.Thread):
             "most_memory": 0,
             "most_disk_used": 0,
             "most_files_made": 0,
-            "memory_read_from": "cgroup" if self.base_memory is not None else "account",
+            "memory_readings": {"cgroup": 0, "account": 0},
             "failed_readings": 0,
+            "failed_reading_errors": [],
+            "longest_gap_seconds": 0.0,
         }
 
     def watch(self, pgid):
@@ -856,6 +970,7 @@ class Watch(threading.Thread):
         own use is still within them. Raises Unreadable when a reading fails (a cgroup memory
         reading that fails is replaced by the account's own first)."""
         now, source = _memory_of(self.uid, self.base_memory is not None)
+        self.seen["memory_readings"][source] += 1
         used = now - self.base_memory if source == "cgroup" else now
         self._most("most_memory", used)
         if used > MEMORY_BYTES:
@@ -882,22 +997,39 @@ class Watch(threading.Thread):
     def stop(self):
         try:
             os.killpg(self.pgid, signal.SIGKILL)
-        except OSError:
+        except (OSError, TypeError):
             pass
-        for pid in tasks_of(self.uid):
+        try:
+            left = tasks_of(self.uid)
+        except Unreadable:
+            left = []
+        for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
 
-    def unreadable(self, exc):
-        """A reading failed WATCH_TRIES turns in a row while the batch ran: stop the batch, wait
-        until its processes are gone, and read again."""
+    def unreadable(self, codes):
+        """A reading failed WATCH_TRIES turns in a row while the batch ran (with these error
+        numbers): stop the batch, see its processes gone, read again, and say whose doing it
+        was."""
         self.stop()
         deadline = time.monotonic() + GONE_SECONDS
-        while tasks_of(self.uid) and time.monotonic() < deadline:
-            self.stop()
-            time.sleep(0.1)
+        gone = False
+        while not gone and time.monotonic() < deadline:
+            try:
+                gone = not tasks_of(self.uid, strict=True)
+            except Unreadable:
+                gone = False
+            if not gone:
+                self.stop()
+                time.sleep(0.1)
+        if not gone:
+            self.lost = (
+                f"a reading failed during the batch (errors {sorted(codes, key=str)}), and the "
+                f"batch's processes could not be seen gone within {GONE_SECONDS} s"
+            )
+            return "lost"
         try:
             steady(
                 lambda: (
@@ -907,24 +1039,50 @@ class Watch(threading.Thread):
             )
         except Unreadable as again:
             self.lost = (
-                f"a reading of the checking machine failed during the batch ({exc}) and still "
+                f"a reading failed during the batch (errors {sorted(codes, key=str)}) and still "
                 f"fails with the batch's processes gone ({again})"
             )[:500]
             return "lost"
-        return "unreadable"
+        if codes and codes <= EXHAUSTION:
+            return "unreadable"  # the batch exhausted what the machine shares out
+        self.lost = (
+            f"a reading failed during the batch (errors {sorted(codes, key=str)}), not by an "
+            f"exhaustion the batch could cause, and works again: nothing ties it to the batch"
+        )
+        return "lost"
 
     def run(self):
+        try:
+            self._run()
+        except BaseException as exc:  # noqa: BLE001 - the watch itself failed
+            self.lost = f"the batch watch failed: {exc!r}"[:300]
+            self.reason = "lost"
+            with contextlib.suppress(BaseException):
+                self.stop()
+
+    def _run(self):
         failed = 0
+        codes = set()
+        last = time.monotonic()
         while not self.done.wait(0.05):
             try:
                 why = self.over()
                 failed = 0
+                codes = set()
             except Unreadable as exc:
                 failed += 1
+                codes.add(exc.code)
                 self.seen["failed_readings"] += 1
+                if len(self.seen["failed_reading_errors"]) < 10:
+                    self.seen["failed_reading_errors"].append(str(exc)[:120])
                 if failed < WATCH_TRIES:
                     continue
-                why = self.unreadable(exc)
+                why = self.unreadable(codes)
+            now = time.monotonic()
+            self.seen["longest_gap_seconds"] = round(
+                max(self.seen["longest_gap_seconds"], now - last), 3
+            )
+            last = now
             if why:
                 self.reason = why
                 self.stop()
@@ -1085,8 +1243,13 @@ def run_batch(k, requests, uid, gid):
                 status = "timeout; not reaped"
         seconds = round(time.time() - started, 2)
         watch.done.set()
-        watch.join()
+        watch.join(WATCH_JOIN_SECONDS)
     left = kill_user(uid, gid)
+    if watch.is_alive():
+        raise Lost(
+            f"batch {k}: its watch did not finish within {WATCH_JOIN_SECONDS} s of the batch's "
+            f"end (a reading hung), so the batch was not fully watched"
+        )
     if watch.lost:
         raise Lost(f"batch {k}: {watch.lost}"[:500])
     try:

@@ -2142,60 +2142,172 @@ def room_before_batch():
 
 def watch_failed_readings():
     """While a batch runs: a reading that fails for a few turns and then works changes nothing;
-    one that keeps failing stops the batch, and is read again once its processes are gone: if it
-    then works the stop is the batch's ("unreadable"), if not the run cannot be judged ("lost")."""
-    import threading
+    one that keeps failing stops the batch, and is read again once a complete list of the
+    account's processes shows none left. The stop is the batch's own ("unreadable") only when
+    every failure was an exhaustion the batch can cause and the reading then works; a failure of
+    another kind, one that persists, processes that cannot be seen gone, or a failure of the
+    watch itself leave the run unjudged ("lost")."""
+    import errno as _errno
 
-    for case in ("transient", "batch", "machine"):
+    cases = {
+        "transient": (_errno.ENFILE, "transient", True),
+        "exhaustion": (_errno.ENFILE, "until stopped", True),
+        "other error": (_errno.EIO, "until stopped", True),
+        "persistent": (_errno.ENFILE, "always", True),
+        "not gone": (_errno.ENFILE, "until stopped", False),
+        "watch fails": (None, "crash", True),
+    }
+    got = {}
+    for case, (code, mode, gone) in cases.items():
         v = load(f"verify_wread_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         readings(v)
-        v.tasks_of = lambda uid: []
+        v.GONE_SECONDS = 0.3
+        v.tasks_of = lambda uid, strict=False, gone=gone: [] if gone else [424242]
         w = v.Watch(99999)
         stops = []
         w.stop = lambda stops=stops: stops.append(1)
         calls = {"n": 0}
 
-        def disk(case=case, stops=stops, calls=calls, v=v):
+        def disk(code=code, mode=mode, stops=stops, calls=calls, v=v):
             calls["n"] += 1
-            if case == "transient" and calls["n"] <= v.WATCH_TRIES - 2:
-                raise v.Unreadable("injected")
-            if case == "batch" and not stops:
-                raise v.Unreadable("injected")
-            if case == "machine":
-                raise v.Unreadable("injected")
+            if mode == "crash":
+                raise RuntimeError("injected")
+            if mode == "transient" and calls["n"] <= v.WATCH_TRIES - 2:
+                raise v.Unreadable("injected", code)
+            if mode == "until stopped" and not stops:
+                raise v.Unreadable("injected", code)
+            if mode == "always":
+                raise v.Unreadable("injected", code)
             return 10 << 30
 
         v._free_disk = disk
         w.watch(None)
-        if case == "transient":
+        if mode == "transient":
             deadline = time.monotonic() + 5
             while calls["n"] < v.WATCH_TRIES + 5 and time.monotonic() < deadline:
                 time.sleep(0.05)
             w.done.set()
         w.join(10)
-        alive = w.is_alive() if isinstance(w, threading.Thread) else False
-        if case == "transient":
-            check(
-                not alive
-                and w.reason is None
-                and w.lost is None
-                and not stops
-                and w.seen["failed_readings"] == v.WATCH_TRIES - 2,
-                "a reading that fails for fewer turns than WATCH_TRIES and then works does not "
-                "stop the batch (the failures are counted in its record)",
-            )
-        elif case == "batch":
-            check(
-                not alive and w.reason == "unreadable" and w.lost is None and stops,
-                "a reading that keeps failing while the batch runs and works once the batch is "
-                "stopped: the batch is stopped as its own doing ('unreadable')",
-            )
-        else:
-            check(
-                not alive and w.reason == "lost" and w.lost and stops,
-                "a reading that still fails with the batch stopped: the machine cannot be read "
-                "and the run is marked lost",
-            )
+        got[case] = (w.is_alive(), w.reason, w.lost, bool(stops), w.seen)
+    alive, reason, lost, stopped, seen = got["transient"]
+    check(
+        not alive
+        and reason is None
+        and lost is None
+        and not stopped
+        and seen["failed_readings"] == 3
+        and seen["memory_readings"]["account"] > 0,
+        "a reading that fails for fewer turns than WATCH_TRIES and then works does not stop the "
+        "batch (the failures and the memory readings' source are counted in its record)",
+    )
+    alive, reason, lost, stopped, _ = got["exhaustion"]
+    check(
+        not alive and reason == "unreadable" and lost is None and stopped,
+        "a reading that fails by exhaustion (ENFILE) while the batch runs and works once its "
+        "processes are seen gone: the stop is the batch's own ('unreadable')",
+    )
+    alive, reason, lost, stopped, _ = got["other error"]
+    check(
+        not alive and reason == "lost" and lost and "nothing ties" in lost and stopped,
+        "a reading that fails with an error the batch cannot cause (EIO) and then works: "
+        "nothing ties it to the batch, the run is unjudged",
+    )
+    alive, reason, lost, stopped, _ = got["persistent"]
+    check(
+        not alive and reason == "lost" and lost and "still fails" in lost and stopped,
+        "a reading that still fails with the batch's processes gone: the run is unjudged",
+    )
+    alive, reason, lost, stopped, _ = got["not gone"]
+    check(
+        not alive and reason == "lost" and lost and "seen gone" in lost,
+        "a batch whose processes cannot be seen gone after the stop: the run is unjudged",
+    )
+    alive, reason, lost, stopped, _ = got["watch fails"]
+    check(
+        not alive and reason == "lost" and lost and "watch failed" in lost,
+        "a failure of the watch itself is recorded as lost, not passed over",
+    )
+
+
+def readings_complete():
+    """The account's memory reading lists every process or fails: a process that ended while
+    read counts no more, one that cannot be read fails the reading; /proc that cannot be listed
+    fails it; a reading that hangs fails at once and is not tried again."""
+    import errno as _errno
+    import io
+
+    v = load(f"verify_complete_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v.READ_PAUSE = 0.0
+    statuses = {
+        "/proc/11/status": (
+            b"State:\tR (running)\nUid:\t1 1 1 1\nRssAnon:\t 100 kB\nRssShmem:\t 20 kB\n"
+        ),
+        "/proc/12/status": FileNotFoundError(_errno.ENOENT, "gone"),
+        "/proc/13/status": PermissionError(_errno.EACCES, "injected"),
+    }
+
+    def fake_open(path, mode="r", *a, **k):
+        got = statuses.get(path)
+        if isinstance(got, BaseException):
+            raise got
+        if got is None:
+            raise FileNotFoundError(_errno.ENOENT, path)
+        return io.BytesIO(got)
+
+    class Shm:
+        f_blocks, f_bfree, f_frsize = 10, 10, 4096
+
+    class FakeOs:
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+        def statvfs(self, path):
+            return Shm()
+
+    v.open = fake_open
+    v.os = FakeOs()
+    v.tasks_of = lambda uid, strict=False: [11, 12]
+    ok_sum = v._account_memory(1) == 120 * 1024
+    v.tasks_of = lambda uid, strict=False: [11, 13]
+    try:
+        v._account_memory(1)
+        partial = False
+    except v.Unreadable as exc:
+        partial = exc.code == _errno.EACCES
+
+    def no_proc(uid, strict=False):
+        raise v.Unreadable("/proc: injected", _errno.EMFILE)
+
+    v.tasks_of = no_proc
+    try:
+        v._account_memory(1)
+        unlisted = False
+    except v.Unreadable:
+        unlisted = True
+    check(
+        ok_sum and partial and unlisted,
+        "the account's memory reading: a process that ended is passed over, one that cannot be "
+        "read fails the reading, and so does a /proc that cannot be listed",
+    )
+    v = load(f"verify_hang_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v.READ_BOUND, v.READ_PAUSE = 0.2, 0.0
+    calls = []
+
+    def hangs():
+        calls.append(1)
+        time.sleep(1.0)
+        return 1
+
+    t0 = time.monotonic()
+    try:
+        v.steady(hangs)
+        hung = False
+    except v.Unreadable as exc:
+        hung = getattr(exc, "hung", False)
+    check(
+        hung and len(calls) == 1 and time.monotonic() - t0 < 0.9,
+        "a reading that hangs fails within its bound and is not tried again",
+    )
 
 
 def watch_before_counter():
@@ -2228,7 +2340,7 @@ def watch_before_counter():
         v.remove_left_files = lambda *a, **k: 0
         return v
 
-    def make_watch(events, fail=False, lost=None):
+    def make_watch(events, fail=False, lost=None, hung=False):
         class W:
             def __init__(self, uid):
                 if fail:
@@ -2240,13 +2352,16 @@ def watch_before_counter():
             def watch(self, pgid):
                 events.append("watching")
 
-            def join(self):
-                pass
+            def join(self, timeout=None):
+                events.append(f"joined within {timeout}")
+
+            def is_alive(self):
+                return hung
 
         return W
 
     request = [{"messages": [{"role": "user", "content": "x"}]}]
-    for case in ("order", "unreadable", "lost"):
+    for case in ("order", "unreadable", "lost", "hung"):
         events = []
         with tempfile.TemporaryDirectory() as d:
             v = setup(None, events)
@@ -2254,6 +2369,7 @@ def watch_before_counter():
                 events,
                 fail=case == "unreadable",
                 lost="machine gone" if case == "lost" else None,
+                hung=case == "hung",
             )
             W.unreadable = v.Unreadable
             v.Watch = W
@@ -2280,13 +2396,23 @@ def watch_before_counter():
                 "starting figures that cannot be read: the run is unjudged and the counter "
                 "never starts",
             )
-        else:
+        elif case == "lost":
             check(
                 lost is not None
                 and "machine gone" in lost
                 and "account ended" in events,
                 "a watch that could not read the machine with the batch stopped: the account "
                 "is ended and the run is unjudged",
+            )
+        else:
+            check(
+                lost is not None
+                and "did not finish" in lost
+                and "account ended" in events
+                and "joined within None" not in events
+                and any(e.startswith("joined within") for e in events),
+                "a watch that does not finish within its bound after the batch: the run is "
+                "unjudged (the wait for it is bounded)",
             )
 
 
@@ -2646,6 +2772,7 @@ def main():
     room_shortage()
     room_before_batch()
     watch_failed_readings()
+    readings_complete()
     watch_before_counter()
     room_unreadable()
     p5_analysis()

@@ -60,6 +60,7 @@ its size and the limits, never on what the text says.
 | 413 | `too_long` | more than 800 code points or more than 8 messages, or a body over 64 KiB |
 | 429 | `rate_limited` | over 120 calls in the last minute, or 4 calls already in flight |
 | 402 | `quota_exhausted` | the call would cost more than the units left |
+| 500 | `internal` | the service failed to count a valid request (not expected; nothing is charged) |
 
 ## Example
 
