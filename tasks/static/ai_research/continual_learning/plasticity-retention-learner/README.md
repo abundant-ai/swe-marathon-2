@@ -2097,3 +2097,13 @@ whenever a new class appears. Candidate streams, all class-incremental:
 
 A stream qualifies if the masked learner's accuracy on new tasks falls
 along the stream and ends clearly below the fresh network's.
+
+### 2026-12-04 (forty-eighth entry)
+
+Author decision: the evaluation is to check that the learner keeps no
+examples, instead of relying on the instruction alone. Proposed design, not
+built yet: a state limit sized for the network, optimizer statistics and a
+small fixed amount of aggregate state; a programmatic scan of the saved file
+for planted marker images; and a calibrated rubric judge that reads the
+learner's source, with the four learners already collected as golden
+examples (two that store images, two that keep class statistics only).
