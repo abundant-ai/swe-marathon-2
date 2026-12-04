@@ -1939,3 +1939,22 @@ Decision by the author: replay stays allowed under the current state
 allowance. Considered and rejected: a smaller allowance, and an allowance
 with no room for stored images (which would need a different retention
 measure, since replay-free learners retain 0 in this setting).
+
+### 2026-12-04 (forty-first entry)
+
+At the author's request, one gpt-6.2-sol trial was submitted on a one-off
+variant, task `…-nostore`, in which the state allowance has no part for
+stored examples: `STATE_STORED_EXAMPLES` is 0 in both copies of the runtime,
+so the limit is four times the network plus 64 KiB (1,152,448 bytes instead
+of 3,611,648). Nothing else differs from version 13; the instruction and
+the retention measure are unchanged. The variant is not in the committed
+task.
+
+Known gap: the limit is in bytes, so a learner that keeps fewer than four
+network-sized tensors can still store images in the remainder. One spare
+network-sized slot is about 272 KB, which is 88 full-size uint8 images or
+about 700 at 384 bytes each.
+
+Correction to entries thirty-eight and thirty-nine: the reservoir's cap is
+2,000 images, but the version-13 allowance fits about 890 full-size uint8
+images, so that is what the reference solution stores.
