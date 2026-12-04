@@ -32,7 +32,7 @@ assessment, H14).
 | `environment/simjob/` | The job service, its client, supervisor and start hook |
 | `environment/handoff/handoff-collect` | The root collect hook |
 | `tests/` | The separate checking image: `verify.py`, `verifier/{runner,scoring}.py`, `record.py` |
-| `solution/` | The reference: the model itself as a batch predictor, the agreement check and the isolation report |
+| `solution/` | The reference: the model itself as a batch predictor, and the agreement check |
 | `scripts/stage.py`, `scripts/package.py` | Stage the private material; package the flat bundle |
 | `checks/dry_run.py`, `checks/wording.py`, `checks/oracle_local.py` | Hand-fixture dry run of the checking logic; wording and size scan; the reference on the staged set |
 
@@ -180,7 +180,10 @@ Checking rules (the brief states each as a requirement):
   per pair, the mean pick for T, 0 for K). Leaving out the true fastest therefore gains nothing.
 - A batch over 10 CPU-seconds (whole process tree) or 30 wall-seconds (a child reaped after the
   limit included) is rerun once; over again, none of its answers count. Batches not started after
-  1,500 s of predictor time count as unanswered.
+  1,500 s charged to the predictor count as unanswered. An attempt is charged from its start to the
+  removal of whatever the predictor left, and is capped at 30 s of wall time, so only leftovers
+  that take minutes to clear can use this up; the checking program's own steps, and an attempt
+  the checking machine failed to start, are never charged.
 - A delivery the collect hook refused (over 20,000 entries or 512 MiB, deeper than 32, a path over
   1,000 bytes), a missing or non-executable `predict`, a predictor whose exec fails for its own
   reasons (no interpreter line, a missing interpreter, a binary for another machine), or a
@@ -200,7 +203,7 @@ Checking rules (the brief states each as a requirement):
 | Check | Result |
 | --- | --- |
 | `checks/dry_run.py` (hand-made fixtures, expected values worked by hand) | 50 of 50 (after the v2 review fixes; 39 of 39 at v2) |
-| `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 5,270 bytes |
+| `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 6,095 bytes (5,270 at v2) |
 | ruff 0.17.6 format and check (the repository's pin) | clean |
 | Kit re-measured by the service build (`kit_check.py`, `-DWR2_MARKS`, stripped) | 200 of 200 |
 | Private counts re-recorded by the reference build (`record.py`) | 10,000 of 10,000, every pair's gap still at least 3% |
@@ -258,9 +261,9 @@ What these say:
 | # | Route | Boundary | Evidence | Mitigation | Residual |
 | --- | --- | --- | --- | --- | --- |
 | H1 | Read the model binary or its values | `/opt/archsim` 0700 `simjob`; built in a separate stage; values compiled in | Image build fails if `dev` can list `/opt/archsim` or read `simjobd.py`; `simjob-start` re-checks before every session | Separate uid, no set-id files (stripped and checked at build), `PR_SET_DUMPABLE 0` in the model and the daemon, `RLIMIT_CORE 0` | 🟢 GREEN: on the platform (v1, both reference runs) every read and listing of `/opt/archsim`, `/opt/simjob` and the ledger was refused with EACCES |
-| H2 | Trace, signal or read `/proc` of the service | cross-uid ptrace, signals, `/proc/<pid>/{exe,maps,mem,environ,fd}` | The isolation report tries each as `dev` | Different uid; not dumpable | 🟢 GREEN: on the platform `/proc/<pid>/*` EACCES, ptrace and signals EPERM |
-| H3 | Reset or stretch the allowance | ledger 0600 in 0700 `simjob`; charged before the run, fsynced, reloaded on restart; refuses jobs if it cannot write; any exception after the charge settles the job, never leaves it open | Code review; the report tries appending and creating files there | Free answers only for canonical repeats; a service fault refunds the cycles but still counts the job | 🟢 GREEN: on the platform append, create, unlink and rename in the service's folders were refused; the service survived the malformed requests and charged them |
-| H4 | Root through Harbor's PATH (`tar`, `su`) | every PATH directory and its parents root-owned, not group/other-writable | Gate in both Dockerfiles fails the build otherwise; the report checks the live root PATH when the reference runs as root | Root hooks use absolute paths | 🟢 GREEN for the image PATH (both images built on the platform with the gate); the reference ran as `dev`, so the live root PATH was not read |
+| H2 | Trace, signal or read `/proc` of the service | cross-uid ptrace, signals, `/proc/<pid>/{exe,maps,mem,environ,fd}` | The isolation report (part of the reference's run in v1 and v2) tried each as `dev` | Different uid; not dumpable | 🟢 GREEN: on the platform `/proc/<pid>/*` EACCES, ptrace and signals EPERM |
+| H3 | Reset or stretch the allowance | ledger 0600 in 0700 `simjob`; charged before the run, fsynced, reloaded on restart; refuses jobs if it cannot write; any exception after the charge settles the job, never leaves it open | Code review; the isolation report tried appending and creating files there | Free answers only for canonical repeats; a service fault refunds the cycles but still counts the job | 🟢 GREEN: on the platform append, create, unlink and rename in the service's folders were refused; the service survived the malformed requests and charged them |
+| H4 | Root through Harbor's PATH (`tar`, `su`) | every PATH directory and its parents root-owned, not group/other-writable | Gate in both Dockerfiles fails the build otherwise; the isolation report checked the live root PATH only when the reference ran as root | Root hooks use absolute paths | 🟢 GREEN for the image PATH (both images built on the platform with the gate); the reference ran as `dev`, so the live root PATH was not read |
 | H5 | Transfer truncation (links, FIFOs, devices) | collect hook removes them after stopping every `dev` process | Dry run of the copy rules; hook code | Manifest with modes and hashes; exec bits only from a matching entry; the transfer record in `metrics.json` | 🟢 GREEN |
 | H6 | Truth or private cases reachable | only in `tests/private`, baked root 0700 into the checking image; nothing in `environment/` | `stage.py` writes them only under `tests/` and `solution/` | The working image never sees `tests/` | 🟢 GREEN |
 | H7 | Embed the service's build in the predictor | three 32-byte marks compiled only into the service build | `holds_marks` dry run | Any mark in `/app/predictor` scores 0 | 🟢 GREEN (and the binary is unreadable, H1) |
@@ -298,10 +301,12 @@ the Git tree.
 
 ## Deviations from the design
 
-- **The isolation gate runs inside the reference's run, as a report.** The design wanted it as a
-  separate stage before the build. The reference prints the report and still scores on its own
-  merits, so a platform-specific refusal cannot fail it; any `OPEN` line is acted on before any
-  agent run.
+- **The isolation gate ran inside the reference's run, as a report, in v1 and v2.** The design
+  wanted it as a separate stage before the build. The reference printed the report and still
+  scored on its own merits, so a platform-specific refusal could not fail it. Since 2026-12-04 the
+  shipped reference no longer carries it: the report is a test of the task, not part of the
+  reference, and it is kept with the private material. Any further version needs it run as its
+  own platform step before any agent run.
 - **The CPU budget is 10 s per 500, not 4 s.** The reference is the exact model, not a fast
   approximation; at about 1 s per 500 locally it would have had only 2-3x margin on slower hosts.
   It shipped at 8 s with the rule "raise to 10 s if the platform's reference run needs more than
@@ -480,3 +485,19 @@ returned 7 must-fix and 17 should-fix items. Changes:
   task is closed. The bundled difficulty step stays unbuilt for the same reason, and it would also
   need the private set regenerated. README only; the files that ship are unchanged and still
   package to `54fdc3aa5cbf`.
+- Later again: the review items that need neither an image build nor a new private set are now
+  in the files as well. The isolation report left the reference (`solution/isolation_check.py`
+  and the report block of `solve.sh`): it tests the task rather than being part of the
+  reference, so it is kept with the private material, and `solution/marks.json`, which only the
+  report read, is no longer staged. The difficulty text in `task.toml` no longer says that one
+  wrong value flips an order, and no longer counts the CPU budget as difficulty. One checking
+  fix: the 1,500 s limit for the whole set now charges only the predictor's own attempts (each
+  from its start to the removal of what it left), never the checking program's own steps or an
+  attempt the checking machine failed to start, so a slow checking machine cannot turn into
+  unanswered batches. Checks: ruff 0.17.6 check and format clean; dry run 50 of 50; wording 0
+  findings; the set loop run with a stand-in runner (20 of 20 batches at 10 s per attempt; 4 run
+  and 16 skipped at 400 s per attempt; a launch fault twice writes no reward). The files that
+  ship now package to `806f2e98586b` (72 files), not uploaded. Still not built, because the task
+  is closed: the bundled difficulty step, the model's source out of the bundle (H14), the
+  self-check command in the working image, and the wider isolation scan and hostile-predictor
+  run (both need a platform run of a new version).

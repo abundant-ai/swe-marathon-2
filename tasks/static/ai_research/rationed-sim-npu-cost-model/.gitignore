@@ -8,6 +8,5 @@ environment/archsim-src/marks.h
 tests/private/
 tests/wr2kit/
 solution/model/
-solution/marks.json
 experiment/
 __pycache__/

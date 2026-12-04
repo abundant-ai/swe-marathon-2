@@ -38,7 +38,10 @@ STAGING = "/app/.predictor-checked"
 LOGS = "/logs/verifier"
 ARTIFACTS = "/logs/artifacts"
 USER = "predict"
-# predictor wall time for the whole set; batches not started by then count as unanswered
+# time charged to the predictor over the whole set: each attempt from its start to the removal of
+# what it left behind (the checking program's own steps are not charged). Every attempt is capped
+# at 30 s of wall time, so only a predictor whose leftovers take minutes to clear can use it up;
+# batches not started after that count as unanswered.
 PREDICTOR_SECONDS = 1500.0
 
 
@@ -296,22 +299,24 @@ def check(metrics: dict) -> int:
     preds: dict = {}
     repeated: set = set()
     shard_log = []
-    deadline = time.monotonic() + PREDICTOR_SECONDS
+    charged = 0.0
     for n, ids in enumerate(truth["shards"]):
         batch = [lines[i] for i in ids]
         got = None
         attempts = []
         for _ in range(2):
-            if time.monotonic() > deadline:
+            if charged > PREDICTOR_SECONDS:
                 attempts.append({"skipped": "the set's predictor time was used up"})
                 break
             res = runner.run_batch(exe, WORK, batch, USER)
+            charged += res["spent"]
             attempts.append(
                 {
                     k: res.get(k)
                     for k in (
                         "cpu",
                         "wall",
+                        "spent",
                         "exit",
                         "timed_out",
                         "over_budget",
@@ -337,6 +342,7 @@ def check(metrics: dict) -> int:
             }
         )
     metrics["batches"] = shard_log
+    metrics["predictor_seconds"] = round(charged, 1)
     result = scoring.score(truth["sets"], truth["pairs"], preds, repeated)
     metrics.update(result)
     metrics["seconds"] = round(time.time() - started, 1)

@@ -38,7 +38,6 @@ NEEDED = (
     "tests/private/marks.json",
     "tests/private/model/archsim.cc",
     "solution/model/archsim.cc",
-    "solution/marks.json",
 )
 
 
@@ -148,7 +147,6 @@ def main() -> int:
                             "solution/model/",
                         )
                     )
-                    or name == "solution/marks.json"
                 },
                 "same_copies": copies,
             },

@@ -207,10 +207,14 @@ def _launch_status(rfd: int) -> tuple[str, int] | None:
 
 
 def run_batch(exe: str, work: str, lines: list[str], user: str) -> dict:
-    """Run one batch; retries a launch fault once, then raises LaunchFault."""
+    """Run one batch; retries a launch fault once, then raises LaunchFault. `spent` is the time of
+    the attempt that ran, from its start to the removal of everything the predictor left; a
+    launch fault's attempt is not counted."""
     for attempt in range(2):
+        began = time.monotonic()
         result = _run_once(exe, work, lines, user)
         if "launch_fault" not in result:
+            result["spent"] = round(time.monotonic() - began, 3)
             return result
         if attempt == 0:
             time.sleep(1.0)
