@@ -226,3 +226,23 @@ An independent reviewer accepted these five document amendments. Complete
 ripgrep type data, finite-analysis rules, jail resolution and Git/build-system
 semantics remain open; this is a partial contract update. No new runnable-reference
 or platform result is implied by the document review.
+
+CPU capacity checks now inspect both the controller's cgroup and the candidate's
+actual delegated subtree. They validate mount identity and each visible inherited
+quota. A view that exposes an additional ancestor through another mount is
+rejected when the local walk cannot establish its limits. Missing CPU interfaces
+remain unobserved; passing these checks does not reserve cores or prove idle
+scheduling.
+
+The first focused suite passed 13 checks, but independent review found that its
+nested-mount fixture incorrectly expected success while skipping a restrictive
+ancestor. The revised fixture rejects that topology. Seventeen focused checks
+now pass, including alternate mount locations and distinct filesystem identities.
+All four local suites then passed together: 75 checks in 1.023 seconds, with
+1.113 seconds wrapper time, 1.087 seconds child CPU and 120.6 MB peak resident
+memory. The child had a 10-second CPU limit, a 20-second wall timeout and reduced
+scheduling priority. Source bytes were unchanged. These checks use mocked cgroup
+observations and inert files; no Linux boundary was exercised. Pinned Ruff
+formatting and lint passed. Independent re-review accepted the corrected quota
+source within this scope. Live capacity, scheduling and the other runtime gates
+remain unproved.

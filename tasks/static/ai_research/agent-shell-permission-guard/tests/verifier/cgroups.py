@@ -6,12 +6,23 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from .contracts import EvaluationError
 
 MEMORY_BYTES = 2_000_000_000
 TASKS = 64
+
+
+@dataclass(frozen=True)
+class VisibleMount:
+    """A visible filesystem view with its device identity and internal root."""
+
+    point: Path
+    root: Path
+    filesystem: str
+    device: tuple[int, int]
 
 
 def control_read(path: Path) -> str:
@@ -54,13 +65,20 @@ def mountinfo_lines() -> Iterator[str]:
             raise EvaluationError("Mount metadata exceeds its observation count bound")
 
 
-def current_cgroup() -> tuple[Path, Path]:
+def current_cgroup(mounts: tuple[str, ...] | None = None) -> tuple[Path, Path]:
     """Locate only the controller's current cgroup, never an arbitrary ancestor.
 
     The second result is its visible cgroup2 mount root. Discovery confers no
     delegation: ensure_delegated still rejects a populated or read-only leaf.
     A usable empty parent must otherwise come from trusted, reviewed platform
     configuration baked into the verifier image.
+
+    Args:
+        mounts: Optional bounded mount-table snapshot shared with quota checks.
+            Other callers read the current mount table when this is omitted.
+
+    Returns:
+        The controller's cgroup directory and its visible cgroup2 mount point.
     """
     memberships = [
         line[3:]
@@ -71,7 +89,7 @@ def current_cgroup() -> tuple[Path, Path]:
         raise EvaluationError("Unified cgroup membership cannot be established")
     membership = Path(memberships[0])
     candidates = []
-    for line in mountinfo_lines():
+    for line in mountinfo_lines() if mounts is None else mounts:
         left, right = line.split(" - ", 1)
         if right.split()[0] != "cgroup2":
             continue
@@ -101,13 +119,130 @@ def current_cgroup() -> tuple[Path, Path]:
     return candidates[0]
 
 
-def check_cpu_quota(workers: int) -> None:
-    """Read inherited quotas within the visible mount, never selecting a writable parent."""
-    current, mountpoint = current_cgroup()
+def visible_cgroup_mount(path: Path, mounts: tuple[str, ...]) -> Path:
+    """Resolve the most specific visible mount covering a cgroup path.
+
+    Called by check_cpu_quota with one bounded mount-table snapshot. Considering
+    every filesystem type prevents an overmount from being mistaken for the
+    cgroup filesystem beneath it. A same-filesystem view rooted above the selected
+    root exposes additional ancestry that a local walk cannot establish, so that
+    topology is unsupported. Equal-root views add no ancestors. This function
+    performs no I/O and does not traverse an alternate mount.
+
+    Args:
+        path: Canonical absolute directory whose visible ancestry will be read.
+        mounts: Complete bounded lines from this process's mountinfo file.
+
+    Returns:
+        The unique covering cgroup2 mount point at which traversal must stop.
+
+    Raises:
+        EvaluationError: Metadata is malformed, ambiguous, maps another filesystem,
+            or exposes unsupported ancestry through another view of that filesystem.
+    """
+    records: list[VisibleMount] = []
+    for line in mounts:
+        try:
+            left, right = line.split(" - ", 1)
+            fields, filesystem = left.split(), right.split()
+            if len(fields) < 6 or len(filesystem) < 3:
+                raise ValueError("Incomplete mount metadata")
+            device_fields = fields[2].split(":")
+            if len(device_fields) != 2 or any(
+                not field.isascii() or not field.isdecimal() for field in device_fields
+            ):
+                raise ValueError("Malformed mount device identity")
+            device = (int(device_fields[0]), int(device_fields[1]))
+            paths = []
+            for raw in fields[3:5]:
+                for encoded, decoded in (
+                    ("\\040", " "),
+                    ("\\011", "\t"),
+                    ("\\012", "\n"),
+                    ("\\134", "\\"),
+                ):
+                    raw = raw.replace(encoded, decoded)
+                parsed = Path(raw)
+                if (
+                    not parsed.is_absolute()
+                    or ".." in parsed.parts
+                    or str(parsed) != raw
+                    or raw.startswith("//")
+                    or "\x00" in raw
+                ):
+                    raise ValueError("Noncanonical mount path")
+                paths.append(parsed)
+            records.append(VisibleMount(paths[1], paths[0], filesystem[0], device))
+        except ValueError as error:
+            raise EvaluationError("Malformed visible mount metadata") from error
+    candidates = [
+        record
+        for record in records
+        if path == record.point or record.point in path.parents
+    ]
+    if not candidates:
+        raise EvaluationError("CPU quota path has no visible mount mapping")
+    depth = max(len(record.point.parts) for record in candidates)
+    nearest = [record for record in candidates if len(record.point.parts) == depth]
+    if len(nearest) != 1 or nearest[0].filesystem != "cgroup2":
+        raise EvaluationError("CPU quota path has no unique covering cgroup2 mount")
+    selected = nearest[0]
+    if any(
+        record is not selected
+        and record.filesystem == "cgroup2"
+        and record.device == selected.device
+        and record.root in selected.root.parents
+        for record in records
+    ):
+        raise EvaluationError(
+            "CPU quota ancestry has an unsupported visible ancestor mount"
+        )
+    return selected.point
+
+
+def check_inherited_cpu_quota(path: Path, mountpoint: Path, workers: int) -> None:
+    """Reject a visible inherited bandwidth limit below the required worker count.
+
+    check_cpu_quota supplies the canonical path and its resolved mount boundary.
+    No control files are written. Absent cpu.max files retain their existing
+    treatment and are not evidence of an unlimited or idle CPU allocation.
+
+    Args:
+        path: The controller or candidate delegation directory to start from.
+        mountpoint: Its covering cgroup2 mount, included in the inspected ancestry.
+        workers: Positive number of CPU equivalents required by the verifier.
+
+    Raises:
+        EvaluationError: A visible limit is insufficient, malformed or unreadable,
+            or the observed directory hierarchy no longer matches the mapping.
+    """
+    if path != mountpoint and mountpoint not in path.parents:
+        raise EvaluationError("CPU quota path is outside its visible mount")
+    current = path
     while True:
-        quota = current / "cpu.max"
-        if quota.exists():
-            value, period = control_read(quota).split()
+        if not current.is_dir():
+            raise EvaluationError("CPU quota ancestry contains a missing directory")
+        try:
+            fields = control_read(current / "cpu.max").split()
+        except FileNotFoundError:
+            fields = None
+        if fields is not None:
+            if (
+                len(fields) != 2
+                or not fields[1].isascii()
+                or not fields[1].isdecimal()
+                or int(fields[1]) <= 0
+                or (
+                    fields[0] != "max"
+                    and (
+                        not fields[0].isascii()
+                        or not fields[0].isdecimal()
+                        or int(fields[0]) <= 0
+                    )
+                )
+            ):
+                raise EvaluationError("Malformed inherited cpu.max value")
+            value, period = fields
             if value != "max" and int(value) < workers * int(period):
                 raise EvaluationError(
                     "Visible CPU quota is below the verifier worker allocation"
@@ -115,6 +250,42 @@ def check_cpu_quota(workers: int) -> None:
         if current == mountpoint:
             break
         current = current.parent
+
+
+def check_cpu_quota(workers: int, candidate_root: Path | None) -> None:
+    """Check visible CPU bandwidth on both controller and candidate ancestries.
+
+    verify calls this with its actual owned candidate delegation before any
+    candidate is launched. Each path stops at its own visible cgroup2 mount.
+    Hidden ancestors, missing CPU interfaces, scheduling contention and CPU
+    idleness remain unobserved; this check never grants or modifies resources.
+
+    Args:
+        workers: Positive number of CPU equivalents required by the verifier.
+        candidate_root: The owned cgroup root used to create candidate children.
+
+    Raises:
+        EvaluationError: Either visible ancestry is insufficient, malformed,
+            unreadable or lacks an unambiguous cgroup2 mapping.
+    """
+    try:
+        if workers <= 0 or candidate_root is None:
+            raise EvaluationError("CPU quota check has no valid candidate allocation")
+        mounts = tuple(mountinfo_lines())
+        controller, controller_mount = current_cgroup(mounts)
+        for path in (controller, candidate_root):
+            if not path.is_absolute() or path.resolve(strict=True) != path:
+                raise EvaluationError("CPU quota path is not canonical")
+            mountpoint = visible_cgroup_mount(path, mounts)
+            if path == controller and mountpoint != controller_mount:
+                raise EvaluationError(
+                    "Controller cgroup mapping disagrees with mount metadata"
+                )
+            check_inherited_cpu_quota(path, mountpoint, workers)
+    except (OSError, ValueError, IndexError) as error:
+        raise EvaluationError(
+            "Inherited CPU quotas cannot be observed intact"
+        ) from error
 
 
 def ensure_delegated(root: Path) -> None:

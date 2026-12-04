@@ -132,7 +132,7 @@ def verify(context: VerificationContext) -> VerificationResult:
         raise EvaluationError(
             "Fewer CPU cores are available than the declared allocation"
         )
-    check_cpu_quota(context.workers)
+    check_cpu_quota(context.workers, context.cgroup_root)
     corpus = corpus_for_image(context.tests_root)
     corpus_metrics = corpus.validate(context.workers, context.outer_timeout_sec)
     checks: list[CheckResult] = [
