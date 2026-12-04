@@ -8,3 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p /app/counter
 cp "$here/counter/counter_v2.py" "$here/counter/v2.tables" /app/counter/
 install -m 0755 "$here/counter/tokcount" /app/counter/tokcount
+# Everything under /app/counter belongs to the working account.
+if [ "$(id -u)" -eq 0 ]; then
+    chown -R dev:dev /app/counter
+fi

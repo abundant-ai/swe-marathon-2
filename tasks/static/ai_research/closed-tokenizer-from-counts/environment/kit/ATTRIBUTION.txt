@@ -21,8 +21,8 @@ corpus/code/*.jsonl
   - npm: zod 4.6.7 (MIT), rxjs 7.8.2 (Apache-2.0), @tanstack/query-core 5.108.4 (MIT), @nestjs/core 12.6.3 (MIT)
   - Go modules: golang.org/x/net v0.63.0, golang.org/x/crypto v0.59.0, golang.org/x/sync v0.25.0
     (BSD-3-Clause), github.com/spf13/cobra v1.10.2 (Apache-2.0), github.com/gorilla/mux v1.8.1 (BSD-3-Clause)
-  - nvm-sh/nvm at commit 4e8758a801eea9479b32a904f31093e410ddaba4 (MIT),
-    bats-core/bats-core at commit eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 (MIT)
+  - nvm-sh/nvm v0.41.0, commit 4e8758a801eea9479b32a904f31093e410ddaba4 (MIT),
+    bats-core/bats-core v1.14.0, commit eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 (MIT)
 
 ucd/
   Unicode Character Database 16.0.0 and emoji 16.0 data files, Unicode, Inc.

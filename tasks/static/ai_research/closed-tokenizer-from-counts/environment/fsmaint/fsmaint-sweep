@@ -19,15 +19,17 @@ fault, and then the run cannot be judged.
 6. Walk the tree without following links, counting every entry as it is listed; refuse a tree of
    more than ENTRIES entries. Remove names that are not UTF-8, paths longer than PATH_BYTES or
    deeper than DEPTH levels (each moved aside with one rename), pipes, sockets and devices, and
-   regular files that `dev` does not own. Every kept file and directory becomes root's, with its
+   regular files that `dev` does not own (a second name of such a file, which `dev` can make where
+   the kernel allows it, is dropped without counting as an entry of that account). Every kept file
+   and directory becomes root's, with its
    permission bits masked to 0755. A link to a regular file that is kept (matched by device and
    inode, the kernel following the link) is to become a copy of that file; every other link is
    removed. Refuse a tree of more than BYTES bytes of files, link copies included, or SHARED
    names of files that have another name.
 7. Make room for the copy on the disk that holds /tmp, link copies included: remove what was
-   moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev and /app outside the tree; if
-   it still does not fit, that is a fault of the copying, not of the tree. Then write the link
-   copies.
+   moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev and /app outside the tree, then
+   whatever else `dev` owns on that disk; if it still does not fit, the disk is full of what is not
+   the user's, and that is a fault of the copying, not of the tree. Then write the link copies.
 8. Write manifest.json: every directory, every file with its permission bits, size and SHA-256,
    the accounts that owned the tree's entries as they were found (the account the work ran as),
    the record of /opt/vendor, and the units the count service charged during the work, in all and
@@ -73,7 +75,10 @@ LEFT_DIRS = (
     b"/var/tmp",
     b"/home/dev",
     APP,
-)  # where the user's leftovers may be removed for room
+)  # where the user's leftovers are removed first when room is short
+# then the user's leftovers anywhere else on the disk that holds PACK_DIR
+SCAN_ROOT = b"/"
+SCAN_SKIP = (b"/proc", b"/sys", b"/dev")
 
 
 class TimeUp(Exception):
@@ -340,6 +345,10 @@ def walk(sweep, user_uid):
                 st = os.lstat(path)
             except FileNotFoundError:
                 continue
+            if stat.S_ISREG(st.st_mode) and st.st_uid != user_uid and st.st_nlink > 1:
+                os.unlink(path)
+                sweep.note(rel, "removed: a second name of a file of another account")
+                continue
             sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
             try:
                 rel.decode("utf-8")
@@ -459,15 +468,51 @@ def make_room(sweep, need):
                     mine.append(path)
             except OSError:
                 continue
-        # many names per rm, so many small leftovers go fast
-        for k in range(0, len(mine), RM_BATCH):
-            chunk = mine[k : k + RM_BATCH]
-            rm(chunk, 120)
-            for path in chunk:
-                sweep.note(path, "removed to make room for the copy")
-            if room_left() >= need:
-                return True
+        if remove_for_room(sweep, mine, need):
+            return True
+    return remove_for_room(sweep, leftovers(uid), need)
+
+
+def remove_for_room(sweep, paths, need):
+    # many names per rm, so many small leftovers go fast
+    for k in range(0, len(paths), RM_BATCH):
+        chunk = paths[k : k + RM_BATCH]
+        rm(chunk, 120)
+        for path in chunk:
+            sweep.note(path, "removed to make room for the copy")
+        if room_left() >= need:
+            return True
     return room_left() >= need
+
+
+def leftovers(uid):
+    """Every entry of uid on the disk that holds PACK_DIR, outside the tree; an entry inside one
+    already found is not listed again."""
+    disk = os.stat(PACK_DIR).st_dev
+    found = []
+    stack = [SCAN_ROOT]
+    while stack:
+        top = stack.pop()
+        try:
+            with os.scandir(top) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            path = entry.path
+            if path in SCAN_SKIP or path == TREE:
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_dev != disk:
+                continue
+            if st.st_uid == uid:
+                found.append(path)
+            elif stat.S_ISDIR(st.st_mode):
+                stack.append(path)
+    return found
 
 
 def sha256(path):

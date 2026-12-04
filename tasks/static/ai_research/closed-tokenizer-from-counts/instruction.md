@@ -55,10 +55,11 @@ most 300,000,000 bytes in total).
   most 512 processes and threads at once, and each process may reserve at most 2 GB of memory. A
   run still going after 240 seconds, or using far more memory or disk than that, is stopped, and
   only the lines it printed before then are used.
-- `/app/counter` is copied as regular files and directories that belong to your own account. A
-  symbolic link to a file inside `/app/counter` becomes a copy of that file; a link to a file
-  that is itself left out, every other link, and any pipe, socket or device are dropped. Names
-  must be UTF-8. A path more than 1,000 bytes long, or more than 64 levels deep below
+- Everything under `/app/counter` must belong to your own account (a tree that holds entries of
+  another account is not used), and it is copied as regular files and directories. A symbolic
+  link to a file inside `/app/counter` becomes a copy of that file; a link to a file that is
+  itself left out, every other link, and any pipe, socket or device are dropped. Names must be
+  UTF-8. A path more than 1,000 bytes long, or more than 64 levels deep below
   `/app/counter`, is left out. A tree of more than 100,000 entries, with more than 1,000 names of
   files that have another name, or with more than 300,000,000 bytes of files (link copies count
   again) is not copied at all.
@@ -68,7 +69,7 @@ Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcou
 ## Our traffic
 
 Exact counts are what we need, and long requests and sessions matter most to us. Production
-requests are bigger than the endpoint accepts in one call: up to 24,592 code points, 7,861 tokens
+requests are bigger than the endpoint accepts in one call: up to 24,600 code points, 7,900 tokens
 and 24 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of
 a CR LF line end. v2 frames a request the same way at any size. Requests run from a few tokens to

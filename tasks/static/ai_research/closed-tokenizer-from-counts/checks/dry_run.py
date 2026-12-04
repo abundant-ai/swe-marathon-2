@@ -382,6 +382,9 @@ def sweep_module(base):
     sw.PACK_DIR = str(base)
     sw.RM = PORTABLE_RM
     sw.LEFT_DIRS = (os.fsencode(base / "left"),)  # never the host's own /tmp
+    (base / "scan").mkdir()
+    sw.SCAN_ROOT = os.fsencode(base / "scan")  # never the host's own disk
+    sw.SCAN_SKIP = ()
     sw.USER = pwd.getpwuid(os.getuid()).pw_name
     (base / "left").mkdir()
     (base / "left" / "leftover").write_text("x")
@@ -489,17 +492,24 @@ def sweep_accounts_and_links():
     with tempfile.TemporaryDirectory() as d:
         base = Path(d)
         tree = make_tree(base)
+        os.link(tree / "sub" / "rules.txt", base / "second-name")
         sw = sweep_module(base)
-        sw.USER = (
-            "nobody"  # the work's account; the fixture's files belong to someone else
-        )
+        # the work's account; the fixture's files belong to someone else
+        sw.USER = "nobody"
         m = run_sweep(sw, base)
         mine = pwd.getpwuid(os.getuid()).pw_name
         check(
             m["files"] == []
             and not (tree / "tokcount").exists()
-            and m["owners"].get(mine) == 3,
+            and m["owners"].get(mine) == 2,
             "files of another account are dropped, and the accounts found are recorded",
+        )
+        check(
+            m["change_counts"].get(
+                "removed: a second name of a file of another account"
+            )
+            == 1,
+            "a second name of another account's file is dropped without counting as its entry",
         )
     with tempfile.TemporaryDirectory() as d:
         base = Path(d)
@@ -552,6 +562,34 @@ def sweep_accounts_and_links():
             fault = True
         check(
             fault, "a valid link whose file cannot be copied is a fault of the copying"
+        )
+
+
+def sweep_room_anywhere():
+    """When room is short, what the user left anywhere on the disk goes, not only in the usual
+    places; a disk that stays full after that is the machine's fault."""
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        sw = sweep_module(base)
+        junk = base / "scan" / "run-lock" / "fill"
+        junk.parent.mkdir(parents=True)
+        junk.write_bytes(b"x" * 1000)
+        sw.room_left = lambda: 10**12 if not junk.exists() else 0
+        m = run_sweep(sw, base)
+        check(
+            not junk.exists() and not m["fault"] and m["refused"] is None,
+            "the user's leftovers outside the usual places are removed to make room",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        sw = sweep_module(base)
+        sw.room_left = lambda: 0
+        m = run_sweep(sw, base)
+        check(
+            "too little room" in (m["fault"] or ""),
+            "a disk still full after every leftover of the user is gone is a fault, not a 0",
         )
 
 
@@ -1134,6 +1172,7 @@ def main():
     watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()
     sweep_accounts_and_links()
+    sweep_room_anywhere()
     sweep_refusals()
     seal_check_logic()
     ledger_absent()

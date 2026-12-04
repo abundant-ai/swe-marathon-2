@@ -167,13 +167,14 @@ weights are in `task.toml`. Denominators are fixed: a request without an output 
    - walks the tree, counting every entry as it is listed (over 100,000 refuses the tree); moves
      aside names that are not UTF-8 and paths over 1,000 bytes or 64 levels (one rename into
      `/app`); removes pipes, sockets, devices and regular files that `dev` does not own; makes every
-     kept file and directory root's with its mode masked to 0755;
+     kept file and directory root's with its mode masked to 0755 (a second name of another
+     account's file is dropped without counting as that account's entry);
    - resolves every link before any is removed; a link to a kept regular file is to become a copy,
      every other link (to a directory, to nothing, out of the tree, or to a file left out) is
      removed;
    - makes room on the disk that holds `/tmp` for the copy, link copies included (removing what
      was moved aside, then what `dev` left in `/tmp`, `/var/tmp`, `/home/dev` and `/app` outside
-     the tree), then writes the link copies;
+     the tree, then anything else `dev` owns on that disk), then writes the link copies;
    - writes `manifest.json`: every file with its mode, size and SHA-256, the accounts that owned
      the tree's entries, the record of `/opt/vendor`, and the units the service charged during the
      work, in all and per hour (the service's ledger records the time of each charged call).
@@ -227,7 +228,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 119 checks pass, sample gates included |
+| `checks/dry_run.py` | 122 checks pass, sample gates included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread) |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -442,8 +443,8 @@ service's files and process was seen closed in every platform run so far.
   numbered instructions, a message sent in parts, trailing blanks, CR LF, decomposed text; see
   above), and the brief names them. Each rule family switched off alone now lowers the reference
   to 0.80 or less, except one emoji family (0.87), whose effect on counts is small with v2's
-  vocabulary in any traffic; the brief's size bounds are the sample's maxima (24,592 code points,
-  7,861 tokens, 24 messages).
+  vocabulary in any traffic; the brief's size bounds sit just above the sample's maxima (24,600
+  code points, 7,900 tokens, 24 messages).
 - A counter that uses only the team's corpus: a byte-level BPE trained by v2's own trainer and
   tie-break on the corpus, with v2's rules given exactly, scores 0.121 (0.182 with the corpus
   reweighted to v2's training mix of languages).
@@ -485,12 +486,24 @@ service's files and process was seen closed in every platform run so far.
 - Packaging also checks that the counter the checker's agreement stage proves is the solution's
   own, and runs `checks/dry_run.py` with its sample gates.
 - This README no longer states rule details beyond the rule families.
-- Checks run: `checks/dry_run.py` 119 of 119; the agreement stage on this sample (both
+- An independent review of the exact bundle bytes against the separate-checking and hygiene
+  rules found, and this version fixes: the brief's size bounds equal to the sample's maxima (one
+  of them an expected count; now rounded up); a disk filled by `dev` outside the places the
+  collect step cleared, which turned a weak counter's 0 into an unjudged run (the collect step
+  now removes anything `dev` owns on that disk before calling the disk full); a second name of
+  another account's file, which `dev` can make where the kernel allows it, voiding the run (now
+  dropped without counting); the reference's files owned by whoever runs it (now `dev`'s); the
+  brief saying files of another account are not copied while the checker does not judge such a
+  tree (the brief now states the requirement); the provenance of two code releases given by
+  commit in one place and by release in another; docstrings of the agreement stage naming inputs
+  that do not ship; a rule case whose expected count was never checked.
+- Checks run: `checks/dry_run.py` 122 of 122; the agreement stage on this sample (both
   implementations 2,500 of 2,500, 51 rule cases, 20,000 fuzzed requests, 0 differences); ruff
-  0.17.6 check and format clean; packaging twice gives `80ff3528d04f` (80 files, 21.79 MB).
+  0.17.6 check and format clean; packaging twice gives the bundle hash recorded below.
 - Still open before any solver run: the process-statistics measurement on the built image; the
   third version's platform runs (both images, reference twice, empty run twice, the two new seal
   routes).
 - Category: boxed Library Reproduction (the deliverable and the grade are an exact rebuild of a
   closed component; the experiment design is the means), by an independent three-judge ruling,
   2-1. The repository folder and the task's registered name stay as they are for now.
+- Bundle: `10999345f1f7` (80 files, 21.79 MB), packaged twice to the same hash.
