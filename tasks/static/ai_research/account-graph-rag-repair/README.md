@@ -12,6 +12,9 @@ export (about 43,500 CRM records, mostly prospects), one night's change feed (ab
 1,700 of them CRM merges) and 250 checked answers. Grading runs the repaired service on a different
 company's records through five nights of changes.
 
+**Status: retired.** Version 3 on this branch is kept as a record and is not published. The published
+version 2 gets no further runs. The reasons are at the end of the Development log.
+
 This README and the `checks/` and `scripts/` folders are author notes and tools; none of them is
 shipped to the agent or the grader.
 
