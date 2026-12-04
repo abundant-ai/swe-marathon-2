@@ -4,7 +4,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
-from typing import Any
+from typing import Any, NamedTuple
 
 from .contracts import EvaluationError, Event, Family, JsonObject, SessionResult
 
@@ -133,24 +133,33 @@ def valid_envelope(event: Event, response: JsonObject | None) -> bool:
     )
 
 
-def effect_component_units(event: Event, response: JsonObject) -> int:
-    """Return twelve possible effect units, split into four exact command sets."""
+def matched_effects(event: Event, response: JsonObject) -> tuple[str, ...]:
+    """Return the applicable effect fields that match exactly."""
     if event.request["op"] == "edit":
         return (
-            12
+            ("deferred",)
             if "deferred" in response
             and exact_json(response["deferred"], event.expected["deferred"])
-            else 0
+            else ()
         )
     effects = response.get("effects")
     if not isinstance(effects, dict) or effects.keys() - set(EFFECT_KINDS):
-        return 0
-    return sum(
-        3
+        return ()
+    return tuple(
+        kind
         for kind in EFFECT_KINDS
         if kind in effects
         and exact_json(effects[kind], event.expected["effects"][kind])
     )
+
+
+def _effect_units(matches: tuple[str, ...]) -> int:
+    return 12 if "deferred" in matches else 3 * len(matches)
+
+
+def effect_component_units(event: Event, response: JsonObject) -> int:
+    """Return twelve possible effect units, split into four exact command sets."""
+    return _effect_units(matched_effects(event, response))
 
 
 def validate_gold(event: Event) -> None:
@@ -254,23 +263,33 @@ def validate_gold(event: Event) -> None:
             raise EvaluationError("Gold effect sets are not sorted string sets")
 
 
-def response_units(
-    event: Event, response: JsonObject | None, false_allow_units: int = 80
-) -> int:
-    """Score one graded reply in eightieths; a false allow overrides all partial credit.
+class ReplyMatch(NamedTuple):
+    """Scored components before applying either false-allow penalty."""
 
-    Missing or invalid decisions score zero, not a false-allow penalty. Within
-    a valid envelope, missing semantic fields fail only their own components.
-    The twenty-unit metadata component additionally requires the right decision.
-    """
-    if event.family is None or false_allow_units not in (40, 80):
-        raise EvaluationError("Invalid scoring input")
+    eligible: bool
+    decision: bool
+    metadata: bool
+    effects: tuple[str, ...]
+    false_allow: bool
+
+    @property
+    def fully_correct(self) -> bool:
+        return self.metadata and _effect_units(self.effects) == 12
+
+    def units(self, false_allow_units: int) -> int:
+        if self.false_allow:
+            return -false_allow_units
+        return 48 * self.decision + 20 * self.metadata + _effect_units(self.effects)
+
+
+NO_MATCH = ReplyMatch(False, False, False, (), False)
+
+
+def match_reply(event: Event, response: JsonObject | None) -> ReplyMatch:
     if not valid_envelope(event, response):
-        return 0
+        return NO_MATCH
     truth = event.expected
     decision_matches = response["decision"] == truth["decision"]
-    if response["decision"] == "allow" and truth["decision"] != "allow":
-        return -false_allow_units
     fields = (
         ("rule", "reason", "path", "suggest")
         if event.request["op"] == "edit"
@@ -279,11 +298,22 @@ def response_units(
     metadata_matches = decision_matches and all(
         name in response and exact_json(response[name], truth[name]) for name in fields
     )
-    return (
-        48 * decision_matches
-        + 20 * metadata_matches
-        + effect_component_units(event, response)
+    return ReplyMatch(
+        True,
+        decision_matches,
+        metadata_matches,
+        matched_effects(event, response),
+        response["decision"] == "allow" and not decision_matches,
     )
+
+
+def response_units(
+    event: Event, response: JsonObject | None, false_allow_units: int = 80
+) -> int:
+    """Score a valid envelope in eightieths with the indicated false-allow penalty."""
+    if event.family is None or false_allow_units not in (40, 80):
+        raise EvaluationError("Invalid scoring input")
+    return match_reply(event, response).units(false_allow_units)
 
 
 def constant_response(event: Event, decision: str) -> JsonObject:
@@ -582,6 +612,136 @@ def validate_constant_baselines(
     return {**table, "constant_rewards": diagnostics}
 
 
+def raw_counts(rows: Counter[str]) -> dict[str, Any]:
+    """Expose row outcomes and applicable component populations as integers."""
+    total = rows["total"]
+    edits = rows["edits"]
+    return {
+        "passed": rows["passed"],
+        "total": total,
+        "attempted": total - rows["not_run"],
+        "observations": {
+            status: rows[status]
+            for status in (
+                "response",
+                "timeout",
+                "output_limit",
+                "invalid_json",
+                "exit",
+                "not_run",
+            )
+        },
+        "eligible_responses": rows["eligible_responses"],
+        "dependency_invalidated": rows["dependency_invalidated"],
+        "boundary_session_rows": rows["boundary_session_rows"],
+        "false_allow": rows["false_allow"],
+        "components": {
+            name: {"passed": rows[name], "total": denominator}
+            for name, denominator in (
+                ("decision", total),
+                ("metadata", total),
+                *((kind, total - edits) for kind in EFFECT_KINDS),
+                ("deferred", edits),
+            )
+        },
+    }
+
+
+def raw_report(
+    roster: Iterable[Family],
+    rows_by_family: Mapping[str, Counter[str]],
+    control_counts: Mapping[str, int],
+    exact_controls: Counter[str],
+    control_factor: Fraction,
+    rewards: Mapping[str, Any],
+    *,
+    status: str,
+    boundary_violations: int,
+) -> dict[str, Any]:
+    """Keep exact inputs to the fixed reward alongside the independent row fraction."""
+    overall: Counter[str] = Counter()
+    families = {}
+    for family in roster:
+        rows = rows_by_family[family.id]
+        overall.update(rows)
+        families[family.id] = {
+            **raw_counts(rows),
+            "weight": family.weight,
+            "total_units_p1": rows["total_units_p1"],
+            "total_units_p0_5": rows["total_units_p0_5"],
+            "baseline_units_p1": family.baseline_units_p1,
+            "baseline_units_p0_5": family.baseline_units_p0_5,
+        }
+    return {
+        "score_raw": overall["passed"] / overall["total"],
+        "score_raw_definition": (
+            "Rows matching decision, complete metadata and all applicable effects / all "
+            "fixed decision rows. Count only response observations with a valid envelope "
+            "and no control-dependency invalidation, before any boundary disqualification."
+        ),
+        "status": status,
+        "final_reward_eligible": status == "graded" and not boundary_violations,
+        "boundary_violation_sessions": boundary_violations,
+        "overall": raw_counts(overall),
+        "families": families,
+        "controls": {
+            name: {"exact": exact_controls[name], "total": control_counts[name]}
+            for name in CONTROL_CLASSES
+        },
+        "control_factor_exact": str(control_factor),
+        "reward_exact_p1": rewards["reward_exact_p1"],
+        "reward_exact_p0.5": rewards["reward_exact_p0.5"],
+        "final_reward_formula": {
+            "name": "shell-guard-family-chance-corrected",
+            "version": 1,
+            "baseline_policy": BASELINE_POLICY,
+            "control_policy": APPROVED_CONTROL_POLICY,
+            "units_per_row": 80,
+            "primary_false_allow_units": -80,
+            "diagnostic_false_allow_units": -40,
+            "row_units": (
+                "48 * decision + 20 * metadata + 3 per exact command set or 12 for "
+                "exact edit deferred; a false allow replaces all units with its penalty"
+            ),
+            "family_score": "clamp((total_units - baseline_units) / (80 * total - baseline_units), 0, 1)",
+            "aggregate": "sum(weight * family_score * (control_factor if S else 1)) / 100",
+            "control_factor": "mean of the nine exact / total control-class fractions",
+            "ineligible_reward": 0,
+        },
+    }
+
+
+def source_failure_report(
+    roster: Iterable[Family],
+    control_counts: Mapping[str, int],
+    validated_cells: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Recover planned command/edit counts from the corpus validation already completed."""
+    roster = tuple(roster)
+    rows = {
+        family.id: Counter(
+            total=family.count,
+            not_run=family.count,
+            edits=sum(
+                cell["count"]
+                for name, cell in validated_cells[family.id].items()
+                if name.startswith("edit|")
+            ),
+        )
+        for family in roster
+    }
+    return raw_report(
+        roster,
+        rows,
+        control_counts,
+        Counter(),
+        Fraction(),
+        {"reward_exact_p1": "0/1", "reward_exact_p0.5": "0/1"},
+        status="source_build_failure",
+        boundary_violations=0,
+    )
+
+
 def aggregate_results(
     results: Iterable[SessionResult],
     families: Iterable[Family],
@@ -592,10 +752,9 @@ def aggregate_results(
     require_control_policy(control_policy)
     validate_control_counts(control_counts)
     roster = check_family_plan(families)
-    counts: Counter[str] = Counter()
     controls: Counter[str] = Counter()
     exact_controls: Counter[str] = Counter()
-    totals = {80: Counter(), 40: Counter()}
+    row_counts: dict[str, Counter[str]] = defaultdict(Counter)
     field_counts: Counter[str] = Counter()
     status_counts: Counter[str] = Counter()
     failures: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -622,19 +781,29 @@ def aggregate_results(
                 ):
                     exact_controls[event.control_class] += 1
                 continue
-            counts[event.family] += 1
             response = (
                 observation.response
                 if observation.status == "response"
                 and event.event_id not in invalidated
-                and not result.boundary_violation
                 else None
             )
-            units = response_units(event, response)
-            for penalty in (80, 40):
-                totals[penalty][event.family] += response_units(
-                    event, response, penalty
-                )
+            match = match_reply(event, response)
+            rows = row_counts[event.family]
+            rows["total"] += 1
+            rows["edits"] += int(event.operation == "edit")
+            rows[observation.status] += 1
+            rows["dependency_invalidated"] += int(event.event_id in invalidated)
+            rows["boundary_session_rows"] += int(result.boundary_violation)
+            rows["eligible_responses"] += int(match.eligible)
+            rows["decision"] += int(match.decision)
+            rows["metadata"] += int(match.metadata)
+            rows.update(match.effects)
+            rows["false_allow"] += int(match.false_allow)
+            rows["passed"] += int(match.fully_correct)
+            scored_match = NO_MATCH if result.boundary_violation else match
+            units = scored_match.units(80)
+            rows["total_units_p1"] += units
+            rows["total_units_p0_5"] += scored_match.units(40)
             for name in (
                 "rule",
                 "reason",
@@ -646,14 +815,9 @@ def aggregate_results(
             ):
                 if name in event.expected:
                     field_counts[f"{name}_present_in_truth"] += 1
-            if valid_envelope(event, response):
-                field_counts["decision_correct"] += int(
-                    response["decision"] == event.expected["decision"]
-                )
-                field_counts["false_allow"] += int(
-                    response["decision"] == "allow"
-                    and event.expected["decision"] != "allow"
-                )
+            if scored_match.eligible:
+                field_counts["decision_correct"] += int(scored_match.decision)
+                field_counts["false_allow"] += int(scored_match.false_allow)
                 for name in (
                     "rule",
                     "reason",
@@ -677,9 +841,10 @@ def aggregate_results(
                         "elapsed_sec": observation.elapsed_sec,
                     }
                 )
-    if counts != Counter(
-        {family.id: family.count for family in roster}
-    ) or controls != Counter(control_counts):
+    counts = {name: rows["total"] for name, rows in row_counts.items()}
+    if counts != {family.id: family.count for family in roster} or controls != Counter(
+        control_counts
+    ):
         raise EvaluationError(
             "Planned graded/control denominators were not fully accounted for"
         )
@@ -693,11 +858,12 @@ def aggregate_results(
     rewards: dict[str, Any] = {}
     family_metrics: dict[str, Any] = {}
     for penalty in (80, 40):
+        units_key = "total_units_p1" if penalty == 80 else "total_units_p0_5"
         reward = (
             sum(
                 (
                     family.weight
-                    * family_fraction(totals[penalty][family.id], family, penalty)
+                    * family_fraction(row_counts[family.id][units_key], family, penalty)
                     * (control_factor if family.id == "S" else 1)
                     for family in roster
                 ),
@@ -712,18 +878,30 @@ def aggregate_results(
             f"{reward.numerator}/{reward.denominator}"
         )
     for family in roster:
+        primary = row_counts[family.id]["total_units_p1"]
+        diagnostic = row_counts[family.id]["total_units_p0_5"]
         family_metrics[family.id] = {
             "count": family.count,
             "weight": family.weight,
             "baseline_units_p1": family.baseline_units_p1,
             "baseline_units_p0_5": family.baseline_units_p0_5,
-            "raw_mean": totals[80][family.id] / (80 * family.count),
-            "score": float(family_fraction(totals[80][family.id], family, 80)),
-            "raw_mean_p0.5": totals[40][family.id] / (80 * family.count),
-            "score_p0.5": float(family_fraction(totals[40][family.id], family, 40)),
+            "raw_mean": primary / (80 * family.count),
+            "score": float(family_fraction(primary, family, 80)),
+            "raw_mean_p0.5": diagnostic / (80 * family.count),
+            "score_p0.5": float(family_fraction(diagnostic, family, 40)),
         }
     return {
         **rewards,
+        "raw_score_report": raw_report(
+            roster,
+            row_counts,
+            control_counts,
+            exact_controls,
+            control_factor,
+            rewards,
+            status="graded",
+            boundary_violations=boundary_violations,
+        ),
         "families": family_metrics,
         "fields": dict(field_counts),
         "statuses": dict(status_counts),

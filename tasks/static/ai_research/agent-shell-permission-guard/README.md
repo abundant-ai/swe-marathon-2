@@ -246,3 +246,20 @@ observations and inert files; no Linux boundary was exercised. Pinned Ruff
 formatting and lint passed. Independent re-review accepted the corrected quota
 source within this scope. Live capacity, scheduling and the other runtime gates
 remain unproved.
+
+The verifier now records how many of the 3,600 decision rows earned full
+credit after transport and control-dependency checks. It writes that fraction,
+the component counts and the inputs to both reward calculations to
+`/logs/verifier/score_raw.json`. The raw fraction precedes the boundary
+disqualification. A candidate source or build failure records zero attempts.
+The verifier binds its output directory before clearing stale scores and
+checks that the runner still sees that directory before completing the grade.
+A failed or interrupted publication clears its score files through the same
+directory descriptor. Independent re-review accepted the publication repair.
+The combined bounded suite passed 99 inert checks, including 20 raw-score and
+publication cases and four comparisons against the previous scorer. Existing
+metrics and reward bytes matched on complete, mixed, boundary-failure and
+unrun synthetic sessions. The run used 3.047 seconds of child CPU, 3.220 seconds
+wall time and 127.3 MB peak resident memory; source bytes were unchanged.
+These are local mocked checks. Native build, transfer, isolation and platform
+baseline evidence remain outstanding.

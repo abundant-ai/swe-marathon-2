@@ -3,11 +3,13 @@
 import argparse
 import json
 import os
+import secrets
 import signal
 import stat
 import sys
-import tempfile
-from dataclasses import replace
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,36 +35,79 @@ from verifier.sandbox import (
     run_build,
     unmount_build_volume,
 )
-from verifier.scoring import aggregate_results
+from verifier.scoring import aggregate_results, source_failure_report
 
 
-def trusted_directory(path: Path) -> None:
-    """Close a runner-created log directory before any candidate process can run."""
-    path.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+@dataclass(frozen=True)
+class ScoredVerificationResult(VerificationResult):
+    """Hold aggregate counts in memory until isolation cleanup succeeds."""
+
+    raw_score: dict[str, Any]
+    details: dict[str, Any]
+
+
+LOGS_ROOT = Path("/logs")
+LOG_OWNER_UID = 0
+# The verifier process owns one rollback descriptor until exit. A repeated
+# in-process grade replaces it after binding and invalidating its own output.
+_retained_rollback_fd: int | None = None
+
+
+@contextmanager
+def log_directory(name: Path | str, parent: int | None = None) -> Iterator[int]:
+    """Open an image/runner-owned directory without following its final component."""
+    descriptor = os.open(
+        name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+    )
     try:
         information = os.fstat(descriptor)
-        if not stat.S_ISDIR(information.st_mode):
-            raise EvaluationError("Protected output is not a directory")
-        os.fchown(descriptor, 0, 0)
-        os.fchmod(descriptor, 0o700)
-    finally:
+        if not stat.S_ISDIR(information.st_mode) or information.st_uid != LOG_OWNER_UID:
+            raise EvaluationError("Untrusted log directory owner or type")
+        if parent is None and information.st_mode & 0o022:
+            raise EvaluationError("Untrusted write access to log parent")
+        yield descriptor
+    except BaseException as original:
+        try:
+            os.close(descriptor)
+        except BaseException as close_error:  # noqa: BLE001 - preserve the original interruption.
+            original.add_note(f"Log directory close reported {close_error!r}")
+        raise
+    else:
         os.close(descriptor)
 
 
-def remove_rewards(logs: Path) -> None:
-    """Remove both recognized reward formats so an error cannot leave stale credit."""
-    for name in ("reward.txt", "reward.json"):
-        path = logs / name
+def require_log_binding(parent: int, name: str, child: int) -> None:
+    """Verify that the runner-facing path still designates the two open directories."""
+    if not os.path.samestat(
+        os.stat(LOGS_ROOT, follow_symlinks=False), os.fstat(parent)
+    ):
+        raise EvaluationError("Runner log parent changed")
+    if not os.path.samestat(
+        os.stat(name, dir_fd=parent, follow_symlinks=False), os.fstat(child)
+    ):
+        raise EvaluationError("Runner log directory changed")
+
+
+def harden_directory(descriptor: int) -> None:
+    os.fchown(descriptor, 0, 0)
+    os.fchmod(descriptor, 0o700)
+
+
+def remove_rewards(logs: int) -> None:
+    """Invalidate every published score, even if one stale path cannot be removed."""
+    failure = None
+    for name in ("reward.txt", "reward.json", "score_raw.json"):
         try:
-            if path.is_dir() and not path.is_symlink():
-                raise EvaluationError("Reward path unexpectedly names a directory")
-            path.unlink(missing_ok=True)
+            os.unlink(name, dir_fd=logs)
+        except FileNotFoundError:
+            continue
         except OSError as error:
-            raise EvaluationError("Cannot remove stale reward output") from error
+            failure = error
+    if failure is not None:
+        raise EvaluationError("Cannot remove stale score output") from failure
 
 
-def write_output(path: Path, value: Any, is_json: bool = True) -> None:
+def write_output(logs: int, name: str, value: Any, is_json: bool = True) -> None:
     """Atomically publish a bounded root-owned result in a protected directory."""
     text = (
         json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, indent=2)
@@ -70,15 +115,24 @@ def write_output(path: Path, value: Any, is_json: bool = True) -> None:
         if is_json
         else str(value) + "\n"
     )
-    descriptor, temporary = tempfile.mkstemp(prefix=".output-", dir=path.parent)
+    temporary = ".output-" + secrets.token_hex(16)
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=logs,
+    )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary, name, src_dir_fd=logs, dst_dir_fd=logs)
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        try:
+            os.unlink(temporary, dir_fd=logs)
+        except FileNotFoundError:
+            pass
 
 
 def package_stage(tests_root: Path) -> str:
@@ -118,7 +172,7 @@ def corpus_for_image(tests_root: Path) -> Corpus:
     return corpus
 
 
-def verify(context: VerificationContext) -> VerificationResult:
+def verify(context: VerificationContext) -> ScoredVerificationResult:
     """Check trusted prerequisites, build source and aggregate every planned conversation.
 
     Candidate faults produce a valid result with fixed denominators. Missing
@@ -198,8 +252,14 @@ def verify(context: VerificationContext) -> VerificationResult:
             {"reward_p1": 0.0, "reward_p0.5": 0.0, "candidate_failure": str(error)}
         )
         checks.append(CheckResult("source-build", "failed", str(error), {}))
-        write_output(context.logs_root / "metrics.json", metrics)
-        return VerificationResult(False, tuple(checks), {"reward": 0.0})
+        raw_score = source_failure_report(
+            corpus.families,
+            corpus.manifest["control_counts"],
+            corpus_metrics["constant_baselines"]["cells"],
+        )
+        return ScoredVerificationResult(
+            False, tuple(checks), {"reward": 0.0}, raw_score, metrics
+        )
     finally:
         if build_tree is not None:
             unmount_build_volume(build_tree)
@@ -210,6 +270,7 @@ def verify(context: VerificationContext) -> VerificationResult:
         corpus.manifest["control_policy"],
         corpus.manifest["control_counts"],
     )
+    raw_score = scoring.pop("raw_score_report")
     metrics.update(scoring)
     reward = float(scoring["reward_p1"])
     checks.append(
@@ -220,13 +281,94 @@ def verify(context: VerificationContext) -> VerificationResult:
             {"reward": reward},
         )
     )
-    write_output(context.logs_root / "metrics.json", metrics)
-    return VerificationResult(reward == 1.0, tuple(checks), {"reward": reward})
+    return ScoredVerificationResult(
+        reward == 1.0, tuple(checks), {"reward": reward}, raw_score, metrics
+    )
 
 
 def expired(signum: int, frame: Any) -> None:
     """Invalidate a verifier deadline, never converting unexecuted work to zeros."""
     raise EvaluationError("Verifier deadline expired before complete accounting")
+
+
+@contextmanager
+def score_transaction(logs: int) -> Iterator[int]:
+    """Roll back an incomplete grade on ordinary errors and catchable interruptions."""
+    global _retained_rollback_fd
+    complete = False
+    rollback = logs
+    try:
+        remove_rewards(logs)
+        rollback = os.dup(logs)
+        previous = _retained_rollback_fd
+        _retained_rollback_fd = rollback
+        if previous is not None:
+            os.close(previous)
+        yield rollback
+        complete = True
+    finally:
+        if not complete:
+            original = sys.exception()
+            try:
+                try:
+                    signal.alarm(0)
+                finally:
+                    remove_rewards(rollback)
+            except BaseException as cleanup_error:
+                if original is None:
+                    raise
+                original.add_note(f"Score rollback reported {cleanup_error!r}")
+
+
+def grade_and_publish(tests_root: Path, parent: int, logs: int) -> None:
+    """Publish through the bound verifier directory after candidate isolation ends."""
+    with log_directory("artifacts", parent) as artifacts:
+        require_log_binding(parent, "artifacts", artifacts)
+        harden_directory(artifacts)
+    metadata = platform_metadata()
+    print(
+        json.dumps({"verifier_infrastructure": metadata}, sort_keys=True),
+        file=sys.stderr,
+        flush=True,
+    )
+    write_output(logs, "infrastructure.json", metadata)
+    context = VerificationContext(
+        tests_root,
+        Path("/var/lib/guard-handoff"),
+        Path("/work/run"),
+        LOGS_ROOT / "verifier",
+    )
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(context.outer_timeout_sec)
+    require_platform_metadata(metadata)
+    package_stage(tests_root)
+    configured_parent = parse_json((tests_root / "package-stage.json").read_bytes())[
+        "delegated_cgroup_parent"
+    ]
+    if configured_parent is not None:
+        context = replace(context, cgroup_root=Path(configured_parent))
+    with owned_cgroup_root(context.cgroup_root) as owned:
+        result = verify(replace(context, cgroup_root=owned))
+    require_log_binding(parent, "verifier", logs)
+    write_output(logs, "metrics.json", result.details)
+    write_output(
+        logs,
+        "checks.json",
+        [
+            {
+                "requirement": item.requirement,
+                "status": item.status,
+                "explanation": item.explanation,
+                "measurements": dict(item.measurements),
+            }
+            for item in result.checks
+        ],
+    )
+    write_output(logs, "score_raw.json", result.raw_score)
+    require_log_binding(parent, "verifier", logs)
+    write_output(logs, "reward.txt", result.metrics["reward"], is_json=False)
+    signal.alarm(0)
+    require_log_binding(parent, "verifier", logs)
 
 
 def main() -> int:
@@ -239,64 +381,43 @@ def main() -> int:
         corpus = corpus_for_image(tests_root)
         print(json.dumps(corpus.validate(), sort_keys=True))
         return 0
-    metadata = platform_metadata()
-    print(
-        json.dumps({"verifier_infrastructure": metadata}, sort_keys=True),
-        file=sys.stderr,
-        flush=True,
-    )
-    logs = Path("/logs/verifier")
-    trusted_directory(logs)
-    trusted_directory(Path("/logs/artifacts"))
-    remove_rewards(logs)
-    write_output(logs / "infrastructure.json", metadata)
-    work = Path("/work/run")
-    context = VerificationContext(
-        tests_root, Path("/var/lib/guard-handoff"), work, logs
-    )
-    signal.signal(signal.SIGALRM, expired)
-    signal.alarm(context.outer_timeout_sec)
     try:
-        require_platform_metadata(metadata)
-        package_stage(tests_root)
-        configured_parent = parse_json(
-            (tests_root / "package-stage.json").read_bytes()
-        )["delegated_cgroup_parent"]
-        if configured_parent is not None:
-            context = replace(context, cgroup_root=Path(configured_parent))
-        with owned_cgroup_root(context.cgroup_root) as owned:
-            result = verify(replace(context, cgroup_root=owned))
-        write_output(
-            logs / "checks.json",
-            [
-                {
-                    "requirement": item.requirement,
-                    "status": item.status,
-                    "explanation": item.explanation,
-                    "measurements": dict(item.measurements),
-                }
-                for item in result.checks
-            ],
-        )
-        write_output(logs / "reward.txt", result.metrics["reward"], is_json=False)
+        with ExitStack() as directories:
+            parent = directories.enter_context(log_directory(LOGS_ROOT))
+            logs = directories.enter_context(log_directory("verifier", parent))
+            require_log_binding(parent, "verifier", logs)
+            hardened = False
+            try:
+                # Release the ordinary handles inside the transaction. The
+                # independent rollback handle survives even a consuming close error.
+                with score_transaction(logs) as rollback, directories.pop_all():
+                    harden_directory(logs)
+                    hardened = True
+                    grade_and_publish(tests_root, parent, logs)
+            except Exception as error:
+                if hardened:
+                    write_output(
+                        rollback,
+                        "metrics.json",
+                        {
+                            "valid": False,
+                            "infrastructure_error": type(error).__name__,
+                            "detail": str(error)[:1000],
+                            **(
+                                {"cleanup_notes": error.__notes__}
+                                if getattr(error, "__notes__", None)
+                                else {}
+                            ),
+                        },
+                    )
+                raise
         return 0
-    except Exception as error:  # noqa: BLE001 - all infrastructure failures must remove rewards.
-        remove_rewards(logs)
-        write_output(
-            logs / "metrics.json",
-            {
-                "valid": False,
-                "infrastructure_error": type(error).__name__,
-                "detail": str(error)[:1000],
-            },
-        )
+    except Exception as error:  # noqa: BLE001 - a trusted path or grading failure invalidates the trial.
         print(
             f"Verification could not establish a valid result: {type(error).__name__}",
             file=sys.stderr,
         )
         return 1
-    finally:
-        signal.alarm(0)
 
 
 if __name__ == "__main__":
