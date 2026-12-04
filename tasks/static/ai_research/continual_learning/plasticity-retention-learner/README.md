@@ -2003,3 +2003,31 @@ Reference solution completed and uploaded as version 14:
 - `REPORT.md` and `PROGRESS.md` rewritten from those numbers.
 - `python -m pytest checks -q`: 43 passed. Ruff clean.
 - `scripts/package.py`, then upload; oracle trial 56 queued on version 14.
+
+### 2026-12-04 (forty-fourth entry)
+
+Finished trials:
+
+- Main task version 14, oracle trial 56 (new reference solution):
+  plasticity 0.582, 0.589, 0.592; retention 0.252, 0.261, 0.251; reward
+  0.387 with a full development record; 529 to 574 s per stream.
+- `…-c11-cbp-replay-resnet18`: plasticity 0.733, 0.665, 0.650; retention
+  0.185, 0.155, 0.163; raw score 0.338; 1,437 to 1,653 s of 3,600.
+- ResNet-18 task, gpt-6.2-sol (trial 1): plasticity 0.804, 0.806, 0.779;
+  retention 0.549, 0.497, 0.646; reward 0.669; 659 to 749 s of 1,800. Its
+  store holds about 300 images per class at 4 bits per pixel. The allowance
+  is four times the network, and ResNet-18 is about 45 MB, so the one
+  network-sized slot Adam does not need holds most of the training set. The
+  ResNet-18 variant's allowance is therefore far looser than the small
+  CNN's.
+- `…-nostore`, gpt-6.2-sol (trial 3): plasticity 0.658, 0.656, 0.637;
+  retention 0.213, 0.154, 0.183; reward 0.344; 251 to 270 s. Its report
+  describes replay of synthetic features: the convolutions are frozen after
+  320 batches, per-class means and a pooled covariance sketch are kept in
+  feature space, and 128 sampled features per step train the dense layers.
+  No examples are stored, so the added rule was followed, and retention
+  without stored examples is not 0.
+
+Trials 4 of the ResNet-18 and `…-nostore` tasks (deepseek, three minutes,
+reward 1.0) are Oddish's own `verifier_explain` analysis jobs, not agent
+runs on the task.
