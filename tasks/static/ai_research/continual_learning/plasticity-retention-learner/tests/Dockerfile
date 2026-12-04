@@ -10,6 +10,9 @@ RUN find /etc/apt -type f \( -name '*.sources' -o -name '*.list' \) \
 COPY private/pyproject.toml private/uv.lock /opt/project/
 RUN UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never \
     uv sync --project /opt/project --frozen --group dev --no-cache
+# The source review's client. The learner's own environment does not have it.
+RUN uv pip install --python /opt/venv/bin/python --no-cache \
+    "pydantic-ai-slim[openai]==2.68.0" "openai==3.49.0"
 COPY private/plasticity_retention_runtime/ /opt/venv/lib/python3.12/site-packages/plasticity_retention_runtime/
 # The learner runs as this user. It can read the worker script and the copy of
 # the submitted package, and write only in the folder it is given.

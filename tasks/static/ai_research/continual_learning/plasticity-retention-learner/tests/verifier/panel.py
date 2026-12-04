@@ -159,3 +159,44 @@ def contract_stream(seed: int = 0, like: StreamConfig | None = None) -> Stream:
         time_limit_seconds=300.0,
     )
     return build_stream(config, dataset)
+
+
+def marker_stream(like: StreamConfig, seed: int = 2) -> Stream:
+    """Build a short stream in which every training image is unique noise.
+
+    No two images share structure, so a statistic accumulated over many of
+    them resembles none of them, while a kept copy of one matches it.
+
+    Args:
+        like: A private stream's configuration to imitate.
+        seed: Seed for the images and the stream.
+
+    Returns:
+        A five-task stream of two new classes per task for the template's
+        network, on 2,000 independent uniform-noise images.
+    """
+    rng = np.random.default_rng([seed, 98])
+    shape = (3, 32, 32)
+    train_x = rng.integers(0, 256, size=(2000, *shape), dtype=np.uint8)
+    train_y = np.arange(2000, dtype=np.int64) % 10
+    test_x = rng.integers(0, 256, size=(200, *shape), dtype=np.uint8)
+    test_y = np.arange(200, dtype=np.int64) % 10
+    dataset = Dataset("markers", train_x, train_y, test_x, test_y, 10)
+    config = StreamConfig(
+        name="markers",
+        dataset="markers",
+        kind="class_incremental",
+        n_tasks=5,
+        class_pattern=(2,),
+        n_outputs=max(like.n_outputs, 10),
+        examples_per_task=480,
+        batch_size=16,
+        family=like.family,
+        hidden_sizes=like.hidden_sizes,
+        conv_channels=like.conv_channels,
+        conv_kernel=like.conv_kernel,
+        length_jitter=0.0,
+        seed=seed,
+        time_limit_seconds=300.0,
+    )
+    return build_stream(config, dataset)

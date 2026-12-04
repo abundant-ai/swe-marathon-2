@@ -18,6 +18,8 @@ from verifier.registry import REGISTRY
 from verifier.scoring import final_reward
 
 WORKER_USER = "learner"
+# The reward is 0 unless every one of these requirements passes.
+GATE = ("interface", "resume", "no_storage", "source_review")
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -77,7 +79,7 @@ def verify(context: VerificationContext) -> VerificationResult:
             )
             continue
         results[check.requirement] = check.run(context)
-    gate = all(results[name].status == "passed" for name in ("interface", "resume"))
+    gate = all(results[name].status == "passed" for name in GATE)
     accuracy = float(results["streams"].metrics.get("accuracy", 0.0))
     record = float(results["development_record"].metrics.get("share", 0.0))
     metrics = {

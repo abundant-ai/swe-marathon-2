@@ -2151,3 +2151,53 @@ Findings:
 
 A version-15 proposal built on `c100-5x20-few` was put to the author for
 review. Nothing is built yet.
+
+### 2026-12-04 (fiftieth entry)
+
+Author decisions on the version-15 proposal: the stream draws about 100
+passes from 500 images per task; the evaluation includes a source-reading
+judge; the stated time allowance is 1,800 s and twice that is enforced.
+
+Seed check of the chosen stream (plain Adam, accuracy on incoming examples
+by fifth; a fresh network stays at 0.76 to 0.82):
+
+| Stream seed | 1st | 2nd | 3rd | 4th | 5th |
+| --- | --- | --- | --- | --- | --- |
+| 21 | 0.746 | 0.732 | 0.267 | 0.000 | 0.000 |
+| 7401 | 0.773 | 0.594 | 0.583 | 0.035 | 0.000 |
+| 7402 | 0.809 | 0.646 | 0.354 | 0.210 | 0.258 |
+| 7403 | 0.785 | 0.815 | 0.385 | 0.000 | 0.000 |
+
+Built so far, with local tests (14 end-to-end verifier tests and 8 unit
+tests of the review code pass on CPU):
+
+- Streams: `examples_per_task` 49,920 and `images_per_task` 500 in
+  `scripts/panel.json` and `environment/resources/streams.json`;
+  `time_limit_seconds` 1,800.
+- `tests/verifier/runner.py`: `enforced_seconds` stops a stream at
+  `TIME_ENFORCEMENT_FACTOR` (2) times the stated allowance.
+- `common/plasticity_retention_runtime/spec.py`: the state allowance is four
+  times the network plus 64 KiB; the part for 200 stored examples is gone.
+- New requirement `no_storage` (`tests/verifier/checks/test_no_storage.py`):
+  the learner runs on a short stream of unique noise images
+  (`marker_stream`), and every tensor of its last saved file outside the
+  network is cut into rows and correlated with every delivered image at
+  32, 16 and 8 pixels, in colour and grey. A row above 0.8 fails. Tensors
+  with a network parameter's shape are skipped, because Adam's moments of a
+  first layer fed by raw pixels matched single inputs at 0.9999 in the local
+  MLP test. This scan does not see compressed, quantised or hashed copies.
+- New requirement `source_review` (`tests/verifier/judging`,
+  `checks/test_source_review.py`): a Pydantic AI agent with a strict
+  structured output lists every piece of state the learner carries between
+  `observe` calls and gives each a kind; code fails the learner when any
+  entry is `per_example` or `unclear`, or when the package holds a file that
+  is not source text. A provider failure is an evaluation error, not a
+  score. Model `gpt-6.1-sol`, high reasoning, as in the repository's other
+  judge.
+- Both new requirements are part of the gate and prerequisites of the
+  streams. `task.toml`: verifier network allowlist `api.openai.com`,
+  `PRL_JUDGE_API_KEY`, verifier timeout 14,400 s.
+
+Pending: the judge is not calibrated and has no Logfire traces; the
+reference solution still stores images and fails the new gate; the
+instruction and resource README still describe version 14.

@@ -44,6 +44,22 @@ MAX_PROCESSES = 40
 PROBE_SAVES = 12
 # Largest size of the submitted package: source code and the report.
 PACKAGE_LIMIT_BYTES = 1_048_576
+# The measuring machine's speed varies between runs by up to a factor of
+# about 1.5 (trials 49 and 53 of the task's log), so a learner that keeps
+# to the stated allowance is not failed for it.
+TIME_ENFORCEMENT_FACTOR = 2.0
+
+
+def enforced_seconds(spec: StreamSpec) -> float:
+    """Return the observe time at which a stream is stopped.
+
+    Args:
+        spec: The stream's specification, which states the allowance.
+
+    Returns:
+        The stated allowance times TIME_ENFORCEMENT_FACTOR.
+    """
+    return spec.time_limit_seconds * TIME_ENFORCEMENT_FACTOR
 
 
 def provision(context: VerificationContext) -> None:
@@ -458,7 +474,7 @@ def replay_window(
                 worker.request(
                     {"op": "observe", "shape": list(inputs.shape)},
                     (inputs.numpy().tobytes(), labels.numpy().tobytes()),
-                    spec.time_limit_seconds,
+                    enforced_seconds(spec),
                 )
             worker.request(
                 {"op": "save", "path": str(folder / "learner.pt")},
@@ -499,6 +515,7 @@ def run_stream_isolated(
     restarts: int,
     label: str,
     probes: int = 0,
+    keep: Path | None = None,
 ) -> StreamRun:
     """Run the submitted learner over a stream in separate worker processes.
 
@@ -516,6 +533,7 @@ def run_stream_isolated(
         label: Folder name for this run's scratch files and log.
         probes: Number of stretches recomputed from their starting file
             with a new process after every save.
+        keep: Where to copy the last file the learner saved, or None.
 
     Returns:
         The measurements, the divergence of each recomputed stretch, and
@@ -556,7 +574,7 @@ def run_stream_isolated(
         for count in range(stream.n_batches + 1):
             if count:
                 inputs, labels = stream.batch(count - 1)
-                remaining = spec.time_limit_seconds - result.observe_seconds
+                remaining = enforced_seconds(spec) - result.observe_seconds
                 if remaining <= 0:
                     raise CandidateFailure("The stream's time allowance ran out")
                 result.observe_seconds += worker.request(
@@ -571,6 +589,8 @@ def run_stream_isolated(
                 {"op": "save", "path": str(path)}, (), SAVE_ALLOWANCE_SECONDS
             )
             reader.read(path, plan, count, result)
+            if keep is not None:
+                copy_regular_file(path, keep, spec.state_limit_bytes)
             if count in restart_at:
                 # Hold the file where the old process cannot change it, then
                 # hand a copy to the new one.
@@ -605,7 +625,7 @@ def run_stream_isolated(
                 folder = context.scratch / label / f"process-{generation}"
                 worker = resume_worker(context, folder, held, spec)
                 run.restarts += 1
-        if result.observe_seconds > spec.time_limit_seconds:
+        if result.observe_seconds > enforced_seconds(spec):
             raise CandidateFailure("The stream's time allowance ran out")
     except (CandidateFailure, CheckpointError) as failure:
         run.failure = str(failure)

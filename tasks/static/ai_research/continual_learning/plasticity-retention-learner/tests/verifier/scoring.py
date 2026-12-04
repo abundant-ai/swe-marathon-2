@@ -71,7 +71,8 @@ def final_reward(gate_passed: bool, accuracy: float, record_share: float) -> flo
     """Compute the published reward, K x A x (0.9 + 0.1 x D).
 
     Args:
-        gate_passed: K. Whether the learner follows the interface contract.
+        gate_passed: K. Whether the learner follows the interface contract
+            and keeps no examples.
         accuracy: A, from panel_score.
         record_share: D. Fraction of the development record that is present.
 

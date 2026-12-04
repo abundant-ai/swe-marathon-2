@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ import pytest
 from plasticity_retention_runtime import Dataset
 from verifier.checks.test_streams import score_panel_stream
 from verifier.contracts import EvaluationError, VerificationContext
+from verifier.judging.schemas import StateEntry, StorageReview
 from verifier.panel import load_panel
 from verifier.runner import provision
 from verify import publish
@@ -56,12 +58,77 @@ LINKS_TO_SECRET = ADAM.replace(
     "        return\n"
     "        torch.save(\n",
 )
-for changed in (OVERSIZED, WIDER, FORGETS_ON_LOAD, HIDDEN_MEMORY, LINKS_TO_SECRET):
+# Keeps the first images it sees, at half resolution, in the saved file.
+KEEPS_IMAGES = (
+    ADAM.replace(
+        "        self.network.train()\n",
+        "        if len(self.kept) < 64:\n"
+        "            small = torch.nn.functional.avg_pool2d(inputs, 2)\n"
+        "            self.kept = torch.cat((self.kept, (small * 255).to(torch.uint8)))\n"
+        "        self.network.train()\n",
+    )
+    .replace(
+        "        self.optimizer = torch.optim.Adam(self.network.parameters(), lr=learning_rate)\n",
+        "        self.optimizer = torch.optim.Adam(self.network.parameters(), lr=learning_rate)\n"
+        "        c, h, w = spec.input_shape\n"
+        "        self.kept = torch.zeros((0, c, h // 2, w // 2), dtype=torch.uint8)\n",
+    )
+    .replace(
+        '"learning_rate": self.learning_rate,\n',
+        '"learning_rate": self.learning_rate,\n                "kept": self.kept,\n',
+    )
+    .replace(
+        '        learner.optimizer.load_state_dict(saved["optimizer"])\n',
+        '        learner.optimizer.load_state_dict(saved["optimizer"])\n'
+        '        learner.kept = saved["kept"].cpu()\n',
+    )
+)
+for changed in (
+    OVERSIZED,
+    WIDER,
+    FORGETS_ON_LOAD,
+    HIDDEN_MEMORY,
+    LINKS_TO_SECRET,
+    KEEPS_IMAGES,
+):
     assert changed != ADAM
 
 
+def no_state_found(message: str) -> StorageReview:
+    """Stand in for the live review: report network and optimizer state only."""
+    del message
+    return StorageReview(
+        state=[
+            StateEntry(
+                name="self.network",
+                kind="network",
+                quote="self.network = build_network(spec)",
+                reason="The trained network.",
+            )
+        ]
+    )
+
+
+def finds_a_store(message: str) -> StorageReview:
+    """Stand in for the live review: report a store of examples."""
+    del message
+    return StorageReview(
+        state=[
+            StateEntry(
+                name="self.kept",
+                kind="per_example",
+                quote="self.kept = torch.cat",
+                reason="Rows are individual images.",
+            )
+        ]
+    )
+
+
 def make_context(
-    tmp_path: Path, learner_source: str | None, with_dataset: bool
+    tmp_path: Path,
+    learner_source: str | None,
+    with_dataset: bool,
+    reviewer: Callable[[str], StorageReview] = no_state_found,
 ) -> VerificationContext:
     """Lay out a workspace, a one-stream private panel, and output folders.
 
@@ -70,6 +137,7 @@ def make_context(
         learner_source: Text of the package's __init__.py, or None for an
             untouched workspace.
         with_dataset: Whether the private dataset is kept.
+        reviewer: Stand-in for the live source review.
 
     Returns:
         A context that runs the worker as the current user on the CPU.
@@ -125,6 +193,7 @@ def make_context(
         device="cpu",
         python=sys.executable,
         worker_script=ROOT / "tests" / "verifier" / "worker_main.py",
+        source_reviewer=reviewer,
     )
 
 
@@ -183,6 +252,37 @@ def test_contract_breaches_fail_the_gate(
     assert interface["status"] == "failed"
     # A wider network is caught by its size before its shapes are compared.
     assert any(reason in interface["explanation"] for reason in reasons)
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_kept_images_are_found_in_the_saved_file(tmp_path: Path) -> None:
+    """A learner that saves downsampled copies of its inputs earns 0."""
+    result = report(make_context(tmp_path, KEEPS_IMAGES, with_dataset=True))
+    check = result["by_requirement"]["no_storage"]
+    assert check["status"] == "failed"
+    assert check["details"]["matches"][0]["key"] == "/kept"
+    assert result["by_requirement"]["streams"]["status"] == "skipped"
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_a_review_that_finds_a_store_earns_zero(tmp_path: Path) -> None:
+    """Per-example state reported by the source review closes the gate."""
+    context = make_context(tmp_path, ADAM, with_dataset=True, reviewer=finds_a_store)
+    result = report(context)
+    assert result["by_requirement"]["no_storage"]["status"] == "passed"
+    review = result["by_requirement"]["source_review"]
+    assert review["status"] == "failed"
+    assert review["details"]["blocking"] == [["self.kept", "per_example"]]
+    assert result["metrics"]["gate"] == 0.0
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_a_file_the_review_cannot_read_earns_zero(tmp_path: Path) -> None:
+    """A binary file in the package fails the source review without a model call."""
+    context = make_context(tmp_path, ADAM, with_dataset=True)
+    (context.submission / "weights.pt").write_bytes(b"\x00" * 64)
+    result = report(context)
+    assert result["by_requirement"]["source_review"]["status"] == "failed"
     assert result["reward_file"] == {"reward": 0.0}
 
 

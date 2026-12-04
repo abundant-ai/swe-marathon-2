@@ -7,7 +7,7 @@
   "class_pattern": [
    5
   ],
-  "examples_per_task": 24960,
+  "examples_per_task": 49920,
   "batch_size": 32,
   "family": "cnn",
   "conv_channels": [
@@ -20,7 +20,8 @@
    100
   ],
   "seed": 21,
-  "time_limit_seconds": 900,
-  "n_outputs": 100
+  "time_limit_seconds": 1800,
+  "n_outputs": 100,
+  "images_per_task": 500
  }
 ]

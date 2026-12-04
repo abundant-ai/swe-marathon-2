@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -54,6 +54,9 @@ class VerificationContext:
         device: Torch device string for the learner and the measurements.
         python: Interpreter used to start the worker.
         worker_script: World-readable script that serves one learner process.
+        source_reviewer: Replacement for the live source review, taking the
+            rendered input message and returning the structured review; None
+            calls the pinned model.
     """
 
     submission: Path
@@ -67,3 +70,4 @@ class VerificationContext:
     device: str
     python: str
     worker_script: Path
+    source_reviewer: Callable[[str], Any] | None = None

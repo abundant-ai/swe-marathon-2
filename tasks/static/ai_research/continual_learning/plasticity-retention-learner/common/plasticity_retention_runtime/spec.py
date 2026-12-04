@@ -9,7 +9,6 @@ NetworkFamily = Literal["mlp", "cnn"]
 
 # Allowance for learner state beyond the network itself.
 STATE_NETWORK_MULTIPLE = 4
-STATE_STORED_EXAMPLES = 200
 STATE_OVERHEAD_BYTES = 1 << 16
 
 
@@ -47,21 +46,15 @@ def state_limit_bytes(
     """Compute the checkpoint allowance for a network and input size.
 
     Used by spec_for when a stream's specification is built. The allowance
-    covers the network, optimizer statistics of a few times its size, and a
-    small sample of stored examples.
+    covers the network, optimizer statistics of a few times its size, and
+    the file's own overhead. It has no part for stored examples.
 
     Args:
         network_size_bytes: Size of the network's parameters as float32.
-        input_shape: Channels, height, and width of one input image.
+        input_shape: Channels, height, and width of one input image; unused.
 
     Returns:
-        The allowance in bytes: four times the network, plus 200 examples
-        stored as float32 inputs with int64 labels, plus 64 KiB of file overhead.
+        The allowance in bytes: four times the network plus 64 KiB.
     """
-    channels, height, width = input_shape
-    example_bytes = channels * height * width * 4 + 8
-    return (
-        STATE_NETWORK_MULTIPLE * network_size_bytes
-        + STATE_STORED_EXAMPLES * example_bytes
-        + STATE_OVERHEAD_BYTES
-    )
+    del input_shape
+    return STATE_NETWORK_MULTIPLE * network_size_bytes + STATE_OVERHEAD_BYTES
