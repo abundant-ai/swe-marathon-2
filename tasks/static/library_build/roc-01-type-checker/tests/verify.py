@@ -44,8 +44,8 @@
    families' points times their scores, over 100.
 5. Once every run is over, no task of any runner user may be left alive and the output folder
    must still be the folder opened in step 0; then metrics.json, score_raw.json (the plain pass
-   fraction before weights, partial credit and false-report penalties, its counts per family, and
-   the reward formula's name and version) and, last, reward.txt are created fresh in it. A fault
+   fraction before weights, partial credit, false-report weight and cap, its counts per family,
+   and the reward formula's name and version) and, last, reward.txt are created fresh in it. A fault
    of the check itself writes metrics.json with `not_graded` and neither a reward nor
    score_raw.json: a step around one run that fails twice (writing the project, making the run's
    folders or output files, starting it, reading its output or its memory cgroup's events; the

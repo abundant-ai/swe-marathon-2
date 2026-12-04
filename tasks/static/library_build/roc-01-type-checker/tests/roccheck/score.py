@@ -148,27 +148,31 @@ FORMULA = {
     "over 100; a matched report earns 1, or for a title with type text 0.4 + 0.6 * (equal blocks "
     "in position / the larger block count); false reports count at most 2 * expected + 2 per "
     "project; a run that did not finish earns nothing and counts 2 false reports on a clean twin",
-    "score_raw": "(expected reports reproduced exactly, header and type text + clean programs "
-    "finished without a report) / (planned expected reports + clean programs)",
+    "score_raw": "expected reports reproduced exactly (header and type text) / (planned expected "
+    "reports + produced reports that match no expected report + clean programs whose run did "
+    "not finish)",
 }
 
 
 def raw_score(projects, outcomes, planned=None):
-    """The plain pass fraction and its counts, before weights, partial credit and false-report
-    penalties. outcomes: {id: (exact reports, header matches, unmatched produced reports,
-    finished)}, a project missing from it counting as not finished."""
+    """The plain pass fraction and its counts, before weights, partial type credit, the
+    false-report weight and cap, and any floor. The cases are every expected report (passed when
+    reproduced exactly), every produced report that matches none (failed) and every clean program
+    whose run did not finish (failed). outcomes: {id: (exact reports, header matches, unmatched
+    produced reports, finished)}, a project missing from it counting as not finished."""
     fams = {
         f: {
             "planned_reports": (planned or {}).get(f),
             "expected_reports": 0,
             "exact_reports": 0,
             "header_matched_reports": 0,
-            "clean_programs": 0,
-            "clean_programs_quiet": 0,
+            "extra_reports": 0,
             "broken_programs": 0,
             "broken_programs_exact": 0,
-            "extra_reports": 0,
+            "clean_programs": 0,
+            "clean_programs_quiet": 0,
             "runs_not_finished": 0,
+            "clean_runs_not_finished": 0,
         }
         for f in POINTS
     }
@@ -188,12 +192,17 @@ def raw_score(projects, outcomes, planned=None):
         else:
             a["clean_programs"] += 1
             a["clean_programs_quiet"] += finished and not extra
+            a["clean_runs_not_finished"] += not finished
     passed = total = 0
     for a in fams.values():
         if not a["planned_reports"]:
             a["planned_reports"] = a["expected_reports"]
-        passed += a["exact_reports"] + a["clean_programs_quiet"]
-        total += a["planned_reports"] + a["clean_programs"]
+        a["passed"] = a["exact_reports"]
+        a["cases"] = (
+            a["planned_reports"] + a["extra_reports"] + a["clean_runs_not_finished"]
+        )
+        passed += a["passed"]
+        total += a["cases"]
     return {
         "score_raw": round(passed / total, 6) if total else 0.0,
         "passed": passed,

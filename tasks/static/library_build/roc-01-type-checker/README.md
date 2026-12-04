@@ -195,13 +195,14 @@ collect step, the grading deadline) writes no reward rather than a 0. `CHECKING.
 customers' priorities and what the editor needs in words only (no weights, credit or formula);
 `task.toml`'s verification explanation, which the agent does not see, states the formula.
 
-Beside every reward the check writes `score_raw.json`: the plain pass fraction (expected reports
-reproduced exactly, header and type text, plus clean programs finished without a report, over the
-planned expected reports plus the clean programs), taken before weights, partial type credit and
-false-report penalties; its counts per family (exact and header-matched reports, extra reports,
-quiet clean programs, exact broken programs, unfinished runs); and the reward formula's name and
-version, so the reward can be recomputed under another formula from stored runs. A fault of the
-check writes neither.
+Beside every reward the check writes `score_raw.json`: the plain pass fraction, taken before
+weights, partial type credit, the false-report weight and cap, and any floor. Its cases are every
+expected report (passed when reproduced exactly, header and type text), every produced report
+that matches no expected one and every clean program whose run did not finish (both failed), so a
+checker that prints nothing and one that floods both read near 0. The file also holds the counts
+per family (planned, exact and header-matched reports, extra reports, quiet clean programs, exact
+broken programs, unfinished runs) and the reward formula's name and version, so the reward can be
+recomputed under another formula from stored runs. A fault of the check writes neither.
 
 With this cap a flood of reports loses on every pair: a broken program with e expected reports
 earns at most e and, flooded, counts 2e + 2 false reports (e + 1 after weighting), and its clean
@@ -320,7 +321,7 @@ These are fixed before any run on the platform. A copy is in the harbor-lh decis
 1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
    `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This source: `dd6eeae7dfa9` (152 files, 16.4 MB; private
+   twice gives the same hash). This source: `94f4ddc396dc` (152 files, 16.4 MB; private
    cases `885fee1a1c96`, replay table `cf4315cbd95c`, local gold `b12ed5ce4756`; not uploaded).
    Earlier: `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not
    build), `014b4b04da7f` (v2, rejected by the QA verdict), `efbffe118fa6` (v3, its working image
@@ -732,7 +733,10 @@ case, expected report or difficulty lever changed.
   verification explanation now say only that the build verifies the expected-report digest.
 - **The raw score.** Beside every reward the check writes `score_raw.json` (see Reward); a fault
   of the check writes neither. A fixture runs the check's main step on a small gold set for the
-  reference, an empty delivery and a half-right one and checks the file against the reward.
+  reference, an empty delivery and a half-right one and checks the file against the reward. On
+  the private set, run locally one program at a time: the replay reads reward 1.0 and raw 1.0
+  (1,160 of 1,160), a checker that prints nothing 0.0 and 0.0, the careful name scan 0.085044
+  and 0.076619, and the flood 0.0 and 0.00003.
 
 **Not fixed: the reference replays recorded output.** The finding asks for a readable reference
 that derives every report from arbitrary in-scope source under the solver's own restrictions.
@@ -744,4 +748,4 @@ waits for a ruling on that finding before it is uploaded.
 
 Locally: the checks pass (scoring 23, delivery 18; the thread sweep needs Linux), `ruff check`
 and `ruff format --check` are clean, the runner's and the checker's readers agree on the 97
-recorded examples, and packaging twice gives `dd6eeae7dfa9`.
+recorded examples, and packaging twice gives `94f4ddc396dc`.

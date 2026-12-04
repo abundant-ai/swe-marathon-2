@@ -680,26 +680,28 @@ def test_score_raw_is_written_beside_every_published_reward_and_matches_it():
         assert raw["reward_formula"]["version"] == score.FORMULA["version"], name
         fams = raw["families"]
         assert set(fams) == set(score.POINTS), name
-        passed = sum(
-            a["exact_reports"] + a["clean_programs_quiet"] for a in fams.values()
+        passed = sum(a["exact_reports"] for a in fams.values())
+        total = sum(
+            a["planned_reports"] + a["extra_reports"] + a["clean_runs_not_finished"]
+            for a in fams.values()
         )
-        total = sum(a["planned_reports"] + a["clean_programs"] for a in fams.values())
-        assert (
-            (raw["passed"], raw["total"]) == (passed, total) == (raw["passed"], 21)
-        ), name
+        assert (raw["passed"], raw["total"]) == (passed, total), name
         assert raw["score_raw"] == round(passed / total, 6), name
         if name == "oracle":
-            assert raw["score_raw"] == 1.0 and reward == 1.0
+            assert raw["score_raw"] == 1.0 and reward == 1.0 and total == 14
         elif name == "nothing delivered":
-            assert raw["score_raw"] == 0.0 and reward == 0.0
+            # no report reproduced; the clean programs' runs did not finish
+            assert raw["score_raw"] == 0.0 and reward == 0.0 and total == 14 + 7
         else:
-            # per family: the plain report exact, the typed one not, and the clean twin quiet
-            # except in F1; the reward takes partial type credit and the extra report into account
-            assert raw["passed"] == 7 + 6 and raw["score_raw"] == round(13 / 21, 6)
+            # per family: the plain report exact, the typed one not (partial type credit in the
+            # reward only), one extra report on the broken program, and one on F1's clean twin
+            assert (passed, total) == (7, 14 + 7 + 1)
             for f, a in fams.items():
                 assert a["exact_reports"] == 1 and a["header_matched_reports"] == 2, f
                 assert a["clean_programs_quiet"] == (0 if f == "F1" else 1), f
-            assert 0.0 < reward < raw["score_raw"]
+            assert (
+                raw["score_raw"] == round(7 / 22, 6) and 0.0 < raw["score_raw"] < reward
+            )
 
 
 if __name__ == "__main__":
