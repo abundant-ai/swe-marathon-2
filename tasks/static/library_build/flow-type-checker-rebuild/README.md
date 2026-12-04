@@ -14,8 +14,7 @@ source. Category: Library Reproduction (`library_build`).
 | `task.toml` | yes | Harbor config: separate verifier, artifacts `/app/rebuild` and `/var/lib/rebuild-pack/out`, the collect step |
 | `environment/Dockerfile` | yes | Working image. Its `record` stage fetches the official linux64 release archive (curl with retries, then `sha256sum -c`) and records the example outputs and the library folder; the final stage keeps only data, builds a small program in each toolchain as `dev`, and checks the toolchain versions and that nothing is writable by everyone |
 | `environment/docs/` | yes | `website/docs/` (92 files), `README.md`, `Changelog.md`, `LICENSE` (MIT) and `LICENSE-DOCUMENTATION` (CC BY 4.0) at tag `v0.343.0` (`e0a92e9`) |
-| `environment/examples-src/` | yes (build stage only) | 436 example candidates, their recorder, the launcher, the shared signature and slip modules, and the examples pin (`frozen-examples.json`) |
-| `environment/examples/` | yes | The agent's examples runner and the exact signature module CI uses (`flowcheck/signature.py`) |
+| `environment/examples-src/` | yes (build stage only) | 436 example candidates, their recorder, the launcher, the shared signature and slip modules, and the examples pin (`frozen-examples.json`). None of it reaches the final image: `/app/examples/` holds only the recorded `examples.json` and `outputs.json`, as data, with no runner and no copy of the comparison |
 | `environment/pack/pack-rebuild` | yes | Root collect step: ends `dev`'s processes, makes `/app/rebuild` copyable, writes its record, cleans the log folders |
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
 | `tests/Dockerfile`, `tests/record.py`, `tests/record_examples.py`, `tests/example-candidates.json`, `tests/docs-blocks.json`, `tests/frozen-choice.json` | yes | Verifier image; its `record` stages learn what the examples show, record the private pool three times with the release build, choose the checked pairs and compare them with the pin |
@@ -25,7 +24,7 @@ source. Category: Library Reproduction (`library_build`).
 | `tests/private/authoring/` | no (git-ignored) | Author tools: `make_pool.py` (pool assembly and the v3 `extend` step), `deep.py` (deep programs and generated dense pairs), `authored_examples.py` |
 | `solution/solve.sh`, `solution/flow`, `solution/reference-seal` | yes | Oracle: the release build behind the launcher, sealed |
 | `solution/release/` | yes (git-ignored, staged) | The official linux64 zip, staged by `scripts/stage_oracle.py` |
-| `scripts/` | no | `selfcheck.py` (126 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
+| `scripts/` | no | `selfcheck.py` (130 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
 
 ## Task design dimensions
 
@@ -113,10 +112,13 @@ is months of work; a useful partial checker is days.
    over 640 pairs. A local prediction with every pair recorded as intended gives 453 pairs (F0
    50, F1-F8 37-44, F9 47, F10 28); the Linux recording decides.
 5. **Pin.** `tests/frozen-choice.json` (and `environment/examples-src/frozen-examples.json` for the
-   examples) holds the chosen pair ids, pairs per area, the gold digest, the library digest, the
-   examples digest and the codes shown. While unpinned, the build goes on and `report.json`
-   carries `choice` to pin; once pinned, any difference stops the build, so every trial of a
-   version is checked on the same set. v3 ships unpinned; the next version pins v3's recording.
+   examples) holds the chosen pair ids, pairs per area, the gold digest, the library digest and
+   the examples digest (`record.PIN_KEYS`; a pin that lacks one stops the build, and any further
+   key of the choice it carries is compared too). While unpinned, the build goes on and
+   `report.json` carries `choice` to pin; every check also writes that whole choice into
+   `metrics.json` (`digests.choice`), so a later version pins it from any baseline. Once pinned,
+   any difference stops the build, so every trial of a version is checked on the same set. v4
+   ships unpinned (v3 never ran on the platform); the next version pins v4's recording.
 6. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    436 candidates twice and chooses up to about 260 (every project that shows a new code, every
    multi-file or settings project and every project marked `always`, then more per area
@@ -193,12 +195,13 @@ true.
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate and world-writable scan at build | 🟢 LOW |
 | H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck: at most 0.02) | 🟢 LOW |
 | H12 | Run differences of the release build between builds | Image builds, oracle | Three recordings per project, the pin stops any build whose choice differs | 🟢 LOW |
+| H13 | Iterate against a grader-shaped tool (a runner that applies CI's comparison, or a reference that answers new projects) | Working image | None ships: `/app/examples/` is data only, no Flow build is present, and the comparison is stated in words in the brief (selfcheck: the final stage copies only the recorded data into `/app/examples/`) | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 126 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 130 checks.
 2. `python3 -I scripts/stage_oracle.py` (one 39.6 MB official download), then
    `python3 -I scripts/package.py` (checks the byte-identical copies, the reference digest, the docs
    blocks and the two pins; prints the bundle hash).
@@ -208,6 +211,26 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
    audit.
 
 ## Development log
+
+### 2026-12-04, v4: no grader-shaped tool in the working image
+
+- **Examples as data only.** v3 shipped `/app/examples/run_examples.py` and a copy of
+  `flowcheck/signature.py`, a runner that applied the checking program's own comparison to the
+  visible examples. The team rule adopted on 2026-12-04 counts any shipped tool that applies the
+  checker's comparison, even on visible items only, as grader-shaped, so both are gone, with the
+  Dockerfile line that copied them. `/app/examples/` keeps `examples.json` and `outputs.json`.
+- **Brief.** The comparison is now stated in words: an error is an entry of `errors` whose `level`
+  is `"error"`, its codes are `error_codes`, its primary location is the `loc` of the first part
+  of its `message`, and an error reported twice counts twice. The two example files' fields are
+  named (`id`, `files`; `stdout`, `exit`).
+- **Pin.** `record.PIN_KEYS` (pair ids, pairs per area, gold, library and examples digests) is what
+  a pin must hold; any further key it carries is still compared. Every check writes the build's
+  whole choice into `metrics.json`, so the next version can pin this one's recording from a
+  baseline.
+- **Size test.** The slow-work core is Flow's checker: about 270k Rust code lines in the public
+  port's checker crates, about 17 times Goose's 15.9k-line checker, plus a parser of about 62k.
+- selfcheck: 130 checks (new: the working image check, the pin keys alone, a missing pin key,
+  the choice in metrics), 0 failed.
 
 ### 2026-12-04, v3 packaging
 

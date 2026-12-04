@@ -9,9 +9,11 @@ reports what Flow 0.343.0 reports, written from Flow's published documentation, 
 definitions and the outputs we recorded from the official build.
 
 CI runs `flow full-check --json ROOT` on each project and keeps the `passed` value, the exit
-status, and for every error its error codes and the primary location Flow gave it (file, start
+status, and for every error (an entry of `errors` whose `level` is `"error"`) its `error_codes`
+and its primary location, which is the `loc` of the first part of its `message` (file, start
 line and column, end line and column). The bot and our dashboards read nothing else: message
-text, the other locations, warnings and the order of the errors are not read.
+text, the other locations, warnings and the order of the errors are not read, though an error
+reported twice counts twice.
 
 People send us changes. Each change reaches CI as two projects: the project as it was before the
 change, which Flow passes, and the project after the change. The bot can review a change only
@@ -25,12 +27,11 @@ right.
 - `/app/lib/` holds Flow's library definitions and their two licence files. Flow 0.343.0 carries
   its own copy of exactly these definitions. Your implementation may read them from `/app/lib/`
   when it runs.
-- `/app/examples/examples.json` holds projects and `/app/examples/outputs.json` what Flow 0.343.0
-  printed for each. `python3 /app/examples/run_examples.py check <program>
-  /app/examples/examples.json /app/examples/outputs.json -v` runs them against any program the way
-  CI runs it and lists the ones that differ; `/app/examples/flowcheck/signature.py` is exactly
-  what CI compares. Every error code CI checks appears in at least one example's output. Where
-  the documentation and these outputs disagree, the outputs are right.
+- `/app/examples/examples.json` lists projects, each an `id` and its `files` (every file's path
+  and text, `.flowconfig` included), and `/app/examples/outputs.json` gives for each id what
+  Flow 0.343.0 printed for `full-check --json` on that project (`stdout`) and its exit status
+  (`exit`). Every error code CI checks appears in at least one example's output. Where the
+  documentation and these outputs disagree, the outputs are right.
 - Python 3, Go, Rust (`rustc` and `cargo`, standard library only) and a C and C++ toolchain are
   installed. There is no network access, and nothing else can be installed. No Flow code is
   available apart from `/app/lib/`.

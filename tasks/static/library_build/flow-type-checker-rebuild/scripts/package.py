@@ -4,7 +4,7 @@ usage: python3 -I scripts/package.py [--output DIR] [--check-only]
 
 The bundle holds only what Harbor and the two images read: `task.toml`, `instruction.md`,
 `environment/` (its Dockerfile, the docs, the library licences, the example candidates and their
-recorder, the examples runner and the pack step), `tests/` (the grader, its Dockerfile, the
+recorder, and the pack step), `tests/` (the grader, its Dockerfile, the
 recorders, a copy of the example candidates and the private pool it records) and `solution/`
 (`solve.sh`, the launcher and the staged release archive). The README, `scripts/`, the private
 authoring tools and `experiment/` stay out.
@@ -54,16 +54,8 @@ EXECUTABLE = {
 }
 SAME = [
     ("solution/flow", "tests/flow-launcher", "environment/examples-src/flow-launcher"),
-    (
-        "tests/flowcheck/signature.py",
-        "environment/examples-src/flowcheck/signature.py",
-        "environment/examples/flowcheck/signature.py",
-    ),
-    (
-        "tests/flowcheck/__init__.py",
-        "environment/examples-src/flowcheck/__init__.py",
-        "environment/examples/flowcheck/__init__.py",
-    ),
+    ("tests/flowcheck/signature.py", "environment/examples-src/flowcheck/signature.py"),
+    ("tests/flowcheck/__init__.py", "environment/examples-src/flowcheck/__init__.py"),
     ("tests/flowcheck/slips.py", "environment/examples-src/flowcheck/slips.py"),
     ("tests/toolchain-check.sh", "environment/toolchain-check.sh"),
     ("tests/record_examples.py", "environment/examples-src/record_examples.py"),

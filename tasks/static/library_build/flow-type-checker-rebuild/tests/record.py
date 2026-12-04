@@ -66,6 +66,15 @@ MAX_PAIRS = 640
 CANDIDATES = os.path.join(HERE, "example-candidates.json")
 DOCS_BLOCKS = os.path.join(HERE, "docs-blocks.json")
 FROZEN = os.path.join(HERE, "frozen-choice.json")
+# What a pin must hold. Together they fix the checked set: the pairs, their expected results
+# (gold_sha256 covers every chosen project and its recorded signature) and the inputs they rest on.
+PIN_KEYS = (
+    "pair_ids",
+    "pairs_per_area",
+    "gold_sha256",
+    "lib_sha256",
+    "examples_sha256",
+)
 
 
 def run_root(top, variant):
@@ -274,10 +283,12 @@ def load_frozen():
 
 
 def compare_frozen(choice, frozen):
-    """The keys on which a pinned choice differs from this build's."""
+    """The keys on which a pinned choice differs from this build's: every key of PIN_KEYS (one
+    the pin lacks counts as differing) and any other key of the choice that the pin carries."""
     if not frozen.get("pinned"):
         return []
-    return sorted(k for k in choice if frozen.get(k) != choice[k])
+    keys = set(PIN_KEYS) | {k for k in choice if k in frozen}
+    return sorted(k for k in keys if frozen.get(k) != choice.get(k))
 
 
 def check_recordings(p, results):

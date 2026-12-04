@@ -64,7 +64,6 @@ COPY docs/ /app/docs/
 COPY --from=record /record/out/lib/ /app/lib/
 COPY lib-licenses/ /app/lib/
 COPY --from=record /record/out/examples/ /app/examples/
-COPY examples/ /app/examples/
 COPY pack/ /usr/local/lib/rebuild-pack/
 RUN chown -R root:root /app/docs /app/lib /app/examples /usr/local/lib/rebuild-pack \
     && chmod -R a+rX,go-w /app/docs /app/lib /app/examples \

@@ -8,6 +8,7 @@ error at every `@@`. Fixture projects are written from those rules. The checks r
 - the signature: Flow's JSON shape, fallbacks, lints set to error, warnings only, multiset order,
   and the strict reading (a number for `passed`, a float or Boolean line, a non-string code, a
   document followed by anything, deep nesting, over 16 MB, too many errors, too long a path);
+- the working image: the examples ship as data only, with no runner and no comparison;
 - the shared slip kinds, constructs and pragmas, and the overlap index (a renamed copy of a
   docs block is caught);
 - the pair choice (rules.choose): per-code caps, the shares of upstream lineage, template
@@ -15,7 +16,8 @@ error at every `@@`. Fixture projects are written from those rules. The checks r
   deep cap, determinism, and eligibility of the larger kinds;
 - the examples' choice, opaque ids and pins (record_examples), end to end in both modes;
 - record.py end to end with the toy checker as the reference: three recordings, shards and
-  --choose, the pin (unpinned, pinned and equal, pinned and different), pragmas, F0 slip kinds,
+  --choose, the pin (unpinned, pinned and equal, the pin keys alone, a pin key missing, pinned
+  and different), pragmas, F0 slip kinds,
   shared text and unshown codes left out, and dense pairs;
 - the memory and process measures on a fake /proc (a zombie first thread with a live thread,
   Pss with a resident-size fallback, /dev/shm files) and end_user's loop;
@@ -938,6 +940,34 @@ def check_record(work, toy):
             "a pinned choice that matches lets the build go on", err is None, str(err)
         )
         with open(frozen, "w") as h:
+            json.dump(
+                dict({k: report["choice"][k] for k in record.PIN_KEYS}, pinned=True), h
+            )
+        err = record_once(
+            ["--choose", toy, pool_path, codes_path, out + "-pinkeys", runs]
+        )
+        check("a pin of the pin keys alone lets the build go on", err is None, str(err))
+        with open(frozen, "w") as h:
+            json.dump(
+                dict(
+                    {
+                        k: report["choice"][k]
+                        for k in record.PIN_KEYS
+                        if k != "pair_ids"
+                    },
+                    pinned=True,
+                ),
+                h,
+            )
+        err = record_once(
+            ["--choose", toy, pool_path, codes_path, out + "-partial", runs]
+        )
+        check(
+            "a pin that lacks one of the pin keys stops the build",
+            err and "frozen-choice" in err,
+            str(err),
+        )
+        with open(frozen, "w") as h:
             json.dump(dict(report["choice"], pinned=True, gold_sha256="0" * 64), h)
         err = record_once(
             ["--choose", toy, pool_path, codes_path, out + "-differs", runs]
@@ -1398,6 +1428,12 @@ def check_verify(work, gold_dir, toy_gold):
         and "peak_mb_max" in m,
     )
     check(
+        "metrics carry the build's whole choice, ready to pin",
+        all(k in m["digests"].get("choice", {}) for k in record.PIN_KEYS)
+        and m["digests"]["choice"]["gold_sha256"] == m["digests"]["gold_sha256"],
+        str(sorted(m["digests"].get("choice", {}))),
+    )
+    check(
         "harden_tests removes the private pool from the checking machine",
         not os.path.exists(os.path.join(tests, "private", "pool.jsonl")),
     )
@@ -1645,6 +1681,25 @@ def check_verify(work, gold_dir, toy_gold):
     )
 
 
+def check_working_image():
+    """The working image ships the examples as data only: no runner of the examples and no copy
+    of the comparison the checking program applies."""
+    env = os.path.join(TASK, "environment")
+    with open(os.path.join(env, "Dockerfile"), encoding="utf-8") as h:
+        final = h.read().split("\nFROM ")[-1]
+    copies = [ln.split() for ln in final.splitlines() if ln.startswith("COPY ")]
+    into_examples = [c for c in copies if c[-1].startswith("/app/examples")]
+    check(
+        "the working image ships the examples as data only (no runner, no comparison)",
+        not os.path.exists(os.path.join(env, "examples"))
+        and into_examples
+        == [["COPY", "--from=record", "/record/out/examples/", "/app/examples/"]]
+        and "signature" not in final
+        and "run_examples" not in final,
+        str(into_examples),
+    )
+
+
 def main():
     work = tempfile.mkdtemp(prefix="flow-selfcheck-")
     # Nothing here runs as root: ownership changes are no-ops for the whole run.
@@ -1652,6 +1707,7 @@ def main():
     os.lchown = lambda *a, **k: None
     try:
         check_signature()
+        check_working_image()
         check_text_rules()
         check_choose()
         os.makedirs(os.path.join(work, "x"))

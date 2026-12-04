@@ -1046,7 +1046,9 @@ def runner_canary():
 
 
 def digests(gold_bytes):
-    """What fixes the checked set, from the build's report and the expected results themselves."""
+    """What fixes the checked set, from the build's report and the expected results themselves.
+    `choice` is the build's whole choice, so a later version can pin it from any check's
+    metrics (frozen-choice.json is that object with pinned true)."""
     out = {"gold_sha256": hashlib.sha256(gold_bytes).hexdigest()}
     try:
         with open(REPORT, encoding="utf-8") as h:
@@ -1054,10 +1056,11 @@ def digests(gold_bytes):
     except (OSError, ValueError):
         return out
     choice = report.get("choice") or {}
-    for key in ("pinned", "lib_sha256", "examples_sha256", "codes_shown_sha256"):
+    for key in ("pinned", "lib_sha256", "examples_sha256"):
         if key in choice:
             out[key] = choice[key]
     out["recorded_gold_sha256"] = choice.get("gold_sha256")
+    out["choice"] = choice
     return out
 
 
