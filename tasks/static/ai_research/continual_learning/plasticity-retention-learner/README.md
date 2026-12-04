@@ -1571,3 +1571,34 @@ Kept, for the author to decide: `references.json` in the learner's
 environment still gives plain Adam's and the separately trained networks'
 results on the example streams, and `scripts/compute_references.py` still
 produces it. They inform development and do not enter the reward.
+
+### 2026-12-04 (twenty-fourth entry)
+
+Author request: "Feel free to propose and test promising methods, and adopt
+the best-performing one as our new oracle if it outperforms the current
+oracle", and a question about how continual backpropagation
+([Dohare et al.](https://github.com/shibhansh/loss-of-plasticity)) does here.
+
+Uploaded version 10 of the main task (entry twenty-three, no trials).
+
+Wrote one configurable learner in `experiment/candidates/base/` (git-ignored)
+and eight settings of it. Each is packaged as its own task
+(`…-cand-<name>`, the version-10 grader and the three graded streams) and
+submitted with the agent that installs the bundled solution:
+
+| Name | Pull to start | Replay | Other |
+| --- | --- | --- | --- |
+| `ref` | 1e-3 | yes | the current reference solution's method, in the new code |
+| `cbp` | no | no | continual backpropagation: replacement rate 1e-4, maturity 100, utility decay 0.99, Adam statistics of replaced units zeroed |
+| `cbp-replay` | no | yes | continual backpropagation |
+| `ref-cbp` | 1e-3 | yes | continual backpropagation; replaced units are pulled toward their new start |
+| `ref-layernorm` | 1e-3 | yes | layer normalisation from the new menu |
+| `ref-mask` | 1e-3 | yes | loss on new examples limited to the classes present in the batch (as in ER-ACE) |
+| `ref-mask-layernorm` | 1e-3 | yes | both |
+| `ref-mask-cbp` | 1e-3 | yes | mask and continual backpropagation |
+
+Local check before submitting: `cbp`, `ref-mask-cbp` and
+`ref-mask-layernorm` ran 6 tasks of `mnist-permuted` and 4 tasks of
+`cifar10-incremental` on a CPU with a reload every five saves, without
+error and inside the checkpoint allowance. Not done: no hyperparameter was
+tuned; one seed each; results pending.
