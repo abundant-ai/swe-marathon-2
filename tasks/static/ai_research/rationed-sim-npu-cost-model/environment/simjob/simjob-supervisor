@@ -1,0 +1,11 @@
+#!/bin/sh
+# Keeps the simulator service running as the `simjob` user; restarts it if it exits.
+exec 9>/run/simjob-supervisor.lock
+/usr/bin/flock -n 9 || exit 0
+{ echo -900 > /proc/self/oom_score_adj; } 2>/dev/null
+while :; do
+    /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+        /usr/bin/setpriv --reuid simjob --regid simjob --clear-groups --no-new-privs \
+        /usr/local/bin/python3 -I /opt/simjob/simjobd.py >/dev/null 2>&1 </dev/null
+    /usr/bin/sleep 1
+done
