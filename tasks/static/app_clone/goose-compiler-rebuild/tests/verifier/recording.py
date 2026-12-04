@@ -83,8 +83,11 @@ def bce(kept: list[dict], expected: dict, report: dict) -> dict:
     }
 
 
-def baselines(kept: list[dict], expected: dict, cli: set[str]) -> dict:
-    """The share of the kept cases each trivial submission passes."""
+def baselines(
+    kept: list[dict], expected: dict, cli: set[str], free_reports: list[str] = ()
+) -> dict:
+    """The share of the kept cases each trivial submission passes; the dispatcher also with the
+    --bce-lines reports that take no analysis (recorder.bce_free)."""
     total = len(kept) or 1
     answers = [key(expected[case["id"]]) for case in kept]
     dispatcher = {i for ids in free_cases(kept, expected, cli).values() for i in ids}
@@ -96,6 +99,9 @@ def baselines(kept: list[dict], expected: dict, cli: set[str]) -> dict:
         "print_nothing_exit_0": round(answers.count(("", 0, "")) / total, 4),
         "command_line_table_and_constants": round(len(dispatcher) / total, 4),
         "formatter_only": round(len(formatter) / total, 4),
+        "command_line_table_constants_and_free_reports": round(
+            len(dispatcher | set(free_reports)) / total, 4
+        ),
     }
 
 
@@ -157,7 +163,7 @@ def describe(cases: list[dict], kept: list[dict], expected: dict, report: dict) 
         "error_cases_all_messages_verbatim": verbatim["all"],
         "error_cases_some_message_verbatim": verbatim["some"],
         "empty_stdout_by_exit": dict(sorted(empty.items())),
-        "baselines": baselines(kept, expected, cli),
+        "baselines": baselines(kept, expected, cli, report.get("bce_free", [])),
         "bce": bce(kept, expected, report),
     }
 

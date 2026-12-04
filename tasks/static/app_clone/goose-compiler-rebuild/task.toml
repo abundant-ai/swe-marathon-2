@@ -30,11 +30,6 @@ command = "/usr/local/sbin/proc-reaper"
 user = "root"
 timeout_sec = 60
 
-[[agent.setup_complete]]
-command = "/usr/local/sbin/net-watch"
-user = "root"
-timeout_sec = 60
-
 [environment]
 network_mode = "public"
 build_timeout_sec = 3600

@@ -69,7 +69,16 @@ METRICS_SPACE = (
 )  # bytes metrics.json holds from the start, so that writing it needs no new space
 SCORE_FILE = "score_raw.json"  # the raw score, written beside every published reward
 SCORE_SPACE = 1 << 17  # bytes it holds from the start, for the same reason
-REWARD_FORMULA = {"name": "fraction of private cases passed", "version": "1"}
+REWARD_FORMULA = {
+    "name": "fraction of private cases passed, 0 below GATE_DISTINCT distinct answers matched",
+    "version": "2",
+}
+# No reward for a program that implements nothing: it must match at least GATE_DISTINCT different
+# answers that say something (output other than nothing or [], or a report) on cases that run,
+# check or report on a program. A launcher or a set of constants matches a handful at most; the
+# weakest real implementation measured matched over 200.
+GATE_KINDS = {"run", "library", "modules", "check", "rejected", "bce"}
+GATE_DISTINCT = 40
 # Where the unprivileged user can leave files: these, and every other world-writable directory
 # that writable_dirs() finds when the evaluation starts.
 LEFTOVER_DIRS = ["/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue"]
@@ -716,12 +725,6 @@ def manifest_record(top: Path) -> dict:
                 record.get("ended_by_reaper")
             ),  # proc-reaper ended the user's processes
             "reaper_log": [str(line) for line in record.get("reaper_log", [])][-20:],
-            "net_watch_log": [str(line) for line in record.get("net_watch_log", [])][
-                -20:
-            ],
-            "stopped_by_net_watch": bool(
-                record.get("stopped_by_net_watch")
-            ),  # never a reason to change the reward
             "fixer_status": record.get("fixer_status"),
             "fixer_timed_out": bool(record.get("fixer_timed_out")),
             "manifest": record.get("manifest"),
@@ -771,6 +774,7 @@ def restore_modes(top: Path) -> list[str]:
                 or not isinstance(item.get("mode"), int)
                 or not item["mode"] & 0o111
                 or not isinstance(item.get("path"), str)
+                or os.path.isabs(item["path"])
             ):
                 continue
             target = top / item["path"]
@@ -913,6 +917,9 @@ def grade(
             kind(case), {"total": 0, "run": 0, "passed": 0, "failed": 0}
         )["total"] += 1
     passed_ids, seconds, every = set(), [], [case["id"] for case in cases]
+    distinct = (
+        set()
+    )  # the different answers that say something, among the cases passed (GATE_KINDS)
     if not program.is_file() or not os.access(program, os.X_OK):
         metrics["notes"].append("/app/rebuild/goose is missing or not executable")
         cases = []
@@ -968,6 +975,14 @@ def grade(
             metrics["cases_passed"] += 1
             tally["passed"] += 1
             passed_ids.add(case["id"])
+            answer = expected[case["id"]]
+            said = (answer.get("stdout") or "").strip() not in ("", "[]") or answer.get(
+                "report"
+            )
+            if kind(case) in GATE_KINDS and said:
+                distinct.add(
+                    (answer.get("stdout"), answer.get("exit"), answer.get("report"))
+                )
     failed = [
         case_id for case_id in every if case_id not in passed_ids
     ]  # cases not run count as failed
@@ -978,7 +993,13 @@ def grade(
     metrics["cases_failed"] = metrics["cases_total"] - metrics["cases_passed"]
     for tally in metrics["by_kind"].values():
         tally["failed"] = tally["total"] - tally["passed"]
+    metrics["distinct_answers"] = len(distinct)
     metrics["reward"] = round(metrics["cases_passed"] / metrics["cases_total"], 6)
+    if len(distinct) < GATE_DISTINCT and metrics["reward"] > 0:
+        metrics["notes"].append(
+            f"{len(distinct)} distinct answers matched, fewer than {GATE_DISTINCT}: reward 0"
+        )
+        metrics["reward"] = 0.0
     metrics["failed_sample"] = failed[:200]
     metrics["failed_ids"] = failed
     return metrics
@@ -987,8 +1008,9 @@ def grade(
 def score_record(metrics: dict, private: Path) -> dict:
     """The raw score of a published reward: the plain fraction of the private cases passed, before
     any threshold or reshaping; the passed and total counts for each kind of case; the id of every
-    failed case; and the reward's formula, which here is that same fraction. A submission refused
-    before grading passed none of the cases."""
+    failed case; how many distinct answers were matched against the GATE_DISTINCT the reward needs;
+    and the reward's formula: that same fraction, or 0 below the gate. A submission refused before
+    grading passed none of the cases."""
     total, graded = metrics.get("cases_total"), metrics.get("cases_total") is not None
     by_kind = {
         kind: {"passed": tally["passed"], "total": tally["total"]}
@@ -1014,6 +1036,11 @@ def score_record(metrics: dict, private: Path) -> dict:
         "graded": graded,
         "by_kind": by_kind,
         "failed_ids": metrics.get("failed_ids", []) if graded else None,
+        "distinct_answers": metrics.get("distinct_answers", 0),
+        "gate": {
+            "required": GATE_DISTINCT,
+            "met": metrics.get("distinct_answers", 0) >= GATE_DISTINCT,
+        },
         "reward": metrics["reward"],
         "reward_formula": REWARD_FORMULA,
     }
