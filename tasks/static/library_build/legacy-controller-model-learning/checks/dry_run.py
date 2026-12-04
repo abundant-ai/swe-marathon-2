@@ -1,9 +1,9 @@
 """Local dry run of the grader on hand-written fixtures (no Docker, no root, no reference).
 
-Run from the repository root: python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/dry_run.py
+Run from the repository root: python3 -I tasks/static/library_build/legacy-controller-model-learning/checks/dry_run.py
 
 Every fixture is written from the condition it checks, not from the reference controller's output:
-frame grammar, window credit, the 0.9/0.1 session score, fixed denominators, the lockstep runner's
+frame grammar, window credit, the session score (0.6 x checkpoint share x step share + 0.4 exact), fixed denominators, the lockstep runner's
 stops (slow, exit, malformed, unflushed, extra frames), how a program ends once its input closes
 (clean, extra output, no exit, a process left behind), a lane wrapper that cannot start, and the
 grader end to end with toy programs. Process clean-up by user id is replaced by a no-op here: on a
@@ -126,18 +126,40 @@ def test_score():
         score.session_score(ref, list(ref), cps, "eof-clean") == 1.0,
     )
     check(
-        "an exact session that does not exit scores 0.9",
-        abs(score.session_score(ref, list(ref), cps, "eof-no-exit") - 0.9) < 1e-12,
+        "an exact session that does not exit loses the exact-session share (0.6)",
+        abs(score.session_score(ref, list(ref), cps, "eof-no-exit") - 0.6) < 1e-12,
     )
     off_window = [["NK 99"]] + ref[1:]
     check(
-        "a wrong block outside every window costs the 0.1, not the checkpoints",
-        abs(score.session_score(ref, off_window, [4], "eof-clean") - 0.9) < 1e-12,
+        "a wrong block outside every window still costs: 0.6 x 1 x 5/6",
+        abs(score.session_score(ref, off_window, [4], "eof-clean") - 0.6 * 5 / 6)
+        < 1e-12,
     )
     check(
-        "the last block wrong with a clean end: checkpoint share only",
-        abs(score.session_score(ref, ref[:5] + [["BZ"]], cps, "eof-clean") - 0.9)
+        "the last block wrong (outside every window) with a clean end: 0.6 x 1 x 5/6",
+        abs(
+            score.session_score(ref, ref[:5] + [["BZ"]], cps, "eof-clean") - 0.6 * 5 / 6
+        )
         < 1e-12,
+    )
+    padded = list(ref)
+    padded[0] = ref[0] + [score.EXTRA_OUTPUT]
+    check(
+        "output past a final frame makes that step a mismatch",
+        abs(score.session_score(ref, padded, [4], "eof-clean") - 0.6 * 5 / 6) < 1e-12,
+    )
+    check(
+        "unanswered trailing steps count: 0.6 x 1/3 x 2/6 with no clean end",
+        abs(score.session_score(ref, short, cps, "closed-at-2") - 0.6 * 1 / 3 * 2 / 6)
+        < 1e-12,
+    )
+    every = [r[:-1] + ["ER 01" if r[-1] != "ER 01" else "ER 02"] for r in ref]
+    for t in cps:
+        for i in range(max(0, t - score.WINDOW), t + 1):
+            every[i] = ref[i]
+    check(
+        "right inside every window, wrong elsewhere: well below 0.6",
+        score.session_score(ref, every, cps, "eof-clean") < 0.6,
     )
     sizes = {"F1": 2, "F2": 2, "F3": 2, "F4": 2, "F5": 2}
     full = {f: [1.0, 1.0] for f in sizes}
@@ -240,9 +262,27 @@ def test_runner(work: str):
     """,
     )
     ans, end = LocalLane(double, work).run(["A", "B", "C"])
+    x = score.EXTRA_OUTPUT
     check(
-        f"extra frames count against the next step, and the last one is extra output ({end})",
-        ans == [["OK A"], ["OK A"], ["OK B"]] and end == "eof-extra-output",
+        f"a frame past a final frame is the emitting step's mismatch, every step ({end})",
+        ans == [["OK A", x], ["OK B", x], ["OK C", x]] and end == "eof-extra-output",
+    )
+    trailer = toy(
+        work,
+        "trailer.py",
+        """
+        import sys
+        for raw in sys.stdin:
+            line = raw.rstrip("\\n")
+            sys.stdout.write("OK " + line + "\\n"); sys.stdout.flush()
+            if line == "B":
+                sys.stdout.write("EV AT PK\\n"); sys.stdout.flush()
+    """,
+    )
+    ans, end = LocalLane(trailer, work).run(["A", "B", "C"])
+    check(
+        f"a fabricated event written after the final frame, in its own write ({end})",
+        ans == [["OK A"], ["OK B", x], ["OK C"]] and end == "eof-clean",
     )
     late = toy(
         work,

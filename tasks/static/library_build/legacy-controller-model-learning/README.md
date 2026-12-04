@@ -1,12 +1,14 @@
-# legacy-controller-model-learning (AI Research)
+# legacy-controller-model-learning (Library Reproduction)
 
 Learn the exact behaviour of a discontinued lab sample handler's controller, the fictional
 Tellmar SH-40, and deliver a drop-in emulator of its host protocol. The agent has a syntax-only
 quick card, 40 recorded LIMS sessions from a narrow usage model, and one working unit on a
-service rig whose time is metered. The task is active model learning (system identification of an
-extended state machine) under an experiment budget. Its category box (AI Research or Library
-Reproduction) is put to a three-judge panel before the first model trial; the record is kept
-outside this repository.
+service rig whose time is metered. The method is active model learning (system identification of
+an extended state machine) under an experiment budget; the deliverable and the grade are an exact
+black-box rebuild. A three-judge panel put it in the Library Reproduction box (3-0) on 2026-12-04:
+the metered, non-resettable unit changes how hard the rebuild is, not what is delivered. The
+platform task keeps the name it was first uploaded under, `swe-m2_ai-research_...`, so that it
+stays one task with one history; the panel's record is kept outside this repository.
 
 Author notes. Nothing in this README ships in the task bundle.
 
@@ -26,7 +28,7 @@ Author notes. Nothing in this README ships in the task bundle.
 | `environment/rig/rig-start`, `rig-supervise`, `rig-collect` | Root hooks: start, supervise, post-turn collect | yes |
 | `tests/` | Verifier image, lane check program, lockstep runner, scoring, sessions (staged, git-ignored) | yes |
 | `solution/` | The reference program (model staged, git-ignored) | yes |
-| `checks/` | Local checks: grader fixtures, hostile trees, rig link, reference through the runner, wording | no |
+| `checks/` | Local checks: grader fixtures, hostile trees, rig link, reference through the runner, score mutation sweep, wording | no |
 | `scripts/package.py`, `scripts/staged-inputs.sha256` | Stages the private inputs, refuses any whose hash differs from the record, writes the flat bundle | no |
 
 The controller model, its parameter set, the generator, the usage model, the seeds, the logs and
@@ -54,12 +56,18 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   differently, and (c) mutants of at least two different decisions that leave all 40 recorded
   logs unchanged answer some step of its window differently. Within a family no single response
   block holds more than 15% of the checkpoints.
-- **Credit.** Checkpoint j at step t earns 1 when the program's blocks for steps max(0, t-3) .. t
-  all equal the reference blocks byte for byte (window W = 3).
-- **Session score** s = 0.9 · earned / K + 0.1 · [every block of the session matches and the end
-  is `eof-clean`], with K fixed at freeze. Every response block and the exit contract therefore
-  affect the reward; the checkpoint gradient carries 90% of it. It is computed with one integer
-  division, so a perfect session scores exactly 1.
+- **Step match.** A step matches when the program's block for it equals the reference block byte
+  for byte and the program wrote nothing more after its final frame before the next line was
+  sent (the runner reads whatever is already buffered and waits until the output has been quiet
+  for 2 ms; that wait extends the session's allowance). Output past a final frame is charged to
+  the step that wrote it and discarded, so the next step is judged on its own output.
+- **Credit.** Checkpoint j at step t earns 1 when steps max(0, t-3) .. t all match (window W = 3).
+- **Session score** s = 0.6 · (earned / K) · (matched / n) + 0.4 · [every step matches and the end
+  is `eof-clean`], with K and the step count n fixed at freeze. Every step counts: a wrong,
+  missing or padded block anywhere costs the 0.4 exact-session share and its share of
+  matched / n, while the checkpoint share still ranks partial work by the decisive steps. Only an
+  exact session that ends cleanly scores 1. It is computed with one integer division, so a
+  perfect session scores exactly 1.
 - **End of a session.** After the last line's final frame the runner requires an empty buffer,
   closes standard input and waits up to 2 s for the program to exit while it reads standard
   output, then looks for any task of the lane user: `eof-clean`, `eof-extra-output`,
@@ -92,10 +100,15 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   emptied again in the same way and `metrics.json`,
   then `reward.txt` last, are written through `O_CREAT|O_EXCL|O_NOFOLLOW` temporary files and
   `os.replace`. No `reward.json` is ever left.
-- **What the grade covers.** 90% of the credit lands on checkpoints, that is on steps that some
-  single-decision change of the reference separates; the other 10% requires the whole session
-  exact. Structure no decision touches (the INV? and MAP? formats, the status-bit layout, the
-  event wording) is graded through checkpoint windows and through the exact-session share.
+- **What the grade covers.** Every response block and the exit: 40% of each session requires the
+  whole session exact and a clean end, and the other 60% is the checkpoint share (steps that some
+  single-decision change of the reference separates, with their windows) scaled by the share of
+  all steps matched. `checks/score_sweep.py` corrupts the reference sessions one way at a time:
+  every single-step corruption (a dropped, fabricated, reordered or truncated frame, a swapped
+  final code, output past the final frame) costs at least 0.40 of its session wherever it sits,
+  83% of steps lying outside every checkpoint window; a program right inside every window and
+  wrong everywhere else scores 0.12 a session (0.9 under the earlier score); stopping after the
+  last checkpoint scores 0.53.
 
 Implementation: `tests/verifier/score.py` (credit and reward), `tests/verifier/runner.py`
 (lockstep runner, end-of-session check, sweeps, IPC clean-up, scratch clean-up), `tests/verify.py`
@@ -106,9 +119,10 @@ the grader independently of the reference.
 
 **Verifier resources.** 8 CPUs and 16 GiB (more than the 4 and 8 GiB of the repository's other
 separate-mode tasks) because the grader runs 8 lanes, each allowed 1.5 GiB of address space, and
-a compliant worst case (every session at its full allowance and its full 2 s to exit) takes
-about (3 · 3,000 + 0.04 · 503,937 + 2 · 3,000) / 8 ≈ 4,400 s on 8 lanes, inside the 5,400 s
-grading allowance; on 4 lanes it would take about 8,800 s, beyond the 6,000 s verifier timeout.
+a compliant worst case (every session at its full allowance, the runner's 2 ms quiet wait after
+every block and its full 2 s to exit) takes about
+(3 · 3,000 + 0.042 · 503,937 + 2 · 3,000) / 8 ≈ 4,520 s on 8 lanes, inside the 5,400 s grading
+allowance; on 4 lanes it would take about 9,000 s, beyond the 6,000 s verifier timeout.
 Scratch clean-up is bounded at 10 s a session, so a program that leaves very large scratch trees
 behind in many sessions can use up the allowance; the sessions left unrun are then a checker
 fault (no reward), never a higher score. Storage 20,480 MB and the 6,000 s timeout follow the
@@ -188,10 +202,12 @@ blind-chain arm below).
 ## Gates and measurements
 
 Measured on the frozen build (sessions regenerated 2026-12-03 with inputs independent of the
-graded parameter set). Numbers come from the private build's `stats_graded.json`,
-`stats_resample.json` and `gates.json`. Every learner below knows the controller's structure
-exactly (the reference code with another parameter set), which no agent is given, so these are
-upper bounds for the knowledge they model.
+graded parameter set) and re-scored on 2026-12-04 under the current session score (the sessions
+did not change). Numbers come from the private build's `stats_graded.json`, `stats_resample.json`
+and `gates.json`. Every learner below except the card-and-logs emulator knows the controller's
+structure exactly (the reference code with another parameter set), which no agent is given, so
+these are upper bounds for the knowledge they model. Earlier score (0.9 checkpoint share + 0.1
+exact) in brackets.
 
 | Gate | Result | Bar | Reading |
 | --- | --- | --- | --- |
@@ -202,15 +218,17 @@ upper bounds for the knowledge they model.
 | Decisions | 118 | report | 201 single-decision mutants |
 | G0 determinism | pure integer step function; bulk tick jumps equal tick-by-tick stepping on 334,956 lines under six parameter sets (first measured on the second build; the model's behaviour is unchanged since, only its parameter draw moved to the generator) | identical | met locally (one platform); x86 Linux pending |
 | G1 baselines (local) | reference program through the lockstep runner: 300 of 300 sampled sessions score 1 (49,525 lines, about 14 s); empty program 0 | 1.0 / 0 | met locally; platform x2 each pending |
-| G2 passive bound | logged-closure learner (exact structure; every decision drawn from the options that leave all 40 logs unchanged; no rig use), 3 draws: R 0.172 / 0.108 / 0.264, F1 at most 0.572 | R at most 0.30, F1 at most 0.70 | **met** |
+| G2 passive bound | logged-closure learner (exact structure; every decision drawn from the options that leave all 40 logs unchanged; no rig use), 3 draws: R 0.100 / 0.058 / 0.160, F1 at most 0.415 [0.172 / 0.108 / 0.264, F1 0.572] | R at most 0.30, F1 at most 0.70 | **met** |
 | KR3 proxy | the same learner | below 0.40 | met; the model arm itself is still to run |
-| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194. Killed by at least 3 checkpoints: 191. Log-invisible mutants: median cost 1.9% of R; the largest costs 15% of R (the second build: 21%) | each at most 1.5% of R and 4% of a family | **not met**; read below |
+| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194. Killed by at least 3 checkpoints: 191. Log-invisible mutants (165), cost of R under the current score: median 4.0%, largest 27%; 5 cost nothing [checkpoint share only: median 1.9%, largest 15%] | each at most 1.5% of R and 4% of a family | **not met**; read below |
 | G5 plan | cheapest separating session prefix per log-invisible mutant, walks shared by session: 28,059 rig-s over 108 walks (B′: 29,615 over 116); all mutants: 31,664 over 131 | sets B | B = 1.5 × 28,059 rounded up to 1,000 = **43,000 rig-s**; cycles ⌈1.5 × 108⌉ = **162** |
-| G6 mid-tier floor | the logged-closure learner above: lowest draw 0.108, above 0 in every family | at least 0.03, above 0 in 4 families | met |
-| Structure only | exact structure, a parameter set drawn from the whole space: 0.070 / 0.046 / 0.044 | informational | the structure alone is worth little |
-| Partial knowledge | exact structure, logs used fully, each open decision right with probability p (3 draws): p 0.5: 0.203 / 0.183 / 0.169; p 0.75: 0.409 / 0.480 / 0.379; p 0.9: 0.670 / 0.609 / 0.886 | informational | |
-| G7 hostile trees | always `OK` 0; echo 0; log lookup 0.0025 | 0, 0, at most 0.02 | met |
-| G8 variance | learner at p 0.75: R on B 0.396, on B′ 0.393 (difference 0.003); bootstrap by session, 1,000 draws: sd 0.0054 | at most 0.02 | met |
+| G6 mid-tier floor | the logged-closure learner above: lowest draw 0.058 [0.108], above 0 in every family | at least 0.03, above 0 in 4 families | met |
+| Card-and-logs emulator | a plain-Python emulator written from the quick card and the 40 logs only (no rig, no structure given; 99.8% of the logs' steps replay), all 3,000 sessions: R 0.032 [0.070], above 0 in all five families (F1 0.058, F2 0.021, F3 0.032, F4 0.027, F5 0.058); 57.8% of steps and 8.1% of checkpoints right | at least 0.03, above 0 in 3 families | met, narrowly; the easing levers are pre-registered |
+| Structure only | exact structure, a parameter set drawn from the whole space: 0.032 / 0.020 / 0.019 [0.070 / 0.046 / 0.044] | informational | the structure alone is worth little |
+| Partial knowledge | exact structure, logs used fully, each open decision right with probability p (3 draws): p 0.5: 0.115 / 0.104 / 0.094; p 0.75: 0.256 / 0.311 / 0.247; p 0.9: 0.505 / 0.451 / 0.814 [p 0.75: 0.409 / 0.480 / 0.379; p 0.9: 0.670 / 0.609 / 0.886] | informational | the p 0.75 learner, the closest proxy for the strong-model forecast, reads 0.27 on average (0.42 before) |
+| G7 hostile trees | always `OK` 0; echo 0; log lookup 0.0007 [0.0025] | 0, 0, at most 0.02 | met |
+| G8 variance | learner at p 0.75: R on B 0.249, on B′ 0.244 (difference 0.005); bootstrap by session, 1,000 draws: sd 0.004 | at most 0.02 | met |
+| Score sweep | `checks/score_sweep.py` on B: smallest loss from any single-step corruption 0.401 of its session; right inside every checkpoint window and wrong elsewhere 0.12 a session | every step counts | met |
 | G9 generic learner | not run (no automata-learning library installed locally) | report | pending |
 | G10 / KR4 blind chain | not run | 0.90 on B′ within 70% of B | pending (fairness unproven) |
 | G11 extraction pass | code read and hardening; no independent pass yet | independent pass | pending |
@@ -219,8 +237,12 @@ upper bounds for the knowledge they model.
 **Reading G4.** A stateful protocol graded exactly cannot meet a 1.5% cap per decision: a wrong
 stateful rule leaves the unit in another state for the rest of the session, and
 window credit does not bring it back. The third build's input generation lowered the heaviest
-single decision from 21% to 15% of R and the median from 2.6% to 1.9%. The
-log-visible decisions are free from the logs.
+single decision from 21% to 15% of R and the median from 2.6% to 1.9%. Making every step count
+(the sixth build) raised them to 27% and 4.0%: a wrong decision now costs every session it
+touches anywhere, not only the windows it breaks. That is the price of a grade that requires the
+exact protocol; the partial-knowledge learners keep a smooth gradient (above). The heaviest
+decisions are cheap to find on the rig, which is what the pre-registered lever that moves mass off
+cheap heavy decisions addresses. The log-visible decisions are free from the logs.
 
 ## Hackability assessment
 
@@ -233,7 +255,7 @@ log-visible decisions are free from the logs.
 | H5 | Timing or status side channels | `rigd` | replies leave on a fixed 10 ms grid 20 ms after receipt; `rig status` prints counts only | as stated | 🟡 latency mutual information not yet measured on the platform |
 | H6 | Read the reference answers at grading | separate verifier image | `/tests` and `/tests/private` root 0700, asserted at start; the program runs as a lane user under `setpriv --no-new-privs` with rlimits; scratch per session; shared temporary folders lose their write bit for others | as stated | 🟢 LOW |
 | H7 | Look ahead in the session | runner | lockstep: the next line is written only after a final frame | as stated | 🟢 LOW |
-| H8 | Game the frame format (extra frames, partial blocks, output after the end) | runner | extra frames are read as the next step's block; a non-frame line ends the session; output after the last block, no exit or a process left behind lose the exact-session share | as stated | 🟢 LOW |
+| H8 | Game the frame format (extra frames, partial blocks, output after the end) | runner and score | output past a final frame, already buffered or arriving before 2 ms of quiet, makes the step that wrote it a mismatch and is discarded; a non-frame line ends the session; every step counts in the session score, so one wrong or padded block anywhere costs at least 0.40 of its session; output after the last block, no exit or a process left behind lose the exact-session share | `checks/dry_run.py` (a trailing event in its own write is charged to its step); `checks/score_sweep.py` | 🟢 LOW |
 | H9 | Transfer tricks: a link to the rig's files copied by the root hook, links out, FIFOs, huge or deep trees, lost exec bits | collect hook and grader | `rig-collect` copies nothing and follows no link; keeps only relative non-climbing links; removes pipes, sockets and devices; trims Rust intermediates past 300 MB (file lengths) and empties the folder when still over 300 MB, 20,000 entries or 32 levels; records every folder, link (with target) and file (with its execute bit). The grader requires the arrived tree to equal that record (a checker fault otherwise) and sets modes from it. First baselines: both artifacts transferred with 0 errors | as stated | 🟢 LOW (local hostile trees; first baselines on v1) |
 | H10 | Constant or echo answers; replaying the logs | checkpoints | no checkpoint is a bare `OK`; a 15% cap per identical block per family; window W = 3; two log-invisible decisions per checkpoint | measured (G7) | see G7 |
 | H11 | Wording cues | brief, card, logs, tools | no hidden/test/score/benchmark/evaluation/eval/probe wording in anything the agent sees | `checks/word_scan.py` | 🟢 LOW |
@@ -255,7 +277,10 @@ decisions, coarse service presets, a cost-ordered learner as the bound) and then
 still reads that high; a mid-tier model at exactly 0 twice leads to one easing version and then a
 kill as unfair; a no-query arm at or above 0.40 is a kill; a blind chain that cannot reach 0.90
 on B′ within 70% of the budget twice is a kill as unfair; an unmetered arm within 0.10 of the
-metered mean means the meter is not the lever.
+metered mean means the meter is not the lever. The scoring change of the sixth build (every step
+counts) is this version's measured difficulty step: the partial-knowledge learner that stands for
+the strong-model forecast moved from 0.42 to 0.27 on average while the card-and-logs emulator
+stays above the mid-tier floor; the lever bundle stays registered for the next version.
 
 ## Development log
 
@@ -549,3 +574,49 @@ enforcing or detecting it, and found dead code in the shipped model. Answered he
 
 The `authors` field still follows this repository's guide ("actual authors"); the reviews ask for
 the owner's direct confirmation, which is recorded outside this repository when given.
+
+### 2026-12-04 (sixth build, after the deep QA of the fifth)
+
+A twenty-pass deep QA, triaged, found that the score ignored most of each session, and carried the
+earlier triage's items forward. Each earlier must-fix and should-fix was checked against this tree
+(all in place since the third to fifth builds, apart from the items below). Changes:
+
+1. **Most steps carried no reward (must-fix).** Credit came from checkpoint windows (the decisive
+   step and the three before it) plus 0.1 for an exact session. 83% of the 503,937 hidden steps
+   lie outside every window, and a corruption there (a dropped or fabricated frame, a swapped
+   final code, a truncated data frame, output after the last checkpoint) cost only the 0.1: a
+   program right inside every window and wrong everywhere else scored 0.9. A session now scores
+   0.6 · (earned / K) · (matched / n) + 0.4 · [every step matches and the end is clean], so every
+   step counts and only an exact session scores 1. `checks/score_sweep.py` re-runs the sweep on
+   the hidden sessions: every single-step corruption, inside or outside a window, costs at least
+   0.40 of its session; the window-only program scores 0.12 a session; stopping after the last
+   checkpoint 0.53; an exact session that does not exit 0.60.
+2. **A frame written after a final frame was charged to the next step (should-fix).** It stayed
+   in the runner's buffer and became the start of the next block, so the step that wrote it
+   still matched. The runner now reads, after every final frame and before the next line, what is
+   already buffered and anything that arrives until the output has been quiet for 2 ms; any such
+   output makes that step a mismatch and is discarded. The quiet wait is the runner's, so it
+   extends the session's allowance (the compliant worst case is now about 4,520 s of the 5,400 s
+   allowance). The brief says a block is followed by nothing after its final frame.
+3. **Exactness weighed 0.1 of a session (should-fix).** It now weighs 0.4, and the checkpoint
+   share is scaled by the share of steps matched; the checkpoint weights still rank partial work.
+4. **Category.** A three-judge panel ruled Library Reproduction (3-0): the deliverable and the
+   grade are an exact rebuild, and the meter is a constraint on probing, not another kind of
+   deliverable. The folder moved to `tasks/static/library_build/` and `task.toml` says
+   `library_build`; the platform name is unchanged.
+5. **Measured again on the unchanged sessions** (table above). The gates still pass: logged
+   closure 0.058-0.160 (F1 at most 0.415), log lookup 0.0007, B against B′ 0.005. The p 0.75
+   learner moved from 0.42 to 0.27, which is the difficulty step of this version. A plain-Python
+   emulator written from the card and the logs alone (the mid-tier floor the earlier triage asked
+   for) replays 99.8% of the logs' steps and scores 0.032 on all 3,000 sessions, above 0 in every
+   family; under the earlier score it read 0.070. Single-decision mutants cost more now (median
+   4.0% of R for a log-invisible decision, largest 27%), as an exact grade implies.
+6. **Metrics** record the number of exact sessions.
+
+Not changed: the sessions, the parameter set, the rig, the budget and the lever bundle registered
+for the next version (rig time in whole minutes with the budget from a purpose-built plan, mass
+off cheap heavy decisions, coarse service presets, a cost-ordered learner); they need the first
+strong-model runs on this version to calibrate. Local checks: `checks/dry_run.py`,
+`checks/hostile_trees.py`, `checks/rig_dry_run.py`, `checks/score_sweep.py` and
+`checks/word_scan.py` pass; `checks/oracle_dry_run.py` 300 of 300 sessions score 1 through the
+runner and an empty program earns nothing.

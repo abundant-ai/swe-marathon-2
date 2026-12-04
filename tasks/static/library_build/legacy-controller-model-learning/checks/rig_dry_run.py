@@ -1,7 +1,7 @@
 """Local check of the rig link and its client on a scratch socket (no root, no Docker).
 
 Run from the repository root after packaging has staged environment/rig/machine.py and theta.json:
-  python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/rig_dry_run.py
+  python3 -I tasks/static/library_build/legacy-controller-model-learning/checks/rig_dry_run.py
 
 Checks: costs per line class, the ledger written before each reply, the fixed reply cadence, the
 refusal once the budget is spent, reset as a charged homing cycle, rejected lines at no cost,

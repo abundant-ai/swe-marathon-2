@@ -1,6 +1,6 @@
 """Wording and size gate for everything the working user can read.
 
-Run from the repository root: python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/word_scan.py
+Run from the repository root: python3 -I tasks/static/library_build/legacy-controller-model-learning/checks/word_scan.py
 
 Checks instruction.md (plain ASCII, under 100,000 bytes, no time budget) and the agent-visible
 files (the quick card, the recorded sessions, the rig client and the log replayer) for words that

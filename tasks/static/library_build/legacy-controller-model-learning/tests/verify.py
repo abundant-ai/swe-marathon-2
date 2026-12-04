@@ -514,7 +514,7 @@ def grade(sessions: list[dict], metrics: dict, t0: float, lanes: list[Lane]) -> 
 
     fam_scores: dict[str, list[float]] = {f: [] for f in WEIGHTS}
     ends: dict[str, int] = {}
-    steps = matched = 0
+    steps = matched = exact = 0
     first_div = []
     for s, res in zip(sessions, results):
         steps += len(s["inputs"])
@@ -524,6 +524,7 @@ def grade(sessions: list[dict], metrics: dict, t0: float, lanes: list[Lane]) -> 
         score, match, first, _, end = res
         fam_scores[s["family"]].append(score)
         matched += match
+        exact += score == 1.0
         first_div.append(first)
         kind = end.split("-at-")[0]
         ends[kind] = ends.get(kind, 0) + 1
@@ -537,6 +538,7 @@ def grade(sessions: list[dict], metrics: dict, t0: float, lanes: list[Lane]) -> 
             "weights": WEIGHTS,
             "sessions_run": sum(1 for x in results if x is not None),
             "response_match_rate": round(matched / steps, 6) if steps else 0.0,
+            "exact_sessions": exact,
             "median_first_divergence": sorted(first_div)[len(first_div) // 2]
             if first_div
             else 0,

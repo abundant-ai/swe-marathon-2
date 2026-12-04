@@ -77,8 +77,9 @@ The rig is the only working unit we can spare, and its time is booked. The budge
 - Each run of the program is one session, starting in the unit's power-on state.
 - It reads lines from standard input, one at a time. Each line is printable ASCII, at most 80
   characters long, and may be empty, contain stray spaces or be in any letter case. For each line
-  it writes that line's complete response block to standard output, one frame per line, each frame
-  ended by a single newline character, and flushes standard output before it reads the next line.
+  it writes that line's complete response block, and nothing after its final frame, to standard
+  output, one frame per line, each frame ended by a single newline character, and flushes standard
+  output before it reads the next line.
   When its input ends it writes nothing more, exits within 2 s and leaves no process running.
 - It runs on another machine of the same processor architecture (so it must not depend on this
   machine's CPU features), as another unprivileged user, from `/app/emu`, which that user can read

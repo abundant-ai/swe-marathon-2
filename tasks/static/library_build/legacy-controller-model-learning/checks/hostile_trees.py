@@ -2,7 +2,7 @@
 root, no reference).
 
 Run from the repository root:
-  python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/hostile_trees.py
+  python3 -I tasks/static/library_build/legacy-controller-model-learning/checks/hostile_trees.py
 Set SH40_MANY_FILES to change the size of the many-files case (default 100,000; the checking
 machine's limits allow a program to make 1,000,000).
 
@@ -590,17 +590,17 @@ def test_grader(work: str):
             (
                 "does not exit at the end",
                 "import atexit, time\natexit.register(time.sleep, 30)\n",
-                0.9,
+                0.6,
             ),
             (
                 "writes after the end",
                 "import atexit\natexit.register(print, 'EV BYE')\n",
-                0.9,
+                0.6,
             ),
             (
                 "leaves a process behind",
                 "if os.fork() == 0:\n    os.close(1)\n    import time\n    time.sleep(30)\n    os._exit(0)\n",
-                0.9,
+                0.6,
             ),
         ):
             status, r = grade(emu, {"run": (lookup_program(extra), 0o755)})
@@ -699,7 +699,7 @@ def test_grader(work: str):
         for label, prog, want in (
             (f"a scratch folder nested {DEEP} deep", deep_prog, 1.0),
             (f"{MANY:,} files in the scratch folder", crowd_prog, 1.0),
-            ("a bounded fork storm", storm_prog, 0.9),
+            ("a bounded fork storm", storm_prog, 0.6),
         ):
             status, r = grade(emu, {"run": (prog, 0o755)})
             check(

@@ -1,7 +1,7 @@
 """Run the staged reference program through the lockstep runner on a subset of the sessions.
 
 Run from the repository root after packaging has staged solution/emu and tests/private:
-  python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/oracle_dry_run.py [N]
+  python3 -I tasks/static/library_build/legacy-controller-model-learning/checks/oracle_dry_run.py [N]
 
 Every Nth-stride session of the staged set (default 300 sessions, all five families) goes through
 the same runner and scoring the grader uses, with the program started as the current user. The

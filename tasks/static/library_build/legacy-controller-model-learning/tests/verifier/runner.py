@@ -2,9 +2,13 @@
 
 The program is started fresh for every session, as an unprivileged lane user, with no network,
 resource limits and its own scratch folder. The runner writes one input line, then reads frames
-until a final frame arrives; only then is the next line written. A session ends early when the
-program exits, sends a malformed frame, is too slow, or fills the disk; unanswered steps never
-match.
+until a final frame arrives. Before the next line is written it reads anything more the program
+wrote: bytes already read past the final frame, and anything that arrives within SETTLE seconds
+(read until the output is quiet). Such output belongs to the step just answered, which then does
+not match (EXTRA_OUTPUT is appended to its block), and is discarded so the next step is judged on
+its own output. The SETTLE wait is the runner's, so it extends the session's allowance. A session
+ends early when the program exits, sends a malformed frame, is too slow, or fills the disk;
+unanswered steps never match.
 
 After the last line's final frame the runner checks how the program ends, before it forces
 anything: nothing may be left on standard output, the program must exit within EOF_GRACE seconds
@@ -29,7 +33,7 @@ import subprocess
 import tempfile
 import time
 
-from .score import is_final, is_intermediate
+from .score import EXTRA_OUTPUT, is_final, is_intermediate
 
 PROGRAM = "/app/emu/run"
 START_ALLOWANCE = (
@@ -38,6 +42,8 @@ START_ALLOWANCE = (
 PER_LINE = 0.040  # seconds of session allowance per input line
 PER_RESPONSE = 2.0  # seconds for any single response block
 EOF_GRACE = 2.0  # seconds for the program to exit once its input ends
+# seconds of quiet output after a final frame before the next line is written
+SETTLE = 0.002
 MAX_FRAME = 4096
 MAX_FRAMES = 256
 AS_LIMIT = 1536 * 1024 * 1024
@@ -282,10 +288,31 @@ class Lane:
             return False
         return True
 
-    def _finish(self, proc: subprocess.Popen, buf: bytes, out_fd: int) -> str:
-        """How the program ends once every line is answered: close its input, give it EOF_GRACE
-        seconds to exit while reading anything more it writes, then look for processes it left."""
+    def _drain(self, buf: bytes, out_fd: int, until: float) -> tuple[bool, float]:
+        """After a final frame: whether the program wrote anything more (already read into buf,
+        or arriving before its output has been quiet for SETTLE seconds, read until `until`), and
+        the quiet time waited when it wrote nothing (the runner's own wait)."""
         extra = bool(buf)
+        quiet = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= until:
+                break
+            ready, _, _ = select.select([out_fd], [], [], min(SETTLE, until - now))
+            if not ready:
+                if not extra:
+                    quiet = time.monotonic() - now
+                break
+            chunk = os.read(out_fd, 65536)
+            if not chunk:
+                break  # its output closed; the next step sees the end
+            extra = True
+        return extra, quiet
+
+    def _finish(self, proc: subprocess.Popen, extra: bool, out_fd: int) -> str:
+        """How the program ends once every line is answered: close its input, give it EOF_GRACE
+        seconds to exit while reading anything more it writes, then look for processes it left.
+        `extra` is True when it wrote past the last block's final frame."""
         try:
             proc.stdin.close()
         except OSError:
@@ -358,6 +385,7 @@ class Lane:
         end = None
         out_fd = proc.stdout.fileno()
         buf = b""
+        last_extra = False
         deadline = time.monotonic() + START_ALLOWANCE + PER_LINE * len(inputs)
         next_disk_check = 0.0
         try:
@@ -418,11 +446,17 @@ class Lane:
                         break
                     buf += chunk
                 if done:
-                    answered[i] = frames
+                    extra, quiet = self._drain(
+                        buf, out_fd, min(deadline, time.monotonic() + PER_RESPONSE)
+                    )
+                    buf = b""
+                    deadline += quiet
+                    answered[i] = frames + [EXTRA_OUTPUT] if extra else frames
+                    last_extra = extra
                 if end is not None:
                     break
             if end is None:
-                end = self._finish(proc, buf, out_fd)
+                end = self._finish(proc, last_extra, out_fd)
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
