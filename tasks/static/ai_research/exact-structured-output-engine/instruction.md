@@ -12,9 +12,9 @@ The engine we run today is in `/app/engine-current`. Customers' complaints about
 
 ## What to build
 
-Build the new engine in `/app/engine`, in Rust, C++ or Python. The machine has no network, and nothing
-is installed beyond the three toolchains and their standard libraries: no crates, packages or JSON Schema
-libraries. The build machine has exactly the same toolchains, but not `/app`: it copies the tree to a path
+Build the new engine in `/app/engine`, in any language this machine can build and run: it has Rust, C++
+and Python, no network, and nothing installed beyond those toolchains and their standard libraries: no
+crates, packages or JSON Schema libraries. The build machine has exactly the same toolchains, but not `/app`: it copies the tree to a path
 of its own and builds it there from source, so nothing in the tree may refer to `/app` paths (PROTOCOL.md
 says what the build machine provides). `/app/docs` is the specification:
 

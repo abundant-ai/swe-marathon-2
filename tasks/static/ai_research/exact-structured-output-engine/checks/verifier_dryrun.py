@@ -7,8 +7,10 @@ over a response, a free, requests that cannot be served and quit, after a lifecy
 schema), and an unsat schema with its near-miss twin. Fake engines must score exactly what the scoring
 rules give: exact, wrong at the third mask, allow-all, deny-all, crashing, too slow, one that never lets
 the response end, one whose reset keeps the history, ones whose advance, rollback, reset or free answers
-only start with `ok` (`ok whatever`), one whose masks are uppercase hex, one whose refused compile keeps
-the schema it replaced, without build.sh, one that compiles everything, one
+only start with `ok` (`ok whatever`), one whose refused compile keeps the schema it replaced, one that
+answers `error` with no text, one that answers `quit`, one that makes a scratch file in its working folder
+(which must start empty), ones over the start or compile limit, one whose bin/ssm has no execute bit,
+without build.sh, one that compiles everything, one
 that refuses on a keyword, one that answers
 compile from the path of the schema, one whose compile answers carry a long UTF-8 tail, one that writes an
 answer before its request, one whose vocab answer has a suffix, one whose build needs execute bits the
@@ -77,6 +79,10 @@ schema = None
 resp = b""
 hist = [b""]
 masks = 0
+if MODE == "workdir":
+    # Its own scratch file in the working folder, which must be empty.
+    import os
+    os.close(os.open("schema.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
 def mask(ids):
     b = bytearray(33)
     for i in ids:
@@ -91,10 +97,17 @@ for line in sys.stdin:
     p = line.split()
     c = p[0]
     if c == "quit":
+        if MODE == "quitecho":
+            sys.stdout.write("bye\n")
+            sys.stdout.flush()
         sys.exit(0)
     if c == "vocab":
+        if MODE == "slowvocab":
+            time.sleep(3)
         ans = "ok 257" if MODE != "vocabsuffix" else "ok 257 tokens"
     elif c == "compile":
+        if MODE == "slowcompile":
+            time.sleep(1.0)
         text = open(p[2]).read()
         if MODE == "pathguess":
             ans = "unsat" if "compile" in p[2] or "B-" in p[2] else "ok"
@@ -108,7 +121,7 @@ for line in sys.stdin:
             schema = None
         resp = b""; hist = [b""]; masks = 0
     elif schema is None:
-        ans = "error no schema"
+        ans = "error no schema" if MODE != "errnotext" else "error"
     elif c == "mask":
         masks += 1
         if MODE == "crash" and masks == 2:
@@ -159,6 +172,9 @@ for line in sys.stdin:
 """
 
 INSTALL = "#!/bin/bash\nset -e\nmkdir -p bin\ncp fake.py bin/ssm\nchmod 755 bin/ssm\n"
+INSTALL_NOEXEC = (
+    "#!/bin/bash\nset -e\nmkdir -p bin\ncp fake.py bin/ssm\nchmod 644 bin/ssm\n"
+)
 
 
 def make_engine(root, mode):
@@ -166,7 +182,9 @@ def make_engine(root, mode):
     d = os.path.join(root, "engine-" + mode)
     os.makedirs(d)
     fake_mode = (
-        "exact" if mode in ("execbits", "innerlink", "native", "keepbin") else mode
+        "exact"
+        if mode in ("execbits", "innerlink", "native", "keepbin", "noexec")
+        else mode
     )
     with open(os.path.join(d, "fake.py"), "w") as f:
         f.write(FAKE % fake_mode)
@@ -192,6 +210,8 @@ def make_engine(root, mode):
             f.write(FAKE % "exact")
         os.chmod(os.path.join(d, "bin", "ssm"), 0o755)
         build = "#!/bin/bash\ntrue\n"
+    elif mode == "noexec":
+        build = INSTALL_NOEXEC
     elif mode == "native":
         with open(os.path.join(d, "helper.bin"), "wb") as f:
             f.write(b"\x7fELF\x02\x01\x01" + bytes(64))
@@ -468,7 +488,7 @@ def raw_matches(m, passed, total=2):
         and close(raw["reward"], m["_reward_txt"])
         and close(raw["E"], m.get("E", 0.0))
         and close(raw["T"], m.get("T", 0.0))
-        and raw["reward_formula"]["version"] == "v2"
+        and raw["reward_formula"]["version"] == "v3"
         and sum(a["sessions"]["total"] for a in raw["families"].values()) == 1
         and sum(a["refusals"]["total"] for a in raw["families"].values()) == 1
     )
@@ -479,6 +499,8 @@ def part_a():
     v.SESSION_BASE_S = 2.0
     v.SESSION_PER_MASK_S = 0.2
     v.LIFECYCLE_S = 5.0
+    v.START_S = 1.0
+    v.COMPILE_MS = 500.0
     v.MAX_WORKERS = 2
     fake_users(v)
     root = tempfile.mkdtemp(prefix="ssm-dryrun-")
@@ -518,6 +540,18 @@ def part_a():
             # A refused compile that keeps the schema it replaced: the twin's session then gets a mask
             # where it must get `error`.
             "staleschema": (1.0, 0.5, True),
+            # `error` with no text: every request it cannot serve is answered wrong (the hand session's
+            # after `free`, the refusal's and its twin's).
+            "errnotext": (0.5, 0.5, False),
+            # An answer to `quit`: no session ends right.
+            "quitecho": (0.5, 0.5, False),
+            # A scratch file of its own in the working folder, which must start empty.
+            "workdir": (1.0, 1.0, True),
+            # Start and `vocab`, or `compile`, over their own limits: no answer counts.
+            "slowvocab": None,
+            "slowcompile": None,
+            # A bin/ssm without an execute bit.
+            "noexec": None,
             "vocabsuffix": (0.0, 0.0, False),
             "execbits": (1.0, 1.0, True),
             "innerlink": (1.0, 1.0, True),

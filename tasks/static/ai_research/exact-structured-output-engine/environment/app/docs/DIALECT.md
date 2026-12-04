@@ -52,8 +52,9 @@ other format name has no effect.
 - `items` (schema): every element after those `prefixItems` covers satisfies it (all of them when there
   is no `prefixItems`).
 - `contains` (schema) with `minContains` (default 1) and `maxContains`: the number of elements that
-  satisfy `contains` is at least `minContains` and at most `maxContains`. `minContains: 0` makes
-  `contains` hold for every array. Without `contains`, `minContains` and `maxContains` have no effect.
+  satisfy `contains` is at least `minContains` and at most `maxContains`. `minContains: 0` removes the
+  lower bound only: an array with no matching element satisfies `contains`, and `maxContains` still
+  applies. Without `contains`, `minContains` and `maxContains` have no effect.
 - `minItems`, `maxItems`.
 - `uniqueItems`: `false` has no effect. `true` (no two elements equal) is supported only in this form:
   the same schema object also has `maxItems` of at most 8, has no `prefixItems`, and has an `items`

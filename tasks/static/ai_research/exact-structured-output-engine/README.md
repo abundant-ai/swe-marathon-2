@@ -73,7 +73,7 @@ arrays, with recursion. Recalled designs
 which the families reach; about half of each family's schemas combine two or three interacting constructs
 with larger constants (lengths of 16-64, 6-12 members, contains counts up to 8, multipleOf pairs with a
 large least common multiple), and some reach the stated size limits (enums of up to 2,000 values, unions of
-up to 64 branches, a 262,000-token vocabulary). A twelfth family takes small real-world records (the
+up to 64 branches, a 262,144-token vocabulary). A twelfth family takes small real-world records (the
 smallest object schemas with four or more members of JSONSchemaBench's collection of GitHub, Kubernetes,
 Snowplow and API schemas, brought into the dialect) with two to four mutations drawn from the secret (odd
 member names, decimal windows, `not`, `oneOf`, `if`/`then`, dependencies, pattern members, `$id`
@@ -97,10 +97,14 @@ The verifier (`tests/verify.py`) first closes its output folder (opened once wit
 made root's 0755, every output name removed) and the other folders a submission's users could share
 (`/app/engine`, the hand-off record, `/logs/artifacts`, emptied). It then rebuilds `/app/engine` from
 source as an unprivileged user, offline, under 256 processes and 256 MiB per file: native executables and
-archives in the tree are refused, `bin/ssm` is removed before the build, a `bin/ssm` link the build makes
-to a regular file of the tree is resolved and every other link removed. Every recorded session runs in a
-fresh engine process, under 3 GB of address space, 256 processes and 256 MiB per file, in a folder with a
-random name, with a session ceiling of (8 s + 660 ms per mask request) x c (start, `vocab`, `compile` and
+archives in the tree are refused (by their signature), `bin/ssm` is removed before the build; after it,
+every link, special file and file the build user does not own is removed, the tree is made root's and
+read-only, and only then is a `bin/ssm` link to a regular file of the tree replaced by a new copy (so no
+privileged write follows a link the build left); `bin/ssm` must have an execute bit. Staging and starting
+the build are the scorer's work: a failure there is a fault. Every recorded session runs in a fresh
+engine process, under 3 GB of address space, 256 processes and 256 MiB per file, in an empty working
+folder with a random name (its schemas are in another), with start and `vocab` within 5 s x c and every
+`compile` within 2 s x c (hard: a later answer counts as none), inside a session ceiling of (8 s + 660 ms per mask request) x c (start, `vocab`, `compile` and
 the response; a session with no response, (8 s + 2 s per further compile) x c) and a separate 10 s x c for
 the lifecycle checks before the response. Sessions run on half the machine's usable cores (the
 CPU quota of its cgroup counted), one per physical core where the topology says so, each core with its own
@@ -135,7 +139,7 @@ session users is ended and checked gone; the reward is written last.
 | F12 | small real-world records with two to four secret mutations; documents at full length, sessions of 100-160 tokens | 10 |
 
 - Each schema gets two pairs: one on a public vocabulary (Qwen3, o200k or Tekken, chosen by the secret)
-  and one on one of two in-house vocabularies (about 160,000 and 262,000 tokens, both synthesised from the
+  and one on one of two in-house vocabularies (160,000 and 262,144 tokens, both synthesised from the
   secret: every byte, JSON joints, names and words, digit runs, and tokens that start or end inside a UTF-8
   character). Each pair has its own whitespace mode (`compact` or `ws:1`-`ws:4`).
 - Each pair has four sessions (canonical, boundary, uniform, rollback). Each starts with the mask of the
@@ -174,28 +178,31 @@ refused tokens, special ones included), `rollback` `ok` (`no` past the start), `
 the unservable request `error`, and `quit` ends the process with status 0 and no answer. Only `compile`
 answers and `error` answers are read by their first word (PROTOCOL.md); every other answer must be the
 exact line, so `ok whatever` to an `advance` is wrong. The first wrong answer ends the session. With k the
-checkpoints right in a row, n the session's checkpoints and k0 = max(1, the checkpoints engine-current gets
-right when it replays the same session), a session earns 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every
-request of the session answered right], where every checkpoint weighs 1 except one at which the response
+checkpoints right in a row and n the session's checkpoints, a session earns 1/2 w(2..k) / w(2..n) + 1/2
+[every request of the session answered right], where every checkpoint weighs 1 except one at which the response
 is already a complete document (`accepting` yes, eos allowed), which weighs 3 times the checkpoints since
 the previous such one: an engine that never lets a response end keeps about an eighth of such a session,
 not half. The compile answer of a satisfiable schema alone earns nothing, and half the credit needs the
-whole session right, to its `quit`. When k0 >= n (the recording leaves such sessions out), getting every
-checkpoint right still earns the prefix half. A refusal (unsat or unsupported) earns 1/2 when it is
+whole session right, to its `quit`. (Until v2 the prefix counted only beyond engine-current's own exact
+prefix; engine-current gets the first mask of every recorded session wrong, so that changed no credit, and
+the rule is now the plain exact prefix.) A refusal (unsat or unsupported) earns 1/2 when it is
 right and the engine also answers `ok` on its near-miss twin, and the other 1/2 when both sessions are
 answered right to the end: after the refusal, `mask`, `advance`, `rollback`, `accepting` and `reset` must
 answer `error` and a compile of the twin `ok` (then `accepting` `no`); the twin's session answers
 `accepting` `no` and `rollback 1` `no`, compiles the refused schema over its own (after which `mask`
 answers `error`: a refused compile drops the schema it replaced), compiles its own again, and answers
-`reset` `ok` and `rollback 1` `no`. An engine that refuses on keywords fails the twins. LATENCY.md states this rule in words (exact prefix, more for a whole exact response, more for the
-step that completes a document).
+`reset` `ok` and `rollback 1` `no`. An engine that refuses on keywords fails the twins. An `error` answer
+must carry a text; `quit` must leave nothing on standard output. The public docs state the limits and that
+exactness comes first, not the credit rule.
 
 **Reward.**
 - E = sum over families of weight x (mean session credit) / the sum of the weights (110).
-- For every session on an in-house vocabulary answered entirely right: s = 1/2 min(1, 2000 ms x c /
-  compile time) + 1/2 min(1, 600 ms x c / the median of its mask times, counted only after each mask
-  matched); T = the family-weighted mean of s over the families that have such sessions (0 when none has).
-  T is a pure speed ratio over exact sessions, independent of how many there are.
+- For every unit session answered entirely right, on any vocabulary: s = 1/2 min(1, 2000 ms x c / compile
+  time) + 1/2 min(1, 600 ms x c / the median of its mask times, counted only after each mask matched); a
+  family's speed is the sum of s over its whole sessions divided by its number of unit sessions, and T is
+  the family-weighted mean of the families' speeds. A session that becomes whole only adds to T, so fixing
+  a session never lowers the reward (v2's T, a mean over whole sessions only, could fall when one more
+  slow session became whole).
 - **Reward = E x (0.4 + 0.6 T)**, to 6 decimals.
 - Every session is run. The plan's time at the stated limits (`contract_time_s` in `metrics.json`, the
   sum over rounds of the longest session's ceiling, lifecycle allowance, quit and clean-up, plus room for
@@ -550,3 +557,30 @@ Highest unresolved severity: low.
   `/tests` was closed to the build and session users.
 - Not done in this build: the lazy-fix floor and the mid-tier ladder (they need an authored lazy fix of
   engine-current, scored on a recording), the per-session cgroup.
+
+### 2026-12-04, sixth build (third uploaded version)
+
+- Why: the platform audit of v2 listed 19 open findings (13 high, 6 low) while v2's baselines were still
+  building; every one is addressed here.
+- Scoring, sessions: the engine's working folder is empty (its schemas are in a sibling folder with a
+  random name); start and `vocab` within 5 s x c and every `compile` within 2 s x c are hard limits inside
+  the session's; an `error` answer must carry a text; `quit` fails if anything was written, even when the
+  exit is seen first.
+- Scoring, build: staging and starting the build are faults when they fail, not zeros; where a `bin/ssm`
+  link leads is read before anything is written, the tree is locked (links, special files and files the
+  build user does not own removed, root-owned, read-only) and only then is the link replaced by a new copy
+  made through the `bin` folder without following links; `bin/ssm` needs an execute bit (the scorer no
+  longer supplies it); the build report keeps up to 200 left-out paths, as PROTOCOL.md now says.
+- Credit: the exact prefix after the compile answer (engine-current's own prefix no longer subtracted; it
+  was 1 on every recorded session). T counts every vocabulary and has a fixed denominator per family (a
+  session that becomes whole only adds to it). Formula version v3 in score_raw.json.
+- Rollback: the reference keeps every state since the compile or the last reset, so any rollback of 1 to
+  32 tokens the response holds works after earlier ones (it kept 40 states, so 32 then 8 after 40 advances
+  answered `no`); rollback sessions now take a second rollback right after the first, each with its mask;
+  PROTOCOL.md states the rule exactly.
+- Docs: LATENCY.md keeps the limits and says which are hard, without the credit and round mechanics;
+  PROTOCOL.md says a file with a native signature is refused whether or not the rest is one, states the
+  4 GiB limit on the built tree and that files the build user does not own are removed; DIALECT.md says
+  `minContains: 0` lifts only the lower bound; the brief no longer limits the engine's language.
+- Recording: the second in-house vocabulary has exactly 262,144 tokens (the stated maximum); the
+  generator's notes no longer point at this README or at the pool script.

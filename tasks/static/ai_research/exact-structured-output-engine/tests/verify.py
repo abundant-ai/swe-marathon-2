@@ -16,9 +16,12 @@
    unprivileged user `engine`, with the execute bits the manifest records. A copied file that is a native
    executable or archive (ELF, Mach-O, ar) scores 0: the engine is built from source. `bin/ssm` is removed
    from the copy, so the build must make it. `build.sh` runs there with bash, as `engine`, offline, with at
-   most 256 processes and 256 MiB per file, for at most 15 minutes. A `bin/ssm` link to a regular file of the
-   tree is replaced by a copy of that file, every other link is removed, and the tree is made root-owned and
-   read-only; without a regular, executable `bin/ssm` the score is 0.
+   most 256 processes and 256 MiB per file, for at most 15 minutes. Where a `bin/ssm` link leads is read
+   first (nothing is written in the tree yet); then every link and special file, and every file the build
+   user does not own, is removed and the tree made root-owned and read-only; a `bin/ssm` link to a regular
+   file of the tree is then replaced by a new copy of that file. Without a regular `bin/ssm` with an
+   execute bit the score is 0. Staging the delivery and starting the build are this program's work: a
+   failure there is a fault.
 2. A calibration loop runs on every serving core at once, as the sessions will, and gives this machine's
    speed factor c (1 on the reference machine, clamped to [1, 5]); every time limit below is multiplied by c.
 3. Sessions run on half the machine's cores (one session per physical core where the topology says so),
@@ -26,8 +29,11 @@
    core: a round ends when all of its sessions have ended, every session user's processes are then ended and
    checked gone, and no two sessions of one schema share a round. Every session runs in a fresh engine
    process pinned to its core, with 3 GB of address space, at most 256 processes and 256 MiB per file, in an
-   empty folder with a random name that holds `schema.json`. Start, `vocab`, `compile` and every request of
-   the response share (SESSION_BASE_S + SESSION_PER_MASK_S per mask request) * c seconds; the checks
+   empty working folder with a random name (the schemas it is sent are in another). Start, `vocab`,
+   `compile` and every request of the response share (SESSION_BASE_S + SESSION_PER_MASK_S per mask
+   request) * c seconds, within which start and `vocab` have START_S * c and every `compile` COMPILE_MS * c
+   (a later answer counts as none); a session with no response has SESSION_BASE_S plus COMPILE_MS for each
+   further compile; the checks
    between the first compile and the response (`free`, or on some sessions a `compile` of another schema
    and then of the session's own in another whitespace mode, each over the one loaded and each with its
    first mask and `accepting` answer, then `free`; then `compile` again and `reset`) have their own
@@ -43,19 +49,20 @@
    GRADE_HARD_STOP_S cannot hold the next round at its limits, the scoring ends as a fault, never with a
    score for part of the sessions.
 4. Credit. For a schema with documents, the compile answer alone earns nothing: with k the checkpoints right
-   in a row, n the session's checkpoints, k0 = max(1, the checkpoints engine-current gets right) and w the
-   checkpoint weights (1, but ACCEPT_WEIGHT times the run before it for a checkpoint where the response is
-   already a complete document), credit = 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every request of the session
-   answered right]. A schema that must be refused (unsat, unsupported) has a near-miss twin from the same
+   in a row, n the session's checkpoints and w the checkpoint weights (1, but ACCEPT_WEIGHT times the run
+   before it for a checkpoint where the response is already a complete document), credit =
+   1/2 w(2..k) / w(2..n) + 1/2 [every request of the session answered right]. (The recording leaves out
+   any session engine-current answers entirely right; it gets the first mask of every kept one wrong.) A schema that must be refused (unsat, unsupported) has a near-miss twin from the same
    construct that compiles `ok`; each is compiled in a session of its own. After the refusal, `mask`,
    `advance`, `rollback`, `accepting` and `reset` must answer `error` and a compile of the twin `ok`; the
    twin's session compiles the refused schema over its own (`mask` must then answer `error`) and its own
    again. A refusal earns 1/2 when both compile answers are right and 1/2 more when both sessions are
    answered right to the end.
-5. E = the family-weighted mean of the mean session credit of each family. For every session on an
-   in-house vocabulary answered entirely right, s = 1/2 min(1, COMPILE_MS * c / its compile time) +
-   1/2 min(1, MASK_MS * c / the median of its mask times); T = the family-weighted mean of s over the
-   families that have such sessions (0 when none has). Reward = E * (0.4 + 0.6 T).
+5. E = the family-weighted mean of the mean session credit of each family. For every unit session answered
+   entirely right, on any vocabulary, s = 1/2 min(1, COMPILE_MS * c / its compile time) +
+   1/2 min(1, MASK_MS * c / the median of its mask times); a family's speed is the sum of s over those
+   sessions divided by the number of its unit sessions (so a session that becomes whole never lowers it),
+   and T is the family-weighted mean of the families' speeds. Reward = E * (0.4 + 0.6 T).
 6. score_raw.json, written with every reward (0 included) and never with a fault: score_raw is the plain
    share of cases passed (unit sessions answered right to the end, and refusals whose two sessions are),
    with no weight, prefix credit, speed term or baseline; with it, per family, passed and total sessions,
@@ -96,8 +103,8 @@ LOGS = "/logs/verifier"
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "build.log", "score_raw.json")
 # The reward formula, named in score_raw.json so a stored trial says which rule produced its reward.
 REWARD_FORMULA = {
-    "name": "E x (0.4 + 0.6 T); prefix credit beyond engine-current's first failure, half for a whole session",
-    "version": "v2",
+    "name": "E x (0.4 + 0.6 T); E: exact-prefix credit after the compile answer, half for a whole session; T: speed of whole sessions over all unit sessions",
+    "version": "v3",
 }
 BUILD_USER = "engine"
 SESSION_USER = "engine{}"
@@ -125,6 +132,8 @@ SESSION_PER_MASK_S = 0.66
 LIFECYCLE_S = 10.0
 QUIT_S = 2.0
 COMPILE_MS = 2000.0
+# Start and `vocab`: from starting the process to reading the `vocab` answer.
+START_S = 5.0
 MASK_MS = 600.0
 # Every session is run: a delivery is never scored on part of its sessions. The rounds are planned from the
 # limits above (the most a round may take is its longest session's limits, plus the time to end and check
@@ -479,28 +488,69 @@ def stage(dst, files, dirs, uid, gid):
     return len(files)
 
 
-def resolve_launcher(tree):
-    """A bin/ssm the build made as a link to a regular file inside the tree becomes a copy of that file;
-    any other bin/ssm link is left for lock_tree to remove. Returns what was found."""
-    exe = os.path.join(tree, "bin", "ssm")
-    if not os.path.islink(exe):
-        return "file" if os.path.lexists(exe) else "none"
-    target = os.path.realpath(exe)
+def launcher_target(tree):
+    """(where a bin/ssm link the build made leads, relative to the tree, or None; what was found), read
+    with lstat and realpath only, before the tree is locked: nothing is written in the tree the build
+    left while it may still hold links."""
     top = os.path.realpath(tree)
-    inside = target.startswith(top + os.sep)
-    if inside and os.path.isfile(target) and not os.path.islink(target):
-        mode = stat.S_IMODE(os.stat(target).st_mode)
-        tmp = exe + ".resolved"
-        shutil.copyfile(target, tmp, follow_symlinks=False)
-        os.chmod(tmp, mode)
-        os.replace(tmp, exe)
-        return "link resolved"
-    return "link out of the tree"
+    exe = os.path.join(tree, "bin", "ssm")
+    try:
+        if not stat.S_ISDIR(os.lstat(os.path.join(tree, "bin")).st_mode):
+            return None, "none"
+        st = os.lstat(exe)
+    except OSError:
+        return None, "none"
+    if not stat.S_ISLNK(st.st_mode):
+        return None, "file"
+    target = os.path.realpath(exe)
+    if target.startswith(top + os.sep) and os.path.isfile(target):
+        return os.path.relpath(target, top), "link"
+    return None, "link out of the tree"
 
 
-def lock_tree(path):
+def place_launcher(tree, rel, found):
+    """After lock_tree (no links left, every folder root's): a bin/ssm that was a link to a regular file of
+    the tree becomes a copy of that file, created anew through the bin folder (never following a link)."""
+    if rel is None:
+        return found
+    src = os.path.join(tree, rel)
+    try:
+        st = os.lstat(src)
+    except OSError:
+        return "link target gone"
+    if not stat.S_ISREG(st.st_mode):
+        return "link target gone"
+    bfd = os.open(
+        os.path.join(tree, "bin"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    )
+    try:
+        sfd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            dfd = os.open("ssm", flags, stat.S_IMODE(st.st_mode) & 0o755, dir_fd=bfd)
+            with os.fdopen(dfd, "wb") as out:
+                while True:
+                    chunk = os.read(sfd, 1 << 20)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        finally:
+            os.close(sfd)
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise EvaluationFault(
+                f"no room to place the launcher: {e.strerror}"
+            ) from None
+        raise
+    finally:
+        os.close(bfd)
+    return "link resolved"
+
+
+def lock_tree(path, build_uid=None):
     """Make the built tree root-owned and read-only: regular files and folders stay, every link (to a file
-    or a folder) and special file is removed."""
+    or a folder) and special file is removed, and so is a file the build user does not own (a hard link to
+    someone else's file)."""
     root_owned = is_root()
     removed = 0
     for root, dirs, files in os.walk(path):
@@ -516,7 +566,8 @@ def lock_tree(path):
         for x in files:
             p = os.path.join(root, x)
             st = os.lstat(p)
-            if not stat.S_ISREG(st.st_mode):
+            foreign = root_owned and build_uid is not None and st.st_uid != build_uid
+            if not stat.S_ISREG(st.st_mode) or foreign:
                 os.unlink(p)
                 removed += 1
                 continue
@@ -624,16 +675,23 @@ def build(tree, pw, log_path):
     ring = None
     rc = None
     try:
-        p = subprocess.Popen(
-            limited(["/bin/bash", "./build.sh"]),
-            cwd=tree,
-            env=user_env(home),
-            **as_user(pw),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        try:
+            p = launch(
+                limited(["/bin/bash", "./build.sh"]),
+                cwd=tree,
+                env=user_env(home),
+                **as_user(pw),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except (
+            OSError
+        ) as e:  # bash is the build machine's own: not starting it is a fault
+            raise EvaluationFault(
+                f"the build could not be started: {e.strerror}"
+            ) from None
         ring = Ring(p.stdout)
         try:
             rc = p.wait(timeout=BUILD_S)
@@ -870,6 +928,16 @@ class Proc:
                     return "quit was answered"
         if self.status is None:
             return "the engine did not exit after quit"
+        # Anything written before the exit is an answer too, even when the exit was seen first.
+        if self.buf:
+            return "quit was answered"
+        try:
+            while self.sel.select(timeout=0):
+                if os.read(self.fd, 1 << 16):
+                    return "quit was answered"
+                break
+        except OSError:
+            pass
         if not os.WIFEXITED(self.status) or os.WEXITSTATUS(self.status) != 0:
             return f"quit ended with status {describe_status(self.status)}"
         return None
@@ -1033,13 +1101,19 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
     unit = job.unit
     ops = unit["ops"] if unit is not None else []
     mode = job.pair["mode"]
+    # The session's own folder (random name, root's, not listable) holds the engine's working folder,
+    # empty, and a folder with the schemas it is sent, under random names too.
     d = os.path.join(WORK, "run", secrets.token_hex(16))
-    after = refusal_steps(job, mode, d, eos) if unit is None else []
+    home = os.path.join(d, secrets.token_hex(8))
+    inputs = os.path.join(d, secrets.token_hex(8))
+    after = refusal_steps(job, mode, inputs, eos) if unit is None else []
     res = new_result(
         1 + sum(1 for op in ops if op[0] == "m"),
         len(ops) if unit is not None else len(after),
     )
-    os.mkdir(d, 0o700)
+    os.mkdir(d, 0o711)
+    os.mkdir(home, 0o700)
+    os.mkdir(inputs, 0o755)
     files = {"schema.json": job.schema}
     life = unit.get("life") if unit is not None else None
     if life:
@@ -1049,12 +1123,11 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
             job.pair["control"] if job.role == "refusal" else job.pair["schema"]
         )
     for name, src in files.items():
-        shutil.copyfile(os.path.join(TRUTH, "schemas", src), os.path.join(d, name))
+        shutil.copyfile(os.path.join(TRUTH, "schemas", src), os.path.join(inputs, name))
+        os.chmod(os.path.join(inputs, name), 0o644)
     if is_root():
-        os.chown(d, pw.pw_uid, pw.pw_gid)
-        for name in files:
-            os.chown(os.path.join(d, name), pw.pw_uid, pw.pw_gid)
-    schema_path = os.path.join(d, "schema.json")
+        os.chown(home, pw.pw_uid, pw.pw_gid)
+    schema_path = os.path.join(inputs, "schema.json")
     mlen = 5 + 2 * nbytes
     proc = None
 
@@ -1063,11 +1136,28 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
         res["wrong"] = wrong
         return res
 
+    def compile_word(req):
+        """A compile answer's first word, within the compile limit (and the clock already running)."""
+        saved = proc.deadline
+        proc.deadline = min(saved, time.monotonic() + COMPILE_MS / 1000.0 * factor)
+        try:
+            return proc.word(req)
+        finally:
+            proc.deadline = saved
+
     def answer(req, want):
         """None when `req` got `want` (judged as PROTOCOL.md says), else the failure note (with whether
         it was a wrong answer rather than none)."""
-        if want == "error" or first_word_request(req):
-            got, _ = proc.word(req)
+        if want == "error":
+            r, _ = proc.request(req)
+            if r is None:
+                return f"no answer to {req.split()[0]}", False
+            if not r[0].startswith(b"error ") or not r[0][6:].strip():
+                got = r[0][:16].decode("ascii", "replace")
+                return f"{req.split()[0]} answered {got!r}, want error <text>", True
+            return None
+        if first_word_request(req):
+            got, _ = compile_word(req)
         else:
             got, _ = proc.exact(req)
         if got is None:
@@ -1102,16 +1192,18 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
         t_phase = time.monotonic()
         session_left = job.session_s * factor
         try:
-            proc = Proc(exe, d, pw, cpu)
+            proc = Proc(exe, home, pw, cpu)
         except OSError as e:
             return fail(f"could not start: {e.strerror}")
-        proc.deadline = t_phase + session_left
+        # Start and `vocab` within their own limit, inside the session's.
+        proc.deadline = t_phase + min(session_left, START_S * factor)
         ans, _ = proc.exact("vocab " + vocab_path)
         if ans is None:
             return fail("no vocab answer", wrong=False)
         if ans != f"ok {size}":
             return fail(f"vocab answered {ans[:40]!r}")
-        word, ctime = proc.word(f"compile {mode} {schema_path}")
+        proc.deadline = t_phase + session_left
+        word, ctime = compile_word(f"compile {mode} {schema_path}")
         if word is None:
             return fail("no compile answer", wrong=False)
         if word != job.expect:
@@ -1139,7 +1231,10 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
             # Another schema, then the session's own in another whitespace mode, each compiled over the
             # one loaded (no `free` between), each with its first mask and accepting answer.
             steps = [
-                ("compile {} {}".format(mode, os.path.join(d, "other.json")), "ok"),
+                (
+                    "compile {} {}".format(mode, os.path.join(inputs, "other.json")),
+                    "ok",
+                ),
                 ("mask", life["mask"]),
             ]
             if life.get("mode2"):
@@ -1449,7 +1544,7 @@ def grade(t_start, metrics, outputs):
     metrics["handoff"] = {
         "state": record.get("state"),
         "removed": record.get("removed", 0),
-        "removed_paths": record.get("removed_paths", [])[:20],
+        "removed_paths": record.get("removed_paths", [])[:200],
     }
     if record.get("state") != "handed over":
         metrics["build"] = "not handed over: {}".format(record.get("state"))
@@ -1466,10 +1561,16 @@ def grade(t_start, metrics, outputs):
     metrics["manifest_files"] = len(files)
     tree = os.path.join(WORK, "engine")
     log_path = os.path.join(private_logs, "build.log")
+    need = sum(entry[0] for entry in files.values()) + (1 << 30)
+    if shutil.disk_usage(WORK).free < need:
+        raise EvaluationFault("not enough free space to stage and build the delivery")
     try:
-        metrics["staged_files"] = stage(
-            tree, files, man.get("dirs", []), build_pw.pw_uid, build_pw.pw_gid
-        )
+        try:
+            metrics["staged_files"] = stage(
+                tree, files, man.get("dirs", []), build_pw.pw_uid, build_pw.pw_gid
+            )
+        except OSError as e:  # copying arrived, checked files is this program's work
+            raise EvaluationFault(f"the delivery could not be staged: {e}") from None
         b = build(tree, build_pw, log_path)
         if not isinstance(b, tuple):
             metrics["build"] = b
@@ -1479,11 +1580,15 @@ def grade(t_start, metrics, outputs):
         metrics["built_tree_bytes"] = size
         if size > TREE_MAX_BYTES:
             raise Refused("the built tree holds more than 4 GiB")
-        metrics["launcher"] = resolve_launcher(tree)
-        metrics["links_removed_after_build"] = lock_tree(tree)
+        rel, found = launcher_target(tree)
+        metrics["links_removed_after_build"] = lock_tree(tree, build_pw.pw_uid)
+        metrics["launcher"] = place_launcher(tree, rel, found)
         exe = os.path.join(tree, "bin", "ssm")
-        if not os.path.isfile(exe) or os.path.islink(exe):
+        st = os.lstat(exe) if os.path.lexists(exe) else None
+        if st is None or not stat.S_ISREG(st.st_mode):
             raise Refused("no regular bin/ssm after the build")
+        if not st.st_mode & 0o111:
+            raise Refused("bin/ssm is not executable after the build")
         os.chmod(exe, 0o755)
     except Refused as e:
         metrics["build"] = str(e)
@@ -1587,6 +1692,7 @@ def grade(t_start, metrics, outputs):
     over = under = full = at_end = 0
     all_masks, walls, rss = [], [], []
     speed = {f: [] for f in WEIGHTS}
+    units_in = {f: 0 for f in WEIGHTS}
     worst_mask = worst_compile = 0.0
     slow = []
     for job in order:
@@ -1615,8 +1721,9 @@ def grade(t_start, metrics, outputs):
             fam_credit[pair["family"]].append(c)
             fam_raw["refusals"][0] += both
             continue
-        c = credit(res, job.unit.get("ship", 1), checkpoint_weights(job.unit))
+        c = credit(res, 1, checkpoint_weights(job.unit))
         fam_credit[pair["family"]].append(c)
+        units_in[pair["family"]] += 1
         fam_raw["sessions"][0] += session_done(res)
         fam_raw["checkpoints"][0] += min(res["k"], res["n"])
         complete = [False] + [op[3] for op in job.unit["ops"] if op[0] == "m"]
@@ -1624,7 +1731,7 @@ def grade(t_start, metrics, outputs):
         all_masks.extend(res["masks"])
         whole = session_done(res)
         full += whole
-        if whole and pair["vocab"].startswith("inhouse") and res["masks"]:
+        if whole and res["masks"]:
             mm = statistics.median(res["masks"])
             ct = res["compile_s"] or 0.0
             cs = min(1.0, COMPILE_MS / 1000.0 * factor / ct) if ct > 0 else 1.0
@@ -1636,7 +1743,9 @@ def grade(t_start, metrics, outputs):
                 slow.append(f"{job.label} compile {ct:.3f} s, median mask {mm:.3f} s")
     p = {f: (sum(v) / len(v) if v else 0.0) for f, v in fam_credit.items()}
     E = sum(WEIGHTS[f] * p[f] for f in WEIGHTS) / sum(WEIGHTS.values())
-    t = {f: sum(v) / len(v) for f, v in speed.items() if v}
+    # Each family's speed is the sum of its whole sessions' s over all of its unit sessions, so a session
+    # that becomes whole never lowers T.
+    t = {f: sum(speed[f]) / n for f, n in units_in.items() if n}
     T = sum(WEIGHTS[f] * t[f] for f in t) / sum(WEIGHTS[f] for f in t) if t else 0.0
     reward = round(E * (0.4 + 0.6 * T), 6)
     finish_raw(raw, E, T, reward)

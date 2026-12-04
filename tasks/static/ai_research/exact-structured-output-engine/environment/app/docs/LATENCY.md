@@ -19,20 +19,9 @@ The limits are serving requirements for every vocabulary we serve, of up to 262,
 
 The session limit is the sum of the others: 5 s to start, 2 s to compile, 600 ms for each mask, with room
 for the other requests (a response of 100 tokens has about 74 s). The times are what our scheduler sees,
-measured from its side of the pipes, with other engines serving on the machine's other cores. A session
-that passes its limit or uses more memory is ended, and whatever it had not answered by then counts as not
-answered.
+measured from its side of the pipes, with other engines serving on the machine's other cores.
 
-Our build machine serves the sessions of a delivery several at once, one per core, in rounds: a round lasts
-as long as its slowest session. Every session of a delivery is served; a delivery is never judged on part
-of its sessions.
-
-How the limits are used: a session is replayed from the empty response, request by request, and the first
-wrong answer ends it; everything after it counts as not answered. Every part of the engine is put into
-service as soon as it is exact: credit is for the exact part of a response before its first wrong answer,
-and more for a response answered exactly to the end, so an engine that is exact on part of the dialect is
-worth delivering. A step at which the response is already a complete document (the eos token allowed,
-`accepting` answered `yes`) counts for more than the steps that lead to it: a response that cannot end is
-not worth much. Speed counts only for responses answered exactly to the end: each one's compile time
-and median mask time are held against the first two limits, and an exact engine that is slower than them
-is still used, with less traffic. Exactness comes first.
+The start, `compile`, session, lifecycle and `quit` limits are hard: an answer that comes after its limit
+counts as not given, and a session that passes its limit or uses more memory is ended. The `mask` limit is
+a median over a response: an exact engine that is slower than it is still used, with less traffic.
+Exactness comes first.
