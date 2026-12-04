@@ -22,7 +22,7 @@ network_mode = "no-network"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 43200
+timeout_sec = 36000
 user = "root"
 
 [verifier.environment]
