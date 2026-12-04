@@ -261,7 +261,8 @@ reward out again from the file.
    machine's figures in a bounded helper that has no effect on the batch. A reading that fails
    five turns in a row while the batch runs, or hangs once, stops the batch and leaves the run
    unjudged: no error number, and no recovery after the stop, shows whose doing the failure was,
-   so it is never scored as the batch's. The cgroup's memory record must hold both its fields,
+   so it is never scored as the batch's. A batch that ends while a reading is failing leaves the
+   run unjudged too: its last turns went unmeasured. The cgroup's memory record must hold both its fields,
    each once and as a non-negative number; an empty, cut-short or incomplete record is a failed
    reading, never a zero. A batch counts as timed out only when its first process is still
    running at 240 s, or when a complete list of `cand`'s processes, begun at or after 240 s,
@@ -307,7 +308,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 235 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 236 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -953,6 +954,9 @@ An independent review of the tenth version's batch watch raised four points, all
   one a submission can cause (the file table, descriptors, memory) and the reading worked again
   after the stop. Neither shows who used the resource up, so every such stop now leaves the run
   unjudged.
+- The platform's review of the tenth version found the same watch could end with a run of
+  failed readings still open (the batch ended between two turns) and score the batch. That now
+  leaves the run unjudged as well.
 The same review's second part, on the count service and the collect step, raised four more:
 - After a restart (the supervisor restarts the service when a ledger write fails) the service
   forgot which calls of the last minute it had accepted, so the 120-calls-a-minute limit could be
@@ -970,8 +974,8 @@ The same review's second part, on the count service and the collect step, raised
   answered 500 `internal` and not charged, like a failed count. The service's description now
   says what the padded slice hides (differences below 50 ms of CPU) and what it does not (the
   time to read the body and write the reply, which follow their lengths).
-- Checks run: `checks/dry_run.py` 235 of 235 (new: the cgroup record's ten shapes, the watch's
-  outcomes for each error kind and for a hung reading, the batch bound's arithmetic and one
+- Checks run: `checks/dry_run.py` 236 of 236 (new: the cgroup record's ten shapes, the watch's
+  outcomes for each error kind, for a hung reading and for a batch ending mid-failure, the batch bound's arithmetic and one
   reading's worst time, a batch ending at the wall, failing, hung and twice-failing lists at a
   batch's end, a batch whose end could not be seen, kill_user with failing lists, and the
   collect step's ledger rules). 13 of the new watch checks fail against the tenth version's

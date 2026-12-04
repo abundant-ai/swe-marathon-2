@@ -2298,6 +2298,7 @@ def watch_failed_readings():
         "persistent": (_errno.ENFILE, "always"),
         "hangs": (None, "hang"),
         "watch fails": (None, "crash"),
+        "ends failing": (_errno.EIO, "ends failing"),
     }
     got = {}
     for case, (code, mode) in cases.items():
@@ -2322,6 +2323,8 @@ def watch_failed_readings():
                 raise v.Unreadable("injected", code)
             if mode == "always":
                 raise v.Unreadable("injected", code)
+            if mode == "ends failing" and calls["n"] >= 2:
+                raise v.Unreadable("injected", code)
             return 10 << 30
 
         v._free_disk = disk
@@ -2330,6 +2333,11 @@ def watch_failed_readings():
             deadline = time.monotonic() + 5
             while calls["n"] < v.WATCH_TRIES + 5 and time.monotonic() < deadline:
                 time.sleep(0.05)
+            w.done.set()
+        if mode == "ends failing":
+            deadline = time.monotonic() + 5
+            while calls["n"] < 3 and time.monotonic() < deadline:
+                time.sleep(0.01)
             w.done.set()
         w.join(10)
         got[case] = (w.is_alive(), w.reason, w.lost, bool(stops), w.seen, calls["n"])
@@ -2368,6 +2376,16 @@ def watch_failed_readings():
         and seen["failed_readings"] == 1,
         "a reading that hangs while the batch runs stops it at once (not tried again) and "
         "leaves the run unjudged",
+    )
+    alive, reason, lost, stopped, seen, _ = got["ends failing"]
+    check(
+        not alive
+        and reason == "lost"
+        and lost
+        and "last turns were not measured" in lost
+        and 1 <= seen["failed_readings"] < v.WATCH_TRIES,
+        "a batch that ends while a reading is failing (EIO, fewer turns than WATCH_TRIES): its "
+        "last turns went unmeasured, and the run is unjudged",
     )
     alive, reason, lost, stopped, _, _ = got["watch fails"]
     check(

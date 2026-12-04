@@ -907,8 +907,9 @@ class Watch(threading.Thread):
     made at every turn, each turn's reading bounded in time (READ_BOUND) in a helper that has no
     effect on the batch. A reading that fails WATCH_TRIES turns in a row, or hangs, stops the
     batch and sets `lost` (the run is then not judged): no error number or later recovery shows
-    whose doing the failure was, so it is never scored as the batch's. A failure of the watch
-    itself also sets `lost`."""
+    whose doing the failure was, so it is never scored as the batch's. A batch that ends while a
+    run of failed readings is still open (fewer than WATCH_TRIES) also sets `lost`: its last turns
+    were not measured. A failure of the watch itself also sets `lost`."""
 
     def __init__(self, uid):
         super().__init__(daemon=True)
@@ -1052,6 +1053,12 @@ class Watch(threading.Thread):
                 self.reason = why
                 self.stop()
                 return
+        if failed:  # the batch ended during a run of failed readings: its last turns went unmeasured
+            self.lost = (
+                f"the batch ended while a reading of the machine was failing "
+                f"({'; '.join(failed[-3:])}), so its last turns were not measured"
+            )[:500]
+            self.reason = "lost"
 
 
 # ---- staging and running -----------------------------------------------------------------
