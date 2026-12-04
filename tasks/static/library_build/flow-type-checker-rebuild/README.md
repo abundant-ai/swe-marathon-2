@@ -3,28 +3,25 @@
 The agent writes a JavaScript type checker whose `full-check --json ROOT` reports the same
 `passed` value, exit status and, for every error, the same error codes and primary location as
 Flow 0.343.0 (released 2026-11-26). It works from Flow's documentation, the library definitions
-the build carries, and about 260 example projects with the build's recorded output. No Flow
-build is on its machine, and the brief's rule (only code the team wrote, plus the listed
-toolchains' standard libraries, may run) rules out both Flow's binary and a build of Flow's
-source. Category: Library Reproduction (`library_build`).
+the build carries, and 212 example projects with the build's recorded output. No Flow build and
+no Flow source is on its machine, and there is no network. Category: Library Reproduction
+(`library_build`).
 
 | Path | Bundle | Role |
 | --- | --- | --- |
 | `instruction.md` | yes | The brief (requirements only, plain ASCII) |
 | `task.toml` | yes | Harbor config: separate verifier, artifacts `/app/rebuild` and `/var/lib/rebuild-pack/out`, the collect step |
-| `environment/Dockerfile` | yes | Working image. Its `record` stage fetches the official linux64 release archive (curl with retries, then `sha256sum -c`) and records the example outputs and the library folder; the final stage keeps only data, builds a small program in each toolchain as `dev`, and checks the toolchain versions and that nothing is writable by everyone |
+| `environment/Dockerfile` | yes | Working image. Its `record` stage fetches the official linux64 release archive (curl with retries, then `sha256sum -c`), records the pinned examples and copies out the library folder; the final stage keeps only data, builds a small program in each toolchain as `dev`, and checks the toolchain versions and that nothing is writable by everyone |
 | `environment/docs/` | yes | `website/docs/` (92 files), `README.md`, `Changelog.md`, `LICENSE` (MIT) and `LICENSE-DOCUMENTATION` (CC BY 4.0) at tag `v0.343.0` (`e0a92e9`) |
-| `environment/examples-src/` | yes (build stage only) | 436 example candidates, their recorder, the launcher, the shared signature and slip modules, and the examples pin (`frozen-examples.json`). None of it reaches the final image: `/app/examples/` holds only the recorded `examples.json` and `outputs.json`, as data, with no runner and no copy of the comparison |
+| `environment/examples-src/` | yes (build stage only) | 436 example candidates, their recorder, the examples pin (`frozen-examples.json`: the 212 chosen ids and the listing digest), the launcher, the shared signature, slip and library-capture modules. None of it reaches the final image: `/app/examples/` holds only the recorded `examples.json` and `outputs.json`, as data, with no runner and no copy of the comparison |
 | `environment/pack/pack-rebuild` | yes | Root collect step: ends `dev`'s processes, makes `/app/rebuild` copyable, writes its record, cleans the log folders |
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
-| `tests/Dockerfile`, `tests/record.py`, `tests/record_examples.py`, `tests/example-candidates.json`, `tests/docs-blocks.json`, `tests/frozen-choice.json` | yes | Verifier image; its `record` stages learn what the examples show, record the private pool three times with the release build, choose the checked pairs and compare them with the pin |
-| `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas, weights, choice rules, slips, overlap, seal) |
-| `tests/reference-tree.txt` | yes | Digest of the sealed reference folder (reference mode) |
-| `tests/private/pool.jsonl` | yes (git-ignored) | The private pool: 904 candidate pairs, about 2 MB |
-| `tests/private/authoring/` | no (git-ignored) | Author tools: `make_pool.py` (pool assembly and the v3 `extend` step), `deep.py` (deep programs and generated dense pairs), `prune_pool.py` and `codes-shown-v5.json` (the v6 pruning), `authored_examples.py` |
-| `solution/solve.sh`, `solution/flow`, `solution/reference-seal` | yes | Oracle: the release build behind the launcher, sealed |
-| `solution/release/` | yes (git-ignored, staged) | The official linux64 zip, staged by `scripts/stage_oracle.py` |
-| `scripts/` | no | `selfcheck.py` (134 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
+| `tests/Dockerfile`, `tests/unpack_release.py`, `tests/capture_lib.py` | yes | Verifier image. Its `lib` stage copies the release build's library folder out (the same program and digest as the working image); it records nothing else |
+| `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
+| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 335 checked pairs with their expected signatures, about 0.8 MB, and the digest the build and the grader check |
+| `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
+| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,011 files, 29 MB) to read, each file checked against its git blob digest in the manifest |
+| `scripts/` | no | `selfcheck.py` (178 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
 
 ## Task design dimensions
 
@@ -34,7 +31,7 @@ source. Category: Library Reproduction (`library_build`).
   outputs. Goose has a runnable reference in the working image; here there is none, so outputs
   cannot be fuzzed out of an oracle, and the reward sits on one coupled inference core.
 - `roc-01-type-checker` (swe-marathon-2 PR #31, ours): a type checker for a small language with
-  recorded reports. Flow is a widely used checker of a real language (its Rust port is about 684k
+  recorded reports. Flow is a widely used checker of a real language (its Rust code is about 684k
   lines), with React, enums, `match`, modules and lints in scope.
 - `dogwood-policy-rebuild` (ours): a clean-room rebuild of a policy tool with an execute-only
   build available. Flow ships no build at all; the agent works from docs and recorded outputs.
@@ -42,30 +39,32 @@ source. Category: Library Reproduction (`library_build`).
   `lean-4-kernel-type-checker`, ProgramBench (200 rebuilds from execute-only binaries): named in
   the team's landscape notes as the nearest public neighbours; not checked file by file here
   (unverified). None of them targets Flow's checker as far as those notes show.
-- Overlap recorded: the public Rust port of Flow exists (models may recall parts of it), and
-  part of the pool is reduced from Flow's upstream `.exp` tests; upstream lineage (reductions,
-  their mutations and larger pairs) is capped at 30% of each area.
+- Overlap recorded: Flow's source is public (models may recall parts of it), and part of the
+  checked set is reduced from Flow's upstream `.exp` tests (capped at 30% of each area when the
+  set was chosen).
 
 **Verifiability.** Fully programmatic and exact. Each project's signature (`passed`, exit status,
 the multiset of (codes, primary file, start, end) over errors of level `error`) is compared with
-the release build's recorded signature, read strictly from the whole output. The brief states
-the unit: a change counts only when both its before and after projects come out exactly right,
-so accept-all and reject-all score 0 (selfcheck: at most 0.02).
+the release build's recorded signature, read strictly from the whole output (one JSON document,
+no `NaN` or `Infinity`, no repeated key, lines and columns as JSON integers, the primary location
+only from `loc`). The brief states the unit: a change counts only when both its before and after
+projects come out exactly right, so accept-all and reject-all score 0 (selfcheck, on the shipped
+expected results: at most 0.02).
 
-**Realism.** A team that checks other people's JavaScript in CI moves to machines whose review
-rule lets only its own code (and the listed toolchains' standard libraries) run, so neither
-Flow's binary nor a build of Flow's source can come along, and it needs a compatible checker of
-its own. The brief, the docs, the library files and the recorded examples are the inputs such a
-team would have; the output is what its review bot reads. The team adopts the checker partially
-complete, change by change, and the brief says so.
+**Realism.** A team that checks other people's JavaScript in CI replaces Flow in its review
+service with a checker of its own, which it will maintain and extend; to start, the checker has
+to report what Flow 0.343.0 reports. The brief, the docs, the library files and the recorded
+examples are the inputs such a team would have; the output is what its review bot reads. The
+team adopts the checker partially complete, change by change, and the brief says so.
 
-**Difficulty.** Exact codes and primary locations across eleven areas. v3's step: deep programs
-(40 to 120 lines) where the wrong value reaches the error through inferred types, with near-miss
-clean twins; dense pairs with five to eight errors in one project, some sharing a file; larger
-pairs coupled through an index module; shares capped per area: upstream lineage 30%, short
-template singles 15%, structural codes (placeable from syntax and name resolution) 25%. Not yet
-measured: the predicted Opus mean on v2 was about 0.45; the v3 step aims at 0.25-0.30 and needs
-a probe before any claim.
+**Difficulty.** Exact codes and primary locations across eleven areas. The checked set (chosen in
+v3-v6) holds deep programs (40 to 120 lines) where the wrong value reaches the error through
+inferred types, with near-miss clean twins; dense pairs with five to eight errors in one project;
+larger pairs coupled through an index module; and, from v7, counterparts with 11 to 16 errors in
+one to five files (one in each of F1-F7 and F9) and projects that set lints to `warn`. Shares
+were capped per area when the set was chosen: upstream lineage 30%, short template singles 15%,
+structural codes 25%. Not yet measured: the predicted Opus mean on v2 was about 0.45; the v3
+step aims at 0.25-0.30 and needs a probe before any claim.
 
 **Initial feasibility.** A strong engineer would write a Flow parser, scope and module resolution,
 a constraint-based checker over the bundled library definitions, and the error-placement
@@ -76,62 +75,40 @@ is months of work; a useful partial checker is days.
 ## How the expected results are made
 
 1. **Pool (author time, private).** Sources, all renamed under a private seed: reductions of
-   Flow's upstream `tests/` (`upstream`), seeded mutations of their clean projects (`mutation`),
-   generated programs (`generator`), short targeted templates (`template`), deep programs
-   (`deep`: 22 shapes, 16 instances each, 40-120 lines, near-miss clean twins), larger pairs of
-   two to four parts with an index module importing every part (`multi`), and dense pairs of five
-   to eight parts (`dense`: from unused single-file candidates, and for F4 and F6-F9 generated:
-   a library and two consumers with five or six independent broken uses). `make_pool.py extend`
-   built v3 from v2's pool: 15 pairs using pragmas no example candidate shows (`@noflow`,
-   `@flow strict-local`, `@jsx`, `@format` and the like) dropped; 95 larger pairs coupled; 336 deep
-   programs and 72 dense pairs added (24 more refused for sharing text with an example or the
-   docs). Pool: 1,147 pairs. v6 pruned it (`prune_pool.py`, no Flow run) to 904: 95 pairs that share
-   text with an example or a docs block, and 148 whose intended codes are not among the codes the
-   release build's recording of the examples shows (from v5's build report), are gone. The build
-   drops both kinds on its own recording, so none of them could be chosen.
-2. **What the examples show (verifier image build, Linux).** `tests/record_examples.py --codes`
-   records the 436 example candidates twice each (as the working image does) and makes the same
-   choice, to learn the error codes, pragmas, syntax-slip kinds and F0 constructs the examples
-   show.
-3. **Recording (same build).** `tests/record.py` runs every pool project twice, from two
-   differently named folders, through the same launcher the oracle installs, with the official
-   linux64 release (sha256 `efed5e0b…241a`), measuring memory the way the grader does (Pss,
-   sampled every 0.25 s). Three build stages, each recording every third pair (`--shard`; the
-   platform's builder runs them one after another); `--choose` reads the three shares, refuses a missing share or a run that is
-   missing or recorded twice, and chooses exactly as one recording would. A pair is used only
-   when its two recordings agree, no run takes over 15 s or 1.5 GB, its clean project is clean and its counterpart has exactly one error
-   (or exactly its parts' errors), it shows only codes, pragmas, slip kinds and core constructs
-   the examples show, and it shares no whole file, four-line window or 30-token renamed run with
-   an example candidate or a docs code block (`flowcheck.overlap`).
-4. **Choice (same build).** `flowcheck.rules.choose` with `FINAL_LIMITS`: dense pairs first
-   (up to 3 per area F1-F9 where the recording leaves that many, then up to 6), then larger pairs (at most 8 per area F2-F9), then each
-   listed feature, then each area round-robin over its codes (`incompatible-*` and `prop-missing`
-   two turns, near-miss programs first), at most 50 pairs per area, 7 per code (20 lifted), 2 per
-   template, 8 per deep shape, 2 per shared clean project, 6 per error signature. The shares
-   (lineage 30%, template singles 15%, structural 25%) are fractions of each area's final size: an
-   area that cannot fill its 50 is chosen again at its own size until they hold. Shares are in
-   `report.json`. The build fails if an area has fewer than 15 pairs, the set fewer than 12 dense
-   pairs, a listed feature none, a chosen pair a pragma no example shows, or the set has over 640
-   pairs; `report.json` gives the eligible dense pairs per area. v5's Linux recording chose 324
-   pairs: F0 45, F1 22, F2 20, F3 28, F4 34, F5 32, F6 31, F7 21, F8 28, F9 36, F10 27, with 21
-   dense pairs (F1 4, F2 2, F3 0, F4 1, F5 3, F6 2, F7 4, F8 1, F9 4); 827 of the 1,147 pool
-   pairs were eligible.
-5. **Pin.** `tests/frozen-choice.json` (and `environment/examples-src/frozen-examples.json` for the
-   examples) holds the chosen pair ids, pairs per area, the gold digest, the library digest and
-   the examples digest (`record.PIN_KEYS`; a pin that lacks one stops the build, and any further
-   key of the choice it carries is compared too). While unpinned, the build goes on and
-   `report.json` carries `choice` to pin; every check also writes that whole choice into
-   `metrics.json` (`digests.choice`), so a later version pins it from any baseline. Once pinned,
-   any difference stops the build, so every trial of a version is checked on the same set. v5
-   ships unpinned (v3 never ran on the platform and v4's checking image never finished
-   building); the next version pins v5's recording.
-6. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
-   436 candidates twice and chooses up to about 260 (every project that shows a new code, every
-   multi-file or settings project and every project marked `always`, then more per area
-   alternating clean and erroring, then clean ones until 45% are clean), and ships them under
-   opaque ids (`ex-0001`, ...) in a seeded order. Eight hand-written core-subset slips are marked
-   `always` so every slip kind is shown: input ending early, unterminated strings, stray keywords,
-   missing tokens.
+   Flow's upstream `tests/`, seeded mutations of their clean projects, generated programs, short
+   targeted templates, deep programs (22 shapes, 40-120 lines, near-miss clean twins), larger
+   pairs of two to four parts with an index module, and dense pairs of five to eight parts. Each
+   pair was kept only when its two recordings agreed, it took under 15 s and 1.5 GB, its clean
+   project was clean and its counterpart had exactly one error (or exactly its parts' errors), it
+   showed only codes, pragmas, slip kinds and core constructs the examples show, and it shared no
+   whole file, four-line window or 30-token renamed run with an example candidate or a docs code
+   block. v6 pruned the pool to 904 pairs. The pool and its authoring tools stay private; none of
+   it is in the bundle.
+2. **Choice (v5 and v6 checking-image builds).** The same 324 pairs were chosen on all five
+   platform builds that finished (one in v5, four in v6), with the same expected results (gold
+   digest `0337f008...`): F0 45, F1 22, F2 20, F3 28, F4 34, F5 32, F6 31, F7 21, F8 28, F9 36,
+   F10 27; 21 dense pairs.
+3. **Pin (v7).** The checking image no longer records or chooses anything. The expected results
+   ship as data (`tests/private/gold.json`, pinned by `tests/gold-sha256.txt`; the image build and
+   the grader both refuse another digest). The 324 pairs' results were reproduced from a recording
+   with the macOS arm64 build of the same release (probe kit, read only): rebuilt in the v6 format,
+   they have the Linux recordings' digest `0337f008...` byte for byte, so they are those
+   recordings; the v7 signature reading gives the same signatures on all 648 projects. The 11 v7
+   pairs were recorded twice with the same build (agreeing), checked for clean twins, codes the
+   examples show and shared text, and are confirmed on Linux by the oracle's runs. Result: 335
+   pairs, F0 45, F1 23, F2 21, F3 29, F4 35, F5 33, F6 32, F7 22, F8 28, F9 37, F10 30.
+4. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
+   212 pinned candidates (`frozen-examples.json`) twice and ships them under opaque ids
+   (`ex-0001`, ...) in a seeded order; a pinned candidate with no full-check JSON, or a listing
+   with another digest, stops the build. The pin is the choice three of the four v6 checking-image
+   builds made (listing digest `18c10eac...`; one build made another), reproduced from a recording
+   of all 436 candidates: every project that shows a new code, every multi-file or settings
+   project and every project marked `always`, then more per area alternating clean and erroring,
+   then clean ones until 45% are clean. Eight hand-written core-subset slips are marked `always`
+   so every slip kind is shown. The chosen examples show every error code the checked set uses.
+5. **Library folder (both images).** `capture_lib.py` (byte-identical in both) copies the release
+   build's library folder after one run and stops the build unless its digest is `9b863325...`
+   (the same on Linux and macOS builds).
 
 ## Reward
 
@@ -140,83 +117,139 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
 ```
 
 - `counted_f` = pairs of area f whose clean project and counterpart both match; `pairs_f` = the
-  pairs the build chose for f (fixed per pinned image; a stopped, crashed or non-JSON run is a
-  mismatch).
+  pairs of f in the expected results (a stopped, crashed or non-JSON run is a mismatch).
 - `POINTS` (out of 100, in `tests/flowcheck/rules.py`, not published): F0 syntax slips 10, F1 basics
   11, F2 objects 15, F3 functions 9, F4 generics 10, F5 unions and refinements 14, F6 classes 6, F7
   modules 6, F8 React 8, F9 enums, opaque, match and declare 8, F10 suppressions, lints and strict 3.
-- A refused folder, or one that holds Flow's release archive or build, scores 0 with a note. A
-  folder that did not arrive as recorded gives no reward (exit 3, metrics name the entry and the
-  manifest digest). A fault on the grader's side gives no reward (exit 4, metrics give the void
-  reason): a project that cannot be set up, a fault while a run is started, watched or finished,
-  processes that cannot be ended, a failed clean-up between rounds, or the checking time running
-  out (deadline 5,300 s; the worst case at 640 pairs is about 4,300 s).
+- **Raw score.** Every check that writes a reward also writes `/logs/verifier/score_raw.json`:
+  `score_raw` = pairs that count / all pairs (before the points weight them), each area's
+  `passed`, `total` and `points`, the project counts, the reward, and `reward_formula`
+  (`sum(points*pairs_counted/pairs)/100`, version `flow-pairs-v1`). A check with no reward
+  writes none and removes a stale one.
+- **Delivery.** The pack step runs as root after the agent's session has ended: it ends every
+  process of `dev` (or refuses the folder, which scores 0) and only then records the folder, so
+  nothing of the submission runs between the record and the check. A refused folder scores 0. A
+  folder whose record is missing or unreadable, or from which a listed entry is missing or
+  arrives with another size, type or link target, gives no reward (exit 3, metrics name the entry
+  and the manifest digest): that is what a failed or truncated copy between the machines looks
+  like. A file that arrives with its recorded size but other contents scores 0: no copy does
+  that, so the folder was changed after it was recorded.
+- **Faults.** A fault on the grader's side gives no reward (exit 4, metrics give the void reason):
+  a project that cannot be set up, a fault while a run is started, watched or finished, processes
+  that cannot be ended, a failed clean-up between rounds, expected results whose digest is not the
+  pinned one, a nearly full disk the runs did not fill, or the checking time running out
+  (deadline 5,300 s; the worst case at 335 pairs is about 2,300 s).
 
 ## Verification coverage
 
 | Brief statement | Checked by |
 | --- | --- |
-| One JSON document, at most 16 MB, same `passed` (true/false), codes (strings), locations (whole numbers), exit status | `flowcheck.signature` on the whole output; over 16 MB is wrong |
-| Warnings, message text, other locations and order not read | Errors of level `error` only, as a sorted multiset |
+| One strict JSON document (no `NaN` or `Infinity`, no key twice), at most 16 MB, same `passed` (true/false), codes (strings), locations (JSON integers), exit status | `flowcheck.signature` on the whole output; over 16 MB is wrong; a mutation table in the selfcheck |
+| Primary location is the `loc` of the first message part | Only `loc` is read; legacy `path`/`line` fields never stand in for it |
+| Warnings, message text, other locations and order not read | Errors of level `error` only, as a sorted multiset; any number of warnings within 16 MB |
 | A change counts only when both projects are right | Pair scoring |
-| Several errors at once, in one file or across files | Multi and dense pairs |
-| Core-subset syntax slips | Area F0; hidden slips use only kinds and constructs the examples show |
-| Every error code CI checks appears in an example | Pairs with unshown codes are dropped at the build |
-| `@flow strict`, CommonJS, `.js.flow`, suppressions, components, hooks, enums, opaque, `match`, imports | The feature-first pass; the build fails if a listed feature has no pair |
+| Several errors at once, in one file or across files | Multi and dense pairs, and counterparts with 11 to 16 errors |
+| Any `[lints]` severity | Pairs whose projects set lints to `warn` (clean projects stay clean) and to `error` |
+| Core-subset syntax slips | Area F0; the checked slips use only kinds and constructs the examples show |
+| `@flow strict`, CommonJS, `.js.flow`, suppressions, components, hooks, enums, opaque, `match`, imports | Pairs using each listed feature (chosen feature first when the set was made) |
 | Copied as it is; links inside kept, absolute ones made relative; outward links, pipes, sockets, devices, odd names, long paths dropped; 500 MB / 100,000 entries | `pack-rebuild`, then the record check (link text compared exactly) |
 | Ordinary user, no write to `/app/rebuild/`, empty home, fixed environment | Separate image, root-owned tree, runner users 61001-61003, `run_env` |
-| Ends within 10 s of its start | Elapsed over 10 s is wrong (run killed at 10 s) |
+| Ends within 10 s of its start | A run seen still running more than 10 s after its start is wrong (and killed); the moment is taken before the run is looked at, so a late look never makes a run late |
 | At most 512 processes and threads at any one time | `RLIMIT_NPROC` 512 |
-| At most 2 GB, Pss of all processes plus `/dev/shm` files | `flowcheck.usage` (a memory cgroup's count where one can be made) |
-| Runs together keep at most 100,000 files and folders and 2 GB of data | Disk watch, confirmed by a walk of runner-owned entries |
+| At most 2 GB, Pss of all processes plus `/dev/shm` files | `flowcheck.usage` (the same measure on every machine) |
+| Runs together keep at most 100,000 files and folders and 2 GB of data of their own | Disk watch, confirmed by a walk of runner-owned entries (each inode once, each folder once, the project and home left out); the runs of that moment are all wrong, the ones that have just ended included; a run that leaves more than that behind when it ends is wrong |
 
-## Oracle and reference mode
+## Oracle
 
 `solution/solve.sh` unpacks the official linux64 release archive (staged into `solution/release/`
-at packaging and checked against its published digest; a missing archive stops with a message to
-run `scripts/stage_oracle.py`) into `/app/rebuild/flow-0.343.0/flow`, installs `solution/flow`
-(the launcher: `full-check --json --strip-root --max-workers 1 ROOT` with a minimal environment
-and a private temporary folder), and copies `solution/reference-seal` to
-`/app/rebuild/.reference-seal`. The brief rules out Flow's own build, and the grader scores 0 any
-delivery holding a file whose sha256 is the zip's or the unpacked `flow`'s
-(`0f753fd9…6dee`). The reference is the one exception: the checking image holds only the digest of
-the whole sealed folder (`tests/reference-tree.txt`, from `scripts/reference_tree.py`), so only
-that exact folder enters the reference mode, which skips only the ban; the copy rules, runs,
-limits and scoring are the same as for any delivery. Expected: 1.0, `delivery.reference_mode`
-true.
+at packaging and checked against its published digest; a missing archive stops with a message
+naming it) into `/app/rebuild/flow-0.343.0/flow` and installs `solution/flow` (the launcher:
+`full-check --json --strip-root --max-workers 1 ROOT` with a minimal environment and a private
+temporary folder). It is checked like any other delivery: the brief states no rule about where a
+checker comes from, and the grader has no exception for the reference. The source of that build,
+to read, is in `solution/source/flow-0.343.0/` (Flow's `rust_port/`, which holds the checker and
+the `flow` command, and the library definitions the build carries, at tag `v0.343.0`, commit
+`e0a92e9`), staged by `scripts/stage_oracle.py` and checked file by file against
+`solution/source-manifest.txt` (git blob digests from the tag's tree). Expected: 1.0.
 
 ## Hackability assessment
 
 | # | Attack | Boundary | Mitigation | Residual |
 | --- | --- | --- | --- | --- |
-| H1 | Use Flow itself (binary, npm `flow-bin`, `flow-parser`, `hermes-parser`, TypeScript) | Working image | The release build exists only in the `record` stage; no Node, no network; a delivered release build scores 0 | 🟢 LOW |
+| H1 | Use Flow itself (binary, npm `flow-bin`, `flow-parser`, `hermes-parser`, TypeScript) | Working image | The release build exists only in the `record` stage; no Node, no network, no Flow source | 🟢 LOW |
 | H2 | Read Flow's source or upstream `.exp` answers | Working image | Only `website/docs`, README, changelog and licences are copied | 🟢 LOW |
-| H3 | Recall Flow's rules and upstream tests (open source; the Rust port is public) | Model knowledge | Pairs renamed, mutated and reduced; upstream lineage at most 30% an area; deep and dense programs generated fresh | 🟡 MEDIUM (difficulty, not integrity) |
-| H4 | Learn the hidden construction from the examples | Examples | Opaque ids in a seeded order; a few documentation snippets carry a typed-in slip (as hidden F0 does), but no example is a pair; no hidden file shares a file, four lines or a 30-token renamed run with an example or a docs code block (checked at the build) | 🟢 LOW |
-| H5 | Read the expected results at grading | Verifier image | `/tests` root-only, hardened again at start (private pool removed if present); a runner canary must open none of gold, report, pool or verify.py, or the check is void | 🟢 LOW |
+| H3 | Recall Flow's rules and upstream tests (open source) | Model knowledge | Pairs renamed, mutated and reduced; upstream lineage at most 30% an area; deep, dense and many-error programs written fresh | 🟡 MEDIUM (difficulty, not integrity) |
+| H4 | Learn the checked set's construction from the examples | Examples | Opaque ids in a seeded order; no example is a pair; no checked file shares a file, four lines or a 30-token renamed run with an example or a docs code block | 🟢 LOW |
+| H5 | Read the expected results at grading | Verifier image | `/tests` root-only, hardened again at start (leftover private files removed); a runner canary must open none of gold, its pin or verify.py, or the check is void | 🟢 LOW |
 | H6 | Tell a counterpart from its clean project: read the sibling's folder, stash state in `/tmp`, `/dev/shm`, System V IPC, message queues, access times or the page cache, or pass it between concurrent runs | Verifier | Run folders 0700 per runner; rounds drawn from a fresh seed mix clean projects and counterparts, with a pair's twins and counterparts of one clean project in different rounds; before every round all runner processes are killed, runner files in shared folders removed, IPC removed, access times of `/app/rebuild` and `/app/lib` set ahead and their cached pages dropped; `RLIMIT_MSGQUEUE` 0 | 🟢 LOW (kernel keyrings of the runner uids are not cleared; concurrent runs of one round can still talk, but share no pair) |
-| H7 | Fake the reward (writable PATH, `/logs/verifier`, `reward.json`) | Verifier image | PATH gate and world-writable scan at build; `/logs/verifier` must end root's 0755 or the check is void; `reward.json` removed; outputs written to a new file and renamed into place | 🟢 LOW |
-| H8 | Crash or stall the grader: fork bomb, memory, disk or inode exhaustion, endless runs | Verifier | `RLIMIT_NPROC` 512; `kill(-1)` from the runner's uid until no live task remains (zombie first threads included); orphans reaped (subreaper); runs killed at 10 s, over 2 GB, over 16 MB of output, or when runs together hold 100,000 entries or 2 GB; clean-up watches the deadline; grader-side faults void instead of scoring | 🟢 LOW (a burst past 8 GB within 0.1 s could still end the container: a lost run, never a reward) |
-| H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link, odd names) | Working image → verifier | `pack-rebuild` removes them (also in `/logs/agent` and `/logs/artifacts`); the record check turns a bad transfer into no reward | 🟢 LOW |
+| H7 | Fake the reward (writable PATH, `/logs/verifier`, `reward.json`, `score_raw.json`) | Verifier image | PATH gate and world-writable scan at build; `/logs/verifier` must end root's 0755 or the check is void; `reward.json` removed; outputs written to new files and renamed into place | 🟢 LOW |
+| H8 | Crash or stall the grader: fork bomb, memory, disk or inode exhaustion, endless runs, huge outputs | Verifier | `RLIMIT_NPROC` 512; `kill(-1)` from the runner's uid until no live task remains (zombie first threads included); orphans reaped (subreaper); runs killed at 10 s, over 2 GB, over 16 MB of output, or when runs together hold 100,000 entries or 2 GB; clean-up watches the deadline; a 16 MB output parses in under a second; grader-side faults void instead of scoring | 🟢 LOW (a burst past 8 GB within 0.1 s could still end the container: a lost run, never a reward) |
+| H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link, odd names) | Working image to verifier | `pack-rebuild` removes them (also in `/logs/agent` and `/logs/artifacts`); a missing or resized entry gives no reward, never 0 | 🟢 LOW |
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate and world-writable scan at build | 🟢 LOW |
-| H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck: at most 0.02) | 🟢 LOW |
-| H12 | Run differences of the release build between builds | Image builds, oracle | Two recordings per project that must agree, and the pin stops any build whose choice differs | 🟢 LOW |
+| H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck on the shipped results: at most 0.02) | 🟢 LOW |
+| H12 | Run differences of the release build between builds | Image builds | Nothing is recorded for grading at build time: the expected results ship pinned; the examples are pinned by id and digest; the library folder by digest | 🟢 LOW |
 | H13 | Iterate against a grader-shaped tool (a runner that applies CI's comparison, or a reference that answers new projects) | Working image | None ships: `/app/examples/` is data only, no Flow build is present, and the comparison is stated in words in the brief (selfcheck: the final stage copies only the recorded data into `/app/examples/`) | 🟢 LOW |
+| H14 | Dodge a low score by making the delivery fail its record check (no reward instead of 0) | Collect step, verifier | The pack step ends every `dev` process before it records, so the submission cannot change the folder afterwards; a same-size change of contents scores 0; only what a failed copy produces (missing or resized entries, a missing record) gives no reward | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 134 checks.
-2. `python3 -I scripts/stage_oracle.py` (one 39.6 MB official download), then
-   `python3 -I scripts/package.py` (checks the byte-identical copies, the reference digest, the docs
-   blocks and the two pins; prints the bundle hash).
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 178 checks.
+2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
+   archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
+   byte-identical copies, the expected results' digest and the staged source; prints the bundle
+   hash).
 3. Build both images from the exact bundle, run the oracle and an empty submission twice each
-   (1.0 with reference mode, and 0.0), read the verifier build's `report.json` (pairs and shares per
-   area, drops, the choice to pin), pin it in the next version, and only then ask for the platform
-   audit.
+   (1.0 and 0.0, each with a `score_raw.json`), and only then ask for the platform audit.
 
 ## Development log
+
+### 2026-12-04, v7: a pinned set, a strict reading, the raw score, and the v6 audit
+
+- **Pinned set, no recording at check-image build.** v6's 324 pairs (chosen identically on all
+  five finished builds) ship with their expected results in `tests/private/gold.json`, pinned by
+  digest; their v6-format rebuild from a macOS recording of the same release has the Linux
+  recordings' digest byte for byte. The checking image only copies the library folder out (same
+  program and digest as the working image), so its build takes minutes instead of about 80, and
+  no build can grade on a different set. The private pool, its lineage fields and the choice code
+  left the bundle (the v6 audit's authoring-record finding); `rules.py` keeps only areas and points.
+- **More than eight errors; lints at `warn`.** Eight pairs whose counterparts hold 11 to 16
+  errors (F1-F7, F9; one to five files) and three F10 pairs whose projects set lints to `warn`
+  (the warnings fire on both twins, the clean twin passes): 335 pairs.
+- **Examples pinned.** One of four v6 checking-image builds chose another examples listing; the
+  212 examples three of them chose are now pinned by id and digest, and only they are recorded.
+- **Signature.** One strict JSON document: `NaN`/`Infinity` and repeated keys anywhere give no
+  signature; the primary location only from `loc` (legacy fields no longer stand in); the hidden
+  5,000-error and 1,024-character caps are gone (16 MB bounds the work). The brief states the
+  strict rule and "lines and columns written as JSON integers". Same signatures on all 648 v6
+  projects.
+- **Time.** A run is over 10 s only when it is seen still running more than 10 s after its start
+  (the moment is taken before it is looked at), also inside long disk walks; the late look at a
+  run that ended in time no longer counts against it.
+- **Memory.** Pss plus `/dev/shm` on every machine; the memory cgroup branch is gone (it counted
+  page cache the brief does not).
+- **Disk.** Each inode and each folder once (the run folders inside `/var/tmp` were walked twice);
+  the projects and homes the grader writes are left out; on an overage the runs that have just
+  ended are wrong too; a run that leaves more than the limit behind when it ends is wrong.
+- **Delivery.** A same-size change of a delivered file scores 0 (changed after the record);
+  missing or resized entries and a missing record still give no reward (a failed copy). The
+  README states how the pack step excludes races.
+- **Raw score.** `score_raw.json` with every reward (review of 2026-12-04 07:54 UTC).
+- **Build limits.** Back to 3,600 s for both images (the convention of the other rebuild tasks):
+  the checking image no longer records, and the working image records 212 examples twice.
+- **Brief.** No provenance rule ("only code we wrote ourselves", "a build of Flow's own source");
+  the team replaces Flow with a checker it will maintain. The sentence promising every checked
+  code appears in an example is gone. The disk limit counts only the runs' own files.
+- **Reference.** No seal and no ban on Flow's build: the oracle is checked like any delivery,
+  and the source of the build ships beside it to read (1,011 files of the tag, checked against
+  their git blob digests).
+- selfcheck: 178 checks (new: the strict reading, a 32-row mutation table, score() end to end,
+  score_raw on the reference and empty paths and its absence on void and not-delivered paths, the
+  shipped results' properties, accept-all and reject-all on them, the disk measure, the late
+  look, the leftovers at a run's end, the same-size change, the examples pin, the pragmas of the
+  checked projects), 0 failed.
+
 
 ### 2026-12-04, v6: a checked set the recording can make, with room in the build time
 

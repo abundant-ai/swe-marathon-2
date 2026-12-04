@@ -1,7 +1,6 @@
-"""Record the example projects with Flow 0.343.0's release build, while an image is built.
+"""Record the example projects with Flow 0.343.0's release build, while the working image is built.
 
 usage: python3 -I record_examples.py REFERENCE CANDIDATES OUT [JOBS]
-       python3 -I record_examples.py --codes REFERENCE CANDIDATES OUT [JOBS]
 
 CANDIDATES is a JSON list of projects, each {"id", "area", "page", "files"} with optional
 "always": true; `files` maps a relative path to its text and holds the project's `.flowconfig`.
@@ -9,10 +8,15 @@ Projects whose `page` names a page of Flow's documentation (website/docs at tag 
 licence, documentation under CC BY 4.0) are that page's code blocks with the page's own
 settings. REFERENCE is the launcher, with the release build beside it in `flow-0.343.0/`.
 
-Recording. Each candidate is checked twice, from two differently named folders, with the same
-fixed environment. A candidate is usable when both runs print full-check JSON with the same
-signature (flowcheck.signature) and no error's primary location is in the library folder the
-build unpacks to a new temporary folder on every run.
+The examples are pinned (frozen-examples.json beside this file: the chosen candidate ids and the
+digest of the listing they make). Only those candidates are recorded, each twice from two
+differently named folders with the same fixed environment, and the first recording that prints
+full-check JSON is shipped; a pinned candidate with no such recording stops the build. The pin
+was made by the choice below, which an unpinned build still makes.
+
+Recording, unpinned. Each candidate is checked twice. A candidate is usable when both runs print
+full-check JSON with the same signature (flowcheck.signature) and no error's primary location is
+in the library folder the build unpacks to a new temporary folder on every run.
 
 Choice, in order of the candidates' ids, depending only on the usable candidates:
 1. every project that shows an error code (of an error or a warning) no earlier one shows, and a
@@ -28,11 +32,8 @@ The chosen examples are written under opaque ids (ex-0001, ...) in an order draw
 seed, so the ids say nothing of where a project came from.
 
 Writes OUT/examples/examples.json (id and files), OUT/examples/outputs.json (for each id the
-build's full stdout and exit status) and OUT/lib/ (the library files the build unpacks on every
-run). With --codes nothing but OUT/examples-codes.json is written: what the chosen examples show
-(error codes, pragmas, syntax-slip kinds, core-subset constructs of the F0 examples) and the
-digest of the examples listing. When frozen-examples.json beside this file is pinned, a listing
-with another digest stops the build.
+build's full stdout and exit status) and OUT/lib/ (the library files the build carries,
+capture_lib.py).
 """
 
 import concurrent.futures
@@ -47,6 +48,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from capture_lib import capture_lib
 from flowcheck.signature import signature
 from flowcheck.slips import constructs, pragmas, slip_kind
 
@@ -60,7 +62,6 @@ PER_AREA_CORE = 20
 MIN_PER_AREA = 8
 CLEAN_TARGET = 0.45
 CLEAN_FLOOR = 0.40
-LIB_FILES_MIN = 50
 VARIANTS = (1, 2)
 ID_SEED = "flow-examples-ids"
 FROZEN_EXAMPLES = os.path.join(
@@ -200,56 +201,6 @@ def run_all(fn, tasks, jobs, deadline, what):
     return results
 
 
-def capture_lib(build, out_lib, scratch):
-    """The library files the release build unpacks into its temporary folder on every run."""
-    top = tempfile.mkdtemp(prefix="lib-", dir=scratch)
-    root = os.path.join(top, "root")
-    write_project(
-        root, {".flowconfig": "[options]\n", "a.js": "// @flow\nconst x: number = 1;\n"}
-    )
-    tdir = os.path.join(top, "t")
-    os.mkdir(tdir)
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": top,
-        "TMPDIR": top,
-        "FLOW_TEMP_DIR": tdir,
-        "LANG": "C.UTF-8",
-    }
-    p = subprocess.run(
-        [build, "full-check", "--json", "--strip-root", "--max-workers", "1", root],
-        check=False,
-        cwd=top,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=RUN_LIMIT * 2,
-    )
-    if p.returncode != 0:
-        sys.exit(
-            "the release build failed on a one-line project (exit {}): {}".format(
-                p.returncode, p.stderr.decode("utf-8", "replace")[:2000]
-            )
-        )
-    found = [d for d in os.listdir(tdir) if d.startswith("flowlib_")]
-    if len(found) != 1:
-        sys.exit(f"expected one unpacked library folder, found {found!r}")
-    shutil.copytree(os.path.join(tdir, found[0]), out_lib)
-    shutil.rmtree(top, ignore_errors=True)
-    names = sorted(
-        os.path.relpath(os.path.join(d, f), out_lib)
-        for d, _, fs in os.walk(out_lib)
-        for f in fs
-    )
-    if len(names) < LIB_FILES_MIN:
-        sys.exit(f"the unpacked library folder holds only {len(names)} files")
-    digest = hashlib.sha256()
-    for name in names:
-        with open(os.path.join(out_lib, name), "rb") as h:
-            digest.update(name.encode() + b"\0" + hashlib.sha256(h.read()).digest())
-    return {"files": len(names), "sha256": digest.hexdigest()}
-
-
 def shown_codes(sig_any):
     """Codes of every error and warning, and "" for a syntax error with no code."""
     out = set()
@@ -347,19 +298,56 @@ def opaque(chosen):
     return [dict(c, id=f"ex-{k:04d}") for k, c in enumerate(order, 1)]
 
 
-def check_frozen(digest):
-    """Stop the build when the pinned examples listing has another digest."""
+def load_frozen():
     try:
         with open(FROZEN_EXAMPLES, encoding="utf-8") as h:
-            frozen = json.load(h)
+            return json.load(h)
     except FileNotFoundError:
-        return
+        return {"pinned": False}
+
+
+def check_frozen(digest, frozen=None):
+    """Stop the build when the pinned examples listing has another digest."""
+    frozen = load_frozen() if frozen is None else frozen
     if frozen.get("pinned") and frozen.get("examples_sha256") != digest:
         sys.exit(
             "the examples listing has digest {}, but {} is pinned to {}".format(
                 digest, FROZEN_EXAMPLES, frozen.get("examples_sha256")
             )
         )
+
+
+def pinned_examples(cands, chosen_ids, results, variants):
+    """The pinned candidates with their first recording that prints full-check JSON."""
+    by_id = {c["id"]: c for c in cands}
+    missing = [i for i in chosen_ids if i not in by_id]
+    if missing:
+        sys.exit(f"pinned examples that are not candidates: {missing[:5]!r}")
+    out = []
+    for cid in chosen_ids:
+        c = by_id[cid]
+        runs = [results[(cid, v)] for v in variants]
+        good = [
+            r
+            for r in runs
+            if r["exit"] is not None and signature(r["stdout"], r["exit"]) is not None
+        ]
+        if not good:
+            sys.exit(f"the pinned example {cid} gave no full-check JSON")
+        r = good[0]
+        sig = signature(r["stdout"], r["exit"])
+        out.append(
+            dict(
+                c,
+                clean=not sig["errors"] and sig["passed"] is True,
+                codes=shown_codes(all_codes(r["stdout"])),
+                stdout=r["stdout"],
+                exit=r["exit"],
+                agreed=len(good) == len(runs)
+                and all(signature(g["stdout"], g["exit"]) == sig for g in good),
+            )
+        )
+    return sorted(out, key=lambda c: c["id"])
 
 
 def problems(summary):
@@ -377,31 +365,7 @@ def problems(summary):
     return out
 
 
-def main():
-    args = sys.argv[1:]
-    codes_only = args[:1] == ["--codes"]
-    if codes_only:
-        args = args[1:]
-    reference, cands_path, out = args[:3]
-    jobs = int(args[3]) if len(args) > 3 else 3
-    os.makedirs(out, exist_ok=True)
-    scratch = tempfile.mkdtemp(prefix="examples-")
-    with open(cands_path, encoding="utf-8") as h:
-        cands = sorted(json.load(h), key=lambda c: c["id"])
-    by_id = {c["id"]: c for c in cands}
-    variants = VARIANTS
-    lib = None
-    if not codes_only:
-        build = os.path.join(
-            os.path.dirname(os.path.abspath(reference)), "flow-0.343.0", "flow"
-        )
-        lib = capture_lib(build, os.path.join(out, "lib"), scratch)
-    tasks = [(c["id"], v) for c in cands for v in variants]
-
-    def one(task):
-        return run_reference(reference, by_id[task[0]]["files"], task[1], scratch)
-
-    results = run_all(one, tasks, jobs, DEADLINE, "examples")
+def usable_of(cands, results, variants):
     usable = []
     for c in cands:
         runs = [results[(c["id"], v)] for v in variants]
@@ -425,10 +389,42 @@ def main():
                 exit=runs[0]["exit"],
             )
         )
-    chosen = choose(usable)
+    return usable
+
+
+def main():
+    args = sys.argv[1:]
+    reference, cands_path, out = args[:3]
+    jobs = int(args[3]) if len(args) > 3 else 3
+    os.makedirs(out, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix="examples-")
+    with open(cands_path, encoding="utf-8") as h:
+        cands = sorted(json.load(h), key=lambda c: c["id"])
+    by_id = {c["id"]: c for c in cands}
+    frozen = load_frozen()
+    variants = VARIANTS
+    build = os.path.join(
+        os.path.dirname(os.path.abspath(reference)), "flow-0.343.0", "flow"
+    )
+    lib = capture_lib(build, os.path.join(out, "lib"), scratch)
+    wanted = frozen.get("chosen") if frozen.get("pinned") else None
+    ids = wanted if wanted is not None else [c["id"] for c in cands]
+    tasks = [(i, v) for i in ids if i in by_id for v in variants]
+
+    def one(task):
+        return run_reference(reference, by_id[task[0]]["files"], task[1], scratch)
+
+    results = run_all(one, tasks, jobs, DEADLINE, "examples")
+    if wanted is not None:
+        chosen = pinned_examples(cands, wanted, results, variants)
+        usable = [c for c in chosen if c["agreed"]]
+    else:
+        usable = usable_of(cands, results, variants)
+        chosen = choose(usable)
     summary = summarise(chosen)
     summary["candidates"] = len(cands)
     summary["usable"] = len(usable)
+    summary["pinned"] = wanted is not None
     shipped = opaque(chosen)
     listing = json.dumps(
         [{"id": c["id"], "files": c["files"]} for c in shipped],
@@ -436,15 +432,10 @@ def main():
         sort_keys=True,
     )
     summary["examples_sha256"] = hashlib.sha256(listing.encode()).hexdigest()
-    if codes_only:
-        with open(os.path.join(out, "examples-codes.json"), "w", encoding="utf-8") as h:
-            json.dump(summary, h, indent=1, sort_keys=True)
-        print(json.dumps(summary, sort_keys=True), flush=True)
-        shutil.rmtree(scratch, ignore_errors=True)
-        return
+    summary["chosen"] = [c["id"] for c in chosen]
     summary["library"] = lib
     print(json.dumps(summary, sort_keys=True), flush=True)
-    check_frozen(summary["examples_sha256"])
+    check_frozen(summary["examples_sha256"], frozen)
     wrong = problems(summary)
     if wrong:
         sys.exit(

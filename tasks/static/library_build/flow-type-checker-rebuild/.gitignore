@@ -1,7 +1,9 @@
 # Private, staged or generated material for this task. None of it is committed:
-# the case pool, its authoring tools and seeds live in tests/private/ (backed up outside this
-# repository), and the reference's release archive is staged into solution/release/ from the
-# pinned official download at packaging time.
+# tests/private/ holds the expected results (gold.json, whose digest tests/gold-sha256.txt pins) and
+# the authoring tools (backed up outside this repository); solution/release/ and solution/source/
+# hold the reference's release archive and the source of that build, staged by
+# scripts/stage_oracle.py at packaging time.
 tests/private/
 solution/release/
+solution/source/
 experiment/

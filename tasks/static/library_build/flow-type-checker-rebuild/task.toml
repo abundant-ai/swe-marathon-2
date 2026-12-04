@@ -17,7 +17,7 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 9000
+build_timeout_sec = 3600
 cpus = 4
 memory_mb = 8192
 storage_mb = 20480
@@ -37,7 +37,7 @@ timeout_sec = 600
 
 [verifier.environment]
 network_mode = "no-network"
-build_timeout_sec = 9000
+build_timeout_sec = 3600
 cpus = 4
 memory_mb = 8192
 storage_mb = 20480

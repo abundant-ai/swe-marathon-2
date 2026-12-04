@@ -4,20 +4,19 @@ usage: python3 -I scripts/package.py [--output DIR] [--check-only]
 
 The bundle holds only what Harbor and the two images read: `task.toml`, `instruction.md`,
 `environment/` (its Dockerfile, the docs, the library licences, the example candidates and their
-recorder, and the pack step), `tests/` (the grader, its Dockerfile, the
-recorders, a copy of the example candidates and the private pool it records) and `solution/`
-(`solve.sh`, the launcher and the staged release archive). The README, `scripts/`, the private
+recorder, and the pack step), `tests/` (the grader, its Dockerfile, the library capture and the
+expected results, tests/private/gold.json) and `solution/` (`solve.sh`, the launcher, the staged
+release archive and the staged source of that build). The README, `scripts/`, the private
 authoring tools and `experiment/` stay out.
 
-Needs, made beforehand and not committed: tests/private/pool.jsonl (the private pool) and
-solution/release/flow-linux64-v0.343.0.zip (scripts/stage_oracle.py). With --check-only, the
-copies and digests are checked and nothing is written, and a missing staged archive is reported
-rather than fatal.
+Needs, made beforehand and not committed: tests/private/gold.json (the expected results) and
+solution/release/ and solution/source/ (scripts/stage_oracle.py). With --check-only, the copies
+and digests are checked and nothing is written, and a missing staged folder is reported rather
+than fatal.
 
-Checked before anything is written: the copies that must be byte-identical (SAME), the
-reference's sealed digest (tests/reference-tree.txt, scripts/reference_tree.py), the docs code
-blocks the checking image refuses to share text with (tests/docs-blocks.json, made from
-environment/docs), and that the two pins of the examples listing agree.
+Checked before anything is written: the copies that must be byte-identical (SAME), that the
+expected results have the digest tests/gold-sha256.txt pins, and that the staged source is
+exactly what solution/source-manifest.txt lists.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives the same folder.
@@ -26,40 +25,34 @@ goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives
 import argparse
 import hashlib
 import json
-import os
 import re
 import shutil
 import sys
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(TASK / "tests"))
 sys.path.insert(0, str(TASK / "scripts"))
-import reference_tree
-from flowcheck import overlap
+import stage_oracle
 
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", ".ruff_cache"}
-PRIVATE_KEEP = ("pool.jsonl",)
+PRIVATE_KEEP = ("gold.json",)
 RELEASE = "solution/release/flow-linux64-v0.343.0.zip"
 RELEASE_SHA256 = "efed5e0bba8a764cc444742ad78694d1419298fc0c1cc873c3a1e92c9b9e241a"
 EXECUTABLE = {
     "solution/flow",
     "solution/solve.sh",
     "tests/test.sh",
-    "tests/flow-launcher",
     "environment/examples-src/flow-launcher",
     "environment/pack/pack-rebuild",
     "environment/toolchain-check.sh",
     "tests/toolchain-check.sh",
 }
 SAME = [
-    ("solution/flow", "tests/flow-launcher", "environment/examples-src/flow-launcher"),
+    ("solution/flow", "environment/examples-src/flow-launcher"),
     ("tests/flowcheck/signature.py", "environment/examples-src/flowcheck/signature.py"),
     ("tests/flowcheck/__init__.py", "environment/examples-src/flowcheck/__init__.py"),
-    ("tests/flowcheck/slips.py", "environment/examples-src/flowcheck/slips.py"),
     ("tests/toolchain-check.sh", "environment/toolchain-check.sh"),
-    ("tests/record_examples.py", "environment/examples-src/record_examples.py"),
-    ("tests/example-candidates.json", "environment/examples-src/candidates.json"),
+    ("tests/capture_lib.py", "environment/examples-src/capture_lib.py"),
     ("tests/unpack_release.py", "environment/examples-src/unpack_release.py"),
     ("environment/lib-licenses/LICENSE", "tests/lib-licenses/LICENSE"),
     ("environment/lib-licenses/LICENSE-APACHE", "tests/lib-licenses/LICENSE-APACHE"),
@@ -74,36 +67,13 @@ def wanted(rel):
     return True
 
 
-def docs_blocks():
-    blocks = []
-    for dp, dns, fs in sorted(os.walk(TASK / "environment" / "docs")):
-        dns.sort()
-        for fn in sorted(fs):
-            if fn.endswith((".md", ".mdx")):
-                with open(os.path.join(dp, fn), encoding="utf-8") as h:
-                    blocks += overlap.docs_blocks(h.read())
-    return blocks
-
-
 def check_derived():
-    stored = (TASK / "tests/reference-tree.txt").read_text().strip()
-    if stored != reference_tree.digest():
-        raise SystemExit(
-            "tests/reference-tree.txt is stale: run scripts/reference_tree.py --write"
-        )
-    if json.loads((TASK / "tests/docs-blocks.json").read_text()) != docs_blocks():
-        raise SystemExit("tests/docs-blocks.json does not match environment/docs")
-    choice = json.loads((TASK / "tests/frozen-choice.json").read_text())
-    examples = json.loads(
-        (TASK / "environment/examples-src/frozen-examples.json").read_text()
-    )
-    if choice.get("pinned") != examples.get("pinned") or (
-        choice.get("pinned")
-        and choice.get("examples_sha256") != examples.get("examples_sha256")
-    ):
-        raise SystemExit(
-            "frozen-choice.json and frozen-examples.json pin different examples"
-        )
+    gold = TASK / "tests/private/gold.json"
+    if not gold.exists():
+        raise SystemExit("missing tests/private/gold.json: make it first")
+    pinned = (TASK / "tests/gold-sha256.txt").read_text().strip()
+    if hashlib.sha256(gold.read_bytes()).hexdigest() != pinned:
+        raise SystemExit("tests/private/gold.json does not have the pinned digest")
 
 
 def collect(check_only):
@@ -112,8 +82,19 @@ def collect(check_only):
         if len(data) != 1:
             raise SystemExit("these copies differ: {}".format(", ".join(group)))
     check_derived()
-    if not (TASK / "tests/private/pool.jsonl").exists():
-        raise SystemExit("missing tests/private/pool.jsonl: make it first")
+    source = TASK / "solution/source/flow-0.343.0"
+    if not source.is_dir():
+        if not check_only:
+            raise SystemExit(
+                "missing solution/source/: run scripts/stage_oracle.py first"
+            )
+        print("note: solution/source/ is not staged yet")
+    else:
+        wrong = stage_oracle.source_problems(str(source))
+        if wrong:
+            raise SystemExit(
+                "solution/source/ is not the listed source: " + "; ".join(wrong[:5])
+            )
     release = TASK / RELEASE
     if not release.exists():
         if not check_only:

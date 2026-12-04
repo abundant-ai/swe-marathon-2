@@ -3,40 +3,56 @@
 usage: python3 -I scripts/selfcheck.py
 
 A toy checker written here (not Flow, and sharing no code with the reference) stands in for the
-release build: it reports an error on every line that holds a `BAD:<code>` marker and a syntax
-error at every `@@`. Fixture projects are written from those rules. The checks run:
-- the signature: Flow's JSON shape, fallbacks, lints set to error, warnings only, multiset order,
-  and the strict reading (a number for `passed`, a float or Boolean line, a non-string code, a
-  document followed by anything, deep nesting, over 16 MB, too many errors, too long a path);
-- the working image: the examples ship as data only, with no runner and no comparison;
+delivered program: it reports an error on every line that holds a `BAD:<code>` marker and a
+syntax error at every `@@`. Toy expected results are written from those rules. The checks run:
+- the signature: Flow's JSON shape, a first message part without `loc` (legacy coordinates do
+  not stand in for it), lints set to error and to warn, warnings only, multiset order, and the
+  strict reading (a number for `passed`, a float, Boolean or string line, a non-string code, a
+  document followed by anything, NaN and Infinity anywhere, a key twice in one object, deep
+  nesting, over 16 MB); many warnings or a long path do not void an output;
+- a mutation table on a Flow-shaped output: every change CI reads (a dropped, extra or repeated
+  error, a changed or missing code, a line or column off by one, another path, a float or string
+  location, `passed` flipped, a missing level, another exit status) changes the signature, and
+  every documented unread difference (message text, other locations, warnings, order, legacy
+  fields) does not;
+- score() end to end: one corrupted project of one pair lowers its area's share by exactly one
+  pair and the reward by that pair's points;
+- score_raw.json: written with every reward (the toy reference and an empty delivery), matching
+  the reward when recomputed from its components, and absent when no reward is written;
+- the shipped expected results (when staged): their pinned digest, clean projects clean,
+  counterparts failing, counterparts with more than eight errors, lints set to warn, no lineage
+  fields, accept-all and reject-all at most 0.02;
+- the working image: the examples ship as data only, with no runner and no comparison; the
+  examples pin reproduces its own digest; the checking image records nothing and checks the
+  expected results' digest;
 - the shared slip kinds, constructs and pragmas, and the overlap index (a renamed copy of a
   docs block is caught);
-- the pair choice (rules.choose): per-code caps, the shares of upstream lineage, template
-  singles and structural codes as fractions of each area's final size, the dense minimum, the
-  deep cap, determinism, and eligibility of the larger kinds;
-- the examples' choice, opaque ids and pins (record_examples), end to end in both modes;
-- record.py end to end with the toy checker as the reference: two recordings, shards and
-  --choose, the pin (unpinned, pinned and equal, the pin keys alone, a pin key missing, pinned
-  and different), pragmas, F0 slip kinds,
-  shared text and unshown codes left out, dense pairs, their per-area count and their minimum;
-- the recording's memory samples (every MEMORY_SECONDS, peak kept);
+- the examples' choice, opaque ids and pin (record_examples), end to end, pinned and unpinned;
 - the memory and process measures on a fake /proc (a zombie first thread with a live thread,
   Pss with a resident-size fallback, /dev/shm files) and end_user's loop;
+- the disk measure: each inode once, the run folders inside /var/tmp once, the projects and
+  homes the checking program writes left out;
 - the pack step (relative inward links kept as written, absolute inward links made relative,
   outward and dangling links, pipes, long paths and odd names removed, the entry limit, a user
-  whose processes cannot be ended, the log folders) and the delivery check against its record;
+  whose processes cannot be ended, the log folders) and the delivery check against its record
+  (a file with other contents at its recorded size scores 0; a missing or resized one is not
+  graded);
 - the rounds (random from a seed, mixed, twins and counterparts of one clean project apart);
 - verify.py's grading with the toy checker: delivered (1.0), nothing (0), accept-all and
   reject-all (at most 0.02), right only on clean projects (0), wrong on one area, a number for
-  `passed`, a slow run, output over the limit, the disk limits, Flow's own build delivered (0),
-  the sealed reference (reference mode), a folder that arrived changed (exit 3 with the entry),
-  and the faults that void the check (exit 4, no reward): a project that cannot be set up, a user
-  whose processes cannot be ended, a fault while a run is finished, the checking time running
-  out, and a fault of the checking program itself.
-The parts that need root or Linux (user switching, /proc, kill as another user, ipcrm, cgroups,
-rlimits only Linux has) are replaced by plain local runs; everything else is the shipped code.
+  `passed`, a slow run, a run that ended in time but was looked at late (not slow), output over
+  the limit, the disk limits (runs that have just ended included, and what one run leaves
+  behind), a folder that arrived changed (exit 3 with the entry), and the faults that void the
+  check (exit 4, no reward, no score_raw.json): a project that cannot be set up, a user whose
+  processes cannot be ended, a fault while a run is finished, the checking time running out,
+  expected results that are not the pinned ones, and a fault of the checking program itself;
+- the brief: plain ASCII under 100 KB, no stated provenance rule, the strict JSON and integer
+  rules stated.
+The parts that need root or Linux (user switching, /proc, kill as another user, ipcrm, rlimits
+only Linux has) are replaced by plain local runs; everything else is the shipped code.
 """
 
+import copy
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -49,14 +65,24 @@ import sys
 import tempfile
 
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_SRC = os.path.join(TASK, "environment", "examples-src")
+sys.path.insert(0, os.path.join(TASK, "scripts"))
 sys.path.insert(0, os.path.join(TASK, "tests"))
-import record
-import record_examples
+import flowcheck
+import overlap
+import stage_oracle
 import verify
-from flowcheck import overlap, project, rules, seal, slips, usage
-from flowcheck.signature import MAX_ERRORS, signature
+from flowcheck import project, rules, usage
+from flowcheck.signature import MAX_OUTPUT_BYTES, signature
 
-TOY = r"""#!/usr/bin/env python3
+# The working image's recorder and its modules (flowcheck.slips lives only there; signature.py
+# is byte-identical in both).
+flowcheck.__path__.append(os.path.join(ENV_SRC, "flowcheck"))
+sys.path.append(ENV_SRC)
+import record_examples
+from flowcheck import slips
+
+TOY = r"""#!/usr/bin/env -S python3 -B
 import json, os, sys, time
 args = sys.argv[1:]
 if args[:1] != ["full-check"]:
@@ -103,6 +129,15 @@ FAMILY_CODE = {
     "F9": "invalid-enum",
     "F10": "unused-promise",
 }
+LINEAGE_FIELDS = (
+    "source",
+    "lineage",
+    "template",
+    "prio",
+    "topic",
+    "near_miss",
+    "parts",
+)
 
 checks = []
 
@@ -126,9 +161,10 @@ def loc(path, line, col):
     }
 
 
-def fixture_pool(per_family):
-    """Single pairs per area, one multi pair per area F2-F9 and one dense pair per area F1-F9."""
-    pool, n = [], 0
+def fixture_pairs(per_family):
+    """Toy pairs: singles in every area, one with eleven errors in F3, one whose project sets a
+    lint to warn in F10."""
+    pairs, n = [], 0
     for f in rules.FAMILIES:
         for k in range(per_family):
             n += 1
@@ -139,65 +175,110 @@ def fixture_pool(per_family):
             broken = dict(clean)
             if f == "F0":
                 broken[f"m{n}.js"] = f"// @flow\nconst v{n}: number = {k} @@;\n"
-                source, topic = "generator", "F0"
             else:
                 broken[f"m{n}.js"] = (
                     f"// @flow\nconst v{n} = 1; // BAD:{FAMILY_CODE[f]}\nWARN\n"
                 )
-                source, topic = ("deep" if k % 2 else "generator"), f
             if k == 0 and f == "F9":
                 clean["e.js.flow"] = broken["e.js.flow"] = "// @flow\nenum E {A, B}\n"
-            pool.append(
+            pairs.append(
                 {
                     "id": f"q{n:04d}",
-                    "source": source,
-                    "topic": topic,
-                    "template": "",
-                    "base": f"b{n}",
-                    "prio": (n * 7919) % 1000,
-                    "clean": clean,
-                    "broken": broken,
-                }
-            )
-        for kind, count, fams in (
-            ("multi", 2, rules.MULTI_FAMILIES),
-            ("dense", 5, rules.DENSE_FAMILIES),
-        ):
-            if f not in fams:
-                continue
-            n += 1
-            clean = {".flowconfig": "[options]\nall=true\n"}
-            broken = dict(clean)
-            for j in range(count):
-                clean[f"p{j}/x.js"] = "// @flow\nconst a = 1;\n"
-                broken[f"p{j}/x.js"] = (
-                    f"// @flow\nconst a = 1; // BAD:{FAMILY_CODE[f]}\n"
-                )
-            if kind == "multi":
-                for extra in ("cc", "dd", "ee", "ff"):
-                    clean[f"{extra}/y.js"] = broken[f"{extra}/y.js"] = (
-                        "// @flow\nconst b = 2;\n"
-                    )
-            pool.append(
-                {
-                    "id": f"q{n:04d}",
-                    "source": kind,
-                    "topic": f,
                     "area": f,
-                    "template": "",
-                    "base": f"m{n}",
-                    "prio": n,
+                    "base": f"b{n}",
                     "clean": clean,
                     "broken": broken,
-                    "parts": [FAMILY_CODE[f]] * count,
                 }
             )
-    return pool
+    n += 1
+    many = {".flowconfig": "[options]\n"}
+    broken = dict(many)
+    for j in range(3):
+        many[f"p{j}.js"] = (
+            "// @flow\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n"
+        )
+        broken[f"p{j}.js"] = "".join(
+            f"const x{i} = 1; // BAD:{FAMILY_CODE['F3']}\n"
+            for i in range(4 if j else 3)
+        )
+    pairs.append(
+        {
+            "id": f"q{n:04d}",
+            "area": "F3",
+            "base": f"b{n}",
+            "clean": many,
+            "broken": broken,
+        }
+    )
+    n += 1
+    warn = {
+        ".flowconfig": "[options]\n\n[lints]\nsketchy-null-number=warn\n",
+        "w.js": "// @flow\nWARN\n",
+    }
+    wbroken = dict(
+        warn, **{"w.js": "// @flow\nWARN\nconst z = 1; // BAD:unused-promise\n"}
+    )
+    pairs.append(
+        {
+            "id": f"q{n:04d}",
+            "area": "F10",
+            "base": f"b{n}",
+            "clean": warn,
+            "broken": wbroken,
+        }
+    )
+    return pairs
+
+
+def run_toy(toy, files, work):
+    root = tempfile.mkdtemp(prefix="toy-", dir=work)
+    try:
+        project.write(os.path.join(root, "p"), files)
+        p = subprocess.run(
+            [toy, "full-check", "--json", os.path.join(root, "p")],
+            capture_output=True,
+            check=False,
+        )
+        return signature(p.stdout, p.returncode)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def make_gold(pairs, toy, out_dir):
+    """Toy expected results in the shipped format, written as gold.json with its pin."""
+    os.makedirs(out_dir, exist_ok=True)
+    gold_pairs = []
+    for p in pairs:
+        sigs = {t: run_toy(toy, p[t], out_dir) for t in ("clean", "broken")}
+        codes = sorted(",".join(e[0]) for e in sigs["broken"]["errors"])
+        gold_pairs.append(
+            {
+                "id": p["id"],
+                "area": p["area"],
+                "code": codes[0] if len(codes) == 1 else "many:" + ",".join(codes),
+                "base": p["base"],
+                "clean": {"files": p["clean"], "sig": sigs["clean"]},
+                "broken": {"files": p["broken"], "sig": sigs["broken"]},
+            }
+        )
+    order = {f: i for i, f in enumerate(rules.FAMILIES)}
+    gold_pairs.sort(key=lambda p: (order[p["area"]], p["id"]))
+    gold = {
+        "format": "flow-gold-v7",
+        "pairs_per_area": {
+            f: sum(1 for p in gold_pairs if p["area"] == f) for f in rules.FAMILIES
+        },
+        "pairs": gold_pairs,
+    }
+    text = json.dumps(gold, sort_keys=True)
+    with open(os.path.join(out_dir, "gold.json"), "w") as h:
+        h.write(text)
+    with open(os.path.join(out_dir, "gold-sha256.txt"), "w") as h:
+        h.write(hashlib.sha256(text.encode()).hexdigest() + "\n")
+    return gold
 
 
 # ------------------------------------------------------------------------------------------------
-
-
 def check_signature():
     out = json.dumps(
         {
@@ -207,13 +288,6 @@ def check_signature():
                     "level": "error",
                     "error_codes": ["b-code", "a-code"],
                     "message": [{"loc": loc("x.js", 2, 3)}],
-                },
-                {
-                    "level": "error",
-                    "error_codes": [],
-                    "message": [
-                        {"path": "y.js", "line": 4, "start": 1, "endline": 4, "end": 2}
-                    ],
                 },
                 {"level": "warning", "error_codes": ["w"], "message": []},
                 {
@@ -227,15 +301,39 @@ def check_signature():
     sig = signature(out, 2)
     check(
         "signature keeps errors as a multiset and drops warnings",
-        len(sig["errors"]) == 3,
+        len(sig["errors"]) == 2,
     )
     check(
         "signature sorts codes inside an error",
         sig["errors"][1][0] == ["a-code", "b-code"],
     )
+    legacy = signature(
+        json.dumps(
+            {
+                "passed": False,
+                "errors": [
+                    {
+                        "level": "error",
+                        "error_codes": [],
+                        "message": [
+                            {
+                                "path": "y.js",
+                                "line": 4,
+                                "start": 1,
+                                "endline": 4,
+                                "end": 2,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        2,
+    )
     check(
-        "signature falls back to path/line/start/endline/end",
-        ["", "y.js", 4, 1, 4, 2] in [[",".join(e[0])] + e[1:] for e in sig["errors"]],
+        "legacy path/line/start/endline/end fields do not stand in for loc",
+        legacy["errors"] == [[[], "", None, None, None, None]],
+        str(legacy["errors"]),
     )
     check("signature of non-JSON is None", signature("oops", 0) is None)
     check(
@@ -326,35 +424,54 @@ def check_signature():
             }
         ],
     }
-    want = signature(json.dumps(good), 2)
+    text = json.dumps(good)
+    want = signature(text, 2)
     for name, doc in (
-        ("passed 1", dict(good, passed=1)),
-        ("passed 0", {"passed": 0, "errors": []}),
+        ("passed 1", json.dumps(dict(good, passed=1))),
+        ("passed 0", json.dumps({"passed": 0, "errors": []})),
+        ("a line 1.0", text.replace('"line": 1,', '"line": 1.0,', 1)),
+        ("a line 1e0", text.replace('"line": 1,', '"line": 1e0,', 1)),
+        ("a line true", text.replace('"line": 1,', '"line": true,', 1)),
+        ('a line "1"', text.replace('"line": 1,', '"line": "1",', 1)),
+        ("a code that is a number", text.replace('["c"]', "[3]")),
+        ("codes that are not a list", text.replace('["c"]', '"c"')),
+        ("a path that is a number", text.replace('"a.js"', "7")),
+        ("NaN in a field CI reads", text.replace('"line": 1,', '"line": NaN,', 1)),
         (
-            "a line 1.0",
-            json.loads(json.dumps(good).replace('"line": 1,', '"line": 1.0,', 1)),
+            "NaN in a field CI does not read",
+            text[:-1] + ', "x": NaN}',
+        ),
+        ("Infinity", text[:-1] + ', "x": Infinity}'),
+        ("-Infinity", text[:-1] + ', "x": -Infinity}'),
+        (
+            "errors given twice (the first empty)",
+            '{"passed": false, "errors": [], ' + text[1:],
         ),
         (
-            "a line true",
-            json.loads(json.dumps(good).replace('"line": 1,', '"line": true,', 1)),
+            "passed given twice",
+            text[:-1] + ', "passed": true}',
         ),
         (
-            "a code that is a number",
-            json.loads(json.dumps(good).replace('["c"]', "[3]")),
+            "a key twice inside an error",
+            text.replace(
+                '"level": "error",', '"level": "warning", "level": "error",', 1
+            ),
         ),
         (
-            "codes that are not a list",
-            json.loads(json.dumps(good).replace('["c"]', '"c"')),
+            "a key twice inside a part CI does not read",
+            text.replace(
+                '"message": [{', '"message": [{"descr": "a", "descr": "b", ', 1
+            ),
         ),
     ):
-        check(f"no signature for {name}", signature(json.dumps(doc), 2) is None)
+        check(f"no signature for {name}", signature(doc, 2) is None, doc[:90])
     check(
         "a document followed by anything has no signature",
-        signature(json.dumps(good) + "\n  x", 2) is None,
+        signature(text + "\n  x", 2) is None,
     )
     check(
         "white space around one document is fine; bytes are read whole",
-        signature((" \n" + json.dumps(good) + " \n").encode(), 2) == want,
+        signature((" \n" + text + " \n").encode(), 2) == want,
     )
     check(
         "deeply nested JSON has no signature",
@@ -362,23 +479,447 @@ def check_signature():
     )
     check(
         "output over 16 MB has no signature, even as one valid document",
-        signature(" " * (16 << 20) + json.dumps(good), 2) is None,
+        signature(" " * MAX_OUTPUT_BYTES + text, 2) is None,
     )
-    many = {"passed": False, "errors": [good["errors"][0]] * (MAX_ERRORS + 1)}
+    warns = {
+        "passed": False,
+        "errors": good["errors"]
+        + [
+            {
+                "kind": "lint",
+                "level": "warning",
+                "error_codes": ["unclear-type"],
+                "message": [{"loc": loc("w.js", k + 1, 1)}],
+            }
+            for k in range(6000)
+        ],
+    }
     check(
-        "over MAX_ERRORS errors has no signature",
-        signature(json.dumps(many), 2) is None,
+        "thousands of warnings within 16 MB do not change the signature",
+        signature(json.dumps(warns), 2) == want,
     )
-    long_path = json.loads(
-        json.dumps(good).replace('"a.js"', json.dumps("p/" * 600 + "a.js"))
-    )
+    many = {"passed": False, "errors": good["errors"] * 6000}
+    got = signature(json.dumps(many), 2)
     check(
-        "a path over MAX_PATH has no signature",
-        signature(json.dumps(long_path), 2) is None,
+        "thousands of errors are read in full",
+        got is not None and len(got["errors"]) == 6000,
+    )
+    long_path = text.replace('"a.js"', json.dumps("p/" * 600 + "a.js"))
+    got = signature(long_path, 2)
+    check(
+        "a long path is read (and simply does not match)",
+        got is not None and got != want and got["errors"][0][1].endswith("/a.js"),
     )
     check(
         "invalid UTF-8 has no signature",
         signature(b'{"passed": true, "errors": []}\xff', 0) is None,
+    )
+
+
+def flow_like_output(errors, passed=False):
+    """A Flow-shaped full-check document: every message part carries both `loc` and the legacy
+    fields, errors carry `extra`, `kind`, `suppressions`, and the version fields are there."""
+    out = []
+    for codes, path, sl, sc, el, ec in errors:
+        part = {
+            "context": "const v = 1;",
+            "descr": f"Cannot do this [{','.join(codes)}]",
+            "end": ec,
+            "endline": el,
+            "line": sl,
+            "loc": {
+                "end": {"column": ec, "line": el, "offset": 30},
+                "source": path,
+                "start": {"column": sc, "line": sl, "offset": 27},
+                "type": "SourceFile",
+            },
+            "path": path,
+            "start": sc,
+            "type": "Blame",
+        }
+        other = dict(part, descr="[1]", line=sl + 1)
+        other["loc"] = dict(
+            part["loc"], start={"column": 1, "line": sl + 1, "offset": 0}
+        )
+        out.append(
+            {
+                "error_codes": list(codes),
+                "extra": [{"message": [other]}],
+                "kind": "infer",
+                "level": "error",
+                "message": [part, other],
+                "suppressions": [],
+            }
+        )
+    return {
+        "errors": out,
+        "flowVersion": "0.343.0",
+        "jsonVersion": "1",
+        "passed": passed,
+    }
+
+
+def check_signature_mutations():
+    """Every change CI reads changes the signature; every documented unread difference keeps it."""
+    base_errors = [
+        (["incompatible-type"], "a.js", 3, 19, 3, 21),
+        (["prop-missing"], "lib/b.js", 7, 5, 7, 12),
+        (["incompatible-type"], "a.js", 9, 1, 10, 4),
+    ]
+    oracle = flow_like_output(base_errors)
+    want = signature(json.dumps(oracle), 2)
+
+    def edit(fn):
+        doc = copy.deepcopy(oracle)
+        fn(doc)
+        return doc
+
+    def first_loc(doc, k=0):
+        return doc["errors"][k]["message"][0]["loc"]
+
+    def set_(d, key, value):
+        d[key] = value
+
+    corruptions = [
+        ("a dropped error", lambda d: d["errors"].pop(1)),
+        (
+            "a fabricated extra error",
+            lambda d: d["errors"].append(
+                copy.deepcopy(d["errors"][0]) | {"error_codes": ["cannot-write"]}
+            ),
+        ),
+        (
+            "a repeated error",
+            lambda d: d["errors"].append(copy.deepcopy(d["errors"][2])),
+        ),
+        (
+            "a changed code",
+            lambda d: set_(d["errors"][0], "error_codes", ["incompatible-use"]),
+        ),
+        ("a missing code list", lambda d: d["errors"][0].pop("error_codes")),
+        (
+            "an extra code",
+            lambda d: d["errors"][0]["error_codes"].append("prop-missing"),
+        ),
+        ("start line + 1", lambda d: set_(first_loc(d)["start"], "line", 4)),
+        ("start column - 1", lambda d: set_(first_loc(d)["start"], "column", 18)),
+        ("end line + 1", lambda d: set_(first_loc(d)["end"], "line", 4)),
+        ("end column + 1", lambda d: set_(first_loc(d)["end"], "column", 22)),
+        ("another path", lambda d: set_(first_loc(d, 1), "source", "lib/c.js")),
+        (
+            "an absolute path",
+            lambda d: set_(first_loc(d, 1), "source", "/root/lib/b.js"),
+        ),
+        ("a float location", lambda d: set_(first_loc(d)["start"], "line", 3.0)),
+        ("a string location", lambda d: set_(first_loc(d)["start"], "column", "19")),
+        ("passed flipped", lambda d: set_(d, "passed", True)),
+        ("a missing level", lambda d: d["errors"][0].pop("level")),
+        (
+            "an error turned into a warning",
+            lambda d: set_(d["errors"][0], "level", "warning"),
+        ),
+        ("the primary loc removed", lambda d: d["errors"][0]["message"][0].pop("loc")),
+        (
+            "the first two message parts swapped",
+            lambda d: d["errors"][0]["message"].reverse(),
+        ),
+    ]
+    for name, fn in corruptions:
+        doc = edit(fn)
+        got = signature(json.dumps(doc), 2)
+        check(f"mutation table: {name} changes the signature", got != want)
+    check(
+        "mutation table: another exit status changes the signature",
+        signature(json.dumps(oracle), 0) != want,
+    )
+    unread = [
+        (
+            "message text",
+            lambda d: set_(d["errors"][0]["message"][0], "descr", "Other text"),
+        ),
+        ("context", lambda d: set_(d["errors"][0]["message"][0], "context", None)),
+        ("offsets", lambda d: set_(first_loc(d)["start"], "offset", 999)),
+        (
+            "other locations",
+            lambda d: set_(d["errors"][0]["message"][1]["loc"], "source", "z.js"),
+        ),
+        ("the extra messages", lambda d: set_(d["errors"][0], "extra", [])),
+        (
+            "kind and suppressions",
+            lambda d: d["errors"][0].update(kind="lint", suppressions=[{}]),
+        ),
+        ("the order of the errors", lambda d: d["errors"].reverse()),
+        (
+            "the order of codes in an error",
+            lambda d: d["errors"][0]["error_codes"].reverse(),
+        ),
+        (
+            "a warning added",
+            lambda d: d["errors"].append(
+                {"level": "warning", "error_codes": ["unclear-type"], "message": []}
+            ),
+        ),
+        (
+            "legacy fields that disagree with loc",
+            lambda d: d["errors"][0]["message"][0].update(
+                line=99, start=99, path="q.js"
+            ),
+        ),
+        ("the version fields", lambda d: d.update(flowVersion="x", jsonVersion="2")),
+        ("an unknown field", lambda d: set_(d, "timing", {"ms": 3})),
+    ]
+    for name, fn in unread:
+        got = signature(json.dumps(edit(fn)), 2)
+        check(f"mutation table: {name} is not read", got == want)
+
+
+def check_score_end_to_end(gold):
+    """score(): all projects right is 1.0; one corrupted project of one pair lowers its area's
+    share by exactly one pair and the reward by that pair's share of the points."""
+    results = {}
+    for p in gold["pairs"]:
+        for twin in ("clean", "broken"):
+            results[(p["id"], twin)] = {
+                "exit": p[twin]["sig"]["exit"],
+                "stopped": None,
+                "seconds": 0.1,
+                "peak": 0,
+                "method": "pss",
+                "sig": copy.deepcopy(p[twin]["sig"]),
+            }
+    _m, r = verify.score(gold, results)
+    check("score(): every project right is 1.0", r == 1.0, str(r))
+    for p in gold["pairs"]:
+        if p["area"] == "F2":
+            break
+    bad = copy.deepcopy(results)
+    sig = bad[(p["id"], "broken")]["sig"]
+    sig["errors"][0][2] += 1
+    m2, r2 = verify.score(gold, bad)
+    n = gold["pairs_per_area"]["F2"]
+    check(
+        "score(): one start line off by one in one counterpart costs exactly one pair of its area",
+        m2["areas"]["F2"]["pairs_counted"] == n - 1
+        and abs(m2["areas"]["F2"]["share"] - (n - 1) / n) < 1e-6
+        and abs(r2 - (1 - rules.POINTS["F2"] / n / 100)) < 1e-6
+        and all(m2["areas"][f]["share"] == 1.0 for f in rules.FAMILIES if f != "F2"),
+        f"{r2} {m2['areas']['F2']}",
+    )
+    raw = verify.raw_score(m2)
+    check(
+        "score_raw is the plain pair fraction, and the reward follows from its components",
+        abs(raw["score_raw"] - (len(gold["pairs"]) - 1) / len(gold["pairs"])) < 1e-6
+        and abs(
+            sum(
+                c["points"] * c["passed"] / c["total"]
+                for c in raw["components"].values()
+            )
+            / 100
+            - r2
+        )
+        < 1e-6
+        and raw["reward_formula"] == "sum(points*pairs_counted/pairs)/100"
+        and raw["reward_formula_version"],
+        json.dumps(raw)[:200],
+    )
+    stopped = copy.deepcopy(results)
+    stopped[(p["id"], "clean")].update(stopped="over 10 s", sig=None)
+    m3, r3 = verify.score(gold, stopped)
+    check(
+        "score(): a stopped clean project loses its pair",
+        r3 == r2 and m3["stopped"] == 1,
+    )
+
+
+def check_shipped_gold():
+    """The staged expected results (tests/private/gold.json), when present."""
+    path = os.path.join(TASK, "tests", "private", "gold.json")
+    if not os.path.exists(path):
+        print("note: tests/private/gold.json is not staged; its checks are skipped")
+        return
+    with open(path, "rb") as h:
+        data = h.read()
+    with open(os.path.join(TASK, "tests", "gold-sha256.txt")) as h:
+        pinned = h.read().strip()
+    check(
+        "the expected results have the pinned digest",
+        hashlib.sha256(data).hexdigest() == pinned,
+    )
+    gold = json.loads(data)
+    pairs = gold["pairs"]
+    check(
+        "every area's pair count matches the pairs",
+        all(
+            gold["pairs_per_area"][f] == sum(1 for p in pairs if p["area"] == f) > 0
+            for f in rules.FAMILIES
+        ),
+        json.dumps(gold["pairs_per_area"]),
+    )
+    check(
+        "every clean project passes with no error and exit 0",
+        all(
+            p["clean"]["sig"] == {"passed": True, "exit": 0, "errors": []}
+            for p in pairs
+        ),
+    )
+    check(
+        "every counterpart fails with exit 2 and at least one error",
+        all(
+            p["broken"]["sig"]["passed"] is False
+            and p["broken"]["sig"]["exit"] == 2
+            and p["broken"]["sig"]["errors"]
+            for p in pairs
+        ),
+    )
+    many = [p for p in pairs if len(p["broken"]["sig"]["errors"]) > 8]
+    check(
+        "counterparts with more than eight errors are checked (8 pairs, in eight areas)",
+        len(many) >= 8 and len({p["area"] for p in many}) >= 8,
+        str(sorted((p["area"], len(p["broken"]["sig"]["errors"])) for p in many)),
+    )
+    warned = [
+        p
+        for p in pairs
+        if any(
+            "=warn" in ln.replace(" ", "")
+            for ln in p["clean"]["files"].get(".flowconfig", "").splitlines()
+        )
+    ]
+    check(
+        "pairs whose projects set a lint to warn are checked, clean projects clean",
+        len(warned) >= 3,
+        str(len(warned)),
+    )
+    check(
+        "the expected results carry no record of how a pair was made",
+        not any(k in p for p in pairs for k in LINEAGE_FIELDS),
+    )
+    check("pair ids are unique", len({p["id"] for p in pairs}) == len(pairs))
+    with open(os.path.join(ENV_SRC, "frozen-examples.json")) as h:
+        pinned = set(json.load(h)["chosen"])
+    with open(os.path.join(ENV_SRC, "candidates.json")) as h:
+        examples = [c for c in json.load(h) if c["id"] in pinned]
+    shown = set().union(*(slips.pragmas(c["files"]) for c in examples))
+    used = set().union(
+        *(slips.pragmas(p[t]["files"]) for p in pairs for t in ("clean", "broken"))
+    )
+    check(
+        "the checked projects use only pragmas the pinned examples show",
+        used <= shown,
+        str(sorted(used - shown)),
+    )
+    for name, sig in (
+        ("accept-all", {"passed": True, "exit": 0, "errors": []}),
+        (
+            "reject-all",
+            {"passed": False, "exit": 2, "errors": [[["x"], "a.js", 1, 1, 1, 2]]},
+        ),
+    ):
+        results = {
+            (p["id"], t): {
+                "exit": sig["exit"],
+                "stopped": None,
+                "seconds": 0.1,
+                "peak": 0,
+                "method": "pss",
+                "sig": sig,
+            }
+            for p in pairs
+            for t in ("clean", "broken")
+        }
+        _m, r = verify.score(gold, results)
+        check(f"{name} scores at most 0.02 on the expected results", r <= 0.02, str(r))
+
+
+def check_working_image():
+    """The working image ships the examples as data only: no runner of the examples and no copy
+    of the comparison the checking program applies. The checking image records nothing."""
+    env = os.path.join(TASK, "environment")
+    with open(os.path.join(env, "Dockerfile"), encoding="utf-8") as h:
+        final = h.read().split("\nFROM ")[-1]
+    copies = [ln.split() for ln in final.splitlines() if ln.startswith("COPY ")]
+    into_examples = [c for c in copies if c[-1].startswith("/app/examples")]
+    check(
+        "the working image ships the examples as data only (no runner, no comparison)",
+        not os.path.exists(os.path.join(env, "examples"))
+        and into_examples
+        == [["COPY", "--from=record", "/record/out/examples/", "/app/examples/"]]
+        and "signature" not in final
+        and "run_examples" not in final,
+        str(into_examples),
+    )
+    with open(os.path.join(TASK, "tests", "Dockerfile"), encoding="utf-8") as h:
+        tests_df = h.read()
+    check(
+        "the checking image records nothing and checks the expected results' digest",
+        "record.py" not in tests_df
+        and "pool" not in tests_df
+        and "COPY private/gold.json /tests/private/gold.json" in tests_df
+        and "gold-sha256.txt" in tests_df
+        and "sha256sum -c" in tests_df,
+    )
+    with open(os.path.join(ENV_SRC, "frozen-examples.json")) as h:
+        pin = json.load(h)
+    with open(os.path.join(ENV_SRC, "candidates.json")) as h:
+        cands = {c["id"]: c for c in json.load(h)}
+    chosen = sorted((cands[i] for i in pin["chosen"]), key=lambda c: c["id"])
+    listing = json.dumps(
+        [{"id": c["id"], "files": c["files"]} for c in record_examples.opaque(chosen)],
+        indent=1,
+        sort_keys=True,
+    )
+    check(
+        "the examples pin names candidates whose listing has the pinned digest",
+        pin["pinned"]
+        and hashlib.sha256(listing.encode()).hexdigest() == pin["examples_sha256"],
+    )
+    manifest = stage_oracle.read_manifest()
+    check(
+        "the reference's source manifest lists the build's Rust crates and library files",
+        "rust_port/Cargo.toml" in manifest
+        and any(p.startswith("lib/") for p in manifest)
+        and len(manifest) >= 1000,
+        str(len(manifest)),
+    )
+    staged = os.path.join(TASK, "solution", "source", "flow-0.343.0")
+    if os.path.isdir(staged):
+        wrong = stage_oracle.source_problems(staged, manifest)
+        check(
+            "the staged source is exactly the listed files",
+            not wrong,
+            "; ".join(wrong[:3]),
+        )
+
+
+def check_brief():
+    with open(os.path.join(TASK, "instruction.md"), "rb") as h:
+        raw = h.read()
+    text = raw.decode("ascii")
+    low = text.lower()
+    check("the brief is plain ASCII under 100 KB", len(raw) < 100_000)
+    check(
+        "the brief never names the run as a test of the solver",
+        not any(
+            w in low
+            for w in (
+                "benchmark",
+                "evaluation",
+                " eval",
+                "graded run",
+                "test harness",
+                "hidden",
+            )
+        ),
+    )
+    check(
+        "the brief states no provenance rule and no selection guarantee",
+        "wrote ourselves" not in text
+        and "own source code" not in text
+        and "Every error code CI checks" not in text,
+    )
+    check(
+        "the brief states the strict JSON rule and integer lines and columns",
+        "JSON integers" in text and "`NaN`" in text and "no key twice" in text,
     )
 
 
@@ -443,169 +984,6 @@ def check_text_rules():
     )
 
 
-def cand(i, family, code, source="generator", kind="single", **kw):
-    p = {
-        "id": f"c{i:03d}",
-        "family": family,
-        "code": code,
-        "kind": kind,
-        "source": source,
-        "lineage": source in rules.LINEAGE_SOURCES,
-        "template": "",
-        "base": f"b{i}",
-        "features": set(),
-        "sigkey": f"s{i}",
-        "prio": i,
-        "near_miss": False,
-    }
-    p.update(kw)
-    return p
-
-
-def check_choose():
-    cands, i = [], 0
-    for _ in range(40):
-        i += 1
-        cands.append(
-            cand(i, "F2", "incompatible-exact" if i % 2 else "prop-missing", "upstream")
-        )
-    for _ in range(40):
-        i += 1
-        cands.append(cand(i, "F2", f"code-{i % 9}", "deep", template=f"deep:s{i % 4}"))
-    for _ in range(20):
-        i += 1
-        cands.append(cand(i, "F2", "cannot-write", "template", template=f"t{i % 3}"))
-    for _ in range(30):
-        i += 1
-        cands.append(cand(i, "F2", "cannot-resolve-name", "generator", base=f"u{i}"))
-    for _ in range(8):
-        i += 1
-        cands.append(cand(i, "F2", "dense:a,b,c,d,e", "dense", kind="dense"))
-    for _ in range(12):
-        i += 1
-        cands.append(cand(i, "F2", "multi:a,b", "multi", kind="multi"))
-    for _ in range(6):
-        i += 1
-        cands.append(
-            cand(i, "F1", "invalid-compare", "generator", base="shared", sigkey="same")
-        )
-    limits = rules.FINAL_LIMITS
-    got = rules.choose(cands, limits)
-    f2 = got["F2"]
-    n = len(f2)
-    sh = rules.shares(got)["F2"]
-    caps = limits["shares"]
-    check(
-        "every share holds as a fraction of the area's final size",
-        sh["lineage"] <= caps["lineage"]
-        and sh["template"] <= caps["template"]
-        and sh["structural"] <= caps["structural"],
-        str(sh),
-    )
-    check("an area is filled up to its size", n == limits["per_family"], str(n))
-    check(
-        "dense pairs reach their minimum and stop at their cap",
-        limits["dense_min"] <= sh["dense"] <= limits["dense"],
-        str(sh["dense"]),
-    )
-    check(
-        "multi pairs stop at their cap",
-        sh["multi"] <= limits["multi"],
-        str(sh["multi"]),
-    )
-    deep = {}
-    for p in f2:
-        if p["source"] == "deep":
-            deep[p["template"]] = deep.get(p["template"], 0) + 1
-    check(
-        "deep programs stop at their per-shape cap",
-        max(deep.values()) <= limits["deep_template"],
-        str(deep),
-    )
-    codes = {}
-    for p in f2:
-        codes[p["code"]] = codes.get(p["code"], 0) + 1
-    check(
-        "an ordinary code stops at its cap and a lifted code at its own",
-        codes.get("cannot-write", 0) <= limits["code"]
-        and codes.get("prop-missing", 0) <= limits["lifted_code"],
-        str(codes),
-    )
-    check(
-        "pairs sharing a clean project keep different codes",
-        len(got["F1"]) == 1,
-        str([p["id"] for p in got["F1"]]),
-    )
-    again = rules.choose(list(reversed(cands)), limits)
-    check(
-        "the choice does not depend on input order",
-        [p["id"] for p in again["F2"]] == [p["id"] for p in f2],
-    )
-    # An area whose only supply is capped shrinks until its shares hold.
-    lean = [cand(500 + k, "F6", f"x{k}", "upstream") for k in range(30)]
-    lean += [
-        cand(600 + k, "F6", f"y{k}", "deep", template=f"deep:{k}") for k in range(7)
-    ]
-    lg = rules.choose(lean, limits)
-    lsh = rules.shares(lg)["F6"]
-    check(
-        "an area short of free supply is sized so its lineage share holds",
-        lsh["pairs"] == 10 and lsh["lineage"] <= 0.30,
-        str(lsh),
-    )
-    struct = [
-        cand(700 + k, "F1", "cannot-resolve-name", "generator", base=f"s{k}")
-        for k in range(40)
-    ]
-    struct += [cand(800 + k, "F1", f"z{k}", "generator") for k in range(9)]
-    ssh = rules.shares(rules.choose(struct, limits))["F1"]
-    check("structural codes stop at their share", ssh["structural"] <= 0.25, str(ssh))
-    check(
-        "structural covers name, module and annotation codes but not inference",
-        rules.structural("cannot-resolve-name")
-        and rules.structural("missing-export")
-        and rules.structural("missing-local-annot")
-        and rules.structural("react-rule-hook-conditional")
-        and not rules.structural("incompatible-type")
-        and not rules.structural("sketchy-null-number")
-        and rules.structural("dense:cannot-resolve-name,missing-export")
-        and not rules.structural("multi:cannot-resolve-name,prop-missing"),
-    )
-    clean = {"passed": True, "exit": 0, "errors": []}
-
-    def broken(*codes):
-        return {
-            "passed": False,
-            "exit": 2,
-            "errors": [[[c], "a.js", 1, 1, 1, 2] for c in codes],
-        }
-
-    check(
-        "a larger pair needs exactly its parts' errors",
-        rules.eligible(clean, broken("x", "y"), ["y", "x"])
-        and not rules.eligible(clean, broken("x"), ["x", "y"])
-        and not rules.eligible(clean, broken("x", "y", "z"), ["x", "y"])
-        and not rules.eligible(clean, broken("x", "x"), ["x", "y"]),
-    )
-    check(
-        "a dense pair needs exactly its five to eight parts' errors",
-        rules.eligible(clean, broken(*"abcde"), list("edcba"))
-        and not rules.eligible(clean, broken(*"abcd"), list("abcde"))
-        and rules.kind_of(list("abcde")) == "dense"
-        and rules.kind_of(["a", "b"]) == "multi"
-        and not rules.eligible(clean, broken(*"abcdefghi"), list("abcdefghi")),
-    )
-    check(
-        "a single pair needs exactly one error",
-        rules.eligible(clean, broken("x"))
-        and not rules.eligible(clean, broken("x", "y")),
-    )
-    check(
-        "the points add up to 100 with F0 at 10",
-        sum(rules.POINTS.values()) == 100 and rules.POINTS["F0"] == 10,
-    )
-
-
 def usable_example(i, area, codes, clean, files=None, **kw):
     e = {
         "id": f"e{i:03d}",
@@ -618,13 +996,7 @@ def usable_example(i, area, codes, clean, files=None, **kw):
     return e
 
 
-def check_examples_choice(work):
-    names = [n for n, _ in record_examples.FEATURES]
-    same = names == rules.STATED_FEATURES and all(
-        (a[1].pattern if a[1] else None) == (b[1].pattern if b[1] else None)
-        for a, b in zip(record_examples.FEATURES, rules.FEATURES)
-    )
-    check("the examples recognise the same listed features as the grader", same)
+def check_examples_choice():
     usable, i = [], 0
     for area in record_examples.AREAS:
         for k in range(12):
@@ -663,19 +1035,12 @@ def check_examples_choice(work):
         and any("syntax error" in w for w in wrong),
         "; ".join(wrong[:3]),
     )
-    pin = os.path.join(work, "frozen-examples.json")
-    with open(pin, "w") as h:
-        json.dump({"pinned": True, "examples_sha256": "abc"}, h)
-    saved = record_examples.FROZEN_EXAMPLES
-    record_examples.FROZEN_EXAMPLES = pin
     try:
-        record_examples.check_frozen("abc")
-        record_examples.check_frozen("def")
+        record_examples.check_frozen("abc", {"pinned": True, "examples_sha256": "abc"})
+        record_examples.check_frozen("def", {"pinned": True, "examples_sha256": "abc"})
         refused = False
     except SystemExit:
         refused = True
-    finally:
-        record_examples.FROZEN_EXAMPLES = saved
     check("a pinned examples listing with another digest stops the build", refused)
 
 
@@ -736,51 +1101,69 @@ def check_record_examples(work):
         record_examples.capture_lib,
         record_examples.MIN_PER_AREA,
         record_examples.FEATURES,
+        record_examples.FROZEN_EXAMPLES,
     )
     record_examples.capture_lib = lambda build, out_lib, scratch: {"files": 0}
     record_examples.MIN_PER_AREA = 0
     record_examples.FEATURES = [("multi-file", None)]
-    env_out, codes_out = os.path.join(work, "env"), os.path.join(work, "codes")
+    record_examples.FROZEN_EXAMPLES = os.path.join(work, "frozen-examples.json")
+    free_out, pin_out = os.path.join(work, "free"), os.path.join(work, "pinned")
     try:
-        sys.argv = ["record_examples.py", toy, path, env_out, "2"]
+        sys.argv = ["record_examples.py", toy, path, free_out, "2"]
         record_examples.main()
-        sys.argv = ["record_examples.py", "--codes", toy, path, codes_out, "2"]
+        with open(os.path.join(free_out, "examples", "examples.json")) as h:
+            listing = h.read()
+        free_ids = [c["id"] for c in json.loads(listing)]
+        chosen = sorted(c["id"] for c in cands if c["id"] != "b-code")
+        digest = hashlib.sha256(
+            json.dumps(
+                [
+                    {"id": c["id"], "files": c["files"]}
+                    for c in record_examples.opaque(
+                        [
+                            c
+                            for c in sorted(cands, key=lambda c: c["id"])
+                            if c["id"] in chosen
+                        ]
+                    )
+                ],
+                indent=1,
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        with open(record_examples.FROZEN_EXAMPLES, "w") as h:
+            json.dump({"pinned": True, "chosen": chosen, "examples_sha256": digest}, h)
+        sys.argv = ["record_examples.py", toy, path, pin_out, "2"]
         record_examples.main()
+        with open(os.path.join(pin_out, "examples", "outputs.json")) as h:
+            outputs = json.load(h)
+        with open(record_examples.FROZEN_EXAMPLES, "w") as h:
+            json.dump({"pinned": True, "chosen": chosen, "examples_sha256": "other"}, h)
+        sys.argv = ["record_examples.py", toy, path, os.path.join(work, "x"), "2"]
+        try:
+            record_examples.main()
+            stopped = False
+        except SystemExit:
+            stopped = True
     finally:
         (
             record_examples.capture_lib,
             record_examples.MIN_PER_AREA,
             record_examples.FEATURES,
+            record_examples.FROZEN_EXAMPLES,
         ) = saved
-    with open(os.path.join(env_out, "examples", "examples.json")) as h:
-        listing = h.read()
-    with open(os.path.join(env_out, "examples", "outputs.json")) as h:
-        outputs = json.load(h)
-    with open(os.path.join(codes_out, "examples-codes.json")) as h:
-        codes = json.load(h)
     check(
-        "both images choose the same examples",
-        hashlib.sha256(listing.encode()).hexdigest() == codes["examples_sha256"],
+        "unpinned, every usable example is chosen under opaque ids",
+        len(free_ids) == 5 and all(k.startswith("ex-") for k in free_ids),
+        str(free_ids),
     )
-    ids = [c["id"] for c in json.loads(listing)]
     check(
-        "the shipped ids are opaque",
-        all(k.startswith("ex-") for k in outputs) and sorted(ids) == sorted(outputs),
+        "pinned, exactly the pinned examples ship, under opaque ids",
+        len(outputs) == 4 and all(k.startswith("ex-") for k in outputs),
         str(sorted(outputs)),
     )
-    check(
-        "the codes the examples show include warnings and syntax errors",
-        set(codes["codes"]) == {"", "prop-missing", "x"},
-        str(codes["codes"]),
-    )
-    check(
-        "the examples' pragmas, slip kinds and F0 constructs are recorded",
-        set(codes["pragmas"]) == {"flow", "flow strict"}
-        and codes["slip_kinds"] == ["token"]
-        and {"let", "while", "tuple-annotation"} <= set(codes["f0_constructs"]),
-        json.dumps({k: codes[k] for k in ("pragmas", "slip_kinds", "f0_constructs")}),
-    )
-    check("both modes record twice", record_examples.VARIANTS == (1, 2))
+    check("a pin whose digest the listing does not have stops the build", stopped)
+    check("the examples are recorded twice", record_examples.VARIANTS == (1, 2))
 
     def nothing(task):
         return {"stdout": "not json", "exit": 1}
@@ -792,305 +1175,56 @@ def check_record_examples(work):
         check("most first runs without JSON stop the build", True)
 
 
-def record_once(argv):
-    sys.argv = ["record.py", *argv]
+def check_disk_measure(work):
+    """held(): every inode once, the run folders inside a shared folder once, staged entries out."""
+    shared = os.path.join(work, "var-tmp")
+    runs = os.path.join(shared, "flowcheck")
+    top = os.path.join(runs, "p-1")
+    os.makedirs(os.path.join(top, "home"))
+    project.write(os.path.join(top, "project"), {"a.js": "x", "b/c.js": "y"})
+    staged = verify.staged_entries(top)
+    for k in range(5):
+        with open(os.path.join(top, "home", f"f{k}"), "w") as h:
+            h.write("z")
+    os.link(os.path.join(top, "home", "f0"), os.path.join(top, "home", "hard"))
+    with open(os.path.join(shared, "left"), "w") as h:
+        h.write("q")
+    saved = (verify.SHARED_DIRS, verify.RUN_ROOT)
+    verify.SHARED_DIRS, verify.RUN_ROOT = [shared], runs
     try:
-        record.main()
-        return None
-    except SystemExit as e:
-        return str(e)
-
-
-def check_record(work, toy):
-    pool = fixture_pool(4)
-    # a pair using a pragma no example shows, one sharing text with an example, an F0 slip of an
-    # unshown kind
-    n = 900
-    for extra in (
-        {"a.js": "/* @noflow */\nconst q = 1; // BAD:invalid-compare\n"},
-        {
-            "a.js": "// @flow\nshared line one;\nshared line two;\nshared line three;\nshared line four;\nconst q = 1; // BAD:invalid-compare\n"
-        },
-    ):
-        n += 1
-        clean = {
-            ".flowconfig": "[options]\n",
-            "a.js": extra["a.js"].replace("BAD:", "OK:"),
-        }
-        pool.append(
-            {
-                "id": f"q{n}",
-                "source": "generator",
-                "topic": "F1",
-                "template": "",
-                "base": f"x{n}",
-                "prio": 1,
-                "clean": clean,
-                "broken": {".flowconfig": "[options]\n", **extra},
-            }
+        entries, _ = verify.held({os.getuid()}, staged)
+        # five files (a hard link to one of them is the same inode), one left in the shared
+        # folder, and the run folder root, which this user owns here (root does when checking)
+        check(
+            "the disk measure counts each inode once, the run folders once, and leaves out "
+            "what the checking program wrote",
+            entries == 7,
+            str(entries),
         )
-    pool_path = os.path.join(work, "pool.jsonl")
-    with open(pool_path, "w") as h:
-        h.writelines(json.dumps(p) + "\n" for p in pool)
-    cands_path = os.path.join(work, "cands.json")
-    with open(cands_path, "w") as h:
-        json.dump(
-            [
-                {
-                    "id": "e",
-                    "area": "F1",
-                    "page": "",
-                    "files": {
-                        ".flowconfig": "",
-                        "e.js": "shared line one;\nshared line two;\nshared line three;\nshared line four;\n",
-                    },
-                }
-            ],
-            h,
+        all_entries, _ = verify.held({os.getuid()})
+        check(
+            "without the staged entries left out, the project and home count too",
+            all_entries == entries + len(staged),
+            f"{all_entries} vs {entries} + {len(staged)}",
         )
-    blocks_path = os.path.join(work, "blocks.json")
-    with open(blocks_path, "w") as h:
-        json.dump([], h)
-    codes_path = os.path.join(work, "codes.json")
-    every = sorted(set(FAMILY_CODE.values()) | {"", "x"})
-    codes_doc = {
-        "codes": every,
-        "examples_sha256": "s",
-        "examples": 1,
-        "pragmas": ["flow"],
-        "slip_kinds": ["token"],
-        "f0_constructs": ["const", "export"],
-    }
-    with open(codes_path, "w") as h:
-        json.dump(codes_doc, h)
-    frozen = os.path.join(work, "frozen.json")
-    with open(frozen, "w") as h:
-        json.dump({"pinned": False}, h)
-    out = os.path.join(work, "rec")
-    saved = (
-        record.FLOOR,
-        dict(rules.FINAL_LIMITS),
-        list(rules.STATED_FEATURES),
-        record.capture_lib,
-        record.CANDIDATES,
-        record.DOCS_BLOCKS,
-        record.FROZEN,
-        usage.tasks,
-        usage.memory,
-    )
-    saved_dense_total = record.DENSE_TOTAL_MIN
-    record.FLOOR = 3
-    record.DENSE_TOTAL_MIN = 1
-    rules.FINAL_LIMITS.update(
-        per_family=5,
-        multi=1,
-        dense=1,
-        dense_min=1,
-        shares={"lineage": 1.0, "template": 1.0, "structural": 1.0},
-    )
-    rules.STATED_FEATURES[:] = ["js.flow"]
-    record.capture_lib = lambda build, out_lib, scratch: (
-        os.makedirs(out_lib) or {"sha256": "lib"}
-    )
-    record.CANDIDATES, record.DOCS_BLOCKS, record.FROZEN = (
-        cands_path,
-        blocks_path,
-        frozen,
-    )
-    usage.tasks = lambda uid=None, session=None: {}
-    usage.memory = lambda procs, pss=None: (0, "local")
-    try:
-        record_once([toy, pool_path, codes_path, out, "2"])
-        runs = out + "-runs"
-        for i in range(3):
-            record_once(["--shard", f"{i}/3", toy, pool_path, runs, "2"])
-        record_once(["--choose", toy, pool_path, codes_path, out + "-split", runs])
-        with (
-            open(os.path.join(out, "gold.json"), "rb") as a,
-            open(os.path.join(out + "-split", "gold.json"), "rb") as b,
-        ):
+        one, _ = verify.held({os.getuid()}, staged, verify.disk_roots([top]))
+        check("one run's own leftovers are measured", one == 7, str(one))
+        saved_n = verify.NEW_ENTRIES
+        verify.NEW_ENTRIES = 3
+        try:
             check(
-                "three shards and --choose give the same checked set as one recording",
-                a.read() == b.read(),
+                "past the entry limit the measure names it",
+                "over 3 new files"
+                in (verify.over_disk(*verify.held({os.getuid()}, staged)) or ""),
             )
-        with open(os.path.join(out, "report.json")) as h:
-            report = json.load(h)
+        finally:
+            verify.NEW_ENTRIES = saved_n
         check(
-            "every project is recorded twice",
-            report["recordings_per_project"] == 2 and report["runs"] == len(pool) * 4,
-        )
-        check(
-            "an unpinned build records its choice to pin",
-            not report["pinned"]
-            and report["choice"]["pair_ids"]
-            and report["choice"]["lib_sha256"] == "lib",
-        )
-        check(
-            "a pair with an unshown pragma and one sharing text with an example are left out",
-            report["dropped"].get("a pragma no example shows") == 1
-            and report["dropped"].get(
-                "shares four lines with an example or a docs code block"
-            )
-            == 1,
-            str(report["dropped"]),
-        )
-        with open(frozen, "w") as h:
-            json.dump(dict(report["choice"], pinned=True), h)
-        err = record_once(
-            ["--choose", toy, pool_path, codes_path, out + "-pinned", runs]
-        )
-        check(
-            "a pinned choice that matches lets the build go on", err is None, str(err)
-        )
-        with open(frozen, "w") as h:
-            json.dump(
-                dict({k: report["choice"][k] for k in record.PIN_KEYS}, pinned=True), h
-            )
-        err = record_once(
-            ["--choose", toy, pool_path, codes_path, out + "-pinkeys", runs]
-        )
-        check("a pin of the pin keys alone lets the build go on", err is None, str(err))
-        with open(frozen, "w") as h:
-            json.dump(
-                dict(
-                    {
-                        k: report["choice"][k]
-                        for k in record.PIN_KEYS
-                        if k != "pair_ids"
-                    },
-                    pinned=True,
-                ),
-                h,
-            )
-        err = record_once(
-            ["--choose", toy, pool_path, codes_path, out + "-partial", runs]
-        )
-        check(
-            "a pin that lacks one of the pin keys stops the build",
-            err and "frozen-choice" in err,
-            str(err),
-        )
-        with open(frozen, "w") as h:
-            json.dump(dict(report["choice"], pinned=True, gold_sha256="0" * 64), h)
-        err = record_once(
-            ["--choose", toy, pool_path, codes_path, out + "-differs", runs]
-        )
-        check(
-            "a pinned choice that differs stops the build",
-            err and "frozen-choice" in err,
-            str(err),
-        )
-        with open(frozen, "w") as h:
-            json.dump({"pinned": False}, h)
-        check(
-            "the report counts the eligible dense pairs of every area F1-F9",
-            sorted(report["dense_eligible"]) == sorted(rules.DENSE_FAMILIES)
-            and sum(report["dense_eligible"].values()) >= 1,
-            str(report["dense_eligible"]),
-        )
-        record.DENSE_TOTAL_MIN = 100
-        err = record_once(
-            ["--choose", toy, pool_path, codes_path, out + "-fewdense", runs]
-        )
-        check(
-            "a set with fewer dense pairs than the minimum stops the build",
-            err and "dense pairs, under 100" in err,
-            str(err),
-        )
-        record.DENSE_TOTAL_MIN = 1
-        os.rename(
-            os.path.join(runs, "runs-1-of-3.json"),
-            os.path.join(work, "runs-1-of-3.json"),
-        )
-        check(
-            "--choose refuses when a shard is missing",
-            record_once(["--choose", toy, pool_path, codes_path, out + "-x", runs])
-            is not None,
-        )
-        os.rename(
-            os.path.join(work, "runs-1-of-3.json"),
-            os.path.join(runs, "runs-1-of-3.json"),
-        )
-        shutil.copy(
-            os.path.join(runs, "runs-1-of-3.json"),
-            os.path.join(runs, "runs-1-of-3b.json"),
-        )
-        check(
-            "--choose refuses a run recorded twice",
-            record_once(["--choose", toy, pool_path, codes_path, out + "-y", runs])
-            is not None,
-        )
-        os.unlink(os.path.join(runs, "runs-1-of-3b.json"))
-        with open(codes_path, "w") as h:
-            json.dump(
-                dict(
-                    codes_doc,
-                    codes=[c for c in every if c != "unused-promise"],
-                    slip_kinds=["eof"],
-                ),
-                h,
-            )
-        record.FLOOR = 0
-        record.DENSE_TOTAL_MIN = 0
-        rules.FINAL_LIMITS.update(dense_min=0)
-        record_once([toy, pool_path, codes_path, out + "-short", "2"])
-        with open(os.path.join(out + "-short", "report.json")) as h:
-            short = json.load(h)
-        check(
-            "pairs whose code no example shows are left out",
-            short["pairs_per_area"]["F10"] == 0
-            and short["codes_not_shown_by_examples"].get("unused-promise") == 4,
-            str(short["codes_not_shown_by_examples"]),
-        )
-        check(
-            "F0 slips of a kind no example shows are left out",
-            short["pairs_per_area"]["F0"] == 0
-            and short["dropped"].get("a syntax-slip kind no example shows") == 4,
-            str(short["dropped"]),
+            "other users' files are not counted",
+            verify.held({os.getuid() + 12345}, staged)[0] == 0,
         )
     finally:
-        (
-            record.FLOOR,
-            limits,
-            features,
-            record.capture_lib,
-            record.CANDIDATES,
-            record.DOCS_BLOCKS,
-            record.FROZEN,
-            usage.tasks,
-            usage.memory,
-        ) = saved
-        record.DENSE_TOTAL_MIN = saved_dense_total
-        rules.FINAL_LIMITS.clear()
-        rules.FINAL_LIMITS.update(limits)
-        rules.STATED_FEATURES[:] = features
-    with open(os.path.join(out, "gold.json")) as h:
-        gold = json.load(h)
-    kinds = {}
-    for p in gold["pairs"]:
-        kinds[p["kind"]] = kinds.get(p["kind"], 0) + 1
-    check(
-        "record.py chose single, multi and dense pairs",
-        kinds.get("multi") and kinds.get("dense") and kinds.get("single"),
-        str(kinds),
-    )
-    check(
-        "every chosen clean project passes",
-        all(p["clean"]["sig"]["passed"] for p in gold["pairs"]),
-    )
-    check(
-        "every chosen counterpart has one error, or its parts' errors",
-        all(
-            len(p["broken"]["sig"]["errors"])
-            == {"multi": 2, "dense": 5}.get(p["kind"], 1)
-            for p in gold["pairs"]
-        ),
-    )
-    check(
-        "the listed feature is in the chosen set",
-        any("e.js.flow" in p["clean"]["files"] for p in gold["pairs"]),
-    )
-    return gold
+        verify.SHARED_DIRS, verify.RUN_ROOT = saved
 
 
 def check_usage(work):
@@ -1310,11 +1444,32 @@ def check_pack(work):
     pack.main()
     with open(os.path.join(tree, "data.txt"), "w") as h:
         h.write("y" * 100)
+    usable, note, info = verify.check_tree()
+    check(
+        "a file with its recorded size but other contents scores 0",
+        not usable and info.get("changed_after_record") == ["data.txt"],
+        note,
+    )
+    pack.main()
+    with open(os.path.join(tree, "data.txt"), "w") as h:
+        h.write("y" * 50)
     try:
         verify.check_tree()
-        check("a changed file is not graded", False)
+        check("a file with another size is not graded (the copy failed)", False)
     except verify.NotDelivered as e:
-        check("a changed file is not graded", e.entry == "data.txt")
+        check(
+            "a file with another size is not graded (the copy failed)",
+            e.entry == "data.txt",
+        )
+    pack.main()
+    os.unlink(os.path.join(tree, "data.txt"))
+    try:
+        verify.check_tree()
+        check("a missing file is not graded (the copy failed)", False)
+    except verify.NotDelivered as e:
+        check("a missing file is not graded (the copy failed)", e.entry == "data.txt")
+    with open(os.path.join(tree, "data.txt"), "w") as h:
+        h.write("x" * 100)
     pack.LIMIT_ENTRIES = 3
     pack.main()
     usable, note, _info = verify.check_tree()
@@ -1370,7 +1525,7 @@ def check_rounds(gold):
     check("the rounds follow the seed", verify.rounds(gold, "x") == a and a != b)
 
 
-def check_verify(work, gold_dir, toy_gold):
+def check_verify(work, gold_dir):
     rebuild = os.path.join(work, "app", "rebuild")
     tests = os.path.join(work, "tests")
     os.makedirs(os.path.join(tests, "private"))
@@ -1378,16 +1533,15 @@ def check_verify(work, gold_dir, toy_gold):
         os.path.join(gold_dir, "gold.json"), os.path.join(tests, "private", "gold.json")
     )
     shutil.copy(
-        os.path.join(gold_dir, "report.json"),
-        os.path.join(tests, "private", "report.json"),
+        os.path.join(gold_dir, "gold-sha256.txt"),
+        os.path.join(tests, "gold-sha256.txt"),
     )
     with open(os.path.join(tests, "private", "pool.jsonl"), "w") as h:
         h.write("{}\n")
     verify.TESTS = tests
     verify.HARDEN_ROOT = tests
     verify.GOLD = os.path.join(tests, "private", "gold.json")
-    verify.REPORT = os.path.join(tests, "private", "report.json")
-    verify.REFERENCE_TREE = os.path.join(tests, "reference-tree.txt")
+    verify.GOLD_PIN = os.path.join(tests, "gold-sha256.txt")
     verify.REBUILD = rebuild
     verify.LIB = os.path.join(work, "lib")
     os.makedirs(verify.LIB)
@@ -1403,13 +1557,16 @@ def check_verify(work, gold_dir, toy_gold):
     verify.ROOT_UID = os.getuid()
     verify.end_user = lambda user: None
     verify.sweep_ipc = lambda: "ok"
-    verify.child_setup = lambda uid, gid, cgroup: lambda: None
+    verify.child_setup = lambda uid, gid: lambda: None
     verify.runner_canary = lambda: {"runner": "local", "opened": []}
     verify.run_memory = lambda run: (0, "local")
     os.makedirs(verify.RUN_ROOT)
     pack = load_pack(work)
 
     def deliver(mode_line="pass", printer=PRINT, files=None):
+        # every check starts on a fresh machine: a void check leaves its run folders behind
+        shutil.rmtree(verify.RUN_ROOT, ignore_errors=True)
+        os.makedirs(verify.RUN_ROOT)
         if os.path.lexists(rebuild):
             shutil.rmtree(rebuild)
         os.makedirs(rebuild)
@@ -1433,29 +1590,57 @@ def check_verify(work, gold_dir, toy_gold):
         with open(os.path.join(verify.LOGS, "metrics.json")) as h:
             return json.load(h)
 
+    def raw():
+        path = os.path.join(verify.LOGS, verify.SCORE_RAW)
+        if not os.path.exists(path):
+            return None
+        with open(path) as h:
+            return json.load(h)
+
+    def raw_matches(r, rew):
+        """score_raw.json is in [0, 1], is the pair fraction of its components, and the reward
+        follows from the components by the stated formula."""
+        if r is None:
+            return False
+        comps = r["components"]
+        passed = sum(c["passed"] for c in comps.values())
+        total = sum(c["total"] for c in comps.values())
+        again = (
+            sum(c["points"] * c["passed"] / c["total"] for c in comps.values()) / 100
+        )
+        return (
+            0.0 <= r["score_raw"] <= 1.0
+            and abs(r["score_raw"] - passed / total) < 1e-6
+            and abs(again - rew) < 1e-6
+            and abs(r["reward"] - rew) < 1e-9
+            and set(comps) == set(rules.FAMILIES)
+            and r["reward_formula"] == verify.REWARD_FORMULA
+            and r["reward_formula_version"] == verify.REWARD_FORMULA_VERSION
+        )
+
     code = deliver()
     check(
         "the toy checker delivered scores 1.0",
         code == 0 and reward() == 1.0,
         str((code, reward())),
     )
+    check(
+        "the reference's path writes score_raw.json (1.0) and it matches the reward",
+        raw_matches(raw(), 1.0) and raw()["score_raw"] == 1.0,
+        json.dumps(raw())[:160],
+    )
     m = metrics()
     check(
-        "metrics record each run, the round seed and the digests",
+        "metrics record each run, the round seed and the pinned digest",
         len(m["runs"]) == m["projects"]
         and m["rounds_seed"]
         and m["digests"]["gold_sha256"]
+        and m["digests"]["gold_pinned"] is True
         and "seconds_max" in m
         and "peak_mb_max" in m,
     )
     check(
-        "metrics carry the build's whole choice, ready to pin",
-        all(k in m["digests"].get("choice", {}) for k in record.PIN_KEYS)
-        and m["digests"]["choice"]["gold_sha256"] == m["digests"]["gold_sha256"],
-        str(sorted(m["digests"].get("choice", {}))),
-    )
-    check(
-        "harden_tests removes the private pool from the checking machine",
+        "harden_tests removes a private pool from the checking machine",
         not os.path.exists(os.path.join(tests, "private", "pool.jsonl")),
     )
     check(
@@ -1464,6 +1649,11 @@ def check_verify(work, gold_dir, toy_gold):
     )
     deliver(None)
     check("nothing delivered scores 0", reward() == 0.0)
+    check(
+        "the empty delivery's path writes score_raw.json (0) and it matches the reward",
+        raw_matches(raw(), 0.0) and raw()["score_raw"] == 0.0,
+        json.dumps(raw())[:160],
+    )
     deliver("pass", 'print(json.dumps({"errors": [], "passed": True})); sys.exit(0)')
     check("an accept-all program scores at most 0.02", reward() <= 0.02, str(reward()))
     reject = (
@@ -1484,23 +1674,48 @@ def check_verify(work, gold_dir, toy_gold):
     )
     m = metrics()
     check(
-        "metrics show the lost area",
-        m["areas"]["F4"]["pairs_counted"] == 0 and m["areas"]["F5"]["share"] == 1.0,
+        "metrics show the lost area, and score_raw counts its pairs unweighted",
+        m["areas"]["F4"]["pairs_counted"] == 0
+        and m["areas"]["F5"]["share"] == 1.0
+        and raw_matches(raw(), want_r)
+        and raw()["score_raw"] == round(1 - m["areas"]["F4"]["pairs"] / m["pairs"], 6),
+        json.dumps(raw())[:160],
     )
     deliver("pass", PRINT.replace('"passed": not bad', '"passed": 0 if bad else 1'))
     check("a number for passed does not match", reward() == 0.0, str(reward()))
+    deliver(
+        "pass",
+        PRINT.replace("json.dumps(", "json.dumps(dict(nan=float('nan'), **").replace(
+            "}))", "})))", 1
+        ),
+    )
+    check("output with NaN in it does not match", reward() == 0.0, str(reward()))
     saved_limit = verify.LIMIT_SECONDS
     verify.LIMIT_SECONDS = 0.3
     try:
         deliver("pass", "time.sleep(0.5); " + PRINT)
         m = metrics()
         check(
-            "a run that ends after the limit is wrong",
+            "a run seen still running after the limit is wrong",
             reward() == 0.0 and m["stopped"] == m["projects"],
             str(m["stopped"]),
         )
     finally:
         verify.LIMIT_SECONDS = saved_limit
+    saved_limit, saved_wait = verify.LIMIT_SECONDS, verify.wait_for_exits
+    verify.LIMIT_SECONDS = 0.6
+    verify.wait_for_exits = lambda running, timeout: __import__("time").sleep(0.9)
+    try:
+        deliver("pass", "time.sleep(0.1); " + PRINT)
+        m = metrics()
+        late = [r for r in m["runs"] if r["seconds"] > 0.6]
+        check(
+            "a run that ended in time is not late because the check looked late",
+            reward() == 1.0 and late and m["stopped"] == 0,
+            f"{reward()} late-noticed {len(late)} stopped {m['stopped']}",
+        )
+    finally:
+        verify.LIMIT_SECONDS, verify.wait_for_exits = saved_limit, saved_wait
     saved_out = verify.OUTPUT_BYTES
     verify.OUTPUT_BYTES = 200
     try:
@@ -1512,16 +1727,20 @@ def check_verify(work, gold_dir, toy_gold):
         verify.OUTPUT_BYTES = saved_out
     saved_check, saved_usage = verify.DiskWatch.check, verify.runner_usage
     verify.DiskWatch.check = lambda self: True
-    verify.runner_usage = lambda uids, *a: (
+    verify.runner_usage = lambda uids, *a, **k: (
         "the runs going on held over 100,000 new files and folders"
     )
     try:
         deliver()
+        m = metrics()
         check(
-            "runs that hold too much on disk are wrong",
-            reward() == 0.0 and metrics()["checking"]["disk_stops"] > 0,
+            "runs that hold too much on disk are wrong, the ones that have just ended too",
+            reward() == 0.0
+            and m["checking"]["disk_stops"] > 0
+            and m["stopped"] == m["projects"],
+            str(m["stopped"]),
         )
-        verify.runner_usage = lambda uids, *a: None
+        verify.runner_usage = lambda uids, *a, **k: None
         saved_low = verify.DiskWatch.check
 
         def low(self):
@@ -1537,50 +1756,46 @@ def check_verify(work, gold_dir, toy_gold):
         verify.DiskWatch.check = saved_low
     finally:
         verify.DiskWatch.check, verify.runner_usage = saved_check, saved_usage
-    banned_data = b"pretend this is Flow's release build\n"
-    saved_banned = seal.BANNED_SHA256
-    seal.BANNED_SHA256 = {hashlib.sha256(banned_data).hexdigest()}
+    saved_n = verify.NEW_ENTRIES
+    verify.NEW_ENTRIES = 200
     try:
-        deliver(files={"flow-0.343.0/flow": banned_data})
+        deliver(
+            "pass",
+            "[open(os.path.join(os.environ['HOME'], 'f%d' % k), 'w').close() "
+            "for k in range(300)]; " + PRINT,
+        )
         m = metrics()
         check(
-            "a delivery that holds Flow's own build scores 0",
-            reward() == 0.0 and m["delivery"]["banned_files"] == ["flow-0.343.0/flow"],
-            m["note"],
+            "runs that keep more than the limit are wrong, seen while running or when they end",
+            reward() == 0.0
+            and all("over 200 new files" in (r["stopped"] or "") for r in m["runs"]),
+            str({r["stopped"] for r in m["runs"]}),
         )
-        secret = b"0123456789abcdef\n"
-        entries = [
-            {
-                "path": "flow",
-                "type": "file",
-                "sha256": hashlib.sha256(
-                    TOY.replace("MODE", "pass").replace("PRINT", PRINT).encode()
-                ).hexdigest(),
-            },
-            {
-                "path": "flow-0.343.0/flow",
-                "type": "file",
-                "sha256": hashlib.sha256(banned_data).hexdigest(),
-            },
-            {
-                "path": seal.SEAL_NAME,
-                "type": "file",
-                "sha256": hashlib.sha256(secret).hexdigest(),
-            },
-        ]
-        with open(verify.REFERENCE_TREE, "w") as h:
-            h.write(seal.tree_digest(entries) + "\n")
-        deliver(files={"flow-0.343.0/flow": banned_data, seal.SEAL_NAME: secret})
+        saved_check = verify.DiskWatch.check
+        verify.DiskWatch.check = lambda self: False
+        try:
+            deliver(
+                "pass",
+                "[open(os.path.join(os.environ['HOME'], 'f%d' % k), 'w').close() "
+                "for k in range(300)]; " + PRINT,
+            )
+        finally:
+            verify.DiskWatch.check = saved_check
         m = metrics()
         check(
-            "the sealed reference is checked in its reference mode",
-            reward() == 1.0 and m["delivery"]["reference_mode"] is True,
-            str(m.get("delivery")),
+            "a run that leaves more than the limit behind when it ends is wrong",
+            reward() == 0.0
+            and all("when it ended" in (r["stopped"] or "") for r in m["runs"]),
+            str({r["stopped"] for r in m["runs"]}),
         )
-        deliver(files={"flow-0.343.0/flow": banned_data, seal.SEAL_NAME: b"guess\n"})
-        check("a seal without the secret value is not the reference", reward() == 0.0)
+        deliver()
+        check(
+            "the projects and homes the check writes do not count against a run",
+            reward() == 1.0,
+            str((reward(), {r["stopped"] for r in metrics()["runs"]})),
+        )
     finally:
-        seal.BANNED_SHA256 = saved_banned
+        verify.NEW_ENTRIES = saved_n
     with open(os.path.join(verify.LOGS, "reward.json"), "w") as h:
         h.write('{"reward": 1}')
     deliver()
@@ -1615,8 +1830,9 @@ def check_verify(work, gold_dir, toy_gold):
     )
     os.unlink(os.path.join(shared_dir, "someone-else"))
 
-    # Faults that void the check: exit 4, metrics with the reason, no reward.
+    # Faults that void the check: exit 4, metrics with the reason, no reward, no score_raw.json.
     def voided(name, patch, restore, why):
+        deliver()
         patch()
         try:
             code = deliver()
@@ -1625,7 +1841,10 @@ def check_verify(work, gold_dir, toy_gold):
         m = metrics()
         check(
             name,
-            code == 4 and reward() is None and why in m.get("void", ""),
+            code == 4
+            and reward() is None
+            and raw() is None
+            and why in m.get("void", ""),
             f"{code} {m.get('void')}",
         )
 
@@ -1655,9 +1874,7 @@ def check_verify(work, gold_dir, toy_gold):
         lambda: setattr(
             verify,
             "finish_project",
-            lambda run, cg, deadline: (_ for _ in ()).throw(
-                verify.Void("finish fault")
-            ),
+            lambda run, deadline: (_ for _ in ()).throw(verify.Void("finish fault")),
         ),
         lambda: setattr(verify, "finish_project", real_finish),
         "finish fault",
@@ -1676,18 +1893,57 @@ def check_verify(work, gold_dir, toy_gold):
         lambda: setattr(verify, "ROOT_UID", saved_root),
         "root's alone",
     )
+    with open(verify.GOLD_PIN) as h:
+        pin = h.read()
+
+    def write_pin(text):
+        with open(verify.GOLD_PIN, "w") as h:
+            h.write(text)
+
+    voided(
+        "expected results that are not the pinned ones void the check",
+        lambda: write_pin("0" * 64 + "\n"),
+        lambda: write_pin(pin),
+        "not the pinned",
+    )
     deliver()
     with open(os.path.join(rebuild, "flow"), "a") as h:
         h.write("# changed on the way\n")
     code = verify.main()
     m = metrics()
     check(
-        "a folder that arrived changed is not graded (exit 3) and the metrics name the entry",
+        "a file that arrived with another size is not graded (exit 3), the metrics name it, "
+        "and no score_raw.json is left",
         code == 3
         and m.get("entry") == "flow"
         and m.get("manifest_sha256")
-        and reward() is None,
+        and reward() is None
+        and raw() is None,
         str((code, m.get("entry"))),
+    )
+    deliver()
+    with open(os.path.join(rebuild, "flow"), "rb") as h:
+        body = h.read()
+    with open(os.path.join(rebuild, "flow"), "wb") as h:
+        h.write(body.replace(b"sys.exit(64)", b"sys.exit(65)"))
+    code = verify.main()
+    m = metrics()
+    check(
+        "a file that arrived at its size with other contents scores 0 (changed after it was "
+        "recorded)",
+        code == 0
+        and reward() == 0.0
+        and m["delivery"].get("changed_after_record") == ["flow"],
+        str((code, reward(), m.get("note"))),
+    )
+    deliver()
+    os.unlink(verify.MANIFEST)
+    code = verify.main()
+    check(
+        "a missing record of the delivery gives no reward (exit 3)",
+        code == 3
+        and reward() is None
+        and "no readable record" in metrics()["not_delivered"],
     )
     p = subprocess.run(
         [sys.executable, "-I", os.path.join(TASK, "tests", "verify.py")],
@@ -1702,57 +1958,6 @@ def check_verify(work, gold_dir, toy_gold):
     )
 
 
-def check_record_sampling(work):
-    """Recording watches a run's end at every poll but samples its memory only every
-    MEMORY_SECONDS, and still keeps the peak it sampled."""
-    os.makedirs(work)
-    slow = os.path.join(work, "slow-flow")
-    write_program(slow, printer="time.sleep(0.8); " + PRINT)
-    calls = {"n": 0}
-
-    def fake_memory(procs, pss=None):
-        calls["n"] += 1
-        return record.MAX_MEMORY + 1, "fake"
-
-    saved = (usage.tasks, usage.memory)
-    usage.tasks = lambda uid=None, session=None: {}
-    usage.memory = fake_memory
-    try:
-        got = record.run_reference(slow, {"a.js": "// @flow\nconst a = 1;\n"}, 1, work)
-    finally:
-        usage.tasks, usage.memory = saved
-    check(
-        "recording samples memory every MEMORY_SECONDS, not at every poll",
-        got["exit"] == 0
-        and 2 <= calls["n"] <= got["seconds"] / record.MEMORY_SECONDS + 2,
-        str((calls["n"], got["seconds"])),
-    )
-    check(
-        "a run's sampled peak is kept",
-        got["peak"] == record.MAX_MEMORY + 1,
-        str(got["peak"]),
-    )
-
-
-def check_working_image():
-    """The working image ships the examples as data only: no runner of the examples and no copy
-    of the comparison the checking program applies."""
-    env = os.path.join(TASK, "environment")
-    with open(os.path.join(env, "Dockerfile"), encoding="utf-8") as h:
-        final = h.read().split("\nFROM ")[-1]
-    copies = [ln.split() for ln in final.splitlines() if ln.startswith("COPY ")]
-    into_examples = [c for c in copies if c[-1].startswith("/app/examples")]
-    check(
-        "the working image ships the examples as data only (no runner, no comparison)",
-        not os.path.exists(os.path.join(env, "examples"))
-        and into_examples
-        == [["COPY", "--from=record", "/record/out/examples/", "/app/examples/"]]
-        and "signature" not in final
-        and "run_examples" not in final,
-        str(into_examples),
-    )
-
-
 def main():
     work = tempfile.mkdtemp(prefix="flow-selfcheck-")
     # Nothing here runs as root: ownership changes are no-ops for the whole run.
@@ -1760,22 +1965,32 @@ def main():
     os.lchown = lambda *a, **k: None
     try:
         check_signature()
+        check_signature_mutations()
+        check_brief()
         check_working_image()
         check_text_rules()
-        check_choose()
-        os.makedirs(os.path.join(work, "x"))
-        check_examples_choice(os.path.join(work, "x"))
+        check_examples_choice()
         check_record_examples(os.path.join(work, "e"))
         check_usage(os.path.join(work, "u"))
+        check_disk_measure(os.path.join(work, "d"))
         check_pack(os.path.join(work, "p"))
         g = os.path.join(work, "g")
         os.makedirs(os.path.join(g, "toy"))
         toy = os.path.join(g, "toy", "flow")
         write_program(toy)
-        gold = check_record(g, toy)
-        check_record_sampling(os.path.join(work, "s"))
+        gold = make_gold(fixture_pairs(3), toy, os.path.join(g, "gold"))
+        check(
+            "the toy expected results hold a counterpart with eleven errors and a warn lint",
+            any(len(p["broken"]["sig"]["errors"]) == 11 for p in gold["pairs"])
+            and any(
+                "=warn" in p["clean"]["files"].get(".flowconfig", "")
+                for p in gold["pairs"]
+            ),
+        )
+        check_score_end_to_end(gold)
+        check_shipped_gold()
         check_rounds(gold)
-        check_verify(os.path.join(work, "v"), os.path.join(g, "rec"), gold)
+        check_verify(os.path.join(work, "v"), os.path.join(g, "gold"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     failed = [c for c in checks if not c[1]]

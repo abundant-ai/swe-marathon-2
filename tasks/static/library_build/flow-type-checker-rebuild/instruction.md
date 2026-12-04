@@ -2,11 +2,9 @@
 
 Flow is a static type checker for JavaScript. Our review service checks the JavaScript projects
 people send us with Flow 0.343.0, and a review bot posts every error Flow reports at its location.
-The service is moving to machines where a review rule lets only code we wrote ourselves run,
-together with the standard libraries of the toolchains listed below. Flow's official build cannot
-run there, and neither can a build of Flow's own source code. We need a checker of our own that
-reports what Flow 0.343.0 reports, written from Flow's published documentation, its library
-definitions and the outputs we recorded from the official build.
+We are replacing Flow in the service with a checker of our own, which we will maintain and extend
+ourselves. To start, it has to report what Flow 0.343.0 reports. We have Flow's published
+documentation, its library definitions and the outputs we recorded from the official build.
 
 CI runs `flow full-check --json ROOT` on each project and keeps the `passed` value, the exit
 status, and for every error (an entry of `errors` whose `level` is `"error"`) its `error_codes`
@@ -30,8 +28,7 @@ right.
 - `/app/examples/examples.json` lists projects, each an `id` and its `files` (every file's path
   and text, `.flowconfig` included), and `/app/examples/outputs.json` gives for each id what
   Flow 0.343.0 printed for `full-check --json` on that project (`stdout`) and its exit status
-  (`exit`). Every error code CI checks appears in at least one example's output. Where the
-  documentation and these outputs disagree, the outputs are right.
+  (`exit`). Where the documentation and these outputs disagree, the outputs are right.
 - Python 3, Go, Rust (`rustc` and `cargo`, standard library only) and a C and C++ toolchain are
   installed. There is no network access, and nothing else can be installed. No Flow code is
   available apart from `/app/lib/`.
@@ -42,9 +39,9 @@ An executable `/app/rebuild/flow`.
 
 - `/app/rebuild/flow full-check --json ROOT` prints one JSON document in Flow's format, at most
   16 MB long, with the same `passed` value (`true` or `false`) and, for every error, the same
-  error codes (strings) and primary location (whole numbers for lines and columns), with paths
-  relative to ROOT, and ends with the same exit status. Output that is not one such document
-  counts as wrong.
+  error codes (strings) and primary location (lines and columns written as JSON integers), with
+  paths relative to ROOT, and ends with the same exit status. Output that is not one such strict
+  JSON document (no `NaN` or `Infinity`, no key twice in one object) counts as wrong.
 - Many projects people send are plain scripts in the core subset: `@flow` files using only `let`,
   `const`, functions with annotated parameters and returns, primitive, literal, array, tuple and
   object type annotations, type aliases, `if`, `for`, `while` and `return`, and imports between
@@ -79,8 +76,9 @@ An executable `/app/rebuild/flow`.
   10 seconds of its start, have at most 512 processes and threads at any one time, and use at
   most 2 GB of memory, counted as the proportional resident memory of all its processes together
   plus the files it keeps in `/dev/shm`; the runs going on at one time may together keep at most
-  100,000 files and folders and 2 GB of file data on the machine's disks. A run that breaks one
-  of these counts as wrong. Flow 0.343.0 takes about three seconds at most on these projects.
+  100,000 files and folders and 2 GB of file data of their own on the machine's disks (the
+  project and the empty home folder do not count). A run that breaks one of these counts as
+  wrong. Flow 0.343.0 takes about three seconds at most on these projects.
 - Out of scope: the server and every command other than `full-check`; lazy mode and saved state;
   `[libs]`, `[declarations]`, `[untyped]`, `[include]` and `[ignore]`; module name mappers and haste;
   code actions, autofixes and coverage; text output without `--json`.

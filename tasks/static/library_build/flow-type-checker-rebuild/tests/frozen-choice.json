@@ -1,4 +1,0 @@
-{
- "note": "Not pinned yet: the first build of this pool prints its choice in report.json ('choice'); copying that here with pinned true makes every later build of the same bytes fail on any difference.",
- "pinned": false
-}
