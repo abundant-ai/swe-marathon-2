@@ -18,7 +18,7 @@ error at every `@@`. Fixture projects are written from those rules. The checks r
 - record.py end to end with the toy checker as the reference: two recordings, shards and
   --choose, the pin (unpinned, pinned and equal, the pin keys alone, a pin key missing, pinned
   and different), pragmas, F0 slip kinds,
-  shared text and unshown codes left out, and dense pairs;
+  shared text and unshown codes left out, dense pairs, their per-area count and their minimum;
 - the recording's memory samples (every MEMORY_SECONDS, peak kept);
 - the memory and process measures on a fake /proc (a zombie first thread with a live thread,
   Pss with a resident-size fallback, /dev/shm files) and end_user's loop;
@@ -878,7 +878,9 @@ def check_record(work, toy):
         usage.tasks,
         usage.memory,
     )
+    saved_dense_total = record.DENSE_TOTAL_MIN
     record.FLOOR = 3
+    record.DENSE_TOTAL_MIN = 1
     rules.FINAL_LIMITS.update(
         per_family=5,
         multi=1,
@@ -980,6 +982,22 @@ def check_record(work, toy):
         )
         with open(frozen, "w") as h:
             json.dump({"pinned": False}, h)
+        check(
+            "the report counts the eligible dense pairs of every area F1-F9",
+            sorted(report["dense_eligible"]) == sorted(rules.DENSE_FAMILIES)
+            and sum(report["dense_eligible"].values()) >= 1,
+            str(report["dense_eligible"]),
+        )
+        record.DENSE_TOTAL_MIN = 100
+        err = record_once(
+            ["--choose", toy, pool_path, codes_path, out + "-fewdense", runs]
+        )
+        check(
+            "a set with fewer dense pairs than the minimum stops the build",
+            err and "dense pairs, under 100" in err,
+            str(err),
+        )
+        record.DENSE_TOTAL_MIN = 1
         os.rename(
             os.path.join(runs, "runs-1-of-3.json"),
             os.path.join(work, "runs-1-of-3.json"),
@@ -1013,6 +1031,7 @@ def check_record(work, toy):
                 h,
             )
         record.FLOOR = 0
+        record.DENSE_TOTAL_MIN = 0
         rules.FINAL_LIMITS.update(dense_min=0)
         record_once([toy, pool_path, codes_path, out + "-short", "2"])
         with open(os.path.join(out + "-short", "report.json")) as h:
@@ -1041,6 +1060,7 @@ def check_record(work, toy):
             usage.tasks,
             usage.memory,
         ) = saved
+        record.DENSE_TOTAL_MIN = saved_dense_total
         rules.FINAL_LIMITS.clear()
         rules.FINAL_LIMITS.update(limits)
         rules.STATED_FEATURES[:] = features

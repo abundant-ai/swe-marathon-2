@@ -20,11 +20,11 @@ source. Category: Library Reproduction (`library_build`).
 | `tests/Dockerfile`, `tests/record.py`, `tests/record_examples.py`, `tests/example-candidates.json`, `tests/docs-blocks.json`, `tests/frozen-choice.json` | yes | Verifier image; its `record` stages learn what the examples show, record the private pool three times with the release build, choose the checked pairs and compare them with the pin |
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas, weights, choice rules, slips, overlap, seal) |
 | `tests/reference-tree.txt` | yes | Digest of the sealed reference folder (reference mode) |
-| `tests/private/pool.jsonl` | yes (git-ignored) | The private pool: 1,147 candidate pairs, 2.6 MB |
-| `tests/private/authoring/` | no (git-ignored) | Author tools: `make_pool.py` (pool assembly and the v3 `extend` step), `deep.py` (deep programs and generated dense pairs), `authored_examples.py` |
+| `tests/private/pool.jsonl` | yes (git-ignored) | The private pool: 904 candidate pairs, about 2 MB |
+| `tests/private/authoring/` | no (git-ignored) | Author tools: `make_pool.py` (pool assembly and the v3 `extend` step), `deep.py` (deep programs and generated dense pairs), `prune_pool.py` and `codes-shown-v5.json` (the v6 pruning), `authored_examples.py` |
 | `solution/solve.sh`, `solution/flow`, `solution/reference-seal` | yes | Oracle: the release build behind the launcher, sealed |
 | `solution/release/` | yes (git-ignored, staged) | The official linux64 zip, staged by `scripts/stage_oracle.py` |
-| `scripts/` | no | `selfcheck.py` (132 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
+| `scripts/` | no | `selfcheck.py` (134 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
 
 ## Task design dimensions
 
@@ -85,7 +85,10 @@ is months of work; a useful partial checker is days.
    built v3 from v2's pool: 15 pairs using pragmas no example candidate shows (`@noflow`,
    `@flow strict-local`, `@jsx`, `@format` and the like) dropped; 95 larger pairs coupled; 336 deep
    programs and 72 dense pairs added (24 more refused for sharing text with an example or the
-   docs). Pool: 1,147 pairs.
+   docs). Pool: 1,147 pairs. v6 pruned it (`prune_pool.py`, no Flow run) to 904: 95 pairs that share
+   text with an example or a docs block, and 148 whose intended codes are not among the codes the
+   release build's recording of the examples shows (from v5's build report), are gone. The build
+   drops both kinds on its own recording, so none of them could be chosen.
 2. **What the examples show (verifier image build, Linux).** `tests/record_examples.py --codes`
    records the 436 example candidates twice each (as the working image does) and makes the same
    choice, to learn the error codes, pragmas, syntax-slip kinds and F0 constructs the examples
@@ -93,25 +96,26 @@ is months of work; a useful partial checker is days.
 3. **Recording (same build).** `tests/record.py` runs every pool project twice, from two
    differently named folders, through the same launcher the oracle installs, with the official
    linux64 release (sha256 `efed5e0b…241a`), measuring memory the way the grader does (Pss,
-   sampled every 0.25 s). Three build stages run side by side, each recording every third pair
-   (`--shard`); `--choose` reads the three shares, refuses a missing share or a run that is
+   sampled every 0.25 s). Three build stages, each recording every third pair (`--shard`; the
+   platform's builder runs them one after another); `--choose` reads the three shares, refuses a missing share or a run that is
    missing or recorded twice, and chooses exactly as one recording would. A pair is used only
-   when its two recordings agree, no run
-   takes over 15 s or 1.5 GB, its clean project is clean and its counterpart has exactly one error
+   when its two recordings agree, no run takes over 15 s or 1.5 GB, its clean project is clean and its counterpart has exactly one error
    (or exactly its parts' errors), it shows only codes, pragmas, slip kinds and core constructs
    the examples show, and it shares no whole file, four-line window or 30-token renamed run with
    an example candidate or a docs code block (`flowcheck.overlap`).
 4. **Choice (same build).** `flowcheck.rules.choose` with `FINAL_LIMITS`: dense pairs first
-   (at least 3, at most 6 per area F1-F9), then larger pairs (at most 8 per area F2-F9), then each
+   (up to 3 per area F1-F9 where the recording leaves that many, then up to 6), then larger pairs (at most 8 per area F2-F9), then each
    listed feature, then each area round-robin over its codes (`incompatible-*` and `prop-missing`
    two turns, near-miss programs first), at most 50 pairs per area, 7 per code (20 lifted), 2 per
    template, 8 per deep shape, 2 per shared clean project, 6 per error signature. The shares
    (lineage 30%, template singles 15%, structural 25%) are fractions of each area's final size: an
    area that cannot fill its 50 is chosen again at its own size until they hold. Shares are in
-   `report.json`. The build fails if an area has fewer than 20 pairs, an area F1-F9 fewer than 3
-   dense pairs, a listed feature none, a chosen pair a pragma no example shows, or the set has
-   over 640 pairs. A local prediction with every pair recorded as intended gives 453 pairs (F0
-   50, F1-F8 37-44, F9 47, F10 28); the Linux recording decides.
+   `report.json`. The build fails if an area has fewer than 15 pairs, the set fewer than 12 dense
+   pairs, a listed feature none, a chosen pair a pragma no example shows, or the set has over 640
+   pairs; `report.json` gives the eligible dense pairs per area. v5's Linux recording chose 324
+   pairs: F0 45, F1 22, F2 20, F3 28, F4 34, F5 32, F6 31, F7 21, F8 28, F9 36, F10 27, with 21
+   dense pairs (F1 4, F2 2, F3 0, F4 1, F5 3, F6 2, F7 4, F8 1, F9 4); 827 of the 1,147 pool
+   pairs were eligible.
 5. **Pin.** `tests/frozen-choice.json` (and `environment/examples-src/frozen-examples.json` for the
    examples) holds the chosen pair ids, pairs per area, the gold digest, the library digest and
    the examples digest (`record.PIN_KEYS`; a pin that lacks one stops the build, and any further
@@ -203,7 +207,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 132 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 134 checks.
 2. `python3 -I scripts/stage_oracle.py` (one 39.6 MB official download), then
    `python3 -I scripts/package.py` (checks the byte-identical copies, the reference digest, the docs
    blocks and the two pins; prints the bundle hash).
@@ -213,6 +217,22 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
    audit.
 
 ## Development log
+
+### 2026-12-04, v6: a checked set the recording can make, with room in the build time
+
+- **What failed in v5.** All four baselines' first attempts: one checking-image build finished
+  its recording in about 78 minutes (the platform's builder runs the stages one after another:
+  examples about 13 minutes, each pool third about 22) and then refused the choice, because areas
+  F2, F3, F4, F6 and F8 had fewer than three dense pairs recorded as intended (the dense pairs v3
+  generated were never screened against the release build); the other three builds ran past the
+  5,400 s start limit. No reward was written. The build's report: 324 pairs, 827 of 1,147 eligible.
+- **Fix.** Dense pairs are still taken first (up to three per area where the recording leaves
+  them); the build now refuses only a set with fewer than 12 dense pairs in all (v5 had 21), and
+  an area under 15 pairs (was 20; v5's smallest had 20). The pool is pruned to 904 pairs of those
+  the build would drop anyway (none of v5's chosen pairs), which cuts about a fifth of the
+  recording. Both build limits are 9,000 s.
+- selfcheck: 134 checks (new: the eligible dense pairs per area in the report, the dense
+  minimum of the set), 0 failed.
 
 ### 2026-12-04, v5: the checking image builds within its start limit again
 

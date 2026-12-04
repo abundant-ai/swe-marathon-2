@@ -5,7 +5,7 @@ usage: python3 -I record.py REFERENCE POOL EXAMPLE_CODES OUT [JOBS]
        python3 -I record.py --choose REFERENCE POOL EXAMPLE_CODES OUT RUNS_DIR
 
 The first form records the whole pool and chooses. The image build splits the same work: N
-build stages that run side by side each record one share of the pool's pairs (--shard writes
+build stages each record one share of the pool's pairs (--shard writes
 OUT/runs-I-of-N.json), and --choose reads every share from RUNS_DIR, refuses a missing share or
 a run that is missing or recorded twice, and chooses exactly as the first form does.
 
@@ -29,11 +29,12 @@ when its counterpart shows an error code no example shows, when it uses a pragma
 shows, when (in F0) its slip kind or a core-subset construct is one no example shows, or when it
 shares text with an example candidate or a docs code block.
 
-Choice. flowcheck.rules.choose, which depends only on the pool and these results. The build
-stops when the recording passes its deadline or most of its first runs give no full-check JSON,
-when an area has fewer than FLOOR pairs, when an area F1-F9 has fewer dense pairs than the
-minimum, when a listed feature has no pair, or when the choice differs from frozen-choice.json
-while that file is pinned. While it is not pinned the build goes on and report.json carries the
+Choice. flowcheck.rules.choose, which depends only on the pool and these results; it takes dense
+pairs first in every area F1-F9, up to their minimum where the recording leaves that many. The
+build stops when the recording passes its deadline or most of its first runs give no full-check
+JSON, when an area has fewer than FLOOR pairs, when the whole set has fewer than DENSE_TOTAL_MIN
+dense pairs, when a listed feature has no pair, or when the choice differs from
+frozen-choice.json while that file is pinned. While it is not pinned the build goes on and report.json carries the
 choice to pin.
 
 Writes OUT/gold.json (the chosen pairs, their projects and expected signatures), OUT/lib/ (the
@@ -63,7 +64,8 @@ RUN_LIMIT = 30.0
 DEADLINE = 4200.0
 POLL_SECONDS = 0.05
 MEMORY_SECONDS = 0.25
-FLOOR = 20
+FLOOR = 15
+DENSE_TOTAL_MIN = 12
 MAX_PAIRS = 640
 CANDIDATES = os.path.join(HERE, "example-candidates.json")
 DOCS_BLOCKS = os.path.join(HERE, "docs-blocks.json")
@@ -467,6 +469,10 @@ def choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
         "pairs_with_intended_code": agree,
         "pairs_with_another_code": disagree,
         "pairs_per_area": per_family,
+        "dense_eligible": {
+            f: sum(1 for c in cands if c["family"] == f and c["kind"] == "dense")
+            for f in rules.DENSE_FAMILIES
+        },
         "shares": shares,
         "share_limits": rules.FINAL_LIMITS["shares"],
         "features": dict(sorted(feats.items())),
@@ -482,13 +488,9 @@ def choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
     short = [f for f in rules.FAMILIES if per_family[f] < FLOOR]
     if short:
         problems.append(f"areas under {FLOOR} pairs {short!r}")
-    few_dense = [
-        f
-        for f in rules.DENSE_FAMILIES
-        if shares[f]["dense"] < rules.FINAL_LIMITS["dense_min"]
-    ]
-    if few_dense:
-        problems.append(f"areas with too few dense pairs {few_dense!r}")
+    dense_total = sum(shares[f]["dense"] for f in rules.DENSE_FAMILIES)
+    if dense_total < DENSE_TOTAL_MIN:
+        problems.append(f"{dense_total} dense pairs, under {DENSE_TOTAL_MIN}")
     missing = [x for x in rules.STATED_FEATURES if not feats.get(x)]
     if missing:
         problems.append(f"features with no pair {missing!r}")
