@@ -254,13 +254,17 @@ reward out again from the file.
    figures (memory, free disk room and files) before the batch's counter is started. No check is
    skipped for a failed reading, and no reading may hang: every reading is bounded in time (2 s)
    and tried again (five tries; a hung reading is not tried again); one that still fails before
-   a batch leaves the run unjudged and the batch never starts. A reading that fails five turns in
-   a row while the batch runs stops the batch; the watch then waits for a complete list of the
-   account's processes to show none left (a process seen to end while it is read counts no more;
-   one that cannot be read makes the list fail), and reads again. The stop is the batch's own (status `unreadable`, scored like any other stop) only when
-   every failure was an exhaustion the batch can cause (the file table, descriptors or memory),
-   the processes were seen gone and the reading then works; otherwise nothing ties the failure to
-   the submission, and the run is left unjudged. A failure of the watch itself, or a watch that
+   a batch leaves the run unjudged and the batch never starts. Each turn of the watch reads the
+   machine's figures in a bounded helper that has no effect on the batch. A reading that fails
+   five turns in a row while the batch runs, or hangs once, stops the batch and leaves the run
+   unjudged: no error number, and no recovery after the stop, shows whose doing the failure was,
+   so it is never scored as the batch's. The cgroup's memory record must hold both its fields,
+   each once and as a non-negative number; an empty, cut-short or incomplete record is a failed
+   reading, never a zero. A batch counts as timed out only when its first process is still
+   running at 240 s, or when a complete list of `cand`'s processes, begun at or after 240 s,
+   shows one still running (a process seen to end while it is read counts no more; one that
+   cannot be read makes the list fail). A list that keeps failing (five tries) or hangs stops the
+   batch and leaves the run unjudged instead. A failure of the watch itself, or a watch that
    does not finish within 25 s of the batch's end, also leaves the run unjudged. Each batch's
    record keeps the machine's free room and files at its start, the least seen during it, its own
    largest memory, disk and file use seen, the readings that failed, and the longest time between
@@ -271,12 +275,14 @@ reward out again from the file.
    the run unjudged. After each batch every `cand` process is ended and what it left in `/tmp`,
    `/var/tmp`, `/dev/shm` and System V IPC is removed, within 120 s. A batch loses only the
    requests it had not answered.
-4. Time: a batch takes at most 525 s on a sound machine (240 s running, 30 s to reap, 75 s to end
-   `cand`'s processes, 15 s to read the output, 120 s of clean-up, 45 s for readings tried again
-   and the wait for the watch), so ten batches and 300 s of staging fit in 5,550 s. A batch that could not end by 5,700 s is not started and the run is left
-   unjudged (the machine is slower than that bound, which is not the submission's doing); the
-   final clean-up and the outputs (255 s at most) fit in the 300 s left of the checking step's
-   6,000 s.
+4. Time: a batch takes at most 602 s on a sound machine, worked out from every step's own bound:
+   five readings before it and two lists of `cand`'s processes at the wall, each tried in full
+   (five tries of at most 2 s, 0.5 s apart: 12 s), 240 s running, the kill (one 2 s list, 30 s
+   to reap), 25 s for the watch, 75 s to end `cand`'s processes, 15 s to read the output and
+   130 s of clean-up. Ten batches and 300 s of staging fit in 6,320 s. A batch that could not end
+   by 6,600 s is not started and the run is left unjudged (the machine is slower than that bound,
+   which is not the submission's doing); the final clean-up and the outputs (265 s at most) fit
+   in the 600 s left of the checking step's 7,200 s.
 5. The expected counts are read after the last batch; once no `cand` process is left,
    `metrics.json` (per-cell exact rates, exact and near-miss counts, mean signed error per kind, batch
    statuses and times, both seal records, the accounts that owned the counter's files and the
@@ -298,7 +304,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 208 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 227 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -344,7 +350,7 @@ The per-rule figures are kept with the private rule specification.
 | Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
 | Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` under temporary names after every `cand` process has ended, synced, then moved into place as one set, the reward last | verify.py, dry run (write and rename failures injected at each output: none of the three is left) | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
-| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, reads its starting figures before the counter starts, bounds every reading in time, and never passes a check on a failed reading (a reading that keeps failing during a batch stops it; the stop is the batch's own only when every failure was an exhaustion the batch can cause and the reading works again with the batch's processes seen gone), its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures, a checking machine slower than the bound, a failed or unfinished watch, and readings that fail for reasons the submission cannot cause leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
+| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, reads its starting figures before the counter starts, bounds every reading in time, and never passes a check on a failed reading (a reading or a list of `cand`'s processes that keeps failing or hangs stops the batch and leaves the run unjudged, since nothing measured shows whose doing it was; a submission within its limits has little hold on these readings: the checker runs as root, which the kernel exempts from the system's open-file limit, its descriptor limit is its own, and the counter's memory is stopped at 3 GiB of the machine's 8 GiB, read every 0.05 s, with the memory killer taking the counter first), its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures, a checking machine slower than the bound, a failed or unfinished watch, and readings or process lists that fail or hang leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
 | Output tricks (zeros, a constant, the sample counts, length estimates, near counts) | per-request exact comparison, near misses earn nothing; the reward starts above W = 0.01, and every length stub stays below it | the best length stub reaches W 0.0096 and scores 0; every count one or two off scores 0 (0.227 under the rule of the eighth version and before) | 🟢 GREEN / LOW |
 
 Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness, and for
@@ -921,3 +927,31 @@ and the reading of the isolation check. All are fixed here:
   - A batch lasts until its first process and every process of `cand` have ended. Before, the
     end of the first process ended the batch, and workers still printing were killed. The brief
     says so.
+
+### 2026-12-04 (third round, eleventh version)
+
+An independent review of the tenth version's batch watch raised four points, all fixed here:
+- A list of `cand`'s processes that failed after the batch's first process ended was taken as
+  "still running", so a run of failures became a timeout that the submission was charged for.
+  Now a batch times out only when its first process is still running at 240 s, or when a
+  complete list begun at or after 240 s shows a process still running. A list that keeps
+  failing or hangs stops the batch and leaves the run unjudged.
+- A cgroup memory record that was empty or lacked a field read as zero. Now both fields must be
+  there, each once and as a non-negative number, in a record read to its end; anything less is a
+  failed reading.
+- Not every reading was bounded in time, and the bound of one reading tried in full was
+  undercounted (five tries failing just inside 2 s each, with four pauses, take up to 12 s, not
+  4 s). Every reading and every list the watch, the batch's end, the kill and the clean-up rely
+  on is now bounded, and runs in a helper with no effect on any batch. The batch's bound is
+  worked out again from every step's own bound (602 s). The checking step's limit goes from
+  6,000 s to 7,200 s so that ten batches at their worst still fit. The batch's clock is the
+  monotonic one, like every other deadline.
+- A reading that kept failing during a batch counted as the batch's own stop when its error was
+  one a submission can cause (the file table, descriptors, memory) and the reading worked again
+  after the stop. Neither shows who used the resource up, so every such stop now leaves the run
+  unjudged.
+- Checks run: `checks/dry_run.py` 227 of 227 (new: the cgroup record's ten shapes, the watch's
+  outcomes for each error kind and for a hung reading, the batch bound's arithmetic and one
+  reading's worst time, a batch ending at the wall, failing, hung and twice-failing lists at a
+  batch's end, a batch whose end could not be seen, and kill_user with failing lists). 13 of
+  the new checks fail against the tenth version's checker. ruff check and format clean.

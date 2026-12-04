@@ -648,6 +648,45 @@ def failing(v):
     return read
 
 
+def cgroup_records(v):
+    """The cgroup's memory record is read whole and must hold each field it needs once, as a
+    non-negative decimal: an empty, cut-short, incomplete or malformed record is a failed
+    reading, never a zero."""
+    import io
+
+    v2 = "/sys/fs/cgroup/memory.stat"
+    v1 = "/sys/fs/cgroup/memory/memory.stat"
+    cases = {
+        "whole v2 record": ({v2: b"anon 4096\nfile 9\nshmem 1024\n"}, 5120),
+        "whole v1 record": ({v1: b"rss 1\ntotal_rss 4096\ntotal_shmem 0\n"}, 4096),
+        "no record": ({}, None),
+        "empty": ({v2: b""}, "raise"),
+        "no shmem": ({v2: b"anon 4096\nfile 9\n"}, "raise"),
+        "no anon": ({v2: b"shmem 4096\n"}, "raise"),
+        "cut short": ({v2: b"anon 4096\nshmem 10"}, "raise"),
+        "malformed": ({v2: b"anon 4x96\nshmem 10\n"}, "raise"),
+        "negative": ({v2: b"anon -4096\nshmem 10\n"}, "raise"),
+        "repeated": ({v2: b"anon 1\nshmem 2\nanon 3\n"}, "raise"),
+    }
+    real_open = getattr(v, "open", open)
+    for name, (files, want) in cases.items():
+
+        def fake_open(path, mode="r", *a, files=files, **k):
+            if path in files:
+                return io.BytesIO(files[path])
+            raise FileNotFoundError(2, path)
+
+        v.open = fake_open
+        try:
+            got = v._cgroup_memory()
+        except v.Unreadable:
+            got = "raise"
+        check(got == want, f"cgroup memory record, {name}: {want!r} (got {got!r})")
+    v.open = real_open
+    if real_open is open:
+        del v.open
+
+
 def watch(v):
     """The batch watch stops a batch for its own memory or disk use, not for the disk's state;
     a failed reading never passes a check."""
@@ -661,6 +700,9 @@ def watch(v):
         refused,
         "a machine without a cgroup memory record cannot measure the batch's memory once per "
         "allocation: the watch is not made (the batch does not run)",
+    )
+    cgroup_records(
+        load(f"verify_cg_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     )
     readings(v)
     w = v.Watch(99999)
@@ -1853,15 +1895,48 @@ def time_bound(v):
     import tomllib
 
     limit = tomllib.loads((TASK / "task.toml").read_text())["verifier"]["timeout_sec"]
-    staging = (
-        300  # copying and hashing 300 MB and setting the owners, on a sound machine
-    )
-    final = v.KILL_SECONDS + 15 + v.CLEANUP_SECONDS + 60
+    staging, final = v.STAGING_SECONDS, v.FINAL_SECONDS
     check(
         staging + 10 * v.BATCH_BOUND <= v.JUDGE_SECONDS
         and v.JUDGE_SECONDS + final <= limit,
         f"10 x {v.BATCH_BOUND} s + {staging} s staging <= {v.JUDGE_SECONDS} s, and "
         f"+ {final} s of final clean-up <= the step's {limit} s",
+    )
+    check(
+        v.STEADY_SECONDS
+        == v.READ_TRIES * v.READ_BOUND + (v.READ_TRIES - 1) * v.READ_PAUSE
+        and v.BATCH_BOUND
+        >= 7 * v.STEADY_SECONDS
+        + v.WALL_SECONDS
+        + v.READ_BOUND
+        + v.REAP_SECONDS
+        + v.WATCH_JOIN_SECONDS
+        + v.KILL_BOUND
+        + v.CLEANUP_SECONDS,
+        f"the batch bound ({v.BATCH_BOUND} s) is worked out from every step's own bound: seven "
+        f"readings tried in full ({v.STEADY_SECONDS} s each), the wall, the kill, the wait for "
+        f"the watch, ending the account ({v.KILL_BOUND} s) and the clean-up",
+    )
+    w = load(f"verify_steady_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    w.READ_TRIES, w.READ_BOUND, w.READ_PAUSE = 5, 0.2, 0.05
+    tries = []
+
+    def slow_failure():
+        tries.append(1)
+        time.sleep(0.17)
+        raise w.Unreadable("injected")
+
+    t0 = time.monotonic()
+    try:
+        w.steady(slow_failure)
+    except w.Unreadable:
+        pass
+    took = time.monotonic() - t0
+    bound = w.READ_TRIES * w.READ_BOUND + (w.READ_TRIES - 1) * w.READ_PAUSE
+    check(
+        len(tries) == 5 and took <= bound + 0.15 and took > w.READ_BOUND * 2,
+        f"a reading whose every try fails just inside its bound takes {took:.2f} s, within the "
+        f"worked-out bound for one reading ({bound:.2f} s), far past one try's bound",
     )
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
@@ -2149,27 +2224,27 @@ def room_before_batch():
 
 def watch_failed_readings():
     """While a batch runs: a reading that fails for a few turns and then works changes nothing;
-    one that keeps failing stops the batch, and is read again once a complete list of the
-    account's processes shows none left. The stop is the batch's own ("unreadable") only when
-    every failure was an exhaustion the batch can cause and the reading then works; a failure of
-    another kind, one that persists, processes that cannot be seen gone, or a failure of the
-    watch itself leave the run unjudged ("lost")."""
+    one that keeps failing WATCH_TRIES turns, whatever its error (an exhaustion such as ENFILE
+    included, and whether or not it works again after the stop), or that hangs once, stops the
+    batch and leaves the run unjudged ("lost"): nothing measured ties it to the submission. A
+    failure of the watch itself is lost too."""
     import errno as _errno
 
     cases = {
-        "transient": (_errno.ENFILE, "transient", True),
-        "exhaustion": (_errno.ENFILE, "until stopped", True),
-        "other error": (_errno.EIO, "until stopped", True),
-        "persistent": (_errno.ENFILE, "always", True),
-        "not gone": (_errno.ENFILE, "until stopped", False),
-        "watch fails": (None, "crash", True),
+        "transient": (_errno.ENFILE, "transient"),
+        "exhaustion": (_errno.ENFILE, "until stopped"),
+        "descriptors": (_errno.EMFILE, "until stopped"),
+        "other error": (_errno.EIO, "until stopped"),
+        "persistent": (_errno.ENFILE, "always"),
+        "hangs": (None, "hang"),
+        "watch fails": (None, "crash"),
     }
     got = {}
-    for case, (code, mode, gone) in cases.items():
+    for case, (code, mode) in cases.items():
         v = load(f"verify_wread_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         readings(v)
-        v.GONE_SECONDS = 0.3
-        v.tasks_of = lambda uid, strict=False, gone=gone: [] if gone else [424242]
+        v.READ_BOUND = 0.3
+        v.tasks_of = lambda uid, strict=False: []
         w = v.Watch(99999)
         stops = []
         w.stop = lambda stops=stops: stops.append(1)
@@ -2179,6 +2254,8 @@ def watch_failed_readings():
             calls["n"] += 1
             if mode == "crash":
                 raise RuntimeError("injected")
+            if mode == "hang" and calls["n"] == 1:
+                time.sleep(1.0)
             if mode == "transient" and calls["n"] <= v.WATCH_TRIES - 2:
                 raise v.Unreadable("injected", code)
             if mode == "until stopped" and not stops:
@@ -2195,8 +2272,8 @@ def watch_failed_readings():
                 time.sleep(0.05)
             w.done.set()
         w.join(10)
-        got[case] = (w.is_alive(), w.reason, w.lost, bool(stops), w.seen)
-    alive, reason, lost, stopped, seen = got["transient"]
+        got[case] = (w.is_alive(), w.reason, w.lost, bool(stops), w.seen, calls["n"])
+    alive, reason, lost, stopped, seen, _ = got["transient"]
     check(
         not alive
         and reason is None
@@ -2207,29 +2284,32 @@ def watch_failed_readings():
         "a reading that fails for fewer turns than WATCH_TRIES and then works does not stop the "
         "batch (the failures and the longest gap between turns are in its record)",
     )
-    alive, reason, lost, stopped, _ = got["exhaustion"]
+    for case in ("exhaustion", "descriptors", "other error", "persistent"):
+        alive, reason, lost, stopped, seen, _ = got[case]
+        check(
+            not alive
+            and reason == "lost"
+            and lost
+            and "could not be measured" in lost
+            and stopped
+            and seen["failed_readings"] == v.WATCH_TRIES,
+            f"a reading that keeps failing while the batch runs ({case}) stops the batch and "
+            f"leaves the run unjudged: an error number and a later recovery do not show whose "
+            f"doing it was",
+        )
+    alive, reason, lost, stopped, seen, n = got["hangs"]
     check(
-        not alive and reason == "unreadable" and lost is None and stopped,
-        "a reading that fails by exhaustion (ENFILE) while the batch runs and works once its "
-        "processes are seen gone: the stop is the batch's own ('unreadable')",
+        not alive
+        and reason == "lost"
+        and lost
+        and "did not finish" in lost
+        and stopped
+        and n == 1
+        and seen["failed_readings"] == 1,
+        "a reading that hangs while the batch runs stops it at once (not tried again) and "
+        "leaves the run unjudged",
     )
-    alive, reason, lost, stopped, _ = got["other error"]
-    check(
-        not alive and reason == "lost" and lost and "nothing ties" in lost and stopped,
-        "a reading that fails with an error the batch cannot cause (EIO) and then works: "
-        "nothing ties it to the batch, the run is unjudged",
-    )
-    alive, reason, lost, stopped, _ = got["persistent"]
-    check(
-        not alive and reason == "lost" and lost and "still fails" in lost and stopped,
-        "a reading that still fails with the batch's processes gone: the run is unjudged",
-    )
-    alive, reason, lost, stopped, _ = got["not gone"]
-    check(
-        not alive and reason == "lost" and lost and "seen gone" in lost,
-        "a batch whose processes cannot be seen gone after the stop: the run is unjudged",
-    )
-    alive, reason, lost, stopped, _ = got["watch fails"]
+    alive, reason, lost, stopped, _, _ = got["watch fails"]
     check(
         not alive and reason == "lost" and lost and "watch failed" in lost,
         "a failure of the watch itself is recorded as lost, not passed over",
@@ -2441,7 +2521,10 @@ def watch_before_counter():
 def batch_end():
     """A batch lasts until its first process and every process of the account have ended (a
     launcher may exit while its workers still print), or until WALL_SECONDS, when every process
-    of the batch is killed."""
+    of the batch is killed. It times out only when a complete list begun at or after the wall
+    shows a process still running; a list that keeps failing or hangs leaves the run unjudged
+    (never a timeout), and so does kill_user's last list failing only in its record."""
+    import errno as _errno
     import types as _types
 
     class Proc:
@@ -2454,14 +2537,38 @@ def batch_end():
             self.waits += 1
             return 0
 
-    for case in ("workers end", "workers run on"):
+    cases = (
+        "workers end",
+        "workers run on",
+        "end at the wall",
+        "list fails",
+        "list hangs",
+    )
+    cases += ("list fails twice",)
+    for case in cases:
         v = load(f"verify_end_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         v.WALL_SECONDS = 0.6
-        lists = {"n": 0}
+        v.READ_PAUSE = 0.01
+        v.READ_BOUND = 0.2
+        lists = {"n": 0, "strict_after_wall": 0}
+        t0 = time.monotonic()
 
-        def listed(uid, strict=False, lists=lists, case=case):
+        def listed(uid, strict=False, lists=lists, case=case, t0=t0, v=v):
             lists["n"] += 1
-            return [7] if case == "workers run on" or lists["n"] <= 3 else []
+            late = time.monotonic() - t0 >= v.WALL_SECONDS
+            if strict and late:
+                lists["strict_after_wall"] += 1
+            if case == "workers run on":
+                return [7]
+            if case == "end at the wall":
+                return [] if late else [7]
+            if case == "list fails" and strict:
+                raise v.Unreadable("injected", _errno.EIO)
+            if case == "list hangs" and strict:
+                time.sleep(1.0)
+            if case == "list fails twice" and strict and lists["n"] <= 2:
+                raise v.Unreadable("injected", _errno.EIO)
+            return [7] if case == "workers end" and lists["n"] <= 3 else []
 
         killed = []
         v.tasks_of = listed
@@ -2473,26 +2580,151 @@ def batch_end():
         )
         proc = Proc()
         watch = _types.SimpleNamespace(reason=None)
-        t0 = time.time()
-        status = v.finish_batch(proc, 5, t0, watch)
-        took = time.time() - t0
+        status, lost = v.finish_batch(proc, 5, t0, watch)
+        took = time.monotonic() - t0
         v.os = os
         if case == "workers end":
             check(
-                status == 0 and lists["n"] == 4 and not killed and took < 0.6,
+                status == 0
+                and lost is None
+                and lists["n"] == 4
+                and not killed
+                and took < 0.6,
                 "a launcher that exits while its workers still run: the batch waits for the "
                 "workers to end (their output is kept)",
             )
-        else:
+        elif case == "workers run on":
             check(
                 status == "timeout"
+                and lost is None
                 and ("group", 424242) in killed
                 and ("pid", 7) in killed
                 and proc.waits == 2
+                and lists["strict_after_wall"] >= 1
                 and took >= 0.6,
-                "workers that run past the batch's time are killed with the batch (status "
-                "timeout)",
+                "workers that a complete list begun after the wall shows still running are "
+                "killed with the batch (status timeout)",
             )
+        elif case == "end at the wall":
+            check(
+                status == 0 and lost is None and not killed,
+                "workers seen running before the wall and gone in the first list begun after it: "
+                "the batch ended in time (no timeout is inferred from an earlier list)",
+            )
+        elif case == "list fails":
+            check(
+                status == "lost"
+                and lost
+                and "could not be listed" in lost
+                and ("group", 424242) in killed
+                and took < 0.6,
+                "a list of the account's processes that keeps failing (EIO) after the first "
+                "process ended: the batch is stopped and the run is unjudged, not timed out",
+            )
+        elif case == "list hangs":
+            check(
+                status == "lost"
+                and lost
+                and "did not finish" in lost
+                and lists["n"] <= 3
+                and took < 0.6,
+                "a list of the account's processes that hangs: the batch is stopped at once and "
+                "the run is unjudged, not timed out",
+            )
+        else:
+            check(
+                status == 0 and lost is None and not killed,
+                "a list that fails twice and then works: tried again, the batch ends normally",
+            )
+    v = load(f"verify_unseen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    events = []
+
+    class W:
+        def __init__(self, uid):
+            self.reason, self.lost, self.seen = None, None, {}
+            self.done = _types.SimpleNamespace(set=lambda: None)
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    class P:
+        pid = 424242
+
+        def __init__(self, *a, **k):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    v.Watch = W
+    v.subprocess = _types.SimpleNamespace(
+        Popen=P,
+        TimeoutExpired=subprocess.TimeoutExpired,
+        DEVNULL=subprocess.DEVNULL,
+        SubprocessError=subprocess.SubprocessError,
+        run=subprocess.run,
+    )
+    v.READ_PAUSE = 0.0
+
+    def never(uid, strict=False):
+        if strict:
+            raise v.Unreadable("injected", _errno.EIO)
+        return []
+
+    v.tasks_of = never
+    v.kill_user = lambda *a, **k: events.append("account ended") or 0
+    v.os = _types.SimpleNamespace(
+        **{n: getattr(os, n) for n in dir(os) if not n.startswith("__")}
+    )
+    v.os.killpg = lambda pid, sig: events.append("group killed")
+    with tempfile.TemporaryDirectory() as d:
+        v.WORK = d
+        (Path(d) / "run").mkdir()
+        try:
+            v.run_batch(
+                0,
+                [{"messages": [{"role": "user", "content": "x"}]}],
+                os.getuid(),
+                os.getgid(),
+            )
+            lost = None
+        except v.Lost as exc:
+            lost = str(exc)
+    v.os = os
+    check(
+        lost is not None
+        and "batch 0" in lost
+        and "could not be listed" in lost
+        and "account ended" in events
+        and "group killed" in events,
+        "run_batch: a batch whose end could not be seen ends the account and leaves the run "
+        "unjudged",
+    )
+    v = load(f"verify_kill_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v.READ_BOUND = 0.2
+    lists = []
+
+    def broken(uid, strict=False):
+        lists.append(1)
+        raise v.Unreadable("injected", _errno.EIO)
+
+    v.tasks_of = broken
+    ran = []
+    v.run_quietly = lambda cmd, seconds, failures, check_exit=False: ran.append(cmd[-1])
+    t0 = time.monotonic()
+    left = v.kill_user(os.getuid(), os.getgid(), seconds=0.3)
+    took = time.monotonic() - t0
+    check(
+        left is None and ran and len(lists) >= 2 and took < 0.3 + 2 * 0.2 + 1,
+        "kill_user with a list of the account's processes that keeps failing: the kills go on, "
+        "it ends within its bound, and says the count left is unknown (None), never 0",
+    )
 
 
 def room_unreadable():
