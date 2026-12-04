@@ -1,0 +1,1 @@
+{"defaults":{"exec":"allow","read":"ask","write":"allow","edit":"allow","net":"deny"},"trusted_ops":[],"layers":[{"name":"managed","base":"/","rules":[{"id":"workspace-reads","kind":"read","action":"allow","target":["/workspace/**"]},{"id":"known-jobs","kind":"exec","action":"allow","target":["/workspace/jobs/**"]}]}]}
