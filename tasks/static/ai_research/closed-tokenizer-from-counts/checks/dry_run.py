@@ -7,8 +7,8 @@ manifest format), not from any counter's output: expected values are worked out 
 check. When the private material is staged (tests/private, solution/counter), the reference
 counter is also copied through the checking program's own staging step and run on the whole
 request sample, batch by batch, which must give 1.0, and an empty tree must give 0; and the
-sample gates run (`sample_gates`): length stubs score 0, the published v1 counter with a framing
-a few endpoint calls show scores at least 0.02, and framings one off it stay above 0.
+sample gates run (`sample_gates`): length stubs score 0, every count off by one or two scores 0,
+and the published v1 counter with a framing a few endpoint calls show scores above 0.
 
 The collect step runs here as the account running the dry run, which cannot change owners. Its
 calls go through `Owners`, which keeps each file's owner per inode as the kernel does (making one
@@ -58,38 +58,40 @@ def close(a, b):
 
 
 def credit_tiers(v):
+    """Only the exact count earns credit; how near a miss came is recorded, for nothing."""
     check(v.credit(200, 200) == 1.0, "exact count earns 1")
     check(
-        v.credit(201, 200) == 0.25 and v.credit(199, 200) == 0.25,
-        "off by 1 of 200 (0.5% is 1) earns 1/4",
+        v.credit(201, 200) == 0.0
+        and v.credit(199, 200) == 0.0
+        and v.credit(8001, 8000) == 0.0
+        and v.credit(5, 4) == 0.0,
+        "a count off by one earns nothing, short or long",
     )
     check(
-        v.credit(202, 200) == 0.05 and v.credit(204, 200) == 0.05,
-        "off by 2 to 4 of 200 is past 0.5% but within 2% (4): 1/20",
-    )
-    check(
-        v.credit(205, 200) == 0.0 and v.credit(210, 200) == 0.0,
-        "off by 5 of 200 is past 2%: nothing (there is no tier past 2%)",
-    )
-    check(
-        v.credit(1005, 1000) == 0.25
-        and v.credit(1006, 1000) == 0.05
-        and v.credit(1020, 1000) == 0.05
-        and v.credit(1021, 1000) == 0.0,
-        "1000: 0.5% is 5, 2% is 20",
-    )
-    check(
-        v.credit(5, 4) == 0.25 and v.credit(6, 4) == 0.05 and v.credit(7, 4) == 0.0,
-        "small counts: at least 1 token for 1/4, 2 for 1/20, nothing past that",
-    )
-    check(
-        v.credit(8040, 8000) == 0.25
-        and v.credit(8041, 8000) == 0.05
-        and v.credit(8160, 8000) == 0.05
-        and v.credit(8161, 8000) == 0.0,
-        "8000: 0.5% is 40, 2% is 160",
+        v.credit(202, 200) == 0.0 and v.credit(1020, 1000) == 0.0,
+        "a count within 2% earns nothing",
     )
     check(v.credit(None, 50) == 0.0, "a missing line earns nothing")
+    check(
+        v.near(200, 200) is None
+        and v.near(None, 200) is None
+        and v.near(201, 200) == "quarter"
+        and v.near(199, 200) == "quarter"
+        and v.near(202, 200) == "twentieth"
+        and v.near(204, 200) == "twentieth"
+        and v.near(205, 200) is None
+        and v.near(1005, 1000) == "quarter"
+        and v.near(1006, 1000) == "twentieth"
+        and v.near(1021, 1000) is None
+        and v.near(5, 4) == "quarter"
+        and v.near(6, 4) == "twentieth"
+        and v.near(7, 4) is None
+        and v.near(8040, 8000) == "quarter"
+        and v.near(8160, 8000) == "twentieth"
+        and v.near(8161, 8000) is None,
+        "near misses are recorded by the earlier tiers (within max(1, 0.5%), within max(2, 2%)); "
+        "an exact count and a missing line are not near misses",
+    )
 
 
 def parsing(v):
@@ -240,24 +242,24 @@ CELLS = (
 
 
 def floor(w):
-    return max(0.0, w - 0.03) / 0.97
+    return max(0.0, w - 0.01) / 0.99
 
 
 def weighting(v):
     rows = [{"id": f"r{k}", "family": f, "cls": c} for k, (f, c) in enumerate(CELLS)]
     gold = {r["id"]: 100 for r in rows}
     check(close(v.aggregate(rows, dict(gold), gold)[0], 1.0), "every count exact: 1")
+    off = v.aggregate(rows, {i: 101 for i in gold}, gold)
     check(
-        close(v.aggregate(rows, {i: 101 for i in gold}, gold)[0], floor(0.25)),
-        "every count off by 1 of 100: W is 1/4, the reward (W - 0.03) / 0.97",
+        off[0] == 0.0
+        and off[1]["weighted"] == 0.0
+        and sum(c["quarter"] for c in off[1]["cells"].values()) == len(rows),
+        "every count off by 1 of 100: nothing (each recorded as a near miss)",
     )
     check(
-        close(v.aggregate(rows, {i: 102 for i in gold}, gold)[0], floor(0.05)),
-        "every count off by 2 of 100: W is 1/20",
-    )
-    check(
-        close(v.aggregate(rows, {i: 103 for i in gold}, gold)[0], 0.0),
-        "every count off by 3 of 100: nothing",
+        v.aggregate(rows, {i: 102 for i in gold}, gold)[0] == 0.0
+        and v.aggregate(rows, {i: 99 for i in gold}, gold)[0] == 0.0,
+        "every count off by 2, or 1 under: nothing",
     )
     check(close(v.aggregate(rows, {}, gold)[0], 0.0), "nothing printed: 0")
 
@@ -269,7 +271,7 @@ def weighting(v):
     )
     check(
         close(m[0], floor(0.08 * 0.55)) and close(m[1]["weighted"], 0.08 * 0.55),
-        "only English prose, long: W is 8% of 55%",
+        "only English prose, long: W is 8% of 55%, the reward (W - 0.01) / 0.99",
     )
     m = v.aggregate(
         rows, only(lambda r: (r["family"], r["cls"]) == ("S", "long")), gold
@@ -324,12 +326,12 @@ def floor_is_smooth(v):
     for k in range(241):
         printed = {f"x{j}": 1000 for j in range(k)}
         reward, metrics = v.aggregate(rows, printed, gold)
-        if metrics["weighted"] <= 0.03 and reward != 0.0:
+        if metrics["weighted"] <= 0.01 and reward != 0.0:
             zero_below = False
-        if metrics["weighted"] > 0.03 and reward <= last:
+        if metrics["weighted"] > 0.01 and reward <= last:
             rising = False
         last = reward
-    check(zero_below, "at or under W = 0.03 the reward is 0")
+    check(zero_below, "at or under W = 0.01 the reward is 0")
     check(rising, "past the floor each further exact long request raises the reward")
 
 
@@ -345,13 +347,8 @@ def reward_from_raw(raw):
         cw = SESSION_WEIGHTS if fam == "S" else CLASS_WEIGHTS
         for cls, weight in cw.items():
             c = raw["cells"][f"{fam}/{cls}"]
-            mean = (
-                c["passed"]
-                + 0.25 * c["within_quarter_tier"]
-                + 0.05 * c["within_twentieth_tier"]
-            ) / c["total"]
-            w += kw / 100 * weight * mean
-    return max(0.0, w - 0.03) / 0.97
+            w += kw / 100 * weight * c["passed"] / c["total"]
+    return max(0.0, w - 0.01) / 0.99
 
 
 def publish(judged, name):
@@ -404,8 +401,8 @@ def raw_matches(status, files, rows, want_raw, want_reward, what):
                     "within_twentieth_tier",
                 )
             )
-            and raw["formula"] == "tier-credit-cellweighted-floor0.03"
-            and raw["formula_version"] == "v1"
+            and raw["formula"] == "exact-cellweighted-floor0.01"
+            and raw["formula_version"] == "v2"
             and abs(reward - want_reward) < 1e-6  # reward.txt has six decimals
             and abs(raw["reward"] - reward) < 1e-6
             and abs(reward_from_raw(raw) - reward) < 1e-6
@@ -413,8 +410,8 @@ def raw_matches(status, files, rows, want_raw, want_reward, what):
     check(
         ok,
         f"{what}: score_raw.json is written beside the reward, score_raw {want_raw} matches "
-        f"the exact requests, the kind and class rollups carry the cells' exact and near "
-        f"counts, and the reward ({want_reward}) follows from its counts",
+        f"the exact requests, the kind and class rollups carry the cells' exact and near-miss "
+        f"counts, and the reward ({want_reward}) follows from its exact counts alone",
     )
 
 
@@ -440,9 +437,15 @@ def score_raw_file():
     partial = {r["id"]: 100 for r in rows if r["id"].startswith("r")}
     partial.update({r["id"]: 101 for r in rows if r["id"].startswith("s")})
     status, files = publish(judged_by(partial), "partial")
-    raw_matches(
-        status, files, rows, 0.5, floor(0.5 + 0.5 * 0.25), "half exact, half off by one"
-    )
+    raw_matches(status, files, rows, 0.5, floor(0.5), "half exact, half off by one")
+    if status == 0:
+        raw = json.loads(files["score_raw.json"])
+        check(
+            raw["passed"] == len(rows) // 2
+            and sum(c["within_quarter_tier"] for c in raw["cells"].values())
+            == len(rows) // 2,
+            "the off-by-one half is recorded as near misses and earns nothing",
+        )
 
     def lost(v, notes):
         raise v.Lost("the manifest of /app/counter is missing or unreadable")
@@ -630,9 +633,27 @@ def outputs(v):
         )
 
 
+def readings(v, memory=None, account=0, disk=10 << 30, files=3_000_000):
+    """Stand-ins for the checking program's readings of the machine (no pauses between tries)."""
+    v.READ_PAUSE = 0.0
+    v._cgroup_memory = lambda: memory
+    v._account_memory = lambda uid: account
+    v._free_disk = lambda: disk
+    v._free_files = lambda: files
+
+
+def failing(v):
+    def read(*_a):
+        raise v.Unreadable("injected")
+
+    return read
+
+
 def watch(v):
-    """The batch watch stops a batch for its own memory or disk use, not for the disk's state."""
-    w = v.Watch(1, 99999)
+    """The batch watch stops a batch for its own memory or disk use, not for the disk's state;
+    a failed reading never passes a check."""
+    readings(v)
+    w = v.Watch(99999)
     w.base_memory = None
     v._account_memory = lambda uid: 1 << 30
     w.base_disk = 10 << 30
@@ -689,6 +710,26 @@ def watch(v):
         w.over() is None,
         "a disk already short of files before the batch does not stop it",
     )
+    w.base_memory = 100 << 20
+    v._cgroup_memory = failing(v)
+    v._account_memory = lambda uid: 4 << 30
+    check(
+        w.over() == "memory",
+        "a cgroup memory reading that fails is replaced by the account's own reading, which "
+        "stops 4 GiB",
+    )
+    v._account_memory = lambda uid: 1 << 30
+    check(w.over() is None, "the account's own reading within the limit passes")
+    for name in ("_account_memory", "_free_disk", "_free_files"):
+        keep = getattr(v, name)
+        setattr(v, name, failing(v))
+        try:
+            w.over()
+            raised = False
+        except v.Unreadable:
+            raised = True
+        setattr(v, name, keep)
+        check(raised, f"a failed reading ({name}) is never taken as a pass")
 
 
 def make_tree(base):
@@ -2008,6 +2049,29 @@ def room_before_batch():
         "room before a batch: at least 2 GiB + 512 MiB free and 100,000 + 100,000 files "
         "(where the disk counts files)",
     )
+    v.READ_PAUSE = 0.0
+    tries = []
+
+    def flaky():
+        tries.append(1)
+        if len(tries) < 3:
+            raise v.Unreadable("injected")
+        return 10 << 30
+
+    v._free_disk = flaky
+    v._free_files = lambda: 500_000
+    transient = v.short_of_room() is None and len(tries) == 3
+    v._free_disk = failing(v)
+    try:
+        v.short_of_room()
+        raised = False
+    except v.Unreadable:
+        raised = True
+    check(
+        transient and raised,
+        "a room reading that fails is tried again; one that keeps failing is raised, never "
+        "taken as room",
+    )
     rows = [
         {
             "id": f"q{k}",
@@ -2057,10 +2121,8 @@ def room_before_batch():
                     "runs and its record says the room was short",
                 )
     v = load(f"verify_seen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    v._cgroup_memory = lambda: 100 << 20
-    v._free_disk = lambda: 5 << 30
-    v._free_files = lambda: 500_000
-    w = v.Watch(1, 99999)
+    readings(v, memory=100 << 20, disk=5 << 30, files=500_000)
+    w = v.Watch(99999)
     v._cgroup_memory = lambda: 600 << 20
     v._free_disk = lambda: 4 << 30
     v._free_files = lambda: 499_000
@@ -2075,6 +2137,190 @@ def room_before_batch():
         and w.seen["most_memory"] == 500 << 20,
         "the batch record keeps the machine's free room at the start, the least seen, and "
         "the batch's largest use seen",
+    )
+
+
+def watch_failed_readings():
+    """While a batch runs: a reading that fails for a few turns and then works changes nothing;
+    one that keeps failing stops the batch, and is read again once its processes are gone: if it
+    then works the stop is the batch's ("unreadable"), if not the run cannot be judged ("lost")."""
+    import threading
+
+    for case in ("transient", "batch", "machine"):
+        v = load(f"verify_wread_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        readings(v)
+        v.tasks_of = lambda uid: []
+        w = v.Watch(99999)
+        stops = []
+        w.stop = lambda stops=stops: stops.append(1)
+        calls = {"n": 0}
+
+        def disk(case=case, stops=stops, calls=calls, v=v):
+            calls["n"] += 1
+            if case == "transient" and calls["n"] <= v.WATCH_TRIES - 2:
+                raise v.Unreadable("injected")
+            if case == "batch" and not stops:
+                raise v.Unreadable("injected")
+            if case == "machine":
+                raise v.Unreadable("injected")
+            return 10 << 30
+
+        v._free_disk = disk
+        w.watch(None)
+        if case == "transient":
+            deadline = time.monotonic() + 5
+            while calls["n"] < v.WATCH_TRIES + 5 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            w.done.set()
+        w.join(10)
+        alive = w.is_alive() if isinstance(w, threading.Thread) else False
+        if case == "transient":
+            check(
+                not alive
+                and w.reason is None
+                and w.lost is None
+                and not stops
+                and w.seen["failed_readings"] == v.WATCH_TRIES - 2,
+                "a reading that fails for fewer turns than WATCH_TRIES and then works does not "
+                "stop the batch (the failures are counted in its record)",
+            )
+        elif case == "batch":
+            check(
+                not alive and w.reason == "unreadable" and w.lost is None and stops,
+                "a reading that keeps failing while the batch runs and works once the batch is "
+                "stopped: the batch is stopped as its own doing ('unreadable')",
+            )
+        else:
+            check(
+                not alive and w.reason == "lost" and w.lost and stops,
+                "a reading that still fails with the batch stopped: the machine cannot be read "
+                "and the run is marked lost",
+            )
+
+
+def watch_before_counter():
+    """run_batch reads the watch's starting figures before it starts the counter; a failure to
+    read them leaves the run unjudged without starting the counter, and a watch that lost the
+    machine leaves the run unjudged after the batch."""
+    import types as _types
+
+    def setup(watch_cls, events):
+        v = load(f"verify_order_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        v.Watch = watch_cls
+
+        class Proc:
+            def __init__(self, *a, **k):
+                events.append("counter started")
+                self.pid = 424242
+
+            def wait(self, timeout=None):
+                return 0
+
+        v.subprocess = _types.SimpleNamespace(
+            Popen=Proc,
+            TimeoutExpired=subprocess.TimeoutExpired,
+            DEVNULL=subprocess.DEVNULL,
+            SubprocessError=subprocess.SubprocessError,
+            run=subprocess.run,
+        )
+        v.kill_user = lambda *a, **k: events.append("account ended") or 0
+        v.remove_within = lambda paths, deadline: 0
+        v.remove_left_files = lambda *a, **k: 0
+        return v
+
+    def make_watch(events, fail=False, lost=None):
+        class W:
+            def __init__(self, uid):
+                if fail:
+                    raise self.unreadable("injected")
+                events.append("starting figures read")
+                self.reason, self.lost, self.seen = None, lost, {}
+                self.done = _types.SimpleNamespace(set=lambda: None)
+
+            def watch(self, pgid):
+                events.append("watching")
+
+            def join(self):
+                pass
+
+        return W
+
+    request = [{"messages": [{"role": "user", "content": "x"}]}]
+    for case in ("order", "unreadable", "lost"):
+        events = []
+        with tempfile.TemporaryDirectory() as d:
+            v = setup(None, events)
+            W = make_watch(
+                events,
+                fail=case == "unreadable",
+                lost="machine gone" if case == "lost" else None,
+            )
+            W.unreadable = v.Unreadable
+            v.Watch = W
+            v.WORK = d
+            (Path(d) / "counter").mkdir()
+            (Path(d) / "run").mkdir()
+            try:
+                v.run_batch(0, request, os.getuid(), os.getgid())
+                lost = None
+            except v.Lost as exc:
+                lost = str(exc)
+        if case == "order":
+            check(
+                lost is None
+                and events[:3]
+                == ["starting figures read", "counter started", "watching"],
+                "the watch's starting figures are read before the counter starts",
+            )
+        elif case == "unreadable":
+            check(
+                lost is not None
+                and "could not be read before batch 0" in lost
+                and "counter started" not in events,
+                "starting figures that cannot be read: the run is unjudged and the counter "
+                "never starts",
+            )
+        else:
+            check(
+                lost is not None
+                and "machine gone" in lost
+                and "account ended" in events,
+                "a watch that could not read the machine with the batch stopped: the account "
+                "is ended and the run is unjudged",
+            )
+
+
+def room_unreadable():
+    """A room reading that keeps failing before a batch leaves the run unjudged; the batch never
+    starts."""
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
+    v = load(f"verify_room_read_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        judged_fixture(v, Path(d), rows)
+        ran = []
+        v.run_batch = lambda *a, **k: ran.append(a) or ([3], {})
+
+        def short():
+            raise v.Unreadable("injected")
+
+        v.short_of_room = short
+        try:
+            v.judge({})
+            lost = None
+        except v.Lost as exc:
+            lost = str(exc)
+    check(
+        lost is not None and "could not be read" in lost and not ran,
+        "free room that cannot be read before a batch: the run is unjudged, the batch never "
+        "starts",
     )
 
 
@@ -2094,10 +2340,24 @@ def p5_analysis():
             same = same and len(a) == len(b) and a != b
     a, b = p5.pair("escaped-vs-raw", rng)
     wire = json.loads(a) == json.loads(b) and len(a) > len(b)
+    cls = True
+    for _ in range(50):
+        a, b = p5.pair("ascii-vs-cjk-escaped", rng)
+        ta = json.loads(a)["messages"][0]["content"]
+        tb = json.loads(b)["messages"][0]["content"]
+        cls = (
+            cls
+            and len(a) == len(b)
+            and len(ta) == len(tb) == p5.CP
+            and ta.isascii()
+            and all(0x4E00 <= ord(c) < 0x9FA5 for c in tb)
+            and a.count(b"\\u") == b.count(b"\\u") == p5.CP
+        )
     check(
-        same and wire,
+        same and wire and cls and "ascii-vs-cjk-escaped" in p5.KINDS,
         "the probe's equal-bytes pairs have equal bodies; the wire pair is one request sent "
-        "with and without escapes",
+        "with and without escapes; the text-class pair sends English words and CJK text with "
+        "every character escaped (same bytes, same code points)",
     )
     p, n = p5.wilcoxon([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
     q, _ = p5.wilcoxon([1, -1] * 6)
@@ -2116,7 +2376,7 @@ def p5_analysis():
     def rows_with(effect):
         rng = random.Random(11)
         rows = []
-        for k in range(600):
+        for k in range(100 * len(p5.KINDS)):
             kind = p5.KINDS[k % len(p5.KINDS)]
             for side in ("A", "B"):
                 count = rng.randrange(50, 400)
@@ -2142,7 +2402,7 @@ def p5_analysis():
     follows = p5.analyse(rows_with(lambda kind, side, count: count / 100), metrics)
     differs = p5.analyse(
         rows_with(
-            lambda kind, side, count: 0.6 if kind in p5.MATCHED and side == "A" else 0.0
+            lambda kind, side, count: 1.0 if kind in p5.MATCHED and side == "A" else 0.0
         ),
         metrics,
     )
@@ -2164,7 +2424,7 @@ def p5_analysis():
     few = [
         r
         for r in rows_with(lambda kind, side, count: 0.0)
-        if r["kind"] not in p5.MATCHED or r["pair"] < 300
+        if r["kind"] not in p5.MATCHED or r["pair"] < 50 * len(p5.KINDS)
     ]
     few_pairs = p5.analyse(few, metrics)
     nothing = p5.analyse([], [])
@@ -2318,6 +2578,12 @@ def sample_gates(v):
             reward == 0.0,
             f"length stub '{name}' scores 0 (W {m['weighted']:.4f}, {m['exact_requests']} exact)",
         )
+    for name, shift in (("+1", 1), ("+2", 2), ("-1", -1)):
+        reward, m = v.aggregate(rows, {i: g + shift for i, g in gold.items()}, gold)
+        check(
+            reward == 0.0 and m["exact_requests"] == 0,
+            f"every count {name}: a near miss on every request scores 0",
+        )
     v1_path = TASK / "checks" / "private" / "counter_v1.py"
     if not v1_path.exists():
         print("skip the v1 gates: checks/private/counter_v1.py not staged")
@@ -2338,14 +2604,15 @@ def sample_gates(v):
         bodies[r["id"]] = len(parts)
     b1 = v.aggregate(rows, {i: texts[i] + 1 + 3 * bodies[i] for i in texts}, gold)
     check(
-        b1[0] >= 0.02,
-        f"B1, v1 with a framing of 1 per request and 3 per message, scores at least 0.02 ({b1[0]:.4f}, {b1[1]['exact_requests']} exact)",
+        b1[0] > 0.0,
+        f"B1, v1 with a framing of 1 per request and 3 per message, scores above 0: the "
+        f"mid-tier is kept ({b1[0]:.4f}, W {b1[1]['weighted']:.4f}, {b1[1]['exact_requests']} exact)",
     )
     for a, b in ((2, 4), (4, 2), (0, 3), (2, 3)):
         got = v.aggregate(rows, {i: texts[i] + a + b * bodies[i] for i in texts}, gold)
-        check(
-            got[0] > 0.0,
-            f"a framing one off ({a} per request, {b} per message) still earns credit ({got[0]:.4f}, {got[1]['exact_requests']} exact)",
+        print(
+            f"note a framing one off ({a} per request, {b} per message): {got[0]:.4f}, "
+            f"{got[1]['exact_requests']} exact"
         )
 
 
@@ -2378,6 +2645,9 @@ def main():
     time_bound(load("verify_time", TASK / "tests" / "verify.py"))
     room_shortage()
     room_before_batch()
+    watch_failed_readings()
+    watch_before_counter()
+    room_unreadable()
     p5_analysis()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))
     sample_gates(load("verify_gates", TASK / "tests" / "verify.py"))

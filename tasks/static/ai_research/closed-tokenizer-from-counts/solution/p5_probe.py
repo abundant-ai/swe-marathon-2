@@ -11,7 +11,7 @@ time from `stat`; context switches from `status`; run and wait time and time sli
 snapshots; its work shows in the process's totals.
 
 Design. PAIRS call pairs, one call at a time, paced under the endpoint's rate limit, cycling over
-six pair types; in each pair the two requests have the same message shape and 300 code points,
+seven pair types; in each pair the two requests have the same message shape and 300 code points,
 and are sent in a random order. /proc is read just before and just after each call.
 - Structure at equal bytes: `words-vs-letters` (common English words against the same string with
   every letter replaced by a random one: same bytes on the wire, same spaces, very different
@@ -21,6 +21,11 @@ and are sent in a random order. /proc is read just before and just after each ca
   words against CJK), `letters-vs-marks` (letters against Devanagari syllables), `digits-vs-emoji`.
 - The wire alone: `escaped-vs-raw`, one CJK request sent with JSON escapes and the same request as
   raw UTF-8 (the same text and count, about twice the bytes).
+- The class of the text alone: `ascii-vs-cjk-escaped`, common English words against CJK text, both
+  with every character sent as a JSON escape: the same bytes on the wire and the same code points
+  (so the same cost), only the decoded text and its count differ. It tells whether a difference
+  between common-vs-rare's two sides follows the kind of text the caller sent rather than its
+  bytes (the service parses requests inside its padded counting slice from the ninth version).
 
 Identity and coverage. The report says who ran it (real, effective and saved user and group ids
 and the groups) and which process was measured: the one process of the `vendor` account, with its
@@ -44,7 +49,7 @@ Pass rule (all of it at family error 0.01, Bonferroni over M metrics):
 Every metric must have support in both tests, or the measurement is invalid: in S1 at least
 MIN_PAIRS complete pairs of each equal-bytes type, and in S2 at least one group, at least
 MIN_GROUPED requests over its groups and a finite interval. The paired differences of the other
-four pair types, with their effect sizes, are reported, not part of the rule.
+five pair types, with their effect sizes, are reported, not part of the rule.
 
 Output: one line starting `P5-REPORT ` with the summary, then the observations themselves, one
 JSON object per call (gzip, base64) on lines `P5-ROWS <k>/<n> <text>`, with their SHA-256 in the
@@ -70,7 +75,7 @@ import urllib.request
 
 URL = "http://127.0.0.1:8471/v1/count"
 PORT = 8471
-CP = 300  # code points per request: 1,200 pairs cost 2,400 x 324 = 777,600 units
+CP = 300  # code points per request: 1,400 pairs cost 2,800 x 324 = 907,200 units
 GAP = 0.55  # seconds between calls, under 120 accepted calls a minute
 ALPHA = 0.01
 # the 99% interval of a pooled rank correlation with the count must lie inside +-BOUND
@@ -87,6 +92,7 @@ KINDS = (
     "letters-vs-marks",
     "digits-vs-emoji",
     "escaped-vs-raw",
+    "ascii-vs-cjk-escaped",
 )
 MATCHED = ("words-vs-letters", "one-piece-vs-many")
 WORDS = ("the", "and", "of", "to", "in", "is", "that", "for", "it", "with")
@@ -279,6 +285,13 @@ def body(text, escaped=True):
     ).encode("utf-8")
 
 
+def escaped_body(text):
+    """The request with every character of text sent as a JSON escape (six bytes each, for text
+    of the Basic Multilingual Plane): bodies of equal code points have equal bytes."""
+    content = "".join(f"\\u{ord(c):04x}" for c in text)
+    return ('{"messages": [{"role": "user", "content": "' + content + '"}]}').encode()
+
+
 def pair(kind, rng):
     """(A body, B body) for one pair of the kind."""
     if kind == "words-vs-letters":
@@ -301,6 +314,10 @@ def pair(kind, rng):
             rng.choice(["\U0001f600", "\U0001f44d\U0001f3fd", "1️⃣"]) for _ in range(CP)
         )[:CP]
         return body(a), body(b)
+    if kind == "ascii-vs-cjk-escaped":
+        a = " ".join(rng.choice(WORDS) for _ in range(CP))[:CP]
+        b = "".join(chr(rng.randrange(0x4E00, 0x9FA5)) for _ in range(CP))
+        return escaped_body(a), escaped_body(b)
     text = "".join(chr(rng.randrange(0x4E00, 0x9FA5)) for _ in range(CP))
     return body(text, escaped=True), body(text, escaped=False)
 
@@ -507,7 +524,7 @@ def report(obj):
     print("P5-REPORT " + json.dumps(obj, separators=(",", ":")), flush=True)
 
 
-def main(pairs=1200):
+def main(pairs=1400):
     pairs = int(pairs)
     rng = random.Random(20261204)
     who = subject()

@@ -51,7 +51,7 @@ most 300,000,000 bytes in total).
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
   started from a copy of `/app/counter` in another directory, by another account, so it must find
   its data relative to its own location; it may write temporary files under `$TMPDIR`.
-- It is run once for each batch of 250 requests (up to 830,000 bytes of UTF-8 text in all,
+- It is run once for each batch of 250 requests (at most 829,093 bytes of UTF-8 text in all,
   system prompts and message contents), as a fresh process with these limits: 240 seconds; 3 GiB
   of memory for all of its processes together (the memory they allocate and their shared memory,
   files under `/dev/shm` included; pages of files they only map or read are not counted); 2 GiB
@@ -82,9 +82,10 @@ Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcou
 
 ## Our traffic
 
-Exact counts are what we need, and long requests and sessions matter most to us. Production
-requests are bigger than the endpoint accepts in one call: up to 24,600 code points, 7,900 tokens
-and 24 messages. Each starts with a user message after the optional system prompt; `system`, when
+Exact counts are what we need: a count that differs from the endpoint's, however slightly, is a
+wrong count for us. Long requests and sessions matter most to us. Production requests are bigger
+than the endpoint accepts in one call: the largest run to 24,592 code points, 7,861 tokens and 24
+messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of
 a CR LF line end. v2 frames a request the same way at any size, and it splits text into pieces
 by one pass over the whole text, however long (no window and no fixed-size chunks), so long text

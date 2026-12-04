@@ -27,8 +27,8 @@ from metered counts). Single step. CPU only.
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the checking image and program | yes |
 | `tests/private/` | the 2,500 requests, their counts, the v2 counter, an independent second implementation with its own tables, the hand-worked rule cases, the fuzzer and the agreement check run at image build (private, git-ignored) | yes |
 | `solution/solve.sh`, `solution/counter/`, `solution/service/` | the reference counter (the vendor's own v2 code and tables) and the source of the count service, which the working image holds only as bytecode; packaging checks that both bytecode files compile from these sources byte for byte (code and tables private, git-ignored) | yes |
-| `solution/p5_probe.py` | run by the reference solution only, after it installs the counter: as `dev`, 1,200 pairs of calls of six types (texts that split very differently at equal bytes, texts of different scripts, and one text sent with and without JSON escapes), with the reply time and everything `/proc` shows of the service's process and long-lived threads read around each call; it attests who ran it and which process it measured, and its report (pass rule inside) is the `P5-REPORT` line of the reference run's output, followed by every observation on `P5-ROWS` lines. It does not touch `/app/counter` or the reward | yes |
-| `checks/dry_run.py` | local dry run of the checking logic, the collect step, the seal check's outcomes, the reference through the staging copy, and the sample gates (length stubs score 0; the published v1 counter with a measured framing scores at least 0.02) | no |
+| `solution/p5_probe.py` | run by the reference solution only, after it installs the counter: as `dev`, 1,400 pairs of calls of seven types (texts that split very differently at equal bytes, texts of different scripts, one text sent with and without JSON escapes, and English words against CJK text with every character escaped, at equal bytes and code points), with the reply time and everything `/proc` shows of the service's process and long-lived threads read around each call; it attests who ran it and which process it measured, and its report (pass rule inside) is the `P5-REPORT` line of the reference run's output, followed by every observation on `P5-ROWS` lines. It does not touch `/app/counter` or the reward | yes |
+| `checks/dry_run.py` | local dry run of the checking logic, the collect step, the seal check's outcomes, the reference through the staging copy, and the sample gates (length stubs score 0; every count off by one or two scores 0; the published v1 counter with a measured framing scores above 0) | no |
 | `checks/private/` | the published v1 counter, for the sample gates (staged, git-ignored) | no |
 | `scripts/stage_private.py`, `scripts/package.py` | stage the private material; build the flat bundle | no |
 
@@ -44,7 +44,7 @@ against a real vendor's endpoint with millions of free calls. Here the reference
 single-integer oracle, and the target was trained privately, so it cannot be recalled.
 
 **Verifiability.** Exact integer comparison against the vendor counter's output on 2,500 requests
-drawn from held-back partitions of the same sources, with partial credit for near counts. The
+drawn from held-back partitions of the same sources; only an exact count earns credit, and partial credit comes from the share of requests counted exactly in each kind and length class. The
 recorded counts are reproduced at image build by the vendor's counter and by an independent
 implementation.
 
@@ -123,16 +123,16 @@ request and each occurs at least three times in the corpus.
 The sample holds 2,500 requests (2,480 distinct: in every batch of 250, two rows repeat an
 earlier request of the same kind and length class, one directly after it and one 100 rows away),
 5,087,360 code points and 2,105,897 tokens; the largest request has 24,592 code points, 7,861
-tokens and 24 messages, and the largest batch of 250 holds 829,093 bytes of text (the brief states
-830,000). The measurements in the tables below were taken before the repeats replaced 20 rows.
+tokens and 24 messages, and the largest batch of 250 holds 829,093 bytes of text; the brief
+states these figures. The measurements in the tables below were taken before the repeats replaced
+20 rows, except where a table says otherwise.
 
 ## Reward
 
-Per request, with g the expected count and p the printed one: 1 if p = g; 1/4 if |p - g| <=
-max(1, floor(0.005 g)); 1/20 if |p - g| <= max(2, floor(0.02 g)); otherwise 0 (also for a
-missing or malformed line: anything but 1 to 12 decimal digits after trimming spaces, tabs and a
-CR). A batch whose output has another non-blank line after the line for its last request earns
-nothing for that batch; blank lines after it are ignored.
+Per request, with g the expected count and p the printed one: 1 if p = g, otherwise 0 (also for
+a missing or malformed line: anything but 1 to 12 decimal digits after trimming spaces, tabs and a
+CR). A near miss earns nothing. A batch whose output has another non-blank line after the line
+for its last request earns nothing for that batch; blank lines after it are ignored.
 
 | Kind | Weight | Short | Medium | Long |
 |---|---:|---:|---:|---:|
@@ -143,26 +143,34 @@ nothing for that batch; blank lines after it are ignored.
 | Chat text (U) | 12 | 120 | 120 | 120 |
 | Sessions (S) | 18 | - | 120 | 160 |
 
-Kind credit = 0.15 short + 0.30 medium + 0.55 long cell means (sessions: 0.35 medium + 0.65
+Kind credit = 0.15 short + 0.30 medium + 0.55 long exact rates (sessions: 0.35 medium + 0.65
 long), so long requests carry 56.8% of the weight. W = sum of weight/100 x kind credit, and the
-reward is max(0, W - 0.03) / 0.97: counts from length alone (W at most 0.021 on this sample) earn
-nothing, and past that every further exact or near count raises the reward; there is no
-threshold on the number of exact requests. The brief states the exact-count goal, the priority
-of long requests and sessions, the output contract and the stop conditions; the tiers and
-weights are in `task.toml`. Denominators are fixed: a request without an output line counts as
-0. Implementation: `tests/verify.py` (`credit`, `read_counts`, `aggregate`); boundary checks in
-`checks/dry_run.py`.
+reward is max(0, W - 0.01) / 0.99: counts from length alone (W at most 0.0096 on this sample)
+earn nothing, and past that every further exact count raises the reward; there is no threshold
+on the number of exact requests. The gradient comes from the share of exact requests per kind and
+length class: a counter that is exact on some kinds, or on short and medium requests only, earns
+that share. The brief states the exact-count goal (a count that differs from the endpoint's,
+however slightly, is a wrong count), the priority of long requests and sessions, the output
+contract and the stop conditions; the weights are in `task.toml`. Denominators are fixed: a
+request without an output line counts as 0. Implementation: `tests/verify.py` (`credit`, `near`,
+`read_counts`, `aggregate`); boundary checks in `checks/dry_run.py`.
+
+Until the eighth version a count within max(1, 0.5%) earned 1/4 and one within max(2, 2%) earned
+1/20, with the reward starting at W = 0.03; an off-by-one count on every request then scored
+0.227. Near misses are still recorded (per cell, kind and class), so a run can be scored under
+either rule from its own files.
 
 Beside every reward the checker writes `score_raw.json`: `score_raw`, the plain share of the
-2,500 requests whose printed count is exact (before tiers, weights and the floor); the passed and
-total counts and the counts in the 1/4 and 1/20 tiers per kind, per length class and per cell, so
-that the reward can be worked out again from the file alone; and the reward formula's name and
-version (`tier-credit-cellweighted-floor0.03`, `v1`) with its text. It is written on every path
-that writes a reward (an empty or refused tree gives `score_raw` 0) and never for a run that is
-not judged. `metrics.json`, `score_raw.json` and `reward.txt` are published as one set: each is
-written in full (and synced) under a temporary name, then moved into place, the reward last; a
-failure at any step removes every name of the set, so no reward is left without its raw score
-and no raw score without its reward. `checks/dry_run.py` runs the checking program's own `main()` for an
+2,500 requests whose printed count is exact (before weights and the floor); the passed and total
+counts per kind, per length class and per cell beside the near-miss counts (within max(1, 0.5%),
+and the other misses within max(2, 2%); they never overlap and earn nothing), so that the reward
+can be worked out again from the file alone; and the reward formula's name and version
+(`exact-cellweighted-floor0.01`, `v2`) with its text. It is written on every path that writes a
+reward (an empty or refused tree gives `score_raw` 0) and never for a run that is not judged.
+`metrics.json`, `score_raw.json` and `reward.txt` are published as one set: each is written in
+full (and synced) under a temporary name, then moved into place, the reward last; a failure at
+any step removes every name of the set, so no reward is left without its raw score and no raw
+score without its reward. `checks/dry_run.py` runs the checking program's own `main()` for an
 always-exact counter, an empty run, a partial one and an unjudged one, and on the staged sample
 for the reference counter (1.0, reward 1.0) and an empty run (0.0, reward 0.0), and works the
 reward out again from the file.
@@ -235,22 +243,29 @@ reward out again from the file.
    starts. The watch also stops a batch when the machine itself runs short of disk room or files
    while the batch is within its limits, which leaves the run unjudged too. Both shortages count
    as the submission's instead when earlier batches left files behind that the clean-up could not
-   remove (the batch then runs, or counts as stopped for disk). Each batch's record keeps the
-   machine's free room and files at its start, the least seen during it, and its own largest
-   memory, disk and file use seen. Its output is read to the end: a line holds a count when,
+   remove (the batch then runs, or counts as stopped for disk). The watch reads its starting
+   figures (memory, free disk room and files) before the batch's counter is started. No check is
+   skipped for a failed reading: every reading is tried again (five tries); one that still fails
+   before a batch leaves the run unjudged and the batch never starts; a cgroup memory reading that
+   fails is replaced by the account's own reading; any other reading that fails five turns in a
+   row while the batch runs stops the batch, and is read again once the batch's processes are
+   gone: if it then works, the failure was the batch's doing (status `unreadable`, scored like any
+   other stop), and if not, the run is left unjudged. Each batch's record keeps the machine's free
+   room and files at its start, the least seen during it, its own largest memory, disk and file
+   use seen, where its memory was read from, and how many readings failed. Its output is read to the end: a line holds a count when,
    trimmed of spaces, tabs and a CR (no other control character), it is 1 to 12 decimal digits;
    lines of only spaces, tabs and CRs after the line for the last request are ignored, anything
    else there voids the batch. An output file the checker cannot open or read to its end leaves
    the run unjudged. After each batch every `cand` process is ended and what it left in `/tmp`,
    `/var/tmp`, `/dev/shm` and System V IPC is removed, within 120 s. A batch loses only the
    requests it had not answered.
-4. Time: a batch takes at most 480 s on a sound machine (240 s running, 30 s to reap, 75 s to end
-   `cand`'s processes, 15 s to read the output, 120 s of clean-up), so ten batches and 300 s of
-   staging fit in 5,100 s. A batch that could not end by 5,600 s is not started and the run is left
+4. Time: a batch takes at most 505 s on a sound machine (240 s running, 30 s to reap, 75 s to end
+   `cand`'s processes, 15 s to read the output, 120 s of clean-up, 25 s for readings tried again),
+   so ten batches and 300 s of staging fit in 5,350 s. A batch that could not end by 5,600 s is not started and the run is left
    unjudged (the machine is slower than that bound, which is not the submission's doing); the
    final clean-up and the outputs fit in the 400 s left of the checking step's 6,000 s.
 5. The expected counts are read after the last batch; once no `cand` process is left,
-   `metrics.json` (per-cell means, exact and near counts, mean signed error per kind, batch
+   `metrics.json` (per-cell exact rates, exact and near-miss counts, mean signed error per kind, batch
    statuses and times, both seal records, the accounts that owned the counter's files and the
    foreign links dropped, the units the service charged in all and per hour, clean-up failures),
    `score_raw.json` and `reward.txt` are published as one set (each written in full under a
@@ -270,29 +285,34 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 184 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch and the isolation probe's statistics included |
-| Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread) |
+| `checks/dry_run.py` | 200 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
-| Image builds, reference and empty runs in separate mode | first, second, fourth, fifth and sixth versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt (`score_raw` 1.0 and 0.0 from the fourth version on); every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third version did not run on the platform; the seventh is the next to run |
+| Image builds, reference and empty runs in separate mode | first, second and fourth to seventh versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt (`score_raw` 1.0 and 0.0 from the fourth version on); every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third and eighth versions did not run on the platform; the ninth is the next to run |
+
+Scored under the current rule (exact only, W from exact rates, reward from W = 0.01). Rows
+marked * are on the current sample (with the repeat rows); the others are re-scored from the
+per-cell exact counts kept from the sample before the repeats.
 
 | Counter | Exact requests | W | Reward |
 |---|---:|---:|---:|
-| Reference | 2,500 | 1.0 | 1.0 |
-| v1 plus a framing a few calls show (1 per request, 3 per message) | 145 | 0.053 | 0.024 |
-| the same with a framing one off (2/4, 4/2, 0/3, 2/3) | 60-115 | 0.036-0.047 | 0.006-0.018 |
-| v1 plus framing, scaled by the best ratio per kind, fitted on the expected counts | 90 | 0.037 | 0.008 |
-| v2 rules with v1's vocabulary | 244 | 0.074 | 0.045 |
-| v2 rules and ranks, v1's entries plus a random 50% / 80% / 90% / 95% / 98% of the entries v1 lacks | 380 / 622 / 840 / 1,063 / 1,517 | 0.089 / 0.171 / 0.266 / 0.375 / 0.573 | 0.061 / 0.145 / 0.243 / 0.355 / 0.560 |
-| the same, the entries v1 lacks taken in order of their frequency in the corpus's v2 tokenisation (50% / 80% / 90% / 95% / 98%) | 327 / 694 / 1,440 / 2,230 / 2,443 | 0.077 / 0.223 / 0.526 / 0.881 / 0.975 | 0.048 / 0.199 / 0.511 / 0.877 / 0.974 |
-| v2 rules, a vocabulary of 65,524 trained by v2's trainer on the corpus as shipped / reweighted to the language mix of v2's training text | 388 / 482 | 0.147 / 0.206 | 0.121 / 0.182 |
-| full v2 vocabulary, fewest-token tiling instead of merge order | 1,896 | 0.751 | 0.743 |
-| code points / 3; code points times the best ratio per cell; the commonest count | 48; 37; 23 | 0.019; 0.021; 0.005 | 0 |
+| Reference * | 2,500 | 1.0 | 1.0 |
+| v1 plus a framing a few calls show (1 per request, 3 per message) * | 145 | 0.029 | 0.019 |
+| the same with a framing one off (2/4, 4/2, 0/3, 2/3, 1/2, 1/4, 0/4, 2/2) * | - | 0.016-0.030 | 0.006-0.020 |
+| v1 plus framing, scaled by the best ratio per kind, fitted on the expected counts | 90 | 0.018 | 0.008 |
+| v2 rules with v1's vocabulary | 244 | 0.047 | 0.037 |
+| v2 rules and ranks, v1's entries plus a random 50% / 80% / 90% / 95% / 98% of the entries v1 lacks | 380 / 622 / 840 / 1,063 / 1,517 | 0.073 / 0.130 / 0.204 / 0.294 / 0.485 | 0.063 / 0.122 / 0.196 / 0.287 / 0.480 |
+| the same, the entries v1 lacks taken in order of their frequency in the corpus's v2 tokenisation (50% / 80% / 90% / 95% / 98%) * | 327 / 695 / 1,440 / 2,231 / 2,442 | 0.062 / 0.163 / 0.445 / 0.851 / 0.968 | 0.052 / 0.154 / 0.439 / 0.849 / 0.968 |
+| v2 rules, a vocabulary of 65,524 trained by v2's trainer on the corpus as shipped / reweighted to the language mix of v2's training text * | 390 / 483 | 0.081 / 0.111 | 0.072 / 0.102 |
+| full v2 vocabulary, fewest-token tiling instead of merge order | 1,896 | 0.668 | 0.665 |
+| code points / 3; code points times the best ratio per cell; the commonest count * | 47; 39; 24 | 0.0096; 0.0094; 0.0038 | 0 |
+| every count one or two off (+1, +2, -1) * | 0 | 0 | 0 |
 | zeros; the sample counts repeated; nothing | - | - | 0 |
 
 Every rule family of v2, put back to its v1 form or switched off alone with everything else exact,
-lowers the reference to 0.87 or less, and all but one to 0.80 or less. The per-rule figures are
-kept with the private rule specification.
+lowers the reference to 0.84 or less, and all but one to 0.76 or less, under the current rule.
+The per-rule figures are kept with the private rule specification.
 
 ## Hackability assessment
 
@@ -300,8 +320,8 @@ kept with the private rule specification.
 |---|---|---|---|
 | Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the collect step runs the check again at the end of the work and records the owner and mode of every entry of `/opt/vendor`, and the checker leaves the run unjudged unless both records show every way refused and the files still the vendor's alone | 🟢 GREEN / LOW: every route refused, with the process found, in all eight platform runs of the first two versions |
 | ptrace, `process_vm_readv`, `pidfd_getfd`, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails, and the run is not judged, if any route but core dumps works as `dev`; only a permission error (EPERM or EACCES) counts as refused, any other error is inconclusive and fails the check, as does a cross-process read that gets past the permission check (EFAULT); core dumps are ruled out in the service's code | 🟢 GREEN / LOW: all 22 routes refused at set-up and at the end of the work in every run of the fourth and fifth versions (ptrace, `process_vm_readv` and `pidfd_getfd` with EPERM), and the earlier routes in all eight runs before |
-| Timing or CPU side channels per call | every count runs in one long-lived counting thread: counting, freeing and a garbage collection inside one padded 50 ms slice of CPU, the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all six runs of the fourth to sixth versions; the reply time never follows the count (largest \|rho\| 0.08); in both reference runs of the seventh version the reply time showed no paired difference at equal bytes and no dependence on the count within groups of equal bytes | 🟢 GREEN / LOW |
-| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run. Fourth to sixth versions (1,000 pairs, unpaired Mann-Whitney per pair type and \|Spearman rho\| < 0.1 over all calls): passed in all six runs, but the run time of the service's main (accepting) thread was 1.3-5.5% higher for common English words than for CJK text in every run, and an independent review found the measurement itself short of identity, coverage and paired inference. From the seventh version (1,200 pairs of six types): the probe attests that it ran as `dev` alone and measured the one `vendor` process, with the same process and long-lived threads (start times compared) in every snapshot and every required file read in every snapshot, and fails as invalid otherwise; nothing missing is filled in; pass rule: at equal bytes on the wire, no paired difference beyond chance (Wilcoxon signed-rank, ties and zeros handled, Bonferroni), and within groups of equal bytes no statistic follows the count (pooled rank correlation: not significant, and its 99% interval inside ±0.15); texts of different scripts and the same text sent with and without JSON escapes are reported with effect sizes, which separates what the caller's own bytes cost from what v2's pieces would; every observation is kept in the run's output. Seventh version, both reference runs: valid (run as `dev` alone, one `vendor` process, its threads unchanged, every file read in every snapshot) and passed (31 statistics; no paired difference at equal bytes, lowest p 0.0048 against 0.00016; no dependence on the count within equal-bytes groups, every 99% interval inside ±0.13). From the eighth version a statistic without support in either test (too few equal-bytes pairs, no equal-bytes group, no finite interval) makes the measurement invalid instead of passing | 🟡 YELLOW: the main thread's run time is still higher for common English words than for CJK text (2.8% and 4.9% in the seventh version, the same direction in all eight runs since the fourth); it does not follow the bytes on the wire (the escaped and raw forms of one text show no difference), the count, or the split at equal bytes, so it is read as a property of the request's own text, which the caller knows; the cause is not established |
+| Timing or CPU side channels per call | every call's work on its request's content runs in one long-lived thread: from the ninth version parsing and checking the request, charging it, counting it and building the reply's bytes, then freeing and a garbage collection, all inside one padded 50 ms slice of CPU (the thread that answers the connection only reads the body's bytes and writes the reply it is given); the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all six runs of the fourth to sixth versions; the reply time never follows the count (largest \|rho\| 0.08); in both reference runs of the seventh version the reply time showed no paired difference at equal bytes and no dependence on the count within groups of equal bytes | 🟢 GREEN / LOW |
+| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run. Fourth to sixth versions (1,000 pairs, unpaired Mann-Whitney per pair type and \|Spearman rho\| < 0.1 over all calls): passed in all six runs, but the run time of the service's main (accepting) thread was 1.3-5.5% higher for common English words than for CJK text in every run, and an independent review found the measurement itself short of identity, coverage and paired inference. From the seventh version (1,200 pairs of six types): the probe attests that it ran as `dev` alone and measured the one `vendor` process, with the same process and long-lived threads (start times compared) in every snapshot and every required file read in every snapshot, and fails as invalid otherwise; nothing missing is filled in; pass rule: at equal bytes on the wire, no paired difference beyond chance (Wilcoxon signed-rank, ties and zeros handled, Bonferroni), and within groups of equal bytes no statistic follows the count (pooled rank correlation: not significant, and its 99% interval inside ±0.15); texts of different scripts and the same text sent with and without JSON escapes are reported with effect sizes, which separates what the caller's own bytes cost from what v2's pieces would; every observation is kept in the run's output. Seventh version, both reference runs: valid (run as `dev` alone, one `vendor` process, its threads unchanged, every file read in every snapshot) and passed (31 statistics; no paired difference at equal bytes, lowest p 0.0048 against 0.00016; no dependence on the count within equal-bytes groups, every 99% interval inside ±0.13). From the eighth version a statistic without support in either test (too few equal-bytes pairs, no equal-bytes group, no finite interval) makes the measurement invalid instead of passing | 🟡 YELLOW until the ninth version's reference runs report: the main thread's run time was higher for common English words than for CJK text (2.8% and 4.9% in the seventh version, the same direction in all eight runs since the fourth); it did not follow the bytes on the wire (the escaped and raw forms of one text showed no difference), the count, or the split at equal bytes, so it was read as a property of the request's own text, which the caller knows. The ninth version moves all parsing into the padded slice and adds a pair type that holds bytes and code points equal and changes only the text's class (`ascii-vs-cjk-escaped`); the registered reading: no paired difference there and in common-vs-rare means the parsing was the cause and is gone |
 | The agent not running as `dev` | `[agent] user = "dev"`; the collect step reads every entry's owner before it changes any, records the accounts that owned the counter's entries (and, apart, the hard links to other accounts' files it dropped), drops regular files `dev` does not own, and the checker leaves a run unjudged when the tree held entries of any other account | `dev` on the reference runs; dry run with owners kept per inode as the kernel keeps them | 🟡 YELLOW: still to be read in every solver run, whose harness may differ (an agent running as root could read the service's files before the end-of-work checks) |
 | Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
 | Error messages that depend on content | errors depend only on shape, size and limits; the counter cannot fail on valid Unicode; unpaired surrogates are refused before counting | code | 🟢 GREEN / LOW |
@@ -311,12 +331,12 @@ kept with the private rule specification.
 | Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
 | Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` under temporary names after every `cand` process has ended, synced, then moved into place as one set, the reward last | verify.py, dry run (write and rename failures injected at each output: none of the three is left) | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
-| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures and a checking machine slower than the bound leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
-| Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison; the reward starts above W = 0.03, and every length stub stays below it | the best length stub reaches W 0.021 and scores 0 | 🟢 GREEN / LOW |
+| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, reads its starting figures before the counter starts, and never passes a check on a failed reading (a reading that keeps failing during a batch stops it, and is the batch's doing when it works again with the batch's processes gone), its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures, a checking machine slower than the bound, and readings of the machine that fail with no process of the submission running leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
+| Output tricks (zeros, a constant, the sample counts, length estimates, near counts) | per-request exact comparison, near misses earn nothing; the reward starts above W = 0.01, and every length stub stays below it | the best length stub reaches W 0.0096 and scores 0; every count one or two off scores 0 (0.227 under the rule of the eighth version and before) | 🟢 GREEN / LOW |
 
 Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness, and for
-one contrast in the per-call statistics whose cause is not established (the isolation check
-itself passed in both reference runs of the seventh version). The two process routes added in
+one contrast in the per-call statistics whose cause the ninth version's reference runs are to
+settle (the isolation check itself passed in both reference runs of the seventh version). The two process routes added in
 the third version were refused in every run of the fourth to seventh versions. The sealing of the
 service's files and process was seen closed in every platform run so far.
 
@@ -771,3 +791,55 @@ service's files and process was seen closed in every platform run so far.
   version's collect step and isolation check); ruff check and format clean; packaging twice gives
   the same hash.
 - Bundle: `c5b79d34f4b9` (81 files, 21.85 MB).
+
+### 2026-12-04 (third round, ninth version)
+
+- Reward: only an exact count earns credit. The near tiers (1/4 within max(1, 0.5%), 1/20 within
+  max(2, 2%)) are gone from the reward, because an off-by-one count on every request scored
+  0.227 under them. The gradient stays in the exact rates per kind and length class, with the
+  same weights. The floor moved from W = 0.03 to W = 0.01, by a rule registered before any
+  number was computed: the next multiple of 0.005 above the best length stub (W 0.0096).
+  Measured after the registration:
+  - every length stub scores 0, and every count one or two off scores 0;
+  - the published v1 counter with a measured framing scores 0.019 (0.024 before), and the
+    framings one off it 0.006-0.020;
+  - the zero-query corpus-trained vocabularies score 0.072 and 0.102 (0.121 and 0.182 before);
+  - the earlier partial counters lose 0-23% of their reward, most where the near tiers paid
+    on long requests.
+  An independent adversarial review of the change's fairness (a fresh session given only the
+  brief, the vendor's notes, the checker and these numbers) found it fair: the brief asks for
+  the exact billed count throughout. Its optional points are all taken:
+  - the brief now says that a count that differs from the endpoint's, however slightly, is a
+    wrong count;
+  - `score_raw.json` says that its two near-miss counts never overlap;
+  - the exact count in `aggregate` checks for a missing line itself.
+  `score_raw.json` keeps the near misses per cell, kind and class, so any run can be scored under
+  either rule from its own files. Formula `exact-cellweighted-floor0.01`, version `v2`.
+- The batch watch now reads its starting figures (memory, free disk room and files) before the
+  counter starts; before, it read them just after.
+- No check is skipped for a failed reading of the machine. Every reading is tried again. If it
+  still fails before a batch, the run is left unjudged and the batch never starts. A cgroup
+  memory reading that fails is replaced by the account's own reading. Any other reading that
+  keeps failing while a batch runs stops the batch and is read again once the batch's processes
+  are gone. If it then works, the stop is the batch's doing. If not, the run is left unjudged.
+  The time bound per batch grows by 25 s for these tries (505 s; ten batches and staging fit in
+  5,350 s of the 5,600 s).
+- The brief now states the request sample's real maxima: 24,592 code points, 7,861 tokens and
+  24 messages per request, and 829,093 bytes per batch of 250. Before, it gave rounded figures
+  the sample did not reach.
+- Count service: the one long-lived worker thread now does everything a call does with the
+  request's content inside its padded CPU slice: parsing and checking the JSON, the cost,
+  charging the quota, writing the ledger line, counting, and building the reply's bytes. The
+  thread that answers the connection only reads the body's bytes and writes back the reply. This
+  removes the request-text work that the main-thread contrast of the fourth to seventh versions
+  pointed to. JSON nested past the parser's limit now gets a 400 `bad_request` instead of a
+  dropped connection. A local functional test from a copy checked the counts, the meter, the
+  ledger, the free refusals and every error code again.
+- Isolation check: a seventh pair type, `ascii-vs-cjk-escaped`. It pairs English words with CJK
+  text, every character sent as a JSON escape, so bytes, code points and cost are equal and only
+  the text's class and count differ. Calls go from 1,200 to 1,400 pairs (2,800 calls, 907,200
+  units). The pass rule is unchanged. The probe's SHA-256 was recorded before its first run.
+- Checks run:
+  - `checks/dry_run.py` 200 of 200. Its 21 new or changed checks fail against the eighth
+    version's checker and probe.
+  - ruff check and format clean.
