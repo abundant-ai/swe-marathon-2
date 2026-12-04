@@ -37,7 +37,7 @@ independent implementation (`gen/indep_diff.py`), the seeds, and the case set wi
 | Novelty | No OCPP, OCPI or charge-point task among the SWE-Marathon tasks we know of (searched 2026-12-03). The closest are server rebuilds with an open reference; here the reference is private and there is none to query. | Design notes | Recall of OCPP plumbing from open-source CSMSs |
 | Verifiability | Every graded field is a canonical form of what crossed the wire or what the API returned, compared exactly; money is exact (fractions, one rounding point). | `checks/test_fixtures.py`; two-pass determinism of every program on the reference; the money and rule checks agree with the reference on every case; an implementation of R5, R10 and R11 written by another author from the rule book alone is diffed against every recorded answer | Scheduling jitter in a slower sandbox |
 | Realism | A regional operator replacing a rented CSMS; OCPP 1.6J and 2.0.1 fleets, OCPI 2.2.1 tariffs, partner sites in half-hour and quarter-hour zones, tariffs replaced while sessions run, firmware that sends malformed frames and answers. | Incidents in the brief follow merged fixes in open-source CSMSs (CitrineOS #876, #868, #1096, #1112, #1172, #1173; SteVe; CVE-2026-28230) | — |
-| Difficulty | 64 of 100 points sit on exact decisions of one coupled core: 50 on the tariff engine (CDRs and tariff validation), 14 on near-miss messages and answers. The rest needs exactly-once state under SIGKILL and contention. | One plausible money mistake leaves the CDR family well below half (planted-broken table below); a CDR passes only with every period, dimension and total exact, over sessions of up to two days read every 10-20 minutes | Whether a strong session's own lab harness converges on the tariff engine; the rule book states the engine in full |
+| Difficulty | 64 of 100 points sit on exact decisions of one coupled core: 50 on the tariff engine (CDRs and tariff validation), 14 on near-miss messages and answers. The rest needs exactly-once state under SIGKILL and contention. | Each of the four likeliest money mistakes leaves the CDR family between 0.03 and 0.33 (planted-broken table below); a CDR passes only with every period, dimension and total exact, over sessions of up to two days read every 10-20 minutes | Whether a strong session's own lab harness converges on the tariff engine; the rule book states the engine in full |
 | Initial feasibility | The reference exists and passes its own set (two passes, independent checks). | `gen/make_cases.py` record | — |
 
 ## Reward
@@ -181,7 +181,8 @@ After the independent implementation:
 Findings answered without the change asked for, and why:
 - Running the blind calibration session before upload: it needs the sandboxed container lane (a session that
   can read the rest of this machine is not blind), which is closed to this build. The difficulty levers that
-  need no rule change are in this version instead; the calibration session stays the gate before any model run.
+  need no rule change are in this version instead. Since 2026-12-03 the first platform model runs, after the QA
+  verdict, take the calibration session's place.
 - Writing a provisional reward before grading: not done. A checking machine that fails outside a program writes
   no reward, so its fault counts as not checked rather than as a 0; faults caused by the service are contained per
   program and by the wall budget.
@@ -208,17 +209,45 @@ Findings answered without the change asked for, and why:
 | Reference through `tests/verify.py` on this machine (collect step, manifest, read-only copy, one process per program, 3 lanes, no lane users) | R = 1.000000, every family 1.0; slowest program 24 s (F2), slowest T1 program 19 s, median 7 s; wall 2,743 s with this machine pausing the run for memory; `reward.txt` and `reward.json` agree |
 | Empty service (`start.sh` exits 1) | R = 0.000000 |
 | A delivered folder holding the private marker (graded on A0 and T2) | R = 0 (0.18 before the marker rule), the file named in `metrics.json` |
-| F2 on the reference, repeated | RESULT_F2 |
+| F2 on the reference, repeated | F2 = 1.0 in three of three runs (the full reference run above and two F2-only repeats); every case passes all three of its interleavings |
 | The 13 shipped recordings played again on the changed reference | every canonical transcript unchanged; money check equal on both priced ones |
 | Bundle (`scripts/package.py`) | 278 files, 9.2 MB, content hash `6173d547e465`, the same when packaged twice |
 
 Planted-broken copies of the reference, each one plausible mistake, graded on their target families (the share
 of the family's units that still pass):
 
-RESULT_MUTANTS
+| Copy | Mistake | Family share |
+| --- | --- | --- |
+| `energy_at_start` | an interval's energy priced in the period where it starts (R5.6 says where it ends) | T1 0.029 |
+| `round_each` | each amount rounded to cents as it is added (R5.9: once, from the exact value) | T1 0.097 |
+| `no_step` | step sizes ignored (R5.7) | T1 0.188 |
+| `utc_clock` | restrictions read in UTC, not the site's local time (R5.3) | T1 0.329 |
+| `step_on_free` | the step of the last priced period used when the last period with volume was free (R5.7) | T1 0.831 |
+| `reprice_ended` | an ended session repriced with the tariff its site names later (R5.1) | T1 0.952 |
+| `token_case` | tokens matched with case (R3.5) | H2 0.071, T1 0.845 |
+| `lib_codes` | the `ocpp` package's own error mapping (R10.3) | N1 0.790 |
+| `heard_calls_only` | only calls that reach the rules count as heard from (R2.1) | N1 0.921 |
+| `admission_first` | SecurityError before the payload checks (R10.4) | N1 0.956 |
+| `long_answer_ok` | a CALLRESULT with extra elements accepted (R10.1) | N1 0.973 |
+| `conflict_first` | a restriction conflict reported before a later value's own problem (R11.2) | T2 0.958 |
+| `no_durability` | nothing read back after a restart (R7) | F1 0.000 |
+
+The four money mistakes a careful engineer is most likely to make leave T1 between 0.03 and 0.33; the narrower
+ones (a free last period, a replaced tariff, token case, a single code or frame rule) each cost a few per cent of
+their family, as they should, since they touch only the units that exercise them.
+
+### 2026-12-04 (resumed after a machine restart)
+
+- The third F2 repeat on the reference had stopped with the machine; run again: F2 = 1.0 (three of three).
+- The planted-broken table filled in from the runs of the second build (same bytes as `6173d547e465`).
+- No shipped file changed: the bundle is still `6173d547e465` (278 files, the same when packaged again).
+- Checks run: `ruff check` and `ruff format --check` with the repository's ruff (0.17.6) clean;
+  `checks/test_fixtures.py` 66 pass on Python 3.12 and 3.13; `instruction.md` 4,581 bytes, ASCII only; no
+  grading or test wording in `instruction.md` or `environment/`.
 
 ### Remaining
 
 1. `docker build` of both images and the platform reference x2 and empty x2 in separate mode.
-2. The blind calibration session in the sandboxed lane, before any model run.
-3. Adversarial QA passes and an independent hygiene and format review of these exact bytes.
+2. The platform QA verdict on that exact version (every finding closed, low tier included).
+3. Then the first model runs (Opus x3, one mid-tier run). Since 2026-12-03 these runs are the calibration probe,
+   and the kill rules registered for the design apply to their scores.
