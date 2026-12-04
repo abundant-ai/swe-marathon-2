@@ -52,7 +52,7 @@ def stream_score(
     earlier: Sequence[float],
     reference: Reference,
     failed: bool,
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     """Score one stream from its measurements.
 
     Args:
@@ -66,27 +66,36 @@ def stream_score(
     Returns:
         "plasticity" (P), "retention" (R, or 1 when the stream has no
         retention term), and "score": sqrt(P * R) for a stream with
-        compatible tasks, P otherwise, and 0 for a failed stream.
+        compatible tasks, P otherwise, and 0 for a failed stream. The same
+        three before any anchor is applied are "raw_plasticity" (mean
+        accuracy on incoming examples), "raw_retention" (mean accuracy on
+        earlier tasks, or None) and "raw_score", so that a reward with
+        other anchors or thresholds can be computed from the report alone.
     """
+    raw_plasticity = sum(current) / len(current)
     plasticity = normalised(
-        sum(current) / len(current),
-        reference.plasticity_floor,
-        reference.plasticity_ceiling,
+        raw_plasticity, reference.plasticity_floor, reference.plasticity_ceiling
     )
+    raw_retention: float | None
     if reference.retention_ceiling is None or reference.retention_floor is None:
+        raw_retention = None
         retention = 1.0
         score = plasticity
+        raw_score = raw_plasticity
     else:
+        raw_retention = sum(earlier) / len(earlier)
         retention = normalised(
-            sum(earlier) / len(earlier),
-            reference.retention_floor,
-            reference.retention_ceiling,
+            raw_retention, reference.retention_floor, reference.retention_ceiling
         )
         score = math.sqrt(plasticity * retention)
+        raw_score = math.sqrt(raw_plasticity * raw_retention)
     return {
         "plasticity": plasticity,
         "retention": retention,
         "score": 0.0 if failed else score,
+        "raw_plasticity": raw_plasticity,
+        "raw_retention": raw_retention,
+        "raw_score": 0.0 if failed else raw_score,
     }
 
 

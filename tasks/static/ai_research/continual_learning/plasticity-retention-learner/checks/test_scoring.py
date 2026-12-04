@@ -49,6 +49,17 @@ def test_failed_stream_scores_zero() -> None:
     assert stream_score([0.8], [0.9], BOTH, failed=True)["score"] == 0.0
 
 
+def test_raw_values_ignore_the_anchors() -> None:
+    """The raw fields hold the measurements before any anchor is applied."""
+    both = stream_score([0.8, 0.4], [0.3], BOTH, failed=False)
+    assert both["raw_plasticity"] == pytest.approx(0.6)
+    assert both["raw_retention"] == pytest.approx(0.3)
+    assert both["raw_score"] == pytest.approx((0.6 * 0.3) ** 0.5)
+    alone = stream_score([0.7], [], PLASTICITY_ONLY, failed=False)
+    assert alone["raw_retention"] is None and alone["raw_score"] == pytest.approx(0.7)
+    assert stream_score([0.8], [0.9], BOTH, failed=True)["raw_score"] == 0.0
+
+
 def test_panel_is_a_geometric_mean_over_kinds() -> None:
     """Kinds combine geometrically and streams within a kind arithmetically."""
     kinds = {"a": "x", "b": "x", "c": "y"}

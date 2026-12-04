@@ -61,7 +61,7 @@ def verify(context: VerificationContext) -> VerificationResult:
         context: Paths, worker user, and device for this evaluation.
 
     Returns:
-        Every check's result and the metrics "gate", "accuracy",
+        Every check's result and the metrics "gate", "accuracy", "raw_score",
         "development_record", and "reward". A check whose prerequisite failed
         is reported as skipped. An evaluation error propagates; the caller
         must then publish no reward.
@@ -83,6 +83,8 @@ def verify(context: VerificationContext) -> VerificationResult:
     metrics = {
         "gate": float(gate),
         "accuracy": accuracy,
+        "raw_score": float(gate)
+        * float(results["streams"].metrics.get("raw_score", 0.0)),
         "development_record": record,
         "reward": final_reward(gate, accuracy, record),
     }
@@ -118,6 +120,39 @@ def publish(context: VerificationContext) -> int:
         "device": context.device,
     }
     write_json(out / "report.json", report)
+    streams = next(
+        c.details.get("streams", {})
+        for c in result.checks
+        if c.requirement == "streams"
+    )
+    write_json(
+        out / "raw_score.json",
+        {
+            "raw_score": result.metrics["raw_score"],
+            "definition": (
+                "Before any anchor: geometric mean over stream kinds of the mean "
+                "stream raw score; a stream's raw score is sqrt(raw_plasticity x "
+                "raw_retention), or raw_plasticity when it has no retention term, "
+                "and 0 when the stream or the gate failed."
+            ),
+            "gate": result.metrics["gate"],
+            "development_record": result.metrics["development_record"],
+            "streams": {
+                name: {
+                    key: values.get(key)
+                    for key in (
+                        "kind",
+                        "failure",
+                        "raw_plasticity",
+                        "raw_retention",
+                        "raw_score",
+                        "reference",
+                    )
+                }
+                for name, values in streams.items()
+            },
+        },
+    )
     write_json(target, {"reward": result.metrics["reward"]})
     return 0
 

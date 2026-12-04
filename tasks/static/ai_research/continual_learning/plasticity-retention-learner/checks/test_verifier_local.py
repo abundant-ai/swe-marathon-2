@@ -165,6 +165,13 @@ def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
     assert stream["failure"] is None and stream["restarts"] >= 2
     assert stream["divergence"] and max(stream["divergence"]) < 1e-4
     assert 0.0 <= result["reward_file"]["reward"] <= 1.0
+    raw = json.loads((context.output / "raw_score.json").read_text())
+    kept = raw["streams"]["private-permuted"]
+    assert raw["raw_score"] == pytest.approx(result["metrics"]["raw_score"])
+    assert kept["raw_score"] == pytest.approx(
+        (kept["raw_plasticity"] * kept["raw_retention"]) ** 0.5
+    )
+    assert set(kept["reference"]) >= {"plasticity_floor", "retention_ceiling"}
 
 
 @pytest.mark.parametrize(

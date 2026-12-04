@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 from plasticity_retention_runtime.measure import plan_reads
@@ -66,6 +67,7 @@ def score_panel_stream(
         "largest_checkpoint_bytes": measured.largest_checkpoint_bytes,
         "current_task_accuracy": current,
         "earlier_task_accuracy": earlier,
+        "reference": dataclasses.asdict(item.reference),
         **scored,
     }
 
@@ -78,7 +80,8 @@ def test_streams(context: VerificationContext) -> CheckResult:
 
     Returns:
         A result whose "accuracy" metric is A: the geometric mean over stream
-        kinds of the mean stream score within each kind. The status is
+        kinds of the mean stream score within each kind. "raw_score" is the
+        same combination of the scores before any anchor is applied. The status is
         "passed" when no stream failed its contract. Per-stream results are
         in details.
 
@@ -93,11 +96,14 @@ def test_streams(context: VerificationContext) -> CheckResult:
     accuracy = panel_score(
         {name: result["score"] for name, result in streams.items()}, kinds
     )
+    raw = panel_score(
+        {name: result["raw_score"] for name, result in streams.items()}, kinds
+    )
     failed = [name for name, result in streams.items() if result["failure"]]
     return CheckResult(
         "streams",
         "failed" if failed else "passed",
         f"{len(failed)} of {len(streams)} streams broke their contract.",
-        {"accuracy": accuracy},
+        {"accuracy": accuracy, "raw_score": raw},
         {"streams": streams},
     )

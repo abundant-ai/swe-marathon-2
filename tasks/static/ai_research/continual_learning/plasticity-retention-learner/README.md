@@ -1188,3 +1188,46 @@ used 774 s of the 1,800 s allowance; it used 518 s on version 5 without the
 deterministic setting.
 
 Agent trials `-19` and `-20` are released by Oddish once the oracle passes.
+
+### 2026-12-04 (sixth entry)
+
+`codex` trial `-20` (`openai/gpt-6.2-sol`, version 6) ended on its own
+after 58 minutes with reward 0.0. Every contract check passed. On
+`cifar100-five-plus-one` its accuracy on incoming examples fell from about
+0.6 in the first half to near 0.0 in the second, giving a mean of 0.309,
+below the plain-Adam floor of 0.333, so normalised plasticity is 0. Its
+trajectory is not yet read. `claude-code` trial `-19` was still running at
+07:09 UTC.
+
+Four more anchor sets arrived (`mnist-random-label`, `tiny-five-plus-one`,
+`fashion-random-label`, `cifar100-random-label`); they are fetched to
+`experiment/oddish/v2/` and not yet staged. `cifar10-random-label` is still
+being measured.
+
+Author request: collaborators asked every task to keep a raw score in
+[0, 1] in a JSON output file, so that a reward with a different threshold
+can be computed later without new trials, and showed a threshold reward,
+`clip((raw - 0.9 x best) / (0.1 x best), 0, 1)`.
+
+Done: the evaluation now writes `raw_score.json` next to `report.json`, and
+`report.json` carries the same values. Per stream it holds
+`raw_plasticity` (mean accuracy on incoming examples), `raw_retention`
+(mean accuracy on earlier tasks), `raw_score` (their geometric mean, or
+`raw_plasticity` alone on a stream without a retention term; 0 for a
+failed stream) and the stream's anchors. The panel `raw_score` combines
+streams as the reward does and is 0 when the gate fails. The published
+reward is unchanged. Tests added to `checks/test_scoring.py` and
+`checks/test_verifier_local.py`; they pass.
+
+Raw scores of the finished trials, recomputed from their `report.json`
+(version 6 does not yet write the new file):
+
+| Run | Raw plasticity | Raw retention | Raw score | Current reward | 0.9 x reference solution | 0.9 x ceilings | Floor to ceilings |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Plain Adam (floor) | 0.333 | 0.006 | 0.045 | 0.000 | 0.000 | 0.000 | 0.000 |
+| Ceilings | 0.516 | 0.337 | 0.417 | 1.000 | 1.000 | 1.000 | 1.000 |
+| Reference solution `-18` | 0.737 | 0.164 | 0.348 | 0.691 | 1.000 | 0.000 | 0.814 |
+| `codex` `-20` | 0.309 | 0.073 | 0.151 | 0.000 | 0.000 | 0.000 | 0.283 |
+
+Not decided: whether the published reward changes to a threshold on the
+raw score, and which `best` it would use.
