@@ -5,7 +5,7 @@ from __future__ import annotations
 from plasticity_retention_runtime.measure import plan_reads
 
 from verifier.contracts import CandidateFailure, CheckResult, VerificationContext
-from verifier.panel import contract_stream
+from verifier.panel import contract_stream, panel_template
 from verifier.runner import provision, run_stream_isolated
 
 RESUME_TOLERANCE = 0.10
@@ -30,7 +30,7 @@ def test_interface(context: VerificationContext) -> CheckResult:
         provision(context)
     except CandidateFailure as failure:
         return CheckResult("interface", "failed", str(failure))
-    stream = contract_stream()
+    stream = contract_stream(like=panel_template(context.private))
     tasks = tuple(range(stream.config.n_tasks))
     plan = plan_reads(stream, tasks)
     run = run_stream_isolated(
@@ -67,7 +67,7 @@ def test_resume(context: VerificationContext) -> CheckResult:
         current task and on earlier tasks each differ by at most
         RESUME_TOLERANCE; otherwise "failed".
     """
-    stream = contract_stream(seed=1)
+    stream = contract_stream(seed=1, like=panel_template(context.private))
     tasks = tuple(range(stream.config.n_tasks))
     plan = plan_reads(stream, tasks)
     whole = run_stream_isolated(

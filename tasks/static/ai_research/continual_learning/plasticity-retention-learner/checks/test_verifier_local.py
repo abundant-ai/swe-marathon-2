@@ -170,17 +170,19 @@ def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "reason"),
-    [(OVERSIZED, "allowance"), (WIDER, "shape")],
+    ("source", "reasons"),
+    [(OVERSIZED, ("allowance",)), (WIDER, ("shape", "allowance"))],
     ids=["oversized-checkpoint", "wider-network"],
 )
 def test_contract_breaches_fail_the_gate(
-    tmp_path: Path, source: str, reason: str
+    tmp_path: Path, source: str, reasons: tuple[str, ...]
 ) -> None:
     """A checkpoint over its allowance or a changed network earns 0."""
     result = report(make_context(tmp_path, source, with_dataset=True))
     interface = result["by_requirement"]["interface"]
-    assert interface["status"] == "failed" and reason in interface["explanation"]
+    assert interface["status"] == "failed"
+    # A wider network is caught by its size before its shapes are compared.
+    assert any(reason in interface["explanation"] for reason in reasons)
     assert result["reward_file"] == {"reward": 0.0}
 
 

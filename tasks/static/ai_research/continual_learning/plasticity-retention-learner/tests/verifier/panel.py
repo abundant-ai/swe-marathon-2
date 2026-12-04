@@ -82,29 +82,70 @@ def load_panel(private: Path) -> list[PanelStream]:
     return panel
 
 
-def contract_stream(seed: int = 0) -> Stream:
+def panel_template(private: Path) -> StreamConfig | None:
+    """Return the configuration of the first private stream, if it can be read.
+
+    Args:
+        private: Folder holding panel.json.
+
+    Returns:
+        The first stream's configuration, or None without a readable panel.
+    """
+    try:
+        entries = json.loads((private / "panel.json").read_text())["streams"]
+        return stream_config(entries[0]["config"])
+    except (OSError, KeyError, IndexError, ValueError, TypeError):
+        return None
+
+
+def contract_stream(seed: int = 0, like: StreamConfig | None = None) -> Stream:
     """Build a small synthetic stream for checking the learner's contract.
 
-    The data are noisy copies of ten random 12x12 patterns, so a working
-    learner can learn each task within a few hundred examples.
+    The data are noisy copies of ten random patterns, so a working learner
+    can learn each task within a few hundred examples. With a template the
+    stream has the template's network, output count and kind of change on
+    32x32 colour patterns, so a learner written for the real streams meets
+    the same network here.
 
     Args:
         seed: Seed for the patterns, the noise, and the stream.
+        like: A private stream's configuration to imitate, or None.
 
     Returns:
-        A six-task input-permutation stream for a one-hidden-layer network.
+        Without a template, a six-task input-permutation stream for a
+        one-hidden-layer network on 12x12 patterns. With one, a five-task
+        stream of two new classes per task for the template's network.
     """
     rng = np.random.default_rng([seed, 99])
-    patterns = rng.integers(0, 255, size=(10, 1, 12, 12))
+    shape = (1, 12, 12) if like is None else (3, 32, 32)
+    patterns = rng.integers(0, 255, size=(10, *shape))
 
     def draw(count: int) -> tuple[np.ndarray, np.ndarray]:
         labels = rng.integers(0, 10, size=count)
-        noisy = patterns[labels] + rng.normal(0, 40, size=(count, 1, 12, 12))
+        noisy = patterns[labels] + rng.normal(0, 40, size=(count, *shape))
         return np.clip(noisy, 0, 255).astype(np.uint8), labels.astype(np.int64)
 
     train_x, train_y = draw(4000)
     test_x, test_y = draw(1000)
     dataset = Dataset("patterns", train_x, train_y, test_x, test_y, 10)
+    if like is not None:
+        config = StreamConfig(
+            name="contract",
+            dataset="patterns",
+            kind="class_incremental",
+            n_tasks=5,
+            class_pattern=(2,),
+            n_outputs=max(like.n_outputs, 10),
+            examples_per_task=640,
+            batch_size=16,
+            family=like.family,
+            hidden_sizes=like.hidden_sizes,
+            conv_channels=like.conv_channels,
+            conv_kernel=like.conv_kernel,
+            seed=seed,
+            time_limit_seconds=300.0,
+        )
+        return build_stream(config, dataset)
     config = StreamConfig(
         name="contract",
         dataset="patterns",
