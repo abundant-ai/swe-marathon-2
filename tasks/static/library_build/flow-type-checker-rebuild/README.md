@@ -18,10 +18,10 @@ no Flow source is on its machine, and there is no network. Category: Library Rep
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
 | `tests/Dockerfile`, `tests/unpack_release.py`, `tests/capture_lib.py` | yes | Verifier image. Its `lib` stage copies the release build's library folder out (the same program and digest as the working image); it records nothing else |
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
-| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 335 checked pairs with their expected signatures, about 0.8 MB, and the digest the build and the grader check |
+| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 344 checked pairs with their expected signatures, about 0.8 MB, and the digest the build and the grader check |
 | `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
 | `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,011 files, 29 MB) to read, each file checked against its git blob digest in the manifest |
-| `scripts/` | no | `selfcheck.py` (178 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
+| `scripts/` | no | `selfcheck.py` (179 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
 
 ## Task design dimensions
 
@@ -59,12 +59,13 @@ team adopts the checker partially complete, change by change, and the brief says
 
 **Difficulty.** Exact codes and primary locations across eleven areas. The checked set (chosen in
 v3-v6) holds deep programs (40 to 120 lines) where the wrong value reaches the error through
-inferred types, with near-miss clean twins; dense pairs with five to eight errors in one project;
-larger pairs coupled through an index module; and, from v7, counterparts with 11 to 16 errors in
-one to five files (one in each of F1-F7 and F9) and projects that set lints to `warn`. Shares
-were capped per area when the set was chosen: upstream lineage 30%, short template singles 15%,
-structural codes 25%. Not yet measured: the predicted Opus mean on v2 was about 0.45; the v3
-step aims at 0.25-0.30 and needs a probe before any claim.
+inferred types, with near-miss clean twins; dense pairs with five to eight errors in one project
+(at least three in every area F1-F9); larger pairs coupled through an index module; and, from
+v7, counterparts with 11 to 16 errors in one to five files (one in each of F1-F7 and F9) and
+projects that set lints to `warn`. Shares were capped per area when the set was chosen: upstream
+lineage 30%, short template singles 15%, structural codes 25%. Not yet measured: the predicted
+Opus mean on v2 was about 0.45; the v3 step aims at 0.25-0.30 and needs a probe before any
+claim.
 
 **Initial feasibility.** A strong engineer would write a Flow parser, scope and module resolution,
 a constraint-based checker over the bundled library definitions, and the error-placement
@@ -95,8 +96,10 @@ is months of work; a useful partial checker is days.
    they have the Linux recordings' digest `0337f008...` byte for byte, so they are those
    recordings; the v7 signature reading gives the same signatures on all 648 projects. The 11 v7
    pairs were recorded twice with the same build (agreeing), checked for clean twins, codes the
-   examples show and shared text, and are confirmed on Linux by the oracle's runs. Result: 335
-   pairs, F0 45, F1 23, F2 21, F3 29, F4 35, F5 33, F6 32, F7 22, F8 28, F9 37, F10 30.
+   examples show and shared text, and are confirmed on Linux by the oracle's runs. Nine dense
+   pairs (five to eight errors; F2 1, F3 3, F4 2, F6 1, F8 2) were written by hand and checked
+   the same way, so every area F1-F9 holds at least three dense pairs (30 in all). Result: 344
+   pairs, F0 45, F1 23, F2 22, F3 32, F4 37, F5 33, F6 33, F7 22, F8 30, F9 37, F10 30.
 4. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    212 pinned candidates (`frozen-examples.json`) twice and ships them under opaque ids
    (`ex-0001`, ...) in a seeded order; a pinned candidate with no full-check JSON, or a listing
@@ -138,7 +141,7 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
   a project that cannot be set up, a fault while a run is started, watched or finished, processes
   that cannot be ended, a failed clean-up between rounds, expected results whose digest is not the
   pinned one, a nearly full disk the runs did not fill, or the checking time running out
-  (deadline 5,300 s; the worst case at 335 pairs is about 2,300 s).
+  (deadline 5,300 s; the worst case at 344 pairs is about 2,400 s).
 
 ## Verification coverage
 
@@ -195,7 +198,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 178 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 179 checks.
 2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
    archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
    byte-identical copies, the expected results' digest and the staged source; prints the bundle
@@ -216,7 +219,13 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   left the bundle (the v6 audit's authoring-record finding); `rules.py` keeps only areas and points.
 - **More than eight errors; lints at `warn`.** Eight pairs whose counterparts hold 11 to 16
   errors (F1-F7, F9; one to five files) and three F10 pairs whose projects set lints to `warn`
-  (the warnings fire on both twins, the clean twin passes): 335 pairs.
+  (the warnings fire on both twins, the clean twin passes).
+- **Dense pairs in every area.** The pinned set held 21 dense pairs (five to eight errors) and
+  none in F3 (F2 2, F4 1, F6 2, F8 1). Nine hand-written pairs close the gap (F2 1, F3 3, F4 2,
+  F6 1, F8 2): errors independent and interacting (a swapped callback or a wrong type argument
+  surfacing at several sites), in one file and across files, each twin recorded twice and
+  agreeing, clean twins clean, codes the examples show, no text shared with an example or a docs
+  block. Every area F1-F9 now holds at least three (selfcheck rule): 344 pairs.
 - **Examples pinned.** One of four v6 checking-image builds chose another examples listing; the
   212 examples three of them chose are now pinned by id and digest, and only they are recorded.
 - **Signature.** One strict JSON document: `NaN`/`Infinity` and repeated keys anywhere give no
@@ -248,7 +257,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   score_raw on the reference and empty paths and its absence on void and not-delivered paths, the
   shipped results' properties, accept-all and reject-all on them, the disk measure, the late
   look, the leftovers at a run's end, the same-size change, the examples pin, the pragmas of the
-  checked projects), 0 failed.
+  checked projects), 0 failed; 179 with the dense minimum per area.
 
 
 ### 2026-12-04, v6: a checked set the recording can make, with room in the build time

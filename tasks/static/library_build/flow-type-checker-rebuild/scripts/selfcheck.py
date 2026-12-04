@@ -20,7 +20,8 @@ syntax error at every `@@`. Toy expected results are written from those rules. T
 - score_raw.json: written with every reward (the toy reference and an empty delivery), matching
   the reward when recomputed from its components, and absent when no reward is written;
 - the shipped expected results (when staged): their pinned digest, clean projects clean,
-  counterparts failing, counterparts with more than eight errors, lints set to warn, no lineage
+  counterparts failing, at least three dense pairs (five to eight errors) in every area F1-F9,
+  counterparts with more than eight errors, lints set to warn, no lineage
   fields, accept-all and reject-all at most 0.02;
 - the working image: the examples ship as data only, with no runner and no comparison; the
   examples pin reproduces its own digest; the checking image records nothing and checks the
@@ -770,6 +771,19 @@ def check_shipped_gold():
             and p["broken"]["sig"]["errors"]
             for p in pairs
         ),
+    )
+    dense = {
+        f: sum(
+            1
+            for p in pairs
+            if p["area"] == f and 5 <= len(p["broken"]["sig"]["errors"]) <= 8
+        )
+        for f in rules.FAMILIES[1:10]
+    }
+    check(
+        "every area F1-F9 has at least three dense pairs (five to eight errors)",
+        min(dense.values()) >= 3,
+        json.dumps(dense),
     )
     many = [p for p in pairs if len(p["broken"]["sig"]["errors"]) > 8]
     check(
