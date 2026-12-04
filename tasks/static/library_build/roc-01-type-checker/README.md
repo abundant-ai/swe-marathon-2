@@ -846,3 +846,9 @@ changed, and the ten other fixes and `score_raw.json` stand as above.
   here carries both, and the platform task is named so). Its notes on the package cache, LLVM
   libraries, memory and cold-check speed are answered by the local builds and the gold run above.
   Bundle after the fixes: `5e47fc5ed5b6` (only `task.toml` and a `solve.sh` comment changed).
+- **Hygiene ruling (owner, relayed 2026-12-04):** SWE-M2 tasks follow this repository's
+  CONTRIBUTING (`authors` filled, the `swe-m2_<field>_<slug>` name); the Forge `TASK_HYGIENE`
+  file applies to Forge tasks only. Both items stay.
+- **Order changed:** v6 is uploaded before the clean-room probe, since baselines and the platform
+  verdict spend no model budget. Model trials still wait for all three: the probe under 0.40, an
+  accept verdict, and K-corr.
