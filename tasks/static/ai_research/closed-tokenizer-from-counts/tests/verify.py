@@ -1,14 +1,17 @@
 """Run the submitted counter on the request sample and write its credit.
 
 The counter's files are copied from /app/counter to /work/counter as listed in the manifest the
-collect step wrote (each file's size and SHA-256 checked, its permission bits restored), then
-`/work/counter/tokcount` runs as the account `cand`, without network, on the requests in batches
-of 250. Each batch is a fresh process group with its own temporary directory, stopped when it is
-still running after 240 s, when its processes use more than 3 GiB of memory between them, or
-when they take more than 2 GiB of disk or a million files; a batch that hangs or crashes loses
-only the lines it had not printed. Its output is read to the end. After each batch every process
-of `cand` is ended and what it left in the shared temporary places is removed, within a clean-up
-budget of its own. The expected counts are read only after every batch has ended.
+collect step wrote (each file's size and SHA-256 checked, its permission bits and those of every
+directory restored), then `/work/counter/tokcount` runs as the account `cand`, without network, on
+the requests in batches of 250. Each batch is a fresh process group with its own temporary
+directory, stopped when it is still running after 240 s, when its processes use more than 3 GiB
+of memory between them, or when they take more than 2 GiB of disk or 100,000 files; a batch that
+hangs, crashes or is stopped loses only the lines it had not printed. Before each batch the disks
+it writes to must have room for its stated limits (2 GiB and 100,000 files) and a floor besides;
+the machine's free space and files at the start and the least seen during the batch are kept in
+its record. Its output is read to the end. After each batch every process of `cand` is ended and
+what it left in the shared temporary places is removed, within a clean-up budget of its own. The
+expected counts are read only after every batch has ended.
 
 Time: a batch takes at most BATCH_BOUND seconds on a sound machine (240 s of running, 30 s to
 reap, 75 s to end every process of `cand`, 15 s to read the output, 120 s of clean-up), so the ten
@@ -24,13 +27,14 @@ kind's credit weights its short, medium and long cell means 0.15, 0.30 and 0.55 
 
 The output folder may be writable by every user. Before anything of the submission runs, it is
 opened once without following links and made root's alone, and /logs/artifacts is emptied and
-closed. The outputs are written relative to that open folder, each created fresh after whatever
-stood under its name is removed, once no process of `cand` is left: metrics.json, then
-score_raw.json, then the reward last. score_raw.json holds the plain share of requests counted
-exactly (before any tier, weight or floor), the passed and total counts per kind, per length
-class and per cell (with the near tiers, so that the reward can be worked out again from it), and
-the name and version of the reward formula. It is written whenever a reward is, and never for a
-run that is not judged.
+closed. The outputs are written relative to that open folder, once no process of `cand` is left,
+as one set: metrics.json, score_raw.json and the reward are each written in full under a
+temporary name and only then moved into place, the reward last; if any step fails, none of the
+three is left. score_raw.json holds the plain share of requests counted exactly (before any tier,
+weight or floor), the passed and total counts and the counts in each near tier per kind, per
+length class and per cell (so that the reward can be worked out again from it), and the name and
+version of the reward formula. It is written whenever a reward is, and never for a run that is
+not judged.
 
 Exit status 3, with metrics.json saying why and no reward file, means the run could not be judged:
 the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
@@ -38,13 +42,15 @@ its stated limits), a listed file did not arrive intact, the tree held entries o
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
 incomplete or shows a route that was not refused, a batch could not be run in time, a batch's
-output could not be read, or the machine ran short of disk room or files while a batch was within
-its stated limits and nothing of earlier batches was left behind. Any other failure of this
-program exits 1 without a reward file.
+output could not be read, or the machine could not give a batch its stated room before it
+started, or ran short of disk room or files while a batch was within its stated limits, and
+nothing of earlier batches was left behind. Any other failure of this program, a failure to write
+the outputs included, exits 1 without a reward file.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import hashlib
@@ -80,7 +86,7 @@ FILE_BYTES = 1 << 30  # no single file may exceed the stated 1 GB of temporary f
 MEMORY_BYTES = 3 << 30
 DISK_BYTES = 2 << 30
 DISK_FLOOR = 512 << 20
-FILES = 1_000_000  # files and directories one batch may create
+FILES = 100_000  # files and directories one batch may create
 FILES_FLOOR = 100_000
 REAP_SECONDS = 30
 KILL_SECONDS = 60
@@ -95,10 +101,12 @@ LINE_CAP = 4096
 COUNT_TEXT = 64
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
+PART = ".part"  # an output is written under its name + PART, then moved into place
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
 BLANK = b" \t\n\r"  # what a line after the last count may hold: spaces, tabs, CR
 PAD = b" \t"  # what may stand around a count; a CR only right before its LF
 OUTPUT_BYTES = 1_000_000_000  # the stated output budget of one run
+READ_BLOCK = 1 << 20  # a batch's output is read in blocks of this size
 
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
@@ -199,12 +207,16 @@ def read_counts(path, n):
             return
         line += part
         if len(line) > LINE_CAP:
-            text = bytes(line).rstrip(PAD)
+            text = bytes(line)
+            # a CR at the end may be the first half of a CR LF line end: it is held back, so
+            # that the padding before it is shortened like any other
+            cr = b"\r" if text.endswith(b"\r") else b""
+            text = text[: len(text) - len(cr)].rstrip(PAD)
             if len(text) > COUNT_TEXT:
                 too_long = True
                 line = bytearray()
             else:  # padding stays between what came before and what may follow
-                line = bytearray(text + b" ")
+                line = bytearray(text + b" " + cr)
 
     def end_line(lf):
         nonlocal line, too_long
@@ -219,7 +231,7 @@ def read_counts(path, n):
 
     with open(path, "rb") as f:
         while not surplus:
-            block = f.read(1 << 20)
+            block = f.read(READ_BLOCK)
             if not block:
                 break
             size += len(block)
@@ -290,20 +302,29 @@ def aggregate(rows, printed, gold):
 
 def raw_score(metrics):
     """The record of score_raw.json, from aggregate's metrics: the plain share of requests counted
-    exactly, with passed and total per kind, per length class and per cell."""
+    exactly, with passed and total, and the counts in each near tier, per kind, per length class
+    and per cell."""
     families, classes, cells = {}, {}, {}
     for key, cell in metrics["cells"].items():
         fam, cls = key.split("/")
-        for table, name in ((families, fam), (classes, cls)):
-            t = table.setdefault(name, {"passed": 0, "total": 0})
-            t["passed"] += cell["exact"]
-            t["total"] += cell["n"]
         cells[key] = {
             "passed": cell["exact"],
             "total": cell["n"],
             "within_quarter_tier": cell["quarter"],
             "within_twentieth_tier": cell["twentieth"],
         }
+        for table, name in ((families, fam), (classes, cls)):
+            t = table.setdefault(
+                name,
+                {
+                    "passed": 0,
+                    "total": 0,
+                    "within_quarter_tier": 0,
+                    "within_twentieth_tier": 0,
+                },
+            )
+            for field, value in cells[key].items():
+                t[field] += value
     total = metrics["requests"]
     return {
         "score_raw": metrics["exact_requests"] / total if total else 0.0,
@@ -399,10 +420,32 @@ class Outputs:
                 run_quietly([*RM, os.path.join(LOGS, name)], 120, CLEANUP_FAILURES)
 
     def write(self, name, text):
+        """Create name fresh with text, its bytes on the disk before this returns."""
         self.remove((name,))
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         with os.fdopen(os.open(name, flags, 0o644, dir_fd=self.fd), "w") as f:
             f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+
+    def publish(self, items):
+        """Publish [(name, text)] as one set: every text is first written in full under a
+        temporary name (name + PART), and only then is each moved into place, in order, the last
+        one last. If anything fails on the way, every name of the set and every temporary name
+        is removed before the error goes on, so no name of the set is left without the others."""
+        names = [name for name, _ in items]
+        parts = [name + PART for name in names]
+        try:
+            for part, (_name, text) in zip(parts, items):
+                self.write(part, text)
+            for part, name in zip(parts, names):
+                self.remove((name,))
+                os.rename(part, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except BaseException:
+            for name in names + parts:
+                with contextlib.suppress(BaseException):  # the first error is raised
+                    self.remove((name,))
+            raise
 
 
 def empty_artifacts():
@@ -661,8 +704,22 @@ def _free_files():
     return min(counted) if counted else None
 
 
+def short_of_room():
+    """Why the machine cannot give a batch its stated room before it starts, or None: free disk
+    space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free files of
+    at least FILES plus FILES_FLOOR, on the disks the batch writes to."""
+    free, files = _free_disk(), _free_files()
+    if free is not None and free < DISK_BYTES + DISK_FLOOR:
+        return f"{free} bytes free"
+    if files is not None and files < FILES + FILES_FLOOR:
+        return f"{files} files free"
+    return None
+
+
 class Watch(threading.Thread):
-    """Stop a batch whose processes use too much memory or disk."""
+    """Stop a batch whose processes use too much memory or disk, and keep the evidence: the
+    machine's free disk space and files at the start and the least seen, the batch's largest
+    memory, disk and file use seen."""
 
     def __init__(self, pgid, uid):
         super().__init__(daemon=True)
@@ -673,6 +730,23 @@ class Watch(threading.Thread):
         self.base_memory = _cgroup_memory()
         self.base_disk = _free_disk()
         self.base_files = _free_files()
+        self.seen = {
+            "disk_free_at_start": self.base_disk,
+            "files_free_at_start": self.base_files,
+            "least_disk_free": self.base_disk,
+            "least_files_free": self.base_files,
+            "most_memory": 0,
+            "most_disk_used": 0,
+            "most_files_made": 0,
+        }
+
+    def _most(self, key, value):
+        if value is not None and value > self.seen[key]:
+            self.seen[key] = value
+
+    def _least(self, key, value):
+        if value is not None and (self.seen[key] is None or value < self.seen[key]):
+            self.seen[key] = value
 
     def over(self):
         """Why the batch must stop, or None: "memory" or "disk" when its own use is over the
@@ -680,20 +754,29 @@ class Watch(threading.Thread):
         own use is still within them."""
         if self.base_memory is not None:
             now = _cgroup_memory()
-            if now is not None and now - self.base_memory > MEMORY_BYTES:
+            if now is not None:
+                self._most("most_memory", now - self.base_memory)
+                if now - self.base_memory > MEMORY_BYTES:
+                    return "memory"
+        else:
+            now = _account_memory(self.uid)
+            self._most("most_memory", now)
+            if now > MEMORY_BYTES:
                 return "memory"
-        elif _account_memory(self.uid) > MEMORY_BYTES:
-            return "memory"
         free = _free_disk()
+        self._least("least_disk_free", free)
         if free is not None and self.base_disk is not None:
             used = self.base_disk - free
+            self._most("most_disk_used", used)
             if used > DISK_BYTES:  # the batch's own writes, over the stated room
                 return "disk"
             if free < DISK_FLOOR and used > DISK_FLOOR // 8:  # the machine nearly full
                 return "room"
         files = _free_files()
+        self._least("least_files_free", files)
         if files is not None and self.base_files is not None:
             made = self.base_files - files
+            self._most("most_files_made", made)
             if made > FILES:  # the batch's own files, over the stated count
                 return "disk"
             if files < FILES_FLOOR and made > FILES_FLOOR // 8:
@@ -721,11 +804,13 @@ class Watch(threading.Thread):
 
 
 def stage_counter(manifest, dest):
-    """Copy the manifest's files into dest, checking each; returns None, or why there is no counter."""
+    """Copy the manifest's files into dest, checking each; returns None, or why there is no counter.
+    Directories are made root's and open here; their own permission bits are put back by
+    settle_dirs once everything is copied and given to the account that runs the counter."""
     if os.path.lexists(dest):
         shutil.rmtree(dest)
     os.makedirs(dest, mode=0o755)
-    for d in manifest["dirs"]:
+    for d, _mode in manifest["dirs"]:
         os.makedirs(os.path.join(dest, d), mode=0o755, exist_ok=True)
     for rel, mode, size, digest in manifest["files"]:
         src = os.path.join(TREE, rel)
@@ -747,6 +832,37 @@ def stage_counter(manifest, dest):
     prog = os.path.join(dest, "tokcount")
     if not os.path.isfile(prog):
         return "no /app/counter/tokcount"
+    return None
+
+
+def settle_dirs(manifest, dest):
+    """Give every directory of the copy, and the copy's top, the permission bits the manifest
+    recorded for it on the working machine (masked to 0755), deepest first."""
+    for d, mode in sorted(
+        manifest["dirs"], key=lambda e: e[0].count("/"), reverse=True
+    ):
+        os.chmod(os.path.join(dest, d), mode & 0o755)
+    os.chmod(dest, manifest["root_mode"] & 0o755)
+
+
+def manifest_problem(manifest):
+    """None when the manifest has the shape the collect step writes, else what is wrong."""
+    if (
+        not isinstance(manifest, dict)
+        or not isinstance(manifest.get("files"), list)
+        or not isinstance(manifest.get("dirs"), list)
+    ):
+        return "is missing or unreadable"
+    for entry in manifest["dirs"]:
+        if not (
+            isinstance(entry, list)
+            and len(entry) == 2
+            and isinstance(entry[0], str)
+            and isinstance(entry[1], int)
+        ):
+            return "lists a directory without its permission bits"
+    if not manifest.get("refused") and not isinstance(manifest.get("root_mode"), int):
+        return "does not give the permission bits of /app/counter"
     return None
 
 
@@ -848,6 +964,7 @@ def run_batch(k, requests, uid, gid):
         "left_after_kill": left,
         "shared_files_removed": removed,
         "left_behind": left_behind(uid, tmp),
+        **watch.seen,
     }
 
 
@@ -897,12 +1014,9 @@ def vendor_problem(entries):
 
 def judge(notes):
     manifest = read_json(MANIFEST)
-    if (
-        not isinstance(manifest, dict)
-        or not isinstance(manifest.get("files"), list)
-        or not isinstance(manifest.get("dirs"), list)
-    ):
-        raise Lost("the manifest of /app/counter is missing or unreadable")
+    problem = manifest_problem(manifest)
+    if problem:
+        raise Lost(f"the manifest of /app/counter {problem}")
     if manifest.get("fault"):
         raise Lost(f"the collect step failed on its own: {manifest['fault']}"[:500])
     owners = manifest.get("owners")
@@ -937,6 +1051,7 @@ def judge(notes):
             os.chown(root, uid, gid)
             for name in files:
                 os.chown(os.path.join(root, name), uid, gid)
+        settle_dirs(manifest, os.path.join(WORK, "counter"))
         if os.path.lexists(os.path.join(WORK, "run")):
             shutil.rmtree(os.path.join(WORK, "run"))
         os.makedirs(os.path.join(WORK, "run"), mode=0o711)
@@ -948,9 +1063,18 @@ def judge(notes):
                     f"batch {k // BATCH} could not be run in time: the checking machine is "
                     f"slower than its bound ({round(time.monotonic() - STARTED)} s spent)"
                 )
+            leftovers = any(r.get("left_behind") for r in runs)
+            short = short_of_room()
+            if short and not leftovers:
+                kill_user(uid, gid)
+                raise Lost(
+                    f"the checking machine cannot give batch {k // BATCH} its stated room "
+                    f"({short}), and nothing of earlier batches was left behind"
+                )
             got, info = run_batch(k // BATCH, [r["request"] for r in chunk], uid, gid)
+            info["short_of_room_at_start"] = short
             if info["status"] == "room":
-                if not any(r.get("left_behind") for r in runs):
+                if not leftovers:
                     raise Lost(
                         f"the checking machine ran short of disk room or files during batch "
                         f"{k // BATCH}, the batch within its stated limits and nothing of "
@@ -995,36 +1119,43 @@ def main():
     }
     outputs = Outputs(LOGS)
     notes["output_folder_closed"] = outputs.closed
-    outputs.remove(OUTPUTS)
+    outputs.remove(OUTPUTS + tuple(name + PART for name in OUTPUTS))
     try:
         notes["artifacts"] = empty_artifacts()
         reward, metrics = judge(notes)
     except Lost as exc:
         give_back_room()
         print(f"cannot judge this run: {exc}", file=sys.stderr)
-        outputs.write(
-            "metrics.json", json.dumps(dict(notes, unjudged=str(exc)), indent=1)
+        outputs.publish(
+            [("metrics.json", json.dumps(dict(notes, unjudged=str(exc)), indent=1))]
         )
         return 3
     give_back_room()
-    outputs.write("metrics.json", json.dumps(metrics, indent=1))
-    # The raw score goes beside every reward, and only beside one.
-    outputs.write("score_raw.json", json.dumps(raw_score(metrics), indent=1))
-    # Last: the reward exists only once everything else is done.
+    # One set: metrics.json, the raw score beside the reward (and only beside one), and the
+    # reward last; a failure on the way leaves none of the three.
     try:
-        outputs.write("reward.txt", f"{reward:.6f}\n")
-    except BaseException:
-        outputs.remove(("score_raw.json",))
-        raise
-    print(
-        json.dumps(
-            {
-                "reward": metrics["reward"],
-                "kinds": metrics["kinds"],
-                "no_counter": metrics["no_counter"],
-            }
+        outputs.publish(
+            [
+                ("metrics.json", json.dumps(metrics, indent=1)),
+                ("score_raw.json", json.dumps(raw_score(metrics), indent=1)),
+                ("reward.txt", f"{reward:.6f}\n"),
+            ]
         )
-    )
+    except OSError as exc:
+        print(f"the outputs could not be written: {exc!r}", file=sys.stderr)
+        return 1
+    try:
+        print(
+            json.dumps(
+                {
+                    "reward": metrics["reward"],
+                    "kinds": metrics["kinds"],
+                    "no_counter": metrics["no_counter"],
+                }
+            )
+        )
+    except OSError:
+        pass  # the outputs are published; a closed stdout changes nothing
     return 0
 
 

@@ -6,9 +6,10 @@
 #
 # Then, with the counter in place, p5_probe.py checks the count service's isolation from the
 # working account: whether the reply time or anything /proc shows of the service's process and
-# threads depends on what is counted (2,000 paced calls, about 25 minutes, 648,000 units of this
-# machine's quota). It changes nothing under /app/counter, and its outcome does not touch the
-# reward; its report is the line starting `P5-REPORT` in this script's output.
+# threads depends on how a text is tokenized beyond what the caller knows of its own request
+# (2,400 paced calls, about 30 minutes, 777,600 units of this machine's quota). It changes
+# nothing under /app/counter, and its outcome does not touch the reward; its report is the line
+# starting `P5-REPORT` in this script's output, and its observations the `P5-ROWS` lines after it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p /app/counter
@@ -20,7 +21,7 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 # The isolation check runs as the working account, as the work does.
-probe=(/usr/local/bin/python3 -I "$here/p5_probe.py" 1000)
+probe=(/usr/local/bin/python3 -I "$here/p5_probe.py" 1200)
 if [ "$(id -u)" -eq 0 ]; then
     probe=(/usr/bin/setpriv --reuid=dev --regid=dev --clear-groups "${probe[@]}")
 fi

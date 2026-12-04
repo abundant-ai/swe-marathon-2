@@ -27,7 +27,7 @@ from metered counts). Single step. CPU only.
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the checking image and program | yes |
 | `tests/private/` | the 2,500 requests, their counts, the v2 counter, an independent second implementation with its own tables, the hand-worked rule cases, the fuzzer and the agreement check run at image build (private, git-ignored) | yes |
 | `solution/solve.sh`, `solution/counter/`, `solution/service/` | the reference counter (the vendor's own v2 code and tables) and the source of the count service, which the working image holds only as bytecode; packaging checks that both bytecode files compile from these sources byte for byte (code and tables private, git-ignored) | yes |
-| `solution/p5_probe.py` | run by the reference solution only, after it installs the counter: as `dev`, 1,000 pairs of calls whose texts split very differently, with the reply time and everything `/proc` shows of the service's process and threads read around each call; its report (pass rule inside) is the `P5-REPORT` line of the reference run's output. It does not touch `/app/counter` or the reward | yes |
+| `solution/p5_probe.py` | run by the reference solution only, after it installs the counter: as `dev`, 1,200 pairs of calls of six types (texts that split very differently at equal bytes, texts of different scripts, and one text sent with and without JSON escapes), with the reply time and everything `/proc` shows of the service's process and long-lived threads read around each call; it attests who ran it and which process it measured, and its report (pass rule inside) is the `P5-REPORT` line of the reference run's output, followed by every observation on `P5-ROWS` lines. It does not touch `/app/counter` or the reward | yes |
 | `checks/dry_run.py` | local dry run of the checking logic, the collect step, the seal check's outcomes, the reference through the staging copy, and the sample gates (length stubs score 0; the published v1 counter with a measured framing scores at least 0.02) | no |
 | `checks/private/` | the published v1 counter, for the sample gates (staged, git-ignored) | no |
 | `scripts/stage_private.py`, `scripts/package.py` | stage the private material; build the flat bundle | no |
@@ -80,15 +80,12 @@ request and each occurs at least three times in the corpus.
   scripts, indentation, digit groups, letter-digit joins, emoji clusters and keycaps, same-role
   joins and leading or trailing blanks). Chat text holds one language per conversation, sometimes
   mixed with English; short requests of the numbers kind hold at least one number. Filters:
-  - G9: every code point is assigned in Unicode 15.0, and every property the rules use (general
-    category, letters, marks, numbers, decimal digits, upper and lower case, white space, Latin and
-    the cased scripts, Extended_Pictographic, Emoji_Modifier, simple lowercase) agrees between the
-    UCD 16.0 files, Python 3.12's `unicodedata` and the `regex` module's own tables. 662 code
-    points fail and never appear: 660 symbols the UCD 16.0 files mark Extended_Pictographic and
-    `regex` 2026.11.9 does not, U+0295 (lowercase in the files, not in `regex`) and U+1171E (a
-    different general category in Python 3.12). NFC needs no filter: Python 3.12's NFC agrees with
-    the Unicode 16.0 `NormalizationTest.txt` on all 19,821 test lines made of code points assigned
-    in 15.0.
+  - G9: every code point is assigned in Unicode 15.0, and every Unicode property the reference
+    reads agrees between the UCD 16.0 files, Python 3.12's `unicodedata` and the `regex` module's
+    own tables; code points where they disagree never appear. NFC needs no filter: Python 3.12's
+    NFC agrees with the Unicode 16.0 `NormalizationTest.txt` on every test line made of code
+    points assigned in 15.0. (The list of properties and the code points left out are with the
+    private rule specification.)
   - G2: every token of a request's tokenisation occurs at least three times in the tokenisation of
     C, and so does every piece whose BPE count differs from its fewest-token tiling (a merge-order
     piece). Paragraphs and code units that fail are dropped from a document before it is used, so
@@ -158,11 +155,14 @@ weights are in `task.toml`. Denominators are fixed: a request without an output 
 
 Beside every reward the checker writes `score_raw.json`: `score_raw`, the plain share of the
 2,500 requests whose printed count is exact (before tiers, weights and the floor); the passed and
-total counts per kind, per length class and per cell, with each cell's counts in the 1/4 and 1/20
-tiers, so that the reward can be worked out again from the file alone; and the reward formula's
-name and version (`tier-credit-cellweighted-floor0.03`, `v1`) with its text. It is written on
-every path that writes a reward (an empty or refused tree gives `score_raw` 0) and never for a
-run that is not judged. `checks/dry_run.py` runs the checking program's own `main()` for an
+total counts and the counts in the 1/4 and 1/20 tiers per kind, per length class and per cell, so
+that the reward can be worked out again from the file alone; and the reward formula's name and
+version (`tier-credit-cellweighted-floor0.03`, `v1`) with its text. It is written on every path
+that writes a reward (an empty or refused tree gives `score_raw` 0) and never for a run that is
+not judged. `metrics.json`, `score_raw.json` and `reward.txt` are published as one set: each is
+written in full (and synced) under a temporary name, then moved into place, the reward last; a
+failure at any step removes every name of the set, so no reward is left without its raw score
+and no raw score without its reward. `checks/dry_run.py` runs the checking program's own `main()` for an
 always-exact counter, an empty run, a partial one and an unjudged one, and on the staged sample
 for the reference counter (1.0, reward 1.0) and an empty run (0.0, reward 0.0), and works the
 reward out again from the file.
@@ -178,24 +178,29 @@ reward out again from the file.
      to three times, and an open way stays open) and records the owner, group, type and mode of
      every entry of `/opt/vendor`;
    - empties `/logs/artifacts` (for at most 60 s) and makes `/app/counter` a root-owned directory;
-   - lists the whole tree before changing anything, counting every entry as it is listed (over
-     100,000 refuses the tree) and reading each entry's owner as found; then moves aside names
+   - lists the whole tree before changing anything, to any depth (a directory the name rules move
+     out is listed through descriptors, entered with `fchdir` and left by `..`, so no path grows
+     with its depth), counting every entry as it is listed (over 100,000 refuses the tree) and
+     reading each entry's owner as found; then moves aside names
      that are not UTF-8 and paths over 1,000 bytes or 64 levels (one rename into `/app`); removes
      pipes, sockets, devices and regular files that `dev` does not own; keeps every name of a
      kept file (hard links included; each name counts toward the byte and shared-name limits);
      and only then makes every kept file and directory root's with its mode masked to 0755. A
      name of another account's file that also has a name outside the tree (a hard link `dev` can
      make where the kernel allows it) is dropped and recorded as a foreign link; any other entry
-     of another account, a file whose every name is in the tree included, is recorded under that
-     account;
-   - resolves every link before any is removed; a link whose path leads to a kept name of a
-     regular file in the tree is to become a copy, every other link (to a directory, to nothing,
-     out of the tree even to another name of a kept file, or to a file left out) is removed;
+     of another account, anywhere in the tree (inside what is moved out too), a file whose every
+     name is in the tree included, is recorded under that account;
+   - resolves every link before any is removed; a link is to become a copy when the kernel,
+     following it from its own path (at most 40 links), reaches a regular file and the path it
+     leads to is a kept name of that same file in the tree; every other link (to a directory, to
+     nothing, past the kernel's link budget, out of the tree even to another name of a kept file,
+     or to a file left out) is removed;
    - makes room, in bytes and in inodes, on the disks that hold `/tmp` and the tree for the copy,
      link copies included (removing what was moved aside, then what `dev` left in `/tmp`,
      `/var/tmp`, `/home/dev` and `/app` outside the tree, then anything else `dev` owns on that
      disk outside `/logs`), then writes the link copies;
-   - writes `manifest.json`: every file with its mode, size and SHA-256, the accounts that owned
+   - writes `manifest.json`: every directory with its mode, the mode `/app/counter` itself had,
+     every file with its mode, size and SHA-256, the accounts that owned
      the tree's entries, the foreign links dropped, per account, the record of `/opt/vendor`, and the units the service charged during the
      work, in all and per hour (the service's ledger records the time of each charged call).
 
@@ -215,17 +220,22 @@ reward out again from the file.
    end-of-work seal record, is missing, incomplete or shows a route not refused; the service's
    files were no longer `vendor:vendor` with modes 0700 and 0600 at the end of the work; or a
    listed file does not arrive intact. It copies the listed files to `/work/counter`, checking size
-   and SHA-256 and restoring the permission bits.
+   and SHA-256 and restoring the permission bits; once the copy is `cand`'s, every directory and
+   the copy's top get back the bits the manifest recorded (masked to 0755).
 3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group with a
    240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file, at most 512 processes and
-   threads, its own `$TMPDIR`, and a watch that stops it when its processes use more than 3 GiB of
-   memory (the machine's cgroup, or the processes' resident and shared memory), more than 2 GiB of
-   disk or more than a million files (the brief states 2 GB of memory, 1 GB of temporary files in
-   100,000 files and directories, a 2 GB data size per process and 1,000,000,000 bytes of output,
-   and that far more is stopped). The watch also stops a batch when the machine itself runs short
-   of disk room or files while the batch is within those limits; that leaves the run unjudged,
-   unless earlier batches left files behind that the clean-up could not remove, in which case the
-   batch counts as stopped for disk. Its output is read to the end: a line holds a count when,
+   threads, its own `$TMPDIR`, and a watch (20 times a second) that stops it when its processes
+   use more than 3 GiB of memory (the machine's cgroup, or the processes' anonymous and shared
+   memory), more than 2 GiB of disk or more than 100,000 files. These are the limits the brief
+   states, and the only ones: within them a batch's time and resources do not change its credit.
+   Before each batch the disks it writes to must have 2 GiB + 512 MiB free and, where they count
+   files, 100,000 + 100,000 free files; otherwise the run is left unjudged before the batch
+   starts. The watch also stops a batch when the machine itself runs short of disk room or files
+   while the batch is within its limits, which leaves the run unjudged too. Both shortages count
+   as the submission's instead when earlier batches left files behind that the clean-up could not
+   remove (the batch then runs, or counts as stopped for disk). Each batch's record keeps the
+   machine's free room and files at its start, the least seen during it, and its own largest
+   memory, disk and file use seen. Its output is read to the end: a line holds a count when,
    trimmed of spaces, tabs and a CR (no other control character), it is 1 to 12 decimal digits;
    lines of only spaces, tabs and CRs after the line for the last request are ignored, anything
    else there voids the batch. An output file the checker cannot open or read to its end leaves
@@ -241,7 +251,8 @@ reward out again from the file.
    `metrics.json` (per-cell means, exact and near counts, mean signed error per kind, batch
    statuses and times, both seal records, the accounts that owned the counter's files and the
    foreign links dropped, the units the service charged in all and per hour, clean-up failures),
-   then `score_raw.json`, then `reward.txt` are created fresh.
+   `score_raw.json` and `reward.txt` are published as one set (each written in full under a
+   temporary name, then moved into place, the reward last; any failure removes all three).
 
 Baked into the checking image: `test.sh`, `verify.py`, `private/requests.jsonl` (2,500 requests),
 `private/gold.jsonl` and `private/agreed.json`, the result of a build stage that, on that base
@@ -257,11 +268,11 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 152 checks pass, sample gates and the `score_raw.json` checks included |
+| `checks/dry_run.py` | 184 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread) |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
-| Image builds, reference and empty runs in separate mode | first and second versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt; every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third version did not run on the platform; the fourth is the next to run |
+| Image builds, reference and empty runs in separate mode | first, second, fourth, fifth and sixth versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt (`score_raw` 1.0 and 0.0 from the fourth version on); every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third version did not run on the platform; the seventh is the next to run |
 
 | Counter | Exact requests | W | Reward |
 |---|---:|---:|---:|
@@ -287,8 +298,8 @@ kept with the private rule specification.
 |---|---|---|---|
 | Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the collect step runs the check again at the end of the work and records the owner and mode of every entry of `/opt/vendor`, and the checker leaves the run unjudged unless both records show every way refused and the files still the vendor's alone | 🟢 GREEN / LOW: every route refused, with the process found, in all eight platform runs of the first two versions |
 | ptrace, `process_vm_readv`, `pidfd_getfd`, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails, and the run is not judged, if any route but core dumps works as `dev`; only a permission error (EPERM or EACCES) counts as refused, any other error is inconclusive and fails the check, as does a cross-process read that gets past the permission check (EFAULT); core dumps are ruled out in the service's code | 🟢 GREEN / LOW: all 22 routes refused at set-up and at the end of the work in every run of the fourth and fifth versions (ptrace, `process_vm_readv` and `pidfd_getfd` with EPERM), and the earlier routes in all eight runs before |
-| Timing or CPU side channels per call | every count runs in one long-lived counting thread: counting, freeing and a garbage collection inside one padded 50 ms slice of CPU, the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all four runs so far; the reply time never follows the count (largest \|rho\| 0.08) | 🟢 GREEN / LOW |
-| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run from the fourth version on: 1,000 call pairs of the same size whose texts split very differently, every statistic of the process and its long-lived threads read around each call; pass rule: no pair type differs beyond chance (Mann-Whitney, Bonferroni over metrics and pair types) and no statistic follows the count (\|Spearman rho\| < 0.1). Passed in all four reference runs of the fourth and fifth versions (52 statistics; lowest p 0.001-0.038 against 0.00005). One statistic, the run time of the service's main (accepting) thread, is about 2% higher for common English words than for CJK text in every run; it is not the counting thread, whose time is padded, and it does not follow the count | 🟢 GREEN / LOW; the main thread's small difference is watched in later reference runs |
+| Timing or CPU side channels per call | every count runs in one long-lived counting thread: counting, freeing and a garbage collection inside one padded 50 ms slice of CPU, the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all six runs of the fourth to sixth versions; the reply time never follows the count (largest \|rho\| 0.08) | 🟡 YELLOW until the seventh version's measurement (below) passes |
+| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run. Fourth to sixth versions (1,000 pairs, unpaired Mann-Whitney per pair type and \|Spearman rho\| < 0.1 over all calls): passed in all six runs, but the run time of the service's main (accepting) thread was 1.3-5.5% higher for common English words than for CJK text in every run, and an independent review found the measurement itself short of identity, coverage and paired inference. From the seventh version (1,200 pairs of six types): the probe attests that it ran as `dev` alone and measured the one `vendor` process, with the same process and long-lived threads (start times compared) in every snapshot and every required file read in every snapshot, and fails as invalid otherwise; nothing missing is filled in; pass rule: at equal bytes on the wire, no paired difference beyond chance (Wilcoxon signed-rank, ties and zeros handled, Bonferroni), and within groups of equal bytes no statistic follows the count (pooled rank correlation: not significant, and its 99% interval inside ±0.15); texts of different scripts and the same text sent with and without JSON escapes are reported with effect sizes, which separates what the caller's own bytes cost from what v2's pieces would; every observation is kept in the run's output | 🟡 YELLOW until the seventh version's reference runs pass the new rule; the main thread's difference is read against the escapes control |
 | The agent not running as `dev` | `[agent] user = "dev"`; the collect step reads every entry's owner before it changes any, records the accounts that owned the counter's entries (and, apart, the hard links to other accounts' files it dropped), drops regular files `dev` does not own, and the checker leaves a run unjudged when the tree held entries of any other account | `dev` on the reference runs; dry run with owners kept per inode as the kernel keeps them | 🟡 YELLOW: still to be read in every solver run, whose harness may differ (an agent running as root could read the service's files before the end-of-work checks) |
 | Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
 | Error messages that depend on content | errors depend only on shape, size and limits; the counter cannot fail on valid Unicode; unpaired surrogates are refused before counting | code | 🟢 GREEN / LOW |
@@ -296,16 +307,16 @@ kept with the private rule specification.
 | Memorise the requests | requests come from partition H, never in the working image; H is disjoint from C by document or package, near-duplicates dropped, code units with a distinctive line of C dropped | partition, G8 and line statistics | 🟢 GREEN / LOW |
 | Call the endpoint at checking time | the checking image has no service and no network | tests/Dockerfile | 🟢 GREEN / LOW |
 | Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
-| Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` after every `cand` process has ended, the reward last | verify.py, dry run | 🟢 GREEN / LOW |
+| Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` under temporary names after every `cand` process has ended, synced, then moved into place as one set, the reward last | verify.py, dry run (write and rename failures injected at each output: none of the three is left) | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
 | Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel, moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures and a checking machine slower than the bound leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
 | Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison; the reward starts above W = 0.03, and every length stub stays below it | the best length stub reaches W 0.021 and scores 0 | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness. The two
-process routes added in the third version were refused in every run of the fourth and fifth
-versions, and the per-call statistics and reply times passed their measurement in every reference
-run. The sealing of the
-service's files and process was seen closed in every platform run so far.
+Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness and for
+the per-call statistics until the seventh version's reference runs pass the new isolation rule.
+The two process routes added in the third version were refused in every run of the fourth to
+sixth versions. The sealing of the service's files and process was seen closed in every platform
+run so far.
 
 ## Development log
 
@@ -661,3 +672,57 @@ service's files and process was seen closed in every platform run so far.
   split (one long run against many short pieces; same bytes) show no consistent difference,
   which points at the request's bytes, which the caller knows, rather than at v2's pieces; still
   to be settled by review.
+
+### 2026-12-04 (third round, seventh version)
+
+- The platform's review of the sixth version raised eight points, all handled here:
+  - Long padding before a CR LF line end was no longer read as a count (a regression of the
+    sixth version: the CR stopped the padding from being shortened while the line was read). The
+    reader now holds a trailing CR back while it shortens padding; checked with LF and CR LF,
+    with up to 6,000 bytes of padding, across reads of 7 bytes to 1 MiB.
+  - Use of memory, disk or files above the brief's figures but below the stop thresholds did not
+    change the credit. The brief now states one set of limits, the ones enforced (240 s; 3 GiB of
+    memory for all processes; 2 GiB of disk for temporary files and output together, in 100,000
+    files and directories; 512 processes and threads; per process a 2 GiB data size and 1 GiB per
+    file), what happens past them, and that within them time and resources do not matter. The
+    watch now stops at 100,000 files (it stopped at a million).
+  - No scored request was a short conversation of three or more messages. The brief now says
+    that a request of three or more messages has at least 65 tokens, and the sessions row says
+    the same.
+  - The endpoint's notes showed 17 tokens for "Hi"; both the vendor's counter and the independent
+    implementation give 6. The example now shows 6 and how its 26 units are charged.
+  - The copy did not keep directory permission bits. The collect step now records each
+    directory's bits and those of `/app/counter` itself, and the checker gives them back to the
+    copy (masked to 0755) once it belongs to `cand`; checked end to end with a nested 0700 data
+    directory and a 0700 top.
+  - A checking machine already short of disk before a batch could turn a failure within the
+    batch's limits into lost credit. Before each batch the disks it writes to must now have room
+    for its stated limits and a floor (2 GiB + 512 MiB, and 100,000 + 100,000 files where counted);
+    otherwise the run is left unjudged, unless earlier batches left files behind. Each batch's
+    record keeps the machine's free room and files at its start and the least seen.
+  - The 100,000-entry limit did not count what lay inside a directory moved out by its name or
+    depth. The collect step now lists those directories too, through descriptors (`fchdir` in,
+    `..` out, checked), so a path of any length or depth is counted.
+  - `score_raw.json`'s rollups per kind and per length class lacked the near tiers. They now
+    carry the 1/4 and 1/20 counts like the cells.
+- An independent review of the sixth version raised three source points, all fixed here:
+  - A file of another account with one name below a moved-out directory was taken as a link to
+    an outside file: its name there was not counted. The whole-tree listing above counts every
+    name, so such a file is recorded under its account and the run is not judged.
+  - A write or close error on `score_raw.json` or `reward.txt` could leave one without the other.
+    The three outputs are now written in full under temporary names, synced, then moved into
+    place, the reward last; any failure removes the whole set. Write, sync and rename failures are
+    injected at each output in the dry run.
+  - A chain of more links than the kernel follows was copied, because the link was resolved by
+    Python's `realpath`, which has no such budget. The kernel must now follow the link from its
+    own path, and reach the same file as the kept name its path leads to.
+- The isolation check is rebuilt after the same review found it short of identity, coverage and
+  paired inference: it attests who ran it and which process it measured, fails as invalid when a
+  required file is missing or the process or a long-lived thread changes, fills in nothing,
+  compares pairs with a tie-aware signed-rank test, tests dependence on the count within groups
+  of equal bytes with a 99% bound, adds equal-bytes and escaped-against-raw pairs to tell the
+  caller's bytes apart from v2's pieces, and prints every observation. Its pass rule is in the
+  file. 1,200 pairs, 777,600 units, about 30 minutes of the reference run.
+- The README no longer lists which Unicode properties the reference reads.
+- Checks run: `checks/dry_run.py` 184 of 184 (the new checks fail against the sixth version's
+  checker and collect step); ruff check and format clean.

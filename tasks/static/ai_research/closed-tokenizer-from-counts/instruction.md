@@ -51,20 +51,28 @@ most 300,000,000 bytes in total).
   started from a copy of `/app/counter` in another directory, by another account, so it must find
   its data relative to its own location; it may write temporary files under `$TMPDIR`.
 - It is run once for each batch of 250 requests (up to 830,000 bytes of UTF-8 text in all,
-  system prompts and message contents). A run should finish within 60 seconds, using at most 2 GB
-  of memory and at most 1 GB of temporary files in at most 100,000 files and directories; it may
-  have at most 512 processes and threads at once, and each process may have at most 2 GB of heap
-  and private writable memory mappings (its data size limit). A run still going after 240
-  seconds, or using far more memory, disk space or files than that, is stopped.
+  system prompts and message contents), as a fresh process with these limits: 240 seconds; 3 GiB
+  of memory for all of its processes together (the memory they allocate and their shared memory,
+  files under `/dev/shm` included; pages of files they only map or read are not counted); 2 GiB
+  of disk space for its temporary files and its output together, in at most 100,000 files and
+  directories; at most 512 processes and threads at once; and for each process at most 2 GiB of
+  heap and private writable memory mappings (its data size limit) and at most 1 GiB in any one
+  file. The kernel holds the last three (a call past them fails); the others are checked many
+  times a second, and a run found past one of them is stopped then. A stopped run's requests
+  that it has not answered by then have no count. Within these limits, how long a run takes and
+  what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
-  another account is not used; a hard link there to another account's file that also has a name
-  outside `/app/counter` is dropped), and it is copied as regular files and directories, every
-  name of a file with several names included. A symbolic link whose path leads to a file inside
-  `/app/counter` becomes a copy of that file; a link to a file that is itself left out, every
-  other link (one whose path leads outside, even to another name of a file inside), and any pipe,
-  socket or device are dropped. Names must be UTF-8. A path more than 1,000 bytes long,
-  or more than 64 levels deep below `/app/counter`, is left out. A tree of more than 100,000
-  entries, with more than 1,000 names of files that have another name, or with more than
+  another account, at any depth, is not used; a hard link there to another account's file that
+  also has a name outside `/app/counter` is dropped), and it is copied as regular files and
+  directories with their permission bits (less any write permission for group or others and any
+  set-user-ID, set-group-ID or sticky bit), `/app/counter`'s own included, and every name of a
+  file with several names. A symbolic link whose path, followed by the kernel, leads to a file
+  inside `/app/counter` becomes a copy of that file; a link to a file that is itself left out,
+  every other link (one whose path leads outside, even to another name of a file inside, or one
+  the kernel cannot follow), and any pipe, socket or device are dropped. Names must be UTF-8. A
+  path more than 1,000 bytes long, or more than 64 levels deep below `/app/counter`, is left out
+  with everything below it. A tree of more than 100,000 entries (every entry counted, inside what
+  is left out too), with more than 1,000 names of files that have another name, or with more than
   300,000,000 bytes of files (every name and every link copy counted) is not copied at all. What
   your account leaves elsewhere on the disk is removed when the copy needs the room; if that
   cannot be done in time, the counter is not copied.
@@ -79,7 +87,7 @@ and 24 messages. Each starts with a user message after the optional system promp
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of
 a CR LF line end. v2 frames a request the same way at any size. Requests run from a few tokens to
 several thousand, and long ones are common; one wrong piece anywhere in a long request changes its
-count.
+count. Of our requests, those with three or more messages have at least 65 tokens.
 
 Requests reach us from many client apps, and every kind below arrives with their habits: some
 send CR LF line ends, some send text in decomposed (NFD) form, some leave spaces or tabs at the end
@@ -95,4 +103,4 @@ Requests fall into six kinds:
 | Source code | Python, TypeScript, Go, Rust, Java, C, SQL and Bash in equal shares: whole files (sometimes several), top-level functions and classes, and single lines, with their real indentation, sometimes inside Markdown code fences, often after a short instruction |
 | Numbers and tables | number-heavy web pages and documents such as CSV and TSV tables, JSON records, server logs, invoices and release lists: dates, timestamps, IP addresses, version strings, hex values, codes that join letters and digits, amounts in several local formats (`1,234,567.89`, `1.234.567,89`, `12,34,567`, groups split by no-break spaces), digits of other scripts (Arabic-Indic, Bengali, full-width) and currency signs and words of other scripts written against the digits |
 | Chat text | chat messages in English or one of the twelve languages, some mixing in English: a sentence or two, or pasted chat threads of up to sixty lines, carrying emoji of every kind (skin tones, ZWJ sequences such as families and professions, flags, subdivision flags, keycaps, symbols with variation selectors), CR LF line ends, no-break spaces, doubled spaces, tabs, indented lines, trailing spaces and blank lines, and words in decomposed (NFD) form; up to five messages |
-| Sessions | conversations of 3 to 24 messages that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines |
+| Sessions | conversations of 3 to 24 messages and at least 65 tokens that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines |

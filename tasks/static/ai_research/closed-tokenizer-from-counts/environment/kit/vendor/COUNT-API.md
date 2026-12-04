@@ -65,9 +65,9 @@ its size and the limits, never on what the text says.
 
 ```
 $ curl -s -X POST http://127.0.0.1:8471/v1/count -d '{"messages":[{"role":"user","content":"Hi"}]}'
-{"input_tokens": 17}
+{"input_tokens": 6}
 $ curl -s http://127.0.0.1:8471/v1/quota
 {"remaining": 1499974}
 ```
 
-(The token figure above is illustrative; run the call to see the real one.)
+The call costs 24 + 2 = 26 units: the quota read after it shows 1,500,000 - 26.

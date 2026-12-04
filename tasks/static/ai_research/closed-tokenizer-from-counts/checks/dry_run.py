@@ -161,6 +161,46 @@ def parsing(v):
             read(b"5\n21\r", 2) == [5, None],
             "a last line ending in a lone CR is no count",
         )
+        long_pad = (
+            b"21"
+            + b" " * 4094
+            + b"\r\n"
+            + b"22"
+            + b" " * 5000
+            + b"\r\n"
+            + b"\t" * 6000
+            + b"23"
+            + b" \t" * 3000
+            + b"\r\n"
+            + b"24"
+            + b" " * 5000
+            + b"\n"
+        )
+        bad_pad = (
+            b"31"
+            + b" " * 5000
+            + b"\r"
+            + b" " * 5000
+            + b"\n"
+            + b"32"
+            + b" " * 5000
+            + b"\r\r\n"
+            + b"33"
+            + b" " * 5000
+            + b"4\r\n"
+        )
+        block = v.READ_BLOCK
+        try:
+            for size in (1 << 20, 7, 4093, 4096, 4097, 4099, 5003):
+                v.READ_BLOCK = size
+                check(
+                    read(long_pad, 4) == [21, 22, 23, 24]
+                    and read(bad_pad, 3) == [None, None, None],
+                    f"long padding before a CR LF or an LF is still a count, a CR not right "
+                    f"before its LF still is not (blocks of {size} bytes)",
+                )
+        finally:
+            v.READ_BLOCK = block
         cap = v.OUTPUT_BYTES
         v.OUTPUT_BYTES = 12
         try:
@@ -353,6 +393,17 @@ def raw_matches(status, files, rows, want_raw, want_reward, what):
             and sum(f["total"] for f in fams.values()) == len(rows)
             and sum(f["passed"] for f in fams.values()) == raw["passed"]
             and sum(c["passed"] for c in raw["classes"].values()) == raw["passed"]
+            and all(
+                sum(c[k] for c in raw["cells"].values())
+                == sum(f[k] for f in fams.values())
+                == sum(c[k] for c in raw["classes"].values())
+                for k in (
+                    "passed",
+                    "total",
+                    "within_quarter_tier",
+                    "within_twentieth_tier",
+                )
+            )
             and raw["formula"] == "tier-credit-cellweighted-floor0.03"
             and raw["formula_version"] == "v1"
             and abs(reward - want_reward) < 1e-6  # reward.txt has six decimals
@@ -362,7 +413,8 @@ def raw_matches(status, files, rows, want_raw, want_reward, what):
     check(
         ok,
         f"{what}: score_raw.json is written beside the reward, score_raw {want_raw} matches "
-        f"the exact requests, and the reward ({want_reward}) follows from its counts",
+        f"the exact requests, the kind and class rollups carry the cells' exact and near "
+        f"counts, and the reward ({want_reward}) follows from its counts",
     )
 
 
@@ -405,6 +457,113 @@ def score_raw_file():
     )
 
 
+class FaultyOs:
+    """`os` for the checking program, failing one step of writing its outputs with EIO:
+    ("sync", name) when the bytes of `name` are made durable (where a late write or close error
+    shows), or ("rename", name) when `name` is moved into place."""
+
+    def __init__(self, step, name):
+        self.step, self.name = step, name
+        self.names = {}  # descriptor: the output name it was opened for
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+    def open(self, path, flags, *a, **k):
+        fd = os.open(path, flags, *a, **k)
+        if isinstance(path, str):
+            self.names[fd] = path
+        return fd
+
+    def fsync(self, fd):
+        if self.step == "sync" and self.names.get(fd) == self.name:
+            raise OSError(5, "Input/output error (injected)")
+        return os.fsync(fd)
+
+    def rename(self, src, dst, *a, **k):
+        if self.step == "rename" and src == self.name:
+            raise OSError(5, "Input/output error (injected)")
+        return os.rename(src, dst, *a, **k)
+
+
+def publication_faults():
+    """The outputs are one set: a failure while any of them is written or moved into place leaves
+    none of metrics.json, score_raw.json and the reward (and no temporary name), and the program
+    exits 1; a failure after the set is in place changes nothing."""
+    rows = [{"id": f"r{k}", "family": f, "cls": c} for k, (f, c) in enumerate(CELLS)]
+    gold = {r["id"]: 100 for r in rows}
+
+    def judged(v, notes):
+        reward, metrics = v.aggregate(rows, dict(gold), gold)
+        metrics.update(no_counter=None, **notes)
+        return reward, metrics
+
+    published = {"metrics.json", "score_raw.json", "reward.txt"}
+    for step, name in (
+        (None, None),
+        ("sync", "metrics.json.part"),
+        ("sync", "score_raw.json.part"),
+        ("sync", "reward.txt.part"),
+        ("rename", "score_raw.json.part"),
+        ("rename", "reward.txt.part"),
+    ):
+        v = load(f"verify_fault_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        with tempfile.TemporaryDirectory() as d:
+            logs = Path(d) / "logs"
+            logs.mkdir()
+            for stale in ("score_raw.json", "reward.txt", "reward.txt.part"):
+                (logs / stale).write_text("stale")
+            v.LOGS = str(logs)
+            v.ARTIFACTS = str(Path(d) / "artifacts")
+            v.ROOM = str(Path(d) / "room")
+            v.RM = PORTABLE_RM
+            v.protect_self = lambda: False
+            v.become_subreaper = lambda: False
+            v.reserve_room = lambda: False
+            v.judge = lambda notes, v=v: judged(v, notes)
+            if step:
+                v.os = FaultyOs(step, name)
+            try:
+                status = v.main()
+            finally:
+                v.os = os
+            left = set(os.listdir(logs))
+        if step is None:
+            check(
+                status == 0 and left == published,
+                "clean control: metrics.json, score_raw.json and the reward are published, "
+                "stale and temporary names gone",
+            )
+        else:
+            check(
+                status == 1 and not left,
+                f"an I/O error when {name} is {'made durable' if step == 'sync' else 'moved into place'}: "
+                f"no output is left (exit 1, no reward and no score_raw.json)",
+            )
+    v = load(f"verify_fault_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        logs = Path(d) / "logs"
+        logs.mkdir()
+        v.LOGS = str(logs)
+        v.ARTIFACTS = str(Path(d) / "artifacts")
+        v.ROOM = str(Path(d) / "room")
+        v.RM = PORTABLE_RM
+        v.protect_self = lambda: False
+        v.become_subreaper = lambda: False
+        v.reserve_room = lambda: False
+        v.judge = lambda notes: judged(v, notes)
+
+        def closed_stdout(*_a, **_k):
+            raise BrokenPipeError(32, "Broken pipe (injected)")
+
+        v.print = closed_stdout
+        status = v.main()
+        check(
+            status == 0 and set(os.listdir(logs)) == published,
+            "a failure after the set is in place (a closed stdout) leaves the set whole",
+        )
+
+
 def staging(v):
     with tempfile.TemporaryDirectory() as d:
         tree = Path(d) / "counter"
@@ -417,7 +576,7 @@ def staging(v):
             files.append([rel, mode, len(data), hashlib.sha256(data).hexdigest()])
         v.TREE = str(tree)
         dest = Path(d) / "work" / "counter"
-        why = v.stage_counter({"dirs": ["lib"], "files": files}, str(dest))
+        why = v.stage_counter({"dirs": [["lib", 0o755]], "files": files}, str(dest))
         check(
             why is None and (dest / "lib" / "data.bin").read_bytes() == b"\x00\x01",
             "listed files are copied",
@@ -428,7 +587,7 @@ def staging(v):
         )
         bad = [files[0], ["tokcount", 0o755, 3, files[1][3]]]
         try:
-            v.stage_counter({"dirs": ["lib"], "files": bad}, str(dest))
+            v.stage_counter({"dirs": [["lib", 0o755]], "files": bad}, str(dest))
             lost = False
         except v.Lost:
             lost = True
@@ -437,7 +596,9 @@ def staging(v):
             "a file that differs from its manifest line means the run cannot be judged",
         )
         (tree / "tokcount").unlink()
-        why = v.stage_counter({"dirs": ["lib"], "files": [files[0]]}, str(dest))
+        why = v.stage_counter(
+            {"dirs": [["lib", 0o755]], "files": [files[0]]}, str(dest)
+        )
         check(why == "no /app/counter/tokcount", "no program: no counter")
 
 
@@ -499,9 +660,11 @@ def watch(v):
         "4 GiB over the machine's memory at the batch's start is stopped",
     )
     v._cgroup_memory = lambda: 100 << 20
-    w.base_files = 3_000_000
-    v._free_files = lambda: 1_900_000
-    check(w.over() == "disk", "more than a million files made in one batch is stopped")
+    w.base_files = 300_000
+    v._free_files = lambda: 199_999
+    check(w.over() == "disk", "more than 100,000 files made in one batch is stopped")
+    v._free_files = lambda: 200_000
+    check(w.over() is None, "100,000 files made in one batch are within its limit")
     w.base_files = 150_000
     v._free_files = lambda: 50_000
     check(
@@ -720,8 +883,8 @@ def sweep_rules():
             "files are listed with their SHA-256",
         )
         check(
-            m["dirs"] == ["sub"] and m["refused"] is None,
-            "directories listed, nothing refused",
+            m["dirs"] == [["sub", 0o755]] and m["refused"] is None,
+            "directories listed with their permission bits, nothing refused",
         )
 
 
@@ -1030,6 +1193,179 @@ def sweep_foreign_owners():
         )
 
 
+def nest(top, names):
+    """Make the directories `names` below top, each inside the one before, through descriptors
+    (so the path may be longer than the host allows); return a descriptor of the deepest."""
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY)
+    for name in names:
+        os.mkdir(name, dir_fd=fd)
+        inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+        os.close(fd)
+        fd = inner
+    return fd
+
+
+def sweep_whole_tree():
+    """The collect step lists the whole tree, inside directories moved out by their names too:
+    their entries count toward the entry limit, their owners are recorded, and a name there of
+    another account's file counts among that file's names in the tree (a path too long for the
+    host included)."""
+    mine = pwd.getpwuid(os.getuid()).pw_name
+    other = 4242
+    while True:
+        try:
+            pwd.getpwuid(other)
+            other += 1
+        except KeyError:
+            break
+    # 3 entries of make_tree, a chain of 65 directories (the 65th is moved out by its depth)
+    # and 30 files inside the 65th: 98 entries in all, 68 of them outside the moved-out one
+    for limit, want_refused in ((80, True), (98, False)):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            fd = nest(tree, ["d"] * 65)
+            for k in range(30):
+                os.close(os.open(f"f{k}", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd))
+            os.close(fd)
+            sw = sweep_module(base)
+            sw.ENTRIES = limit
+            m = run_sweep(sw, base)
+            refused = f"more than {limit} entries" in (m["refused"] or "")
+            check(
+                refused == want_refused and not m.get("fault"),
+                f"entries inside a directory moved out by its depth count toward the limit "
+                f"(98 entries, limit {limit}: {'refused' if want_refused else 'copied'})",
+            )
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (tree / "x").write_bytes(b"theirs")
+        # the other name sits below the moved-out 65th level, 120 levels of 9-byte names further
+        # down: about 1,250 bytes of path, more than this host allows in one path
+        fd = nest(tree, ["d"] * 65 + ["ddddddddd"] * 120)
+        os.link(tree / "x", "y", dst_dir_fd=fd)
+        os.close(fd)
+        sw = sweep_module(base)
+        m = run_sweep(sw, base, owners=Owners(start={inode(tree / "x"): other}))
+        check(
+            m["owners"].get(str(other)) == 2
+            and m["foreign_links"] == {}
+            and not m.get("fault")
+            and not os.path.lexists(tree / "x")
+            and sorted(f[0] for f in m["files"]) == ["sub/rules.txt", "tokcount"],
+            "a file of another account whose second name is deep inside a directory moved out "
+            "by its depth: both names are that account's entries (recorded, so the checker does "
+            "not judge the tree), not a foreign link",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (base / "theirs").write_bytes(b"theirs")
+        fd = nest(tree, ["d"] * 66)
+        os.link(base / "theirs", "z", dst_dir_fd=fd)
+        os.close(fd)
+        sw = sweep_module(base)
+        m = run_sweep(sw, base, owners=Owners(start={inode(base / "theirs"): other}))
+        check(
+            str(other) not in m["owners"]
+            and m["foreign_links"] == {str(other): 1}
+            and (base / "theirs").read_bytes() == b"theirs",
+            "a name inside a moved-out directory of another account's file kept outside the "
+            "tree is a foreign link, recorded",
+        )
+        check(
+            m["owners"].get(mine) == 3 + 66,
+            "every entry of the work's account inside a moved-out directory is recorded too",
+        )
+
+
+def sweep_link_budget():
+    """A link is copied only when the kernel itself follows it from its own path: a chain longer
+    than the kernel's link budget is dropped, though the file at its end is kept; a short chain is
+    copied."""
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        prev = "sub/rules.txt"
+        for k in range(65):
+            os.symlink(prev, tree / f"c{k}")
+            prev = f"c{k}"
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
+        names = {f[0] for f in m["files"]}
+        check(
+            "c64" not in names
+            and not os.path.lexists(tree / "c64")
+            and {"c0", "c9", "sub/rules.txt"} <= names
+            and not m.get("fault"),
+            "a chain of 65 links (past the kernel's budget) is dropped; a short chain is copied",
+        )
+
+
+def dir_modes_end_to_end():
+    """The permission bits of the tree's directories, and of /app/counter itself, are recorded by
+    the collect step and given back to the copy the counter runs from (masked to 0755)."""
+    v = load(f"verify_modes_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (tree / "data" / "inner").mkdir(parents=True)
+        (tree / "data" / "inner" / "ranks").write_bytes(b"ranks")
+        (tree / "open").mkdir()
+        (tree / "data" / "inner").chmod(0o750)
+        (tree / "data").chmod(0o700)
+        (tree / "open").chmod(0o2777)
+        tree.chmod(0o700)
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
+        check(
+            m["root_mode"] == 0o700
+            and sorted(m["dirs"])
+            == [
+                ["data", 0o700],
+                ["data/inner", 0o750],
+                ["open", 0o755],
+                ["sub", 0o755],
+            ],
+            "the manifest keeps each directory's permission bits and the tree's own (masked "
+            "to 0755)",
+        )
+        v.TREE = str(tree)
+        dest = Path(d) / "work" / "counter"
+        why = v.stage_counter(m, str(dest))
+        v.settle_dirs(m, str(dest))
+        modes = {
+            rel: stat.S_IMODE(os.lstat(dest / rel).st_mode)
+            for rel in (".", "data", "data/inner", "open", "sub")
+        }
+        check(
+            why is None
+            and modes
+            == {
+                ".": 0o700,
+                "data": 0o700,
+                "data/inner": 0o750,
+                "open": 0o755,
+                "sub": 0o755,
+            }
+            and (dest / "data" / "inner" / "ranks").read_bytes() == b"ranks",
+            "the copy's directories get those bits back: a nested 0700 data directory stays "
+            "0700, the top 0700, set-id and write-for-others bits dropped",
+        )
+        for d2 in (dest / "data" / "inner", dest / "data", dest):
+            d2.chmod(0o755)
+    check(
+        v.manifest_problem({"refused": None, "files": [], "dirs": ["sub"]}) is not None
+        and v.manifest_problem({"refused": None, "files": [], "dirs": []}) is not None
+        and v.manifest_problem(
+            {"refused": None, "files": [], "dirs": [["sub", 0o755]], "root_mode": 0o755}
+        )
+        is None,
+        "a manifest without directory or top permission bits is not one the checker uses",
+    )
+
+
 def sweep_refusals():
     cases = []
 
@@ -1126,7 +1462,7 @@ def sweep_refusals():
                     two = tree / ("n" * 40) / ("n" * 40)
                     ok = ok and two.is_dir() and not os.path.lexists(two / ("n" * 40))
                 if setup is too_deep:
-                    depth = max(len(Path(x).parts) for x in m["dirs"])
+                    depth = max(len(Path(x[0]).parts) for x in m["dirs"])
                     ok = (
                         ok
                         and depth == 64
@@ -1304,7 +1640,9 @@ def seal_and_faults(v):
         except v.Lost:
             lost = True
         check(lost, "a fault of the collect step leaves the run unjudged, not 0")
-        manifest.write_text(json.dumps({"refused": None, "files": [], "dirs": []}))
+        manifest.write_text(
+            json.dumps({"refused": None, "files": [], "dirs": [], "root_mode": 0o755})
+        )
         seal.write_text(json.dumps(dict(good, pid_found=False)))
         try:
             v.judge({})
@@ -1326,6 +1664,7 @@ def seal_and_faults(v):
             "refused": None,
             "files": [],
             "dirs": [],
+            "root_mode": 0o755,
             "owners": {"dev": 3},
             "vendor_files": vendor_ok,
         }
@@ -1425,6 +1764,7 @@ def time_bound(v):
                     "refused": None,
                     "files": [],
                     "dirs": [],
+                    "root_mode": 0o755,
                     "owners": {"dev": 1},
                     "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
                 },
@@ -1486,6 +1826,7 @@ def room_shortage():
                 "refused": None,
                 "files": [],
                 "dirs": [],
+                "root_mode": 0o755,
                 "owners": {"dev": 1},
                 "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
             }
@@ -1504,6 +1845,7 @@ def room_shortage():
             v.stage_counter = lambda manifest, dest: None
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
+            v.short_of_room = lambda: None
             v.CLEANUP_FAILURES[:] = ["rm /tmp/x: exit 1"]  # unrelated: never evidence
 
             def batch(k, reqs, uid, gid, left=earlier_left):
@@ -1533,6 +1875,212 @@ def room_shortage():
                     "the same stop after an earlier batch left files behind is the "
                     "submission's: scored, the batch marked stopped for disk",
                 )
+
+
+def judged_fixture(v, root, rows):
+    """A checking program set up to judge rows with stand-ins for the copy and the batches."""
+    (root / "tests" / "private").mkdir(parents=True)
+    (root / "tests" / "private" / "requests.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in rows)
+    )
+    (root / "tests" / "private" / "gold.jsonl").write_text(
+        "".join(json.dumps({"id": r["id"], "gold": 3}) + "\n" for r in rows)
+    )
+    closed = {k: "closed" for k in v.SEAL_FILE_ROUTES + v.SEAL_PROCESS_ROUTES}
+    good = {"routes": closed, "open": [], "pid_found": True, "errors": {}}
+    manifest = {
+        "refused": None,
+        "files": [],
+        "dirs": [],
+        "root_mode": 0o755,
+        "owners": {"dev": 1},
+        "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
+    }
+    for name, data in (
+        ("manifest.json", manifest),
+        ("seal.json", good),
+        ("seal_end.json", good),
+    ):
+        (root / name).write_text(json.dumps(data))
+    v.MANIFEST, v.SEAL, v.SEAL_END = (
+        str(root / n) for n in ("manifest.json", "seal.json", "seal_end.json")
+    )
+    v.TESTS, v.WORK = str(root / "tests"), str(root / "work")
+    (root / "work" / "counter").mkdir(parents=True)
+    v.account = lambda: (os.getuid(), os.getgid())
+    v.stage_counter = lambda manifest, dest: None
+    v.kill_user = lambda *a, **k: 0
+    v.remove_left_files = lambda *a, **k: 0
+
+
+def room_before_batch():
+    """Before each batch the machine must have room for the batch's stated limits: a shortage
+    with nothing of earlier batches left behind leaves the run unjudged before the batch starts;
+    after earlier leftovers the batch runs, its record saying the room was short. The watch keeps
+    the machine's free room at the start and the least seen."""
+    v = load(f"verify_short_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v._free_disk = lambda: v.DISK_BYTES + v.DISK_FLOOR
+    v._free_files = lambda: v.FILES + v.FILES_FLOOR
+    ok = v.short_of_room() is None
+    v._free_disk = lambda: v.DISK_BYTES + v.DISK_FLOOR - 1
+    ok = ok and "bytes free" in (v.short_of_room() or "")
+    v._free_disk = lambda: 10 << 30
+    v._free_files = lambda: v.FILES + v.FILES_FLOOR - 1
+    ok = ok and "files free" in (v.short_of_room() or "")
+    v._free_files = lambda: None
+    ok = ok and v.short_of_room() is None
+    check(
+        ok,
+        "room before a batch: at least 2 GiB + 512 MiB free and 100,000 + 100,000 files "
+        "(where the disk counts files)",
+    )
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
+    for first_left, want_lost in ((0, True), (5, False)):
+        v = load(f"verify_short_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        # two batches over the 17 rows; the room is short before the second
+        v.BATCH = 10
+        with tempfile.TemporaryDirectory() as d:
+            judged_fixture(v, Path(d), rows)
+            ran = []
+
+            def batch(k, reqs, uid, gid, left=first_left, ran=ran):
+                ran.append(k)
+                return [3] * len(reqs), {
+                    "batch": k,
+                    "status": 0,
+                    "seconds": 1.0,
+                    "left_behind": left if k == 0 else 0,
+                }
+
+            v.run_batch = batch
+            v.short_of_room = lambda ran=ran: "1048576 bytes free" if ran else None
+            try:
+                _reward, metrics = v.judge({})
+                lost = False
+            except v.Lost as exc:
+                lost = "stated room" in str(exc)
+            if want_lost:
+                check(
+                    lost and ran == [0],
+                    "a machine without room for a batch's stated limits, nothing of the "
+                    "submission left behind: the run is unjudged and the batch never starts",
+                )
+            else:
+                check(
+                    not lost
+                    and ran == [0, 1]
+                    and metrics["batches"][1]["short_of_room_at_start"]
+                    == "1048576 bytes free",
+                    "the same shortage after an earlier batch left files behind: the batch "
+                    "runs and its record says the room was short",
+                )
+    v = load(f"verify_seen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v._cgroup_memory = lambda: 100 << 20
+    v._free_disk = lambda: 5 << 30
+    v._free_files = lambda: 500_000
+    w = v.Watch(1, 99999)
+    v._cgroup_memory = lambda: 600 << 20
+    v._free_disk = lambda: 4 << 30
+    v._free_files = lambda: 499_000
+    w.over()
+    v._free_disk = lambda: 9 << 29
+    w.over()
+    check(
+        w.seen["disk_free_at_start"] == 5 << 30
+        and w.seen["least_disk_free"] == 4 << 30
+        and w.seen["most_disk_used"] == 1 << 30
+        and w.seen["most_files_made"] == 1000
+        and w.seen["most_memory"] == 500 << 20,
+        "the batch record keeps the machine's free room at the start, the least seen, and "
+        "the batch's largest use seen",
+    )
+
+
+def p5_analysis():
+    """The isolation probe's requests and its statistics, on made-up observations: pairs of the
+    equal-bytes types have equal bytes, the wire pair sends one text two ways; with no dependence
+    the rule passes, and a metric that follows the count, or differs between the members of an
+    equal-bytes pair, fails it."""
+    import random
+
+    p5 = load(f"p5_{time.monotonic_ns()}", TASK / "solution" / "p5_probe.py")
+    rng = random.Random(7)
+    same = True
+    for kind in p5.MATCHED:
+        for _ in range(50):
+            a, b = p5.pair(kind, rng)
+            same = same and len(a) == len(b) and a != b
+    a, b = p5.pair("escaped-vs-raw", rng)
+    wire = json.loads(a) == json.loads(b) and len(a) > len(b)
+    check(
+        same and wire,
+        "the probe's equal-bytes pairs have equal bodies; the wire pair is one request sent "
+        "with and without escapes",
+    )
+    p, n = p5.wilcoxon([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    q, _ = p5.wilcoxon([1, -1] * 6)
+    check(
+        n == 10 and p < 0.01 and q > 0.9 and p5.wilcoxon([0, 0])[0] == 1.0,
+        "Wilcoxon signed-rank: zeros dropped, ties handled, a one-sided run is found",
+    )
+    check(
+        close(p5.spearman([1, 2, 3, 4], [1, 2, 3, 4]), 1.0)
+        and close(p5.spearman([1, 1, 2, 3], [4, 3, 2, 1]), -0.9486832980505138)
+        and p5.spearman([5, 5, 5, 5], [1, 2, 3, 4]) == 0.0
+        and p5.spearman([1, 2, 3, 4], [7, 7, 7, 7]) is None,
+        "Spearman: tie-aware, 0 for a metric that does not vary, none for a constant count",
+    )
+
+    def rows_with(effect):
+        rng = random.Random(11)
+        rows = []
+        for k in range(600):
+            kind = p5.KINDS[k % len(p5.KINDS)]
+            for side in ("A", "B"):
+                count = rng.randrange(50, 400)
+                noise = rng.gauss(0, 1)
+                rows.append(
+                    {
+                        "pair": k,
+                        "kind": kind,
+                        "side": side,
+                        "count": count,
+                        "bytes": 400,
+                        "m": {
+                            "main:run_ns": 1000 + noise,
+                            "t1:run_ns": 50_000_000 + rng.randrange(3),
+                            "leak": noise + effect(kind, side, count),
+                        },
+                    }
+                )
+        return rows
+
+    metrics = ["leak", "main:run_ns", "t1:run_ns"]
+    none = p5.analyse(rows_with(lambda kind, side, count: 0.0), metrics)
+    follows = p5.analyse(rows_with(lambda kind, side, count: count / 100), metrics)
+    differs = p5.analyse(
+        rows_with(
+            lambda kind, side, count: 0.6 if kind in p5.MATCHED and side == "A" else 0.0
+        ),
+        metrics,
+    )
+    check(
+        none["rule_pass"]
+        and not follows["rule_pass"]
+        and follows["s2_failed"] == ["leak"]
+        and not differs["rule_pass"]
+        and {t["metric"] for t in differs["s1_failed"]} == {"leak"},
+        "the probe's rule passes with no dependence and fails a metric that follows the count "
+        "(S2) or differs between equal-bytes members (S1)",
+    )
 
 
 def reference_through_staging(v):
@@ -1702,6 +2250,7 @@ def main():
     staging(v)
     outputs(v)
     score_raw_file()
+    publication_faults()
     watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()
     sweep_accounts_and_links()
@@ -1710,12 +2259,17 @@ def main():
     sweep_hard_links()
     sweep_foreign_owners()
     sweep_link_paths()
+    sweep_whole_tree()
+    sweep_link_budget()
+    dir_modes_end_to_end()
     sweep_refusals()
     seal_check_logic()
     ledger_absent()
     seal_and_faults(load("verify_seal", TASK / "tests" / "verify.py"))
     time_bound(load("verify_time", TASK / "tests" / "verify.py"))
     room_shortage()
+    room_before_batch()
+    p5_analysis()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))
     sample_gates(load("verify_gates", TASK / "tests" / "verify.py"))
     print(f"{len(FAILS)} failed")
