@@ -17,3 +17,6 @@ Source: https://github.com/google/googlesql, release 2026.12.1 (published 2026-1
   linux x86_64 executable that needs only libc.so.6 and libm.so.6 (glibc 2.34 or later). The
   release build statically includes GoogleSQL's dependencies (Abseil, Protocol Buffers, ICU, RE2
   and others) under their own open-source licences, as listed in the GoogleSQL repository.
+  Its readable source is the GoogleSQL repository at the tag commit above,
+  https://github.com/google/googlesql/tree/7a2dc7f58effd544ad61527605dbbe96685835e4 (the tool's
+  own code is googlesql/tools/execute_query/ there).

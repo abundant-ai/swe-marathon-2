@@ -1,8 +1,9 @@
 # The working machine: Python 3, Go and Rust (standard libraries only) and a C and C++ toolchain;
 # the brief's contract files in /app; GoogleSQL 2026.12.1's reference documentation in /app/docs;
 # the analysts' example catalogs, scripts and sessions with their results in /app/examples; and an
-# empty /app/analyzer for the analyzer. No SQL parser or analyzer library is installed, and Python's
-# sqlite3 module is removed; the image is checked for both when it is built.
+# empty /app/analyzer for the analyzer. No SQL parser or analyzer library is installed; Python's
+# sqlite3 module and the SQLite shared library that Debian's Python packages bring are removed. The image
+# is checked for all of these when it is built.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Root runs programs by name from its PATH after the work ends, so no directory on that PATH,
@@ -18,10 +19,12 @@ ENV CARGO_HOME=/home/dev/.cargo CARGO_NET_OFFLINE=true GOPROXY=off GOFLAGS=-mod=
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN set -eu; \
     rm -rf /usr/lib/python3*/sqlite3 /usr/lib/python3*/lib-dynload/_sqlite3*; \
+    find / -xdev \( -path /proc -o -path /sys \) -prune -o -name 'libsqlite3.so*' -exec rm -f {} +; \
     if python3 -c 'import sqlite3' 2>/dev/null; then echo "a SQL library is still importable" >&2; exit 1; fi; \
     hits=$(find / -xdev \( -path /proc -o -path /sys \) -prune -o \
            \( -iname '*sqlglot*' -o -iname '*sqlparse*' -o -iname '*sqlfluff*' -o -iname '*zetasql*' \
-              -o -iname '*googlesql*' -o -iname '*sqlparser*' \) -print); \
+              -o -iname '*googlesql*' -o -iname '*sqlparser*' -o -name 'libsqlite3.so*' -o -name '_sqlite3*' \) \
+           -print); \
     if [ -n "$hits" ]; then echo "SQL parser files in the image: $hits" >&2; exit 1; fi; \
     useradd --create-home --shell /bin/bash dev; \
     mkdir -p /home/dev/.cargo /app/analyzer/bin; \

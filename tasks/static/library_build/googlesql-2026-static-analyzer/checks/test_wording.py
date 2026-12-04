@@ -1,5 +1,7 @@
 """What the solver sees: plain ASCII text under 100 KB for the brief, no grading words, no time
-budget. Run: python3 checks/test_wording.py"""
+budget. The upstream documentation is scanned too, with the words it uses in their SQL sense allowed
+(expression evaluation, HIDDEN columns, a column aliased score, a sampling seed); anything else of
+the banned list found there fails. Run: python3 checks/test_wording.py"""
 
 import os
 import re
@@ -13,6 +15,9 @@ BANNED = re.compile(
     re.IGNORECASE,
 )
 BUDGET = re.compile(r"\b\d+\s*(hours?|days?|minutes?)\b", re.IGNORECASE)
+DOCS = "environment/docs"
+# Words of the banned list that the upstream reference uses in their SQL sense.
+DOCS_SQL_SENSE = re.compile(r"^(evaluat\w*|eval|hidden|score|seed)$", re.IGNORECASE)
 
 
 def files():
@@ -48,6 +53,14 @@ def main():
         if path.endswith("instruction.md"):
             for m in BUDGET.finditer(text):
                 problems.append(f"instruction.md: time budget '{m.group(0)}'")
+    for root, _, names in os.walk(os.path.join(TASK, DOCS)):
+        for n in names:
+            path = os.path.join(root, n)
+            with open(path, encoding="utf-8") as h:
+                text = h.read()
+            for m in BANNED.finditer(text):
+                if not DOCS_SQL_SENSE.match(m.group(0)):
+                    problems.append(f"{os.path.relpath(path, TASK)}: '{m.group(0)}'")
     for p in problems:
         print(p)
     if problems:

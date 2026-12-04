@@ -13,9 +13,9 @@ echo "1f0b770667c5db4fde700ade06a31a290f3d5ef1224b25256776e08f2ac0ebaf  /app/ana
 chmod 0755 /app/analyzer/bin/execute_query
 install -m 0755 "$here/gsqla" /app/analyzer/bin/gsqla
 
-# The wrapper gives the recorded results on every example.
+# The wrapper must give the recorded result for every example statement; any difference stops here.
 python3 -I - <<'PY'
-import glob, json, os, subprocess
+import glob, json, os, subprocess, sys
 same = total = 0
 for path in sorted(glob.glob("/app/examples/*/*/*.sql")):
     catalog = os.path.join(os.path.dirname(os.path.dirname(path)), "catalog.sql")
@@ -26,4 +26,6 @@ for path in sorted(glob.glob("/app/examples/*/*/*.sql")):
     total += len(want)
     same += sum(1 for a, b in zip(out, want) if json.loads(a) == json.loads(b))
 print(f"examples: {same} of {total} results as recorded")
+if total == 0 or same != total:
+    sys.exit(1)
 PY

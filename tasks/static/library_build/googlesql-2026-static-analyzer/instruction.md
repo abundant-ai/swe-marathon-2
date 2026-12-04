@@ -20,8 +20,9 @@ reads a catalog file and an input file and writes, to standard output, one JSON 
 giving the analyzer's result for that statement. Statements run in order as one session, so objects that an earlier
 statement creates are visible to later ones.
 
-- `/app/INTERFACE.md` is the contract: the language configuration, how statements and positions are counted, the
-  output format for each kind of statement, the type spelling, and the session rules.
+- `/app/INTERFACE.md` is the contract: how `gsqla` is run and its limits, the language configuration and what the
+  statements use, how statements and positions are counted, the output format for each kind of statement, the type
+  spelling, and the session rules.
 - `/app/CATALOG.md` describes the catalog files.
 - `/app/MESSAGES.md` lists every error message form that can occur, which parts of each are compared word for word,
   and where each error is positioned.

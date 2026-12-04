@@ -13,7 +13,8 @@ table; the return type for a function). An invalid statement is eligible only wh
 valid twin, in another file, says `ok`; then its position earns when line and column are the same,
 and its message when, in addition, the first line of the message with any trailing
 "; Did you mean ...?" removed is the same text (a form's free part, listed in MESSAGES.md, is not compared). Missing or unreadable lines earn
-nothing.
+nothing, and no value on a produced line can make the comparison fail with an error: anything that is not of
+the expected shape is simply not equal.
 
 The reward is sum_f weight_f * credit_f / planned_f over 100, with the denominators fixed before any
 run. score_raw is the plain fraction of checks passed (one check per valid statement, two per
@@ -22,9 +23,9 @@ invalid one), before weights.
 
 import re
 
-FORMULA = "gsql-sa-v1 sum_f w_f*credit_f/N_f"
-FORMULA_VERSION = "1"
-WEIGHTS = {"B": 10, "V": 20, "EP": 20, "EM": 20, "S": 30}
+FORMULA = "gsql-sa-v2 sum_f w_f*credit_f/N_f"
+FORMULA_VERSION = "2"
+WEIGHTS = {"B": 5, "V": 15, "EP": 20, "EM": 25, "S": 35}
 NAMES = {
     "B": "simple statements and plain-form error positions",
     "V": "valid statements: exact columns, types and kinds",
@@ -33,12 +34,18 @@ NAMES = {
     "S": "notebook sessions: results, positions and messages",
 }
 DID_YOU_MEAN = re.compile(r"; Did you mean [^;]*\?$")
+# No analyzer message's first line is this long; a longer produced message cannot be equal to one, and
+# is not searched.
+MESSAGE_CHARS = 4096
 
 
 def norm_message(m):
     if not isinstance(m, str):
         return None
-    return DID_YOU_MEAN.sub("", m.split("\n")[0].split("\r")[0])
+    first = m.split("\n", 1)[0].split("\r", 1)[0]
+    if len(first) > MESSAGE_CHARS:
+        return None
+    return DID_YOU_MEAN.sub("", first)
 
 
 def columns_of(value):
@@ -131,6 +138,17 @@ def statement_credit(produced, doc, stmt):
     return {fam: pos}, (pos, 1), voided
 
 
+def _nothing(stmt):
+    fam = stmt["family"]
+    if stmt["gold"]["status"] == "ok":
+        return {fam: 0.0}, (0.0, 1), False
+    if fam == "E":
+        return {"EP": 0.0, "EM": 0.0}, (0.0, 2), False
+    if fam == "S":
+        return {"S": 0.0}, (0.0, 2), False
+    return {fam: 0.0}, (0.0, 1), False
+
+
 def score(gold_doc, produced):
     """Family credits, the reward and the raw counts. produced: {doc: {start: first line object}}."""
     planned = dict(gold_doc["planned"])
@@ -150,7 +168,11 @@ def score(gold_doc, produced):
     per_stmt = []
     for d in gold_doc["documents"]:
         for s in d["statements"]:
-            c, (p, n), v = statement_credit(produced, d["id"], s)
+            try:
+                c, (p, n), v = statement_credit(produced, d["id"], s)
+            except (TypeError, ValueError, RecursionError, MemoryError):
+                # A produced value of a shape no comparison expects earns nothing.
+                c, (p, n), v = _nothing(s)
             for f, x in c.items():
                 credit[f] += x
                 passed[f] += x

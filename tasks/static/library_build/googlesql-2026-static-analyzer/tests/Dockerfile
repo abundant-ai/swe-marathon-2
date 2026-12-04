@@ -1,7 +1,7 @@
 # The separate image that runs a delivered /app/analyzer. It has the working machine's runtimes
-# (Python 3 without a SQL library, the C++ runtime), the checking program, and the private
-# documents with the analyzer's recorded results, whose digest is checked here. No GoogleSQL build
-# is in this image.
+# (Python 3 without its sqlite3 module and without the SQLite shared library, the C++ runtime), the
+# checking program, and the private documents with the analyzer's recorded results, whose digest is
+# checked here. No GoogleSQL build is in this image.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Root runs programs by name from its PATH while the check works and after it, so no directory on
@@ -18,6 +18,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN set -eu; \
     rm -rf /usr/lib/python3*/sqlite3 /usr/lib/python3*/lib-dynload/_sqlite3*; \
+    find / -xdev \( -path /proc -o -path /sys \) -prune -o -name 'libsqlite3.so*' -exec rm -f {} +; \
+    if [ -n "$(find / -xdev \( -path /proc -o -path /sys \) -prune -o \( -name 'libsqlite3.so*' -o -name '_sqlite3*' \) -print)" ]; then \
+      echo "a SQL library is still installed" >&2; exit 1; fi; \
     for tool in unshare setpriv prlimit; do command -v "$tool" > /dev/null || { echo "missing $tool" >&2; exit 1; }; done; \
     prlimit --data=2147483648:2147483648 -- true; \
     for u in gq-run1 gq-run2 gq-run3 gq-run4; do \

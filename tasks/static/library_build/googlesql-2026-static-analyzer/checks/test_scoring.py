@@ -205,7 +205,39 @@ def test_weights():
     p = right()
     p["s"] = {}
     r, _raw, _ = score.score(GOLD, p)
-    assert abs(r - 0.70) < 1e-9
+    assert abs(r - (100 - score.WEIGHTS["S"]) / 100) < 1e-9
+    assert sum(score.WEIGHTS.values()) == 100
+
+
+def test_hostile_lines_are_unreadable_not_errors():
+    deep = b'{"start":"9:1","a":' + b"[" * 500_000 + b"]" * 500_000 + b"}"
+    data = b"\n".join(
+        [
+            deep,
+            b'{"start":"1:1","status":"ok","columns":'
+            + b"[" * 100_000
+            + b"]" * 100_000
+            + b"}",
+            b'{"start":"2:1","status":"error","line":2,"column":1,"message":"m"}',
+        ]
+    )
+    got = output.read_lines(data)
+    assert set(got) == {"2:1"}
+
+
+def test_hostile_values_score_nothing_and_never_raise():
+    p = right()
+    p["a"]["1:1"]["columns"] = [[[[["x"]]]]]
+    p["a"]["3:1"]["returns"] = {"nested": [1, 2, {"a": None}]}
+    p["b"]["4:1"]["message"] = "; Did you mean " * 400_000
+    p["b"]["7:1"]["message"] = {"not": "text"}
+    p["a"]["6:1"]["kind"] = ["query"]
+    r, raw, _ = score.score(GOLD, p)
+    assert raw["families"]["V"]["credit"] == 0.0
+    assert raw["families"]["B"]["credit"] == 0.0
+    assert raw["families"]["EP"]["credit"] == 2.0
+    assert raw["families"]["EM"]["credit"] == 0.0
+    assert 0.0 <= r < 1.0
 
 
 def test_output_reading():

@@ -53,6 +53,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import resource
 import signal
 import stat
@@ -104,9 +105,6 @@ KILL_BIT = 1 << (signal.SIGKILL - 1)
 CGROUP_FS = "/sys/fs/cgroup"
 PR_SET_CHILD_SUBREAPER = 36
 IPC_RMID = 0
-DEADLINE = [float("inf")]
-
-
 DEADLINE = [float("inf")]
 
 
@@ -351,24 +349,40 @@ def check_tree():
     return True, ""
 
 
-BZIP2_BLOCKS = (bytes.fromhex("314159265359"), bytes.fromhex("177245385090"))
+NAME_SUFFIX = re.compile(rb"_([a-z0-9]{6})")
 
 
 def holds_private_names(names, metrics):
-    """Whether any file of the delivered folder contains one of the private objects' names."""
+    """Whether any file or folder name, or any file's bytes, of the delivered folder contains one of
+    the private objects' names. Every such name ends in an underscore and six letters or digits, so
+    the bytes are searched for that ending and each hit is compared with the names that share it;
+    a name of another shape, if any, is searched for directly."""
     if not names:
         return None
     needles = [n.encode() for n in names]
+    by_suffix = collections.defaultdict(list)
+    other = []
+    for n in needles:
+        if re.fullmatch(rb"[a-z0-9_]+_[a-z0-9]{6}", n):
+            by_suffix[n[-6:]].append(n)
+        else:
+            other.append(n)
     longest = max(len(n) for n in needles)
+
+    def found_in(data):
+        for m in NAME_SUFFIX.finditer(data):
+            for n in by_suffix.get(m.group(1), ()):
+                start = m.end() - len(n)
+                if start >= 0 and data.startswith(n, start):
+                    return True
+        return any(n in data for n in other)
+
     scanned = 0
     for dirpath, dirnames, filenames in os.walk(ANALYZER):
-        for name in filenames + [d for d in dirnames]:
-            for n in needles:
-                if n in name.encode("utf-8", "replace"):
-                    metrics["private_name_found"] = os.path.join(dirpath, name)[:300]
-                    return (
-                        "the delivered folder names an object of the private documents"
-                    )
+        for name in filenames + dirnames:
+            if found_in(name.encode("utf-8", "replace")):
+                metrics["private_name_found"] = os.path.join(dirpath, name)[:300]
+                return "the delivered folder names an object of the private documents"
         for name in filenames:
             path = os.path.join(dirpath, name)
             if os.path.islink(path) or not os.path.isfile(path):
@@ -380,10 +394,9 @@ def holds_private_names(names, metrics):
                     if not block:
                         break
                     data = tail + block
-                    for n in needles:
-                        if n in data:
-                            metrics["private_name_found"] = path[:300]
-                            return "the delivered folder names an object of the private documents"
+                    if found_in(data):
+                        metrics["private_name_found"] = path[:300]
+                        return "the delivered folder names an object of the private documents"
                     tail = data[-longest:]
                     scanned += len(block)
     metrics["bytes_scanned_for_private_names"] = scanned
@@ -1170,6 +1183,15 @@ def verify(metrics, gold):
     return results, stats
 
 
+def shown(got):
+    """A produced line for metrics.json: the object when it is small, else a short text."""
+    try:
+        text = json.dumps(got)
+    except (TypeError, ValueError, RecursionError):
+        return "(a value that cannot be shown)"
+    return got if isinstance(got, dict) and len(text) < 2000 else text[:300]
+
+
 def build_metrics(metrics, gold, raw_bytes, results, stats):
     produced = {pid: r["produced"] for pid, r in results.items()}
     total, raw_counts, per_stmt = score.score(gold, produced)
@@ -1211,9 +1233,7 @@ def build_metrics(metrics, gold, raw_bytes, results, stats):
                     "family": s["family"],
                     "voided": voided,
                     "want": s["gold"],
-                    "got": got
-                    if isinstance(got, dict) and len(json.dumps(got)) < 2000
-                    else str(got)[:300],
+                    "got": shown(got),
                 }
             )
     metrics["by_form"] = {

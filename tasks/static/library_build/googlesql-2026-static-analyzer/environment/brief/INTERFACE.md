@@ -8,8 +8,13 @@
   object per line. Standard error is not read. The exit status is not read.
 - Results are written in input order, one per statement of `INPUT.sql`. Nothing is written for the catalog's own
   statements.
-- `gsqla` runs with the input's folder as its working directory, `HOME` and `TMPDIR` set to an empty private folder,
-  no network, at most 20 seconds and 2 GB of memory, and at most 8 MB of output.
+- `gsqla` runs as an unprivileged user, with the input's folder (read only) as its working directory, `HOME` and
+  `TMPDIR` set to an empty private folder that is its only writable place, and no network. A run may use at most 20
+  seconds and 2 GB of memory, print at most 8 MB, write at most 256 MB to any one file, and have at most 512
+  processes and threads at a time. A run is over when its first process has exited and no process it started is
+  left; a run that is not over within 20 seconds, or that goes over a limit, gives no results for its file.
+- A `/app/analyzer` folder that contains the name of a table or function of a catalog other than the two example
+  catalogs is refused as a whole: the analyzer has to work from the language and the catalog it is given.
 
 ## 2. Language configuration
 
@@ -19,11 +24,43 @@ The analyzer to agree with is GoogleSQL 2026.12.1 configured as follows:
   `FLOAT64`, `NUMERIC`, `BIGNUMERIC`, `BOOL`, `STRING`, `BYTES`, `DATE`, `DATETIME`, `TIMESTAMP`, `TIME`, `JSON`,
   `INTERVAL`, `GEOGRAPHY`, `ARRAY<T>`, `STRUCT<...>`, `MAP<K, V>` and `RANGE<T>`. There are no protocol buffer,
   enum, 32-bit integer, unsigned integer or 32-bit float types.
-- **Language features.** Every feature the reference documentation describes, plus the extensions in
-  `/app/FEATURES.md`. Every reserved keyword in `lexical.md` is reserved.
+- **Language features.** Every language feature the reference documentation describes is enabled, plus the
+  extensions in `/app/FEATURES.md`, so no construct is rejected for being switched off. Every reserved keyword in
+  `lexical.md` is reserved.
+- **What inputs use.** Statements are queries and the `CREATE` statements of section 5. Queries, in standard and in
+  pipe syntax, use:
+  - in `FROM`: tables, table-valued functions of the catalog and the session (with a `TABLE name` argument where the
+    function takes a table), subqueries, `UNNEST` with or without `WITH OFFSET`, comma and `CROSS` joins, `INNER`,
+    `LEFT`, `RIGHT` and `FULL` joins (with or without `OUTER`) on `ON` or `USING`, `TABLESAMPLE SYSTEM` and
+    `TABLESAMPLE RESERVOIR`, `PIVOT` and `UNPIVOT`;
+  - `WITH` and `WITH RECURSIVE`; scalar, `ARRAY`, `EXISTS` and `IN` subqueries; quantified comparisons (`= ANY`,
+    `<> ALL`, `LIKE ANY`, ...) over a list, a subquery or `UNNEST(...)`;
+  - `WHERE`; `GROUP BY` with expressions, ordinals, `ROLLUP`, `CUBE` and `GROUPING SETS`, and `GROUPING(...)`;
+    `HAVING`; `QUALIFY`; `WINDOW`; window functions with `PARTITION BY`, `ORDER BY` and `ROWS` or `RANGE` frames;
+    `ORDER BY`; `LIMIT ... OFFSET`; `SELECT DISTINCT`, `SELECT AS STRUCT`, `SELECT AS VALUE` and `* EXCEPT (...)`;
+  - set operations `UNION`, `INTERSECT` and `EXCEPT` with `ALL` or `DISTINCT`, matched by position, by
+    `CORRESPONDING` or `BY NAME`;
+  - the pipe operators `WHERE`, `SELECT`, `EXTEND`, `SET`, `DROP`, `RENAME`, `AS`, `AGGREGATE ... GROUP BY` (and
+    `GROUP AND ORDER BY`), `JOIN`, `ORDER BY`, `LIMIT`, `DISTINCT`, `UNION`/`INTERSECT`/`EXCEPT`, `PIVOT`,
+    `UNPIVOT`, `CALL` and `TABLESAMPLE`;
+  - in expressions: literals of every type above, including `NUMERIC`, `JSON`, `RANGE<T>` and braced
+    `NEW MAP<K, V>{...}` literals; the operators of `operators.md` (arithmetic, comparison, `BETWEEN`, `IN`, `LIKE`,
+    `IS [NOT] DISTINCT FROM`, `IS [NOT] TRUE`/`FALSE`, bitwise, `||`, field access, array and map subscripts, JSON
+    field and subscript access); `CASE` in both forms; `CAST`, `SAFE_CAST`, `::`, `?::` and `CAST ... FORMAT`;
+    `STRUCT` and array construction; lambdas;
+  - calls, with or without the `SAFE.` prefix, of the built-in functions documented in these pages of
+    `docs/googlesql-2026.12.1/`: `aggregate_functions.md`, `approximate_aggregate_functions.md`,
+    `statistical_aggregate_functions.md`, `numbering_functions.md`, `navigation_functions.md`,
+    `array_functions.md`, `bit_functions.md`, `conditional_expressions.md`, `conversion_functions.md`,
+    `date_functions.md`, `datetime_functions.md`, `time_functions.md`, `timestamp_functions.md`,
+    `interval_functions.md`, `json_functions.md`, `map_functions.md`, `mathematical_functions.md`,
+    `net_functions.md`, `hash_functions.md`, `geography_functions.md`, `range-functions.md` and
+    `string_functions.md`; the functions of `/app/FEATURES.md`; and the catalog's and the session's own functions.
 - **Out of scope, and never used by inputs:** protocol buffers, graph queries, DML, scripting (`DECLARE`, `IF`,
   `LOOP`, ...), anonymization and differential privacy, `MATCH_RECOGNIZE`, models, hints, query parameters, collation,
-  `CREATE VIEW` and every other statement not listed in section 5, `OR REPLACE` and `IF NOT EXISTS`.
+  `FOR SYSTEM_TIME AS OF`, the functions of the documentation pages not listed above (sketches, HLL, encryption and
+  security, debugging, time series, protocol buffers), `CREATE VIEW` and every other statement not listed in
+  section 5, `OR REPLACE` and `IF NOT EXISTS`.
 
 ## 3. Statements
 
@@ -72,6 +109,10 @@ the first error the analyzer reports for that statement.
 {"start":"25:3","status":"error","line":27,"column":14,"message":"Column order_ts in SELECT * EXCEPT list does not exist"}
 ```
 
+- An `error` result counts only together with the results of related statements. The inputs often hold a statement
+  with a mistake and, in another file or another notebook, the same statement without it; an error reported for the
+  faulty one counts only when the corrected one is reported `ok`. Reporting errors that are not there therefore
+  costs both.
 - `message` is the first line of the analyzer's error text, without a location suffix. A trailing
   `; Did you mean NAME?` is not compared, so it may be given or left out. `MESSAGES.md` lists every form, which parts
   are compared word for word, and where each error is positioned.

@@ -18,7 +18,8 @@ def read_lines(data, limit_lines=200_000):
             continue
         try:
             obj = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError, MemoryError):
+            # Not JSON, or nested too deeply to read: an unreadable line, like any other.
             continue
         if not isinstance(obj, dict):
             continue
