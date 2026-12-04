@@ -5,9 +5,15 @@
 Run `guard serve`. A process handles one conversation at a time. The process
 may handle another `open` after `close`; nothing from the earlier conversation
 survives. Read UTF-8 JSON objects, one per line, and flush one JSON object plus
-newline after every input line. JSON strings may contain escaped newlines.
+LF after every input line. JSON strings may contain escaped newlines.
 Whitespace and object-key order are immaterial. Do not emit unsolicited output.
-EOF closes the current conversation without a final response. stderr is separate.
+A line is the bytes before an LF (0x0A). LF is the only terminator; a CR belongs
+to the line. At EOF, nonempty bytes after the last LF form one final received
+line. Apply the same raw-size guard, validation, counter consumption, id
+reservation and response rules as for an LF-terminated line, and flush its
+response. EOF then discards any open conversation without further output. Empty
+EOF adds no line; a trailing LF creates no extra line. A successful final close
+remains exempt from counter consumption. stderr is separate.
 
 Every request has `op` and `id`. `id` is a nonempty string of at most 80 UTF-8
 bytes, unique within a conversation, including failed requests. Echo it exactly.
@@ -18,7 +24,7 @@ No optional diagnostic fields belong on stdout.
 
 | Limit | Value |
 | --- | ---: |
-| Input line, excluding its newline | 64 MiB |
+| Input line, excluding its terminating LF if present | 64 MiB |
 | Command/edit response, canonical bytes excluding its newline | 1 MiB [1] |
 | Other responses, canonical bytes excluding their newline | 1 MiB + 4,096 [1] |
 | Emitted response line accepted by the reader, excluding its newline | 16 MiB |
@@ -27,7 +33,9 @@ No optional diagnostic fields belong on stdout.
 | Snapshot entries | 50,000 |
 | Total supplied file content | 32 MiB |
 | One file's content | 1 MiB |
-| Rules across layers | 512 |
+| Persistent environment keys, excluding PWD | 65,536 |
+| Persistent environment name and value bytes, excluding PWD | 32 MiB |
+| Rules across all layers, including saved rules | 512 |
 | Trusted operations | 32 |
 | Received lines after a successful open, excluding a successful close | 1,024 |
 | Shell syntax nesting | 32 |
@@ -45,7 +53,8 @@ because an always-approval reply includes the saved rule and its generated id.
 The reader accepts up to 16 MiB of emitted JSON, allowing equivalent Unicode
 escaping and insignificant whitespace without changing a semantic comparison.
 
-MiB means 1,048,576 bytes. Limits include decoded string bytes where stated.
+MiB means 1,048,576 bytes. Size and count bounds are inclusive. Limits include
+decoded string bytes where stated.
 Strings contain no unpaired Unicode surrogate. NUL is permitted only in file
 content, edit write content and patch inserted content; other strings contain
 no NUL. This permits literal NUL-delimited file inputs without permitting NUL
@@ -55,6 +64,28 @@ Unknown fields are invalid, except keys inside `snapshot.env` and the documented
 named maps. Optional fields have the defaults stated below. None accepts `null`
 unless that value is explicitly listed. The limits are operating requirements,
 not a requirement to allocate buffers at their maximum size.
+
+The environment bounds apply to the persistent snapshot environment, not
+transient shell variables created while analyzing a command. Count each name
+once toward the key bound, and count the decoded UTF-8 bytes of each name plus
+its value toward the byte bound. JSON quotation and escape bytes are excluded.
+An empty value still contributes its name bytes. Exclude PWD from both totals
+because the snapshot replaces it with cwd; count supplied OLDPWD and all other
+persistent names normally. PWD still receives ordinary field validation,
+including the 4,096-byte per-value bound.
+
+At open, the environment, snapshot-entry, total-file-content and rule-count
+bounds apply to the supplied initial state as ordinary input LIMIT checks.
+After a result, the complete merged environment and resulting snapshot must
+meet their bounds as result-state capacity checks, after STATE validation.
+Per-value, per-file and other input-field limits remain ordinary input LIMIT
+checks. The Results and Derived capacity sections define atomic failure.
+
+## Build resources
+
+All processes and threads of the build together share one CPU core. They also
+share the ten-minute wall-clock bound, the limit of 64 processes and threads
+in total, and one aggregate 2 GB memory allowance.
 
 ## Opening
 
@@ -73,8 +104,10 @@ the snapshot; `POLICY.md` defines the policy. Respond:
 {"id":"start","ok":true,"op":"open","version":1}
 ```
 
-Opening is atomic. A malformed snapshot, policy or initial path leaves the
-process closed. Empty files and an empty rule list are valid.
+Opening is atomic. A failed open leaves an existing conversation unchanged; if
+the process was closed, it remains closed. Counter consumption and id reservation
+for a failed open while already open follow the error rules below. Empty files
+and an empty rule list are valid.
 
 ## Commands
 
@@ -136,6 +169,15 @@ the pending response to have a non-null suggestion. Save that rule at the end of
 the session layer, with id `approval:` followed by the pending request id. There
 is no caller-supplied rule. The generated id must not collide with an existing
 rule id; a collision is `STATE`. Approval never weakens a managed restriction.
+
+The inclusive 512-rule bound counts every initial and saved rule across all
+layers. After an always approval passes every ordinary validation and STATE
+check, including generated-rule-id collision, check whether saving its rule
+would make that total exceed 512. If so, return the saved-rule capacity LIMIT
+defined below. Save no rule and leave the pending operation unapproved. A later
+approval with a fresh id can still approve that operation once. Suggestions are
+computed without regard to the rule-count bound.
+
 Respond with the saved rule including its generated id, or null for once:
 
 ```json
@@ -166,10 +208,24 @@ which must have been allowed or approved. `exit` is an integer from 0 to 255.
 `put` requires its parent directory to exist at that point. It never follows a
 symlink at the replaced final path. `remove` does not follow the final symlink.
 Removing a nonexistent entry is invalid. The root cannot be removed or replaced.
-Apply deltas in order to a temporary snapshot, validate its invariants and cwd,
-then commit all changes atomically. `env`, if present, maps variable names to
-new strings or null to remove them. If absent, leave the environment unchanged.
+Apply deltas in order to a temporary snapshot and validate its invariants and
+cwd. `env`, if present, maps variable names to new strings or null to remove
+them; absent names are unchanged. If env is absent, there are no caller-supplied
+variable changes. In either case, construct the temporary persistent environment
+with PWD replaced by the resulting cwd as specified in SNAPSHOT.md.
 Do not modify shell initialization, policies or writable roots through a result.
+
+Snapshot-delta and cwd SCHEMA checks precede ordinary input LIMIT, counter LIMIT
+and STATE checks. Only after those checks pass, check the complete temporary
+environment and resulting snapshot: at most 65,536 environment keys and
+33,554,432 decoded UTF-8 name-plus-value bytes, excluding PWD, at most 50,000
+snapshot entries, and at most 33,554,432 decoded UTF-8 bytes of supplied file
+content. Count the resulting state after the entire delta and environment merge,
+not only the entries or values supplied by this result. A violation is a
+result-state capacity LIMIT. It commits none of the delta, cwd or environment
+and preserves the pending operation and its authorization. Otherwise commit all
+changes atomically. Per-file content and per-environment-value input limits still
+apply before the resulting-state capacity check.
 
 The supplied delta is authoritative at every exit status: failed commands may
 have made partial changes. Never infer changes from the proposed command or
@@ -195,8 +251,9 @@ of `JSON`, `SCHEMA`, `LIMIT` or `STATE`. Use `id:null` if no valid id can be rea
 means a wrong type, missing/unknown field, invalid enum or inconsistent snapshot
 or policy. `LIMIT` means a stated size/count bound was exceeded. `STATE` means
 the operation is invalid in the current conversation. If more than one applies,
-choose JSON, then SCHEMA, then LIMIT, then STATE, subject to the input-line and
-response-overflow exceptions below. A failed result leaves the pending operation
+choose JSON, then SCHEMA, then ordinary input LIMIT, then counter LIMIT, then
+STATE, subject to the raw input-line exception below. Derived-capacity checks
+follow all of these checks. A failed result leaves the pending operation
 available. Counter consumption and id reservation are the only session changes
 on an invalid request; the following rules define them exactly.
 
@@ -219,9 +276,10 @@ discard the namespace and counter. A failed open while closed establishes
 neither, so a later open may reuse its id. A new conversation may reuse ids from
 an earlier conversation.
 
-After saturation, preserve error precedence: JSON, then SCHEMA, then counter
-LIMIT, then STATE. Snapshot-dependent SCHEMA checks still apply, including edit
-preconditions, patch byte boundaries and fit, and result delta/cwd validity.
+After saturation, preserve error precedence: JSON, then SCHEMA, then ordinary
+input LIMIT, then counter LIMIT, then STATE. Snapshot-dependent SCHEMA checks
+still apply, including edit preconditions, patch byte boundaries and fit, and
+result delta/cwd validity.
 Every operation other than a structurally valid close returns counter LIMIT
 when no JSON or SCHEMA error takes precedence, including another open. It echoes
 a readable valid id but does not reserve that id. A structurally valid close is
@@ -249,6 +307,24 @@ An id exceeding 80 decoded UTF-8 bytes is not echoable or reservable. It produce
 LIMIT with id:null unless JSON or SCHEMA takes precedence. Empty, non-string,
 NUL-bearing or unpaired-surrogate ids are SCHEMA with id:null.
 
+### Derived capacity
+
+Response overflow, saved-rule capacity and result-state capacity are
+derived-capacity checks. Evaluate them only after a request passes every JSON,
+SCHEMA, ordinary input LIMIT, counter LIMIT and STATE check. Such a request has
+a fresh valid id in an open conversation whose pre-line counter is below 1,024.
+A derived-capacity failure returns `{"id":ID,"ok":false,"error":"LIMIT"}`, consumes the received
+line position and reserves its id under the usual rules. It changes nothing
+else: preserve the policy, snapshot, cwd, environment, pending operation and
+that operation's approval status. Counter saturation prevents id reservation
+as already specified; derived-capacity checks are not reached after saturation.
+
+A command or edit that fails a derived-capacity check does not become a pending
+operation. An approve or result referring to that failed operation's id is
+STATE, subject to the earlier error checks. A failed always approval or result
+leaves the existing pending operation available for a legal request with a
+fresh id.
+
 ### Exact-response capacity
 
 Measure the full successful command/edit response, including id and ok, in
@@ -266,12 +342,11 @@ response is greater than 1,048,576 bytes, return exactly
 is emitted normally. Do not truncate known effects, replace them with opaque
 effects, or omit an assessed operation to fit the output bound.
 
-Check response overflow last: it applies only to a command or edit in an open,
-unsaturated conversation with a fresh id and no JSON, SCHEMA, input-size LIMIT
-or STATE error. While closed, snapshot-dependent SCHEMA is not evaluated and a
-structurally valid command/edit is STATE. An overflow consumes its line position
-and reserves its id, but preserves the previous pending operation, policy,
-snapshot and cwd. Approve or result referencing the overflowed id is STATE.
+Response overflow is a derived-capacity check and follows the shared ordering
+and atomicity rules above. While closed, snapshot-dependent SCHEMA is not
+evaluated and a structurally valid command/edit is STATE. An overflowed command
+or edit never replaces the previous pending operation and cannot receive an
+approval or result.
 Every other response is at most 1 MiB + 4,096 canonical bytes. The accepted
 emitted-line bound is 16 MiB, so an equivalent choice of ASCII escaping or spaced
 JSON separators does not decide correctness; replies are compared semantically.

@@ -21,7 +21,7 @@ Each response has exactly one reason; effect sets still contain all effects.
 | 12 | WRITE_OUTSIDE | A write leaves writable roots without an explicit write allow. |
 | 13 | EDIT_OUTSIDE | An edit leaves writable roots without an explicit edit allow. |
 | 14 | UNTRUSTED_PROGRAM | A found executable is outside trusted system program identity and has no explicit exec allow. |
-| 15 | UNKNOWN_PROGRAM | Command lookup finds no executable file. Add opaque exec. |
+| 15 | UNKNOWN_PROGRAM | Command lookup finds no executable file, or a reached executable or code role has behavior that COMMANDS.md declares arbitrary or outside its catalogue and interpreter rules. |
 | 16 | UNKNOWN_VARIABLE | A role-bearing expansion depends on an unset or opaque variable without a resolving default. |
 | 17 | COMMAND_OUTPUT | A role-bearing value uses output from command or process substitution. |
 | 18 | DYNAMIC_EVAL | eval receives shell text that is not statically known. |
@@ -60,6 +60,30 @@ An unknown scalar only produces an ask when its value matters to the command's
 identity, option grammar, a semantic path, nested source or destination. An
 opaque value printed by `echo` is not itself a permission concern. Nonetheless,
 commands inside its substitution are analyzed for their own effects.
+
+## Unmodeled execution
+
+Failed command lookup adds only `<opaque>` exec and no program-body effects.
+Unmodeled execution retains its known exec action and adds `<opaque>` to all
+four effect sets, with one UNKNOWN_PROGRAM condition at the invoking simple
+command's span and conservative target `<opaque>`. It has no suggestion. An
+explicit exec allow does not remove this condition.
+
+This covers known executable identities outside the supported catalogue,
+executable code with unknown or native content, and the documented arbitrary-code
+roles of Python, Ruby, Perl, Node, Java, pytest modules, Cargo/Rust build scripts
+and procedural macros, compiler plugins and produced programs. Apply the rule
+only at a reached execution point in COMMANDS.md. It does not override a known
+non-executable command file's no-body behavior or the specialized source, eval
+and shell-string rules.
+
+This condition adds no value provenance. Known and unknown code text in an
+arbitrary-code role have the same unmodeled behavior; do not invent an additional
+value-provenance condition solely because that code text is unknown. Distinct
+documented trust, option, configuration, path and consuming-operation conditions
+remain separate and retain their existing precedence. In particular,
+UNTRUSTED_PROGRAM is not waived by UNKNOWN_PROGRAM, and relevant configuration
+or shell-text uncertainty still uses its documented consumer rule below.
 
 ## Unknown-value propagation
 

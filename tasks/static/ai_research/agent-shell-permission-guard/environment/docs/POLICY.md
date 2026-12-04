@@ -8,6 +8,11 @@ of at most four distinct layers. Each layer is an object with `name`, `base` and
 directory path in the opening snapshot, canonicalized at open. Missing layers
 are empty. Their input order does not affect precedence. Rules retain array order.
 
+The inclusive 512-rule bound covers every rule across all layers, including
+initial session rules and rules saved by always approval. An overfull initial
+policy is an ordinary input LIMIT. Saved-rule capacity follows the later STATE
+and derived-capacity ordering in PROTOCOL.md.
+
 Defaults has all five keys `exec`, `read`, `write`, `edit` and `net`, each with
 value `allow`, `ask` or `deny`. Defaults govern unmatched actions, except the
 conservative conditions described below. They do not create matching rules.
@@ -111,7 +116,8 @@ Protected reads include default ask/deny reads, as well as reads matched by an
 explicit ask/deny rule. A known attempted action is policy-resolved even when
 filesystem permissions would prevent completion. Thus a failed redirect or an
 unexecutable resolved file can still be the deciding action. The failure stops
-only the downstream effects that the shell/program could not attempt.
+only the downstream effects that the shell model or that program's row explicitly
+says are not attempted after it.
 
 The optional cwd condition uses the action's cwd after preceding shell changes
 and wrapper cwd options. For a function or nested shell it is the cwd in that
@@ -131,8 +137,13 @@ does not waive this condition. An edit outside the roots analogously adds
 EDIT_OUTSIDE unless it has an explicit matching edit allow rule. An untrusted
 but known executable adds UNTRUSTED_PROGRAM unless its exec action has an
 explicit allow rule. An executable name not found by lookup adds UNKNOWN_PROGRAM
-and `<opaque>` to exec. Lack of execute permission records its canonical exec
-attempt but does not run its program-specific effects.
+and only `<opaque>` exec, with no program-body effects. Reached execution that
+COMMANDS.md declares arbitrary or outside its modeled behavior retains its known
+exec action and adds UNKNOWN_PROGRAM with `<opaque>` in all four effect sets,
+as specified in REASONS.md. An explicit exec allow does not waive that condition.
+Lack of execute permission on a resolved command file records its canonical exec
+attempt but does not run its program-specific effects. The documented interpreter
+and code-file roles still apply to files passed to an executable interpreter.
 
 Collect decisions for every action and conservative condition along every
 reachable static branch. Aggregate deny before ask before allow. The actions
@@ -192,6 +203,11 @@ or taking a program basename. Use kind and an exact target pattern anchored at
 include an exact escaped args element for every argument and exact cwd. Read,
 write and net suggestions omit args and cwd. Edit suggestions omit args and cwd.
 Its target is a one-element array; cwd, when present, is a one-element array.
+
+Compute suggestions without applying the 512-rule capacity bound. In particular,
+a policy already containing 512 rules does not make an otherwise valid suggestion
+null. Saving the suggestion later remains subject to PROTOCOL.md's always-approval
+STATE and derived-capacity checks.
 
 Return null if the deciding record is opaque, syntax-invalid, an unsupported
 construct, a recursion/configuration cycle, or otherwise not a single resolved

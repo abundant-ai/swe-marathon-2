@@ -216,3 +216,13 @@ and trusted-build-gate repairs on the combined source. Neither Linux source
 fixture has run, and no exact-source image build or platform baseline has completed.
 Required namespace, seccomp-notification and cgroup capabilities remain unproved.
 The source is a development checkpoint, not a runnable release.
+
+The public protocol now defines final input fragments, saved-rule capacity,
+persistent environment size and atomic result-state limits. Program effects
+distinguish failed lookup from reached unmodeled execution; trust keeps its outer
+canonical identity across a jail, and attempted semantic roles survive unrelated
+action failures. The protocol also states the aggregate one-core build allocation.
+An independent reviewer accepted these five document amendments. Complete
+ripgrep type data, finite-analysis rules, jail resolution and Git/build-system
+semantics remain open; this is a partial contract update. No new runnable-reference
+or platform result is implied by the document review.

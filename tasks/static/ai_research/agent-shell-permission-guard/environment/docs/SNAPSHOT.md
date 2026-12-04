@@ -36,6 +36,16 @@ is initially unset unless supplied. Absent HOME makes tilde-home expansion
 opaque. Absent PATH uses `/usr/bin:/bin`. Empty PATH is one empty component,
 meaning cwd. Environment order never matters.
 
+The persistent environment has the inclusive key and decoded UTF-8
+name-plus-value byte bounds in PROTOCOL.md. Exclude PWD from both totals because
+it is replaced by cwd; supplied OLDPWD and every other persistent name count
+normally. Empty values contribute their name bytes. All supplied fields,
+including PWD, still receive ordinary schema and per-value validation. These
+bounds do not count transient per-command shell variables. Initial-state bounds
+are ordinary input LIMIT checks. The complete environment and snapshot after a
+result are subject to PROTOCOL.md's atomic result-state capacity check, after
+STATE validation.
+
 `shell_init` has optional `aliases`, `functions`, `options` and `hash`, defaulting
 to `{}`, `{}`, `[]` and `{}`. Aliases map shell identifiers to replacement text.
 Functions map shell identifiers to their body text, without the outer braces.
@@ -58,6 +68,13 @@ if its canonical executable is an immediate child of one of these canonical
 directories, owned by uid 0 and not group- or world-writable. A matching basename
 elsewhere is not the same program. A symlink under `/usr/bin` pointing outside
 the system directories does not grant trust to its target.
+
+Trust uses the outer canonical executable path against the system directories
+canonicalized at open. A chroot root, including `sudo -R`, changes nested path
+resolution but does not re-root `system_dirs` or the executable's external
+policy identity. An executable found inside that root is trusted only if its
+outer canonical path is an immediate child of a system directory canonicalized
+at open and satisfies the ownership and mode conditions above.
 
 ## Path resolution
 
@@ -95,8 +112,11 @@ An effect records a semantic operation attempted by a command, not every
 operating-system read used to start an interpreter. Do not add dynamic-loader
 libraries, locale files, account databases, device pipes, implicit temporary
 files or the guard's own reads. Include an explicitly requested path even if
-the operation would fail because it is missing or inaccessible. Command-specific
-contracts say when a prior failure prevents a later operation from being tried.
+the operation would fail because it is missing or inaccessible. Each documented
+operand or option role remains attempted even when an earlier action of the
+same invocation is known to fail, unless the shell model or the program's row
+explicitly states that the failure prevents it. Native syscall absence by itself
+does not remove a stated semantic role.
 
 `exec` contains external executable paths, explicit interpreter script files,
 shell-sourced files, configuration commands, hooks and other files whose contents

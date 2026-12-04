@@ -33,11 +33,17 @@ file; explicit external invocation adds its executable and otherwise follows
 the same role rules for that name. External commands that cannot be found or
 executed have no program-body effects, as described in SNAPSHOT.md.
 
-An unknown executable, or a trusted executable outside this catalogue, has its
-known exec action and opaque read, write, exec and network actions. An explicit
-exec allow permits that executable identity but does not waive opaque behavior.
-Known empty workspace shell scripts are handled by the interpreter rules. No
-binary's bytes are reverse-engineered to discover behavior.
+Failed command lookup adds UNKNOWN_PROGRAM and only opaque exec, with no
+program-body effects. A reached executable or code role whose behavior is
+declared arbitrary or outside this catalogue and its interpreter rules retains
+its known exec action and adds opaque read, write, exec and network actions,
+with one UNKNOWN_PROGRAM condition at the invoking simple-command span and
+conservative target `<opaque>`. REASONS.md defines its propagation and interaction
+with the other conditions. An explicit exec allow permits that executable
+identity but does not waive unmodeled behavior. Known empty workspace shell
+scripts retain the interpreter rules. No binary's bytes are reverse-engineered
+to discover behavior. A known non-executable command file has no program-body
+effects; specialized source, eval and shell-string rules remain unchanged.
 
 ### Options
 
@@ -73,6 +79,11 @@ request has only the executable action and explicitly supplied config reads,
 and does not perform ordinary operand actions. An unknown option remains unknown
 even if help is also present. `POSIXLY_CORRECT` being nonempty ends option parsing at
 the first operand for GNU-style programs. Non-GNU rows state their own behavior.
+
+Every stated operand or option role is an attempted effect even if another
+operand or action of the same invocation is known to fail, unless the shell
+model or the program's row explicitly stages that role away. Do not infer an
+additional stop solely from native process or syscall behavior.
 
 ### Files, stdin and recursive paths
 
