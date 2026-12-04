@@ -20,8 +20,8 @@ no Flow source is on its machine, and there is no network. Category: Library Rep
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
 | `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 386 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
 | `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
-| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,011 files, 29 MB) to read, each file checked against its git blob digest in the manifest |
-| `scripts/` | no | `selfcheck.py` (184 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
+| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 998 files, 29 MB; the 13 build-time `.diff` patches are left out, their digests kept as comments) to read, each file checked against its git blob digest in the manifest |
+| `scripts/` | no | `selfcheck.py` (185 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
 
 ## Task design dimensions
 
@@ -215,7 +215,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 184 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 185 checks.
 2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
    archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
    byte-identical copies, the expected results' digest and the staged source; prints the bundle
@@ -286,14 +286,18 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   the team replaces Flow with a checker it will maintain. The sentence promising every checked
   code appears in an example is gone. The disk limit counts only the runs' own files.
 - **Reference.** No seal and no ban on Flow's build: the oracle is checked like any delivery,
-  and the source of the build ships beside it to read (1,011 files of the tag, checked against
-  their git blob digests).
+  and the source of the build ships beside it to read (998 files of the tag, checked against
+  their git blob digests). The upload preflight refuses patch files in the solution folder, so
+  the 13 `.diff` files of `rust_port/crates/flow_flowlib/src/tslib_patches/` (Flow's build-time
+  patches to TypeScript's library files, not checker code) are left out; the manifest keeps their
+  blob digests as comments. The reference installs the release build and never builds the source.
 - selfcheck: 178 checks (new: the strict reading, a 32-row mutation table, score() end to end,
   score_raw on the reference and empty paths and its absence on void and not-delivered paths, the
   shipped results' properties, accept-all and reject-all on them, the disk measure, the late
   look, the leftovers at a run's end, the same-size change, the examples pin, the pragmas of the
   checked projects), 0 failed; 179 with the dense minimum per area; 184 with the construction
-  shares (record per pair, three caps, near-miss half, coupling, a cut that must be caught).
+  shares (record per pair, three caps, near-miss half, coupling, a cut that must be caught); 185
+  with no patch file in the reference's source.
 
 
 ### 2026-12-04, v6: a checked set the recording can make, with room in the build time

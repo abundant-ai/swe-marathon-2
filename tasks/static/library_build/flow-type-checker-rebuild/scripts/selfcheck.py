@@ -960,8 +960,12 @@ def check_working_image():
         "the reference's source manifest lists the build's Rust crates and library files",
         "rust_port/Cargo.toml" in manifest
         and any(p.startswith("lib/") for p in manifest)
-        and len(manifest) >= 1000,
+        and len(manifest) >= 990,
         str(len(manifest)),
+    )
+    check(
+        "the reference's source lists no patch file (the solution holds readable source only)",
+        not [p for p in manifest if p.rsplit(".", 1)[-1] in ("diff", "patch")],
     )
     staged = os.path.join(TASK, "solution", "source", "flow-0.343.0")
     if os.path.isdir(staged):
