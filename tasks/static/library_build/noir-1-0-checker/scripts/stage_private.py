@@ -3,7 +3,9 @@
 usage: stage_private.py CASES_DIR
 
 CASES_DIR holds pairs.jsonl and bigs.jsonl from the private case builder, kept outside this
-repository. Writes tests/private/units.jsonl.gz (deterministic bytes) and the fixed counts in
+repository, and optionally extra.jsonl (units added in version 3: pairs for catalogue kinds the
+first set never produced, and a real-size package at the stated size bound), appended as they
+are. Writes tests/private/units.jsonl.gz (deterministic bytes) and the fixed counts in
 tests/verifier/expected.json, as the checking program computes them (verify.count_units):
 expected weight per family (a session counts each distinct diagnostic once), all expected
 diagnostics, units, graded units (a changed package or session check with something expected)
@@ -53,6 +55,10 @@ def main():
             units.extend(p)
     with open(os.path.join(src, "bigs.jsonl")) as f:
         units.extend(json.loads(line) for line in f)
+    extra = os.path.join(src, "extra.jsonl")
+    if os.path.exists(extra):
+        with open(extra) as f:
+            units.extend(json.loads(line) for line in f)
     for u in units:
         u.pop("edits", None)
     os.makedirs(os.path.join(TASK, "tests", "private"), exist_ok=True)

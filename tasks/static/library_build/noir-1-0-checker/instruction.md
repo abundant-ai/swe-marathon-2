@@ -33,7 +33,8 @@ package, and nothing else. Each object has these keys:
 A package that `nargo check` accepts without warnings prints nothing. Our analyser reads each
 diagnostic's severity, file, line, column and message. Code frames, notes, secondary labels and
 the closing "Aborting due to N previous errors" line are not used, and the order of diagnostics
-may differ. The exit status is not used, and neither are blank lines.
+may differ. How the program exits is not used (its exit status, or a signal that ends it), and
+neither are blank lines.
 
 `noir-check --session PACKAGE_DIR` serves an editor. It starts from the package as it is on disk,
 then reads requests from standard input, one JSON object per line:
@@ -83,21 +84,29 @@ left out.
   The environment holds only `PATH` (the same directories as yours:
   `/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`), `HOME`,
   `TMPDIR`, `LANG` and `LC_ALL` (`C.UTF-8`) and `TZ` (`UTC`). Standard error is discarded.
-- No network access, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package
-  being checked. Temporary files go under `$TMPDIR`: at most 1 GB and 100,000 files at a time
-  for a run.
+- There is no network access. Besides the system's own programs and libraries, the machine it
+  runs on holds `/app/rebuild`, `/app/stdlib` (the same library as yours) and the package; your
+  other folders, such as `/app/examples`, `/app/docs` and your home folder, are not there.
+- What a run writes, under `$TMPDIR`, `$HOME` or the package folder, may take at most 1 GB and
+  100,000 files, folders and links at a time, not counting the package as it was given.
 - A run may start helpers of its own, up to 256 processes and threads in all.
 - Memory: 2 GiB of address space for each process, and 2 GiB resident for all of its processes
   together. Plan on one CPU.
 - Time: at most 10 seconds for a package; in a session, at most 10 seconds for the first check
-  and 2 seconds for each check after it. `nargo check` itself takes well under a second on
-  these packages.
+  and 2 seconds for each check after it. If the program has to be started again during a
+  session (`/app/CHECKING.md` says when), the first check the new process answers also has 10
+  seconds. `nargo check` itself takes well under a second on these packages.
 - Output stays under 8 MB and 1,000 diagnostics per package, and under 8 MB and 1,000
-  diagnostics for each reply of a session; no message is longer than 4,096 bytes, and no file
-  the program writes grows past 256 MB.
-- Keep `/app/rebuild/noir-check` runnable as it is: the folder `/app/rebuild` is used exactly as
-  you leave it, file modes included, as long as it stays under 1 GB. Links inside the folder
-  are kept, to files or to directories: a relative link stays as it is, and an absolute link
-  to a place inside the folder is turned into the same relative link. Links that lead out of
-  the folder or nowhere, and pipes, sockets and devices, are removed. A compiled program or a
-  script with a `#!` line both work.
+  diagnostics for each reply of a session (blank lines do not count toward these); no message is longer than 4,096 bytes, and no file
+  the program writes grows past 256 MB (a program ended by SIGXFSZ, the signal for a write past
+  that size, has gone over this limit).
+- Keep `/app/rebuild/noir-check` runnable as it is: the folder `/app/rebuild` is used as you
+  leave it. The program runs as another user and sees each file and folder there with the read
+  and execute permission that you, its owner, have on it, and with no write permission: what
+  you can read or run there, it can read or run. If the folder holds more than 1 GiB when the
+  work ends, the intermediate output of Cargo builds in it (`target/*/deps`,
+  `target/*/incremental`, `target/*/build` and `target/*/.fingerprint`) is removed first.
+  Links inside the folder are kept, to files or to directories: a relative link stays as it
+  is, and an absolute link to a place inside the folder is turned into the same relative link.
+  Links that lead out of the folder or nowhere, and pipes, sockets and devices, are removed. A
+  compiled program or a script with a `#!` line both work.

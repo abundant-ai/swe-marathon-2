@@ -2,7 +2,8 @@
 # (the delivered checker runs here), the same Noir 1.0.0 standard library at /app/stdlib, the
 # checking program, the private packages with their recorded diagnostics, six unprivileged lane
 # users that run the delivered checker, and the nargo 1.0.0 release build at /opt/nargo-ref,
-# which only the reference solution may run. The two delivered folders, /app/rebuild and the
+# which only the reference solution may run (its readable source and the commit it is built from
+# are in solution/source/ and solution/source-manifest.txt). The two delivered folders, /app/rebuild and the
 # collect step's record in /var/lib/noircheck-collect, are copied in at the same paths.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 FROM --platform=linux/amd64 ${BASE_IMAGE}
@@ -29,6 +30,7 @@ RUN groupadd --system nargoref \
     && install -m 0750 "$(find /tmp/noir-release -type f -name nargo | head -n 1)" /opt/nargo-ref/nargo \
     && rm -r /tmp/noir-release /tmp/noir-release.tar.gz \
     && /opt/nargo-ref/nargo --version | grep -q 'nargo version = 1.0.0' \
+    && /opt/nargo-ref/nargo --version | grep -q '275d3ab1a5c916c6ea73e8d6b943f685f574500c' \
     && chown -R root:nargoref /opt/nargo-ref && chmod 0750 /opt/nargo-ref /opt/nargo-ref/nargo \
     && chmod -R go-w /usr/local/cargo \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \

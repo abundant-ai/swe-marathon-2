@@ -1,13 +1,13 @@
 """Message kinds of the Noir 1.0.0 front end, as templates.
 
-Each entry: kind id -> (severity, template). Placeholders are written {name}. The regex for
-a kind matches the whole message with every placeholder standing for a non-empty run of
-characters.
+Each entry: kind id -> (severity, template). Placeholders are written {name}. An id with a
+suffix after "/" is another fixed message of the kind before the "/" (TY_BINARY_BOOL has one per
+operator). A message is of a kind when it is the template with every placeholder replaced by a non-empty run of characters
+other than a line break. The test runs in time linear in the message (each literal part is
+found at its earliest place), so any message within the output limits can be classified.
 """
 
 import re
-
-MAX_MESSAGE = 400
 
 KINDS = {
     # type checking
@@ -64,7 +64,16 @@ KINDS = {
         "Indexing arrays and vectors must be done with `u32`, not `{type}`",
     ),
     "TY_UNARY": ("error", "Cannot apply unary operator `{op}` to type `{type}`"),
-    "TY_BINARY_BOOL": ("error", "Cannot {op} a `{lhs}` to a `{rhs}"),
+    "TY_BINARY_BOOL": ("error", "Cannot add a `bool` to a `bool"),
+    "TY_BINARY_BOOL/subtract": ("error", "Cannot subtract a `bool` from a `bool"),
+    "TY_BINARY_BOOL/multiply": ("error", "Cannot multiply a `bool` by a `bool"),
+    "TY_BINARY_BOOL/divide": ("error", "Cannot divide a `bool` by a `bool`"),
+    "TY_BINARY_BOOL/remainder": (
+        "error",
+        "Cannot calculate the remainder of a `bool` divided by a `bool`",
+    ),
+    "TY_BINARY_BOOL/shift-right": ("error", "No implementation for `bool >> bool`"),
+    "TY_BINARY_BOOL/shift-left": ("error", "No implementation for `bool << bool`"),
     "TY_NOT_A_FUNCTION": ("error", "Expected a function, but found a(n) {type}"),
     "TY_MULTIPLE_IMPLS": (
         "error",
@@ -189,25 +198,42 @@ KINDS = {
 }
 
 
-def _regex(template):
-    parts = re.split(r"\{[a-z_]+\}", template)
-    return re.compile("^" + "(.+?)".join(re.escape(p) for p in parts) + "$")
+def _parts(template):
+    """The literal parts of a template, around its placeholders."""
+    return re.split(r"\{[a-z_]+\}", template)
 
 
-REGEX = {k: _regex(t) for k, (_, t) in KINDS.items()}
+PARTS = {k: _parts(t) for k, (_, t) in KINDS.items()}
+LITERAL = {k: sum(map(len, p)) for k, p in PARTS.items()}
+
+
+def matches(parts, message):
+    """True when message is parts[0] x1 parts[1] ... xn parts[n] with every x non-empty and
+    without a line break. Placing each middle part at its earliest possible position is optimal:
+    it leaves the most room for the parts after it."""
+    if len(parts) == 1:
+        return message == parts[0]
+    first, last = parts[0], parts[-1]
+    if "\n" in message or not message.startswith(first) or not message.endswith(last):
+        return False
+    end = len(message) - len(last)
+    pos = len(first)
+    for part in parts[1:-1]:
+        at = message.find(part, pos + 1, end)
+        if at < 0:
+            return False
+        pos = at + len(part)
+    return end - pos >= 1
 
 
 def classify(severity, message):
-    """Return the kind id of a message, or None. The template with the most literal text wins.
-
-    A message longer than MAX_MESSAGE characters has no kind: every message in the catalogue is
-    far shorter, and the bound keeps matching linear in the output's size.
-    """
-    if len(message) > MAX_MESSAGE:
-        return None
+    """Return the kind id of a message, or None. The template with the most literal text wins
+    (then the kind id), so the result never depends on the order of KINDS."""
     hits = [
-        k for k, rx in REGEX.items() if KINDS[k][0] == severity and rx.match(message)
+        k
+        for k, parts in PARTS.items()
+        if KINDS[k][0] == severity and matches(parts, message)
     ]
     if not hits:
         return None
-    return max(hits, key=lambda k: (len(re.sub(r"\{[a-z_]+\}", "", KINDS[k][1])), k))
+    return max(hits, key=lambda k: (LITERAL[k], k)).split("/")[0]

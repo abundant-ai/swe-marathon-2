@@ -25,6 +25,11 @@ FN = re.compile(
     re.MULTILINE,
 )
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The placeholder values of a catalogued message, for the copy-share measurement only.
+PLACEHOLDERS = {
+    k: re.compile("^" + "(.+?)".join(re.escape(p) for p in kinds.PARTS[k]) + "$")
+    for k in kinds.KINDS
+}
 KEYWORDS = {
     "as",
     "assert",
@@ -735,7 +740,7 @@ def copy_share(units):
             for d in gold:
                 total += 1
                 k = kinds.classify(d["severity"], d["message"])
-                values = list(kinds.REGEX[k].match(d["message"]).groups()) if k else []
+                values = list(PLACEHOLDERS[k].match(d["message"]).groups()) if k else []
                 names = {n for v in values for n in IDENT.findall(v)}
                 if values and all(v in STD_TEXT for v in values):
                     loose += 1

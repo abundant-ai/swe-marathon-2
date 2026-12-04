@@ -6,14 +6,18 @@ is paired with at most one reported diagnostic, at one of these tiers:
     message - severity, file, line and message equal                       (credit 0.5)
     line    - severity, file and line equal, same message kind             (credit 0.3)
     kind    - severity and file equal, same message kind, line within 2    (credit 0.1)
-A reported diagnostic left unpaired is a false report. If its best tier against any expected
-diagnostic is t, it costs 1 - credit(t) (an exact duplicate costs nothing, a second wrong
-column 0.5); otherwise it costs FALSE_REPORT_CHARGE. The pairing is the one that makes the
-credit less these charges as large as possible (an optimal assignment, ties to the better
-tier), so adding a report never lowers the net credit by more than its own charge, and adding
-the exact report of an expected diagnostic never lowers it. A failed run of
-a unit with nothing expected costs one false report. Per unit, the largest BASE_CAP +
-(expected diagnostics in the unit) charges are counted. A family's score is
+A reported diagnostic left unpaired is a false report. Exact copies of an expected diagnostic
+(all five fields equal) beyond the number of times it is expected in the unit are set aside
+first and cost FALSE_REPORT_CHARGE each. Any other unpaired report whose best tier against an
+expected diagnostic is t costs 1 - credit(t) (a second report of a matched diagnostic with the
+wrong column costs 0.5); one that matches no expected diagnostic at any tier costs
+FALSE_REPORT_CHARGE. The reports are put in a fixed order first, and the pairing is the one that
+makes the credit less these charges as large as possible (an optimal assignment, ties to the
+better tier), so the result never depends on the order of the reports, adding a report never
+lowers the net credit by more than its own charge, and adding the exact report of an expected
+diagnostic reported exactly fewer times than it is expected never lowers it. A failed run of a
+unit with nothing expected costs one false report. Per unit, the largest BASE_CAP + (expected
+diagnostics in the unit) charges are counted. A family's score is
     max(0, sum of weighted credit - sum of counted charges) / fixed expected weight
 and the reward is the weighted mean of the family scores.
 
@@ -31,10 +35,8 @@ TIER_VALUE = dict(TIERS)
 KIND_LINE_WINDOW = 2
 FALSE_REPORT_CHARGE = 1.0
 BASE_CAP = 5
-CLASSIFY_PER_EXPECTED = 8
-CLASSIFY_BASE = 50
 FORMULA = "noir-check-tiered"
-FORMULA_VERSION = 3
+FORMULA_VERSION = 4
 WEIGHTS = {
     "F0": 6,
     "F1": 4,
@@ -95,25 +97,41 @@ def _same(tier, g, c):
 
 
 def _with_kinds(gold, cand):
-    """Expected and reported diagnostics with their message kinds. A report gets a kind only
-    when it sits within KIND_LINE_WINDOW lines of an expected diagnostic of the same severity
-    and file (no other report can match by kind), and at most CLASSIFY_BASE +
-    CLASSIFY_PER_EXPECTED * len(gold) reports per unit are classified."""
+    """Expected and reported diagnostics with their message kinds. A report gets a kind when it
+    sits within KIND_LINE_WINDOW lines of an expected diagnostic of the same severity and file
+    (no other report can match by kind); every such report is classified."""
     g = [dict(d, kind=_kind(d["severity"], d["message"])) for d in gold]
     near = {}
     for d in gold:
         near.setdefault((d["severity"], d["file"]), set()).update(
             range(d["line"] - KIND_LINE_WINDOW, d["line"] + KIND_LINE_WINDOW + 1)
         )
-    budget = CLASSIFY_BASE + CLASSIFY_PER_EXPECTED * len(gold)
     c = []
     for d in cand:
         kind = None
-        if budget > 0 and d["line"] in near.get((d["severity"], d["file"]), ()):
-            budget -= 1
+        if d["line"] in near.get((d["severity"], d["file"]), ()):
             kind = _kind(d["severity"], d["message"])
         c.append(dict(d, kind=kind))
     return g, c
+
+
+def surplus_copies(gold, cand):
+    """Split the reports into (kept, surplus): surplus are the exact copies of an expected
+    diagnostic beyond the number of times it is expected. The reports are in a fixed order
+    (sorted by their five fields), so which copies are kept never matters: they are equal."""
+    expected = {}
+    for d in gold:
+        expected[key(d)] = expected.get(key(d), 0) + 1
+    kept, surplus = [], []
+    for d in sorted(cand, key=key):
+        k = key(d)
+        if k in expected:
+            if expected[k] == 0:
+                surplus.append(d)
+                continue
+            expected[k] -= 1
+        kept.append(d)
+    return kept, surplus
 
 
 def _assign(cost):
@@ -169,21 +187,36 @@ def _tier(g, c):
     return None
 
 
+def _cost_tenths(best):
+    """The charge of an unpaired (kept) report whose best tier is worth best tenths."""
+    return 10 - best if best else round(FALSE_REPORT_CHARGE * 10)
+
+
 def match_unit(gold, cand, weights=None):
     """Return (credit, tier_counts, charges) for one unit.
 
-    Expected and reported diagnostics are paired one to one so that the credit less the
-    false-report charges is as large as possible (ties go to the better tier). weights: per
-    expected diagnostic (default 1 each). charges: one entry per unmatched report.
+    Surplus exact copies are set aside and charged in full; the other reports are paired one to
+    one with the expected diagnostics so that the credit less the false-report charges is as
+    large as possible (ties go to the better tier). weights: per expected diagnostic (default 1
+    each). charges: one entry per unmatched report.
     """
     if weights is None:
         weights = [1.0] * len(gold)
-    g, c = _with_kinds(gold, cand)
+    kept, surplus = surplus_copies(gold, cand)
+    g, c = _with_kinds(gold, kept)
     tiers = [[_tier(gd, cd) for cd in c] for gd in g]
     best = [
         max((_TENTHS[tiers[i][j]] for i in range(len(g)) if tiers[i][j]), default=0)
         for j in range(len(c))
     ]
+    cost = [_cost_tenths(b) for b in best]
+
+    def gain(i, j):
+        """What pairing i with j adds: its credit plus the charge it saves, then (to break
+        ties) its tier."""
+        v = _TENTHS[tiers[i][j]]
+        return 1000 * (v + cost[j]) + v
+
     pairs = {}
     if g and any(best):
         n = len(g)
@@ -191,23 +224,16 @@ def match_unit(gold, cand, weights=None):
         for i in range(n):
             ranked = sorted(
                 (j for j in range(len(c)) if tiers[i][j]),
-                key=lambda j, i=i: (-_TENTHS[tiers[i][j]] - 10 + best[j], j),
+                key=lambda j, i=i: (-gain(i, j), j),
             )
             keep.update(ranked[:n])
         cols = sorted(keep)
         big = 10**6
-        cost = []
-        for i in range(n):
-            row = []
-            for j in cols:
-                t = tiers[i][j]
-                if t:
-                    v = _TENTHS[t]
-                    row.append(big - (1000 * (v + 10 - best[j]) + v))
-                else:
-                    row.append(big)
-            cost.append(row + [big] * n)
-        for i, k in enumerate(_assign(cost)):
+        matrix = [
+            [big - gain(i, j) if tiers[i][j] else big for j in cols] + [big] * n
+            for i in range(n)
+        ]
+        for i, k in enumerate(_assign(matrix)):
             if k < len(cols) and tiers[i][cols[k]]:
                 pairs[i] = cols[k]
     counts = {name: 0 for name, _ in TIERS}
@@ -217,11 +243,10 @@ def match_unit(gold, cand, weights=None):
         counts[tiers[i][j]] += 1
         credit += TIER_VALUE[tiers[i][j]] * weights[i]
         used.add(j)
-    charges = []
+    charges = [FALSE_REPORT_CHARGE] * len(surplus)
     for j in range(len(c)):
-        if j in used:
-            continue
-        charges.append(1.0 - best[j] / 10 if best[j] else FALSE_REPORT_CHARGE)
+        if j not in used:
+            charges.append(cost[j] / 10)
     return credit, counts, charges
 
 

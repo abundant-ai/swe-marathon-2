@@ -101,10 +101,13 @@ def test_a_message_with_no_kind_matches_only_by_its_text():
     assert score.match_unit(g, [d("error", 1, 1, "something else")])[0] == 0.0
 
 
-def test_an_overlong_message_has_no_kind():
-    long = "Expected type " + "u8" * 300 + ", found type u32"
-    assert kinds.classify("error", long) is None
+def test_any_message_within_the_limits_is_classified_and_line_breaks_have_no_kind():
+    long = "Expected type " + "u8" * 2000 + ", found type u32"
+    assert kinds.classify("error", long) == "TY_MISMATCH"
     assert kinds.classify("error", "Expected type u8, found type u32") == "TY_MISMATCH"
+    assert kinds.classify("error", "Expected type u8,\nfound type u32") is None
+    assert kinds.classify("error", "Expected type , found type u32") is None
+    assert kinds.classify("warning", "Expected type u8, found type u32") is None
 
 
 def test_each_reported_diagnostic_matches_at_most_once():
@@ -141,7 +144,7 @@ def test_a_second_report_of_a_matched_diagnostic_costs_what_it_would_have_earned
     g = [d("error", 4, 17, "Expected type u8, found type u32")]
     wrong_col = d("error", 4, 14, g[0]["message"])
     assert score.match_unit(g, [g[0], wrong_col])[2] == [0.5]
-    assert score.match_unit(g, [g[0], g[0]])[2] == [0.0]
+    assert score.match_unit(g, [g[0], g[0]])[2] == [1.0]
     spray = [d("error", 4, c, g[0]["message"]) for c in range(1, 12) if c != 17]
     credit, _, charges = score.match_unit(g, [g[0], *spray])
     assert credit - sum(sorted(charges, reverse=True)[: score.cap_for(1)]) < 0
@@ -224,27 +227,53 @@ def test_weights_sum_to_one_hundred_and_lean_on_inference():
     assert w["F5"] + w["F7"] + w["F8"] + w["P"] + w["S"] >= 70
 
 
-def test_classification_is_bounded_per_unit():
-    g = [d("error", 10, 5, "Expected type u8, found type u32")]
-    calls = []
-    real = score._kind.__wrapped__
+def test_surplus_exact_copies_are_charged_in_full_and_expected_repeats_are_kept():
+    g = [d("error", 4, 17, "Expected type u8, found type u32")]
+    fam = score.new_family()
+    score.add_unit(fam, g, [g[0], g[0]], False)
+    assert fam["credit"] - fam["charge"] == 0.0
+    assert fam["graded_units_exact"] == 0
+    fam = score.new_family()
+    score.add_unit(fam, g * 2, [g[0], g[0]], False)
+    assert (fam["credit"], fam["charge"], fam["graded_units_exact"]) == (2.0, 0.0, 1)
+    fam = score.new_family()
+    score.add_unit(fam, g * 2, [g[0]] * 3, False)
+    assert fam["credit"] - fam["charge"] == 1.0
 
-    def counting(sev, msg):
-        calls.append(msg)
-        return real(sev, msg)
 
-    score._kind.cache_clear()
-    cand = [
-        d("error", 10, 5, f"Expected type u{i}, found type u32") for i in range(900)
+def _s05_check6():
+    """The shape of a session check with four expected diagnostics, one of them B: a warning
+    that 81 unrelated reports at its position and one same-line report of its kind surround."""
+    a = d(
+        "error",
+        53,
+        1,
+        "The value `300` cannot fit into `u8` which has range `0..=255`",
+        "src/market/mod.nr",
+    )
+    b = d("warning", 12, 9, "unused variable audit_value", "src/annex_witness/mod.nr")
+    others = [
+        d("error", 70, 5, "cannot find `x` in this scope", "src/main.nr"),
+        d("error", 80, 5, "cannot find `y` in this scope", "src/main.nr"),
     ]
-    cand += [d("error", 500, 5, "far away") for _ in range(50)]
-    orig = score._kind
-    score._kind = counting
-    try:
-        score.match_unit(g, cand)
-    finally:
-        score._kind = orig
-    assert len(calls) <= 1 + score.CLASSIFY_BASE + score.CLASSIFY_PER_EXPECTED * len(g)
+    noise = [d("warning", 12, 9, "audit filler", b["file"]) for _ in range(81)]
+    near = d("warning", 12, 9, "unused variable audit_name", b["file"])
+    return [a, b, *others], a, noise, near
+
+
+def test_an_exact_report_or_another_order_never_changes_other_credit():
+    gold, a, noise, near = _s05_check6()
+    base = score.match_unit(gold, noise + [near])
+    assert base[1]["line"] == 1
+    with_a = score.match_unit(gold, [a] + noise + [near])
+    assert with_a[1]["line"] == 1 and with_a[1]["column"] == 1
+    assert with_a[0] == pytest.approx(base[0] + 1.0)
+    assert sorted(with_a[2]) == sorted(base[2])
+    rng = random.Random(3)
+    cand = [a] + noise + [near]
+    for _ in range(20):
+        rng.shuffle(cand)
+        assert score.match_unit(gold, list(cand)) == with_a
 
 
 # ------------------------------------------------------------------ output parsing
@@ -274,11 +303,33 @@ def test_parse_lines_accepts_the_documented_form_and_ignores_blank_lines():
         b"[" * 200000,
         b'{"a":' * 200000,
         b'{"line":' + b"9" * 10000 + b"}",
+        b'{"severity":"error","file":"f","line":1,"column":1,"message":"m","x":NaN}',
+        b'{"severity":"error","file":"f","line":1,"column":1,"message":"m","x":Infinity}',
+        b'{"severity":"error","file":"f","line":1,"column":1,"message":"m","x":-Infinity}',
+        b'\x0c{"severity":"error","file":"f","line":1,"column":1,"message":"m"}',
     ],
 )
 def test_parse_lines_refuses_anything_else(line):
     with pytest.raises(runner.RunFailed):
         runner.parse_lines(line)
+
+
+def test_a_reply_with_a_non_json_constant_fails_even_in_an_ignored_member():
+    good = {"diagnostics": [d("error", 2, 3, "m")]}
+    assert runner.parse_reply(json.dumps(good).encode()) == good["diagnostics"]
+    for token in (b"NaN", b"Infinity", b"-Infinity"):
+        line = json.dumps(good).encode()[:-1] + b', "note": ' + token + b"}"
+        with pytest.raises(runner.RunFailed):
+            runner.parse_reply(line)
+
+
+def test_lines_drop_blank_lines_and_measure_from_the_first_other_byte():
+    split = runner.Lines(10)
+    assert split.feed(b"   \t\r\n") == []
+    assert split.feed(b" " * 50 + b"{ab}\n") == [b"{ab}"]
+    assert split.feed(b"0123456789X") == [None]
+    assert split.feed(b"more\n{c}\n  {d") == [b"{c}"]
+    assert split.end() == b"{d"
 
 
 @pytest.mark.parametrize("payload", [b"[" * 200000, b'{"a":' * 200000])
@@ -344,17 +395,41 @@ def test_the_monitor_ends_a_run_over_its_own_disk_quota(monkeypatch, tmp_path):
     small.mkdir()
     big.mkdir()
     monkeypatch.setattr(runner, "RUN_DISK_BYTES", 1 << 20)
+    with open(small / "staged", "wb") as f:
+        f.write(os.urandom(3 << 20))
+    m.watch(5003, 1 << 30, str(big))
+    m.watch(5004, 1 << 30, str(small))
     with open(big / "blob", "wb") as f:
         f.write(os.urandom(3 << 20))
     (small / "a").write_bytes(b"x")
-    m.watch(5003, 1 << 30, str(big))
-    m.watch(5004, 1 << 30, str(small))
     for _ in range(runner.DISK_EVERY):
         m.check_once()
     assert m.release(5003) == "disk" and m.release(5004) is None
     assert killed == [21]
     assert isinstance(runner._verdict("disk"), runner.RunFailed)
     assert str(runner._verdict("disk")) == "over the disk limit"
+
+
+def test_the_file_quota_counts_only_what_the_run_adds(monkeypatch, tmp_path):
+    m, killed = _monitor(
+        monkeypatch, [(21, b"Uid:\t5003\t5003\t5003\t5003\nVmRSS:\t10 kB\n")]
+    )
+    monkeypatch.setattr(runner, "RUN_FILES", 50)
+    base = tmp_path / "run"
+    for sub in ("pkg/src", "home", "tmp"):
+        (base / sub).mkdir(parents=True)
+    (base / "pkg" / "Nargo.toml").write_text("")
+    (base / "pkg" / "src" / "lib.nr").write_text("")
+    m.watch(5003, 1 << 30, str(base))
+    for i in range(50):
+        (base / "tmp" / f"f{i}").write_bytes(b"")
+    for _ in range(runner.DISK_EVERY):
+        m.check_once()
+    assert killed == [] and m.reasons == {}
+    (base / "home" / "one-more").write_bytes(b"")
+    for _ in range(runner.DISK_EVERY):
+        m.check_once()
+    assert m.release(5003) == "disk" and killed == [21]
 
 
 def test_the_monitor_turns_a_low_host_disk_into_a_fault(monkeypatch):
@@ -428,6 +503,33 @@ def test_a_package_run_reads_the_output_and_bounds_time_and_count(local_runs):
     assert time.monotonic() - t < 5
 
 
+def test_a_package_run_ended_by_a_signal_after_its_output_is_still_read(local_runs):
+    line = json.dumps(d("error", 2, 3, "m"))
+    local_runs["program"] = (
+        f"import os, signal, sys\nsys.stdout.write({line!r} + chr(10)); sys.stdout.flush()\n"
+        "os.kill(os.getpid(), signal.SIGSEGV)\n"
+    )
+    info = {}
+    assert runner.run_package(0, {}, info=info) == [d("error", 2, 3, "m")]
+    assert info["signal"] == 11
+    local_runs["program"] = (
+        "import os, signal\nsignal.signal(signal.SIGXFSZ, signal.SIG_DFL)\n"
+        "os.kill(os.getpid(), signal.SIGXFSZ)\n"
+    )
+    with pytest.raises(runner.RunFailed, match="file size limit"):
+        runner.run_package(0, {})
+
+
+def test_blank_lines_count_toward_no_output_limit(local_runs):
+    line = json.dumps(d("error", 2, 3, "m"))
+    local_runs["program"] = (
+        "import sys\n"
+        "sys.stdout.write(' ' * (9 << 20) + chr(10))\n"
+        f"sys.stdout.write({line!r} + chr(10)); sys.stdout.flush()\n"
+    )
+    assert runner.run_package(0, {}) == [d("error", 2, 3, "m")]
+
+
 def test_a_package_run_over_the_output_limit_is_ended_at_once(local_runs):
     local_runs["program"] = (
         "import sys, time\nsys.stdout.write('x' * (9 << 20)); sys.stdout.flush()\n"
@@ -473,6 +575,61 @@ def test_a_session_gets_one_reply_per_check(local_runs):
     steps += [{"delete": "src/a.nr"}, {"check": True}]
     out = runner.run_session(0, {}, steps)
     assert out == [[d("warning", 1, 1, "unused variable q")]] * 2
+
+
+def test_a_long_blank_line_before_a_reply_and_output_after_the_last_reply_are_not_used(
+    local_runs,
+):
+    reply = json.dumps({"diagnostics": [d("warning", 1, 1, "unused variable q")]})
+    local_runs["program"] = (
+        "import sys, json\n"
+        "n = 0\n"
+        "for line in sys.stdin:\n"
+        "    if json.loads(line).get('check'):\n"
+        "        n += 1\n"
+        "        sys.stdout.write(' ' * ((8 << 20) + 1) + chr(10))\n"
+        f"        sys.stdout.write({reply!r} + chr(10)); sys.stdout.flush()\n"
+        "        if n == 2:\n"
+        "            sys.stdout.write('x' * (40 << 20)); sys.stdout.flush()\n"
+    )
+    out = runner.run_session(0, {}, [{"check": True}, {"check": True}])
+    assert out == [[d("warning", 1, 1, "unused variable q")]] * 2
+
+
+def test_the_first_check_each_started_program_answers_has_the_first_check_time(
+    local_runs,
+):
+    """The first program fails check 1; the restarted program answers check 2 after 0.8 s
+    (over the 0.5 s of a later check, under the 1 s of a first one) and check 3 at once."""
+    reply = '{"diagnostics": []}'
+    local_runs["program"] = (
+        "import os, sys, json, time\n"
+        "first = os.environ['RUN_INDEX'] == '1'\n"
+        "n = 0\n"
+        "for line in sys.stdin:\n"
+        "    if json.loads(line).get('check'):\n"
+        "        n += 1\n"
+        "        if first:\n"
+        "            print('not json', flush=True)\n"
+        "            continue\n"
+        "        if n == 1:\n"
+        "            time.sleep(0.8)\n"
+        f"        print({reply!r}, flush=True)\n"
+    )
+    info = {}
+    out = runner.run_session(0, {}, [{"check": True}] * 3, info=info)
+    assert out == [None, [], []]
+    assert info["restarts"] == 1
+    local_runs["starts"] = 0
+    local_runs["program"] = (
+        "import os, sys, json, time\n"
+        "for line in sys.stdin:\n"
+        "    if json.loads(line).get('check'):\n"
+        "        time.sleep(0.8)\n"
+        f"        print({reply!r}, flush=True)\n"
+    )
+    out = runner.run_session(0, {}, [{"check": True}] * 2)
+    assert out[0] == [] and out[1] is None
 
 
 def test_the_output_limit_is_per_reply_not_per_session(local_runs):
@@ -663,10 +820,10 @@ def test_versions_of_one_package_never_overlap(monkeypatch, fake_lanes):
         assert all(a[1] <= b[0] for a, b in itertools.pairwise(runs))
 
 
-def test_a_program_that_runs_out_its_time_on_its_first_runs_is_not_run_further(
+def test_a_program_that_runs_out_its_time_everywhere_is_still_run_on_every_unit(
     monkeypatch, fake_lanes
 ):
-    units = [u for u in _synthetic_units() if u["shape"] != "session"] * 3
+    units = [u for u in _synthetic_units() if u["shape"] != "session"] * 30
     for i, u in enumerate(units):
         units[i] = dict(u, id=f"{u['id']}-{i}")
     calls = []
@@ -677,14 +834,11 @@ def test_a_program_that_runs_out_its_time_on_its_first_runs_is_not_run_further(
 
     monkeypatch.setattr(runner, "run_package", run_package)
     run = verify.run_all(units, (), runner.CANDIDATE, [])
-    assert verify.BREAKER_RUNS <= len(calls) <= verify.BREAKER_RUNS + verify.LANES
-    assert len(run.not_run) == len(units) - len(calls)
-    assert set(run.not_run.values()) == {"breaker"}
+    assert len(calls) == len(units) and not run.not_run
+    assert sum(f["failed_runs"] for f in run.families.values()) == len(units)
 
 
-def test_runs_that_fail_for_other_reasons_do_not_trip_the_breaker(
-    monkeypatch, fake_lanes
-):
+def test_runs_that_fail_for_other_reasons_are_failed_runs_only(monkeypatch, fake_lanes):
     units = [u for u in _synthetic_units() if u["shape"] != "session"]
 
     def failing(*a, **k):
@@ -735,6 +889,17 @@ def test_in_reference_mode_any_failed_run_is_a_fault(monkeypatch, fake_lanes):
     monkeypatch.setattr(runner, "run_session", session_late)
     with pytest.raises(verify.Fault):
         verify.run_all(_synthetic_units(), (), runner.REFERENCE, [], reference=True)
+
+    def aborted(lane, files, extra=(), limits=None, info=None):
+        info.update({"seconds": 0.1, "signal": 6})
+        return []
+
+    monkeypatch.setattr(runner, "run_package", aborted)
+    monkeypatch.setattr(runner, "run_session", lambda *a, **k: [[]])
+    with pytest.raises(verify.Fault, match="signal 6"):
+        verify.run_all(_synthetic_units(), (), runner.REFERENCE, [], reference=True)
+    run = verify.run_all(_synthetic_units(), (), runner.CANDIDATE, [])
+    assert sum(f["failed_runs"] for f in run.families.values()) == 0
 
 
 def test_a_grading_past_its_deadline_is_a_fault_not_a_score(monkeypatch, fake_lanes):
@@ -908,7 +1073,7 @@ def test_score_raw_for_reference_answers(tmp_path, monkeypatch):
     assert rew == pytest.approx(1.0) and txt == pytest.approx(1.0)
     assert raw["score_raw"] == pytest.approx(1.0) == _recompute_raw(raw)
     assert raw["score_raw_graded"] == 1.0 and raw["score_raw_diagnostics"] == 1.0
-    assert raw["formula"] == score.FORMULA and raw["formula_version"] == 3
+    assert raw["formula"] == score.FORMULA and raw["formula_version"] == 4
     assert _recompute(raw) == pytest.approx(rew)
 
 
@@ -1110,8 +1275,11 @@ def test_collect_keeps_inside_links_and_removes_the_rest(tmp_path):
         "noir-check": "target/release/noir-check",
         "resources": "assets",
     }
-    assert m["files"]["target/release/noir-check"] == {"size": 15, "exec": 1}
-    assert m["files"]["assets/table.txt"]["exec"] == 0
+    assert m["files"]["target/release/noir-check"] == {"size": 15, "mode": 0o755}
+    table = os.stat(root / "assets" / "table.txt").st_mode & 0o7777
+    assert m["files"]["assets/table.txt"]["mode"] == table
+    assert m["dirs"]["assets"] == os.stat(root / "assets").st_mode & 0o7777
+    assert m["root_mode"] == os.stat(root).st_mode & 0o7777
     assert m["bytes"] == sum(f["size"] for f in m["files"].values())
     assert oct(os.stat(record.parent).st_mode & 0o777) == "0o700"
     assert oct(os.stat(record).st_mode & 0o777) == "0o600"
@@ -1166,15 +1334,51 @@ def test_the_checking_side_accepts_a_faithful_copy_and_settles_it(
     root = tmp_path / "rebuild"
     root.mkdir()
     _plant(root)
+    helper = root / "assets" / "helper.sh"
+    helper.write_text("#!/bin/sh\n")
+    helper.chmod(0o744)
+    private = root / "assets" / "made-by-mkstemp"
+    private.write_text("data")
+    private.chmod(0o600)
+    (root / "closed").mkdir()
+    (root / "closed").chmod(0o700)
+    root.chmod(0o755)
     m = _record_for(monkeypatch, tmp_path, root)
     verify.check_transfer(m)
-    (root / "target" / "release" / "noir-check").chmod(0o644)
+    # a copy restored from stored files may lose its modes; the record gives them back
+    for p in (root / "target" / "release" / "noir-check", helper, private):
+        p.chmod(0o644)
     monkeypatch.setattr(verify.os, "lchown", lambda *a: None)
     monkeypatch.setattr(verify.os, "chown", lambda *a: None)
-    assert verify.settle_tree(m, str(root))
-    assert os.stat(root / "target" / "release" / "noir-check").st_mode & 0o111
-    assert os.readlink(root / "noir-check") == "target/release/noir-check"
-    assert os.readlink(root / "resources") == "assets"
+    try:
+        assert verify.settle_tree(m, str(root))
+
+        def mode(p):
+            return oct(os.stat(p).st_mode & 0o7777)
+
+        assert mode(root / "target" / "release" / "noir-check") == "0o555"
+        assert mode(helper) == "0o555"
+        assert mode(private) == "0o444"
+        assert mode(root / "assets" / "table.txt") == "0o444"
+        assert mode(root / "closed") == "0o555" and mode(root) == "0o555"
+        assert os.readlink(root / "noir-check") == "target/release/noir-check"
+        assert os.readlink(root / "resources") == "assets"
+    finally:
+        for dp, dns, _ in os.walk(root):
+            for n in dns:
+                os.chmod(os.path.join(dp, n), 0o755)
+        root.chmod(0o755)
+
+
+def test_the_run_mode_is_the_owners_read_and_execute_for_everyone():
+    assert verify.run_mode(0o755) == 0o555
+    assert verify.run_mode(0o744) == 0o555
+    assert verify.run_mode(0o700) == 0o555
+    assert verify.run_mode(0o644) == 0o444
+    assert verify.run_mode(0o600) == 0o444
+    assert verify.run_mode(0o4755) == 0o555
+    assert verify.run_mode(0o077) == 0o000
+    assert verify.run_mode(0o355) == 0o111
 
 
 def test_a_missing_record_or_a_short_copy_is_a_fault(tmp_path, monkeypatch):
@@ -1217,9 +1421,13 @@ def test_settle_tree_survives_entries_it_cannot_handle(tmp_path, monkeypatch):
 
     monkeypatch.setattr(verify.os, "lchown", flaky)
     monkeypatch.setattr(verify.os, "chown", lambda *a: None)
-    manifest = {"files": {}, "links": {}, "executable": set(), "bytes": 0}
-    assert verify.settle_tree(manifest, str(root))
-    assert not (root / "g").exists() and (root / "a" / "f").exists()
+    manifest = {"files": {}, "links": {}, "modes": {}, "root_mode": 0o755, "bytes": 0}
+    try:
+        assert verify.settle_tree(manifest, str(root))
+        assert not (root / "g").exists() and (root / "a" / "f").exists()
+    finally:
+        (root / "a").chmod(0o755)
+        root.chmod(0o755)
 
 
 # ------------------------------------------------------------------ the private packages
@@ -1351,8 +1559,9 @@ def test_every_expected_message_classifies_and_multi_matches_are_the_known_ones(
                 assert kinds.classify(x["severity"], x["message"]), x
                 hits = sorted(
                     k
-                    for k, rx in kinds.REGEX.items()
-                    if kinds.KINDS[k][0] == x["severity"] and rx.match(x["message"])
+                    for k, parts in kinds.PARTS.items()
+                    if kinds.KINDS[k][0] == x["severity"]
+                    and kinds.matches(parts, x["message"])
                 )
                 if len(hits) > 1:
                     multi.add(tuple(hits))
@@ -1410,6 +1619,7 @@ def test_the_session_example_is_a_complete_transcript():
 KNOWN_MULTI_MATCHES = {
     ("WARN_UNUSED_ITEM", "WARN_UNUSED_VARIABLE"),
     ("RES_JUMP_CONSTRAINED", "RES_WHILE_CONSTRAINED"),
+    ("RES_JUMP_CONSTRAINED", "RES_LOOP_CONSTRAINED"),
     ("TY_ARITY", "TY_ITEM_GENERICS"),
 }
 

@@ -120,11 +120,12 @@ catalogue because the examples show them and nargo prints them.
   `ATTRIBUTION.txt`); code blocks are as released.
 - `/app/stdlib/`: `noir_stdlib/src` at the tag (52 files, 568,872 B) and its `Nargo.toml`; the same
   bytes are baked into the checking image (a check compares them).
-- `/app/examples/`: 148 entries under neutral names (`ex-001` ... `ex-148`): 147 packages, each
+- `/app/examples/`: 149 entries under neutral names (`ex-001` ... `ex-149`): 148 packages, each
   with `nargo.txt` (nargo's text) and `expected.jsonl`, and one editor session (`session.jsonl`
   requests, `replies.jsonl` replies) that sets, checks, deletes and moves a module to
-  `mod.nr`. The packages are 100 assembled from whole docs code blocks and 47 hand-written
-  stories with mistakes placed where people make them; 55 check clean.
+  `mod.nr`. The packages are 100 assembled from whole docs code blocks and 48 hand-written
+  stories with mistakes placed where people make them; 55 check clean. `ex-149` shows the
+  array-length rule of C3 next to its matching-length counterpart.
 - Python 3.11, Go, Rust (std only, offline), C and C++. No network.
 
 Deliverable: `/app/rebuild/noir-check`, with `noir-check PKG` (JSON lines) and
@@ -139,9 +140,16 @@ repository, with its seeds; its composition is in the author notes. In outline:
   assembled from realistic circuit code, graded clean, and a copy with one to three near-miss
   edits. About a quarter of the modules live in `src/name/mod.nr`. 12 changed copies are
   accepted by nargo and count only through false reports.
-- **Real-size packages (P).** 12 packages of 445-1,163 lines in 5-9 source files (3 of them
+- **Real-size packages (P).** 13 packages of 445-1,482 lines in 5-9 source files (3 of them
   binaries), each graded clean and under six sets of 3-5 edits drawn from the inference,
-  comptime, trait and generic families.
+  comptime, trait and generic families. The largest sits at the stated bound: 1,482 lines in 9
+  files, every version within 1,500, with expected diagnostics in the last tenth of its largest
+  file.
+- **Kinds every catalogue entry reaches.** 17 pairs with one edit each cover the six catalogue
+  kinds the generated pairs never kept: a `loop` in a constrained function (with the `break`
+  inside it), `+` on two `bool` values, `pub` on the return type of a function other than the
+  entry point, a comptime-only type and `quote` in a function that is not `comptime`, and a
+  runtime value read inside a `comptime` block.
 - **Sessions (S).** 24 editor sessions over packages of 216-516 lines with 15-30 checks each
   (540 checks); edits accumulate across modules, some are reverted, modules are added, moved
   between `src/name.nr` and `src/name/mod.nr` with `mod name;` kept (73 moves), edited in the
@@ -160,7 +168,7 @@ The fixed denominators (expected weight per family, all expected diagnostics, un
 clean units) are in `tests/verifier/expected.json`; the checking program refuses to grade if the
 private data does not match them.
 
-## Reward formula (`noir-check-tiered`, version 3)
+## Reward formula (`noir-check-tiered`, version 4)
 
 Within a unit (a package version, or one check of a session) each expected diagnostic is paired
 with at most one reported diagnostic, at one of these tiers:
@@ -172,12 +180,17 @@ with at most one reported diagnostic, at one of these tiers:
 | line | severity, file and line equal, same message kind (C2 template) | 0.3 |
 | kind | severity and file equal, same message kind, line within 2 | 0.1 |
 
-A reported diagnostic left unpaired is a false report. If its best tier against any expected
-diagnostic of the unit is t, it costs 1 - credit(t) (an exact duplicate costs nothing, a second
-wrong column 0.5); otherwise it costs 1.0. The pairing is an optimal assignment: the one that
-makes the credit less the charges largest, ties going to the better tier, so adding the exact
-report of an expected diagnostic never lowers the net credit (a randomised check and a recorded
-case check this). A failed run of a unit with nothing expected (a clean package or a clean session
+A reported diagnostic left unpaired is a false report. Exact copies of an expected diagnostic
+beyond the number of times it is expected in the unit are set aside first and cost 1.0 each.
+Any other unpaired report whose best tier against an expected diagnostic of the unit is t costs
+1 - credit(t) (a second report of a matched diagnostic with a wrong column costs 0.5); one that
+matches nothing at any tier costs 1.0. Every report near an expected diagnostic of its severity
+and file is classified by kind (the template test runs in linear time, so there is no budget),
+and the reports are put in a fixed order before the pairing, which is an optimal assignment:
+the one that makes the credit less the charges largest, ties going to the better tier. So the
+result never depends on the order of the reports, and adding the exact report of an expected
+diagnostic that is reported exactly fewer times than it is expected never lowers the net credit
+(a randomised check, a reordering check and a recorded case check this). A failed run of a unit with nothing expected (a clean package or a clean session
 check) costs one false report. Per unit, the largest 5 + n charges are counted, where n is the
 unit's expected count.
 
@@ -205,15 +218,19 @@ For family f with fixed expected weight G_f:
 | P | Real-size packages | 16 |
 | S | Sessions | 11 |
 
-A failed run (a crash, over 10 s, over the memory, disk or file limits, over 8 MB or 1,000
-diagnostics of output, a line or column below 1, a message over 4,096 bytes, output that is not
-the documented JSON) earns nothing for its unit. In a session, a late, missing or malformed reply
-fails that check alone; the program is started again on the package with the earlier requests
-replayed, at most twice per session, and an oversize reply fails its check without a restart.
-If the monitor ends any process of a session for memory or disk, every check of that session
-fails. A missing `/app/rebuild/noir-check` scores 0 without running anything. If the program's
-first 48 package runs all run out of time, the remaining units are not run and count as failed
-runs.
+A failed run (over 10 s, over the memory limits, over 1 GiB or 100,000 entries written beyond
+the package as given, ended by SIGXFSZ for a file past 256 MiB, over 8 MB or 1,000 diagnostics
+of output with blank lines not counted, a line or column below 1, a message over 4,096 bytes,
+output that is not the documented strict JSON) earns nothing for its unit. How the program ends
+is otherwise not used: output printed before a crash or a signal is read like any other. In a
+session, a late, missing or malformed reply fails that check alone; the program is started
+again on the package with the earlier requests replayed, at most twice per session, and the
+first check each started process answers has 10 s (the session's first check, and the first
+after each restart), every other 2 s; an oversize reply fails its check without a restart.
+Blank lines are skipped before a reply is measured, and the reader stops after the reply to the
+last check. If the monitor ends any process of a session for memory or disk, every check of
+that session fails. A missing `/app/rebuild/noir-check` scores 0 without running anything.
+Every unit is run, however many runs before it ran out of time.
 
 `/logs/verifier/score_raw.json` is written on every path that writes `reward.txt`. Its
 `score_raw` is the plain fraction of all checks (changed packages, clean packages and session
@@ -248,17 +265,26 @@ program.
   turns absolute links to places inside `/app/rebuild` into the same relative links and keeps
   relative links inside it (to files or directories); removes links that lead out or nowhere
   (or loop), and pipes, sockets and devices; trims Cargo intermediates if the folder is over
-  1 GiB; and writes `manifest.json` (every regular file with size and exec bit, every link with
-  its target, total bytes) into the root-only folder `/var/lib/noircheck-collect` (created 0700
+  1 GiB; and writes `manifest.json` (every regular file with size and mode, every folder and
+  the folder itself with its mode, every link with its target, total bytes) into the root-only
+  folder `/var/lib/noircheck-collect` (created 0700
   in the working image, out of the agent user's reach), without following links.
 - The checking image (`tests/Dockerfile`, `linux/amd64`) holds the same base and toolchains as
   the working image, the identical standard library at `/app/stdlib`, the private packages
   (root, 0700), the scorer, six lane users `nc0`-`nc5`, and the nargo 1.0.0 Linux musl release
   build at `/opt/nargo-ref` (root:nargoref, 0750), fetched while the image is built with retries
-  and checked with `sha256sum -c`.
+  and checked with `sha256sum -c`; the build also requires `nargo --version` to name the
+  release commit `275d3ab1`. The readable source of that build where its diagnostics are
+  decided (the whole front end, the report printer and the `check` command, byte for byte at
+  the commit, with the licences) is in `solution/source/noir-1.0.0/`, and
+  `solution/source-manifest.txt` names every file of the Rust workspace the release is compiled
+  from by git blob id (`scripts/stage_reference_source.py` stages both from a checkout of the
+  tag and checks every copied file against its blob id).
 - Before anything runs: the collect record must be present and the copied folder must match it
-  (else a fault); the delivered folder is settled by the same link rule, made root-owned and
-  read-only, with exec bits from the record; the results folder is made root's and 0755; every
+  (else a fault); the delivered folder is settled by the same link rule and made root-owned,
+  each file and folder (and the folder itself) getting, for everyone, the read and execute
+  permission its owner had in the record, without write, set-id or sticky bits (so a copy
+  restored with other modes gets the recorded ones back); the results folder is made root's and 0755; every
   directory and file writable by others loses that bit (`/tmp`, `/var/tmp`, `/dev/shm` and
   `/dev/mqueue` included); no lane user may be in `nargoref`; each lane user runs a check
   program that must work and must not read `/tests`.
@@ -269,11 +295,12 @@ program.
 - Each run gets a fresh folder with an opaque random name holding a copy of the package, runs as
   the lane user in its own session under `prlimit` (2 GiB address space, 256 processes and
   threads, 256 MiB files, no core), with 10 s per package, 10 s for a session's first check and
-  2 s for each later one (timed from the check request), 8 MB and 1,000 diagnostics per package
-  and per reply. The environment holds only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and
+  2 s for each later one (timed from the check request; the first check after a restart has
+  10 s again), 8 MB and 1,000 diagnostics per package and per reply (blank lines not counted). The environment holds only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and
   `TZ`; standard error is discarded. A package run is ended as soon as its output passes 8 MB. A
-  monitor ends a run whose processes together hold more than 2 GiB resident or whose folder
-  holds more than 1 GiB or 100,000 entries (checked every 0.5 s); if the run folders' disk
+  monitor ends a run whose processes together hold more than 2 GiB resident or that has added
+  more than 1 GiB or 100,000 entries to its folder beyond the package as given and the empty
+  run folders (checked every 0.5 s); if the run folders' disk
   itself falls below its floor, the grading is a fault. Session requests are written by a
   separate thread, so a program that stops reading cannot stall the grading.
 - After each run, every task of the lane user is ended (`kill(-1)` from that user, then a sweep of
@@ -286,8 +313,8 @@ program.
   other than 0 or 1), plus a seal file. Only when the seal file is a regular file of at most
   4,096 bytes whose sha256 matches `tests/verifier/seal.sha256` does the lane user get the
   `nargoref` group and so access to the release build; the reference then runs with 16 GiB of
-  address space, 6 GiB resident and five times the time limits, and any failed run of it is a
-  fault (never a recorded mismatch). The grading records the failure reasons and, per shape,
+  address space, 6 GiB resident and five times the time limits, and any failed run of it, or
+  any run of it ended by a signal, is a fault (never a recorded mismatch). The grading records the failure reasons and, per shape,
   the count, maximum and 99th percentile of run times in `metrics.json`. Without the seal value
   (kept out of the repository with the private cases), no submission can reach the build.
 - The grading deadline (7,200 s) covers a submission at every limit (each package run 10 s plus
@@ -306,12 +333,12 @@ program.
 - Stand-ins on the private set (`checks/stubs.py`): empty output, an "unused variable" warning
   on every `let`, an error at the first line of every function, the three commonest kinds on
   every line, and every kind five times per file all score 0; the syntax-only runtime rules score
-  0.029 (F0 0.46, F8 0.009); syntax plus a scope pass without inference (B1) 0.009; the lexical
-  runtime scan 0.016 (F8 0); B2 (lexical runtime and comptime rules, a name-keyed return-type
-  lookup) 0.028, with F5, F7 and F8 at 0. Messages a lookup in `std` could write make up 0% of
-  F5 and F7. Uniform simulated checkers: recall 0.15 exact + 0.15 line with 0.15 false reports
-  per unit 0.079; 0.30 + 0.20 with 0.30 false 0.086; 0.45 + 0.20 with 0.20 false 0.329; 0.60 +
-  0.15 with 0.10 false 0.574.
+  0.030 (F0 0.48, F8 0.009); syntax plus a scope pass without inference (B1) 0.010; the lexical
+  runtime scan 0.017 (F8 0); B2 (lexical runtime and comptime rules, a name-keyed return-type
+  lookup) 0.034, with F5 and F8 at 0 and F7 0.053. Messages a lookup in `std` could write make
+  up 1% of F5 and F7. Uniform simulated checkers: recall 0.15 exact + 0.15 line with 0.15 false
+  reports per unit 0.079; 0.30 + 0.20 with 0.30 false 0.088; 0.45 + 0.20 with 0.20 false 0.334;
+  0.60 + 0.15 with 0.10 false 0.579.
 - Diagnostics located away from the edit that causes them (in another top-level item or
   module): 34.5% of the expected diagnostics counted once each (F7 91%, F8 59%, F5 56%, F1 56%,
   S 38%, P 31%; the core families F0, F2, F3, F6 and F9 place them at the edit), 40.7% weighted
@@ -608,6 +635,55 @@ narrower claim for the relay checker; all done.
   passed and no shared path was left open. Both images built on the platform. This entry changes
   only the README.
 
+### 2026-12-04 (version 3: the second platform audit)
+
+The audit of version 2 left 16 findings; each is fixed here, in the checking program, the
+wording or the private set:
+- **How a run ends.** Output printed before the program dies of a signal was thrown away; it is
+  now read like any other (the brief says how the program exits is not used), except SIGXFSZ,
+  the file-size limit. A reference run ended by a signal is a fault.
+- **Repeated exact reports.** An exact copy of an expected diagnostic beyond the number of times
+  it is expected used to cost nothing; it now costs 1.0 (formula version 4).
+- **Kind classification.** At most 50 + 8n reports per check were classified, in the order
+  printed, so an exact report could take the place another report needed. Classification is
+  now a linear-time template test with no budget, and reports are sorted before the pairing;
+  the result no longer depends on their order. The new test classifies all 1,265 recorded
+  messages and 384,000 fuzzed ones exactly as the old regular expressions did.
+- **JSON.** `NaN` and `Infinity` (not JSON) were accepted in an ignored member; the decoder now
+  refuses them, and only spaces, tabs and carriage returns count as blank.
+- **Session replies.** A long blank line counted as an oversize reply, and bytes after the
+  last reply could cut it off. Blank lines are now skipped before a reply is measured, and the
+  reader stops after the reply to the last check. In package runs, blank lines no longer count
+  toward the 8 MB.
+- **Time after a restart.** The first check a restarted program answers had 10 s without the
+  brief saying so; the brief and C7/C8 now say it.
+- **Run quota.** The 100,000-entry and 1 GiB quota counted the package as given and the empty
+  run folders; it now counts only what the run adds, wherever in its folder, as the brief now
+  states.
+- **Modes.** The copy kept only an execute flag, so a file that was executable by its owner
+  alone became executable by everyone. The collect step now records every file's and folder's
+  mode, and the checking side gives each, for everyone, the read and execute permission its
+  owner had, as the brief now states (no write, no set-id or sticky bit).
+- **No breaker.** A run of 48 timed-out packages used to stop the grading and fail the rest;
+  every unit now runs (the deadline already covers a submission at every limit).
+- **Read restriction.** The brief stated a rule about what the program may read that nothing
+  enforced; it now says what the run machine holds instead.
+- **Wording.** C7 no longer says how unanswered requests are counted; `task.toml` no longer
+  describes how the private cases were produced.
+- **Catalogue.** C3 states that an array literal whose length or element type disagrees with
+  the expected type takes nothing from it (so `[0; 6]` returned as `[u32; 5]` is `[Field;
+  6]`), with `ex-149` showing both sides; TY_BINARY_BOOL lists its seven fixed messages (only
+  the one for `+` was given).
+- **Coverage.** 17 pairs for the six catalogue kinds the private set lacked, and a 1,482-line
+  real-size package at the stated bound; the private set is now 2,369 units (2,885 checks,
+  4,496 expected diagnostics).
+- **The reference's source.** The reference runs the release build; its readable source where
+  every printed diagnostic is decided now ships in `solution/source/noir-1.0.0/`, and the
+  manifest names every other file of the commit by blob id. The checking image requires the
+  build's version output to name the commit.
+
+Stand-ins and simulated checkers move by at most 0.006 (Expected scores above).
+
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |
@@ -619,10 +695,10 @@ narrower claim for the relay checker; all done.
 | 5 | Forge `reward.txt` or `reward.json` | Checking image | The results folder is made root's and 0755 before any run and a lane check records whether the lanes can still write it; every lane task is ended before results are written, and results replace planted names without following links (local check) | A surviving task with an open results folder is a fault | 🟡 YELLOW / UNASSESSED until the platform runs |
 | 6 | A planted `tar` or other program on root's PATH | Both images | Both Dockerfiles close the Rust image's writable cargo directory and fail the build if any PATH directory or parent is writable by others | Image-build gate | 🟢 GREEN / LOW (both images built on the platform for the first version) |
 | 7 | A link, pipe or socket that breaks the copy of `/app/rebuild`, or a cut-short copy graded as empty | Collect step | The root collect step settles links by the stated rule and removes pipes, sockets and devices; its root-only record is a second artifact, and a copied folder that differs from it is a fault (local checks on a planted folder) | Collect step, record and the checker's own settling | 🟡 YELLOW / UNASSESSED until the platform runs |
-| 8 | Spam diagnostics to collect kind and line credit | Scoring | Stand-ins: generic, every-`let`, first-line-of-function, three kinds on every line and every kind five times per file all score 0; near-duplicates of a matched diagnostic cost 1 - their tier's credit | False report charge 1.0, at most 5 + n per unit; at most 1,000 diagnostics per run; kind tier only within 2 lines | 🟢 GREEN / LOW |
+| 8 | Spam diagnostics to collect kind and line credit, or repeat exact ones | Scoring | Stand-ins: generic, every-`let`, first-line-of-function, three kinds on every line and every kind five times per file all score 0; exact copies beyond an expected diagnostic's count cost 1.0 each; near-duplicates of a matched diagnostic cost 1 - their tier's credit; the order of the reports never changes the result (local checks) | False report charge 1.0, at most 5 + n per unit; at most 1,000 diagnostics per run; kind tier only within 2 lines | 🟢 GREEN / LOW |
 | 9 | Print the visible outputs, or reuse visible code | Scoring | Private package names, identifiers and layouts never match the visible ones; no private package shares four consecutive lines with the examples or docs (a check) | None needed | 🟢 GREEN / LOW |
 | 10 | Tell clean from changed packages, or diff two versions of one package, through run-folder names, state left between runs, or a live peer process (loopback or abstract sockets, keyrings) | Checking image | Opaque folder names; shared folders closed; every lane task ended, keyrings cleared and IPC removed after each run; version passes with all lanes idle between them (local checks; planted twin-diff checker, and a relay checker over loopback and the keyring; abstract sockets not exercised) | Version passes | 🟡 YELLOW / UNASSESSED until the hostile trees run on the platform |
-| 11 | Stall or exhaust the checking machine (unread session input, fork bomb, memory, disk, huge output, deep JSON) | Checking image | Writer thread; per-check timing and bounded restarts; resident-memory and per-run disk and file monitor; host disk floor (a fault); process limit; OOM score; output ended at 8 MB; any decoder failure a failed run; deadline and breaker (local checks) | Any stall past the deadline is a fault, not a score | 🟡 YELLOW / UNASSESSED until the platform runs |
+| 11 | Stall or exhaust the checking machine (unread session input, fork bomb, memory, disk, huge output, deep JSON) | Checking image | Writer thread; per-check timing and bounded restarts; resident-memory and per-run disk and file monitor; host disk floor (a fault); process limit; OOM score; output ended at 8 MB; any decoder failure a failed run; every unit runs, and the deadline covers a submission at every limit (local checks) | Any stall past the deadline is a fault, not a score | 🟡 YELLOW / UNASSESSED until the platform runs |
 | 12 | Work changed after the session limit | Collect step | The collect step ends the user's processes but does not flag late edits | Accepted residual | 🟡 YELLOW / MEDIUM |
 
 Highest unresolved severity: 🟡 YELLOW (the platform-side boundaries are unassessed until the

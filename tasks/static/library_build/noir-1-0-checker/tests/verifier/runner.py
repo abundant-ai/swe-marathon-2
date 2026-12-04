@@ -3,7 +3,8 @@
 Each run starts in a fresh folder with an opaque random name that holds a copy of the package,
 as one of the lane users (nc0, nc1, ...), in its own session, under prlimit (address space,
 processes, file size, no core). One monitor thread watches the resident memory of every lane
-user, the bytes and files of each run's folder, and the free space of the run folders' disk.
+user, what each run adds to its folder (bytes and entries beyond the package it was given), and
+the free space of the run folders' disk.
 After each run every task of the lane user is ended, its keyrings are cleared and its System V
 IPC objects are removed, so nothing a run leaves behind reaches a later run.
 """
@@ -294,7 +295,8 @@ class Monitor:
     """One thread for all lanes: the resident memory of each watched user, the bytes and files
     under each watched run folder, and the free space of the run folders' disk.
 
-    A user over its memory, or a run folder over its bytes or files, is marked and the user's
+    A user over its memory, or a run that has added more than RUN_DISK_BYTES or RUN_FILES entries
+    to its folder (wherever in it: TMPDIR, HOME or the package), is marked and the user's
     processes are killed; the run then fails with that reason. When the disk itself runs low
     (below the floor) every watched user is marked "host" and killed: that is a fault of the
     checking machine, never of the submission.
@@ -313,8 +315,11 @@ class Monitor:
         self.disk_floor = floor
 
     def watch(self, uid, resident, folder=None):
+        """Watch uid's memory and, when folder is given, what the run adds to it: its bytes and
+        entries now (the package as given and the empty run folders) are the baseline."""
+        baseline = folder_usage(folder) if folder is not None else (0, 0)
         with self.lock:
-            self.watched[uid] = (resident, folder)
+            self.watched[uid] = (resident, folder, baseline)
             self.reasons.pop(uid, None)
             if self.thread is None:
                 self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -350,16 +355,16 @@ class Monitor:
                 usage[uid] = usage.get(uid, 0) + _resident(pid, status)
                 pids.setdefault(uid, []).append(pid)
                 break
-        for uid, (limit, _) in watched.items():
+        for uid, (limit, _, _) in watched.items():
             if usage.get(uid, 0) > limit:
                 self._mark(uid, "memory")
                 _kill_pids(pids.get(uid, []))
         if self.ticks % DISK_EVERY == 0:
-            for uid, (_, folder) in watched.items():
+            for uid, (_, folder, (bytes0, entries0)) in watched.items():
                 if folder is None:
                     continue
-                used, entries = folder_usage(folder)
-                if used > RUN_DISK_BYTES or entries > RUN_FILES:
+                used, entries = folder_usage(folder, RUN_FILES + entries0)
+                if used - bytes0 > RUN_DISK_BYTES or entries - entries0 > RUN_FILES:
                     self._mark(uid, "disk")
                     _kill_pids(pids.get(uid, []))
         free = self._free()
@@ -489,6 +494,62 @@ def _chunks(stream):
 
 
 # ------------------------------------------------------------------ output
+BLANK = b" \t\r"
+
+
+class Lines:
+    """Split a byte stream into its lines, for both forms of output.
+
+    A blank line (empty, or only spaces, tabs and carriage returns) is dropped wherever it
+    appears and counts toward no limit. A line is measured from its first byte that is not
+    blank; one that grows past line_limit bytes is reported once as None, and the rest of it,
+    up to its line break, is skipped. feed() returns the complete lines of a chunk; end() the
+    last line if the stream ended without a line break.
+    """
+
+    def __init__(self, line_limit):
+        self.limit = line_limit
+        self.buf = bytearray()
+        self.skipping = False
+
+    def _take(self, part):
+        if self.skipping:
+            return []
+        if not self.buf:
+            part = part.lstrip(BLANK)
+        if not part:
+            return []
+        if len(self.buf) + len(part) > self.limit:
+            self.buf = bytearray()
+            self.skipping = True
+            return [None]
+        self.buf += part
+        return []
+
+    def pending(self):
+        return len(self.buf)
+
+    def feed(self, data):
+        out = []
+        start = 0
+        while True:
+            nl = data.find(b"\n", start)
+            if nl < 0:
+                out += self._take(data[start:])
+                return out
+            out += self._take(data[start:nl])
+            if self.buf:
+                out.append(bytes(self.buf))
+            self.buf = bytearray()
+            self.skipping = False
+            start = nl + 1
+
+    def end(self):
+        rest = bytes(self.buf) if self.buf and not self.skipping else None
+        self.buf = bytearray()
+        return rest
+
+
 def parse_diagnostic(obj):
     if not isinstance(obj, dict):
         raise RunFailed("a diagnostic is not an object")
@@ -515,15 +576,24 @@ def parse_list(items):
     return [parse_diagnostic(d) for d in items]
 
 
-def _object(text):
-    """One JSON object from a line of output; anything else is a failed run. A line must start
-    with '{', and a decoder failure of any kind (bad syntax, nesting too deep for the decoder,
-    numbers it refuses, memory) fails the run rather than the checking program."""
-    s = text.strip()
+def _not_json(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _object(line):
+    """One JSON object from a line of output (bytes); anything else is a failed run. The line
+    must be UTF-8 and strict JSON (NaN and Infinity, which are not JSON, are refused), and a
+    decoder failure of any kind (bad syntax, nesting too deep for the decoder, numbers it
+    refuses, memory) fails the run rather than the checking program."""
+    try:
+        text = line.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise RunFailed("output is not UTF-8") from e
+    s = text.strip(" \t\r")
     if not s.startswith("{"):
         raise RunFailed("a line is not a JSON object")
     try:
-        obj = json.loads(s)
+        obj = json.loads(s, parse_constant=_not_json)
     except (ValueError, RecursionError, MemoryError) as e:
         raise RunFailed("a line is not JSON") from e
     if not isinstance(obj, dict):
@@ -532,26 +602,19 @@ def _object(text):
 
 
 def parse_lines(data):
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise RunFailed("output is not UTF-8") from e
-    items = []
-    for line in text.split("\n"):
-        if not line.strip():
-            continue
-        items.append(_object(line))
-        if len(items) > MAX_DIAGNOSTICS:
-            raise RunFailed("more diagnostics than the limit")
-    return parse_list(items)
+    """The diagnostics of a package run's whole output (bytes)."""
+    reader = Lines(len(data) + 1)
+    lines = reader.feed(data)
+    rest = reader.end()
+    if rest is not None:
+        lines.append(rest)
+    if len(lines) > MAX_DIAGNOSTICS:
+        raise RunFailed("more diagnostics than the limit")
+    return parse_list([_object(line) for line in lines])
 
 
 def parse_reply(line):
-    try:
-        text = line.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise RunFailed("a reply is not UTF-8") from e
-    obj = _object(text)
+    obj = _object(line)
     if not isinstance(obj.get("diagnostics"), list):
         raise RunFailed("a reply is not an object with diagnostics")
     return parse_list(obj["diagnostics"])
@@ -562,7 +625,10 @@ def run_package(lane, files, extra_groups=(), limits=CANDIDATE, info=None):
     """Return the diagnostics the program printed for the package; RunFailed on failure.
 
     RunFailed carries "over the time limit" when the program ran out its time; HostFault when
-    the machine's own disk ran low. info, when given, receives the elapsed time.
+    the machine's own disk ran low. The output counts toward its limit without its blank lines.
+    How the program ended is not used, except that a program ended by SIGXFSZ (a file past
+    FILE_BYTES) is over that limit. info, when given, receives the elapsed time and the signal
+    that ended the program (0 if none), which the reference's grading checks.
     """
     uid = lane_user(lane).pw_uid
     base, pkg, home, tmp = prepare_folder(lane, files)
@@ -571,18 +637,23 @@ def run_package(lane, files, extra_groups=(), limits=CANDIDATE, info=None):
     proc = _spawn(
         [PROGRAM, pkg], lane, pkg, home, tmp, extra_groups, subprocess.DEVNULL, limits
     )
-    chunks = []
+    lines = []
     over = threading.Event()
 
     def reader():
+        split = Lines(OUTPUT_BYTES)
         size = 0
         for b in _chunks(proc.stdout):
-            size += len(b)
-            if size > OUTPUT_BYTES:
+            got = split.feed(b)
+            size += sum(len(x) for x in got if x is not None)
+            if None in got or size + split.pending() > OUTPUT_BYTES:
                 over.set()
                 _killpg(proc)
                 return
-            chunks.append(b)
+            lines.extend(got)
+        rest = split.end()
+        if rest is not None:
+            lines.append(rest)
 
     t = threading.Thread(target=reader, daemon=True)
     t.start()
@@ -593,10 +664,13 @@ def run_package(lane, files, extra_groups=(), limits=CANDIDATE, info=None):
         timed_out = True
     finally:
         elapsed = time.monotonic() - started
+        code = proc.returncode
         _finish(proc, lane, base, [t])
         reason = MONITOR.release(uid)
+    ended_by = -code if code is not None and code < 0 else 0
     if info is not None:
         info["seconds"] = round(elapsed, 3)
+        info["signal"] = ended_by
     failure = _verdict(reason)
     if failure:
         raise failure
@@ -604,21 +678,24 @@ def run_package(lane, files, extra_groups=(), limits=CANDIDATE, info=None):
         raise RunFailed("over the output limit")
     if timed_out:
         raise RunFailed("over the time limit")
-    if proc.returncode is not None and proc.returncode < 0:
-        raise RunFailed(f"ended by signal {-proc.returncode}")
-    return parse_lines(b"".join(chunks))
+    if ended_by == signal.SIGXFSZ:
+        raise RunFailed("over the file size limit")
+    if len(lines) > MAX_DIAGNOSTICS:
+        raise RunFailed("more diagnostics than the limit")
+    return parse_list([_object(line) for line in lines])
 
 
 # ------------------------------------------------------------------ one session
 class _Session:
     """One process of a session: its folder, its writer and reader threads, and its replies.
 
-    Replies are split at newlines. A reply line longer than OUTPUT_BYTES becomes the marker
-    "over" (the rest of that line is skipped); past n_checks * OUTPUT_BYTES in all the reader
-    stops and the process is ended.
+    Replies are the output's lines without its blank lines (Lines). A reply longer than
+    OUTPUT_BYTES becomes the marker "over" (the rest of that line is skipped). The reader stops
+    after max_replies replies, the number of checks this process can still be sent, so nothing
+    written after the reply to the last check is read.
     """
 
-    def __init__(self, lane, files, extra_groups, limits, n_checks):
+    def __init__(self, lane, files, extra_groups, limits, max_replies):
         self.lane = lane
         self.uid = lane_user(lane).pw_uid
         self.base, pkg, home, tmp = prepare_folder(lane, files)
@@ -635,36 +712,23 @@ class _Session:
         )
         self.replies = queue.Queue()
         self.requests = queue.Queue()
-        self.total_limit = max(1, n_checks) * OUTPUT_BYTES
+        self.max_replies = max_replies
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.writer = threading.Thread(target=self._write, daemon=True)
         self.reader.start()
         self.writer.start()
-        self.answered = 0
+        self.checks = 0
         self.replayed = False
 
     def _read(self):
-        pending, line_size, skipping, total = b"", 0, False, 0
+        split = Lines(OUTPUT_BYTES)
+        count = 0
         for b in _chunks(self.proc.stdout):
-            total += len(b)
-            if total > self.total_limit:
-                _killpg(self.proc)
-                break
-            while b:
-                nl = b.find(b"\n")
-                part, b = (b, b"") if nl < 0 else (b[:nl], b[nl + 1 :])
-                if not skipping:
-                    line_size += len(part)
-                    if line_size > OUTPUT_BYTES:
-                        self.replies.put(("over", None))
-                        pending, skipping = b"", True
-                    else:
-                        pending += part
-                if nl < 0:
-                    break
-                if not skipping and pending.strip():
-                    self.replies.put(("line", pending))
-                pending, line_size, skipping = b"", 0, False
+            for line in split.feed(b):
+                self.replies.put(("over", None) if line is None else ("line", line))
+                count += 1
+                if count >= self.max_replies:
+                    return
         self.replies.put(("eof", None))
 
     def _write(self):
@@ -711,8 +775,9 @@ def run_session(lane, files, steps, extra_groups=(), limits=CANDIDATE, info=None
 
     Each check's time starts when its request is queued (the set and delete requests before it
     were queued earlier), and the next request is queued only after the reply to a check has
-    been read. A check whose reply is late, missing, over the
-    output limit or malformed fails on its own. After a failure other than an oversize reply,
+    been read. The first check a process of the program is sent (the session's first check, and
+    the first after each restart) has FIRST_CHECK_SECONDS, every other LATER_CHECK_SECONDS. A
+    check whose reply is late, missing, over the output limit or malformed fails on its own. After a failure other than an oversize reply,
     a fresh process of the program starts from the package on disk, every earlier set and delete
     request is written to it again (outside any check's time), and the session goes on with the
     next check; after SESSION_RESTARTS such restarts the remaining checks fail. If the monitor
@@ -738,24 +803,23 @@ def run_session(lane, files, steps, extra_groups=(), limits=CANDIDATE, info=None
                 got = ("timeout", None)
                 elapsed = limit_first
             else:
-                limit = limit_first if sess.answered == 0 else limit_later
+                limit = limit_first if sess.checks == 0 else limit_later
                 t0 = time.monotonic()
                 sess.send(step)
                 got = sess.reply(limit)
                 elapsed = time.monotonic() - t0
+            sess.checks += 1
             sess.replayed = False
             seconds.append(round(elapsed, 3))
             restart = False
             if got[0] == "line":
                 try:
                     results[k] = parse_reply(got[1])
-                    sess.answered += 1
                 except RunFailed as e:
                     reasons[k] = str(e)
                     restart = True
             elif got[0] == "over":
                 reasons[k] = "over the output limit"
-                sess.answered += 1
             else:
                 reasons[k] = (
                     "over the time limit" if got[0] == "timeout" else "no reply"
@@ -770,7 +834,7 @@ def run_session(lane, files, steps, extra_groups=(), limits=CANDIDATE, info=None
                         reasons[j] = "not run after restarts"
                     break
                 restarts += 1
-                sess = _Session(lane, files, extra_groups, limits, n_checks)
+                sess = _Session(lane, files, extra_groups, limits, n_checks - k)
                 for earlier in steps[: i + 1]:
                     if not earlier.get("check"):
                         sess.send(earlier)

@@ -41,7 +41,6 @@ SEAL_BYTES = 4096
 REFERENCE_GROUP = "nargoref"
 SCHEDULE_SEED = 20261029
 GRADING_SECONDS = 7200.0
-BREAKER_RUNS = 48
 DISK_PER_LANE = 3 << 29
 MISMATCHES_KEPT = 300
 RESULT_NAMES = (
@@ -140,12 +139,20 @@ def read_manifest():
         with open(MANIFEST, encoding="utf-8") as f:
             m = json.load(f)
         files = {str(k): int(v["size"]) for k, v in m["files"].items()}
+        modes = {str(k): int(v["mode"]) & 0o7777 for k, v in m["files"].items()}
+        modes.update({str(k): int(v) & 0o7777 for k, v in m["dirs"].items()})
         links = {str(k): str(v) for k, v in m["links"].items()}
-        executable = {str(k) for k, v in m["files"].items() if v.get("exec")}
         total = int(m["bytes"])
+        root_mode = int(m["root_mode"]) & 0o7777 if m["tree"] else 0o755
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise Fault("the collect step's record does not parse") from e
-    return {"files": files, "links": links, "executable": executable, "bytes": total}
+    return {
+        "files": files,
+        "links": links,
+        "modes": modes,
+        "root_mode": root_mode,
+        "bytes": total,
+    }
 
 
 def listing(root):
@@ -232,10 +239,19 @@ def _remove(path):
         pass
 
 
+def run_mode(recorded):
+    """The mode a delivered file or folder gets: for everyone, the read and execute permission
+    its owner had (the owner's write permission is not given to anyone), so the program, run as
+    another user, can read and run exactly what its author could; no set-id or sticky bit."""
+    owner = (recorded >> 6) & 0o5
+    return owner << 6 | owner << 3 | owner
+
+
 def settle_tree(manifest, root=REBUILD):
-    """Make the delivered folder root-owned and read-only, and give back its exec bits from the
-    collect step's record. An entry that cannot be handled is removed (or, failing that, left
-    as it is); it never stops the grading."""
+    """Make the delivered folder root-owned and read-only, with each entry's mode from the
+    collect step's record by run_mode (a folder the record does not name gets 0555). An entry
+    that cannot be handled is removed (or, failing that, left as it is); it never stops the
+    grading."""
     if not os.path.isdir(root) or os.path.islink(root):
         return False
     stack = [root]
@@ -256,17 +272,14 @@ def settle_tree(manifest, root=REBUILD):
                     os.unlink(p)
                     continue
                 os.lchown(p, 0, 0)
-                if stat.S_ISDIR(st.st_mode):
-                    os.chmod(p, 0o755)
-                    stack.append(p)
-                    continue
                 rel = os.path.relpath(p, root)
-                execute = rel in manifest["executable"] or st.st_mode & 0o111
-                os.chmod(p, 0o755 if execute else 0o644)
+                os.chmod(p, run_mode(manifest["modes"].get(rel, 0o555)))
+                if stat.S_ISDIR(st.st_mode):
+                    stack.append(p)
             except (OSError, RecursionError):
                 _remove(p)
     os.chown(root, 0, 0)
-    os.chmod(root, 0o755)
+    os.chmod(root, run_mode(manifest["root_mode"]))
     return True
 
 
@@ -487,7 +500,7 @@ def _percentile(xs, q):
 
 
 class Run:
-    """Shared state of one grading: the tallies, the deadline, the breaker and the timings.
+    """Shared state of one grading: the tallies, the deadline and the timings.
 
     Each unit is folded into its family as soon as it has run; outputs are not kept, except
     (in reference mode) the checks that differ from the recording, truncated.
@@ -506,18 +519,8 @@ class Run:
         self.seconds = {"package": [], "session_check": []}
         self.failures = {}
         self.not_run = {}
-        self.package_runs = 0
-        self.timeouts = 0
-        self.breaker = False
         self.past_deadline = False
         self.faults = []
-
-    def note_package(self, timed_out):
-        with self.lock:
-            self.package_runs += 1
-            self.timeouts += timed_out
-            if self.package_runs >= BREAKER_RUNS and self.timeouts == self.package_runs:
-                self.breaker = True
 
     def note(self, u, out, info):
         with self.lock:
@@ -539,7 +542,7 @@ class Run:
 
     def one(self, lane, u):
         """Run one unit. In reference mode a failure that is not a content difference (time,
-        limits, a crash) is a fault of the checking side, never a recorded mismatch."""
+        limits, a signal, a crash) is a fault of the checking side, never a recorded mismatch."""
         info = {}
         if u["shape"] == "session":
             out = runner.run_session(
@@ -552,14 +555,14 @@ class Run:
             return out, info
         try:
             out = runner.run_package(lane, u["package"], self.extra, self.limits, info)
-            self.note_package(False)
-            return out, info
         except runner.RunFailed as e:
             if self.reference:
                 raise Fault(f"the reference failed on {u['id']}: {e}") from e
-            self.note_package(str(e) == "over the time limit")
             info["reason"] = str(e)
             return None, info
+        if self.reference and info.get("signal"):
+            raise Fault(f"the reference ended by signal {info['signal']} on {u['id']}")
+        return out, info
 
     def lane_work(self, lane, work):
         """Take units until none is left. An error of this program, rather than a failed run
@@ -576,10 +579,6 @@ class Run:
                 u = work.get_nowait()
             except queue.Empty:
                 return
-            if self.breaker:
-                self.not_run[u["id"]] = "breaker"
-                self.note(u, None, {})
-                continue
             if time.monotonic() > self.deadline:
                 self.past_deadline = True
                 self.not_run[u["id"]] = "deadline"
@@ -762,10 +761,6 @@ def main():
             notes.update(
                 {
                     "grading_seconds": round(time.monotonic() - started, 1),
-                    "not_run_after_timeouts": sorted(
-                        k for k, v in run.not_run.items() if v == "breaker"
-                    )[:50],
-                    "not_run_count": len(run.not_run),
                     "failure_reasons": run.failures,
                     "timing": run.timing(),
                 }

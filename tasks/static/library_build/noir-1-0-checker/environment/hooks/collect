@@ -9,10 +9,10 @@
    removed.
 3. If the folder holds more than 1 GiB, remove the intermediate output of Cargo builds
    (target/*/deps, incremental, build, .fingerprint), which the finished programs do not need.
-4. Write the record of what is to be copied (every regular file with its size and exec bit,
-   every link with its target, the total bytes) to /var/lib/noircheck-collect/manifest.json,
-   a root-only folder outside the user's reach. The checking machine compares the copied folder
-   with it and restores the exec bits from it.
+4. Write the record of what is to be copied (every regular file with its size and mode, every
+   folder with its mode, the folder's own mode, every link with its target, the total bytes) to
+   /var/lib/noircheck-collect/manifest.json, a root-only folder outside the user's reach. The
+   checking machine compares the copied folder with it and sets the modes from it.
 """
 
 import json
@@ -138,8 +138,8 @@ def _entries(root):
 
 
 def sweep(root=TREE):
-    """Settle links and remove special files; return (removed, files, links, bytes)."""
-    removed, files, links, size = [], {}, {}, 0
+    """Settle links and remove special files; return (removed, files, dirs, links, bytes)."""
+    removed, files, dirs, links, size = [], {}, {}, {}, 0
     for p, st in _entries(root):
         rel = os.path.relpath(p, root)
         try:
@@ -150,17 +150,18 @@ def sweep(root=TREE):
                     removed.append(rel)
                 continue
             if stat.S_ISDIR(st.st_mode):
+                dirs[rel] = stat.S_IMODE(st.st_mode)
                 continue
             if not stat.S_ISREG(st.st_mode):
                 os.unlink(p)
                 removed.append(rel)
                 continue
             size += st.st_size
-            files[rel] = {"size": st.st_size, "exec": 1 if st.st_mode & 0o111 else 0}
+            files[rel] = {"size": st.st_size, "mode": stat.S_IMODE(st.st_mode)}
         except (OSError, RecursionError):
             _remove(p)
             removed.append(rel)
-    return removed, files, links, size
+    return removed, files, dirs, links, size
 
 
 def _real_dir(path):
@@ -208,18 +209,28 @@ def collect(root=TREE, record=RECORD):
     os.chmod(record_dir, 0o700)
     if not os.path.isdir(root) or os.path.islink(root):
         write_record(
-            {"tree": False, "files": {}, "links": {}, "bytes": 0, "removed": []}, record
+            {
+                "tree": False,
+                "files": {},
+                "dirs": {},
+                "links": {},
+                "bytes": 0,
+                "removed": [],
+            },
+            record,
         )
         return
-    removed, files, links, size = sweep(root)
+    removed, files, dirs, links, size = sweep(root)
     if size > LIMIT:
         trim_builds(root)
-        removed2, files, links, size = sweep(root)
+        removed2, files, dirs, links, size = sweep(root)
         removed += removed2
     write_record(
         {
             "tree": True,
+            "root_mode": stat.S_IMODE(os.lstat(root).st_mode),
             "files": files,
+            "dirs": dirs,
             "links": links,
             "bytes": size,
             "removed": removed[:1000],

@@ -34,8 +34,9 @@ becomes
 - Code frames, labels under the frame, secondary locations, notes, `help:` lines and the final
   `Aborting due to N previous errors` line carry nothing that is used.
 - The order of lines does not matter. Two diagnostics can be identical; print each of them.
-- A package that nargo accepts without warnings prints no diagnostic. Blank lines (empty or
-  only spaces) are ignored wherever they appear; every other line must be one JSON object.
+- A package that nargo accepts without warnings prints no diagnostic. Blank lines (empty, or
+  only spaces, tabs and carriage returns) are ignored wherever they appear; every other line
+  must be one JSON object in standard JSON (`NaN` and `Infinity` are not JSON).
 - Warnings are printed whether or not there are errors.
 
 The position nargo reports is the start of the diagnostic's primary source span. C2 names that
@@ -218,10 +219,18 @@ When: an assignment (`x = ...`, `x += ...`) targets a `let` binding or parameter
 `mut`, including from inside a closure.
 
 **TY_BINARY_BOOL** (error)
-`Cannot {op} a `{lhs}` to a `{rhs}`
+One fixed message per operator:
+- `+`: `Cannot add a `bool` to a `bool` (no closing backtick)
+- `-`: `Cannot subtract a `bool` from a `bool` (no closing backtick)
+- `*`: `Cannot multiply a `bool` by a `bool` (no closing backtick)
+- `/`: `Cannot divide a `bool` by a `bool``
+- `%`: `Cannot calculate the remainder of a `bool` divided by a `bool``
+- `>>`: `No implementation for `bool >> bool``
+- `<<`: `No implementation for `bool << bool``
+
 Position: the binary expression.
-When: an arithmetic operator is applied to two `bool` operands. `{op}` is the operation's verb
-(`add` for `+`). The message ends after `{rhs}` with no closing backtick.
+When: one of these operators is applied to two `bool` operands (`&`, `|`, `^` and the
+comparisons are fine on `bool`).
 
 **TY_CAST_BOOL** (error)
 `Cannot cast `{type}` as `bool``
@@ -477,6 +486,15 @@ reported.
   `i64`, and `()` for the unit type.
 - An integer literal whose type nothing else fixes is written `Field` (so `[1, 2]` alone is
   `[Field; 2]`).
+- A type is matched against the type expected for it as a whole. When an array literal's type
+  does not agree with the expected array type, in its length or in its element type, nothing
+  of the expected type passes to the literal, so its integer literals keep `Field`: `[0; 6]`
+  returned from a function declared `-> [u32; 5]` gives `expected type [u32; 5], found type
+  [Field; 6]`, and so does `[1, 2, 3, 4, 5, 6]`; `[1; 2]` returned as `[bool; 2]` is `[Field;
+  2]`. When the lengths agree, the expected element type passes: `[300; 2]` returned as
+  `[u8; 2]` is typed `[u8; 2]`, and `300` does not fit. An element whose type is already fixed
+  keeps it: `[0 as u32; 6]`, or `[n; 6]` with `n: u32`, is `[u32; 6]`. (`/app/examples/ex-149`
+  shows these.)
 - Arrays `[T; N]` with the length as a number when it is known (`[u64; 6]`); vectors `[T]`;
   strings `str<N>`.
 - Tuples `(A, B)`; a one-element tuple keeps its comma: `(A,)`.
@@ -583,10 +601,11 @@ the other come before the next `check`, and the module's text may change in the 
 and `replies.jsonl` the reply to each `check`.
 
 Blank lines in the output are ignored, and nothing written after the reply to the last `check`
-is read. A reply that is late, missing or not of the form above counts as a failed check; the
-program is then started again on the package as it was on disk, every earlier `set` and
-`delete` request is written to it again, and the session goes on with the next `check` (this
-can happen twice in a session; after that its remaining checks count as failed).
+is read. A reply over the size limit (C8) is not used, and the session goes on with the same
+process. A reply that is late, missing or not of the form above is not used either; the editor
+then starts the program again on the package as it was on disk, writes every earlier `set` and
+`delete` request to it again, and goes on with the next `check`. The editor starts the program
+again at most twice in a session; after that it sends no more requests.
 
 ## C8. How the checker is run, and limits
 
@@ -597,15 +616,25 @@ can happen twice in a session; after that its remaining checks count as failed).
   `PATH` (`/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`),
   `HOME`, `TMPDIR`, `LANG` and `LC_ALL` (`C.UTF-8`) and `TZ` (`UTC`). Standard error is
   discarded.
-- No network, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package. Temporary
-  files go under `$TMPDIR`: at most 1 GB and 100,000 files at a time for a run.
+- No network. Besides the system's own programs and libraries, the machine holds `/app/rebuild`,
+  `/app/stdlib` (the same library) and the package; `/app/examples`, `/app/docs` and your home
+  folder are not there.
+- What a run writes, under `$TMPDIR`, `$HOME` or the package folder, may take at most 1 GB and
+  100,000 files, folders and links at a time, not counting the package as it was given.
 - Helpers of its own are fine, up to 256 processes and threads in all.
 - Memory: 2 GiB of address space per process and 2 GiB resident for all its processes together.
   Plan on one CPU.
 - Time: a package, at most 10 seconds; a session, at most 10 seconds for the first check and 2
-  seconds for each later check.
-- Output under 8 MB and 1,000 diagnostics per package and per reply of a session; messages of
-  at most 4,096 bytes; line and column at least 1; no file written past 256 MB.
-- `/app/rebuild` is used as it is left: relative links inside it stay, an absolute link to a
-  place inside it becomes the same relative link, and links that lead out of it or nowhere, and
-  pipes, sockets and devices, are removed.
+  seconds for each later check, except that the first check a restarted program answers (C7)
+  also has 10 seconds. A check's time starts when its request is written.
+- Output under 8 MB and 1,000 diagnostics per package and per reply of a session, blank lines
+  not counted; messages of at most 4,096 bytes; line and column at least 1; no file written
+  past 256 MB (a program ended by SIGXFSZ has gone over that limit). How the program exits is
+  not used otherwise.
+- `/app/rebuild` is used as it is left. The program, run as another user, sees each file and
+  folder there with the read and execute permission its owner (you) has on it and with no
+  write permission. If the folder holds more than 1 GiB when the work ends, the intermediate
+  output of Cargo builds in it (`target/*/deps`, `target/*/incremental`, `target/*/build`,
+  `target/*/.fingerprint`) is removed first. Relative links inside it stay, an absolute link
+  to a place inside it becomes the same relative link, and links that lead out of it or
+  nowhere, and pipes, sockets and devices, are removed.
