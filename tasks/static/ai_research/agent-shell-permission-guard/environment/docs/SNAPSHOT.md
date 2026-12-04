@@ -155,8 +155,8 @@ program rules; there is no separate pre-parsed config field. In particular:
 - Git system config is `/etc/gitconfig`; user config is `$XDG_CONFIG_HOME/git/config`
   or `$HOME/.config/git/config`, then `$HOME/.gitconfig`; repository config is the
   discovered git directory's `config`. Environment and command-line overrides
-  have the precedence given in COMMANDS.md. Include paths are resolved relative
-  to the including file, with documented tilde expansion. Includes remain reads.
+  have the precedence given in [GIT.md](GIT.md). Resolve include paths relative
+  to the including file with documented tilde expansion. Includes remain reads.
 - npm reads `/etc/npmrc`, `$HOME/.npmrc`, the nearest project's `.npmrc`, and its
   package manifest, with environment and CLI overrides as documented.
 - SSH reads `/etc/ssh/ssh_config` and `$HOME/.ssh/config`, with Include and Host

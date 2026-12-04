@@ -263,3 +263,20 @@ unrun synthetic sessions. The run used 3.047 seconds of child CPU, 3.220 seconds
 wall time and 127.3 MB peak resident memory; source bytes were unchanged.
 These are local mocked checks. Native build, transfer, isolation and platform
 baseline evidence remain outstanding.
+
+The Git contract now has its own linked document. It defines configured helper
+arguments and environments, resolved wrapper/interpreter dispatch, comparison
+names and input paths, and worktree selection for complete and incomplete
+indexes. Administrative-directory pruning also applies when that directory
+contains the whole worktree. The catalogue and snapshot documents point to the
+same rules, with older conflicting selection wording replaced.
+
+Three independent Codex models accepted the partial amendment, and independent
+review verified its exact public-text integration. All ten public files and
+nine relative links passed byte and link checks. The new Git document contains
+60,249 bytes; the full public documentation bundle contains 237,738 bytes.
+The image's docs copy instruction includes the new file, but an actual package
+and image build have not been verified. General finite analysis, remaining
+command and hypothetical-edit semantics, reference agreement, runtime proof,
+difficulty and four platform baselines remain open. The client repair is still
+uncommitted after an additional review found numeric decoding limits.
