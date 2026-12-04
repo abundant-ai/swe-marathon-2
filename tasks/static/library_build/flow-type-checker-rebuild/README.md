@@ -18,10 +18,10 @@ no Flow source is on its machine, and there is no network. Category: Library Rep
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
 | `tests/Dockerfile`, `tests/unpack_release.py`, `tests/capture_lib.py` | yes | Verifier image. Its `lib` stage copies the release build's library folder out (the same program and digest as the working image); it records nothing else |
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
-| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 344 checked pairs with their expected signatures, about 0.8 MB, and the digest the build and the grader check |
+| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 386 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
 | `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
 | `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,011 files, 29 MB) to read, each file checked against its git blob digest in the manifest |
-| `scripts/` | no | `selfcheck.py` (179 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
+| `scripts/` | no | `selfcheck.py` (184 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
 
 ## Task design dimensions
 
@@ -58,14 +58,19 @@ examples are the inputs such a team would have; the output is what its review bo
 team adopts the checker partially complete, change by change, and the brief says so.
 
 **Difficulty.** Exact codes and primary locations across eleven areas. The checked set (chosen in
-v3-v6) holds deep programs (40 to 120 lines) where the wrong value reaches the error through
-inferred types, with near-miss clean twins; dense pairs with five to eight errors in one project
-(at least three in every area F1-F9); larger pairs coupled through an index module; and, from
-v7, counterparts with 11 to 16 errors in one to five files (one in each of F1-F7 and F9) and
-projects that set lints to `warn`. Shares were capped per area when the set was chosen: upstream
-lineage 30%, short template singles 15%, structural codes 25%. Not yet measured: the predicted
-Opus mean on v2 was about 0.45; the v3 step aims at 0.25-0.30 and needs a probe before any
-claim.
+v3-v6, topped up in v7) holds deep programs (40 to 120 lines) where the wrong value reaches the
+error through inferred types, with near-miss clean twins that Flow accepts only because the rule
+under test carries the right type along the chain (at least half of every area F1-F9, 51% of
+F1-F9 together); dense pairs with five to eight errors in one project (at least three in every
+area F1-F9); larger pairs coupled through an index module that imports every part; and, from v7,
+counterparts with 11 to 16 errors in one to five files (one in each of F1-F7 and F9) and
+projects that set lints to `warn`. Per area, upstream lineage is at most 27%, short template
+singles at most 14% and structural codes (placeable from syntax and name resolution alone) at
+most 20%, under the caps of 30%, 15% and 25%; the selfcheck asserts every share from the private
+construction records. Not yet measured: the predicted Opus mean on v2 was about 0.45 and the
+step aims at 0.25-0.30; the measure is the first model runs, which wait for the platform's
+pre-trial audit to accept the version. The lines that raise, lower or end the task were
+registered before any model run.
 
 **Initial feasibility.** A strong engineer would write a Flow parser, scope and module resolution,
 a constraint-based checker over the bundled library definitions, and the error-placement
@@ -98,8 +103,20 @@ is months of work; a useful partial checker is days.
    pairs were recorded twice with the same build (agreeing), checked for clean twins, codes the
    examples show and shared text, and are confirmed on Linux by the oracle's runs. Nine dense
    pairs (five to eight errors; F2 1, F3 3, F4 2, F6 1, F8 2) were written by hand and checked
-   the same way, so every area F1-F9 holds at least three dense pairs (30 in all). Result: 344
-   pairs, F0 45, F1 23, F2 22, F3 32, F4 37, F5 33, F6 33, F7 22, F8 30, F9 37, F10 30.
+   the same way, so every area F1-F9 holds at least three dense pairs (30 in all): 344 pairs.
+   Then a near-miss top-up: the deep shapes had been capped at 8 pairs each, which left F1, F2,
+   F4, F5, F6 and F7 under half near misses. The pool's unchosen deep pairs of those areas and 32
+   fresh F4 programs (the pool's bounded-generic shape uses the legacy `<T: number>` bound, which
+   this release reports as unsupported syntax, so it was rewritten with `extends`, plus a generic
+   wrapper shape) were recorded with the same build, counterpart first. Of the 160 candidates,
+   96 had a counterpart with exactly one error of the pair's area and a code the examples show,
+   and a clean twin; 64 were refused (16 with a code no example shows, 32 with two errors, 16
+   whose clean twin is not clean). Per area, the fewest eligible pairs that bring it to half were
+   taken (at most 16 per shape), each recorded a second time (all agreeing), with no text shared
+   with an example candidate or a docs block and no repeated counterpart signature: 42 pairs (F1
+   7, F2 6, F4 21, F5 1, F6 1, F7 6). Like the other v7 additions, the Linux oracle runs confirm
+   them. Result: 386 pairs, F0 45, F1 30, F2 28, F3 32, F4 58, F5 34, F6 34, F7 28, F8 30, F9
+   37, F10 30.
 4. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    212 pinned candidates (`frozen-examples.json`) twice and ships them under opaque ids
    (`ex-0001`, ...) in a seeded order; a pinned candidate with no full-check JSON, or a listing
@@ -141,7 +158,7 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
   a project that cannot be set up, a fault while a run is started, watched or finished, processes
   that cannot be ended, a failed clean-up between rounds, expected results whose digest is not the
   pinned one, a nearly full disk the runs did not fill, or the checking time running out
-  (deadline 5,300 s; the worst case at 344 pairs is about 2,400 s).
+  (deadline 5,300 s; the worst case at 386 pairs is about 2,700 s).
 
 ## Verification coverage
 
@@ -198,7 +215,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 179 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 184 checks.
 2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
    archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
    byte-identical copies, the expected results' digest and the staged source; prints the bundle
@@ -226,6 +243,24 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   surfacing at several sites), in one file and across files, each twin recorded twice and
   agreeing, clean twins clean, codes the examples show, no text shared with an example or a docs
   block. Every area F1-F9 now holds at least three (selfcheck rule): 344 pairs.
+- **Near misses at least half of every area F1-F9.** The deep-QA difficulty item asked for
+  near-miss clean twins in at least half of F1-F9 and for the caps on lineage, template singles
+  and structural codes to be checked. On the 344 pairs the caps held (lineage at most 27%,
+  template singles 14%, structural codes 23% in any area), but near misses were 43% of F1-F9 and
+  under half in F1 (35%), F2 (36%), F4 (22%), F5, F6 (48% each) and F7 (36%): the choice capped
+  each deep shape at 8 pairs. 42 deep pairs were added (F1 7, F2 6, F4 21, F5 1, F6 1, F7 6;
+  how, in step 3 above), with the shape cap at 16; F4's include fresh programs in the
+  `<T extends number>` bound form, since the pool's legacy-bound shape is unsupported syntax in
+  this release. Now every area F1-F9 is at least half near misses (51% together) and every cap
+  still holds; the larger pairs are all coupled through an index module that imports every part.
+  incompatible-type now heads more than 20 pairs in F4 (41) and F5 (21), past v6's per-code
+  limit: in these pairs the code alone earns nothing, since each counts only with its inferred
+  primary location and a clean twin left clean. 386 pairs.
+- **Construction shares asserted.** The selfcheck computes each area's shares from the private
+  construction records (the pool, the v7 candidates and the hand-written ids) and asserts the
+  three caps, the near-miss half, the coupling and that every pair has a record; a cut that
+  removes F4's near misses is caught. The shipped expected results still carry no record of how
+  a pair was made.
 - **Examples pinned.** One of four v6 checking-image builds chose another examples listing; the
   212 examples three of them chose are now pinned by id and digest, and only they are recorded.
 - **Signature.** One strict JSON document: `NaN`/`Infinity` and repeated keys anywhere give no
@@ -257,7 +292,8 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   score_raw on the reference and empty paths and its absence on void and not-delivered paths, the
   shipped results' properties, accept-all and reject-all on them, the disk measure, the late
   look, the leftovers at a run's end, the same-size change, the examples pin, the pragmas of the
-  checked projects), 0 failed; 179 with the dense minimum per area.
+  checked projects), 0 failed; 179 with the dense minimum per area; 184 with the construction
+  shares (record per pair, three caps, near-miss half, coupling, a cut that must be caught).
 
 
 ### 2026-12-04, v6: a checked set the recording can make, with room in the build time

@@ -23,6 +23,9 @@ syntax error at every `@@`. Toy expected results are written from those rules. T
   counterparts failing, at least three dense pairs (five to eight errors) in every area F1-F9,
   counterparts with more than eight errors, lints set to warn, no lineage
   fields, accept-all and reject-all at most 0.02;
+- how the checked set was made (from the private construction records, when staged): per area,
+  upstream lineage, short template singles and structural codes under their caps, near-miss
+  clean projects at least half of every area F1-F9, larger pairs coupled across modules;
 - the working image: the examples ship as data only, with no runner and no comparison; the
   examples pin reproduces its own digest; the checking image records nothing and checks the
   expected results' digest;
@@ -843,6 +846,71 @@ def check_shipped_gold():
         }
         _m, r = verify.score(gold, results)
         check(f"{name} scores at most 0.02 on the expected results", r <= 0.02, str(r))
+
+
+def check_construction_shares():
+    """How the checked set was made (the deep-QA difficulty item), from the private construction
+    records (tests/private/pool.jsonl, pool-v7-*.jsonl and authoring/shares_v7.py), when staged:
+    in every area F1-F10 at most 30% upstream lineage, 15% short template singles and 25%
+    STRUCTURAL codes; in every area F1-F9 at least half the clean projects near misses; every
+    larger pair coupled through a module that imports every part. The shipped expected results
+    carry none of these records."""
+    private = os.path.join(TASK, "tests", "private")
+    tool = os.path.join(private, "authoring", "shares_v7.py")
+    if not (
+        os.path.exists(tool)
+        and os.path.exists(os.path.join(private, "pool.jsonl"))
+        and os.path.exists(os.path.join(private, "gold.json"))
+    ):
+        print(
+            "note: the private construction records are not staged; share checks skipped"
+        )
+        return
+    spec = importlib.util.spec_from_file_location("shares_v7", tool)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rep = mod.report()
+    check(
+        "every checked pair has a construction record",
+        not rep["pairs_without_a_record"],
+        str(rep["pairs_without_a_record"][:5]),
+    )
+    check(
+        "every area F1-F10: lineage <= 30%, template singles <= 15%, structural codes <= 25%",
+        not rep["over_cap"]
+        and mod.CAPS == {"lineage": 0.30, "template": 0.15, "structural": 0.25},
+        str(rep["over_cap"]),
+    )
+    check(
+        "every area F1-F9: at least half the clean projects are near misses",
+        not rep["near_miss_under_floor"] and mod.NEAR_MISS_FLOOR == 0.5,
+        str(rep["near_miss_under_floor"]),
+    )
+    check(
+        "every larger pair is coupled through a module that imports every part",
+        not rep["multi_not_coupled"]
+        and sum(a["multi"] for a in rep["by_area"].values()) > 0,
+        str(rep["multi_not_coupled"]),
+    )
+    # The rule is not vacuous: without F4's near-miss pairs the report names F4.
+    pool = mod.load_pool()
+    with open(os.path.join(private, "gold.json"), encoding="utf-8") as h:
+        gold = json.load(h)
+    gold["pairs"] = [
+        p
+        for p in gold["pairs"]
+        if not (p["area"] == "F4" and pool.get(p["id"], {}).get("near_miss"))
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "gold.json")
+        with open(path, "w", encoding="utf-8") as h:
+            json.dump(gold, h)
+        cut = mod.report(gold_path=path)
+    check(
+        "the near-miss rule names an area whose near-miss pairs are removed",
+        [f for f, _ in cut["near_miss_under_floor"]] == ["F4"],
+        str(cut["near_miss_under_floor"]),
+    )
 
 
 def check_working_image():
@@ -2003,6 +2071,7 @@ def main():
         )
         check_score_end_to_end(gold)
         check_shipped_gold()
+        check_construction_shares()
         check_rounds(gold)
         check_verify(os.path.join(work, "v"), os.path.join(g, "gold"))
     finally:
