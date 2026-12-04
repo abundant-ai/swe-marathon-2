@@ -64,23 +64,24 @@ closest comparisons, and what differs:
 
 - **flow-type-checker-rebuild** (swe-marathon-2 PR #28, ours): a checker matched to a post-cutoff
   release's errors with no runnable reference in the agent's view (true since Flow's fourth
-  version, so this task is not "the only checker with no reference"). Flow grades error codes
+  version). Flow grades error codes
   at primary locations per project pair; here every diagnostic's message text is graded, so the
   printed types (C3: closure environments, `unconstrained fn` types, numeric generics, settled
   and unsettled `_`) and item and constraint text (C4: associated-type and associated-constant
   bindings) must be produced exactly. Flow has no runtime discipline, no comptime and no
   editor sessions.
 - **roc-01-type-checker** (swe-marathon-2 PR #31, ours): diagnostics of a post-cutoff ML-family
-  checker, with printed types and a metered reference. Here there is no reference at any
-  budget, and the language adds what neither Roc nor Flow has: inference of the constrained or
-  unconstrained runtime of each call (through function values, dispatch and generic
-  instantiation), and comptime code that generates the code being checked (attribute and
-  derive generators that loop over fields), whose diagnostics are located in the generator.
+  checker, with printed types, effect inference and a metered reference. Here there is no
+  reference at any budget; the runtime discipline (constrained or unconstrained, followed
+  through function values, dispatch and generic instantiation) is the nearest analogue of Roc's
+  effect inference, and comptime code that generates the code being checked (attribute and
+  derive generators that loop over fields), with diagnostics located in the generator, has no
+  analogue there.
 - **googlesql-2026-static-analyzer** (swe-marathon-2 PR #48, ours): a resolver for a query
-  language matched to a post-cutoff release, no reference in view. It grades output columns and
-  types of valid statements and the first error of invalid ones; here every diagnostic of a
-  package is graded, warnings included, and the language is a general-purpose one with traits,
-  generics and macros.
+  language matched to a post-cutoff release, no reference in view (call budget zero), with
+  notebook sessions. It grades output columns and types of valid statements and the first
+  error of invalid ones; here every diagnostic of a package is graded, warnings included, and
+  the language is a general-purpose one with traits, generics and macros.
 - **goose-compiler-rebuild** (`check`/`rejected` families): accept/reject and printed output of
   an invented language's compiler, with an execute-only reference in view. Here nothing can be
   run, and the checker's reports (positions, messages, follow-on rules) are the whole output.
@@ -89,11 +90,14 @@ closest comparisons, and what differs:
 - **SWE-Marathon v1 `rust-java-lsp`**: a Java language server in Rust graded by parity with
   JDT-LS. Java is decades old and fully in every corpus, diagnostics are one part of many
   protocol answers, and the reference is runnable.
-- What only this task has: runtime inference, comptime and derive expansion with generator-
-  located diagnostics, editor sessions with module moves (`src/name.nr` to `src/name/mod.nr`
-  with `mod name;` kept), binary entry-point rules, and no reference anywhere in view. The
-  failures will still correlate with Flow's, Roc's and googlesql's, which is why the
-  correlation rule (K-corr) is registered.
+- What this task adds to the cluster: inference of each call's runtime, comptime and derive
+  expansion with generator-located diagnostics, module moves in editor sessions
+  (`src/name.nr` to `src/name/mod.nr` with `mod name;` kept), binary entry-point rules, and
+  full message text with printed types. Having no reference in view is shared with Flow and
+  GoogleSQL, and editor (notebook) sessions are shared with GoogleSQL. The failures will
+  correlate with Flow's, Roc's, GoogleSQL's and Goose's checker families, which is why the
+  correlation rule (K-corr) is registered; this task counts as its own only if its first
+  readings show a failure profile the others do not (for example F7 and F8 well below F0-F4).
 
 **Fairness.** Everything graded is stated: `CHECKING.md` gives every message kind that the private
 packages produce (58 kinds occur; the catalogue has 64) with its template, its position and its
