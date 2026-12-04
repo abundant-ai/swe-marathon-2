@@ -593,10 +593,13 @@ def one_job(
     slot: int,
     t0: float,
     share_used=None,
+    run_ended=None,
 ) -> dict:
     """Run one agent on one service and score its PR. `share_used` (the agent's runs only) tells
-    whether the agent's share of the rollout's wall clock is used up. A result marked "window"
-    was cut short by the grade's own time limit, which makes the grade an evaluation error."""
+    whether the agent's share of the rollout's wall clock is used up; `run_ended` is called as
+    soon as the run is over, before its PR is scored, so scoring does not count toward the share.
+    A result marked "window" was cut short by the grade's own time limit, which makes the grade
+    an evaluation error."""
     users = SLOTS[slot]
     run_id = f"{label}-{case['service']}"
     hard = t0 + HARD_STOP
@@ -610,6 +613,8 @@ def one_job(
         deadline=hard,
         share_used=share_used,
     )
+    if run_ended is not None:
+        run_ended()
     if ran["stopped"]:
         scored = {
             "verdict": "stopped",
@@ -645,8 +650,9 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
     """jobs: (label, agent_dir, case, service), started in this order, two at a time. Nothing
     starts after LAST_START; whatever has not finished at HARD_STOP is stopped and not counted
     (rollout_faults then reports it). The "agent" runs share quota["fleet_wall_seconds"] of wall
-    clock, counted over every agent run, finished or running: once it is used, the running one
-    is stopped and the rest are not opened."""
+    clock, counted over the running time of every agent run, finished or running (not the time
+    spent scoring its PR): once it is used, the running one is stopped and the rest are not
+    opened."""
     results: dict = {}
     pending = list(jobs)
     lock = threading.Lock()
@@ -679,7 +685,15 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
                     ],
                 }
             else:
-                if label == "agent":
+
+                def run_ended(slot: int = slot) -> None:
+                    with lock:
+                        start = running.pop(slot, None)
+                        if start is not None:
+                            used["done"] += time.monotonic() - start
+
+                agent = label == "agent"
+                if agent:
                     with lock:
                         running[slot] = time.monotonic()
                 try:
@@ -690,7 +704,8 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
                         service,
                         slot,
                         t0,
-                        share_used if label == "agent" else None,
+                        share_used if agent else None,
+                        run_ended if agent else None,
                     )
                 except Exception as exc:  # noqa: BLE001 - reported as a grade fault
                     scored = {
@@ -704,11 +719,8 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
                         ],
                     }
                 finally:
-                    if label == "agent":
-                        with lock:
-                            start = running.pop(slot, None)
-                            if start is not None:
-                                used["done"] += time.monotonic() - start
+                    if agent:
+                        run_ended()
             with lock:
                 if not expired.is_set():
                     results[(label, case["service"])] = scored

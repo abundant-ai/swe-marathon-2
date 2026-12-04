@@ -485,7 +485,9 @@ def test_a_record_naming_paths_outside_the_tree_is_a_problem(grade_paths):
 def test_one_pr_that_breaks_the_grader_is_a_grade_fault_and_the_rest_go_on(monkeypatch):
     calls = []
 
-    def fake_job(label, agent_dir, case, service, slot, t0, share_used=None):
+    def fake_job(
+        label, agent_dir, case, service, slot, t0, share_used=None, run_ended=None
+    ):
         calls.append(case["service"])
         if case["service"] == "b":
             raise FileExistsError("boom")
@@ -505,7 +507,9 @@ def test_one_pr_that_breaks_the_grader_is_a_grade_fault_and_the_rest_go_on(monke
 
 
 def test_nothing_starts_after_the_window_and_unfinished_runs_do_not_count(monkeypatch):
-    def slow_job(label, agent_dir, case, service, slot, t0, share_used=None):
+    def slow_job(
+        label, agent_dir, case, service, slot, t0, share_used=None, run_ended=None
+    ):
         time.sleep(0.6)
         return {"verdict": "lands", "score": 1.0, "passed": []}
 
@@ -589,6 +593,37 @@ def test_the_agents_runs_stop_at_their_share_of_the_rollouts_wall_clock(monkeypa
     assert [results[("starter", s)]["score"] for s in "ab"] == [1.0, 1.0]
     fleet = [({"service": s}, Path(".")) for s in "ab"]
     assert verify.rollout_faults(fleet, results) == []
+
+
+def test_scoring_a_pr_does_not_count_toward_the_agents_share(monkeypatch):
+    """Agent runs of 0.1 s whose PRs take 0.3 s each to score, against a share of 0.5 s: the four
+    runs use 0.4 s in all, so every PR is opened and scored."""
+
+    def fake_migrate(
+        agent_dir, service, user, slot, quota, run_id, deadline=None, share_used=None
+    ):
+        time.sleep(0.1)
+        return {
+            "patch": "",
+            "stopped": None,
+            "exit": 0,
+            "seconds": 0.1,
+            "key": "k",
+            "log": "",
+        }
+
+    def fake_score(case, original, patch, users, work, deadline):
+        time.sleep(0.3)
+        return {"verdict": "lands", "details": [], "passed": [], "score": 1.0}
+
+    monkeypatch.setattr(verify.harness, "migrate", fake_migrate)
+    monkeypatch.setattr(verify, "score_pr", fake_score)
+    monkeypatch.setattr(verify.harness, "kill_all", lambda uid: None)
+    monkeypatch.setattr(verify.harness, "_uid", lambda user: 0)
+    monkeypatch.setitem(verify.QUOTA, "fleet_wall_seconds", 0.5)
+    jobs = [("agent", Path("."), {"service": s}, Path(".")) for s in "abcd"]
+    results = verify.rollout(jobs, time.monotonic())
+    assert [results[("agent", s)]["score"] for s in "abcd"] == [1.0] * 4
 
 
 def test_the_starter_is_queued_before_the_agent_for_each_service():
