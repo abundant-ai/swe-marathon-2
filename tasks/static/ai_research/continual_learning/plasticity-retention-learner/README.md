@@ -1822,3 +1822,43 @@ learner assumed a ResNet. It now trains any other network with plain Adam.
 Checked on a CPU against an MLP specification and the ResNet stream.
 Resubmitted as version 2 of that task (trial -3). The `ref` learner used in
 `…-c11-ref-resnet18` is generic and is not affected.
+
+### 2026-12-04 (thirty-sixth entry)
+
+Result, task `…-c11-ref-resnet18` (reference method on ResNet-18, one GPU
+run):
+
+| Hidden stream | Plasticity | Retention | Score | `observe` seconds |
+| --- | --- | --- | --- | --- |
+| `cifar100-incremental-test-1` | 0.840 | 0.161 | 0.368 | 307 |
+| `cifar100-incremental-test-2` | 0.842 | 0.133 | 0.335 | 324 |
+| `cifar100-incremental-test-3` | 0.834 | 0.174 | 0.381 | 327 |
+
+`A` = 0.361, against 0.283 for the same method on the small CNN. Plasticity
+rises from 0.74 to 0.84 and retention from 0.11 to 0.16. A stream takes
+about 320 s, against 230 s on the small CNN. `…-c11-cbp-resnet18` is still
+running.
+
+Defect found and fixed: the interface and resume checks ran every learner
+on a synthetic MLP stream, although the instruction since version 11
+promises one convolutional network. A learner written for that network
+could fail the gate. `tests/verifier/panel.py`: `panel_template` and a
+`like` argument of `contract_stream`; the check stream now has the first
+private stream's network, output count and kind of change (two new classes
+per task for five tasks) on synthetic 32×32 colour patterns.
+`checks/test_verifier_local.py`: a widened network is now caught by its
+size before its shapes, and the test accepts either reason. 43 tests pass.
+Uploaded as version 13 of the main task, no trials. Trials -49 and -50 run
+on version 12 and are to be graded again on version 13 when they finish.
+
+Author request: "you can also submit a resnet-18 trial for these two coding
+agents". Built task `…-learner-resnet18` under `experiment/bundle/`
+(git-ignored) from the version-13 bundle: the runtime gains the `resnet18`
+family (no activation or normalisation options), the example and private
+streams use it with a limit of 1800 s, the instruction and resource README
+describe a fixed ResNet-18, the evaluation limit is 4 hours, and the
+bundled solution is the generic `ref` learner. Plain Adam ran one task of
+the example stream on a CPU (348 s; file 135 MB of 182 MB allowed).
+Submitted one trial each: reference agent, codex with openai/gpt-6.2-sol,
+claude-code with relace/deepseek-v4.1-flash. This variant is not in the
+committed task.
