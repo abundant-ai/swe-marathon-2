@@ -1467,3 +1467,22 @@ ceiling? We need these two values as fixed reference points for reward
 calculation." Answered that the theoretical bounds of the raw score are 0
 and 1, and that the current floor and ceiling are measured constants
 stored with the grader; no change made.
+
+### 2026-12-04 (twentieth entry)
+
+Author decision: keep the current anchors fixed. Author request: "extend
+the practice stream or increase the task difficulty, as the current
+performance gap is too small. propose the harder task and let me review".
+
+Proposed, nothing changed yet: (1) grade one stream of each of three kinds
+instead of class-incremental alone (`fashion-permuted`,
+`cifar100-random-label`, and an incremental stream), leaving
+`tiny32-class-pairs` out because its floor-to-ceiling gap is 0.077;
+(2) use `tiny-five-plus-one` (60 tasks, 200 outputs) as the incremental
+stream; (3) clip plasticity and retention at their own ceilings before
+combining them, anchors unchanged; (4) state the range of stream lengths
+and output counts in the instruction instead of adding practice data.
+Proposed a pilot before any change: re-grade the four saved learners on
+the candidate panel. Known blockers: the reference solution exceeds the
+time allowance on `fashion-permuted`, and three-stream grading took 1 h 54
+min in `-12`.
