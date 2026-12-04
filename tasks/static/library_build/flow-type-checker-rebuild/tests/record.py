@@ -18,10 +18,11 @@ show (error codes, pragmas, syntax-slip kinds and core-subset constructs). Besid
 example-candidates.json and docs-blocks.json (the text a checked project may not share, see
 flowcheck.overlap) and frozen-choice.json (the pinned checked set).
 
-Recording. Every project of the pool is checked three times, from three differently named
-folders, with its memory measured as flowcheck.usage measures it while checking (Pss of the
-run's processes). A project whose three results differ, that takes over MAX_SECONDS seconds or
-that uses over 1.5 GB is not used. A pair is eligible (flowcheck.rules.eligible) when its clean
+Recording. Every project of the pool is checked twice, from two differently named folders,
+with its memory measured as flowcheck.usage measures it while checking (Pss of the run's
+processes, sampled every MEMORY_SECONDS while the run's end is watched every POLL_SECONDS). A
+project whose two results differ, that takes over MAX_SECONDS seconds or that uses over 1.5 GB is
+not used. A pair is eligible (flowcheck.rules.eligible) when its clean
 project passes with no error and exit status 0 and its counterpart has exactly one error and
 exit status 2, or for the larger kinds exactly the errors of its parts. A pair is not used either
 when its counterpart shows an error code no example shows, when it uses a pragma no example
@@ -55,12 +56,13 @@ from flowcheck import overlap, project, rules, slips, usage
 from flowcheck.signature import signature
 from record_examples import capture_lib, run_all
 
-VARIANTS = (1, 2, 3)
+VARIANTS = (1, 2)
 MAX_SECONDS = 15.0
 MAX_MEMORY = 1536 << 20
 RUN_LIMIT = 30.0
 DEADLINE = 4200.0
 POLL_SECONDS = 0.05
+MEMORY_SECONDS = 0.25
 FLOOR = 20
 MAX_PAIRS = 640
 CANDIDATES = os.path.join(HERE, "example-candidates.json")
@@ -78,7 +80,8 @@ PIN_KEYS = (
 
 
 def run_root(top, variant):
-    """The project folder of a recording: the same project under three different names."""
+    """The project folder of a recording: the same project under a different name for each
+    variant."""
     tag = hashlib.sha256(top.encode()).hexdigest()[:6]
     if variant == 1:
         return os.path.join(top, "root")
@@ -97,6 +100,7 @@ def run_reference(reference, files, variant, scratch):
         out_path = os.path.join(top, "stdout")
         peak, method = 0, None
         t0 = time.monotonic()
+        sampled = None
         with open(out_path, "wb") as out:
             proc = subprocess.Popen(
                 [reference, "full-check", "--json", root],
@@ -120,8 +124,11 @@ def run_reference(reference, files, variant, scratch):
                     proc.wait()
                     code = None
                     break
-                used, method = usage.memory(usage.tasks(session=proc.pid))
-                peak = max(peak, used)
+                now = time.monotonic()
+                if sampled is None or now - sampled >= MEMORY_SECONDS:
+                    used, method = usage.memory(usage.tasks(session=proc.pid))
+                    peak = max(peak, used)
+                    sampled = now
                 time.sleep(POLL_SECONDS)
         seconds = round(time.monotonic() - t0, 3)
         with open(out_path, "rb") as h:
@@ -147,7 +154,7 @@ def load_pool(pool_path):
 
 
 def pool_tasks(pool, shard=None):
-    """Every project of the pool, three times. With shard (i, n), only the pairs at positions
+    """Every project of the pool, once per variant. With shard (i, n), only the pairs at positions
     i, i + n, i + 2n, ... of the pool."""
     return [
         (p["id"], twin, variant)

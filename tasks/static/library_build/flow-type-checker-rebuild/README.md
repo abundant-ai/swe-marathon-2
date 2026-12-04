@@ -24,7 +24,7 @@ source. Category: Library Reproduction (`library_build`).
 | `tests/private/authoring/` | no (git-ignored) | Author tools: `make_pool.py` (pool assembly and the v3 `extend` step), `deep.py` (deep programs and generated dense pairs), `authored_examples.py` |
 | `solution/solve.sh`, `solution/flow`, `solution/reference-seal` | yes | Oracle: the release build behind the launcher, sealed |
 | `solution/release/` | yes (git-ignored, staged) | The official linux64 zip, staged by `scripts/stage_oracle.py` |
-| `scripts/` | no | `selfcheck.py` (130 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
+| `scripts/` | no | `selfcheck.py` (132 local checks), `package.py`, `stage_oracle.py`, `reference_tree.py` |
 
 ## Task design dimensions
 
@@ -90,12 +90,13 @@ is months of work; a useful partial checker is days.
    records the 436 example candidates twice each (as the working image does) and makes the same
    choice, to learn the error codes, pragmas, syntax-slip kinds and F0 constructs the examples
    show.
-3. **Recording (same build).** `tests/record.py` runs every pool project three times, from three
+3. **Recording (same build).** `tests/record.py` runs every pool project twice, from two
    differently named folders, through the same launcher the oracle installs, with the official
-   linux64 release (sha256 `efed5e0b…241a`), measuring memory the way the grader does (Pss). Three
-   build stages run side by side, each recording every third pair (`--shard`); `--choose` reads the
-   three shares, refuses a missing share or a run that is missing or recorded twice, and chooses
-   exactly as one recording would. A pair is used only when its three recordings agree, no run
+   linux64 release (sha256 `efed5e0b…241a`), measuring memory the way the grader does (Pss,
+   sampled every 0.25 s). Three build stages run side by side, each recording every third pair
+   (`--shard`); `--choose` reads the three shares, refuses a missing share or a run that is
+   missing or recorded twice, and chooses exactly as one recording would. A pair is used only
+   when its two recordings agree, no run
    takes over 15 s or 1.5 GB, its clean project is clean and its counterpart has exactly one error
    (or exactly its parts' errors), it shows only codes, pragmas, slip kinds and core constructs
    the examples show, and it shares no whole file, four-line window or 30-token renamed run with
@@ -117,8 +118,9 @@ is months of work; a useful partial checker is days.
    key of the choice it carries is compared too). While unpinned, the build goes on and
    `report.json` carries `choice` to pin; every check also writes that whole choice into
    `metrics.json` (`digests.choice`), so a later version pins it from any baseline. Once pinned,
-   any difference stops the build, so every trial of a version is checked on the same set. v4
-   ships unpinned (v3 never ran on the platform); the next version pins v4's recording.
+   any difference stops the build, so every trial of a version is checked on the same set. v5
+   ships unpinned (v3 never ran on the platform and v4's checking image never finished
+   building); the next version pins v5's recording.
 6. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    436 candidates twice and chooses up to about 260 (every project that shows a new code, every
    multi-file or settings project and every project marked `always`, then more per area
@@ -194,14 +196,14 @@ true.
 | H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link, odd names) | Working image → verifier | `pack-rebuild` removes them (also in `/logs/agent` and `/logs/artifacts`); the record check turns a bad transfer into no reward | 🟢 LOW |
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate and world-writable scan at build | 🟢 LOW |
 | H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck: at most 0.02) | 🟢 LOW |
-| H12 | Run differences of the release build between builds | Image builds, oracle | Three recordings per project, the pin stops any build whose choice differs | 🟢 LOW |
+| H12 | Run differences of the release build between builds | Image builds, oracle | Two recordings per project that must agree, and the pin stops any build whose choice differs | 🟢 LOW |
 | H13 | Iterate against a grader-shaped tool (a runner that applies CI's comparison, or a reference that answers new projects) | Working image | None ships: `/app/examples/` is data only, no Flow build is present, and the comparison is stated in words in the brief (selfcheck: the final stage copies only the recorded data into `/app/examples/`) | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 130 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 132 checks.
 2. `python3 -I scripts/stage_oracle.py` (one 39.6 MB official download), then
    `python3 -I scripts/package.py` (checks the byte-identical copies, the reference digest, the docs
    blocks and the two pins; prints the bundle hash).
@@ -211,6 +213,20 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
    audit.
 
 ## Development log
+
+### 2026-12-04, v5: the checking image builds within its start limit again
+
+- **What failed.** v4's checking image did not finish building within the 5,400 s start limit
+  (all four baselines, attempt 1; no reward was written, so nothing scored). v3 had grown the
+  pool from 754 to 1,147 pairs and the recordings per project from two to three (6,882 pool runs
+  of about 2.7 s each, against 3,016 in v2, whose image built in about 23 minutes), and it read
+  every job's memory by walking `/proc` every 0.05 s.
+- **Fix.** Two recordings per project, as in v2 and as both examples recorders do; the pin, not
+  a third recording, now guards against differences between builds. Memory is sampled every
+  0.25 s while the end of a run is still watched every 0.05 s; the 1.5 GB drop is far above the
+  release build's peak (about 520 MB). Expected build: about 35 minutes for the recording
+  stages. The checked set, the choice rules and the grader are unchanged.
+- selfcheck: 132 checks (new: the recording's memory sampling and its kept peak), 0 failed.
 
 ### 2026-12-04, v4: no grader-shaped tool in the working image
 

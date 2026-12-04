@@ -15,10 +15,11 @@ error at every `@@`. Fixture projects are written from those rules. The checks r
   singles and structural codes as fractions of each area's final size, the dense minimum, the
   deep cap, determinism, and eligibility of the larger kinds;
 - the examples' choice, opaque ids and pins (record_examples), end to end in both modes;
-- record.py end to end with the toy checker as the reference: three recordings, shards and
+- record.py end to end with the toy checker as the reference: two recordings, shards and
   --choose, the pin (unpinned, pinned and equal, the pin keys alone, a pin key missing, pinned
   and different), pragmas, F0 slip kinds,
   shared text and unshown codes left out, and dense pairs;
+- the recording's memory samples (every MEMORY_SECONDS, peak kept);
 - the memory and process measures on a fake /proc (a zombie first thread with a live thread,
   Pss with a resident-size fallback, /dev/shm files) and end_user's loop;
 - the pack step (relative inward links kept as written, absolute inward links made relative,
@@ -913,8 +914,8 @@ def check_record(work, toy):
         with open(os.path.join(out, "report.json")) as h:
             report = json.load(h)
         check(
-            "every project is recorded three times",
-            report["recordings_per_project"] == 3 and report["runs"] == len(pool) * 6,
+            "every project is recorded twice",
+            report["recordings_per_project"] == 2 and report["runs"] == len(pool) * 4,
         )
         check(
             "an unpinned build records its choice to pin",
@@ -1681,6 +1682,38 @@ def check_verify(work, gold_dir, toy_gold):
     )
 
 
+def check_record_sampling(work):
+    """Recording watches a run's end at every poll but samples its memory only every
+    MEMORY_SECONDS, and still keeps the peak it sampled."""
+    os.makedirs(work)
+    slow = os.path.join(work, "slow-flow")
+    write_program(slow, printer="time.sleep(0.8); " + PRINT)
+    calls = {"n": 0}
+
+    def fake_memory(procs, pss=None):
+        calls["n"] += 1
+        return record.MAX_MEMORY + 1, "fake"
+
+    saved = (usage.tasks, usage.memory)
+    usage.tasks = lambda uid=None, session=None: {}
+    usage.memory = fake_memory
+    try:
+        got = record.run_reference(slow, {"a.js": "// @flow\nconst a = 1;\n"}, 1, work)
+    finally:
+        usage.tasks, usage.memory = saved
+    check(
+        "recording samples memory every MEMORY_SECONDS, not at every poll",
+        got["exit"] == 0
+        and 2 <= calls["n"] <= got["seconds"] / record.MEMORY_SECONDS + 2,
+        str((calls["n"], got["seconds"])),
+    )
+    check(
+        "a run's sampled peak is kept",
+        got["peak"] == record.MAX_MEMORY + 1,
+        str(got["peak"]),
+    )
+
+
 def check_working_image():
     """The working image ships the examples as data only: no runner of the examples and no copy
     of the comparison the checking program applies."""
@@ -1720,6 +1753,7 @@ def main():
         toy = os.path.join(g, "toy", "flow")
         write_program(toy)
         gold = check_record(g, toy)
+        check_record_sampling(os.path.join(work, "s"))
         check_rounds(gold)
         check_verify(os.path.join(work, "v"), os.path.join(g, "rec"), gold)
     finally:

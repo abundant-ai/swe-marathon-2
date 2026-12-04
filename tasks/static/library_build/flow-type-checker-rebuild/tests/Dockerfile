@@ -6,7 +6,7 @@ ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471
 
 # Expected results. The working machine's example projects are checked twice each and chosen the
 # same way as there, to learn what the examples show (record_examples.py --codes, the same program
-# and candidates the working image uses). Every pool project is checked three times by the release
+# and candidates the working image uses). Every pool project is checked twice by the release
 # build, through the same launcher the reference implementation installs, in three stages that
 # run side by side, each taking every third pair of the pool (record.py --shard). The pairs are
 # then chosen (record.py --choose) exactly as one recording of the whole pool would choose them,
