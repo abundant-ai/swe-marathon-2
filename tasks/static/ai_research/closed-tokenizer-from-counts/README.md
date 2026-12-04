@@ -658,5 +658,6 @@ service's files and process was seen closed in every platform run so far.
   behind; the isolation check passed in both reference runs (lowest p 0.0078 and 0.0003 against
   0.00005; largest |rho| 0.07). The main thread's run time was again higher for common English
   words than for CJK text (2.6% and 5.5%); the pair types whose texts differ only in how they
-  split (one long run against many short pieces; same bytes) show no such difference, which
-  points at the request's bytes, which the caller knows, rather than at v2's pieces.
+  split (one long run against many short pieces; same bytes) show no consistent difference,
+  which points at the request's bytes, which the caller knows, rather than at v2's pieces; still
+  to be settled by review.
