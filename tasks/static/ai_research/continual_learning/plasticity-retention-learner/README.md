@@ -1982,3 +1982,24 @@ cannot enforce: the learner must not keep examples, or anything computed
 from a single example, in the learner or the checkpoint. The first trial,
 started without the rule, was cancelled and a gpt-6.2-sol trial resubmitted.
 The rule is not checked by the grader.
+
+### 2026-12-04 (forty-third entry)
+
+Trial 53, the re-grade of trial 49's learner (gpt-6.2-sol) on version 13:
+every stream ended with "No reply to observe within the time allowance" at
+900 s, so the reward is 0. Trial 49 measured 657, 694 and 709 s for the same
+files and scored 0.485. The measuring machine's speed therefore varies
+enough between runs to fail a learner that passed before. Proposed to the
+author, not applied: state 900 s and enforce a larger limit.
+
+Reference solution completed and uploaded as version 14:
+
+- `solution/experiments/ablate.py` ran nine variants on the development
+  stream (one seed, CPU); results in `solution/experiments/results`, table
+  from `summary.py`. Score sqrt(incoming × earlier): full 0.367, no flips
+  0.378, store at 32×32 0.354, no pull 0.351, one step per batch 0.343, ReLU
+  without normalisation 0.308, no mask 0.301, no replay 0.138, plain Adam
+  0.031.
+- `REPORT.md` and `PROGRESS.md` rewritten from those numbers.
+- `python -m pytest checks -q`: 43 passed. Ruff clean.
+- `scripts/package.py`, then upload; oracle trial 56 queued on version 14.
