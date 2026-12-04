@@ -499,6 +499,293 @@ def b_case(rng: random.Random, protected: set[str]) -> dict:
     }
 
 
+# ---------------------------------------------------------------- the third draw (Addendum 3a): composed kernels
+
+
+def bound_source(n, rng, a, size_hint, parsing=True):
+    """Where a loop's bound comes from: (setup lines, the bound expression, kind)."""
+    kind = rng.choice(
+        ["len", "len_minus", "param", "param_minus", "lit", "data", "parsed", "quot"]
+    )
+    if kind == "parsed" and not parsing:
+        kind = "data"
+    if kind == "len":
+        return [], f"{a}.len", kind
+    if kind == "len_minus":
+        return [], f"{a}.len - {rng.randint(1, 3)}", kind
+    if kind in ("param", "param_minus"):
+        return [], "PARAM" if kind == "param" else f"PARAM - {rng.randint(1, 2)}", kind
+    if kind == "lit":
+        return [], str(rng.randint(2, max(3, size_hint - 4))), kind
+    if (
+        kind == "data"
+    ):  # a value read from the array: no bound a static proof can use (small when run)
+        m = n.var()
+        return [f"let {m} = {a}[0] + {rng.randint(1, 3)};"], m, kind
+    if kind == "parsed":
+        m, ok = n.var(), n.var()
+        return (
+            [f'let {m}, {ok} = parse_int("{rng.randint(2, max(3, size_hint - 4))}");'],
+            m,
+            kind,
+        )
+    return [], f"{a}.len / {rng.randint(2, 4)}", kind
+
+
+def index_term(rng, i, a, bound):
+    form = rng.choice(
+        [
+            "i",
+            "plus",
+            "plus",
+            "minus",
+            "double",
+            "mod_lit",
+            "mod_len",
+            "mask",
+            "half",
+            "reverse",
+            "data",
+        ]
+    )
+    c = rng.randint(1, 3)
+    if form == "i":
+        return i, form
+    if form == "plus":
+        return f"{i} + {c}", form
+    if form == "minus":
+        return f"{i} - {c}", form
+    if form == "double":
+        return f"2 * {i} + {rng.randint(0, 1)}", form
+    if form == "mod_lit":
+        return f"{i} % {rng.randint(3, 9)}", form
+    if form == "mod_len":
+        return f"{i} % {a}.len", form
+    if form == "mask":
+        return f"{i} & {rng.choice([3, 7, 15])}", form
+    if form == "half":
+        return f"({i} + {c}) / 2", form
+    if form == "reverse":
+        return f"{bound} - 1 - {i}", form
+    return f"{a}[{i}] % {rng.randint(3, 9)}", form
+
+
+def composed(n, rng, size_hint: int, parsing: bool = True):
+    """A function with one to three indexing loops, each composed from independent parts."""
+    f, a, s, prm = n.var(), n.var(), n.var(), n.var()
+    shrink = rng.random() < 0.25
+    kind_a = "g" if shrink else "a"
+    atype = "i64[>..<]&" if shrink else "i64[>..]&"
+    uses_param = False
+    body = [f"var {s} = 0;"]
+    if rng.random() < 0.3:
+        body += [f"guard {a}.len > {rng.randint(2, 9)} else {{", "    return 0;", "}"]
+    for _ in range(rng.choice([1, 1, 2, 2, 3])):
+        setup, bound, bkind = bound_source(n, rng, a, size_hint, parsing)
+        if "PARAM" in bound:
+            bound, uses_param = bound.replace("PARAM", prm), True
+        body += setup
+        i = n.var()
+        lo = rng.choice([0, 0, 0, 1, 2])
+        head = f"for {i} in {lo}..{bound} {{" if lo else f"for {i} in {bound} {{"
+        term, tform = index_term(rng, i, a, bound)
+        inner = [f"    {s} += {a}[{term}] * {rng.randint(2, 9)};"]
+        # A term that could leave the array when run gets a guard that keeps it inside, so the program runs
+        # cleanly; whether a static proof sees that depends on the guard's bound (Addendum 3a item 2).
+        offset = int(term.rsplit("+ ", 1)[1]) if tform == "plus" else 0
+        slack = int(bound.rsplit("- ", 1)[1]) if bkind == "len_minus" else 0
+        risky = (
+            tform in ("plus", "double")
+            and bkind != "quot"
+            and not (bkind == "len_minus" and offset <= slack)
+        ) or (tform == "minus" and lo < int(term.rsplit("- ", 1)[1]))
+        if tform == "minus" and risky:
+            inner = [f"    if {term} >= 0 {{", "    " + inner[0], "    }"]
+        elif risky or rng.random() < 0.2:
+            limit = rng.choice(
+                [
+                    f"{a}.len",
+                    f"{a}.len - 1",
+                    str(rng.randint(3, 16)),
+                    str(rng.randint(3, 16)),
+                    "DATA",
+                    "DATA",
+                ]
+            )
+            if limit == "DATA":
+                limit = n.var()
+                body.append(f"let {limit} = {a}[0] + 10;")
+            inner = [f"    if {term} < {limit} {{", "    " + inner[0], "    }"]
+        if shrink and rng.random() < 0.5:
+            body.append(rng.choice([f"{a}.pop();", f"{a}.push({rng.randint(1, 99)});"]))
+        body += [head] + inner + ["}"]
+    params = f"{a}: {atype}" + (f", {prm}: i64" if uses_param else "")
+    text = (
+        f"fn {f}({params}) -> i64 {{\n"
+        + "".join(f"    {line}\n" for line in body)
+        + f"    return {s};\n}}\n"
+    )
+    return text, f, [kind_a] + (["n"] if uses_param else [])
+
+
+def program3(rng: random.Random, protected: set[str]) -> tuple[str, dict]:
+    n = ml.Names(rng, set(protected))
+    decls, calls, meta = [], [], {"kernels": []}
+    parsing = (
+        rng.random() < 0.5
+    )  # half the programs read numbers from text (parse_int, whose checks report too)
+    meta["parsing"] = parsing
+    arrays = []  # (name, size, known): known is False where the size is parsed at run time
+    i = n.var()
+    setup = []
+    for _ in range(rng.randint(1, 3)):
+        name, size = n.var(), rng.randint(20, 48)
+        if parsing and rng.random() < 0.45:
+            cnt, ok = n.var(), n.var()
+            setup += [
+                f'let {cnt}, {ok} = parse_int("{size}");',
+                f"var {name}: i64[>..] = [];",
+                f"for {i} in {cnt} {{\n        {name}.push(({i} * {rng.randint(3, 17)} + {rng.randint(1, 9)}) % {rng.randint(11, 97)});\n    }}",
+            ]
+            arrays.append((name, size, False))
+        else:
+            setup += [
+                f"var {name}: i64[>..] = [];",
+                f"for {i} in {size} {{\n        {name}.push(({i} * {rng.randint(3, 17)} + {rng.randint(1, 9)}) % {rng.randint(11, 97)});\n    }}",
+            ]
+            arrays.append((name, size, True))
+    g = n.var()
+    gsize = rng.randint(20, 40)
+    used_g = False
+    small = min(size for _, size, _ in arrays)
+    for _ in range(rng.randint(3, 6)):
+        text, fname, params = composed(n, rng, min(small, gsize), parsing)
+        decls.append(text)
+        meta["kernels"].append(fname)
+        for _ in range(rng.choice([1, 1, 2, 3])):
+            name, size, _known = rng.choice(arrays)
+            args = []
+            for kind in params:
+                if kind == "a":
+                    args.append(name)
+                elif kind == "g":
+                    used_g = True
+                    args.append(g)
+                elif kind == "n":
+                    pick = rng.random()
+                    if pick < 0.4:
+                        args.append(
+                            f"{name if params[0] == 'a' else g}.len - {rng.randint(0, 3)}"
+                        )
+                    elif pick < 0.7 or not parsing:
+                        args.append(str(rng.randint(1, max(2, min(size, gsize) - 4))))
+                    else:
+                        v, ok = n.var(), n.var()
+                        setup.append(
+                            f'let {v}, {ok} = parse_int("{rng.randint(1, max(2, min(size, gsize) - 4))}");'
+                        )
+                        args.append(v)
+            calls.append(f"print({fname}({', '.join(args)}));")
+    if rng.random() < 0.28:
+        text, fname = stdlib_part(n, rng)
+        decls.append(text)
+        calls.append(f"print({fname}({rng.choice(arrays)[0]}));")
+        meta["stdlib"] = True
+    if used_g:
+        setup += [
+            f"var {g}: i64[>..<] = [];",
+            f"for {i} in {gsize} {{\n        {g}.push({i} * {rng.randint(2, 9)});\n    }}",
+        ]
+    rng.shuffle(calls)
+    driver = n.var()
+    rng.shuffle(decls)
+    text = (
+        "import std;\n\n"
+        + "\n".join(decls)
+        + f"\nfn {driver}() {{\n"
+        + "".join(f"    {s}\n" for s in setup + calls)
+        + f"}}\n\nfn main() {{\n    {driver}();\n}}\n"
+    )
+    return text, meta
+
+
+def b3_case(rng: random.Random, protected: set[str]) -> dict:
+    text, meta = program3(rng, protected)
+    text = mc.shift(rng, text) if mc.lexes(text) else text
+    argv = ["check", "main.goose", "--bce-lines"]
+    level = rng.choice([None, "-O0", "-O1", "-O2"])
+    if level:
+        argv.insert(rng.choice([1, 3]), level)
+    return {
+        "case": {
+            "files": {"main.goose": text},
+            "argv": argv,
+            "stdin": None,
+            "kind": "bce",
+        },
+        "meta": meta,
+    }
+
+
+def function_table_floor(
+    entries: list[tuple[list[str], list[str], str]],
+) -> tuple[float, float]:
+    """Leave-one-out table keyed by the enclosing function's text (names masked, numbers kept), the line's place in
+    it, the -O level and how many calls name the function: share of whole cases and of main.goose lines it gives."""
+
+    def fkey(src, line):
+        start = line - 1
+        while start >= 0 and not re.match(r"\s*fn\s", src[start]):
+            start -= 1
+        if start < 0:
+            return None
+        end = start + 1
+        while end < len(src) and not re.match(r"\s*fn\s", src[end]):
+            end += 1
+        name = re.match(r"\s*fn\s+(\w+)", src[start])[1]
+        calls = sum(len(re.findall(rf"\b{name}\(", l)) for l in src) - 1
+        body = "".join(
+            re.sub(
+                r"\b[A-Za-z_]\w*\b",
+                lambda m: m[0] if m[0] in KEYWORDS else "x",
+                re.sub(r"\s+", "", l),
+            )
+            for l in src[start:end]
+        )
+        return body, line - 1 - start, calls
+
+    keyed = []
+    table = defaultdict(Counter)
+    for src, argv, report in entries:
+        rows = []
+        for name, line, e, k in report_of(report):
+            key = (fkey(src, line), level(argv)) if name == "main.goose" else None
+            rows.append((key, (e, k)))
+            if key:
+                table[key][(e, k)] += 1
+        keyed.append(rows)
+    whole = right = lines = 0
+    for rows in keyed:
+        ok_all = True
+        for key, value in rows:
+            if key is None:
+                ok_all = False
+                continue
+            lines += 1
+            counts = table[key].copy()
+            counts[value] -= 1
+            counts = +counts
+            guess = (
+                max(counts.items(), key=lambda item: (item[1], item[0]))[0]
+                if counts
+                else (sum(value), 0)
+            )
+            right += guess == value
+            ok_all = ok_all and guess == value
+        whole += ok_all
+    return whole / max(1, len(keyed)), right / max(1, lines)
+
+
 # ---------------------------------------------------------------- the floors (Addendum 3, items 5 and 6)
 
 KEYWORDS = {
@@ -602,26 +889,24 @@ def analyze(
 ) -> None:
     drafts = json.loads((out / f"draft-{prefix}.json").read_text())
     results = json.loads((out / f"{prefix}-results.json").read_text())
-    kept, drops = [], Counter()
-    for index, draft in enumerate(drafts):
-        got, plain = (
-            results.get(f"{prefix}{index:04d}.0"),
-            results.get(f"{prefix}{index:04d}.plain"),
+    drops = Counter()
+    for index, _ in enumerate(drafts):
+        got, plain, run = (
+            results.get(f"{prefix}{index:04d}{tag}") for tag in (".0", ".plain", ".run")
         )
         if not plain or plain["exit"] != 0 or plain["stdout"] != "":
             drops["does not check cleanly"] += 1
-            continue
-        if (
+        elif (
             not got
             or got["exit"] != 0
             or (got.get("report") or "").count("bce-line:") < 3
         ):
             drops["fewer than 3 report lines"] += 1
-            continue
-        if got.get("stderr_bytes", 0) > 60_000:
+        elif got.get("stderr_bytes", 0) > 60_000:
             drops["stderr over 60 KB"] += 1
-            continue
-        kept.append((draft, got))
+        elif run is not None and (run["exit"] != 0 or run.get("error")):
+            drops["does not run cleanly"] += 1
+    kept = usable(drafts, results, prefix)
     print(f"{prefix}: drafted {len(drafts)}, usable {len(kept)}; dropped {dict(drops)}")
     entries = [
         (d["case"]["files"]["main.goose"].splitlines(), d["case"]["argv"], g["report"])
@@ -656,6 +941,19 @@ def analyze(
         if entries
         else 0,
     }
+    fcases, flines = function_table_floor(entries)
+    stats["main_lines_all_elided_cases"] = round(
+        sum(
+            1
+            for _, _, r in entries
+            if all(row[3] == 0 for row in report_of(r) if row[0] == "main.goose")
+        )
+        / max(1, len(entries)),
+        3,
+    )
+    stats.update(
+        function_table_cases=round(fcases, 3), function_table_lines=round(flines, 3)
+    )
     if visible:
         vd = json.loads((out / f"draft-{visible}.json").read_text())
         vr = json.loads((out / f"{visible}-results.json").read_text())
@@ -701,7 +999,7 @@ def analyze(
         stats["functions_equal_to_shipped"] = same
     by_kernel = defaultdict(lambda: [0, 0])
     for (d, _), (ok, _, _) in zip(kept, loo):
-        for k in set(d["meta"]["kernels"]):
+        for k in {k for k in d["meta"]["kernels"] if k.startswith("g_")}:
             by_kernel[k][0] += ok
             by_kernel[k][1] += 1
     stats["loo_cases_by_kernel"] = {
@@ -748,8 +1046,41 @@ def main() -> None:
         (out / f"draft-{prefix}.json").write_text(json.dumps(drafts, indent=1))
         (out / f"{prefix}-requests.json").write_text(json.dumps(reqs))
         print(f"{prefix}: {len(drafts)} drafts, {len(reqs)} requests")
+    elif phase == "draft3":
+        upstream, out = Path(sys.argv[2]), Path(sys.argv[3])
+        rng, prefix = random.Random(int(opt("--seed"))), opt("--prefix")
+        protected = ml.protected_names(upstream)
+        drafts = []
+        while len(drafts) < int(opt("--count")):
+            draft = b3_case(rng, protected)
+            if mc.lexes(draft["case"]["files"]["main.goose"]):
+                drafts.append(draft)
+        reqs = []
+        for i, d in enumerate(drafts):
+            for tag, argv in (
+                (".0", d["case"]["argv"]),
+                (".plain", ["check", "main.goose"]),
+                (".run", ["run", "main.goose"]),
+            ):
+                reqs.append(
+                    {
+                        "id": f"{prefix}{i:04d}{tag}",
+                        "files": d["case"]["files"],
+                        "argv": argv,
+                        "stdin": None,
+                    }
+                )
+        (out / f"draft-{prefix}.json").write_text(json.dumps(drafts, indent=1))
+        (out / f"{prefix}-requests.json").write_text(json.dumps(reqs))
+        print(f"{prefix}: {len(drafts)} drafts, {len(reqs)} requests")
     elif phase == "finalize":
-        finalize(Path(sys.argv[2]), Path(sys.argv[3]), int(opt("--target", "518")))
+        finalize(
+            Path(sys.argv[2]),
+            Path(sys.argv[3]),
+            int(opt("--target", "518")),
+            opt("--prefix", "B2"),
+            opt("--visible", "VB2"),
+        )
     elif phase == "visible-finalize":
         visible_finalize(Path(sys.argv[2]), Path(sys.argv[3]))
     elif phase == "analyze":
@@ -773,6 +1104,7 @@ def usable(drafts: list[dict], results: dict, prefix: str) -> list[tuple[dict, d
             results.get(f"{prefix}{index:04d}.0"),
             results.get(f"{prefix}{index:04d}.plain"),
         )
+        run = results.get(f"{prefix}{index:04d}.run")
         if (
             plain
             and plain["exit"] == 0
@@ -781,12 +1113,15 @@ def usable(drafts: list[dict], results: dict, prefix: str) -> list[tuple[dict, d
             and got["exit"] == 0
             and (got.get("report") or "").count("bce-line:") >= 3
             and got.get("stderr_bytes", 0) <= 60_000
+            and (run is None or (run["exit"] == 0 and not run.get("error")))
         ):
             out.append((draft, got))
     return out
 
 
-def finalize(out: Path, bundle: Path, target: int) -> None:
+def finalize(
+    out: Path, bundle: Path, target: int, prefix: str = "B2", vprefix: str = "VB2"
+) -> None:
     """The new B cases (P07001 on), in draft order, at most BCE_FREE_SHARE of them with a report taking no analysis
     (the recorder's own rule, applied here so that it drops none), and the visible examples' inputs as table cases;
     written over the bundle's B in a copy of its cases.json."""
@@ -794,9 +1129,9 @@ def finalize(out: Path, bundle: Path, target: int) -> None:
     import recorder
 
     visible = usable(
-        json.loads((out / "draft-VB2.json").read_text()),
-        json.loads((out / "VB2-results.json").read_text()),
-        "VB2",
+        json.loads((out / f"draft-{vprefix}.json").read_text()),
+        json.loads((out / f"{vprefix}-results.json").read_text()),
+        vprefix,
     )
     visible = [
         (d, g)
@@ -805,9 +1140,9 @@ def finalize(out: Path, bundle: Path, target: int) -> None:
     ][:13]
     table = recorder.bce_table([(d["case"], g["report"]) for d, g in visible])
     drafts = usable(
-        json.loads((out / "draft-B2.json").read_text()),
-        json.loads((out / "B2-results.json").read_text()),
-        "B2",
+        json.loads((out / f"draft-{prefix}.json").read_text()),
+        json.loads((out / f"{prefix}-results.json").read_text()),
+        prefix,
     )
     limit, free, chosen, skipped = int(recorder.BCE_FREE_SHARE * target), 0, [], 0
     for draft, got in drafts:
@@ -824,7 +1159,7 @@ def finalize(out: Path, bundle: Path, target: int) -> None:
         for case in json.loads((bundle / "tests/private/cases.json").read_text())[
             "cases"
         ]
-        if not case["id"].startswith("P07")
+        if not case["id"].startswith("P07") and not case.get("record", {}).get("table")
     ]
     at = next(i for i, case in enumerate(cases) if case["id"].startswith("P08"))
     new = [dict(d["case"], id=f"P{7001 + k:05d}") for k, d in enumerate(chosen)]

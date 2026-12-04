@@ -681,6 +681,11 @@ def main() -> None:
     cases = json.loads(Path(cases_path).read_text(encoding="utf-8"))["cases"]
     kept, outputs, report = record(program, cases)
     clear_workspace()
+    tables = sum(1 for case in cases if case.get("record", {}).get("table"))
+    if (
+        report["table_cases"] != tables
+    ):  # the floor's table would be built from fewer cases than listed
+        raise SystemExit(f"recorded {report['table_cases']} of {tables} table cases")
     cases = [case for case in cases if not case.get("record", {}).get("table")]
     if (
         len(report["unsteady"]) > 0.15 * len(cases)
