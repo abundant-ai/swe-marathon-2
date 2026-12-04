@@ -1897,3 +1897,21 @@ plasticity rises from 0.54 to 0.66 and retention stays 0.
 The reference solution is now weaker than an agent's learner. Per the
 author's standing request to adopt a better method, a stronger reference
 is being prepared.
+
+### 2026-12-04 (thirty-eighth entry)
+
+Two stronger reference learners were written under `experiment/candidates`
+and submitted with the oracle agent on the version-13 grader:
+
+- `ref2`: SiLU with layer normalisation, Adam at 2e-3, pull to the start at
+  1e-4, a class-balanced replay store (Chrysakis and Moens, 2020) of 16×16
+  images, two updates per batch with 96 replayed images each, and random
+  left-right flips.
+- `ref2-mask`: the same, with the loss on new examples restricted to the
+  classes present in the batch.
+
+Two updates per batch rather than three keeps the expected time near 480 s of
+the 900 s limit on the slower measuring machine. On the first three tasks on
+CPU both learners continue correctly after a pause; held-out accuracy on
+earlier tasks is 0.41 for `ref2` and 0.57 for `ref2-mask`. The better of the
+two replaces the reference solution if it beats the current one (0.283).
