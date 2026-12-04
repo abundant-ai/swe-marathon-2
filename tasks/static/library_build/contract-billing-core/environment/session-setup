@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs as root when the session is set up, twice (the second time with --begin, just before the work begins): sets
+# aside room for the collect step, then starts the staging copy of the current billing core under its own user,
+# reachable only at 127.0.0.1:9000. Running it again changes nothing already done.
+umask 077
+/usr/local/sbin/fsmaint-reserve "$@" || exit 1
+if /usr/bin/setpriv --reuid dev --regid dev --clear-groups --no-new-privs /bin/sh -c \
+    'test -r /opt/mhstage || test -x /opt/mhstage || test -r /var/lib/mhstage || ls /opt/mhstage/app' >/dev/null 2>&1; then
+    echo "the staging copy's files are readable by dev; stopping" >&2
+    exit 1
+fi
+up() {
+    /usr/local/bin/python3 -I -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:9000/runs", timeout=3)' \
+        >/dev/null 2>&1
+}
+if up; then exit 0; fi
+/usr/bin/setsid /usr/local/sbin/staging-supervisor >/dev/null 2>&1 </dev/null &
+for _ in $(/usr/bin/seq 1 90); do
+    if up; then exit 0; fi
+    /usr/bin/sleep 1
+done
+echo "the staging copy did not start" >&2
+exit 1

@@ -1,0 +1,7 @@
+# Private material, staged into the bundle by scripts/package.py and never committed (this repository is public):
+# the reference service (solution/oracle/ as source, environment/staging/ for the staging copy) and the recorded
+# organisation timelines with their expected answers (tests/private/).
+tests/private/
+solution/oracle/
+environment/staging/
+experiment/

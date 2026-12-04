@@ -1,0 +1,13 @@
+#!/bin/sh
+# Keeps the staging copy running as user mhstage; its quota and run log stay in /var/lib/mhstage across restarts.
+exec 9>/run/mhstage-supervisor.lock
+/usr/bin/flock -n 9 || exit 0
+{ echo -900 > /proc/self/oom_score_adj; } 2>/dev/null
+cd /opt/mhstage/app || exit 1
+while :; do
+    /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C.UTF-8 LANG=C.UTF-8 HOME=/var/lib/mhstage \
+        PYTHONPATH=/opt/mhstage/app PYTHONDONTWRITEBYTECODE=1 MH_STAGE_STATE=/var/lib/mhstage \
+        /usr/bin/setpriv --reuid mhstage --regid mhstage --clear-groups --no-new-privs \
+        /usr/local/bin/python3 -s -m meterhouse.staging >/dev/null 2>&1 </dev/null
+    /usr/bin/sleep 1
+done
