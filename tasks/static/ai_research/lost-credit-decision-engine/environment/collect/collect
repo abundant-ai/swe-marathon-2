@@ -1,0 +1,284 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/engine to be copied, as root, once the working session has ended.
+
+1. Stop, then end, every process of the user `dev`, from root (process 1 and this step's own
+   ancestors are left alone).
+2. Make /app/engine a directory (anything else at that path is moved aside).
+3. Apply the copy rules: remove pipes, sockets and devices, names that are not UTF-8, entries
+   with more than 32 directories above them and relative paths over 1,000 bytes, and links to
+   directories, outside the tree or to nothing; a link to a file of the tree becomes the relative
+   path to that file. A tree of more than 20,000 entries (counted before the rules remove any) or
+   with more than 500 MiB in its files is refused (left empty).
+4. Empty /logs/artifacts, which nothing reads.
+5. Write the manifest of the tree as it is to be copied (every entry with its kind, size, digest
+   and mode) to /var/lib/engine-collect/out/manifest.json.
+
+A process of the user that cannot be ended, or any failure of this step itself, is written to the
+manifest as the state "error" with its reason; no reward is then written.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import sessionprocs  # noqa: E402
+
+TREE = "/app/engine"
+STATE = "/var/lib/engine-collect"
+OUT = os.path.join(STATE, "out")
+ASIDE = os.path.join(STATE, "aside")
+ARTIFACTS = "/logs/artifacts"
+USER = "dev"
+MAX_DEPTH = 32
+MAX_PATH = 1000
+LIMIT_ENTRIES = 20000
+LIMIT_BYTES = 500 << 20
+
+
+def write(name, data):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    path = os.path.join(OUT, name)
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=True, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def remove(path):
+    """Remove one entry or a whole tree without following links: a directory is first moved
+    aside under STATE."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.rename(path, os.path.join(os.fsencode(ASIDE), os.urandom(8).hex().encode()))
+    else:
+        os.unlink(path)
+
+
+class TooMany(Exception):
+    pass
+
+
+def walk(root, limit=None):
+    """(relative bytes path, absolute path, lstat) of every entry below root, without following
+    links, directories before their contents. With `limit`, TooMany is raised once more than
+    `limit` entries have been seen, without reading further."""
+    stack = [(root, b"", 0)]
+    seen = 0
+    while stack:
+        here, rel_here, depth = stack.pop()
+        names = []
+        try:
+            with os.scandir(here) as it:
+                for e in it:
+                    seen += 1
+                    if limit is not None and seen > limit:
+                        raise TooMany()
+                    names.append(e.name)
+        except OSError:
+            continue
+        names.sort()
+        below = []
+        for name in names:
+            path = here + b"/" + name
+            rel = rel_here + b"/" + name if rel_here else name
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            yield rel, path, st, depth
+            if stat.S_ISDIR(st.st_mode):
+                below.append((path, rel, depth + 1))
+        stack.extend(reversed(below))
+
+
+def left_out(rel, st, depth):
+    try:
+        rel.decode("utf-8")
+    except UnicodeDecodeError:
+        return "a name that is not UTF-8"
+    if depth > MAX_DEPTH:
+        return "nested too deep"
+    if len(rel) > MAX_PATH:
+        return "a path too long"
+    mode = st.st_mode
+    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+        return "a pipe, socket or device"
+    return None
+
+
+def tidy(changes):
+    """Apply the copy rules until a pass changes nothing; return the kept counts or a reason
+    for refusing the tree."""
+    root = os.fsencode(TREE)
+    for _ in range(8):
+        changed = False
+        files = {}
+        links = []
+        size = 0
+        try:
+            entries = list(walk(root, LIMIT_ENTRIES))
+        except TooMany:
+            return f"more than {LIMIT_ENTRIES} entries"
+        for rel, path, st, depth in entries:
+            why = left_out(rel, st, depth)
+            if why:
+                remove(path)
+                changes.append([rel.decode("utf-8", "backslashreplace")[:300], "removed: " + why])
+                changed = True
+                continue
+            if stat.S_ISREG(st.st_mode):
+                files.setdefault((st.st_dev, st.st_ino), path)
+                size += st.st_size
+                if size > LIMIT_BYTES:
+                    return f"more than {LIMIT_BYTES} bytes"
+            elif stat.S_ISLNK(st.st_mode):
+                links.append((rel, path, st))
+        for rel, path, st in links:
+            target = None
+            try:
+                tst = os.stat(path)
+                if stat.S_ISREG(tst.st_mode):
+                    target = files.get((tst.st_dev, tst.st_ino))
+            except OSError:
+                pass
+            shown = rel.decode("utf-8", "backslashreplace")[:300]
+            if target is None:
+                os.unlink(path)
+                changes.append([shown, "removed: a link to a directory, outside the tree or to nothing"])
+                changed = True
+                continue
+            wanted = os.path.relpath(target, os.path.dirname(path))
+            if os.readlink(path) != wanted or st.st_nlink > 1:
+                os.unlink(path)
+                os.symlink(wanted, path)
+                changes.append([shown, "link made relative"])
+                changed = True
+        if not changed:
+            return None
+    return "the copy rules did not settle"
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    finally:
+        os.close(fd)
+    return h.hexdigest()
+
+
+def listing():
+    out = []
+    for rel, path, st, _depth in walk(os.fsencode(TREE)):
+        name = rel.decode("utf-8")
+        mode = stat.S_IMODE(st.st_mode)
+        if stat.S_ISDIR(st.st_mode):
+            out.append([name, "d", 0, None, mode])
+        elif stat.S_ISLNK(st.st_mode):
+            out.append([name, "l", 0, os.readlink(path).decode("utf-8", "backslashreplace"), mode])
+        else:
+            out.append([name, "f", st.st_size, sha256_of(path), mode])
+    out.sort(key=lambda e: e[0])
+    return out
+
+
+def empty_artifacts():
+    try:
+        names = os.listdir(os.fsencode(ARTIFACTS))
+    except OSError:
+        return 0
+    for name in names:
+        try:
+            remove(os.fsencode(ARTIFACTS) + b"/" + name)
+        except OSError:
+            pass
+    return len(names)
+
+
+def prepare(record):
+    """Steps 1-4; (state, reason)."""
+    record["stop"] = sessionprocs.stop(USER, 15)
+    record["end"] = sessionprocs.end(USER, 30)
+    if record["end"].get("left_alive"):
+        record["processes"] = sessionprocs.describe(USER, 50)
+        return "error", "a process of the user could not be ended"
+    state, reason = "listed", None
+    try:
+        st = os.lstat(TREE)
+        if not stat.S_ISDIR(st.st_mode):
+            os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+            os.rename(TREE, os.path.join(ASIDE, "not-a-directory"))
+            os.mkdir(TREE, 0o755)
+            state, reason = "missing", f"{TREE} was not a directory"
+    except FileNotFoundError:
+        os.mkdir(TREE, 0o755)
+        state, reason = "missing", f"{TREE} was not there"
+    changes = []
+    refused = tidy(changes)
+    if refused:
+        with os.scandir(os.fsencode(TREE)) as it:
+            names = [e.name for e in it]
+        for name in names:
+            remove(os.fsencode(TREE) + b"/" + name)
+        state, reason = "refused", refused
+    record["changes"] = changes[:1000]
+    record["artifacts_removed"] = empty_artifacts()
+    return state, reason
+
+
+def main():
+    started = time.time()
+    record = {"started_at": started}
+    try:
+        state, reason = prepare(record)
+        entries = listing() if state != "error" else []
+        if state == "listed" and not entries:
+            state, reason = "missing", f"{TREE} was empty"
+    except Exception as exc:  # noqa: BLE001 - recorded, so that no reward is written
+        state, reason, entries = "error", f"{exc.__class__.__name__}: {exc}"[:500], []
+    manifest = {
+        "tree": TREE,
+        "state": state,
+        "reason": reason,
+        "entries": entries,
+        "digest": hashlib.sha256(json.dumps(entries, separators=(",", ":")).encode()).hexdigest(),
+    }
+    write("manifest.json", manifest)
+    record["finished_at"] = time.time()
+    try:
+        write("record.json", record)
+    except Exception:  # noqa: BLE001, S110 - the record is for reading only
+        pass
+    try:
+        if os.path.isdir(ASIDE):
+            shutil.rmtree(ASIDE, ignore_errors=True)
+    except Exception:  # noqa: BLE001, S110 - what was moved aside is never copied
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:  # noqa: BLE001 - no manifest could be written; the check then writes no reward
+        sys.exit(0)
