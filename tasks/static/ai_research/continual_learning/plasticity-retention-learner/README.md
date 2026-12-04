@@ -1699,3 +1699,20 @@ Risks, not yet addressed:
   streams (about 2.5 ms per batch, 15,600 batches). No GPU run yet.
 - Trials -29 and -30 (deepseek, version 7) are still running on the old
   instruction.
+
+### 2026-12-04 (twenty-seventh entry)
+
+- `common/plasticity_retention_runtime/streams.py`: `load_dataset` accepts a
+  string path. The example in the resource README passes one and failed.
+- `instruction.md`: one sentence reworded; `scripts/prepare.py` flagged a
+  word of its assessment vocabulary in it.
+- Oddish numbers the single-stream design as two versions: 11 is the first
+  upload, which has the two defects above and no trials; 12 is the corrected
+  one. Reference-solution trial -48 is queued on version 12.
+- Nine candidate tasks `…-c11-<name>` are submitted. They were built from
+  the version-11 bundle; the defects do not touch the evaluation, so their
+  results stand for version 12.
+- The explanatory page was rewritten for the single CIFAR-100 stream. Old
+  scores were removed from it; none exist yet for this design.
+- Author question: why three hidden streams. Answered: to average over class
+  order and seed; one stream is a one-line change. Not decided.
