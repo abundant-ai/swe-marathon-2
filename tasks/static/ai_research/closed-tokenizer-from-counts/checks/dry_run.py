@@ -915,7 +915,7 @@ def sweep_rules():
         (base / "artifacts").mkdir()
         (base / "artifacts" / "planted").write_text("x")
         (base / "room").write_bytes(b"\0" * 1024)
-        (base / "ledger").write_text("1000 30\n4700 54\n\n")
+        (base / "ledger").write_text("1000 30\n4700 54\n")
         (base / "began").write_text("1000\n")
         sw = sweep_module(base)
         chowned = []
@@ -1748,6 +1748,66 @@ def ledger_absent():
         check(
             m["units_spent"] == 0 and m["fault"] is None,
             "no ledger yet (no call charged) counts as 0 units",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        sw = load(
+            f"sweep_ledger{time.monotonic_ns()}",
+            TASK / "environment" / "fsmaint" / "fsmaint-sweep",
+        )
+        sw.LEDGER = str(Path(d) / "ledger")
+        sw.LEDGER_PAUSE = 0.0
+        sw.BEGAN = str(Path(d) / "began")
+        Path(sw.BEGAN).write_text("1000\n")
+        cases = {
+            "whole records": (b"1000 30\n4700 40\n", 70, None),
+            "a write in progress": (b"1000 30\n4700 4", None, "still ends"),
+            "a lone number": (b"1000 30\n55\n", None, "malformed"),
+            "three fields": (b"1000 30 7\n", None, "malformed"),
+            "two spaces": (b"1000  30\n", None, "malformed"),
+            "a word": (b"1000 thirty\n", None, "malformed"),
+        }
+        for name, (data, units, problem) in cases.items():
+            Path(sw.LEDGER).write_bytes(data)
+            record = {}
+            sw.units_record(record)
+            check(
+                record["units_spent"] == units
+                and (
+                    record["units_problem"] is None
+                    if problem is None
+                    else problem in record["units_problem"]
+                ),
+                f"collect step, ledger with {name}: units {units}, by the service's own "
+                f"record rules ({record['units_problem']})",
+            )
+        Path(sw.LEDGER).write_bytes(b"1000 30\n4700 40\n")
+        record = {}
+        sw.units_record(record)
+        check(
+            record["units_by_hour"] == [30, 40],
+            "collect step: the units per hour come from the committed records",
+        )
+        reads = {"n": 0}
+        real_open = open
+
+        def finishing(path, mode="r", *a, **k):
+            if path == sw.LEDGER:
+                reads["n"] += 1
+                if reads["n"] >= 2:
+                    Path(sw.LEDGER).write_bytes(b"1000 30\n1001 24\n")
+            return real_open(path, mode, *a, **k)
+
+        Path(sw.LEDGER).write_bytes(b"1000 30\n1001 2")
+        sw.open = finishing
+        record = {}
+        sw.units_record(record)
+        del sw.open
+        check(
+            record["units_spent"] == 54
+            and record["units_problem"] is None
+            and reads["n"] == 2,
+            "collect step: a ledger read while a record is being written is read again and "
+            "counted once the record is whole",
         )
 
 

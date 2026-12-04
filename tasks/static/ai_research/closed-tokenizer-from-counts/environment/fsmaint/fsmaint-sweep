@@ -773,27 +773,51 @@ def group_of(gid):
         return str(gid)
 
 
+LEDGER_TRIES = 5  # snapshots of a ledger whose last line is still being written
+LEDGER_PAUSE = 0.5  # seconds between two snapshots
+
+
+def parse_ledger(data):
+    """The committed records of one ledger snapshot, by the count service's own rules: a record
+    is a line '<unix seconds> <units>' (two decimal fields, one space) ending in a line end. Returns
+    (rows, problem): problem is "partial" when a last line has no line end yet (a write in
+    progress, or one cut short, which the service never counts), or says which complete line is
+    malformed (then rows is None: the snapshot cannot be trusted)."""
+    whole = data.rfind(b"\n") + 1
+    rows = []
+    for line in data[:whole].split(b"\n")[:-1]:
+        fields = line.split(b" ")
+        if len(fields) != 2 or not all(x.isdigit() for x in fields):
+            return None, f"a malformed ledger record {line[:40]!r}"
+        rows.append((int(fields[0]), int(fields[1])))
+    return rows, (None if whole == len(data) else "partial")
+
+
 def ledger():
-    """The count service's ledger as (unix seconds or None, units) per charged call; None when it
-    cannot be read. It has no lines until the first charged call."""
-    try:
-        with open(LEDGER, "rb") as f:
-            rows = []
-            for line in f:
-                fields = line.split()
-                if not fields or not all(x.isdigit() for x in fields):
-                    continue
-                when = int(fields[0]) if len(fields) == 2 else None
-                rows.append((when, int(fields[-1])))
-            return rows
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError):
-        return None
+    """The count service's committed charges as (rows, problem): rows of (unix seconds, units),
+    or None when no consistent snapshot could be taken (problem says why). A snapshot that ends
+    in a line still being written is taken again, LEDGER_TRIES times LEDGER_PAUSE apart; one that
+    still does, a malformed complete record, or a ledger that cannot be read leaves the units
+    unavailable rather than counting a part. No ledger yet (no call charged) is no rows."""
+    for k in range(LEDGER_TRIES):
+        try:
+            with open(LEDGER, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            return [], None
+        except OSError as exc:
+            return None, f"the ledger could not be read: {exc!r}"[:200]
+        rows, problem = parse_ledger(data)
+        if problem != "partial":
+            return rows, problem
+        if k < LEDGER_TRIES - 1:
+            time.sleep(LEDGER_PAUSE)
+    return None, "the ledger still ends in a record being written"
 
 
 def units_record(record):
-    rows = ledger()
+    rows, problem = ledger()
+    record["units_problem"] = problem
     if rows is None:
         record["units_spent"] = None
         record["units_by_hour"] = None
@@ -806,7 +830,7 @@ def units_record(record):
         began = None
     hours = []
     for when, units in rows:
-        if began is None or when is None:
+        if began is None:
             continue
         h = max(0, (when - began) // 3600)
         hours.extend([0] * (h + 1 - len(hours)))

@@ -1429,6 +1429,7 @@ def judge(notes):
         counter_owners=owners,
         counter_foreign_links=manifest.get("foreign_links"),
         units_spent=manifest.get("units_spent"),
+        units_problem=manifest.get("units_problem"),
         units_by_hour=manifest.get("units_by_hour"),
         seal=seal,
         seal_end=seal_end,
