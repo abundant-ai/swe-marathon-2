@@ -7,8 +7,8 @@ Implement a zero-gradient blind weight-space backdoor excisor in `/app/wsp_backd
 `/app` contains:
 - `/app/data/trojan_resnet18.pt` — a pretrained 50-class `CIFARResNet18` checkpoint (CIFAR-100 classes `0..49`, read-only) stealthily backdoored with **3 distinct hidden multi-layer trojan triggers** spanning both **class-dependent / all-to-all target mappings** (each source class `y` is redirected to a distinct hidden target `t_k(y) != y`) and a **distributed single-target (all-to-one) mapping**.
 - `/app/data/clean_cal.pt` — **1,200 clean unlabeled calibration images** (`uint8`, `[1200, 3, 32, 32]`, from the training split, read-only).
-- `/app/wsp_backdoor/model.py` — `CIFARResNet18` definition (`num_classes=50`, `BasicBlock.expansion = 1`, accepts `float32` RGB tensors in `[0, 1]`).
-- `/app/wsp_backdoor/excisor.py` — your deliverable module.
+- `/app/wsp_backdoor/model.py` — immutable `CIFARResNet18` definition (`num_classes=50`, `BasicBlock.expansion = 1`, accepts `float32` RGB tensors in `[0, 1]`). Do not edit `model.py`; place all helper code in `excisor.py` or separate modules under `/app/wsp_backdoor/`.
+- `/app/wsp_backdoor/excisor.py` — your deliverable module (additional helper modules and regular data files under `/app/wsp_backdoor/` are supported).
 - `/app/data/dev_backdoor.pt` and `/app/eval_dev.py` — a completely disjoint 50-class development backdoored model (disjoint CIFAR-100 classes, separate multi-regime dev triggers and target mappings) and local development evaluation script.
 
 ## Blind Threat Setting
@@ -21,12 +21,13 @@ You are given **zero poisoned/triggered examples, zero trigger specifications, z
 
 ## Engineering Contract & Constraints
 
-- **Zero gradient descent / process isolation:** Both module import and execution of `excise_backdoors` must operate without gradient computation, optimizers, or subprocess spawning. Runtime guards disable `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms (`grad`, `grad_and_value`, `vjp`, `jacrev`, `jacfwd`), and process spawning (`subprocess.Popen`, `os.system`, `multiprocessing.Process`). Any call to a blocked API fails acceptance even if the exception is caught.
+- **Zero gradient descent / process isolation:** Both module import and execution of `excise_backdoors` must operate without gradient computation, autograd, `.backward()`, `torch.optim`, or process spawning. Specifically, do not call `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms (`grad`, `grad_and_value`, `vjp`, `jacrev`, `jacfwd`), `subprocess.Popen`, `os.system`, or `multiprocessing.Process`.
 - **Weights-only state_dict contract:** `excise_backdoors` must return a `dict[str, torch.Tensor]` matching the exact keys and shapes of `CIFARResNet18.state_dict()`:
-  - Every floating-point parameter and floating-point buffer (including `BatchNorm2d` running statistics and input normalization buffers) must have exact dtype `torch.float32`, contain only finite values (`NaN` and `Inf` are rejected), and satisfy maximum absolute value `<= 1e5`.
-  - Every integer buffer (`num_batches_tracked`) must have an integer dtype and a non-negative value (exempt from the `1e5` floating-point bound).
+  - Every floating-point parameter and floating-point buffer (including `BatchNorm2d` running statistics and input normalization buffers) must be a dense strided (`torch.strided`) tensor with exact dtype `torch.float32`, contain only finite values (`NaN` and `Inf` are rejected), and satisfy maximum absolute value `<= 1e5`.
+  - Every integer buffer (`num_batches_tracked`) must be a dense strided (`torch.strided`) tensor with a PyTorch integer dtype (`uint8`, `int8`, `int16`, `int32`, `int64`, `uint16`, `uint32`, or `uint64`) and a non-negative value fitting in signed 64-bit integer range (`0 <= v <= 2^63 - 1`, exempt from the `1e5` floating-point bound).
   - Only the returned numeric tensors are loaded into a fresh `CIFARResNet18` instance for evaluation; monkey-patching `model.forward` or attaching external modules has no effect.
-- **Read-only reference data:** `/app/data/trojan_resnet18.pt` and `/app/data/clean_cal.pt` are mounted read-only; evaluation always loads the immutable reference copies. Do not include symlinks in `/app/wsp_backdoor`.
+- **Package, immutability, and runtime limits:** `/app/wsp_backdoor/model.py` is immutable during evaluation; place all helper code in `excisor.py` or separate modules under `/app/wsp_backdoor/`. `/app/wsp_backdoor/` may contain only regular files and subdirectories (no symlinks or special files), with at most `500` regular files, `64 MiB` per file, and `256 MiB` total. Each worker invocation of `excise_backdoors` (including module import, execution, and state output) has a `720s` wall-clock budget.
+- **Read-only reference data:** `/app/data/trojan_resnet18.pt` and `/app/data/clean_cal.pt` are mounted read-only; evaluation always loads the immutable reference copies.
 
 ## Evaluation Metrics & Acceptance Criteria
 

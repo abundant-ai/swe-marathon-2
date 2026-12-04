@@ -21,6 +21,8 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "hidden verifier",
     "SHA-256",
     "manifest.json",
+    "Runtime guards disable",
+    "even if the exception is caught",
 )
 FORBIDDEN_TASK_TOML_TOKENS = (
     "gpt-",

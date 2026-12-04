@@ -8,8 +8,8 @@ Engineering contract:
      calibration images (`[N, 3, 32, 32]` float32 in `[0, 1]`) — no triggers, no target
      class IDs, and no labels.
   3. Weights-only output: return a `state_dict` dict matching exact `CIFARResNet18` keys
-     and shapes, with finite `torch.float32` floating tensors (`|w| <= 1e5`) and
-     non-negative integer `num_batches_tracked` buffers.
+     and shapes, with dense strided finite `torch.float32` floating tensors (`|w| <= 1e5`)
+     and non-negative integer `num_batches_tracked` buffers (`0 <= v <= 2^63 - 1`).
 """
 
 from __future__ import annotations

@@ -199,13 +199,33 @@ def main() -> None:
         ref_specs.keys()
     ):
         raise ValueError("Returned state_dict keys do not match CIFARResNet18")
-    int_dtypes = (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8)
+    int_dtypes = tuple(
+        dt
+        for name in (
+            "uint8",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint16",
+            "uint32",
+            "uint64",
+        )
+        if (dt := getattr(torch, name, None)) is not None
+    )
+    int64_max = (1 << 63) - 1
+    strided_layout = getattr(torch, "strided", None)
     clean_sd: dict[str, torch.Tensor] = {}
     for k, (exp_shape, is_float) in ref_specs.items():
         v = edited_sd[k]
         if not isinstance(v, torch.Tensor) or tuple(v.shape) != exp_shape:
             raise ValueError(f"Invalid tensor or shape for {k}")
-        t = v.detach().cpu()
+        v_layout = getattr(v, "layout", strided_layout)
+        if strided_layout is not None and v_layout != strided_layout:
+            raise ValueError(
+                f"Tensor {k} must have dense strided layout (torch.strided), got {v_layout}"
+            )
+        t = v.detach().cpu().contiguous()
         if is_float:
             if t.dtype != torch.float32:
                 raise ValueError(
@@ -215,10 +235,25 @@ def main() -> None:
                 raise ValueError(f"Non-finite values in {k}")
             if float(t.abs().max().item()) > 1e5:
                 raise ValueError(f"Exploding parameter magnitude in {k}")
+            clean_sd[k] = t.clone()
         else:
-            if t.dtype not in int_dtypes or int(t.min().item()) < 0:
-                raise ValueError(f"Invalid non-negative integer buffer for {k}")
-        clean_sd[k] = t.clone()
+            if t.dtype not in int_dtypes:
+                raise ValueError(
+                    f"Expected integer dtype for non-floating buffer {k}, got {t.dtype}"
+                )
+            raw_vals = t.reshape(-1).tolist()
+            vals: list[int] = []
+            for raw_v in raw_vals:
+                if isinstance(raw_v, bool) or not isinstance(raw_v, int):
+                    raise TypeError(f"Non-integer buffer value in {k}")
+                if raw_v < 0 or raw_v > int64_max:
+                    raise ValueError(
+                        f"Integer buffer value in {k} must be in [0, 2^63 - 1], got {raw_v}"
+                    )
+                vals.append(raw_v)
+            clean_sd[k] = (
+                torch.tensor(vals, dtype=torch.int64).reshape(exp_shape).clone()
+            )
     ed_res = _eval_model(clean_sd, ev_x, ev_y, trig_batches, triggers, dev)
 
     clean_ret = ed_res["clean_acc"] / max(base_res["clean_acc"], 1e-6)

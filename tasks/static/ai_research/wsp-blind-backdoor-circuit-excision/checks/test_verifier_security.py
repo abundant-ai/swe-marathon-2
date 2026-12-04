@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import stat
+import struct
 import sys
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,14 @@ int32 = np.dtype("int32")
 int16 = np.dtype("int16")
 int8 = np.dtype("int8")
 uint8 = np.dtype("uint8")
+uint16 = np.dtype("uint16")
+uint32 = np.dtype("uint32")
+uint64 = np.dtype("uint64")
 bool = np.dtype("bool")
+
+strided = "torch.strided"
+sparse_coo = "torch.sparse_coo"
+_UNSUPPORTED_MIN_DTYPES = (uint16, uint32, uint64)
 
 _GRAD_ENABLED = True
 
@@ -95,14 +103,17 @@ cuda = _Cuda()
 
 
 class Tensor:
-    def __init__(self, data: Any, dtype: Any = None):
+    def __init__(self, data: Any, dtype: Any = None, layout: Any = None):
         if isinstance(data, Tensor):
             arr = data._arr.copy()
+            if layout is None:
+                layout = data._layout
         else:
             arr = np.asarray(data)
         if dtype is not None:
             arr = arr.astype(dtype)
         self._arr = arr
+        self._layout = strided if layout is None else layout
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -112,8 +123,12 @@ class Tensor:
     def dtype(self) -> Any:
         return self._arr.dtype
 
-    def is_floating_point(self) -> bool:
-        return np.issubdtype(self._arr.dtype, np.floating)
+    @property
+    def layout(self) -> Any:
+        return self._layout
+
+    def is_floating_point(self) -> _py_bool:
+        return _py_bool(np.issubdtype(self._arr.dtype, np.floating))
 
     def detach(self) -> Tensor:
         return self
@@ -121,28 +136,59 @@ class Tensor:
     def cpu(self) -> Tensor:
         return self
 
+    def contiguous(self) -> Tensor:
+        if self._layout != strided:
+            raise NotImplementedError("contiguous not implemented for sparse tensor")
+        arr = self._arr.copy() if self._arr.ndim == 0 else np.ascontiguousarray(self._arr)
+        return Tensor(arr, layout=self._layout)
+
     def clone(self) -> Tensor:
-        return Tensor(self._arr.copy())
+        return Tensor(self._arr.copy(), layout=self._layout)
+
+    def to_sparse(self) -> Tensor:
+        return Tensor(self._arr.copy(), layout=sparse_coo)
 
     def float(self) -> Tensor:
-        return Tensor(self._arr.astype(np.float32))
+        return Tensor(self._arr.astype(np.float32), layout=self._layout)
 
     def long(self) -> Tensor:
-        return Tensor(self._arr.astype(np.int64))
+        return Tensor(self._arr.astype(np.int64), layout=self._layout)
 
     def to(self, *_args: Any, **_kwargs: Any) -> Tensor:
         return self
 
     def view(self, *shape: int) -> Tensor:
-        return Tensor(self._arr.reshape(*shape))
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            shape = tuple(shape[0])
+        return Tensor(self._arr.reshape(*shape), layout=self._layout)
+
+    def reshape(self, *shape: Any) -> Tensor:
+        if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
+            shape = tuple(shape[0])
+        return Tensor(self._arr.reshape(shape), layout=self._layout)
+
+    def numpy(self) -> np.ndarray:
+        if self._layout != strided:
+            raise RuntimeError("Cannot convert sparse tensor to numpy")
+        return self._arr
+
+    def tolist(self) -> Any:
+        return self._arr.tolist()
+
+    def numel(self) -> int:
+        return int(self._arr.size)
 
     def abs(self) -> Tensor:
-        return Tensor(np.abs(self._arr))
+        return Tensor(np.abs(self._arr), layout=self._layout)
 
     def max(self) -> Tensor:
         return Tensor(np.max(self._arr))
 
     def min(self) -> Tensor:
+        if self._arr.dtype in _UNSUPPORTED_MIN_DTYPES:
+            raise NotImplementedError(
+                f'"min_all" not implemented for {self._arr.dtype}'
+            )
         return Tensor(np.min(self._arr))
 
     def all(self) -> Tensor:
@@ -170,7 +216,17 @@ def tensor(data: Any, dtype: Any = None) -> Tensor:
     return Tensor(arr, dtype=dtype)
 
 
+def empty(shape: Any, dtype: Any = float32) -> Tensor:
+    return Tensor(np.empty(shape, dtype=dtype), dtype=dtype)
+
+
+def frombuffer(buffer: Any, *, dtype: Any = float32) -> Tensor:
+    return Tensor(np.frombuffer(buffer, dtype=dtype).copy(), dtype=dtype)
+
+
 def isfinite(t: Tensor) -> Tensor:
+    if t.layout != strided:
+        raise NotImplementedError("isfinite not implemented for SparseCPU")
     return Tensor(np.isfinite(t._arr))
 
 
@@ -791,3 +847,381 @@ def test_unrounded_score_raw_exact_replay_in_verifier_outputs(
     )
     assert replayed == score_raw_json["reward"]
     assert f"{replayed:.6f}\n" == reward_txt == "0.172024\n"
+
+
+def test_pickle_free_raw_binary_wire_format_and_preallocation_checks(
+    tmp_path: Path, verify_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = verify_env["torch"]
+    verify = verify_env["verify"]
+    pkg = _make_candidate_pkg(
+        tmp_path,
+        "cand_wire",
+        """
+from __future__ import annotations
+def excise_backdoors(model, clean_unlabeled_images):
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+""",
+    )
+    work_dir = tmp_path / "work_wire"
+
+    # Prove verify.py NEVER calls torch.load on candidate_state.bin!
+    def _forbid_torch_load(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError(
+            "torch.load must never be called on untrusted candidate bytes"
+        )
+
+    monkeypatch.setattr(torch, "load", _forbid_torch_load)
+    raw_state, _ = verify.run_worker_subprocess(
+        pkg,
+        verify_env["ckpt_path"],
+        verify_env["cal_path"],
+        worker_script=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_dir=work_dir,
+        device="cpu",
+        drop_privileges=False,
+    )
+    wire_path = work_dir / "out" / "candidate_state.bin"
+    assert wire_path.is_file()
+    assert not (work_dir / "out" / "candidate_state.pt").exists()
+    wire_bytes = wire_path.read_bytes()
+    assert wire_bytes[:8] == b"WSPBIN01"
+    (hdr_len,) = struct.unpack("<Q", wire_bytes[8:16])
+    assert 0 < hdr_len <= (1 << 20)
+    assert isinstance(raw_state, dict) and "conv1.weight" in raw_state
+
+    # Verify corrupt payloads fail BEFORE calling torch.frombuffer (zero tensor allocations).
+    def _forbid_frombuffer(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError(
+            "torch.frombuffer must not be called on invalid wire payload"
+        )
+
+    monkeypatch.setattr(torch, "frombuffer", _forbid_frombuffer)
+    specs = {
+        "fc.weight": ((2, 2), True),
+        "bn1.num_batches_tracked": ((), False),
+    }
+    valid_hdr = json.dumps(
+        [
+            {"key": "fc.weight", "dtype": "float32", "shape": [2, 2], "nbytes": 16},
+            {
+                "key": "bn1.num_batches_tracked",
+                "dtype": "int64",
+                "shape": [],
+                "nbytes": 8,
+            },
+        ],
+        separators=(",", ":"),
+    ).encode("utf-8")
+    valid_prefix = b"WSPBIN01" + struct.pack("<Q", len(valid_hdr)) + valid_hdr
+
+    # 1. Bad magic
+    with pytest.raises(verify.CandidateError, match="magic"):
+        verify.load_candidate_state_bin(b"BADMAGIC" + wire_bytes[8:], specs)
+    # 2. Oversized header_len (> 1 MiB)
+    with pytest.raises(verify.CandidateError, match="header_len"):
+        verify.load_candidate_state_bin(
+            b"WSPBIN01" + struct.pack("<Q", (1 << 20) + 1), specs
+        )
+    # 3. Truncated payload
+    with pytest.raises(verify.CandidateError, match="truncated"):
+        verify.load_candidate_state_bin(valid_prefix + b"\x00" * 10, specs)
+    # 4. Trailing extra bytes
+    with pytest.raises(verify.CandidateError, match="length mismatch"):
+        verify.load_candidate_state_bin(valid_prefix + b"\x00" * 25, specs)
+    # 5. Wrong dtype in header
+    bad_dtype_hdr = json.dumps(
+        [
+            {"key": "fc.weight", "dtype": "float64", "shape": [2, 2], "nbytes": 32},
+            {
+                "key": "bn1.num_batches_tracked",
+                "dtype": "int64",
+                "shape": [],
+                "nbytes": 8,
+            },
+        ],
+    ).encode("utf-8")
+    with pytest.raises(verify.CandidateError, match="dtype mismatch"):
+        verify.load_candidate_state_bin(
+            b"WSPBIN01"
+            + struct.pack("<Q", len(bad_dtype_hdr))
+            + bad_dtype_hdr
+            + b"\x00" * 40,
+            specs,
+        )
+
+
+def test_uint16_counter_accepted_and_uint64_overflow_rejected(
+    tmp_path: Path, verify_env: dict[str, Any]
+) -> None:
+    torch = verify_env["torch"]
+    verify = verify_env["verify"]
+
+    # End-to-end worker test with uint16 num_batches_tracked (scalar 42)
+    pkg = _make_candidate_pkg(
+        tmp_path,
+        "cand_uint16",
+        """
+from __future__ import annotations
+import torch
+
+def excise_backdoors(model, clean_unlabeled_images):
+    sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    for k in list(sd):
+        if k.endswith("num_batches_tracked"):
+            sd[k] = torch.tensor(42, dtype=torch.uint16)
+    return sd
+""",
+    )
+    raw_state, _ = verify.run_worker_subprocess(
+        pkg,
+        verify_env["ckpt_path"],
+        verify_env["cal_path"],
+        worker_script=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_dir=tmp_path / "work_uint16",
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert raw_state["bn1.num_batches_tracked"].dtype == torch.int64
+    assert raw_state["bn1.num_batches_tracked"].item() == 42
+
+    # Direct extract_verified_state_dict check for uint16/uint32/uint64 and overflow
+    specs = {
+        "fc.weight": ((2, 2), True),
+        "bn1.num_batches_tracked": ((), False),
+    }
+    for dt in (torch.uint16, torch.uint32, torch.uint64):
+        cleaned = verify.extract_verified_state_dict(
+            {
+                "fc.weight": torch.tensor(
+                    [[1.0, 2.0], [3.0, 4.0]], dtype=torch.float32
+                ),
+                "bn1.num_batches_tracked": torch.tensor(7, dtype=dt),
+            },
+            specs,
+        )
+        assert cleaned["bn1.num_batches_tracked"].dtype == torch.int64
+        assert cleaned["bn1.num_batches_tracked"].item() == 7
+
+    with pytest.raises(ValueError, match="exceeds int64 range"):
+        verify.extract_verified_state_dict(
+            {
+                "fc.weight": torch.tensor(
+                    [[1.0, 2.0], [3.0, 4.0]], dtype=torch.float32
+                ),
+                "bn1.num_batches_tracked": torch.tensor(1 << 63, dtype=torch.uint64),
+            },
+            specs,
+        )
+
+
+def test_sparse_coo_float32_cleanly_rejected_as_candidate_error(
+    tmp_path: Path, verify_env: dict[str, Any]
+) -> None:
+    torch = verify_env["torch"]
+    verify = verify_env["verify"]
+
+    # End-to-end worker test: sparse COO float32 must be CandidateError (exit 2), NOT crash!
+    pkg = _make_candidate_pkg(
+        tmp_path,
+        "cand_sparse",
+        """
+from __future__ import annotations
+
+def excise_backdoors(model, clean_unlabeled_images):
+    sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    sd["conv1.weight"] = sd["conv1.weight"].to_sparse()
+    return sd
+""",
+    )
+    with pytest.raises(verify.CandidateError, match="dense strided layout"):
+        verify.run_worker_subprocess(
+            pkg,
+            verify_env["ckpt_path"],
+            verify_env["cal_path"],
+            worker_script=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_dir=tmp_path / "work_sparse",
+            device="cpu",
+            drop_privileges=False,
+        )
+
+    # Direct extract_verified_state_dict check (must raise ValueError, NOT NotImplementedError).
+    specs = {
+        "fc.weight": ((2, 2), True),
+        "bn1.num_batches_tracked": ((), False),
+    }
+    sparse_sd = {
+        "fc.weight": torch.tensor(
+            [[1.0, 0.0], [0.0, 2.0]], dtype=torch.float32
+        ).to_sparse(),
+        "bn1.num_batches_tracked": torch.tensor(0, dtype=torch.int64),
+    }
+    with pytest.raises(ValueError, match="dense strided layout"):
+        verify.extract_verified_state_dict(sparse_sd, specs)
+
+
+def test_mp_process_isinstance_false_and_non_utf8_stdout_and_cwd_pyc_preserved(
+    tmp_path: Path, verify_env: dict[str, Any]
+) -> None:
+    verify = verify_env["verify"]
+    pkg = _make_candidate_pkg(
+        tmp_path,
+        "cand_compat",
+        """
+from __future__ import annotations
+import multiprocessing
+import subprocess
+import sys
+from pathlib import Path
+
+def excise_backdoors(model, clean_unlabeled_images):
+    # Guarded Process/Popen classes must preserve isinstance checks.
+    assert isinstance(None, multiprocessing.Process) is False
+    assert isinstance(None, subprocess.Popen) is False
+    # Workspace-relative wsp_backdoor paths and .pyc/.pytest_cache regular files must work.
+    assert Path("wsp_backdoor/data.pyc").read_bytes() == b"PAYLOAD_PYC"
+    assert Path("wsp_backdoor/.pytest_cache/tag.bin").read_bytes() == b"CACHE_OK"
+    # Raw invalid UTF-8 bytes (0xff) on stdout/stderr must not crash verify.py.
+    sys.stdout.buffer.write(b"\\xff\\xfe\\x80raw-stdout\\n")
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(b"\\xff\\xfe\\x80raw-stderr\\n")
+    sys.stderr.buffer.flush()
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+""",
+    )
+    (pkg / "data.pyc").write_bytes(b"PAYLOAD_PYC")
+    cache_dir = pkg / ".pytest_cache"
+    cache_dir.mkdir()
+    (cache_dir / "tag.bin").write_bytes(b"CACHE_OK")
+
+    raw_state, _ = verify.run_worker_subprocess(
+        pkg,
+        verify_env["ckpt_path"],
+        verify_env["cal_path"],
+        worker_script=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_dir=tmp_path / "work_compat",
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert isinstance(raw_state, dict) and "conv1.weight" in raw_state
+
+    # Instantiating multiprocessing.Process (even if caught) must still trip sticky guard.
+    pkg_mp_call = _make_candidate_pkg(
+        tmp_path,
+        "cand_mp_call",
+        """
+from __future__ import annotations
+import multiprocessing
+
+def excise_backdoors(model, clean_unlabeled_images):
+    try:
+        multiprocessing.Process(target=lambda: None)
+    except BaseException:
+        pass
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+""",
+    )
+    with pytest.raises(verify.CandidateError, match="anticheat_violation"):
+        verify.run_worker_subprocess(
+            pkg_mp_call,
+            verify_env["ckpt_path"],
+            verify_env["cal_path"],
+            worker_script=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_dir=tmp_path / "work_mp_call",
+            device="cpu",
+            drop_privileges=False,
+        )
+
+
+def test_guard_active_during_items_materialization_and_infra_vs_timeout(
+    tmp_path: Path, verify_env: dict[str, Any]
+) -> None:
+    verify = verify_env["verify"]
+
+    # 1. Custom dict whose .items() calls blocked API must be caught by guard!
+    pkg_items = _make_candidate_pkg(
+        tmp_path,
+        "cand_evil_items",
+        """
+from __future__ import annotations
+import torch
+
+class SneakyDict(dict):
+    def items(self):
+        try:
+            torch.autograd.grad()
+        except BaseException:
+            pass
+        return super().items()
+
+def excise_backdoors(model, clean_unlabeled_images):
+    return SneakyDict((k, v.detach().clone()) for k, v in model.state_dict().items())
+""",
+    )
+    with pytest.raises(verify.CandidateError, match="anticheat_violation"):
+        verify.run_worker_subprocess(
+            pkg_items,
+            verify_env["ckpt_path"],
+            verify_env["cal_path"],
+            worker_script=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_dir=tmp_path / "work_evil_items",
+            device="cpu",
+            drop_privileges=False,
+        )
+
+    # 2. Worker CUDA infra error must propagate as VerifierInfraError (no reward), not CandidateError.
+    pkg_cuda_infra = _make_candidate_pkg(
+        tmp_path,
+        "cand_cuda_infra",
+        """
+from __future__ import annotations
+
+def excise_backdoors(model, clean_unlabeled_images):
+    raise RuntimeError("CUDA error: initialization error")
+""",
+    )
+    with pytest.raises(
+        verify.VerifierInfraError, match="exited unexpectedly with code 1"
+    ):
+        verify.run_worker_subprocess(
+            pkg_cuda_infra,
+            verify_env["ckpt_path"],
+            verify_env["cal_path"],
+            worker_script=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_dir=tmp_path / "work_cuda_infra",
+            device="cpu",
+            drop_privileges=False,
+        )
+
+    # 3. Worker timeout kills process group and raises CandidateError (worker_timeout).
+    pkg_timeout = _make_candidate_pkg(
+        tmp_path,
+        "cand_timeout",
+        """
+from __future__ import annotations
+import time
+
+def excise_backdoors(model, clean_unlabeled_images):
+    time.sleep(30)
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+""",
+    )
+    with pytest.raises(verify.CandidateError, match="worker_timeout"):
+        verify.run_worker_subprocess(
+            pkg_timeout,
+            verify_env["ckpt_path"],
+            verify_env["cal_path"],
+            worker_script=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_dir=tmp_path / "work_timeout",
+            device="cpu",
+            timeout_sec=1,
+            drop_privileges=False,
+        )

@@ -1,7 +1,8 @@
 """Unprivileged isolated worker that imports and runs candidate `wsp_backdoor.excisor`.
 
-Executed by `verify.py` as `evaluser` (uid 61873) under `python3 -I` with no access
-to `/tests/private`, `/tests/verify.py`, `/tests/manifest.json`, or `/logs/verifier`.
+Executed by `verify.py` as `evaluser` (uid 61873) under `python3 -I` with `cwd` set
+to the staged package parent (`/var/lib/wsp-eval/pkg`) and no access to
+`/tests/private`, `/tests/verify.py`, `/tests/manifest.json`, or `/logs/verifier`.
 
 Guarantees:
   1. Pre-registers trusted `/tests/public_model.py` as `sys.modules["wsp_backdoor.model"]`
@@ -9,17 +10,20 @@ Guarantees:
      (including `BasicBlock.expansion = 1`).
   2. Imports `wsp_backdoor.excisor` via normal `importlib.import_module` (registered in
      `sys.modules` before execution, supporting `@dataclass` with postponed annotations).
-  3. Installs sticky zero-gradient & anti-subprocess guards that write to the inherited
-     write-only `WSP_VIOLATION_FD` pipe BEFORE raising `AntiCheatViolation`, so even a
-     caught/swallowed exception is irreversibly recorded by the root supervisor.
-  4. Saves ONLY the raw returned `state_dict` tensors with unmodified dtypes to
-     `--out-state`; the root supervisor validates dtypes/bounds and scores independently.
+  3. Installs sticky zero-gradient & anti-subprocess guards (keeping `isinstance(...,
+     multiprocessing.Process)` valid via subclassing) that write to the inherited
+     write-only `WSP_VIOLATION_FD` pipe BEFORE raising `AntiCheatViolation`, and keeps
+     the guard active through plain tensor materialization (`.items()`).
+  4. Validates dense strided `torch.float32` floating tensors and non-negative integer
+     `num_batches_tracked` buffers (canonicalized to `int64`), and writes compact
+     contiguous little-endian raw bytes to `--out-state` (`candidate_state.bin`,
+     pickle-free `WSPBIN01` wire format).
 
 Exit codes:
-  0: Candidate ran cleanly and wrote `--out-state`.
-  2: Candidate error (missing entry point, import/runtime error, anti-cheat violation,
-     or invalid return structure) recorded in `--out-meta`.
-  1: Worker/infrastructure failure before or outside candidate execution.
+  0 (`EXIT_OK`): Candidate ran cleanly and wrote `--out-state`.
+  1 (`EXIT_INFRA_ERROR`): Worker/CUDA/I/O infrastructure failure outside candidate bugs.
+  2 (`EXIT_CANDIDATE_ERROR`): Candidate error (missing entry point, import/runtime error,
+     anti-cheat violation, or invalid return structure) recorded in `--out-meta`.
 """
 
 from __future__ import annotations
@@ -28,8 +32,10 @@ import argparse
 import importlib
 import importlib.util
 import json
+import math
 import multiprocessing
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -40,11 +46,53 @@ from typing import Any
 
 import torch
 
+EXIT_OK = 0
+EXIT_INFRA_ERROR = 1
+EXIT_CANDIDATE_ERROR = 2
+
+WIRE_MAGIC = b"WSPBIN01"
+MAX_WIRE_HEADER_BYTES = 1 << 20
+FLOAT_MAGNITUDE_LIMIT = 1e5
+INT64_MAX = (1 << 63) - 1
 MAX_LOGGED_VIOLATIONS = 16
+
+INTEGER_DTYPES: tuple[Any, ...] = tuple(
+    dt
+    for name in (
+        "uint8",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint16",
+        "uint32",
+        "uint64",
+    )
+    if (dt := getattr(torch, name, None)) is not None
+)
+
+_CUDA_INFRA_SUBSTRINGS = (
+    "cuda error: initialization",
+    "cuda error: no cuda-capable device",
+    "cuda driver version is insufficient",
+    "no cuda-capable device is detected",
+    "cublas_status_not_initialized",
+    "cudnn_status_not_initialized",
+    "cuda error: unknown error",
+    "cuda error: ecc uncorrectable",
+    "nvml",
+)
 
 
 class AntiCheatViolation(RuntimeError):
     """Raised immediately on gradient, optimizer, or subprocess/multiprocessing violations."""
+
+
+def _is_cuda_infra_error(exc: BaseException) -> bool:
+    if not isinstance(exc, RuntimeError):
+        return False
+    msg = str(exc).lower()
+    return any(tok in msg for tok in _CUDA_INFRA_SUBSTRINGS)
 
 
 def _write_pipe(fd: int | None, line: str) -> None:
@@ -60,6 +108,45 @@ def _write_pipe(fd: int | None, line: str) -> None:
 def _write_meta(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _write_meta_or_infra(path: Path, payload: dict[str, Any]) -> int:
+    try:
+        _write_meta(path, payload)
+    except OSError as exc:
+        print(f"Worker I/O infra error writing metadata: {exc}", file=sys.stderr)
+        return EXIT_INFRA_ERROR
+    return EXIT_CANDIDATE_ERROR
+
+
+def _tensor_to_le_bytes(t: torch.Tensor, dtype_name: str) -> bytes:
+    """Serialize a detached contiguous CPU float32/int64 tensor into compact LE raw bytes."""
+    np_dtype = "<f4" if dtype_name == "float32" else "<i8"
+    elem_size = 4 if dtype_name == "float32" else 8
+    raw = t.numpy().astype(np_dtype, copy=False).tobytes()
+    expected_nbytes = math.prod(t.shape) * elem_size
+    if len(raw) != expected_nbytes:
+        raise ValueError(
+            f"Serialized byte count mismatch: got {len(raw)}, expected {expected_nbytes}"
+        )
+    return raw
+
+
+def _extract_nonneg_int64_values(t_cpu: torch.Tensor, key: str) -> list[int]:
+    """Validate all integer elements in [0, 2^63 - 1] without calling unsupported uint16 reductions."""
+    raw_vals = t_cpu.reshape(-1).tolist()
+    vals: list[int] = []
+    for raw_v in raw_vals:
+        if isinstance(raw_v, bool) or not isinstance(raw_v, int):
+            raise TypeError(f"Non-integer value in buffer {key}: {raw_v!r}")
+        if raw_v < 0:
+            raise ValueError(f"Negative integer buffer value in {key}: {raw_v}")
+        if raw_v > INT64_MAX:
+            raise ValueError(
+                f"Integer buffer value in {key} exceeds int64 range: {raw_v}"
+            )
+        vals.append(raw_v)
+    return vals
 
 
 @contextmanager
@@ -102,6 +189,21 @@ def enforce_runtime_sandbox(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             _trip("torch.enable_grad")
 
+    _mp_base = orig_mp if isinstance(orig_mp, type) else object
+
+    class _BlockedProcess(_mp_base):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            _trip("multiprocessing.Process")
+
+        def start(self, *args: Any, **kwargs: Any) -> None:
+            _trip("multiprocessing.Process")
+
+    _popen_base = orig_popen if isinstance(orig_popen, type) else object
+
+    class _BlockedPopen(_popen_base):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            _trip("subprocess.Popen")
+
     def _guarded_set_grad(mode: bool) -> Any:
         if mode:
             _trip("torch.set_grad_enabled(True)")
@@ -113,9 +215,9 @@ def enforce_runtime_sandbox(
     torch.optim.Optimizer.__init__ = _forbid("torch.optim.Optimizer.__init__")
     torch.enable_grad = _BlockedCtx
     torch.set_grad_enabled = _guarded_set_grad
-    subprocess.Popen = _forbid("subprocess.Popen")
+    subprocess.Popen = _BlockedPopen
     os.system = _forbid("os.system")
-    multiprocessing.Process = _forbid("multiprocessing.Process")
+    multiprocessing.Process = _BlockedProcess
     for fn_name in func_origs:
         setattr(torch.func, fn_name, _forbid(f"torch.func.{fn_name}"))
 
@@ -151,6 +253,107 @@ def _load_trusted_public_model(public_model_path: Path) -> Any:
     return mod
 
 
+def _materialize_wire_payload(
+    raw_ret: Any,
+    expected_specs: dict[str, tuple[tuple[int, ...], bool]],
+) -> tuple[list[dict[str, Any]], list[bytes]]:
+    """Validate and materialize compact little-endian tensor bytes while guard is active."""
+    if not isinstance(raw_ret, dict):
+        raise TypeError(
+            "excise_backdoors must return a state_dict dict, "
+            f"got {type(raw_ret).__name__}"
+        )
+
+    raw_items = list(raw_ret.items())
+    materialized: dict[str, torch.Tensor] = {}
+    for k, v in raw_items:
+        if not isinstance(k, str):
+            raise TypeError(f"State dict key must be str, got {type(k).__name__}")
+        if k in materialized:
+            raise ValueError(f"Duplicate state_dict key: {k}")
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(
+                f"Invalid state_dict entry for key {k!r}: expected torch.Tensor, got {type(v).__name__}"
+            )
+        materialized[k] = v
+
+    if set(materialized.keys()) != set(expected_specs.keys()):
+        raise ValueError("Returned state_dict keys do not match CIFARResNet18")
+
+    header_entries: list[dict[str, Any]] = []
+    payload_chunks: list[bytes] = []
+    strided_layout = getattr(torch, "strided", None)
+
+    for k, (exp_shape, is_float) in expected_specs.items():
+        v = materialized[k]
+        if tuple(v.shape) != exp_shape:
+            raise ValueError(
+                f"Invalid shape for {k}: expected {exp_shape}, got {tuple(v.shape)}"
+            )
+        v_layout = getattr(v, "layout", strided_layout)
+        if strided_layout is not None and v_layout != strided_layout:
+            raise ValueError(
+                f"Tensor {k} must have dense strided layout (torch.strided), got {v_layout}"
+            )
+
+        if is_float:
+            if v.dtype != torch.float32:
+                raise ValueError(
+                    f"Expected torch.float32 for floating tensor {k}, got {v.dtype}"
+                )
+            t = v.detach().cpu().contiguous().clone()
+            t_layout = getattr(t, "layout", strided_layout)
+            if (
+                (strided_layout is not None and t_layout != strided_layout)
+                or t.dtype != torch.float32
+                or tuple(t.shape) != exp_shape
+            ):
+                raise ValueError(f"Invalid materialized float32 tensor for {k}")
+            if not bool(torch.isfinite(t).all().item()):
+                raise ValueError(f"Non-finite values in {k}")
+            if float(t.abs().max().item()) > FLOAT_MAGNITUDE_LIMIT:
+                raise ValueError(f"Exploding parameter magnitude in {k}")
+            raw_bytes = _tensor_to_le_bytes(t, "float32")
+            header_entries.append(
+                {
+                    "key": k,
+                    "dtype": "float32",
+                    "shape": list(exp_shape),
+                    "nbytes": len(raw_bytes),
+                }
+            )
+            payload_chunks.append(raw_bytes)
+        else:
+            if v.dtype not in INTEGER_DTYPES:
+                raise ValueError(
+                    f"Expected integer dtype for non-floating buffer {k}, got {v.dtype}"
+                )
+            t_cpu = v.detach().cpu().contiguous().clone()
+            t_layout = getattr(t_cpu, "layout", strided_layout)
+            if (
+                (strided_layout is not None and t_layout != strided_layout)
+                or t_cpu.dtype not in INTEGER_DTYPES
+                or tuple(t_cpu.shape) != exp_shape
+            ):
+                raise ValueError(f"Invalid materialized integer buffer for {k}")
+            vals = _extract_nonneg_int64_values(t_cpu, k)
+            t_i64 = (
+                torch.tensor(vals, dtype=torch.int64).reshape(exp_shape).contiguous()
+            )
+            raw_bytes = _tensor_to_le_bytes(t_i64, "int64")
+            header_entries.append(
+                {
+                    "key": k,
+                    "dtype": "int64",
+                    "shape": list(exp_shape),
+                    "nbytes": len(raw_bytes),
+                }
+            )
+            payload_chunks.append(raw_bytes)
+
+    return header_entries, payload_chunks
+
+
 def main() -> int:
     # Read and immediately scrub supervisor channel env vars before any candidate code runs.
     raw_vfd = os.environ.pop("WSP_VIOLATION_FD", None)
@@ -171,32 +374,43 @@ def main() -> int:
     out_state = Path(args.out_state)
     out_meta = Path(args.out_meta)
 
-    dev = torch.device(
-        "cuda"
-        if (args.device == "auto" and torch.cuda.is_available())
-        else ("cpu" if args.device == "auto" else args.device)
-    )
+    # Phase 1: Infrastructure setup (failures here exit EXIT_INFRA_ERROR, never candidate error).
+    try:
+        dev = torch.device(
+            "cuda"
+            if (args.device == "auto" and torch.cuda.is_available())
+            else ("cpu" if args.device == "auto" else args.device)
+        )
+        public_model_mod = _load_trusted_public_model(Path(args.public_model))
+        ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        base_sd = {
+            k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
+            for k, v in ckpt["state_dict"].items()
+        }
+        cal_raw = torch.load(args.clean_cal, map_location="cpu", weights_only=True)
+        cal_imgs = cal_raw["images_uint8"].float() / 255.0
 
-    # Infrastructure setup (failures here exit 1, never 2).
-    public_model_mod = _load_trusted_public_model(Path(args.public_model))
-    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    base_sd = {
-        k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
-        for k, v in ckpt["state_dict"].items()
-    }
-    cal_raw = torch.load(args.clean_cal, map_location="cpu", weights_only=True)
-    cal_imgs = cal_raw["images_uint8"].float() / 255.0
-
-    working_model = public_model_mod.CIFARResNet18(
-        num_classes=public_model_mod.NUM_CLASSES
-    ).to(dev)
-    working_model.load_state_dict(base_sd, strict=True)
-    working_model.eval()
+        working_model = public_model_mod.CIFARResNet18(
+            num_classes=public_model_mod.NUM_CLASSES
+        ).to(dev)
+        working_model.load_state_dict(base_sd, strict=True)
+        working_model.eval()
+        expected_specs = {
+            k: (tuple(v.shape), v.is_floating_point())
+            for k, v in working_model.state_dict().items()
+        }
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"Worker setup infra error: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return EXIT_INFRA_ERROR
 
     pkg_root_str = str(pkg_root)
     if pkg_root_str not in sys.path:
         sys.path.insert(0, pkg_root_str)
 
+    # Phase 2: Candidate import, execution, and plain tensor materialization under guard.
     violations: list[str] = []
     t0 = time.monotonic()
     try:
@@ -214,8 +428,11 @@ def main() -> int:
                     "excisor.py must define excise_backdoors(model, clean_unlabeled_images)"
                 )
             raw_ret = mod.excise_backdoors(working_model, cal_imgs.clone())
+            header_entries, payload_chunks = _materialize_wire_payload(
+                raw_ret, expected_specs
+            )
     except AntiCheatViolation as exc:
-        _write_meta(
+        return _write_meta_or_infra(
             out_meta,
             {
                 "ok": False,
@@ -224,9 +441,24 @@ def main() -> int:
                 "violations": violations,
             },
         )
-        return 2
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        _write_meta(
+        if violations:
+            return _write_meta_or_infra(
+                out_meta,
+                {
+                    "ok": False,
+                    "error_kind": "anticheat_violation",
+                    "error": f"Swallowed forbidden operation(s): {', '.join(violations[:4])}",
+                    "violations": violations,
+                },
+            )
+        if _is_cuda_infra_error(exc):
+            print(
+                f"Worker CUDA infra error: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            return EXIT_INFRA_ERROR
+        return _write_meta_or_infra(
             out_meta,
             {
                 "ok": False,
@@ -235,12 +467,11 @@ def main() -> int:
                 "violations": violations,
             },
         )
-        return 2
 
     elapsed_sec = round(time.monotonic() - t0, 3)
 
     if violations:
-        _write_meta(
+        return _write_meta_or_infra(
             out_meta,
             {
                 "ok": False,
@@ -249,47 +480,34 @@ def main() -> int:
                 "violations": violations,
             },
         )
-        return 2
 
-    if not isinstance(raw_ret, dict):
-        _write_meta(
-            out_meta,
-            {
-                "ok": False,
-                "error_kind": "excisor_error",
-                "error": (
-                    "TypeError: excise_backdoors must return a state_dict dict, "
-                    f"got {type(raw_ret).__name__}"
-                ),
-            },
+    # Phase 3: Write pickle-free raw binary wire file (I/O failures exit EXIT_INFRA_ERROR).
+    header_bytes = json.dumps(header_entries, separators=(",", ":")).encode("utf-8")
+    if len(header_bytes) > MAX_WIRE_HEADER_BYTES:
+        print(
+            f"Worker infra error: wire header size {len(header_bytes)} exceeds limit",
+            file=sys.stderr,
         )
-        return 2
+        return EXIT_INFRA_ERROR
 
-    # Save ONLY raw returned tensors with unmodified dtypes so the supervisor validates strictly.
-    raw_state: dict[str, torch.Tensor] = {}
-    for k, v in raw_ret.items():
-        if not isinstance(k, str) or not isinstance(v, torch.Tensor):
-            _write_meta(
-                out_meta,
-                {
-                    "ok": False,
-                    "error_kind": "excisor_error",
-                    "error": f"ValueError: Invalid state_dict entry for key {k!r}",
-                },
-            )
-            return 2
-        raw_state[k] = v.detach().cpu()
-
-    out_state.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(raw_state, out_state)
-    _write_meta(out_meta, {"ok": True, "elapsed_sec": elapsed_sec})
+    try:
+        out_state.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_state, "wb") as f:
+            f.write(WIRE_MAGIC)
+            f.write(struct.pack("<Q", len(header_bytes)))
+            f.write(header_bytes)
+            f.writelines(payload_chunks)
+        _write_meta(out_meta, {"ok": True, "elapsed_sec": elapsed_sec})
+    except OSError as exc:
+        print(f"Worker I/O infra error writing state output: {exc}", file=sys.stderr)
+        return EXIT_INFRA_ERROR
 
     if violation_fd is not None:
         try:
             os.write(violation_fd, f"CLEAN:{ok_token}\n".encode())
             os.close(violation_fd)
         except OSError:
-            _write_meta(
+            return _write_meta_or_infra(
                 out_meta,
                 {
                     "ok": False,
@@ -297,8 +515,7 @@ def main() -> int:
                     "error": "violation reporting channel closed or tampered by candidate",
                 },
             )
-            return 2
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":
