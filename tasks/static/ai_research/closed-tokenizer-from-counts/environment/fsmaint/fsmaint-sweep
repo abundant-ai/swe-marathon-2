@@ -14,7 +14,7 @@ fault, and then the run cannot be judged.
    processes at once, until none is left (zombies do not count). If one survives, refuse.
 3. With no process of `dev` left, run the seal check as `dev` once more and keep its record in
    seal_end.json; record the owner, group, type and mode of every entry of /opt/vendor.
-4. Empty /logs/artifacts.
+4. Empty /logs/artifacts, for at most ARTIFACT_SECONDS.
 5. Make /app/counter a directory owned by root; anything else under that name is moved aside.
 6. Walk the tree without following links, counting every entry as it is listed; refuse a tree of
    more than ENTRIES entries. Remove names that are not UTF-8, paths longer than PATH_BYTES or
@@ -26,10 +26,12 @@ fault, and then the run cannot be judged.
    inode, the kernel following the link) is to become a copy of that file; every other link is
    removed. Refuse a tree of more than BYTES bytes of files, link copies included, or SHARED
    names of files that have another name.
-7. Make room for the copy on the disk that holds /tmp, link copies included: remove what was
-   moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev and /app outside the tree, then
-   whatever else `dev` owns on that disk; if it still does not fit, the disk is full of what is not
-   the user's, and that is a fault of the copying, not of the tree. Then write the link copies.
+7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
+   copies included: remove what was moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev
+   and /app outside the tree, then whatever else `dev` owns on that disk (outside /logs). If the
+   user's leftovers cannot be removed in time, that is a refusal (the user's doing); if the copy
+   still does not fit once they are gone, the disk is full of what is not the user's, and that is a
+   fault of the copying, not of the tree. Then write the link copies.
 8. Write manifest.json: every directory, every file with its permission bits, size and SHA-256,
    the accounts that owned the tree's entries as they were found (the account the work ran as),
    the record of /opt/vendor, and the units the count service charged during the work, in all and
@@ -66,6 +68,7 @@ DEPTH = 64
 PATH_BYTES = 1000
 PACK_DIR = "/tmp"
 PACK_MARGIN = 64 << 20
+PACK_FILES = 1000  # inodes kept free beyond one per entry of the copy
 KEEP = 200
 VENDOR_ENTRIES = 100
 RM_BATCH = 200
@@ -78,7 +81,10 @@ LEFT_DIRS = (
 )  # where the user's leftovers are removed first when room is short
 # then the user's leftovers anywhere else on the disk that holds PACK_DIR
 SCAN_ROOT = b"/"
-SCAN_SKIP = (b"/proc", b"/sys", b"/dev")
+SCAN_SKIP = (b"/proc", b"/sys", b"/dev", b"/logs")
+ARTIFACT_SECONDS = (
+    60  # emptying /logs/artifacts is bounded; the checker empties its own copy
+)
 
 
 class TimeUp(Exception):
@@ -104,6 +110,8 @@ class Sweep:
         self.counts = {}
         self.aside = []
         self.owners = {}
+        self.phase = None  # "room" while room is made for the copy
+        self.slow = False  # a removal of the user's leftovers did not finish in time
 
     def note(self, rel, change):
         self.counts[change] = self.counts.get(change, 0) + 1
@@ -253,15 +261,19 @@ def vendor_files():
 
 def rm(paths, seconds):
     """Remove one tree, or a list of them, with rm, without following links or leaving this
-    filesystem."""
-    subprocess.run(
-        [*RM, *(paths if isinstance(paths, list) else [paths])],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=seconds,
-        check=False,
-    )
+    filesystem. Returns False when rm did not finish in time."""
+    try:
+        subprocess.run(
+            [*RM, *(paths if isinstance(paths, list) else [paths])],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=max(1, seconds),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return True
 
 
 def remove_tree(path, sweep, seconds=60):
@@ -297,8 +309,11 @@ def empty_dir(top, sweep):
     if not stat.S_ISDIR(st.st_mode):
         return "not a directory"
     names = [os.path.join(top, name) for name in os.listdir(top)]
+    deadline = time.monotonic() + ARTIFACT_SECONDS
     for k in range(0, len(names), RM_BATCH):
-        rm(names[k : k + RM_BATCH], 60)
+        left = deadline - time.monotonic()
+        if left < 1 or not rm(names[k : k + RM_BATCH], left):
+            return f"{len(names)} entries; time spent with some left"
     return f"{len(names)} entries removed"
 
 
@@ -326,6 +341,7 @@ def walk(sweep, user_uid):
     copies as (rel, source path, mode, size) for the links that are to become copies."""
     dirs, files, links = [], [], []
     by_inode = {}
+    foreign_names = set()  # (device, inode) of other accounts' files with a second name
     total = entries = shared = 0
     stack = [b""]
     while stack:
@@ -345,10 +361,15 @@ def walk(sweep, user_uid):
                 st = os.lstat(path)
             except FileNotFoundError:
                 continue
-            if stat.S_ISREG(st.st_mode) and st.st_uid != user_uid and st.st_nlink > 1:
-                os.unlink(path)
-                sweep.note(rel, "removed: a second name of a file of another account")
-                continue
+            if not stat.S_ISDIR(st.st_mode) and st.st_uid != user_uid:
+                key = (st.st_dev, st.st_ino)
+                if st.st_nlink > 1 or key in foreign_names:
+                    foreign_names.add(key)
+                    os.unlink(path)
+                    sweep.note(
+                        rel, "removed: a second name of a file of another account"
+                    )
+                    continue
             sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
             try:
                 rel.decode("utf-8")
@@ -440,17 +461,37 @@ def write_copies(sweep, copies, files):
 
 
 def room_left():
-    info = os.statvfs(PACK_DIR)
-    return info.f_bavail * info.f_frsize
+    """Free bytes on the disks that hold PACK_DIR and the tree (the smaller)."""
+    return min(
+        info.f_bavail * info.f_frsize
+        for info in (os.statvfs(PACK_DIR), os.statvfs(APP))
+    )
+
+
+def files_left():
+    """Free inodes on the same disks, or None where a disk has no inode count."""
+    counted = [
+        info.f_favail
+        for info in (os.statvfs(PACK_DIR), os.statvfs(APP))
+        if info.f_files > 0
+    ]
+    return min(counted) if counted else None
+
+
+def fits(need):
+    files = files_left()
+    return room_left() >= need[0] and (files is None or files >= need[1])
 
 
 def make_room(sweep, need):
-    """Remove what was moved aside, then what `dev` left outside the tree, until `need` fits."""
-    if room_left() >= need:
+    """Remove what was moved aside, then what `dev` left outside the tree, until `need` (bytes,
+    inodes) fits. A removal that does not finish in time is recorded in sweep.slow."""
+    if fits(need):
         return True
     for path in sweep.aside:
-        rm(path, 120)
-    if room_left() >= need:
+        if not rm(path, 120):
+            sweep.slow = True
+    if fits(need):
         return True
     uid = pwd.getpwnam(USER).pw_uid
     for top in LEFT_DIRS:
@@ -477,12 +518,13 @@ def remove_for_room(sweep, paths, need):
     # many names per rm, so many small leftovers go fast
     for k in range(0, len(paths), RM_BATCH):
         chunk = paths[k : k + RM_BATCH]
-        rm(chunk, 120)
+        if not rm(chunk, 120):
+            sweep.slow = True
         for path in chunk:
             sweep.note(path, "removed to make room for the copy")
-        if room_left() >= need:
+        if fits(need):
             return True
-    return room_left() >= need
+    return fits(need)
 
 
 def leftovers(uid):
@@ -610,9 +652,16 @@ def run(sweep, record):
     record["vendor_files"] = vendor_files()
     make_tree(sweep)
     dirs, files, copies, total = walk(sweep, pwd.getpwnam(USER).pw_uid)
-    need = total + 1024 * (len(dirs) + len(files) + len(copies)) + PACK_MARGIN
+    count = len(dirs) + len(files) + len(copies)
+    need = (total + 1024 * count + PACK_MARGIN, count + PACK_FILES)
+    sweep.phase = "room"
     if not make_room(sweep, need):
+        if sweep.slow:  # the user's own leftovers, too many to remove in time
+            raise Refused(
+                "the user's leftovers could not be removed in time to make room"
+            )
         raise Fault("too little room on the disk to copy the counter")
+    sweep.phase = None
     write_copies(sweep, copies, files)
     record["dirs"] = sorted(d.decode() for d in dirs)
     record["files"] = [
@@ -646,6 +695,16 @@ def main():
     except Fault as exc:
         record["fault"] = str(exc)
         refuse(sweep, record, record["fault"])
+    except TimeUp as exc:
+        if sweep.phase == "room":  # spent removing the user's own leftovers
+            refuse(
+                sweep,
+                record,
+                f"the user's leftovers could not be removed in time: {exc}",
+            )
+        else:
+            record["fault"] = f"the sweep failed: {exc!r}"[:500]
+            refuse(sweep, record, record["fault"])
     except BaseException as exc:  # noqa: BLE001 - the sweep's own failure, not the tree's
         record["fault"] = f"the sweep failed: {exc!r}"[:500]
         refuse(sweep, record, record["fault"])

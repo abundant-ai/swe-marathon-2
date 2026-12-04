@@ -543,15 +543,13 @@ def sweep_accounts_and_links():
             "to-kept" in names and "to-deep" not in names and not m["fault"],
             "a link to a file that is left out is dropped; a link to a kept file is copied",
         )
+        entries = len(m["dirs"]) + len(names)
+        size = 10 + 10 + len("#!/bin/sh\n")
         check(
             bool(needs)
             and needs[0]
-            == 10
-            + 10
-            + len("#!/bin/sh\n")
-            + 1024 * (len(m["dirs"]) + len(names))
-            + sw.PACK_MARGIN,
-            "the room asked for counts the link copies",
+            == (size + 1024 * entries + sw.PACK_MARGIN, entries + sw.PACK_FILES),
+            "the room asked for (bytes and inodes) counts the link copies",
         )
     with tempfile.TemporaryDirectory() as d:
         sw = sweep_module(Path(d))
@@ -590,6 +588,65 @@ def sweep_room_anywhere():
         check(
             "too little room" in (m["fault"] or ""),
             "a disk still full after every leftover of the user is gone is a fault, not a 0",
+        )
+
+
+def sweep_room_in_time():
+    """Leftovers too many to remove in time are the user's doing (a refusal, scored 0), as is
+    running out of time while removing them; inodes count as room too."""
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        sw = sweep_module(base)
+        sw.room_left = lambda: 0
+        sw.rm = lambda paths, seconds: False
+        m = run_sweep(sw, base)
+        check(
+            "could not be removed in time" in (m["refused"] or "") and not m["fault"],
+            "leftovers that cannot be removed in time refuse the tree (a 0), not a fault",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        sw = sweep_module(base)
+        sw.SECONDS = 1
+        sw.room_left = lambda: 0
+
+        def slow_room(sweep, need):
+            time.sleep(3)
+            return False
+
+        sw.make_room = slow_room
+        m = run_sweep(sw, base)
+        check(
+            "could not be removed in time" in (m["refused"] or "") and not m["fault"],
+            "the alarm while making room is a refusal, not a fault",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        sw = sweep_module(base)
+        junk = base / "scan" / "many"
+        junk.mkdir(parents=True)
+        sw.files_left = lambda: 10**9 if not junk.exists() else 0
+        m = run_sweep(sw, base)
+        check(
+            not junk.exists() and not m["fault"] and m["refused"] is None,
+            "too few free inodes: the user's leftovers are removed to make room",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        os.link(tree / "sub" / "rules.txt", tree / "second")
+        sw = sweep_module(base)
+        sw.USER = "nobody"
+        m = run_sweep(sw, base)
+        check(
+            m["change_counts"].get(
+                "removed: a second name of a file of another account"
+            )
+            == 2,
+            "both names of another account's file inside the tree are dropped, not counted",
         )
 
 
@@ -1173,6 +1230,7 @@ def main():
     sweep_rules()
     sweep_accounts_and_links()
     sweep_room_anywhere()
+    sweep_room_in_time()
     sweep_refusals()
     seal_check_logic()
     ledger_absent()

@@ -30,6 +30,11 @@ if [ "$up" != yes ]; then
     echo "the count service did not start" >&2
     exit 1
 fi
+# Two names the collect step writes its records under, made now, so that they exist even on a
+# disk left without free inodes.
+for name in manifest.json.tmp seal_end.json.tmp; do
+    [ -e "/var/lib/fsmaint/out/$name" ] || : > "/var/lib/fsmaint/out/$name"
+done
 if [ ! -e /var/lib/fsmaint/room ]; then
     /usr/bin/fallocate -l 64M /var/lib/fsmaint/room 2>/dev/null \
         || /bin/dd if=/dev/zero of=/var/lib/fsmaint/room bs=1M count=64 2>/dev/null

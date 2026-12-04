@@ -163,7 +163,7 @@ weights are in `task.toml`. Denominators are fixed: a request without an output 
    - runs the seal check as `dev` once more (`seal_end.json`; a check that does not pass is run up
      to three times, and an open way stays open) and records the owner, group, type and mode of
      every entry of `/opt/vendor`;
-   - empties `/logs/artifacts` and makes `/app/counter` a root-owned directory;
+   - empties `/logs/artifacts` (for at most 60 s) and makes `/app/counter` a root-owned directory;
    - walks the tree, counting every entry as it is listed (over 100,000 refuses the tree); moves
      aside names that are not UTF-8 and paths over 1,000 bytes or 64 levels (one rename into
      `/app`); removes pipes, sockets, devices and regular files that `dev` does not own; makes every
@@ -172,16 +172,18 @@ weights are in `task.toml`. Denominators are fixed: a request without an output 
    - resolves every link before any is removed; a link to a kept regular file is to become a copy,
      every other link (to a directory, to nothing, out of the tree, or to a file left out) is
      removed;
-   - makes room on the disk that holds `/tmp` for the copy, link copies included (removing what
-     was moved aside, then what `dev` left in `/tmp`, `/var/tmp`, `/home/dev` and `/app` outside
-     the tree, then anything else `dev` owns on that disk), then writes the link copies;
+   - makes room, in bytes and in inodes, on the disks that hold `/tmp` and the tree for the copy,
+     link copies included (removing what was moved aside, then what `dev` left in `/tmp`,
+     `/var/tmp`, `/home/dev` and `/app` outside the tree, then anything else `dev` owns on that
+     disk outside `/logs`), then writes the link copies;
    - writes `manifest.json`: every file with its mode, size and SHA-256, the accounts that owned
      the tree's entries, the record of `/opt/vendor`, and the units the service charged during the
      work, in all and per hour (the service's ledger records the time of each charged call).
 
-   A process that cannot be ended, or a tree over 100,000 entries, 300,000,000 bytes of files
-   (link copies counted again) or 1,000 names of files that have another name, leaves the tree
-   empty with a refused manifest (scored 0). The step's own failures (too little room after its
+   A process that cannot be ended, a tree over 100,000 entries, 300,000,000 bytes of files
+   (link copies counted again) or 1,000 names of files that have another name, or leftovers of
+   `dev` too many to remove in time when the copy needs the room, leaves the tree empty with a
+   refused manifest (scored 0). The step's own failures (too little room after its
    clean-up, a valid link whose file cannot be copied, an unexpected error, its alarm, a manifest it
    cannot write in full) also empty the tree but mark the manifest as a fault, and the run is not
    judged.
@@ -506,4 +508,13 @@ service's files and process was seen closed in every platform run so far.
 - Category: boxed Library Reproduction (the deliverable and the grade are an exact rebuild of a
   closed component; the experiment design is the means), by an independent three-judge ruling,
   2-1. The repository folder and the task's registered name stay as they are for now.
-- Bundle: `10999345f1f7` (80 files, 21.79 MB), packaged twice to the same hash.
+- A second independent review of those bytes found that leftovers too many to remove in time
+  (millions of small files, or inodes run out) could still turn a 0 into an unjudged run, and that
+  a second name of another account's file was judged by its link count at the moment it was
+  seen. Now: a removal that does not finish in time, or the alarm while room is made, refuses the
+  tree (the brief says so); room is counted in inodes as well as bytes, on the disks of `/tmp`
+  and of the tree; the set-up hook makes the two names the collect step writes its records
+  under, so they exist on a disk without free inodes; emptying `/logs/artifacts` has its own
+  60 s; `/logs` is never scanned for leftovers; a second name is decided once per file.
+  `checks/dry_run.py`: 126 of 126.
+- Bundle: `90dcf64d3f89` (80 files, 21.79 MB), packaged twice to the same hash.

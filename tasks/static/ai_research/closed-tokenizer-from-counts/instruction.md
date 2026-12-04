@@ -62,7 +62,8 @@ most 300,000,000 bytes in total).
   UTF-8. A path more than 1,000 bytes long, or more than 64 levels deep below
   `/app/counter`, is left out. A tree of more than 100,000 entries, with more than 1,000 names of
   files that have another name, or with more than 300,000,000 bytes of files (link copies count
-  again) is not copied at all.
+  again) is not copied at all. What your account leaves elsewhere on the disk is removed when the
+  copy needs the room; if that cannot be done in time, the counter is not copied.
 
 Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcount` runnable.
 
