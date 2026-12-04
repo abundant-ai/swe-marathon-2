@@ -1,0 +1,15 @@
+sluice 1
+name lock-gates-02
+size 10 6
+board
+##########
+#a.#.....#
+#..A..x..#
+#..#.....#
+#..#.....#
+##########
+player 1 4
+crate 1 3
+crate 5 3
+feature amber-lock gate a
+end

@@ -1,0 +1,19 @@
+sluice 1
+name sluice-house-01
+size 12 8
+board
+############
+#....#.....#
+#....:::.x.#
+#....#..~..#
+#....B.....#
+#....#...x.#
+#.b..#.....#
+############
+player 2 3
+crate 2 2
+crate 2 4
+crate 7 5
+feature blue-lock gate b
+feature house-race water 8 3
+end

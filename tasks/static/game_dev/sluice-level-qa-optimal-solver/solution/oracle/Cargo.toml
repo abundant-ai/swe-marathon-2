@@ -1,0 +1,22 @@
+[package]
+name = "sluice-oracle"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "sluice_oracle"
+path = "src/lib.rs"
+
+[[bin]]
+name = "audit"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"
+lto = true
+codegen-units = 1

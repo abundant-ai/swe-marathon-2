@@ -1,0 +1,17 @@
+sluice 1
+name sluice-house-02
+size 12 8
+board
+############
+#..........#
+#...:::::..#
+#...#.##.x.#
+#...#~~#...#
+#...#..#.x.#
+#..........#
+############
+player 2 3
+crate 2 2
+crate 2 4
+feature cellar water 5 4 6 4
+end
