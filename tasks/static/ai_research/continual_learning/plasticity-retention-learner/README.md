@@ -1422,3 +1422,13 @@ Author request: submit two more deepseek trials. Queued `-29` and `-30`
 UTC by appending to the task. `-28` is another trial Oddish created itself
 (kind `verifier_explain`). The two `codex` trials `-26` and `-27` are
 running.
+
+### 2026-12-04 (eighteenth entry)
+
+Status at 09:35 UTC. `-19` (`claude-code`, deepseek, version 6) finished at
+08:59 UTC after 5 h 11 min of agent time and 1,173 steps: reward 0.703
+under the old rule, raw plasticity 0.642, raw retention 0.169, raw score
+0.330, which the new rule would score 0.765. Queued its re-grading on
+version 7 as `-32`. `-27` (`codex`, version 7) finished at 09:30 UTC after
+39 minutes of agent time: reward 0.739, raw plasticity 0.527, raw
+retention 0.194, raw score 0.320. `-26`, `-29` and `-30` are running.
