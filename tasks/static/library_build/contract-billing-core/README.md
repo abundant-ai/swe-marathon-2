@@ -274,3 +274,8 @@ wrong answers. Every change below is in this version (none of it was uploaded be
   one; `checks/` (35) pass; Ruff format and lint are clean.
 - **Remaining work.** The blind build (before any run by a model), a review of the packaged files by someone who did
   not write them, the platform baselines with the hostile baselines on this version, then its review.
+- **Stopped.** Work on this task ends with this version, which is not uploaded. A rule adopted the same day for
+  rebuild tasks no longer allows a runnable reference, staging copy or replay tool that returns the graded output,
+  however tightly it is priced, and five rule families here are learnt only from such a staging copy. Reviving the
+  task would mean replacing the staging copy with stated rules or with evidence that does not return graded output,
+  and a reference large enough that a rebuild from the brief alone is slow.
