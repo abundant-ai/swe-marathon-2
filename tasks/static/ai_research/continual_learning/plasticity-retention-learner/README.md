@@ -1716,3 +1716,12 @@ Risks, not yet addressed:
   scores were removed from it; none exist yet for this design.
 - Author question: why three hidden streams. Answered: to average over class
   order and seed; one stream is a one-line change. Not decided.
+
+### 2026-12-04 (twenty-eighth entry)
+
+Author decision: "cancel them", about everything still running from before
+version 12. Cancelled trials -29 and -30 (deepseek agents on version 7,
+5.5 hours in), -46 (reference solution on version 11, duplicate of -48) and
+-45 (Oddish's own trial on version 11). Oddish shows them as failed.
+Finished results of earlier versions are kept. Running: -48 and the nine
+candidate tasks.
