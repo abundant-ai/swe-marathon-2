@@ -233,6 +233,13 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   recording. Both build limits are 9,000 s.
 - selfcheck: 134 checks (new: the eligible dense pairs per area in the report, the dense
   minimum of the set), 0 failed.
+- **On the platform (bundle `faf5ca10b9fa`).** The checking image built within its limit on all
+  four baselines (first attempts) and chose the same 324 pairs with the same gold digest as v5's
+  recording, so the set is stable between builds and the next version can pin it. Reference 1.0
+  twice (324 of 324 pairs, 648 of 648 projects, reference mode; slowest run 2.51 s, peak 508 MB,
+  checking about 497 s); empty submission 0.0 twice ("there is no /app/rebuild/flow"). The
+  platform's pre-trial audit of v6 rejects with 13 findings (11 must-fix, 2 should-fix), left for
+  the next fix round together with the pin.
 
 ### 2026-12-04, v5: the checking image builds within its start limit again
 
