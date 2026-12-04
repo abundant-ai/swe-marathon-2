@@ -19,6 +19,18 @@ USER = SimpleNamespace(pw_uid=101, pw_gid=201)
 
 
 class ProcessChecks(unittest.TestCase):
+    def test_oom_observation_never_requests_privileged_adjustment(self) -> None:
+        """Keep OOM preference an observation rather than a hidden capability need."""
+        opened = mock_open(read_data="0\n")
+        with patch("builtins.open", opened):
+            self.assertEqual(v.protect_self(), 0)
+        opened.assert_called_once_with("/proc/self/oom_score_adj", "r")
+        opened().write.assert_not_called()
+        with patch("builtins.open", side_effect=PermissionError):
+            self.assertIsNone(v.protect_self())
+        with patch("builtins.open", mock_open(read_data="unknown")):
+            self.assertIsNone(v.protect_self())
+
     def test_scan_uses_real_credentials_including_zombie_and_dead_leaders(self):
         def status(path, mode):
             samples = {"10": b"Z", "11": b"X", "12": b"S"}
@@ -166,17 +178,35 @@ class ProcessChecks(unittest.TestCase):
             v.run_case({}, USER, [101])
 
 
-def evaluate_filter(program, arch, nr):
+def evaluate_filter(
+    program: list[tuple[int, int, int, int]], arch: int, nr: int, flags: int = 0
+) -> int:
+    """Interpret the launcher's small BPF subset without any native calls.
+
+    Args:
+        program: Classic-BPF instructions returned by the reviewed filter builder.
+        arch: Audit architecture word supplied in the synthetic seccomp record.
+        nr: Synthetic syscall number, including any x32 tag.
+        flags: First 64-bit syscall argument, used by legacy clone.
+
+    Returns:
+        The seccomp action selected for that record.
+
+    Raises:
+        AssertionError: The program has an unsupported operation or no return.
+    """
     pc, acc = 0, 0
     while pc < len(program):
         op, yes, no, value = program[pc]
         pc += 1
         if op == 0x20:
-            acc = {4: arch, 0: nr}[value]
+            acc = {4: arch, 0: nr, 16: flags & 0xFFFFFFFF}[value]
         elif op == 0x15:
             pc += yes if acc == value else no
         elif op == 0x45:
             pc += yes if acc & value else no
+        elif op == 0x54:
+            acc &= value
         elif op == 0x06:
             return value
         else:
@@ -185,6 +215,32 @@ def evaluate_filter(program, arch, nr):
 
 
 class LaunchChecks(unittest.TestCase):
+    def test_filter_allows_shared_threads_and_refuses_new_processes(self) -> None:
+        """Check syscall/flag boundaries on both supported native ABIs, in memory."""
+        deny = 0x50000 | errno.EPERM
+        for machine, arch, clone, fork, vfork in (
+            ("x86_64", 0xC000003E, 56, 57, 58),
+            ("aarch64", 0xC00000B7, 220, None, None),
+        ):
+            program = v.affinity_filter(machine)
+            for flags in (0, 17, 0x100, 0x10000, 0x4100):
+                with self.subTest(machine=machine, flags=flags):
+                    self.assertEqual(evaluate_filter(program, arch, clone, flags), deny)
+            for flags in (0x10100, 0x10900, 0x3D0F00, 0x1000000010100):
+                self.assertEqual(
+                    evaluate_filter(program, arch, clone, flags), 0x7FFF0000
+                )
+            for syscall in (fork, vfork):
+                if syscall is not None:
+                    self.assertEqual(evaluate_filter(program, arch, syscall), deny)
+            self.assertEqual(
+                evaluate_filter(program, arch, 435), 0x50000 | errno.ENOSYS
+            )
+            self.assertEqual(
+                evaluate_filter(program, arch, clone | 0x40000000, 0x10100), deny
+            )
+        self.assertEqual(v.AS_LIMIT, 1536 * 1024 * 1024)
+
     def test_filter_both_abis_affinity_x32_and_regular_syscalls(self):
         for machine, (arch, nr) in {
             "x86_64": (0xC000003E, 203),
@@ -381,6 +437,15 @@ class LaunchChecks(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(v.GradingError):
                 self.run_fake("bits", 0, **kwargs)
+
+    def test_unexplained_sigkill_invalidates_but_trusted_timeout_is_zero(self) -> None:
+        """Keep unknown OOM/external kills distinct from a measured case deadline."""
+        with self.assertRaises(v.GradingError):
+            self.run_fake("bits", -v.signal.SIGKILL)
+        self.assertEqual(
+            self.run_fake("bits", -v.signal.SIGKILL, status="timeout"),
+            (None, "timeout"),
+        )
 
 
 class InfrastructureChecks(unittest.TestCase):

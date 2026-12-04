@@ -117,21 +117,28 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   the set-up (no reward, exit status 2); a record that says the tree could not be prepared is a 0.
 - Before any case: the received inventory and file hashes are verified, then the output folder `/logs/verifier` is opened without following links, made
   root's, and cleared of `reward.txt`, `reward.json`, `score_raw.json` and `metrics.json`; `/logs` and its folders
-  are closed to other users; 64 MB of disk is set aside; the checker makes itself nearly the
-  kernel's last out-of-memory choice (−999) and adopts orphaned processes; `/app` is made root's and
+  are closed to other users; 64 MB of disk is set aside; the checker records its current
+  OOM adjustment without requiring CAP_SYS_RESOURCE and adopts orphaned processes; `/app` is made root's and
   read-only, execute bits are restored from the record, and the tree is scanned.
 - Each case: a fresh 0700 folder owned by the lane's user holding only the case's inputs; root sets
-  the limits (2 GB address space, 64 processes, 64 MB per file, no core), makes the run the kernel's
-  first out-of-memory choice, drops to the lane user with no groups and no way to gain privileges,
+  the limits (1.5 GiB for one shared address space, 64 threads including the initial thread,
+  64 MiB per file, no core), initially sets the run's OOM adjustment to +1000,
+  drops to the lane user with no groups and no way to gain privileges,
   then runs `/app/exi`. The run is ended at its time limit. Observed shared filesystem space below
   1 GiB or free memory below 512 MiB invalidates grading with no score; shared pressure is not
   attributed to a candidate from its resident-memory ranking. After a run, every
   process of the lane user is killed, orphans are reaped, and whatever the user left in any
   world-writable directory is removed. The output must be a regular file of the lane user with one
   link.
-- Aggregate memory enforcement and OOM attribution still require exact-image validation. A kernel
-  kill before a pressure poll may be indistinguishable from an ordinary nonzero candidate exit;
-  these source checks do not establish aggregate capacity or upload readiness.
+- Native fork/vfork and clone without shared VM/thread-group flags are refused; clone3 returns
+  ENOSYS for the libc thread fallback. The affinity filter remains inherited. An unexplained
+  SIGKILL invalidates grading, while a trusted measured timeout remains a candidate zero.
+- Four lanes have at most 6 GiB of mapped address space under these bounds. That arithmetic is
+  not an aggregate resident-memory cap or a guaranteed reserve: tmpfs/memfd, file cache and kernel
+  allocations require separate observation. Exact-image thread, capacity and OOM checks remain
+  pending; shared resource pressure still invalidates grading rather than proving a violation.
+  The initial child OOM adjustment is a preference only: without CAP_SYS_RESOURCE the child may
+  lower it to its inherited minimum. It does not establish immutable parent protection.
 - Cases with the longest limits start first; no case starts unless it can reach its limit 900 s
   before the 14,400 s timeout (a case not started invalidates the evaluation), so the outputs are always written. The
   codec-clock component with every run at its limit is about 12,750 s across four lanes. This
@@ -282,3 +289,9 @@ post-hoc score adjustment or a claim that the run satisfies this task.
 - Integrated per-file transfer inventories, runtime cleanup and CPU/exit/type enforcement. Delivery scan timeouts and observed shared disk/memory pressure invalidate grading. All regular files are scanned in bounded chunks; no 200 MiB exemption remains. Names and source signatures are advisory and trigger the explicit provenance gate. All 59 inert unit checks and the complete scoring dry run pass. Native validation, aggregate capacity, exact image inspection and current platform baselines remain pending.
 
 - Final integrated local validation passed 58 unit checks and the complete legacy scoring dry run. Ruff and diff checks passed. These tests cover reporting, receipt integrity, mocked process/CPU controls and scan fairness; they do not replace the exact Linux build or platform baselines.
+
+### 2026-12-04 — one address space per codec run
+
+- Published a 1.5 GiB shared address-space bound for one process with up to 64 threads. Extended the inherited affinity guard to refuse process creation and return ENOSYS for clone3 so libc can use its thread fallback. An unexplained SIGKILL is infrastructure failure; the verifier's measured time limit remains a candidate zero.
+- Removed the attempted privileged negative OOM adjustment. The checker records its current adjustment and initially gives each run +1000; the run may be able to restore its inherited minimum. This preference is not an isolation or memory-cap proof. Four lanes' 6 GiB address-space arithmetic does not include tmpfs, memfd, file cache or kernel allocations.
+- The resource author's audited inert runtime suite passed 26 checks and killed six BPF mutations. Native probe source is under `checks/native_resource_probe.c` and `.py`, excluded from all runtime packages. It has not been compiled or executed. Exact-image native validation, the full integrated suite, independent review, corrected staging and current platform baselines remain pending.

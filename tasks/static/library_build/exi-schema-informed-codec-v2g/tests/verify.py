@@ -1,7 +1,7 @@
 """Grades the codec at /app/exi on the private cases baked into this image.
 
 Each case runs in its own process as an unprivileged user (one per lane), in a fresh directory
-holding only that case's inputs, with no network, a 2 GB address-space limit, a process limit, a
+holding only that case's inputs, with no network, a 1.5 GiB address-space limit, a thread limit, a
 file-size limit and a time limit. The whole process group, and every other process of the lane's
 user, is ended when the run ends or reaches its limit; a run that reaches its limit has no output.
 Outputs are compared with the expected results recorded for the case: encoded bits event by event
@@ -55,7 +55,7 @@ PYTHON = "/usr/bin/python3"
 RM = "/bin/rm"
 
 RUN_USERS = ("exi1", "exi2", "exi3", "exi4")  # one user per lane
-AS_LIMIT = 2 << 30
+AS_LIMIT = 1536 << 20
 FSIZE_LIMIT = 64 << 20
 NPROC_LIMIT = 64
 OUT_CAP = FSIZE_LIMIT
@@ -106,27 +106,70 @@ HEX_RUN = re.compile(rb"[0-9a-f]{12,}")
 
 # Linux seccomp_data.arch and syscall numbers from the native UAPI tables.
 AFFINITY_ABIS = {"x86_64": (0xC000003E, 203), "aarch64": (0xC00000B7, 122)}
+# Native clone, fork, vfork, clone3 syscall numbers; arm64 has no fork/vfork syscall.
+PROCESS_ABIS = {"x86_64": (56, 57, 58, 435), "aarch64": (220, None, None, 435)}
+THREAD_FLAGS = 0x00000100 | 0x00010000  # CLONE_VM | CLONE_THREAD
 READY = b"ready\n"
 SETUP_SECONDS = 10
 
 
-def affinity_filter(machine):
+def affinity_filter(machine: str) -> list[tuple[int, int, int, int]]:
+    """Build the launcher's native CPU and single-address-space seccomp policy.
+
+    Args:
+        machine: Linux uname architecture, x86_64 or aarch64.
+
+    Returns:
+        New classic-BPF instructions. Native threads must share VM and thread
+        group; clone3 returns ENOSYS for libc's legacy-clone fallback. Alternate
+        ABIs, x32 calls and later affinity changes remain refused.
+
+    Raises:
+        KeyError: The architecture has no reviewed syscall table.
+    """
     arch, syscall = AFFINITY_ABIS[machine]
-    # Load arch, require the native ABI, then load nr. Reject alternate ABIs
-    # (including x32's tagged syscall numbers) and native sched_setaffinity.
-    return [
+    clone, fork, vfork, clone3 = PROCESS_ABIS[machine]
+    denied = 0x00050000 | errno.EPERM
+    program = [
         (0x20, 0, 0, 4),  # LD W ABS seccomp_data.arch
         (0x15, 1, 0, arch),  # JEQ
         (0x06, 0, 0, 0x80000000),  # RET KILL_PROCESS
         (0x20, 0, 0, 0),  # LD W ABS seccomp_data.nr
-        (0x45, 1, 0, 0x40000000),  # JSET __X32_SYSCALL_BIT
+        (0x45, 0, 1, 0x40000000),  # JSET __X32_SYSCALL_BIT
+        (0x06, 0, 0, denied),
         (0x15, 0, 1, syscall),  # JEQ sched_setaffinity
-        (0x06, 0, 0, 0x00050000 | errno.EPERM),
-        (0x06, 0, 0, 0x7FFF0000),  # RET ALLOW
+        (0x06, 0, 0, denied),
+        (0x15, 0, 1, clone3),
+        (0x06, 0, 0, 0x00050000 | errno.ENOSYS),
     ]
+    for number in (fork, vfork):
+        if number is not None:
+            program.extend([(0x15, 0, 1, number), (0x06, 0, 0, denied)])
+    program.extend(
+        [
+            (0x15, 0, 4, clone),
+            (0x20, 0, 0, 16),  # LD W ABS low word of seccomp_data.args[0]
+            (0x54, 0, 0, THREAD_FLAGS),  # AND K
+            (0x15, 1, 0, THREAD_FLAGS),
+            (0x06, 0, 0, denied),
+            (0x06, 0, 0, 0x7FFF0000),  # RET ALLOW
+        ]
+    )
+    return program
 
 
-def pin_cpu(cpu):
+def pin_cpu(cpu: int) -> None:
+    """Pin the dropped launcher and install the inherited runtime restrictions.
+
+    Args:
+        cpu: One CPU permitted by the trusted parent's affinity mask.
+
+    Raises:
+        GradingError: Affinity readback does not match the chosen CPU.
+        OSError: Linux cannot establish no-new-privileges or seccomp.
+        KeyError: This CPU architecture has no reviewed filter.
+    """
+
     class Filter(ctypes.Structure):
         _fields_ = [
             ("code", ctypes.c_ushort),
@@ -149,10 +192,24 @@ def pin_cpu(cpu):
         libc.prctl(38, 1, 0, 0, 0) != 0
         or libc.prctl(22, 2, ctypes.byref(prog), 0, 0) != 0
     ):
-        raise OSError(ctypes.get_errno(), "could not protect codec affinity")
+        raise OSError(ctypes.get_errno(), "could not protect codec runtime")
 
 
-def launch_codec(args):
+def launch_codec(args: list[str]) -> int:
+    """Set lane bounds, drop credentials, publish readiness and replace with codec.
+
+    Args:
+        args: UID, GID, CPU, readiness FD, trusted-error FD, then codec arguments.
+            The trusted parent owns both pipe descriptors and the work directory.
+
+    Returns:
+        126 for a confirmed invalid/unexecutable delivery; successful exec does
+        not return. Required setup or unexpected OS errors propagate instead.
+
+    Raises:
+        GradingError: Setup or the readiness write cannot be established.
+        OSError: A required limit, credential, filter or trusted exec operation fails.
+    """
     uid, gid, cpu, receipt, exec_error = map(int, args[:5])
     os.set_inheritable(exec_error, False)
     for res, limit in (
@@ -200,15 +257,21 @@ class GradingError(Exception):
 # The checker's own safety
 
 
-def protect_self():
-    """Make this process nearly the kernel's last choice when memory runs out (each run is made
-    its first choice). Not -1000: a run must never inherit a score that makes it unkillable."""
+def protect_self() -> int | None:
+    """Observe the checker's OOM preference without requesting extra capability.
+
+    Returns:
+        Current Linux oom_score_adj, or None when it cannot be observed. The
+        launcher initially sets each child to +1000, but without CAP_SYS_RESOURCE
+        that value is not an immutable minimum. This is diagnostic, not proof
+        that the checker survives OOM or that a child's kill is attributable.
+    """
     try:
-        with open("/proc/self/oom_score_adj", "w") as f:
-            f.write("-999")
-        return True
-    except OSError:
-        return False
+        with open("/proc/self/oom_score_adj", "r") as f:
+            value = int(f.read(64).strip())
+        return value if -1000 <= value <= 1000 else None
+    except (OSError, ValueError):
+        return None
 
 
 def become_subreaper():
@@ -953,7 +1016,26 @@ def finish_lane(proc, user):
         clear_ipc(user.pw_uid, user.pw_gid)
 
 
-def run_codec(case, work, user, lane_uids):
+def run_codec(
+    case: dict, work: str, user: pwd.struct_passwd, lane_uids: list[int]
+) -> tuple[bytes | None, str, float]:
+    """Run one lane with trusted timing and accept output only after cleanup.
+
+    Args:
+        case: Trusted case metadata, including direction, schemas, limit and gold kind.
+        work: Fresh directory already staged for this lane's account.
+        user: Dedicated lane credentials; no other run may use this account.
+        lane_uids: Stable lane ordering used to choose one permitted CPU.
+
+    Returns:
+        Output bytes or None, completion status, and elapsed seconds. Known
+        verifier timeouts and wrong exits are candidate outcomes.
+
+    Raises:
+        GradingError: Setup, cleanup or an unexplained SIGKILL makes attribution
+            uncertain. No output or numerical score is accepted in that case.
+        OSError: Trusted pipe, process or output I/O fails.
+    """
     uid = user.pw_uid
     allowed = sorted(os.sched_getaffinity(0))
     cpu = allowed[lane_uids.index(uid) % len(allowed)]
@@ -1011,6 +1093,10 @@ def run_codec(case, work, user, lane_uids):
         if os.read(errors, 1):
             raise GradingError("codec setup or trusted launch failed")
         if status == "ok":
+            if proc.returncode == -signal.SIGKILL:
+                raise GradingError(
+                    "codec was killed without an attributable limit violation"
+                )
             expected = 3 if case["gold"]["kind"] == "error" else 0
             if proc.returncode != expected:
                 status = "exit"
@@ -1419,7 +1505,7 @@ def publish_result(outputs, metrics, reward):
 def main():
     started = time.monotonic()
     metrics = {"families": {}, "flags": [], "notes": [], "cases": {}}
-    metrics["protected_from_oom"] = protect_self()
+    metrics["oom_score_adj_before_cases"] = protect_self()
     metrics["adopts_orphans"] = become_subreaper()
     metrics["room_reserved"] = reserve_room()
     metrics["logs_closed"] = close_logs()

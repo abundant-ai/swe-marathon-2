@@ -55,10 +55,11 @@ leaves anywhere else is removed before the next one starts.
 
 - Each run of `/app/exi` must finish within 30 seconds for schema sets of up to 200 type
   definitions and inputs of up to 256 KiB, and within 120 seconds for schema sets of up to 1,600
-  type definitions and inputs of up to 2 MiB, with one processor core and a 2 GiB address-space
-  limit per process. A run
+  type definitions and inputs of up to 2 MiB, with one processor core and a 1.5 GiB
+  (1,610,612,736-byte) address-space limit shared by the whole run. A run
   that does not finish within its limit is ended, and its output is not used.
-- Each run may have at most 64 processes and threads combined. Each output or scratch file
+- Each run uses one process with at most 64 threads, including its initial thread. Creating
+  child processes is unavailable. Each output or scratch file
   must be at most 64 MiB (67,108,864 bytes).
 - Use only what is installed here: Python 3.12 with its standard library, Rust with its standard
   library (there is no crate registry), and gcc or clang with their standard libraries.

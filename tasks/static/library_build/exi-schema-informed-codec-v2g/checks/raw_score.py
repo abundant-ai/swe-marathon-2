@@ -170,7 +170,7 @@ class RawScoreTests(unittest.TestCase):
         out = MemoryOutputs()
         user = SimpleNamespace(pw_uid=1001)
         with (
-            patch.object(verify, "protect_self", return_value=True),
+            patch.object(verify, "protect_self", return_value=0),
             patch.object(verify, "become_subreaper", return_value=True),
             patch.object(verify, "reserve_room", return_value=True),
             patch.object(verify, "give_back_room"),
@@ -203,7 +203,7 @@ class RawScoreTests(unittest.TestCase):
     def test_main_infrastructure_fault_has_no_result(self):
         out = MemoryOutputs()
         with (
-            patch.object(verify, "protect_self", return_value=True),
+            patch.object(verify, "protect_self", return_value=0),
             patch.object(verify, "become_subreaper", return_value=True),
             patch.object(verify, "reserve_room", return_value=True),
             patch.object(verify, "close_logs", return_value=True),
