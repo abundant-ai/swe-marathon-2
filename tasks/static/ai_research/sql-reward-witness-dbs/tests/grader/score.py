@@ -11,8 +11,8 @@ Per reference q:
   - a seeded 10% of the references are run a second time in new folders, and different bytes make v_q = 0;
   - pool member c is exposed when, on some database, its result differs from the reference's under every load order;
   - k_q = (members exposed) / (pool size) when v_q = 1, else 0; p_q = 1 when v_q = 1 and k_q = 1, else 0.
-Anything that goes wrong while one reference's output is read or judged makes v_q = 0 for that reference, with the
-reason recorded.
+Malformed, invalid or inconsistent candidate outputs score zero for that reference. A failure of the trusted
+runner, isolation cleanup or grader invalidates the evaluation.
 P = sum over families f of w_f * mean p_q and K = sum over f of w_f * mean k_q, with the fixed family weights w_f.
 reward = 0.9 P + 0.1 K, to 4 decimals.
 
@@ -38,6 +38,7 @@ import statistics
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -82,7 +83,8 @@ def _init(slots, cores):
     i = slots.get()
     _SLOT["user"] = "witness%d" % i
     _SLOT["core"] = cores[i % len(cores)] if cores else None
-    runner.become_subreaper()
+    if not runner.become_subreaper():
+        raise RuntimeError("the worker could not become a child subreaper")
 
 
 def _row(q, r=None):
@@ -94,6 +96,7 @@ def _row(q, r=None):
         "v": 0,
         "k": 0.0,
         "p": 0,
+        "exposed_members": 0,
         "reason": "",
         "n_db": len((r or {}).get("objs") or []),
         "eq_defects": [],
@@ -101,16 +104,6 @@ def _row(q, r=None):
 
 
 def score_one(job):
-    try:
-        return _score_one(job)
-    except Exception as e:
-        out = _row(job["q"])
-        out["reason"] = "checking stopped: %s: %s" % (type(e).__name__, str(e)[:120])
-        out["check_error"] = True
-        return out
-
-
-def _score_one(job):
     q, sch, prog, twice = job["q"], job["schema"], job["program"], job["twice"]
     orders = _orders(q)
     schema = rules.Schema(sch["ddl"])
@@ -118,6 +111,8 @@ def _score_one(job):
     r = runner.run(prog, _SLOT["user"], sch["ddl"], q["query"], cur, core=_SLOT["core"])
     out = _row(q, r)
     out["left"] = r.get("left", 0)
+    if out["left"]:
+        raise RuntimeError("the run left processes in its slot")
     if not r["ok"]:
         out["reason"] = "run: " + str(r["why"])[:160]
         return out
@@ -126,7 +121,9 @@ def _score_one(job):
             prog, _SLOT["user"], sch["ddl"], q["query"], cur, core=_SLOT["core"]
         )
         out["twice"] = True
-        if r2["digest"] != r["digest"]:
+        if r2.get("left"):
+            raise RuntimeError("the repeat run left processes in its slot")
+        if not r2["ok"] or r2["digest"] != r["digest"]:
             out["reason"] = "the second run wrote different bytes"
             return out
     pool = [m["sql"] for m in q["pool"]]
@@ -141,7 +138,8 @@ def _score_one(job):
         )
         out["eq_defects"] = [e["name"] for e, a in zip(eqs, eq_apart) if a]
     out["v"] = 1
-    out["k"] = sum(apart) / len(pool)
+    out["exposed_members"] = sum(apart)
+    out["k"] = out["exposed_members"] / len(pool)
     out["p"] = 1 if all(apart) else 0
     return out
 
@@ -230,25 +228,70 @@ def self_test(cases, schemas, core):
             with open(os.path.join(d, "witness.py"), "w") as h:
                 h.write(_SELF_TEST)
             runner.install_program(d, SELF_TEST_PROGRAM)
-        runner.become_subreaper()
+        if not runner.become_subreaper():
+            return "the self-test could not become a child subreaper"
         cur = json.dumps(sch["fixture"], indent=1) + "\n"
         r = runner.run(
             SELF_TEST_PROGRAM, "witness0", sch["ddl"], q["query"], cur, core=core
         )
     except Exception as e:
         return "%s: %s" % (type(e).__name__, str(e)[:200])
-    if not r["ok"] or r["objs"] != [{}]:
+    if r.get("left") or not r["ok"] or r["objs"] != [{}]:
         return "the known program did not run cleanly: %s" % r.get("why")
     return ""
 
 
-def write(log_dir, reward, metrics):
-    os.makedirs(log_dir, exist_ok=True)
-    with open(os.path.join(log_dir, "metrics.json"), "w") as h:
-        json.dump(metrics, h, indent=1, sort_keys=True)
-    if reward is not None:
-        with open(os.path.join(log_dir, "reward.txt"), "w") as h:
-            h.write("%.4f\n" % reward)
+def raw_score(questions, rows):
+    """Count complete reference pools before family weights or partial credit."""
+    by_family = {}
+    by_question = {row["qid"]: row for row in rows}
+    for question in questions:
+        family = by_family.setdefault(
+            question["family"],
+            {
+                "references": {"passed": 0, "total": 0},
+                "pool_members": {"passed": 0, "total": 0},
+            },
+        )
+        row = by_question.get(question["qid"], {})
+        family["references"]["total"] += 1
+        family["references"]["passed"] += row.get("p", 0)
+        family["pool_members"]["total"] += len(question["pool"])
+        family["pool_members"]["passed"] += row.get("exposed_members", 0)
+    passed = sum(family["references"]["passed"] for family in by_family.values())
+    return {
+        "score_raw": passed / len(questions),
+        "components": by_family,
+        "reward_formula": {
+            "name": "weighted_pool_completion_and_exposure",
+            "version": 1,
+        },
+    }
+
+
+def clear_scores(log_dir):
+    for name in ("reward.txt", "score_raw.json"):
+        (Path(log_dir) / name).unlink(missing_ok=True)
+
+
+def write(log_dir, reward, metrics, *, raw=None):
+    directory = Path(log_dir)
+    try:
+        clear_scores(directory)
+        if reward is not None and raw is None:
+            raise ValueError("A reward requires a raw score")
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "metrics.json").write_text(
+            json.dumps(metrics, indent=1, sort_keys=True), encoding="utf-8"
+        )
+        if reward is not None:
+            (directory / "score_raw.json").write_text(
+                json.dumps(raw, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            (directory / "reward.txt").write_text(f"{reward:.4f}\n", encoding="utf-8")
+    except BaseException:
+        clear_scores(directory)
+        raise
 
 
 def _check_one(job):
@@ -312,6 +355,7 @@ def main(argv):
     if len(argv) != 5:
         sys.exit(__doc__)
     cases_dir, prog, log_dir, manifest = argv[1:5]
+    clear_scores(log_dir)
     t0 = time.time()
     cases, schemas = load_cases(cases_dir)
     status, detail = check_manifest(manifest, prog)
@@ -320,12 +364,18 @@ def main(argv):
         print("the program folder was not delivered intact: " + detail, file=sys.stderr)
         return 2
     base = {"delivery": status, "questions": len(cases["questions"])}
-    if status == "special":
-        write(log_dir, 0.0, dict(base, reward=0.0, static_check=detail))
-        return 0
-    ok, why = runner.static_check(prog, canary=cases["canary"])
+    ok, why = (
+        (False, detail)
+        if status == "special"
+        else runner.static_check(prog, canary=cases["canary"])
+    )
     if not ok:
-        write(log_dir, 0.0, dict(base, reward=0.0, static_check=why))
+        write(
+            log_dir,
+            0.0,
+            dict(base, reward=0.0, static_check=why),
+            raw=raw_score(cases["questions"], ()),
+        )
         return 0
     cores = sorted(os.sched_getaffinity(0))
     trouble = self_test(cases, schemas, cores[0] if cores else None)
@@ -349,10 +399,21 @@ def main(argv):
         }
         for q in cases["questions"]
     ]
-    with concurrent.futures.ProcessPoolExecutor(
-        max_workers=workers, mp_context=ctx, initializer=_init, initargs=(slots, cores)
-    ) as ex:
-        rows = list(ex.map(score_one, jobs, chunksize=1))
+    try:
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=ctx,
+            initializer=_init,
+            initargs=(slots, cores),
+        ) as ex:
+            rows = list(ex.map(score_one, jobs, chunksize=1))
+    except Exception as exc:
+        write(
+            log_dir,
+            None,
+            dict(base, infrastructure=f"{type(exc).__name__}: {str(exc)[:200]}"),
+        )
+        return 2
     agg = aggregate(rows, cases["weights"])
     metrics = dict(
         base,
@@ -361,8 +422,11 @@ def main(argv):
         **agg,
         rows=sorted(rows, key=lambda r: r["qid"]),
     )
-    write(log_dir, agg["reward"], metrics)
-    print(json.dumps({k: v for k, v in metrics.items() if k != "rows"}, indent=1))
+    print(
+        json.dumps({k: v for k, v in metrics.items() if k != "rows"}, indent=1),
+        flush=True,
+    )
+    write(log_dir, agg["reward"], metrics, raw=raw_score(cases["questions"], rows))
     return 0
 
 

@@ -28,11 +28,11 @@ satisfy every constraint and assertion, and one survivor left alive fails the wh
 | Path | Content |
 | --- | --- |
 | `instruction.md` | The request: inputs, output format, the SQL subset, semantics, matching rule, validity, load orders, limits |
-| `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT; `peg_parser.md` left out and seven passages on five pages reworded, listed in the development log); `sample/` (12 schemas over 4 domains with fixtures and 120 references); `tools/check.py`; the collection step `collect/collect.py` |
+| `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT; `peg_parser.md` left out and seven passages on five pages reworded, listed in the development log); `sample/` (12 schemas over 4 domains with fixtures and 120 references); the collection step `collect/collect.py` |
 | `solution/` | `witness/` (the reference program: a 5 s search, plus a lookup of `answers.json`) and `solve.sh`, which installs the program with the reference databases from `build/answers.json` (bundle only) |
 | `tests/` | The separate checking image: `Dockerfile` (copies the case files and checks them), `grader/` (generators, rules, search, single-edit walk, hand-written near misses `nearmiss.py`, case builder, runner, scorer), `test.sh` |
 | `tests/private/` | Not committed. `seed.key` (the private key, backed up outside the repository) and the case build: `cases.json`, `schemas.json` and `gold.json` ship in the bundle's `tests/private/`, `answers.json` in its `solution/build/`; `stats.json` and `build.json` stay here |
-| `checks/` | Development checks: hand-built grader cases (`test_grader.py`), `check.py` against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the generic program at 2, 5 and 12 s that the build is held to (`baselines/`), the word and size scan (`words.py`, which also scans the docs for benchmark, evaluation, eval, graded run and test harness) |
+| `checks/` | Development checks: hand-built grader cases (`test_grader.py`), the maintainer checker (`check.py`) against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the generic program at 2, 5 and 12 s that the build is held to (`baselines/`), the word and size scan (`words.py`, which also scans the docs for benchmark, evaluation, eval, graded run and test harness) |
 | `scripts/` | `package.py` (the upload bundle), `local_dev.py` (small local builds, scoring without the image, and the yield readout of a build), `measure.py` (the lines a build must meet) |
 
 ## Task design dimensions
@@ -191,21 +191,25 @@ Weights are fixed; a family with no selected reference is dropped and the rest r
 are fixed: a reference whose program fails, times out or writes an invalid database stays in its family's mean at 0.
 
 No reward is written (a lost run, not a 0) when the record of the program folder is missing or unreadable, when a
-file it lists did not arrive intact, or when a known program fails to run through the run machinery before grading
-starts.
+file it lists did not arrive intact, when the known-program check fails, or when the grader encounters a storage,
+worker or slot-cleanup failure.
 
 Implementation: `tests/grader/score.py` (`score_one`, `aggregate`), `tests/grader/rules.py` (`judge`,
 `results_match`, `read_outputs`); the formula, the matching rule, output reading, the static check and the delivery
 record are exercised by `checks/test_grader.py`.
 
+Each published reward is accompanied by `score_raw.json`. Its raw score is the number of complete reference pools
+divided by the number of graded references. It also records the integer reference and pool-member counts per family
+and identifies the weighted reward formula. Refused programs and invalid references contribute zero to the numerators.
+
 ## Verification coverage
 
 | What is checked | Where | Evidence so far |
 | --- | --- | --- |
-| Each database: types and ranges, at most six rows, keys, foreign keys (parents first), CHECKs, NOCASE, assertions, the reference runs and is order-independent under its six load orders | `rules.check_object`, `rules.judge` | `checks/test_grader.py` hand-built cases (CHECK bound, six versus seven rows, missing parent, false assertion, unknown column, non-ASCII text, malformed dates); `checks/test_rules_agree.py` (the agent's `check.py` and the grader agree on a corpus and on every reference database of a build) |
+| Each database: types and ranges, at most six rows, keys, foreign keys (parents first), CHECKs, NOCASE, assertions, the reference runs and is order-independent under its six load orders | `rules.check_object`, `rules.judge` | `checks/test_grader.py` hand-built cases (CHECK bound, six versus seven rows, missing parent, false assertion, unknown column, non-ASCII text, malformed dates); `checks/test_rules_agree.py` (the maintainer’s `checks/check.py` and the grader agree on a corpus and on every reference database of a build) |
 | A member is exposed only when it differs under every load order on some database | `rules.judge` | `test_grader.py` (one database exposes one edit, two expose all three); `score.py --check-cases` at image build (the reference databases expose every member and no sound rewrite) |
 | Matching rule: multisets unless the outer query orders, NULL = NULL, numbers by value, DOUBLE rounded half-even to 6 places, booleans never equal numbers, errors match nothing, column counts | `rules.results_match`, `rules.canon_value` | `test_grader.py` |
-| Output folder: db1.json, or db1.json and db2.json, nothing else; unreadable JSON (deep nesting, bad UTF-8) is invalid, never a crash | `rules.read_outputs`, `score.score_one` | `test_grader.py`, including an exception inside one reference's check scoring it 0 and a second run with different bytes scoring it 0 |
+| Output folder: db1.json, or db1.json and db2.json, nothing else; unreadable JSON (deep nesting, bad UTF-8) is invalid, never a crash | `rules.read_outputs`, `score.score_one` | `test_grader.py`, including invalid JSON and a second run that writes different bytes |
 | The program folder: regular files only, no native code under any name, 10,000 files, 200 MB, no private marker | `runner.static_check` | `test_grader.py` |
 | Delivery: the collection record must arrive and match; a removed special entry makes the program invalid | `score.check_manifest`, `environment/collect/collect.py` | `test_grader.py` for the record; the collection step itself is Linux-only and pending on the platform |
 | Limits: one core, 5 s of CPU over every process of the run's user, 20 s wall, 2 GB, process sweep, private inputs | `tests/grader/runner.py` | Linux-only; read, not executed here; pending on the platform (reference and no-op runs) |
@@ -450,3 +454,18 @@ Validation: the v3 table under "Validation"; the yield (1 of 40) is the finding.
 - *Checks.* `checks/test_grader.py` also checks that a reference whose second run writes different bytes scores 0.
 - *Not done here.* The pilot, the graded build, the difficulty lines and the platform runs need a machine with 16 or
   more cores; nothing was built, measured or uploaded in this entry.
+
+### 2026-12-04
+
+Added `score_raw.json` to the grader's reward outputs. Four local score-output checks passed, covering integer counts
+for partial exposure, fixed denominators, a zero for candidate refusal, absent scores on delivery failure, and rollback
+after a partial metrics, raw score or reward write. They caught four scorer mutations. All 46 existing grader checks
+also passed. Exact-image validation and the graded case build are pending.
+
+The grader now rejects a run with a failed worker or a slot that could not be emptied. Malformed submitted JSON
+still scores that reference zero. Eight local score and failure-handling checks and 46 grader assertions passed.
+All 37 shared rule definitions matched the checker. Linux process cleanup still needs an image run.
+
+Moved the executable checker to `checks/check.py` for maintainer use. The agent image no longer includes it,
+and the packaged task excludes `checks/`. The instructions specify the load orders and validity rules. The source
+comparison still covers all 37 shared definitions. The Forge §14 native image check remains pending.

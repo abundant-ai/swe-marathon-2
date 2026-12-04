@@ -1,6 +1,6 @@
-"""The rule definitions environment/tools/check.py shares with tests/grader/rules.py, compared in source.
+"""The rule definitions checks/check.py shares with tests/grader/rules.py, compared in source.
 
-check.py carries its own copy of the rules so that it runs on the working machine without the grader; every
+check.py carries its own copy of the rules so maintainers can run it independently of the grader; every
 definition listed here must be identical (by syntax tree, so comments and blank lines do not count) in both files.
 
 usage: python3 -I shared_rules.py RULES.py CHECK.py

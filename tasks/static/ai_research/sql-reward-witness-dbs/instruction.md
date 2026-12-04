@@ -18,12 +18,6 @@ CPU to make them.
 - `/app/sample/` holds schemas from some of our other teams, each with its fixture `current.json` and reference
   queries in `queries/`. They show the inputs' format. The schemas and references your program will be used on are
   other ones.
-- `/app/tools/check.py` loads databases exactly as our reward does. `python3 /app/tools/check.py run PROGRAM
-  SCHEMA.sql QUERY.sql CURRENT.json` runs a program twice under the limits below and reports its CPU time, whether
-  both runs wrote the same bytes, whether each database is valid and the reference's result on it.
-  `python3 /app/tools/check.py compare SCHEMA.sql A.sql B.sql OUTDIR` runs any two queries on the databases in
-  OUTDIR and says on which of them the two results differ. `python3 /app/tools/check.py` lists every command; add
-  `--all-orders` to any of them to try every load order described below.
 - `/app/witness/` is empty. Your program goes there.
 
 ## What to deliver
@@ -100,10 +94,10 @@ DuckDB 1.5.6, as installed and as documented in `/app/docs/`, decides what every
 - It loads under the schema with every constraint enforced (rows are inserted parents first), and every `--@assert`
   query returns TRUE.
 - The reference runs on it without error and gives the same result whatever order the rows are loaded in. The
-  load orders are the given order, the reverse and 64 shuffles, defined in `/app/tools/check.py`; for each
-  reference our reward tries the given order, the reverse and four of the 64 shuffles, chosen per reference. By
-  default `check.py` tries the given order, the reverse and the first four shuffles, and all 66 orders with
-  `--all-orders`.
+  load orders are the given order, the reverse and 64 shuffles numbered 1 through 64. For shuffle `k`, each
+  table’s rows are shuffled with Python 3.12’s `random.Random` seeded with the string
+  `"<table>|shuffle|<k>"`, using the table name and the decimal shuffle number. For each reference,
+  the reward tries the given order, the reverse and four shuffles chosen for that reference.
 
 ### The requirement
 

@@ -1,5 +1,5 @@
 # The working machine: Python 3.12 with DuckDB 1.5.6 as its only extra package, the DuckDB 1.5 SQL reference, sample
-# schemas with their fixtures and reference queries, and the checking tool. The program is written to /app/witness.
+# schemas with their fixtures and reference queries. The program is written to /app/witness.
 FROM python:3.12.15-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
 
 # DuckDB 1.5.6 from PyPI, checked against PyPI's published SHA-256 (MIT licence).
@@ -29,7 +29,6 @@ RUN set -eu; \
 
 COPY docs/ /app/docs/
 COPY sample/ /app/sample/
-COPY tools/check.py /app/tools/check.py
 COPY collect/collect.py /usr/local/lib/witness-collect/collect.py
 
 # The folders writable by the working user are its home, /app/witness and the shared temporary folders (/tmp,

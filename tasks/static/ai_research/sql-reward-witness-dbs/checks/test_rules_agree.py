@@ -1,4 +1,4 @@
-"""environment/tools/check.py and tests/grader/rules.py must judge every database the same way.
+"""checks/check.py and tests/grader/rules.py must judge every database the same way.
 
 usage: PY test_rules_agree.py [CASES_DIR]      (PY: Python 3.12 with duckdb 1.5.6)
 
@@ -24,7 +24,7 @@ import rules
 import shared_rules
 
 _spec = importlib.util.spec_from_file_location(
-    "checktool", os.path.join(TASK, "environment", "tools", "check.py")
+    "checktool", os.path.join(TASK, "checks", "check.py")
 )
 tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tool)
@@ -117,7 +117,7 @@ def same_db(name, query, obj, orders=rules.ALL_ORDERS[:6], schemas=None):
 def main():
     diff = shared_rules.differences(
         os.path.join(TASK, "tests", "grader", "rules.py"),
-        os.path.join(TASK, "environment", "tools", "check.py"),
+        os.path.join(TASK, "checks", "check.py"),
     )
     check("shared definitions identical in source: %s" % diff, not diff)
 

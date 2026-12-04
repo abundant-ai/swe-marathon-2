@@ -136,7 +136,7 @@ def _processes(uid):
                 continue
             with open("/proc/%s/stat" % name) as h:
                 fields = h.read().rsplit(")", 1)[1].split()
-        except OSError:
+        except (FileNotFoundError, ProcessLookupError):
             continue
         rss = 0
         for line in status.splitlines():
@@ -147,12 +147,10 @@ def _processes(uid):
     return out
 
 
-def _uid_stats(uid, stale=frozenset()):
-    """(cpu seconds, resident bytes) over the processes of uid, leaving out the (pid, start time) pairs in stale."""
+def _uid_stats(uid):
+    """CPU seconds and resident bytes over the processes of the slot user."""
     cpu, rss = 0.0, 0
-    for pid, start, _state, c, r in _processes(uid):
-        if (pid, start) in stale:
-            continue
+    for _pid, _start, _state, c, r in _processes(uid):
         cpu += c
         rss += r
     return cpu, rss
@@ -161,18 +159,16 @@ def _uid_stats(uid, stale=frozenset()):
 def _kill_uid(uid):
     """Kill every process of uid. Returns the (pid, start time) pairs left afterwards: zombies, which cannot be killed
     and use no CPU, and anything that did not die."""
-    left = []
     for _ in range(50):
         _reap_children()
         procs = _processes(uid)
         live = [p for p in procs if p[2] != "Z"]
-        left = [(p[0], p[1]) for p in procs]
-        if not live:
-            return left
+        if not procs:
+            return []
         for p in live:
             try:
                 os.kill(p[0], signal.SIGKILL)
-            except OSError:
+            except ProcessLookupError:
                 pass
         time.sleep(0.02)
     _reap_children()
@@ -186,6 +182,8 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
     os.makedirs(RUN_ROOT, mode=0o711, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="run-", dir=RUN_ROOT)
     os.chmod(run_dir, 0o711)
+    process = None
+    cleared = False
     try:
         ind = os.path.join(run_dir, "in")
         os.mkdir(ind, 0o700)
@@ -243,10 +241,11 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
                 own["out"],
             ]
         )
-        stale = frozenset(_kill_uid(uid))
+        if _kill_uid(uid):
+            raise RuntimeError("could not empty the slot before the run")
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         t0 = time.monotonic()
-        p = subprocess.Popen(
+        process = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -262,11 +261,11 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
         status, peak, cpu_seen = "ok", 0, 0.0
         while True:
             try:
-                p.wait(timeout=0.05)
+                process.wait(timeout=0.05)
                 break
             except subprocess.TimeoutExpired:
                 pass
-            cpu, rss = _uid_stats(uid, stale)
+            cpu, rss = _uid_stats(uid)
             cpu_seen = max(cpu_seen, cpu)
             peak = max(peak, rss)
             if time.monotonic() - t0 > WALL_SECONDS:
@@ -278,12 +277,15 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             if cpu > CPU_SECONDS:
                 status = "CPU time over %d s" % CPU_SECONDS
                 break
-        cpu, _ = _uid_stats(uid, stale)
+        cpu, _ = _uid_stats(uid)
         cpu_seen = max(cpu_seen, cpu)
-        if p.poll() is None:
-            p.kill()
-        p.wait()
-        left = [x for x in _kill_uid(uid) if x not in stale]
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=2)
+        left = _kill_uid(uid)
+        if left:
+            raise RuntimeError("could not empty the slot after the run")
+        cleared = True
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu_used = max(
             cpu_seen,
@@ -294,18 +296,18 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             "cpu": round(cpu_used, 3),
             "wall": round(time.monotonic() - t0, 3),
             "peak_rss": peak,
-            "returncode": p.returncode,
+            "returncode": process.returncode,
             "left": len(left),
         }
         if status == "ok" and cpu_used > CPU_SECONDS:
             info["status"] = status = "CPU time over %d s" % CPU_SECONDS
         if status != "ok":
             return dict(info, ok=False, why=status, objs=None, digest=None)
-        if p.returncode != 0:
+        if process.returncode != 0:
             return dict(
                 info,
                 ok=False,
-                why="exit status %s" % p.returncode,
+                why="exit status %s" % process.returncode,
                 objs=None,
                 digest=None,
             )
@@ -313,7 +315,17 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
         digest = rules.folder_digest(own["out"]) if ok else None
         return dict(info, ok=ok, why=why, objs=objs, digest=digest)
     finally:
-        shutil.rmtree(run_dir, ignore_errors=True)
+        try:
+            if process is not None and not cleared:
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=2)
+                finally:
+                    if _kill_uid(uid):
+                        raise RuntimeError("could not empty the slot during cleanup")
+        finally:
+            shutil.rmtree(run_dir)
 
 
 def dumps_current(obj):

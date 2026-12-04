@@ -273,21 +273,24 @@ def main():
             score.check_manifest(man, prog)[0] == "lost",
         )
 
-    def boom(*a, **k):
-        raise RecursionError("maximum recursion depth exceeded")
-
     real = runner.run
-    runner.run = boom
     score._SLOT.update(user="nobody", core=None)
+
+    with tempfile.TemporaryDirectory() as out:
+        with open(os.path.join(out, "db1.json"), "wb") as handle:
+            handle.write(b"[" * 4000)
+        ok, why, objs = rules.read_outputs(out)
+    invalid = {"ok": ok, "why": why, "objs": objs, "cpu": 0, "wall": 0}
+    runner.run = lambda *args, **kwargs: invalid
     try:
-        r = score.score_one(
+        row = score.score_one(
             {
                 "q": {
-                    "qid": "F01-000",
+                    "qid": "synthetic",
                     "family": "F01",
                     "query": ref,
                     "orders": list(ORDERS),
-                    "pool": [{"sql": pool[0]}],
+                    "pool": [],
                 },
                 "schema": {"ddl": DDL, "fixture": {}},
                 "program": "/nonexistent",
@@ -297,8 +300,8 @@ def main():
     finally:
         runner.run = real
     check(
-        "an exception while checking one reference scores it 0 and is recorded",
-        r["v"] == 0 and r.get("check_error") and "RecursionError" in r["reason"],
+        "deeply nested candidate JSON is an invalid reference",
+        not row["v"] and "JSON" in row["reason"],
     )
 
     digests = iter(("a" * 64, "b" * 64))

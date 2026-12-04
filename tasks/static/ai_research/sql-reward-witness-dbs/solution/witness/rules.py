@@ -27,6 +27,7 @@ import math
 import os
 import random
 import re
+import stat
 import sys
 import threading
 import time
@@ -409,6 +410,14 @@ def _outer_ordered(sql):
 class Database:
     """One connection holding the schema; rows are reloaded for every load order."""
 
+    SYSTEM_ERRORS = (
+        duckdb.ConnectionException,
+        duckdb.FatalException,
+        duckdb.InternalError,
+        duckdb.IOException,
+        duckdb.OutOfMemoryException,
+    )
+
     def __init__(self, schema):
         self.schema = schema
         self.con = connect()
@@ -425,6 +434,8 @@ class Database:
         try:
             for t in reversed(s.order):
                 self.con.execute('DELETE FROM "%s"' % t)
+        except self.SYSTEM_ERRORS:
+            raise
         except duckdb.Error:
             self.close()
             self.__init__(s)
@@ -441,6 +452,8 @@ class Database:
             )
             try:
                 self.con.execute(sql, [v for r in rows for v in r])
+            except self.SYSTEM_ERRORS:
+                raise
             except duckdb.Error as e:
                 return False, "table %s: %s" % (t, str(e).splitlines()[0][:200])
         return True, ""
@@ -469,13 +482,19 @@ class Database:
             if not fired and time.monotonic() - t0 < seconds:
                 return self.run(sql, seconds)
             return Result("timeout", detail="longer than %.0f s" % seconds)
+        except self.SYSTEM_ERRORS:
+            self.dog.disarm()
+            raise
         except duckdb.Error as e:
             self.dog.disarm()
             return Result(
                 "error",
                 detail="%s: %s" % (type(e).__name__, str(e).splitlines()[0][:160]),
             )
-        except Exception as e:  # a value DuckDB cannot hand back to Python
+        except (
+            ValueError,
+            OverflowError,
+        ) as e:  # a value DuckDB cannot hand back to Python
             self.dog.disarm()
             return Result("error", detail="%s: %s" % (type(e).__name__, str(e)[:160]))
         self.dog.disarm()
@@ -560,11 +579,10 @@ def judge(schema, query, objs, queries, orders):
 def read_outputs(outdir):
     """Returns (ok, reason, [objects]). Exactly db1.json, or db1.json and db2.json: regular files of valid JSON.
 
-    Any failure to read or decode a file (deep nesting, a file that vanishes, memory) makes the output invalid; it
-    never raises."""
+    Malformed JSON and inaccessible candidate entries are invalid outputs. Storage and memory failures propagate."""
     try:
         names = sorted(os.listdir(outdir))
-    except Exception as e:
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as e:
         return False, "cannot list the output folder: %s" % type(e).__name__, None
     if not names:
         return False, "no database written", None
@@ -579,13 +597,20 @@ def read_outputs(outdir):
     for n in names:
         p = os.path.join(outdir, n)
         try:
-            if os.path.islink(p) or not os.path.isfile(p):
+            info = os.lstat(p)
+            if not stat.S_ISREG(info.st_mode):
                 return False, "%s is not a regular file" % n, None
-            if os.path.getsize(p) > MAX_DB_BYTES:
+            if info.st_size > MAX_DB_BYTES:
                 return False, "%s is larger than 1 MB" % n, None
             with open(p, "rb") as h:
                 objs.append(json.loads(h.read().decode("utf-8")))
-        except Exception as e:
+        except (
+            FileNotFoundError,
+            NotADirectoryError,
+            PermissionError,
+            RecursionError,
+            ValueError,
+        ) as e:
             return (
                 False,
                 "%s could not be read as JSON: %s: %s"

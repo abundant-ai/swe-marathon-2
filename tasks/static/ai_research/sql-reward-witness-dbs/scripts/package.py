@@ -12,7 +12,7 @@ The bundle holds only what Harbor and the two images read: task.toml, instructio
 tests/private/ holding only cases.json, schemas.json and gold.json) and solution/, plus solution/build/answers.json,
 the reference databases solve.sh installs. The key itself is not shipped. Development folders (checks/, scripts/,
 experiment/), the README and caches stay out. Before packaging it also checks that the modules shared by
-solution/witness/ and tests/grader/ are byte-identical, and that every rule definition environment/tools/check.py
+solution/witness/ and tests/grader/ are byte-identical, and that every rule definition checks/check.py
 shares with tests/grader/rules.py is identical in source.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
@@ -88,7 +88,7 @@ def collect():
                 "solution/witness/%s differs from tests/grader/%s" % (name, name)
             )
     diff = shared_rules.differences(
-        grader / "rules.py", TASK_ROOT / "environment" / "tools" / "check.py"
+        grader / "rules.py", TASK_ROOT / "checks" / "check.py"
     )
     if diff:
         raise SystemExit("check.py and rules.py differ in: %s" % ", ".join(diff))
