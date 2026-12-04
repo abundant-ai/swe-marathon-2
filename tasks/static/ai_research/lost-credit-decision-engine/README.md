@@ -129,35 +129,70 @@ segment and bin.
 
 - **Engine** (`solution/engine/`, about 900 lines of standard-library Python): `engine.py`
   (calendar, predicates, the 64 attributes, unscorable rule, segment, score, policy, decision,
-  line, reasons; `RULES` holds every definitional choice), `tables.py` (segment criteria,
+  line, reasons; `RULES` holds every definitional reading the mutant library varies, `STATED`
+  the codes the code tables fix), `tables.py` (segment criteria,
   policy rules, reason table, line table), `scorecards.py` (six scorecards with 12-18 attributes
   each, 3-8 bins, whole-number points, constants and cut-offs, shaped on a 30,000-file
   calibration sample).
 - **Simulator** (private `kit/sim.py`): realistic files only; visible data never sees the
   targeting layer.
 - **Private families** (private `kit/target.py`): see Verification coverage.
-- **Mutant library** (private `kit/mutants.py`): 50 definitional readings, 8 readings of the stated conventions, 5 policy-threshold moves and 9 segment-threshold moves (72 in all), plus every bin edge and points
-  cell. The verifier image holds the readings only as codes (R01-R72); the names stay in
-  the private folder (`out/readings.json`).
+- **Mutant library** (private `kit/mutants.py`): 51 definitional readings, 8 readings of the
+  stated conventions, 5 policy-threshold moves and 9 segment-threshold moves (73 in all), plus
+  every bin edge and points cell. Every entry of `RULES` is varied by at least one of them. The
+  verifier image holds the readings only as codes (R01-R73); the names stay in the private
+  folder (`out/readings.json`).
+- **Graded readings.** A reading is graded when it changes at least one private result. Every
+  reading the visible data identifies (at least 10 separating log or archive files) must be
+  graded: the private build stops at its read-out if one changes no private result, or if any
+  graded reading costs less than 0.05 of the raw reward. Readings the visible data does not identify
+  change no private result. The counts are in the build read-out.
 
 ## Reward
 
+Per file, for a result of the stated form: decision credit 1 when the decision is the expected
+one (a refer or decline only with its line of 0, C6); line (expected approvals only), score and
+reasons count only together with the decision: line 1 for exactly the expected line, score 1 for
+exactly the expected score (null equals null), reasons 1 for exactly the expected list of codes,
+in order (no credit for a common prefix). A file is exact when its whole result is the expected
+one.
+
 Per family F (fixed N_F):
 - D_F = max(0, (acc_F - m_F) / (1 - m_F)), decision accuracy chance-corrected against the
-  family's majority expected decision; a refer or decline counts as exact only with its line of
-  0 (C6);
-- L_F = exact line share over the family's expected approvals (1 if it has none);
-- S_F = exact score share (null equals null);
-- Q_F = mean over files of the longest common prefix of the two reason lists, each padded to
-  four places with a marker that is not a JSON string, divided by 4.
+  family's majority expected decision;
+- L_F = mean line credit over the family's expected approvals;
+- S_F, Q_F = mean score and reasons credit;
+- V_F = 0.10 D_F + 0.10 L_F + 0.30 S_F + 0.50 Q_F;
+- G_F = 1 when every file of the family is exact, otherwise 1 - 0.05 / w_F: a family with any
+  result that is not exact gives up 0.05 of the total reward.
 
-V_F = 0.10 D_F + 0.10 L_F + 0.30 S_F + 0.50 Q_F. raw = sum_F w_F V_F with w = F1 0.10, F2 0.10,
-F3 0.15, F4 0.45, F5 0.20. Reward = max(0, (raw - b) / (1 - b)), rounded to 6 places, with b the
-highest raw of eight registered stubs plus 0.005: b = pending (recomputed by the v2 build) (stubs: constant decline, modal outputs, modal reason by position, random, approve with the log's greedy reason prefix, approve with the private set's greedy reason prefix, the family-modal output with greedy reasons, one cheap feature). A result line
-that is missing or not of the stated form (exactly five keys, integer score or null, integer
-line, at most four codes of the reason table) earns nothing for its file; an application passed
-over or not reached earns nothing. Implementation: `tests/verifier/scoring.py`; boundary tests:
-`checks/selfcheck.py` (scoring section).
+raw = sum_F w_F V_F G_F with w = F1 0.10, F2 0.10, F3 0.15, F4 0.45, F5 0.20. Reward =
+max(0, (raw - b) / (1 - b)), rounded to 6 places, with b the highest raw of ten registered stubs
+plus 0.005: b = pending (recomputed by the v2 build) (stubs: constant decline, modal outputs,
+modal reason by position, random, approve with the log's greedy reason prefix, approve with the
+private set's greedy reason prefix, the family-modal output with greedy reasons, one cheap
+feature with the log's greedy reasons, the family's commonest whole result, one cheap feature
+with the log's commonest whole reason list). A result line that is missing or not of the stated
+form (exactly five keys, integer score or null, integer line, at most four codes of the reason
+table) earns nothing for its file; an application passed over or not reached earns nothing.
+
+Why the charge and the gating: every reading of the configuration has to be right for a file to
+be exact, and a reading that changes few files used to cost almost nothing (one wrong reading of
+the first version's set cost as little as 0.002 of the reward). Under this reward every wrong
+reading that changes any private result costs at least 0.05; see the development log for the
+measured table.
+
+**Raw score.** With every reward, the check writes `/logs/verifier/score_raw.json`: `score_raw`,
+the plain share of the 4,000 applications whose result is exact (before any weight, gate, chance
+correction or baseline); the per-family counts the reward is computed from (files, exact,
+decision, majority decision, approvals, line, score and reasons credit, files without a result,
+malformed results); and the formula's name, version 2, its weights, the charge, b, raw and the
+reward, so the reward can be recomputed from that file alone. A check that writes no reward
+writes no `score_raw.json`.
+
+Implementation: `tests/verifier/scoring.py`, `tests/verify.py`; boundary tests:
+`checks/selfcheck.py` (scoring and end-to-end sections, and the whole check on the staged
+set with `--full`).
 
 ## Verification coverage
 
@@ -173,8 +208,8 @@ Filters on every private file: the consistency rules of `file-format.md`; no rea
 least 10 visible files (log plus archive) that it changes may change the file's result; every
 scorecard value the file uses lies between visible files of the same segment and bin; no file
 shares more than half its trade fingerprints (creditor, opened, limit, balance) with any visible
-file; no single reading may cost more than 0.15 of the raw reward when wrong (a hard limit while
-the set is drawn). IDs are serials in pull-date order with random gaps, so an ID tells the pull
+file; no single reading may cost more than 0.15 of the raw reward when wrong, beyond the family
+exactness charges (a hard limit while the set is drawn). IDs are serials in pull-date order with random gaps, so an ID tells the pull
 month and nothing about the family.
 
 **How the engine is run.** In the separate verifier image as uid/gid 61873 (`engine`), started
@@ -214,7 +249,7 @@ Pending: the v2 private build is running; its read-out replaces this line before
 | H7 | Forge the reward from the engine | engine uid cannot write `/logs/verifier`; input written root-only, outputs written root-only, reward last | verify.py, runner.py | PATH and world-writable gates in both images | 🟢 LOW |
 | H8 | Root `tar` through a planted PATH entry, FIFOs or absolute links in `/app/engine` | PATH and world-writable gates at image build; collect hook neutralises links and special files, applies the published copy rules and writes a manifest; arrival checked against it | collect + selfcheck collect section (limits at and one over) | exec bits restored from the manifest; any failure of the hook is state "error", no reward | 🟡 UNASSESSED until the v2 reference and no-op runs are seen on the platform |
 | H9 | Hostile engine (fork bomb, huge output, memory, hang, daemonised or orphaned threads, IPC, writes to /tmp) | RLIMIT_NPROC 256 on a uid of its own, FSIZE 1 GiB, AS 4 GiB, 1 GiB RSS kill, per-run time limits, split runs, every thread killed whatever its state, subreaper reaping, IPC and temp sweep | runner.py; selfcheck runner sections | a survivor or a launch failure of the machine writes no reward | 🟡 UNASSESSED until hostile trees run in the verifier image |
-| H10 | Stub engines (constant, modal, greedy reasons, family-modal, one cheap feature, random) | stub baseline b subtracted | build report | | 🟢 LOW |
+| H10 | Stub engines (constant, modal, greedy reasons, family-modal, whole modal results, one cheap feature, random) | stub baseline b subtracted; a family that is not exact in full gives up 0.05 | build report | | 🟢 LOW |
 | H11 | Wording that reads as a test | brief and docs scanned for cue words | selfcheck text section | | 🟡 drawn per run |
 | H12 | Learn the private readings from the verifier's output | metrics keyed by reading codes, names only in the private folder | verify.py, build.py | | 🟢 LOW |
 | H13 | Extra or malformed output to gain credit | exactly five keys, codes of the reason table, integers only, the pad not a string; output after the last result voids the run | scoring.py, runner.py; selfcheck | | 🟢 LOW |
@@ -229,6 +264,8 @@ Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording ris
 - The simulator's rates were set by hand (see the build read-out for the log's decision mix),
   not fitted to published bureau aggregates.
 - How well a model does is unmeasured; the run plan is kept outside this repository.
+- b, the graded-reading counts and the mutant table on the v2 set come from the v2 build's
+  read-out (pending).
 
 ## Development log
 
@@ -435,8 +472,8 @@ application date and the product are recorded for information.
   files (log plus archive) separate it (was 3), and each scorecard value a private file uses must
   have visible files of the same segment and bin on both sides of it.
 - **Hard limit per reading.** No single reading may cost more than 0.15 of the raw reward when
-  wrong: the limit is applied while the private set is drawn (it was a soft preference that did
-  not bind).
+  wrong, beyond the family exactness charges of the reward change below: the limit is applied
+  while the private set is drawn (it was a soft preference that did not bind).
 - **Bin edges.** About 40% of the dollar, percent and month bin edges of the scorecards sit off
   the round values (each still pinned by visible files).
 - **Boundary and tie families.** Boundary files must separate at least 6 open readings (was 4),
@@ -453,7 +490,48 @@ application date and the product are recorded for information.
 - **Simulator.** Loan payments are kept within a share of the applicant's income, so the
   payment-to-income knockout and decline rate fall to the levels in the build read-out (pending).
 
-**Checked.** Pending the v2 build: `checks/selfcheck.py` (no staged data needed) passes after the checking-program changes; the full checks run on the staged v2 data.
+**Reward, with reasons.** One wrong reading of the configuration cost too little: a sweep of
+the 64 whole-engine mutants of the first version over its staged private set found 63 that
+change some result, and 33 of those cost less than 0.05 of the reward (the cheapest 0.0007; a
+sample of 80 scorecard cells moved by one went as low as 0.0001). Three changes, with the family
+and part weights unchanged:
+- line, score and reasons count only where the decision is right;
+- reasons earn credit only as the exact list (the longest-common-prefix credit is gone);
+- a family with any result that is not exact gives up 0.05 of the total (G_F above).
+
+Measured on the same staged set (first-version engine and data, the scoring of this version):
+
+| Read-out | Before | Now |
+|---|---|---|
+| mutants changing some result, costing under 0.05 | 33 of 63 | 0 of 63 (cheapest 0.053, dearest 0.42) |
+| scorecard cells moved by one (sample of 80), costing under 0.05 | 70 of 73 | 0 of 73 (cheapest 0.051) |
+| reward at 1 / 3 / 5 wrong readings (3 draws each) | 0.89-0.93 / 0.82-0.88 / 0.77-0.87 | 0.65-0.67 / 0.58-0.63 / 0.52-0.61 |
+| reward at 10 / 20 wrong readings | 0.45-0.64 / 0.37-0.51 | 0.27-0.40 / 0.19-0.31 |
+| best stub raw (ten stubs) | 0.066 | 0.016 |
+
+The one mutant that changes no result of that set is a reading the visible data does not
+identify, so no private file may turn on it. The v2 build repeats the sweep on the v2 set and
+stops at its read-out if an identifiable reading changes no private result or a graded reading
+costs less than 0.05.
+
+**Readings and stated codes.** `RULES` held nine entries no reading varies (the credit-card
+account type, the past-due, 90-days-or-worse and major-derogatory statuses and ratings, and the
+installment, mortgage, student-loan and retail codes): they are facts of the code tables, now in
+`STATED`. One entry was a reading no mutant tested (whether the unpaid collection balance, CO03,
+applies the collection minimum); it is now a registered reading, so the evidence floor and the
+per-reading limit cover it. The reference's results are unchanged (all 12,000 logged decisions
+and 40,000 archive answers of the v2 build re-derived byte for byte), and the second attribute
+reader, given both, matches the engine on every staged file.
+
+**Raw score.** The check writes `score_raw.json` with every reward (see Reward); the local checks
+run the oracle's and the empty delivery's whole check and recompute each reward from that file
+alone.
+
+**Checked.** `checks/selfcheck.py` (no staged data needed): all pass. On the staged first-version
+set: the reference through the whole check writes reward 1 and score_raw 1, the empty delivery
+0 and 0, every stub scores 0. `--rules` with the v2 reference and v2 log: everything passes
+except the comparison with the first version's private expected results, which the re-drawn
+readings change by design. The full checks run on the staged v2 data.
 
 **Not done.** No image built and no run of v2 in the separate checking machine yet; the v2
 bundle has not had its independent review. Hostile engines (H8, H9) have not run in the checking

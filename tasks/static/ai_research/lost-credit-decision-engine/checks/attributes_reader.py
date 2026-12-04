@@ -2,8 +2,8 @@
 model-2019.md and from file-format.md, without the reference engine's code.
 
 Which trades and records each attribute counts is a reading of its one-line description; every
-such choice is a parameter (`choices`, keyed as the engine's RULES are keyed), so the same reader
-can be held against the engine's choices, whatever they are. Dates are datetime.date values and
+such choice is a parameter (`choices`, keyed as the engine's RULES and STATED are keyed), so the
+same reader can be held against the engine's choices, whatever they are. Dates are datetime.date values and
 percentages are exact fractions, unlike the engine's integer arithmetic.
 """
 

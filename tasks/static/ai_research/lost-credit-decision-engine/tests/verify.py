@@ -10,6 +10,11 @@ Candidate failures (no engine, a missing `decide`, crashes, hangs, wrong or malf
 are results. A failure of the check itself (no manifest, a manifest the working machine could
 not finish, an engine that did not arrive as it was listed, missing private data, a process that
 could not be started or ended) leaves no reward and exits non-zero.
+
+Every check that writes a reward also writes score_raw.json beside it: the share of applications
+whose result is exact, the plain per-family counts the reward is computed from, and the name and
+version of the reward's formula with its constants, so the reward can be recomputed from that
+file alone. A check that writes no reward writes no score_raw.json.
 """
 
 from __future__ import annotations
@@ -30,7 +35,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verifier import runner, scoring
 
 LOGS = Path("/logs/verifier")
-OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "evaluation-error.txt")
+OUTPUTS = (
+    "reward.txt",
+    "reward.json",
+    "score_raw.json",
+    "metrics.json",
+    "evaluation-error.txt",
+)
+# written with the reward, removed with it
+REWARD_FILES = ("reward.txt", "reward.json", "score_raw.json")
 TREE = Path("/app/engine")
 MANIFEST = Path("/var/lib/engine-collect/out/manifest.json")
 PRIVATE = Path("/tests/private")
@@ -138,7 +151,57 @@ def install(entries: list, src: Path, dest_root: Path) -> None:
 def per_file_value(gold: dict, got) -> float:
     p = scoring.file_parts(gold, got)
     line = p["line"] if p["line"] is not None else p["decision"]
-    return 0.1 * p["decision"] + 0.1 * line + 0.3 * p["score"] + 0.5 * p["reasons"]
+    w = scoring.PART_WEIGHTS
+    return (
+        w["decision"] * p["decision"]
+        + w["line"] * line
+        + w["score"] * p["score"]
+        + w["reasons"] * p["reasons"]
+    )
+
+
+def score_raw_record(
+    scored: dict, b: float, value: float, results: list, ids: list, fams: list
+) -> dict:
+    """The raw score and everything needed to recompute the reward from it."""
+    counts = {f: dict(c, no_result=0, malformed=0) for f, c in scored["counts"].items()}
+    for r, i, f in zip(results, ids, fams):
+        if r is None:
+            counts[f]["no_result"] += 1
+        elif not scoring.valid(r, i):
+            counts[f]["malformed"] += 1
+    total = {
+        k: sum(c[k] for c in counts.values())
+        for k in (
+            "files",
+            "exact",
+            "decision",
+            "approvals",
+            "line",
+            "score",
+            "reasons",
+            "no_result",
+            "malformed",
+        )
+    }
+    return {
+        "score_raw": round(scored["score_raw"], 6),
+        "cases_passed": total["exact"],
+        "cases_total": total["files"],
+        "case": "one private application; passed when its result line equals the expected "
+        "result in every field (no_result: no line, or one that did not decode to this "
+        "application's object; malformed: this application's object, not of the stated form)",
+        "counts": {"families": counts, "all": total},
+        "formula": {
+            **scoring.FORMULA,
+            "family_weights": scoring.FAMILY_WEIGHTS,
+            "part_weights": scoring.PART_WEIGHTS,
+            "exact_charge": scoring.EXACT_CHARGE,
+            "stub_baseline": b,
+            "raw": round(scored["raw"], 6),
+            "reward": value,
+        },
+    }
 
 
 def main() -> int:
@@ -196,7 +259,9 @@ def main() -> int:
             f: {k: (round(v, 6) if isinstance(v, float) else v) for k, v in fv.items()}
             for f, fv in scored["families"].items()
         },
+        "score_raw": round(scored["score_raw"], 6),
         "weights": scoring.FAMILY_WEIGHTS,
+        "exact_charge": scoring.EXACT_CHARGE,
         "delivered": delivered,
         "runs": run_record,
         "results_missing": sum(1 for r in results if r is None),
@@ -209,6 +274,10 @@ def main() -> int:
         },
         "seconds": round(time.time() - started, 1),
     }
+    write_output(
+        "score_raw.json",
+        json.dumps(score_raw_record(scored, b, value, results, ids, fams), indent=1),
+    )
     write_output("metrics.json", json.dumps(metrics, indent=1))
     write_output("reward.txt", f"{value}\n")
     return 0
@@ -219,7 +288,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except Exception as exc:  # noqa: BLE001 - a failure of the check leaves no reward
         try:
-            for name in ("reward.txt", "reward.json"):
+            for name in REWARD_FILES:
                 path = LOGS / name
                 if path.exists() or path.is_symlink():
                     path.unlink()

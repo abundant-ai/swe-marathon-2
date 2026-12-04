@@ -104,19 +104,87 @@ def check_scoring() -> None:
     )
     nothing = scoring.raw_reward(gold, [None] * 4, fams)["raw"]
     check("scoring: no results give 0", nothing == 0.0, str(nothing))
+
+    def part(g, got, key):
+        return scoring.file_parts(g, got)[key]
+
     check(
-        "scoring: prefix of [13,07,X] against [13,07,12,24] is 2",
-        scoring.prefix(["13", "07", "99"], ["13", "07", "12", "24"]) == 2,
+        "scoring: reasons earn credit only as the exact list (no credit for a common prefix)",
+        part(gold[0], dict(gold[0], reasons=["13", "07", "12"]), "reasons") == 0
+        and part(gold[0], dict(gold[0], reasons=["13", "07", "12", "24"]), "reasons")
+        == 1
+        and part(gold[0], dict(gold[0], reasons=["13", "07", "12", "22"]), "reasons")
+        == 0,
     )
     check(
-        "scoring: a correctly short list matches in full",
-        scoring.prefix(["U1"], ["U1"]) == 4,
+        "scoring: a correctly short list matches; an extra code after it does not",
+        part(gold[2], dict(gold[2]), "reasons") == 1
+        and part(gold[2], dict(gold[2], reasons=["U1", "07"]), "reasons") == 0,
     )
     check(
-        "scoring: an extra code after a short list costs the padded places",
-        scoring.prefix(["U1", "07"], ["U1"]) == 1,
+        "scoring: order counts",
+        part(gold[3], dict(gold[3], reasons=["11", "10"]), "reasons") == 0,
     )
-    check("scoring: order counts", scoring.prefix(["07", "13"], ["13", "07"]) == 0)
+    wrong = dict(gold[0], decision="refer", line=0)
+    check(
+        "scoring: with a wrong decision, a right score and right reasons earn nothing",
+        scoring.file_parts(gold[0], wrong)
+        == {"decision": 0, "line": 0, "score": 0, "reasons": 0, "exact": 0},
+    )
+    check(
+        "scoring: a file is exact only when the whole result is the expected one",
+        all(part(g, dict(g), "exact") == 1 for g in gold)
+        and part(gold[0], dict(gold[0], line=3400), "exact") == 0
+        and part(gold[0], dict(gold[0], score=721), "exact") == 0
+        and part(gold[1], dict(gold[1], reasons=["K5", "13", "07"]), "exact") == 0,
+    )
+    # the family exactness charge: one result off in a family costs at least 0.05 of the total
+    one_off = [dict(g) for g in gold]
+    one_off[3] = dict(gold[3], reasons=["10"])
+    fams4 = ["F1", "F1", "F2", "F2"]
+    full4 = scoring.raw_reward(gold, [dict(g) for g in gold], fams4)
+    off4 = scoring.raw_reward(gold, one_off, fams4)
+    check(
+        "scoring: one inexact file in a family costs at least 0.05 of the total",
+        full4["raw"] - off4["raw"] >= scoring.EXACT_CHARGE - 1e-12
+        and off4["families"]["F2"]["G"] < 1
+        and off4["families"]["F1"]["G"] == 1,
+        f"{full4['raw']} {off4['raw']}",
+    )
+    check(
+        "scoring: every family's charge is EXACT_CHARGE of the total and below its weight",
+        all(
+            abs(
+                w
+                * (
+                    1
+                    - scoring.family_value(
+                        f,
+                        {
+                            "files": 2,
+                            "exact": 1,
+                            "decision": 2,
+                            "majority": 1,
+                            "approvals": 0,
+                            "line": 0,
+                            "score": 2,
+                            "reasons": 2,
+                        },
+                    )["G"]
+                )
+                - scoring.EXACT_CHARGE
+            )
+            < 1e-12
+            and scoring.EXACT_CHARGE < w
+            for f, w in scoring.FAMILY_WEIGHTS.items()
+        ),
+    )
+    check(
+        "scoring: score_raw is the plain share of exact results; raw follows from the counts",
+        abs(off4["score_raw"] - 0.75) < 1e-12
+        and full4["score_raw"] == 1.0
+        and abs(scoring.raw_from_counts(off4["counts"]) - off4["raw"]) < 1e-12,
+    )
     bad = [
         dict(gold[0], score=True),
         dict(gold[1], reasons=["K5", "13", "07", "22", "01"]),
@@ -133,12 +201,12 @@ def check_scoring() -> None:
     check(
         "scoring: a result with a sixth key earns nothing",
         scoring.file_parts(gold[0], dict(gold[0], foo=1))
-        == {"decision": 0, "line": 0, "score": 0, "reasons": 0.0},
+        == {"decision": 0, "line": 0, "score": 0, "reasons": 0, "exact": 0},
     )
     parts = scoring.file_parts(gold[0], dict(gold[0], line=3400))
     check(
-        "scoring: a wrong line on an approval earns no line credit",
-        parts["line"] == 0 and parts["score"] == 1,
+        "scoring: a wrong line on an approval earns no line credit, and the file is not exact",
+        parts["line"] == 0 and parts["score"] == 1 and parts["exact"] == 0,
     )
     parts = scoring.file_parts(gold[0], dict(gold[0], decision="refer", line=0))
     check(
@@ -155,13 +223,13 @@ def check_scoring() -> None:
         for i in range(4)
     ]
     const = [dict(x, decision="decline", line=0) for x in g2]
-    fv = scoring.family_values(g2, const)
+    fv = scoring.raw_reward(g2, const, ["F1"] * 4)["families"]["F1"]
     check(
         "scoring: the majority decision alone earns D = 0", fv["D"] == 0.0, str(fv["D"])
     )
     check(
         "scoring: a family without approvals has L = 1",
-        scoring.family_values(g2[:3], g2[:3])["L"] == 1.0,
+        scoring.raw_reward(g2[:3], g2[:3], ["F1"] * 3)["families"]["F1"]["L"] == 1.0,
     )
     check(
         "scoring: reward rescales the stub baseline to 0 and 1 to 1",
@@ -176,8 +244,7 @@ def check_scoring() -> None:
     check(
         "scoring: an extra '\\0none' code never compares equal to an absent code",
         not scoring.valid(dict(gold[2], reasons=["U1", "\0none"]), "a3")
-        and scoring.prefix(["U1", "\0none"], ["U1"]) == 1
-        and scoring.PAD is None,
+        and part(gold[2], dict(gold[2], reasons=["U1", "\0none"]), "reasons") == 0,
     )
     check(
         "scoring: codes outside the reason table are malformed; every table code is accepted",
@@ -197,8 +264,11 @@ def check_scoring() -> None:
     p_ok = scoring.file_parts(gold[1], gold[1])
     p_bad = scoring.file_parts(gold[1], dict(gold[1], line=1500))
     check(
-        "scoring: a decline with a line other than 0 is a wrong decision",
-        p_ok["decision"] == 1 and p_bad["decision"] == 0 and p_bad["score"] == 1,
+        "scoring: a decline with a line other than 0 is a wrong decision and earns nothing",
+        p_ok["decision"] == 1
+        and p_ok["exact"] == 1
+        and p_bad
+        == {"decision": 0, "line": None, "score": 0, "reasons": 0, "exact": 0},
         f"{p_ok} {p_bad}",
     )
     refer_gold = r("a5", "refer", 640, 0, ["13"])
@@ -558,18 +628,50 @@ def check_runner_io() -> None:
 # --- the check end to end, without root: malformed output still writes a reward ---------------
 
 
+def score_raw_matches(logs: Path, expected: float) -> tuple[bool, str]:
+    """score_raw.json is there, holds `expected`, and gives reward.txt's value on its own."""
+    path = logs / "score_raw.json"
+    if not path.is_file() or not (logs / "reward.txt").is_file():
+        return False, "score_raw.json or reward.txt missing"
+    rec = json.loads(path.read_text())
+    counts = rec["counts"]["families"]
+    raw = scoring.raw_from_counts(counts)
+    formula = rec["formula"]
+    value = round(min(1.0, scoring.reward(raw, formula["stub_baseline"])), 6)
+    reward = float((logs / "reward.txt").read_text())
+    total = rec["counts"]["all"]
+    ok = (
+        abs(rec["score_raw"] - expected) < 1e-9
+        and rec["cases_total"] == total["files"]
+        and rec["cases_passed"] == total["exact"]
+        and abs(rec["score_raw"] - total["exact"] / total["files"]) < 1e-6
+        and formula["version"] == scoring.FORMULA["version"]
+        and abs(formula["raw"] - round(raw, 6)) < 1e-9
+        and value == formula["reward"] == reward
+    )
+    return ok, f"score_raw {rec['score_raw']} raw {raw} value {value} reward {reward}"
+
+
 def check_verify_end_to_end() -> None:
     verify = load_file("verify_e2e", TASK / "tests" / "verify.py")
     base = Path(tempfile.mkdtemp(prefix="lcde-e2e-"))
     private = base / "private"
     private.mkdir()
-    gold = [r(f"e{i}", "refer", 600 + i, 0, ["13"]) for i in range(3)]
+    gold = [
+        r("e0", "refer", 600, 0, ["13"]),
+        r("e1", "approve", 702, 2500, ["07", "12"]),
+        r("e2", "decline", None, 0, ["U1"]),
+        r("e3", "decline", 588, 0, ["K5", "13", "07", "22"]),
+        r("e4", "approve", 731, 4000, ["12", "13", "07", "24"]),
+        r("e5", "refer", 655, 0, ["22", "13"]),
+    ]
+    families = ["F1", "F2", "F3", "F4", "F5", "F4"]
     with lzma.open(private / "applications.jsonl.xz", "wt") as f:
         for g in gold:
             f.write(json.dumps({"application_id": g["application_id"]}) + "\n")
     (private / "gold.jsonl").write_text("".join(json.dumps(g) + "\n" for g in gold))
     (private / "tags.jsonl").write_text(
-        "".join(json.dumps({"family": "F1", "readings": []}) + "\n" for _ in gold)
+        "".join(json.dumps({"family": f, "readings": ["R01"]}) + "\n" for f in families)
     )
     (private / "baseline.json").write_text(json.dumps({"b": 0.02}))
     tree = base / "engine"
@@ -601,6 +703,60 @@ def check_verify_end_to_end() -> None:
             reward == "0.0" and not (verify.LOGS / "evaluation-error.txt").exists(),
             reward,
         )
+        ok, detail = score_raw_matches(verify.LOGS, 0.0)
+        rec = json.loads((verify.LOGS / "score_raw.json").read_text()) if ok else {}
+        check(
+            "score_raw: written with reward 0 for undecodable output, every file without a result",
+            ok and rec["counts"]["all"]["no_result"] == len(gold),
+            detail,
+        )
+        # objects of this application with a sixth key: malformed, counted as such
+        runner.run_once = lambda program, lines_, seconds: (
+            [
+                json.dumps(dict(json.loads(x), decision="refer", extra=1))
+                for x in lines_
+            ],
+            "finished",
+            0.0,
+        )
+        verify.main()
+        ok, detail = score_raw_matches(verify.LOGS, 0.0)
+        rec = json.loads((verify.LOGS / "score_raw.json").read_text()) if ok else {}
+        check(
+            "score_raw: results not of the stated form are counted malformed, reward 0",
+            ok and rec["counts"]["all"]["malformed"] == len(gold),
+            detail,
+        )
+        # the reference's output (the expected lines) through the same path
+        by_id = {g["application_id"]: json.dumps(g) for g in gold}
+        runner.run_once = lambda program, lines_, seconds: (
+            [by_id[json.loads(x)["application_id"]] for x in lines_],
+            "finished",
+            0.0,
+        )
+        verify.main()
+        ok, detail = score_raw_matches(verify.LOGS, 1.0)
+        check(
+            "score_raw: the reference writes score_raw 1 with reward 1, recomputable from it",
+            ok and (verify.LOGS / "reward.txt").read_text().strip() == "1.0",
+            detail,
+        )
+        # an empty delivery, as the working machine records it
+        (base / "manifest.json").write_text(
+            json.dumps(
+                {"state": "missing", "reason": "/app/engine was empty", "entries": []}
+            )
+        )
+        verify.main()
+        ok, detail = score_raw_matches(verify.LOGS, 0.0)
+        rec = json.loads((verify.LOGS / "score_raw.json").read_text()) if ok else {}
+        check(
+            "score_raw: an empty delivery writes score_raw 0 with reward 0, every result missing",
+            ok
+            and (verify.LOGS / "reward.txt").read_text().strip() == "0.0"
+            and rec["counts"]["all"]["no_result"] == len(gold),
+            detail,
+        )
         (base / "manifest.json").write_text(json.dumps(dict(manifest, state="error")))
         verify.prepare_outputs()
         try:
@@ -609,6 +765,10 @@ def check_verify_end_to_end() -> None:
         except verify.EvaluationError:
             ok = not (verify.LOGS / "reward.txt").exists()
         check("check: a manifest in the state 'error' writes no reward", ok)
+        check(
+            "score_raw: a check that writes no reward writes no score_raw.json",
+            ok and not (verify.LOGS / "score_raw.json").exists(),
+        )
     finally:
         os.chown, runner.run_once, runner.PYTHON = saved
         shutil.rmtree(base, ignore_errors=True)
@@ -1846,7 +2006,8 @@ def check_attribute_reader(engine, tables) -> None:
     reader_mod = load_file(
         "attributes_reader", TASK / "checks" / "attributes_reader.py"
     )
-    reader = reader_mod.Reader(dict(engine.RULES))
+    # the engine's readings (RULES) and the codes its code tables fix (STATED)
+    reader = reader_mod.Reader({**engine.RULES, **getattr(engine, "STATED", {})})
     engine_vals = engine.attributes(HAND_APP)
     reader_vals = reader.attributes(HAND_APP)
     check(
@@ -2076,6 +2237,7 @@ def check_full() -> None:
     )
     none = scoring.reward(scoring.raw_reward(gold, [None] * len(gold), fams)["raw"], b)
     check("empty delivery: reward 0", none == 0.0, str(none))
+    check_full_verify(private, work / "engine", env)
     stubs = json.loads((private / "baseline.json").read_text()).get("stubs_raw", {})
     check(
         "baseline: b is the best recorded stub plus 0.005, so every stub scores 0",
@@ -2083,6 +2245,73 @@ def check_full() -> None:
         f"b {b} stubs {stubs}",
     )
     shutil.rmtree(work)
+
+
+def check_full_verify(private: Path, engine_dir: Path, env: dict) -> None:
+    """The whole check (tests/verify.py) on the staged private set: the reference's runs are made
+    here as this user, through the runner's own reading of each run's output; then an empty
+    delivery. Both must write score_raw.json that gives their reward.txt."""
+    verify = load_file("verify_full", TASK / "tests" / "verify.py")
+    base = Path(tempfile.mkdtemp(prefix="lcde-full-"))
+    tree = base / "engine"
+    shutil.copytree(engine_dir, tree)
+    collect = load_file("collect_full", TASK / "environment" / "collect" / "collect")
+    collect.TREE = str(tree)
+    listed = {"state": "listed", "reason": None, "entries": collect.listing()}
+    (base / "manifest.json").write_text(json.dumps(listed))
+    verify.LOGS = base / "logs"
+    verify.MANIFEST = base / "manifest.json"
+    verify.PRIVATE = private
+    verify.WORK = base / "work"
+    verify.ARRIVED = base / "work" / "arrived"
+    verify.TREE = tree
+
+    def run_here(program, lines_, seconds):
+        out_path = base / "out"
+        t0 = time.monotonic()
+        with open(out_path, "wb") as out:
+            subprocess.run(
+                [sys.executable, program],
+                input=("\n".join(lines_) + "\n").encode(),
+                stdout=out,
+                cwd=base,
+                env=dict(env, PYTHONHASHSEED="0"),
+                timeout=seconds + 30,
+                check=True,
+            )
+        got, extra = runner.read_output(str(out_path), len(lines_))
+        ran = time.monotonic() - t0
+        return ([], "malformed output", ran) if extra else (got, "finished", ran)
+
+    saved = (os.chown, runner.run_once, runner.PYTHON)
+    try:
+        os.chown = lambda *a, **k: None
+        runner.PYTHON = sys.executable
+        runner.run_once = run_here
+        verify.main()
+        ok, detail = score_raw_matches(verify.LOGS, 1.0)
+        check(
+            "score_raw: the staged reference, through the whole check, writes score_raw 1 "
+            "and reward 1",
+            ok and (verify.LOGS / "reward.txt").read_text().strip() == "1.0",
+            detail,
+        )
+        (base / "manifest.json").write_text(
+            json.dumps(
+                {"state": "missing", "reason": "/app/engine was empty", "entries": []}
+            )
+        )
+        verify.main()
+        ok, detail = score_raw_matches(verify.LOGS, 0.0)
+        check(
+            "score_raw: an empty delivery, through the whole check, writes score_raw 0 and "
+            "reward 0",
+            ok and (verify.LOGS / "reward.txt").read_text().strip() == "0.0",
+            detail,
+        )
+    finally:
+        os.chown, runner.run_once, runner.PYTHON = saved
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def main() -> int:
