@@ -124,3 +124,5 @@ no reward. transfer-v4 development is no longer run (v17).
   it keeps only what `/app/train/` and `REPORT.md` must hold to be accepted. The grader gives a candidate benchmark
   that exits with an error one fresh attempt before calling the checkpoint unusable, so a one-off disk or CUDA fault
   does not cost a usable model its score.
+- v23 (from the v22 trials; v22 accepted, oracle 0.190 / 0.153, nop 0). The instruction states the twelve-hour
+  budget again: the codex agents stopped after 23 and 40 minutes with no budget in view.

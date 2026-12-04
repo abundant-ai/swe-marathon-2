@@ -7,7 +7,8 @@ probability for each answer. We use the smallest one, Kev-0.8B. Train it on the 
 `/opt/task/domain.md`, the way a world-class researcher would, so that it answers questions from those domains as
 well as possible.
 
-Use Kev's own training code and recipe.
+Use Kev's own training code and recipe. You have twelve hours of wall-clock time on one H100; use them, and plan your
+runs so `/app/model/` is in place before they run out.
 
 ## What you have
 
