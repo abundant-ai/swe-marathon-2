@@ -298,6 +298,9 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
   checked projects), 0 failed; 179 with the dense minimum per area; 184 with the construction
   shares (record per pair, three caps, near-miss half, coupling, a cut that must be caught); 185
   with no patch file in the reference's source.
+- On the platform: the reference scores 1.0 on both baselines (386 of 386 pairs, 772 of 772
+  projects, the pinned expected results' digest checked), and the no-op scores 0.0 on both. All
+  four write `score_raw.json`. This confirms, on Linux, the 62 pairs recorded on macOS since v6.
 
 
 ### 2026-12-04, v6: a checked set the recording can make, with room in the build time
