@@ -2031,3 +2031,13 @@ Finished trials:
 Trials 4 of the ResNet-18 and `…-nostore` tasks (deepseek, three minutes,
 reward 1.0) are Oddish's own `verifier_explain` analysis jobs, not agent
 runs on the task.
+
+### 2026-12-04 (forty-fifth entry)
+
+At the author's request, one gpt-6.2-sol trial was submitted on task
+`…-resnet18-nostore`: the ResNet-18 agent task with the two changes of
+`…-nostore` (no part of the state allowance for stored examples, and the
+instruction's rule against keeping examples). The byte limit alone would
+not bind here, since one network-sized slot is about 45 MB, so the rule in
+the instruction is the only constraint on storage and the grader does not
+check it.
