@@ -137,7 +137,7 @@ def load_dataset(path: Path) -> Dataset:
     with np.load(path) as archive:
         train_y = archive["train_y"].astype(np.int64)
         return Dataset(
-            name=path.stem,
+            name=Path(path).stem,
             train_x=archive["train_x"],
             train_y=train_y,
             test_x=archive["test_x"],
