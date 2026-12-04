@@ -1,14 +1,18 @@
 #!/usr/bin/python3 -I
 """Prepare /app/rebuild to be copied, as root, once the user's work has ended.
 
-1. End every process of the user `dev`.
-2. Remove what a copy of the folder cannot carry: pipes, sockets, devices, and links that are
-   absolute, lead out of the folder or to a directory, or lead nowhere. A link to a file of
-   the folder stays.
+1. End every process of the user `dev` (found by the uids in /proc/PID/status, and with
+   kill(-1) run as that user), until none is left.
+2. Settle links: an absolute link to a place inside the folder becomes the equivalent relative
+   link; a link that leads out of the folder, nowhere, or round in a loop is removed. Relative
+   links inside the folder, to files or to directories, stay. Pipes, sockets and devices are
+   removed.
 3. If the folder holds more than 1 GiB, remove the intermediate output of Cargo builds
    (target/*/deps, incremental, build, .fingerprint), which the finished programs do not need.
-4. Record which files are executable in /app/rebuild/.delivered-modes.json, since a copy can
-   lose file modes.
+4. Write the record of what is to be copied (every regular file with its size and exec bit,
+   every link with its target, the total bytes) to /var/lib/noircheck-collect/manifest.json,
+   a root-only folder outside the user's reach. The checking machine compares the copied folder
+   with it and restores the exec bits from it.
 """
 
 import json
@@ -17,99 +21,188 @@ import pwd
 import shutil
 import signal
 import stat
+import subprocess
 import time
 
 TREE = "/app/rebuild"
-RECORD = os.path.join(TREE, ".delivered-modes.json")
+RECORD_DIR = "/var/lib/noircheck-collect"
+RECORD = os.path.join(RECORD_DIR, "manifest.json")
 LIMIT = 1 << 30
+USER = "dev"
+END_SECONDS = 30.0
 
 
-def end_user(uid):
-    for _ in range(20):
-        found = False
-        for pid in os.listdir("/proc"):
-            if pid.isdigit():
-                try:
-                    if os.stat("/proc/" + pid).st_uid == uid:
-                        found = True
-                        os.kill(int(pid), signal.SIGKILL)
-                except (FileNotFoundError, ProcessLookupError, PermissionError):
-                    pass
-        if not found:
+def _uids(pid):
+    try:
+        with open(f"/proc/{pid}/status", "rb") as f:
+            for line in f.read().split(b"\n"):
+                if line.startswith(b"Uid:"):
+                    return {int(x) for x in line.split()[1:]}
+    except (OSError, ValueError):
+        pass
+    return set()
+
+
+def _pids(uid):
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    return [int(n) for n in names if n.isdigit() and uid in _uids(n)]
+
+
+def end_user(pw):
+    """Kill every process of the user until none is left (bounded by END_SECONDS)."""
+    try:
+        subprocess.run(
+            ["/usr/bin/python3", "-I", "-S", "-c",
+             "import os, signal\ntry:\n os.kill(-1, signal.SIGKILL)\nexcept OSError:\n pass\n"],
+            user=pw.pw_uid,
+            group=pw.pw_gid,
+            extra_groups=[],
+            env={"PATH": "/usr/bin:/bin"},
+            cwd="/",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    deadline = time.monotonic() + END_SECONDS
+    while time.monotonic() < deadline:
+        pids = _pids(pw.pw_uid)
+        if not pids:
             return
-        time.sleep(0.1)
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(0.05)
 
 
-def inside(path):
+def inside(path, root):
     real = os.path.realpath(path)
-    return real == TREE or real.startswith(TREE + "/")
+    return real == root or real.startswith(root + "/")
 
 
-def sweep():
-    removed, executable, size = [], {}, 0
-    for dp, dns, fns in os.walk(TREE):
+def settle_link(path, root):
+    """True when the link stays (possibly rewritten as a relative link)."""
+    target = os.readlink(path)
+    if os.path.isabs(target) and inside(target, root) and os.path.exists(target):
+        rel = os.path.relpath(os.path.realpath(target), os.path.dirname(path))
+        os.unlink(path)
+        os.symlink(rel, path)
+    if not os.path.exists(path) or not inside(path, root):
+        os.unlink(path)
+        return False
+    return True
+
+
+def _remove(path):
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def sweep(root=TREE):
+    """Settle links and remove special files; return (removed, files, links, bytes)."""
+    removed, files, links, size = [], {}, {}, 0
+    for dp, dns, fns in os.walk(root):
         for n in list(dns) + fns:
             p = os.path.join(dp, n)
+            rel = os.path.relpath(p, root)
             try:
                 st = os.lstat(p)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                target = os.readlink(p)
-                if (
-                    os.path.isabs(target)
-                    or not inside(p)
-                    or not os.path.exists(p)
-                    or os.path.isdir(p)
-                ):
-                    os.unlink(p)
-                    removed.append(os.path.relpath(p, TREE))
+                if stat.S_ISLNK(st.st_mode):
+                    if settle_link(p, root):
+                        links[rel] = os.readlink(p)
+                    else:
+                        removed.append(rel)
                     if n in dns:
                         dns.remove(n)
-                continue
-            if stat.S_ISDIR(st.st_mode):
-                continue
-            if not stat.S_ISREG(st.st_mode):
-                os.unlink(p)
-                removed.append(os.path.relpath(p, TREE))
-                continue
-            size += st.st_size
-            if st.st_mode & 0o111:
-                executable[os.path.relpath(p, TREE)] = 1
-    return removed, executable, size
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    os.unlink(p)
+                    removed.append(rel)
+                    continue
+                size += st.st_size
+                files[rel] = {"size": st.st_size, "exec": 1 if st.st_mode & 0o111 else 0}
+            except OSError:
+                _remove(p)
+                removed.append(rel)
+                if n in dns:
+                    dns.remove(n)
+    return removed, files, links, size
 
 
-def trim_builds():
-    for dp, dns, _ in os.walk(TREE):
-        if os.path.basename(dp) == "target":
-            for profile in dns:
-                for sub in ("deps", "incremental", "build", ".fingerprint"):
-                    q = os.path.join(dp, profile, sub)
-                    if os.path.isdir(q) and not os.path.islink(q):
-                        shutil.rmtree(q, ignore_errors=True)
+def _real_dir(path):
+    """True when path and every component of it below / is a directory, not a link."""
+    parts = os.path.normpath(path).split(os.sep)
+    cur = os.sep
+    for part in parts:
+        if not part:
+            continue
+        cur = os.path.join(cur, part)
+        try:
+            if not stat.S_ISDIR(os.lstat(cur).st_mode):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def trim_builds(root=TREE):
+    for dp, dns, _ in os.walk(root):
+        if os.path.basename(dp) != "target":
+            continue
+        for profile in dns:
+            for sub in ("deps", "incremental", "build", ".fingerprint"):
+                q = os.path.join(dp, profile, sub)
+                if _real_dir(q):
+                    shutil.rmtree(q, ignore_errors=True)
+
+
+def write_record(record, path=RECORD):
+    if os.path.lexists(path):
+        _remove(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(record, f, sort_keys=True)
+
+
+def collect(root=TREE, record=RECORD):
+    record_dir = os.path.dirname(record)
+    os.makedirs(record_dir, mode=0o700, exist_ok=True)
+    os.chmod(record_dir, 0o700)
+    if not os.path.isdir(root) or os.path.islink(root):
+        write_record({"tree": False, "files": {}, "links": {}, "bytes": 0, "removed": []}, record)
+        return
+    removed, files, links, size = sweep(root)
+    if size > LIMIT:
+        trim_builds(root)
+        removed2, files, links, size = sweep(root)
+        removed += removed2
+    write_record(
+        {"tree": True, "files": files, "links": links, "bytes": size, "removed": removed[:1000]},
+        record,
+    )
 
 
 def main():
     try:
-        end_user(pwd.getpwnam("dev").pw_uid)
+        end_user(pwd.getpwnam(USER))
     except KeyError:
         pass
-    if not os.path.isdir(TREE) or os.path.islink(TREE):
-        return 0
-    if os.path.lexists(RECORD):
-        os.unlink(RECORD)
-    removed, executable, size = sweep()
-    if size > LIMIT:
-        trim_builds()
-        removed2, executable, size = sweep()
-        removed += removed2
-    with open(RECORD, "w") as f:
-        json.dump(
-            {"executable": executable, "removed": removed[:1000], "bytes": size},
-            f,
-            sort_keys=True,
-        )
-    os.chmod(RECORD, 0o644)
+    collect()
     return 0
 
 

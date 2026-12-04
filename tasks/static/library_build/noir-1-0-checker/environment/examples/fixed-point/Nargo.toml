@@ -1,6 +1,0 @@
-[package]
-name = "fixed_point"
-type = "lib"
-authors = [""]
-
-[dependencies]

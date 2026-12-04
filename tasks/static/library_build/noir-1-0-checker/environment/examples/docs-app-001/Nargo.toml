@@ -1,6 +1,0 @@
-[package]
-name = "docs_app_001"
-type = "bin"
-authors = [""]
-
-[dependencies]

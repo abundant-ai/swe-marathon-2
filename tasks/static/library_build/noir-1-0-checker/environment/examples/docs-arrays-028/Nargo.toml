@@ -1,6 +1,0 @@
-[package]
-name = "docs_arrays_028"
-type = "bin"
-authors = [""]
-
-[dependencies]

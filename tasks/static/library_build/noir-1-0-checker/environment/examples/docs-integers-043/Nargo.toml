@@ -1,6 +1,0 @@
-[package]
-name = "docs_integers_043"
-type = "bin"
-authors = [""]
-
-[dependencies]

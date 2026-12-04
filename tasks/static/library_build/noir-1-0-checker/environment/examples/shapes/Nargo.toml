@@ -1,6 +1,0 @@
-[package]
-name = "shapes"
-type = "lib"
-authors = [""]
-
-[dependencies]

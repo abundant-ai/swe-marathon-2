@@ -1,6 +1,0 @@
-[package]
-name = "zero_derive"
-type = "lib"
-authors = [""]
-
-[dependencies]

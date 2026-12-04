@@ -1,6 +1,0 @@
-[package]
-name = "docs_comments_012"
-type = "bin"
-authors = [""]
-
-[dependencies]

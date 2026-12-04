@@ -1,6 +1,0 @@
-[package]
-name = "docs_globals_070"
-type = "bin"
-authors = [""]
-
-[dependencies]

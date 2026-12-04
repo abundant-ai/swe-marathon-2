@@ -1,6 +1,0 @@
-[package]
-name = "docs_references_046"
-type = "bin"
-authors = [""]
-
-[dependencies]

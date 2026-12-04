@@ -1,8 +1,10 @@
 # The working machine: Debian bookworm with Rust 1.100.0, Python 3.11, Go and a C and C++
 # toolchain, the Noir 1.0.0 documentation and standard library, the example packages, and an
-# empty folder for the new checker. There is no Noir build of any kind in it.
+# empty folder for the new checker. There is no Noir build of any kind in it. The collect step
+# (run as root when the work ends) writes its record of /app/rebuild to the root-only folder
+# /var/lib/noircheck-collect.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
-FROM ${BASE_IMAGE}
+FROM --platform=linux/amd64 ${BASE_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
          python3 golang-go clang gcc g++ make libc6-dev \
@@ -20,8 +22,9 @@ COPY hooks/ /usr/local/lib/noircheck/
 # their parents may be writable by another user. The Rust image leaves /usr/local/cargo and its
 # bin directory writable by everyone; they are closed here, and the whole PATH is checked.
 RUN useradd --create-home --shell /bin/bash dev \
-    && mkdir -p /home/dev/.cargo /home/dev/go /app/rebuild \
+    && mkdir -p /home/dev/.cargo /home/dev/go /app/rebuild /var/lib/noircheck-collect \
     && chown -R dev:dev /home/dev /app/rebuild \
+    && chown root:root /var/lib/noircheck-collect && chmod 0700 /var/lib/noircheck-collect \
     && chmod -R go-w /usr/local/cargo \
     && chown -R root:root /app/docs /app/stdlib /app/examples /app/CHECKING.md /usr/local/lib/noircheck \
     && chmod -R a+rX,go-w /app/docs /app/stdlib /app/examples && chmod 0644 /app/CHECKING.md \

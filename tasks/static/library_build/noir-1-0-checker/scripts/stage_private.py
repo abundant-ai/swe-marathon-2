@@ -4,8 +4,10 @@ usage: stage_private.py CASES_DIR
 
 CASES_DIR holds pairs.jsonl and bigs.jsonl from the private case builder, kept outside this
 repository. Writes tests/private/units.jsonl.gz (deterministic bytes) and the fixed counts in
-tests/verifier/expected.json: expected diagnostics per family, units, graded units (a changed
-package or session check with something expected) and clean ones (nothing expected).
+tests/verifier/expected.json, as the checking program computes them (verify.count_units):
+expected weight per family (a session counts each distinct diagnostic once), all expected
+diagnostics, units, graded units (a changed package or session check with something expected)
+and clean ones (nothing expected).
 """
 
 import gzip
@@ -16,6 +18,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASK = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TASK, "tests"))
+import verify
+
 PAIRS = {
     "F0": 150,
     "F1": 110,
@@ -48,15 +53,6 @@ def main():
             units.extend(p)
     with open(os.path.join(src, "bigs.jsonl")) as f:
         units.extend(json.loads(line) for line in f)
-    counts, graded, clean = {}, 0, 0
-    for u in units:
-        golds = u["gold"] if u["shape"] == "session" else [u["gold"]]
-        for g in golds:
-            counts[u["family"]] = counts.get(u["family"], 0) + len(g)
-            if g:
-                graded += 1
-            else:
-                clean += 1
     for u in units:
         u.pop("edits", None)
     os.makedirs(os.path.join(TASK, "tests", "private"), exist_ok=True)
@@ -66,20 +62,15 @@ def main():
             z.write((json.dumps(u, sort_keys=True) + "\n").encode())
     with open(os.path.join(TASK, "tests", "private", "units.jsonl.gz"), "wb") as f:
         f.write(buf.getvalue())
+    fixed = verify.count_units(units)
     with open(os.path.join(TASK, "tests", "verifier", "expected.json"), "w") as f:
-        json.dump(
-            {
-                "gold": counts,
-                "units": len(units),
-                "graded_units": graded,
-                "clean": clean,
-            },
-            f,
-            indent=1,
-            sort_keys=True,
-        )
+        json.dump(fixed, f, indent=1, sort_keys=True)
         f.write("\n")
-    print(json.dumps({"units": len(units), "graded_units": graded, "clean": clean}))
+    print(
+        json.dumps(
+            {k: fixed[k] for k in ("units", "graded_units", "clean", "diagnostics")}
+        )
+    )
 
 
 if __name__ == "__main__":

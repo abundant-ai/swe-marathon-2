@@ -108,6 +108,14 @@ KINDS = {
         "Non homogeneous array, different element types found at indices ({first},{second})",
     ),
     "TY_UNKNOWN_OBJECT": ("error", "Object type is unknown in field access"),
+    "TY_UNCONSTRAINED_COERCE": (
+        "error",
+        "Converting an unconstrained fn to a non-unconstrained fn is unsafe",
+    ),
+    "ENTRY_INVALID_TYPE": (
+        "error",
+        "Invalid type found in the entry point to a program",
+    ),
     "TY_UNUSED_RESULT": ("warning", "Unused expression result of type {type}"),
     # name resolution
     "RES_NOT_FOUND": ("error", "cannot find `{name}` in this scope"),
@@ -146,6 +154,14 @@ KINDS = {
         "{keyword} is only allowed in unconstrained functions",
     ),
     "RES_MUTABLE_GLOBAL": ("error", "Only `comptime` globals may be mutable"),
+    "RES_PUB_PARAM": (
+        "error",
+        "unnecessary pub keyword on parameter for function {name}",
+    ),
+    "RES_PUB_RETURN": (
+        "error",
+        "unnecessary pub keyword on return type for function {name}",
+    ),
     "RES_ORACLE_CONSTRAINED": (
         "error",
         "Usage of the `#[oracle]` function attribute is only valid on unconstrained functions",

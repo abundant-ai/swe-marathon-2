@@ -1,6 +1,0 @@
-[package]
-name = "signatures"
-type = "lib"
-authors = [""]
-
-[dependencies]

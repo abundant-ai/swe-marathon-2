@@ -1,6 +1,0 @@
-[package]
-name = "docs_comptime_024"
-type = "bin"
-authors = [""]
-
-[dependencies]

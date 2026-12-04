@@ -1,15 +1,17 @@
 """Check the delivered Noir checker against nargo check 1.0.0's recorded diagnostics.
 
-Reads only /tests and the delivered folder /app/rebuild. Writes reward.txt, score_raw.json
-and metrics.json to /logs/verifier. A fault of this checking program or its machine writes
-no reward and exits with status 2.
+Reads only /tests and the two delivered folders: /app/rebuild and the collect step's record in
+/var/lib/noircheck-collect. Writes reward.txt, score_raw.json and metrics.json to
+/logs/verifier. A fault of this checking program or its machine, including a delivered folder
+that does not match the collect step's record, writes no reward and exits with status 2.
 
-Units that share a package (a clean package and its changed copies) form one group. Groups run
-in a fixed shuffled order; all units of a group run one after another in the same lane, so
-two versions of one package are never checked at the same time, and nothing a run leaves
-behind outlives it.
+Units run in version passes: first every clean package and every session, then every first
+changed version, then every second one, and so on. Each pass ends only when every lane is idle
+and every task of every lane user has ended, so nothing of one version of a package is alive
+while another version of it runs, and nothing a run leaves behind outlives it.
 """
 
+import grp
 import gzip
 import hashlib
 import json
@@ -30,14 +32,18 @@ from verifier import runner, score
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 REBUILD = "/app/rebuild"
+COLLECT_DIR = "/var/lib/noircheck-collect"
+MANIFEST = os.path.join(COLLECT_DIR, "manifest.json")
 OUT = "/logs/verifier"
 LANES = 6
-EXEC_MANIFEST = ".delivered-modes.json"
 SEAL_FILE = ".oracle-seal"
+SEAL_BYTES = 4096
+REFERENCE_GROUP = "nargoref"
 SCHEDULE_SEED = 20261029
-GRADING_SECONDS = 5100.0
+GRADING_SECONDS = 7200.0
 BREAKER_RUNS = 48
 DISK_PER_LANE = 3 << 29
+MISMATCHES_KEPT = 300
 RESULT_NAMES = (
     "reward.txt",
     "reward.json",
@@ -60,15 +66,29 @@ def _gold_lists(u):
 
 
 def count_units(units):
-    gold, graded, clean = {}, 0, 0
+    """The fixed counts: expected weight per family (a session counts each of its distinct
+    diagnostics once), all expected diagnostics, units, graded and clean units."""
+    gold, graded, clean, diagnostics = {}, 0, 0, 0
     for u in units:
-        for g in _gold_lists(u):
-            gold[u["family"]] = gold.get(u["family"], 0) + len(g)
+        golds = _gold_lists(u)
+        if u["shape"] == "session":
+            weight = score.session_expected(golds)
+        else:
+            weight = len(golds[0])
+        gold[u["family"]] = gold.get(u["family"], 0) + weight
+        for g in golds:
+            diagnostics += len(g)
             if g:
                 graded += 1
             else:
                 clean += 1
-    return {"gold": gold, "units": len(units), "graded_units": graded, "clean": clean}
+    return {
+        "gold": gold,
+        "diagnostics": diagnostics,
+        "units": len(units),
+        "graded_units": graded,
+        "clean": clean,
+    }
 
 
 def load_units():
@@ -82,30 +102,205 @@ def load_units():
     return units, fixed
 
 
-_GROUP = re.compile(r"^(?P<base>.+?)-?(?:c|e\d*)$")
+_VERSION = re.compile(r"^(?P<base>.+?)-?(?:(?P<clean>c)|e(?P<n>\d*))$")
 
 
 def group_of(unit_id):
     """The package a unit belongs to: f5-0123c and f5-0123e share f5-0123; p04-c and p04-e3
     share p04; a session is its own group."""
-    m = _GROUP.match(unit_id)
+    m = _VERSION.match(unit_id)
     return m.group("base") if m else unit_id
 
 
+def version_of(unit_id):
+    """0 for a clean package or a session, k for the k-th changed version of a package."""
+    m = _VERSION.match(unit_id)
+    if not m or m.group("clean"):
+        return 0
+    return int(m.group("n") or 1)
+
+
 def schedule(units):
-    """Groups in a fixed shuffled order, each with its units in a fixed shuffled order."""
-    groups = {}
+    """Version passes, each in a fixed shuffled order."""
+    passes = {}
     for u in units:
-        groups.setdefault(group_of(u["id"]), []).append(u)
-    rng = random.Random(SCHEDULE_SEED)
-    order = sorted(groups)
-    rng.shuffle(order)
+        passes.setdefault(version_of(u["id"]), []).append(u)
     out = []
-    for g in order:
-        members = sorted(groups[g], key=lambda u: u["id"])
-        rng.shuffle(members)
+    for k in sorted(passes):
+        members = sorted(passes[k], key=lambda u: u["id"])
+        random.Random(SCHEDULE_SEED + k).shuffle(members)
         out.append(members)
     return out
+
+
+# ------------------------------------------------------------------ the delivered folders
+def read_manifest():
+    """The collect step's record of the delivered folder. Without it the transfer cannot be
+    trusted, which is a fault of the machine, not a score."""
+    try:
+        st = os.lstat(MANIFEST)
+    except OSError as e:
+        raise Fault("the collect step's record is missing") from e
+    if not stat.S_ISREG(st.st_mode):
+        raise Fault("the collect step's record is not a file")
+    try:
+        with open(MANIFEST, encoding="utf-8") as f:
+            m = json.load(f)
+        files = {str(k): int(v["size"]) for k, v in m["files"].items()}
+        links = {str(k): str(v) for k, v in m["links"].items()}
+        executable = {str(k) for k, v in m["files"].items() if v.get("exec")}
+        total = int(m["bytes"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Fault("the collect step's record does not parse") from e
+    return {"files": files, "links": links, "executable": executable, "bytes": total}
+
+
+def listing(root):
+    """(regular files: relative path -> size, links: relative path -> target) under root,
+    without following links."""
+    files, links = {}, {}
+    if not os.path.isdir(root) or os.path.islink(root):
+        return files, links
+    stack = [root]
+    while stack:
+        top = stack.pop()
+        try:
+            entries = list(os.scandir(top))
+        except OSError:
+            continue
+        for e in entries:
+            rel = os.path.relpath(e.path, root)
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    links[rel] = os.readlink(e.path)
+                except OSError:
+                    links[rel] = ""
+            elif stat.S_ISDIR(st.st_mode):
+                stack.append(e.path)
+            elif stat.S_ISREG(st.st_mode):
+                files[rel] = st.st_size
+    return files, links
+
+
+def check_transfer(manifest):
+    """The delivered folder must hold exactly the files (with their sizes) and links the
+    collect step recorded; anything else means the copy failed or was cut short."""
+    files, links = listing(REBUILD)
+    missing = sorted(set(manifest["files"]) - set(files))
+    extra = sorted(set(files) - set(manifest["files"]))
+    resized = sorted(
+        k
+        for k in set(files) & set(manifest["files"])
+        if files[k] != manifest["files"][k]
+    )
+    if missing or extra or resized or links != manifest["links"]:
+        raise Fault(
+            "the delivered folder does not match the collect step's record: "
+            f"{len(missing)} missing, {len(extra)} unexpected, {len(resized)} resized, "
+            f"links equal: {links == manifest['links']}"
+        )
+    if sum(files.values()) != manifest["bytes"]:
+        raise Fault(
+            "the delivered folder's size differs from the collect step's record"
+        )
+
+
+def _inside(path, root):
+    real = os.path.realpath(path)
+    return real == root or real.startswith(root + "/")
+
+
+def settle_link(path, root):
+    """The rule for a link in the delivered folder (the same as the collect step's): an absolute
+    link to a place inside the folder becomes the equivalent relative link; a link that leads out
+    of the folder, nowhere, or round in a loop is removed. Returns True when the link stays."""
+    target = os.readlink(path)
+    if os.path.isabs(target) and _inside(target, root) and os.path.exists(target):
+        rel = os.path.relpath(os.path.realpath(target), os.path.dirname(path))
+        os.unlink(path)
+        os.symlink(rel, path)
+    if not os.path.exists(path) or not _inside(path, root):
+        os.unlink(path)
+        return False
+    return True
+
+
+def _remove(path):
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def settle_tree(manifest, root=REBUILD):
+    """Make the delivered folder root-owned and read-only, and give back its exec bits from the
+    collect step's record. An entry that cannot be handled is removed (or, failing that, left
+    as it is); it never stops the grading."""
+    if not os.path.isdir(root) or os.path.islink(root):
+        return False
+    for dp, dns, fns in os.walk(root):
+        for n in list(dns) + fns:
+            p = os.path.join(dp, n)
+            try:
+                st = os.lstat(p)
+                if stat.S_ISLNK(st.st_mode):
+                    if not settle_link(p, root) and n in dns:
+                        dns.remove(n)
+                    continue
+                if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                    os.unlink(p)
+                    continue
+                os.lchown(p, 0, 0)
+                if stat.S_ISDIR(st.st_mode):
+                    os.chmod(p, 0o755)
+                    continue
+                rel = os.path.relpath(p, root)
+                execute = rel in manifest["executable"] or st.st_mode & 0o111
+                os.chmod(p, 0o755 if execute else 0o644)
+            except OSError:
+                _remove(p)
+                if n in dns:
+                    dns.remove(n)
+    os.chown(root, 0, 0)
+    os.chmod(root, 0o755)
+    return True
+
+
+def seal_matches():
+    """True only for a regular file of at most SEAL_BYTES whose stripped bytes hash to the
+    recorded digest."""
+    path = os.path.join(REBUILD, SEAL_FILE)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > SEAL_BYTES:
+            return False
+        data = f.read(SEAL_BYTES + 1).strip()
+    if not data:
+        return False
+    with open(os.path.join(TESTS, "verifier", "seal.sha256")) as f:
+        return hashlib.sha256(data).hexdigest() == f.read().strip()
+
+
+def program_present():
+    return os.path.isfile(runner.PROGRAM)
+
+
+def choose_mode(delivered):
+    """(reference, extra groups, limits): the reference's group and limits only with the seal."""
+    if delivered and seal_matches():
+        return True, (grp.getgrnam(REFERENCE_GROUP).gr_gid,), runner.REFERENCE
+    return False, (), runner.CANDIDATE
 
 
 # ------------------------------------------------------------------ the machine
@@ -212,14 +407,19 @@ def lane_check(lane, script):
 
 
 def preflight():
-    """The machine's own check: every lane user runs a program in a fresh folder, under the
-    limits, and cannot read the private cases. Returns whether a lane user can write into the
-    results folder (then nothing of the submission may outlive the grading)."""
+    """The machine's own check: no lane user is in the reference's group, and every lane user
+    runs a program in a fresh folder, under the limits, and cannot read the private cases.
+    Returns whether a lane user can write into the results folder (then nothing of the
+    submission may outlive the grading)."""
     if not os.access("/app/stdlib/lib.nr", os.R_OK):
         raise Fault("the shipped standard library is missing")
+    members = set(grp.getgrnam(REFERENCE_GROUP).gr_mem)
+    for lane in range(LANES):
+        name = runner.lane_user(lane).pw_name
+        if name in members:
+            raise Fault(f"lane user {name} is in the reference's group")
     writes_results = False
     for lane in range(LANES):
-        runner.lane_user(lane)
         out = lane_check(
             lane,
             "echo ok; "
@@ -240,86 +440,82 @@ def preflight():
     return writes_results
 
 
-def _looks_executable(path):
-    try:
-        with open(path, "rb") as f:
-            head = f.read(4)
-    except OSError:
-        return False
-    return head.startswith(b"#!") or head == b"\x7fELF"
-
-
-def settle_tree():
-    """Make the delivered folder root-owned and read-only, and give back its exec bits.
-
-    The collect step records which files were executable; without that record (a regrade
-    from stored files, whose modes are lost), a file that starts with #! or an ELF header
-    is taken as executable.
-    """
-    if not os.path.isdir(REBUILD) or os.path.islink(REBUILD):
-        return False
-    modes = {}
-    mpath = os.path.join(REBUILD, EXEC_MANIFEST)
-    if os.path.isfile(mpath) and not os.path.islink(mpath):
-        try:
-            with open(mpath) as f:
-                modes = {
-                    k: int(v) for k, v in json.load(f).get("executable", {}).items()
-                }
-        except (ValueError, OSError, AttributeError, TypeError):
-            modes = {}
-    for dp, dns, fns in os.walk(REBUILD):
-        for n in dns + fns:
-            p = os.path.join(dp, n)
-            st = os.lstat(p)
-            if stat.S_ISLNK(st.st_mode):
-                target = os.path.realpath(p)
-                if not (target == REBUILD or target.startswith(REBUILD + "/")):
-                    os.unlink(p)
-                continue
-            if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
-                os.unlink(p)
-                continue
-            os.lchown(p, 0, 0)
-            if stat.S_ISDIR(st.st_mode):
-                os.chmod(p, 0o755)
-                continue
-            rel = os.path.relpath(p, REBUILD)
-            execute = bool(modes.get(rel)) if modes else _looks_executable(p)
-            os.chmod(p, 0o755 if execute or st.st_mode & 0o111 else 0o644)
-    os.chown(REBUILD, 0, 0)
-    os.chmod(REBUILD, 0o755)
-    return True
-
-
-def seal_matches():
-    path = os.path.join(REBUILD, SEAL_FILE)
-    if not os.path.isfile(path) or os.path.islink(path):
-        return False
-    with open(path, "rb") as f:
-        digest = hashlib.sha256(f.read(4096).strip()).hexdigest()
-    with open(os.path.join(TESTS, "verifier", "seal.sha256")) as f:
-        return digest == f.read().strip()
-
-
-def program_present():
-    return os.path.isfile(runner.PROGRAM)
-
-
 # ------------------------------------------------------------------ grading
-class Run:
-    """Shared state of one grading: the queue of groups, the deadline and the breaker."""
+def fold_unit(families, u, out):
+    """Fold one unit's output (None when its run failed) into its family's tally."""
+    fam = families[u["family"]]
+    golds = _gold_lists(u)
+    if u["shape"] == "session":
+        cands = out if out is not None else [None] * len(golds)
+        weights = score.session_weights(golds)
+    else:
+        cands, weights = [out], [None]
+    for gold, cand, w in zip(golds, cands, weights):
+        score.add_unit(fam, gold, cand, not gold, w)
 
-    def __init__(self, groups, extra, limits, still_open, deadline):
-        self.groups = queue.Queue()
-        for g in groups:
-            self.groups.put(g)
+
+def tally(units, outputs):
+    """Fold every unit into its family. outputs: unit id -> output, or absent when not run."""
+    families = {f: score.new_family() for f in score.WEIGHTS}
+    for u in units:
+        fold_unit(families, u, outputs.get(u["id"]))
+    return families
+
+
+def unit_mismatches(u, out):
+    """The checks of a unit whose output differs from the recorded diagnostics."""
+    golds = _gold_lists(u)
+    cands = out if u["shape"] == "session" else [out]
+    if cands is None:
+        cands = [None] * len(golds)
+    found = []
+    for i, (g, c) in enumerate(zip(golds, cands)):
+        if c is None or sorted(map(score.key, c)) != sorted(map(score.key, g)):
+            found.append(
+                {
+                    "id": u["id"],
+                    "check": i,
+                    "expected": g,
+                    "got": None if c is None else c[:50],
+                }
+            )
+    return found
+
+
+def mismatches(units, outputs):
+    """Units whose output differs from the recorded diagnostics (used in reference mode)."""
+    out = []
+    for u in units:
+        out += unit_mismatches(u, outputs.get(u["id"]))
+    return out
+
+
+def _percentile(xs, q):
+    if not xs:
+        return 0.0
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * len(xs)))]
+
+
+class Run:
+    """Shared state of one grading: the tallies, the deadline, the breaker and the timings.
+
+    Each unit is folded into its family as soon as it has run; outputs are not kept, except
+    (in reference mode) the checks that differ from the recording, truncated.
+    """
+
+    def __init__(self, extra, limits, still_open, deadline, reference=False):
         self.extra = extra
         self.limits = limits
         self.still_open = still_open
         self.deadline = deadline
+        self.reference = reference
         self.lock = threading.Lock()
-        self.outputs = {}
+        self.families = {f: score.new_family() for f in score.WEIGHTS}
+        self.mismatch_count = 0
+        self.mismatches = []
+        self.seconds = {"package": [], "session_check": []}
+        self.failures = {}
         self.not_run = {}
         self.package_runs = 0
         self.timeouts = 0
@@ -334,103 +530,112 @@ class Run:
             if self.package_runs >= BREAKER_RUNS and self.timeouts == self.package_runs:
                 self.breaker = True
 
-    def one(self, lane, u):
-        if u["shape"] == "session":
-            return runner.run_session(
-                lane, u["package"], u["steps"], self.extra, self.limits
-            )
-        try:
-            out = runner.run_package(lane, u["package"], self.extra, self.limits)
-            self.note_package(False)
-            return out
-        except runner.RunFailed as e:
-            self.note_package(str(e) == "over the time limit")
-            return None
+    def note(self, u, out, info):
+        with self.lock:
+            fold_unit(self.families, u, out)
+            if u["shape"] == "session":
+                self.seconds["session_check"] += info.get("seconds", [])
+                reasons = [r for r in info.get("reasons", []) if r]
+            else:
+                self.seconds["package"].append(info.get("seconds", 0.0))
+                reasons = [info["reason"]] if info.get("reason") else []
+            for r in reasons:
+                self.failures[r] = self.failures.get(r, 0) + 1
+            if self.reference:
+                found = unit_mismatches(u, out)
+                self.mismatch_count += len(found)
+                self.mismatches += found[
+                    : max(0, MISMATCHES_KEPT - len(self.mismatches))
+                ]
 
-    def lane_work(self, lane):
-        """Take groups until none is left. An error of this program, rather than a failed run
+    def one(self, lane, u):
+        """Run one unit. In reference mode a failure that is not a content difference (time,
+        limits, a crash) is a fault of the checking side, never a recorded mismatch."""
+        info = {}
+        if u["shape"] == "session":
+            out = runner.run_session(
+                lane, u["package"], u["steps"], self.extra, self.limits, info
+            )
+            if self.reference and any(info.get("reasons", [])):
+                raise Fault(
+                    f"the reference failed in session {u['id']}: {info['reasons']}"
+                )
+            return out, info
+        try:
+            out = runner.run_package(lane, u["package"], self.extra, self.limits, info)
+            self.note_package(False)
+            return out, info
+        except runner.RunFailed as e:
+            if self.reference:
+                raise Fault(f"the reference failed on {u['id']}: {e}") from e
+            self.note_package(str(e) == "over the time limit")
+            info["reason"] = str(e)
+            return None, info
+
+    def lane_work(self, lane, work):
+        """Take units until none is left. An error of this program, rather than a failed run
         of the submission, stops the lane and is reported as a fault of the grading."""
         try:
-            self._lane_work(lane)
+            self._lane_work(lane, work)
         except Exception:  # noqa: BLE001 - reported by run_all as a fault
             self.faults.append(traceback.format_exc())
 
-    def _lane_work(self, lane):
+    def _lane_work(self, lane, work):
         uid = runner.lane_user(lane).pw_uid
         while not self.faults:
             try:
-                group = self.groups.get_nowait()
+                u = work.get_nowait()
             except queue.Empty:
                 return
-            for u in group:
-                if self.breaker:
-                    self.not_run[u["id"]] = "breaker"
-                    continue
-                if time.monotonic() > self.deadline:
-                    self.past_deadline = True
-                    self.not_run[u["id"]] = "deadline"
-                    continue
-                self.outputs[u["id"]] = self.one(lane, u)
-                if self.still_open:
-                    remove_owned(self.still_open, uid)
+            if self.breaker:
+                self.not_run[u["id"]] = "breaker"
+                self.note(u, None, {})
+                continue
+            if time.monotonic() > self.deadline:
+                self.past_deadline = True
+                self.not_run[u["id"]] = "deadline"
+                continue
+            out, info = self.one(lane, u)
+            self.note(u, out, info)
+            if self.still_open:
+                remove_owned(self.still_open, uid)
+
+    def timing(self):
+        return {
+            shape: {
+                "count": len(xs),
+                "max": round(max(xs), 3) if xs else 0.0,
+                "p99": round(_percentile(xs, 0.99), 3),
+            }
+            for shape, xs in self.seconds.items()
+        }
 
 
-def run_all(units, extra, limits, still_open):
+def run_all(units, extra, limits, still_open, reference=False):
     run = Run(
-        schedule(units),
         extra,
         limits,
         still_open,
         time.monotonic() + GRADING_SECONDS,
+        reference,
     )
-    threads = [
-        threading.Thread(target=run.lane_work, args=(lane,), daemon=True)
-        for lane in range(LANES)
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    if run.faults:
-        raise Fault("a lane of the grading failed:\n" + run.faults[0])
-    if run.past_deadline:
-        raise Fault("the grading ran past its own deadline with units left to run")
+    for members in schedule(units):
+        work = queue.Queue()
+        for u in members:
+            work.put(u)
+        threads = [
+            threading.Thread(target=run.lane_work, args=(lane, work), daemon=True)
+            for lane in range(LANES)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if run.faults:
+            raise Fault("a lane of the grading failed:\n" + run.faults[0])
+        if run.past_deadline:
+            raise Fault("the grading ran past its own deadline with units left to run")
     return run
-
-
-def tally(units, outputs):
-    """Fold every unit into its family. outputs: unit id -> output, or absent when not run."""
-    families = {f: score.new_family() for f in score.WEIGHTS}
-    for u in units:
-        fam = families[u["family"]]
-        out = outputs.get(u["id"])
-        golds = _gold_lists(u)
-        if u["shape"] == "session":
-            cands = out if out is not None else [None] * len(golds)
-        else:
-            cands = [out]
-        for gold, cand in zip(golds, cands):
-            score.add_unit(fam, gold, cand, not gold)
-    return families
-
-
-def mismatches(units, outputs):
-    """Units whose output differs from the recorded diagnostics (used in reference mode)."""
-
-    def key(d):
-        return (d["file"], d["line"], d["column"], d["severity"], d["message"])
-
-    out = []
-    for u in units:
-        got = outputs.get(u["id"])
-        golds = _gold_lists(u)
-        cands = got if u["shape"] == "session" else [got]
-        if cands is None:
-            cands = [None] * len(golds)
-        for i, (g, c) in enumerate(zip(golds, cands)):
-            if c is None or sorted(map(key, c)) != sorted(map(key, g)):
-                out.append({"id": u["id"], "check": i, "expected": g, "got": c})
-    return out
 
 
 # ------------------------------------------------------------------ results
@@ -446,30 +651,39 @@ def raw_record(families, fixed, reference, program, rew, fscores):
     graded_exact = sum(f["graded_units_exact"] for f in families.values())
     clean = sum(f["clean_units"] for f in families.values())
     clean_passed = sum(f["clean_units_passed"] for f in families.values())
-    expected_total = sum(fixed["gold"].values())
     exact_diags = sum(t["tiers"]["column"] for t in families.values())
     if graded != fixed["graded_units"] or clean != fixed["clean"]:
         raise Fault("the tally does not match the fixed unit counts")
+    checks = fixed["graded_units"] + fixed["clean"]
     return {
-        "score_raw": graded_exact / fixed["graded_units"],
+        "score_raw": (graded_exact + clean_passed) / checks,
         "score_raw_definition": (
-            "units with at least one expected diagnostic (changed packages and session "
-            "checks) whose reported diagnostics equal the expected ones exactly, over all "
-            "such units; failed runs count as not equal"
+            "checks (changed packages, clean packages and session checks) whose reported "
+            "diagnostics equal the expected ones exactly (all five fields, nothing extra; "
+            "nothing at all for a clean one), over all checks; failed runs count as not equal"
         ),
+        "score_raw_graded": graded_exact / fixed["graded_units"],
+        "score_raw_diagnostics": exact_diags / fixed["diagnostics"],
+        "checks": checks,
         "graded_units": fixed["graded_units"],
         "graded_units_exact": graded_exact,
         "clean_units": fixed["clean"],
         "clean_units_passed": clean_passed,
-        "diagnostics_expected": expected_total,
+        "diagnostics_expected": fixed["diagnostics"],
         "diagnostics_exact": exact_diags,
         "formula": score.FORMULA,
         "formula_version": score.FORMULA_VERSION,
         "reward": rew,
         "weights": score.WEIGHTS,
         "tier_credit": dict(score.TIERS),
+        "kind_line_window": score.KIND_LINE_WINDOW,
         "false_report_charge": score.FALSE_REPORT_CHARGE,
-        "false_report_cap": f"{score.BASE_CAP} + expected diagnostics of the unit",
+        "false_report_rule": (
+            "an unmatched report that would match an already matched expected diagnostic at "
+            "tier t costs 1 - credit(t), any other costs the charge; a failed run of a clean "
+            "check costs one charge; per check the largest charges are counted, at most "
+            f"{score.BASE_CAP} + expected diagnostics of the check"
+        ),
         "families": {
             f: {
                 "weight": score.WEIGHTS[f],
@@ -480,11 +694,13 @@ def raw_record(families, fixed, reference, program, rew, fscores):
                 "graded_units_exact": t["graded_units_exact"],
                 "failed_runs": t["failed_runs"],
                 "credit": round(t["credit"], 6),
+                "charge": round(t["charge"], 6),
                 "tiers": t["tiers"],
                 "false_reports": t["false_reports"],
                 "charged_false_reports": t["charged_false_reports"],
                 "clean_units": t["clean_units"],
                 "clean_units_passed": t["clean_units_passed"],
+                "clean_units_failed": t["clean_units_failed"],
                 "clean_units_with_reports": t["clean_units_with_reports"],
                 "score": fscores[f],
             }
@@ -502,6 +718,7 @@ def write_results(families, fixed, reference, program, notes, extra_files=None):
     metrics = {
         "reward": rew,
         "score_raw": raw["score_raw"],
+        "score_raw_graded": raw["score_raw_graded"],
         "family_scores": fscores,
         "clean_false_report_rate": (clean - raw["clean_units_passed"]) / clean
         if clean
@@ -528,7 +745,9 @@ def main():
     try:
         units, fixed = load_units()
         secured = secure_outputs()
-        delivered = settle_tree()
+        manifest = read_manifest()
+        check_transfer(manifest)
+        delivered = settle_tree(manifest)
         still_open = close_shared_dirs()
         try:
             free = os.statvfs(runner.RUNS)
@@ -538,24 +757,19 @@ def main():
         except OSError:
             pass
         writes_results = preflight()
-        reference = delivered and seal_matches()
+        reference, extra, limits = choose_mode(delivered)
         program = delivered and program_present()
         notes = {
             "outputs_secured": secured and not writes_results,
             "shared_paths_left_open": still_open[:50],
+            "delivered_files": len(manifest["files"]),
+            "delivered_bytes": manifest["bytes"],
         }
         extra_files = {}
         if program:
             started = time.monotonic()
-            if reference:
-                import grp
-
-                extra = (grp.getgrnam("nargoref").gr_gid,)
-                limits = runner.REFERENCE
-            else:
-                extra, limits = (), runner.CANDIDATE
-            run = run_all(units, extra, limits, still_open)
-            outputs = run.outputs
+            run = run_all(units, extra, limits, still_open, reference)
+            families = run.families
             notes.update(
                 {
                     "grading_seconds": round(time.monotonic() - started, 1),
@@ -563,25 +777,24 @@ def main():
                         k for k, v in run.not_run.items() if v == "breaker"
                     )[:50],
                     "not_run_count": len(run.not_run),
+                    "failure_reasons": run.failures,
+                    "timing": run.timing(),
                 }
             )
             if reference:
-                found = mismatches(units, outputs)
                 extra_files["reference-mismatches.json"] = {
-                    "count": len(found),
-                    "units": found[:300],
+                    "count": run.mismatch_count,
+                    "units": run.mismatches,
                 }
         else:
-            outputs = {}
+            families = tally(units, {})
             notes["why_no_runs"] = (
                 "no /app/rebuild folder" if not delivered else "no program at the path"
             )
         left = sum(runner.clean_lane(lane) for lane in range(LANES))
         if left and (writes_results or not secured):
             raise Fault("processes of the submission outlived the grading")
-        rew = write_results(
-            tally(units, outputs), fixed, reference, program, notes, extra_files
-        )
+        rew = write_results(families, fixed, reference, program, notes, extra_files)
         print(f"reward {rew:.6f}")
         return 0
     except Exception:  # noqa: BLE001 - any fault here is the checking side's, never a score

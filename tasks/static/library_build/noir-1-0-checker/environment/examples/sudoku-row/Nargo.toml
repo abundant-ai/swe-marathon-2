@@ -1,6 +1,0 @@
-[package]
-name = "sudoku_row"
-type = "bin"
-authors = [""]
-
-[dependencies]

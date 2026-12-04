@@ -1,6 +1,0 @@
-[package]
-name = "lookup_table"
-type = "lib"
-authors = [""]
-
-[dependencies]

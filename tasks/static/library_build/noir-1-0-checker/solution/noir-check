@@ -5,7 +5,9 @@ noir-check PACKAGE_DIR           one JSON line per diagnostic nargo check prints
 noir-check --session PACKAGE_DIR JSON-lines requests on stdin, one reply per check
 
 The release build is looked up at /opt/nargo-ref/nargo. Every check runs on a fresh copy of
-the package, without a terminal, so the report carries no colour codes. The severity is the
+the package, without a terminal, so the report carries no colour codes. If nargo cannot be
+started, or ends with a status other than 0 (accepted) or 1 (rejected), this program aborts
+(SIGABRT) rather than print a report it cannot vouch for. The severity is the
 word before the first colon of a diagnostic's first line, the message is the rest of that
 line, and the file, line and column come from the first location header that follows it.
 """
@@ -73,14 +75,19 @@ def check(files):
             "TZ": "UTC",
             "LANG": "C.UTF-8",
         }
-        p = subprocess.run(
-            [NARGO, "check"],
-            cwd=root,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            p = subprocess.run(
+                [NARGO, "check"],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+            )
+        except OSError:
+            os.abort()
+        if p.returncode not in (0, 1):
+            os.abort()
         return convert(
             p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
         )

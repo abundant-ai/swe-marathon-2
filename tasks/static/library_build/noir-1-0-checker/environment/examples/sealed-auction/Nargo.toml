@@ -1,6 +1,0 @@
-[package]
-name = "sealed_auction"
-type = "bin"
-authors = [""]
-
-[dependencies]

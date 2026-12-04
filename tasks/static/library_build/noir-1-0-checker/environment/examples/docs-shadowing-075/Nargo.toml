@@ -1,6 +1,0 @@
-[package]
-name = "docs_shadowing_075"
-type = "bin"
-authors = [""]
-
-[dependencies]

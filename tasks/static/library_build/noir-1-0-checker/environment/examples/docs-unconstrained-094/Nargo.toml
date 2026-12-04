@@ -1,6 +1,0 @@
-[package]
-name = "docs_unconstrained_094"
-type = "bin"
-authors = [""]
-
-[dependencies]

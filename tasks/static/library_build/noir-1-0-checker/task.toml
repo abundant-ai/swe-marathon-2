@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/app/rebuild"]
+artifacts = ["/app/rebuild", "/var/lib/noircheck-collect"]
 
 [task]
 name = "abundant/swe-m2_software-engineering_noir-1-0-checker"
@@ -27,7 +27,7 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 6000
+timeout_sec = 8400
 user = "root"
 
 [[verifier.collect]]
