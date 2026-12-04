@@ -8,6 +8,10 @@
   the expected output of the test they were built from (each carries that file's sha256 as
   "upstream"), and error-test cases whose every diagnostic message is upstream's text verbatim
   (each carries the sha256 of every message its test's comments name, "upstream_messages").
+- For the --bce-lines cases (`bce`): how many are kept and how many the selection's floor still
+  passes (recorder.bce_free), and a table probed from the other kept cases themselves
+  (leave-one-out over masked lines, recorder.bce_guess): the share of whole cases and of
+  main.goose report lines it gives.
 - What programs that implement nothing pass (`baselines`): printing nothing and exiting 1, or
   exiting 0; a dispatcher with the command line's answers and one constant answer per kind of
   case (recorder.free_cases); and that dispatcher with a perfect formatter.
@@ -27,7 +31,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from recorder import diagnostics, free_cases, group
+from recorder import (
+    REPORT_OPTION,
+    bce_guess,
+    bce_rows,
+    bce_table,
+    diagnostics,
+    free_cases,
+    group,
+    key,
+)
 
 ENCODING = ("utf-8", "surrogateescape")
 
@@ -36,19 +49,51 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode(*ENCODING)).hexdigest()
 
 
+def bce(kept: list[dict], expected: dict, report: dict) -> dict:
+    """The --bce-lines cases' floors (Addendum 3): the selection's own, and a leave-one-out probed table."""
+    cases = [case for case in kept if REPORT_OPTION in case["argv"]]
+    entries = [(case, expected[case["id"]].get("report", "")) for case in cases]
+    table = bce_table(entries)
+    whole = right = lines = 0
+    for case, text in entries:
+        got, total = bce_guess(case, text, table, leave_out=True)
+        mains = sum(1 for row in bce_rows(text) if row[0] == "main.goose")
+        whole += got == total and total > 0
+        right, lines = right + got, lines + mains
+    rows = [row for _, text in entries for row in bce_rows(text)]
+    return {
+        "kept": len(cases),
+        "selection_floor": len(report.get("bce_free", [])),
+        "table_cases": report.get("table_cases", 0),
+        "probed_table_cases": round(whole / max(1, len(cases)), 4),
+        "probed_table_main_lines": round(right / max(1, lines), 4),
+        "report_lines": len(rows),
+        "lines_with_kept": round(
+            sum(1 for row in rows if row[3] > 0) / max(1, len(rows)), 4
+        ),
+        "cases_with_stdlib_lines": round(
+            sum(
+                1
+                for _, text in entries
+                if any(row[0] != "main.goose" for row in bce_rows(text))
+            )
+            / max(1, len(cases)),
+            4,
+        ),
+    }
+
+
 def baselines(kept: list[dict], expected: dict, cli: set[str]) -> dict:
     """The share of the kept cases each trivial submission passes."""
     total = len(kept) or 1
-    answers = [
-        (expected[case["id"]]["stdout"], expected[case["id"]]["exit"]) for case in kept
-    ]
+    answers = [key(expected[case["id"]]) for case in kept]
     dispatcher = {i for ids in free_cases(kept, expected, cli).values() for i in ids}
     formatter = dispatcher | {
         case["id"] for case in kept if group(case).startswith("format")
     }
     return {
-        "print_nothing_exit_1": round(answers.count(("", 1)) / total, 4),
-        "print_nothing_exit_0": round(answers.count(("", 0)) / total, 4),
+        "print_nothing_exit_1": round(answers.count(("", 1, "")) / total, 4),
+        "print_nothing_exit_0": round(answers.count(("", 0, "")) / total, 4),
         "command_line_table_and_constants": round(len(dispatcher) / total, 4),
         "formatter_only": round(len(formatter) / total, 4),
     }
@@ -113,6 +158,7 @@ def describe(cases: list[dict], kept: list[dict], expected: dict, report: dict) 
         "error_cases_some_message_verbatim": verbatim["some"],
         "empty_stdout_by_exit": dict(sorted(empty.items())),
         "baselines": baselines(kept, expected, cli),
+        "bce": bce(kept, expected, report),
     }
 
 

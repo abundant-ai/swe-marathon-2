@@ -8,7 +8,7 @@ authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-open_internet_justification = "Only the image builds have public egress, to install system packages and to compile the original compiler from its pinned public commit. The agent works without network access."
+open_internet_justification = "The image builds have public egress, to install system packages; the original compiler is built from the source shipped with the task. The agent works without network access, and grading runs without network access."
 
 [agent]
 timeout_sec = 34560
@@ -17,14 +17,21 @@ user = "dev"
 
 [[agent.setup_begin]]
 command = "/usr/local/sbin/fs-reserve"
+user = "root"
 timeout_sec = 120
 
 [[agent.setup_complete]]
 command = "/usr/local/sbin/fs-reserve"
+user = "root"
 timeout_sec = 120
 
 [[agent.setup_complete]]
 command = "/usr/local/sbin/proc-reaper"
+user = "root"
+timeout_sec = 60
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/net-watch"
 user = "root"
 timeout_sec = 60
 
@@ -40,16 +47,16 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 3600
+timeout_sec = 7800
 user = "root"
 
 [[verifier.collect]]
 command = "/usr/local/sbin/app-manifest"
 user = "root"
-timeout_sec = 900
+timeout_sec = 1200
 
 [verifier.environment]
-network_mode = "no-network"
+network_mode = "public"
 build_timeout_sec = 3600
 cpus = 4
 memory_mb = 8192

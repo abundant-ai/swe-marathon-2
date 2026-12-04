@@ -16,7 +16,9 @@ limit (RLIMIT_FSIZE) holds everywhere.
 usage: python3 <this file> check <program> <cases.json> <outputs.json> [-v]
 
 A case passes when the program's exit code and the bytes of its standard output equal the expected
-ones; the outputs file holds standard output as text, invalid UTF-8 as surrogate escapes.
+ones, and, for a case run with --bce-lines, the lines of its standard error that start with
+"bce-line:" (the report) equal the expected report; the outputs file holds standard output as text,
+invalid UTF-8 as surrogate escapes, and a report as text the same way.
 """
 
 from __future__ import annotations
@@ -63,6 +65,10 @@ ENV = {
     "GOOSE_PROGRESS": "plain",
 }
 ENCODING = ("utf-8", "surrogateescape")
+REPORT_OPTION = (
+    "--bce-lines"  # a case with this option is also compared on its report (report())
+)
+REPORT_PREFIX = b"bce-line:"
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
@@ -302,7 +308,8 @@ def run_case(
             "seconds": 0.0,
             "cpu": 0.0,
         }
-    errors = tempfile.TemporaryFile() if keep_stderr else None  # noqa: SIM115 - The stream stays open for the owning process.
+    reported = REPORT_OPTION in case["argv"]
+    errors = tempfile.TemporaryFile() if keep_stderr or reported else None  # noqa: SIM115 - The stream stays open for the owning process.
     free = disk_free()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = time.monotonic()
@@ -355,7 +362,7 @@ def run_case(
     stderr = b""
     if errors:
         errors.seek(0)
-        stderr = errors.read(1 << 16)
+        stderr = errors.read(OUTPUT_LIMIT if reported else 1 << 16)
         errors.close()
     if problem:
         return {
@@ -375,12 +382,26 @@ def run_case(
     }
 
 
+def report(stderr: bytes | None) -> str:
+    """The report lines of a standard error (those starting with REPORT_PREFIX), as text."""
+    lines = [
+        line
+        for line in (stderr or b"").splitlines(keepends=True)
+        if line.startswith(REPORT_PREFIX)
+    ]
+    return b"".join(
+        line if line.endswith(b"\n") else line + b"\n" for line in lines
+    ).decode(*ENCODING)
+
+
 def matches(got: dict, want: dict) -> bool:
-    """A run printed the expected answer: the same exit code and the same bytes on standard output."""
+    """A run printed the expected answer: the same exit code and the same bytes on standard output,
+    and where the answer has a report, the same report."""
     return (
         got["exit"] is not None
         and got["exit"] == want["exit"]
         and got["stdout"] == want["stdout"].encode(*ENCODING)
+        and ("report" not in want or report(got.get("stderr")) == want["report"])
     )
 
 

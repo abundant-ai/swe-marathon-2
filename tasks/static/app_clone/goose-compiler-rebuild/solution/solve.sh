@@ -3,9 +3,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(mktemp -d)"
 build="$(mktemp -d)"
-# The compiler, built from the sources beside this script with the hardening beside them, and checked.
-cp -R "$here/upstream/." "$src/"
-sh "$here/hardening/apply.sh" "$src"
+# The sources in the archive beside this script already carry the hardening.
+tar -xzf "$here/upstream.tar.gz" -C "$src"
 sh "$here/hardening/build.sh" "$src" "$build" "$(nproc)" > "$build.log" 2>&1 || { cat "$build.log" >&2; exit 1; }
 mkdir -p /app/rebuild
 install -m 0755 "$build/goose" /app/rebuild/goose
@@ -18,21 +17,3 @@ bash "$here/hardening/smoke.sh" /app/rebuild/goose
 cat "$build/build.txt"
 (mkdir -p /logs/agent && cp "$build/build.txt" /logs/agent/build.txt && cp "$build.log" /logs/agent/build.log) || true
 rm -rf "$build" "$src" "$build.log"
-
-# Not part of the solution: probe.c records how this machine treats the installed compiler's
-# set-group-id exec (ids, AT_SECURE, LD_PRELOAD, ptrace and /proc/<pid>/mem reads), run as the
-# unprivileged user, into /logs/agent/probe.txt. Nothing in it changes the result.
-(
-    set +e
-    probe="$(mktemp -d)"
-    chmod 0755 "$probe"
-    gcc -O1 -o "$probe/probe" "$here/probe.c" && gcc -O1 -shared -fPIC -DPRELOAD -o "$probe/preload.so" "$here/probe.c"
-    chmod 0755 "$probe/probe" "$probe/preload.so"
-    if [ "$(id -u)" = 0 ]; then
-        timeout 60 setpriv --reuid dev --regid dev --init-groups "$probe/probe" "$probe/preload.so" > "$probe/probe.txt" 2>&1
-    else
-        timeout 60 "$probe/probe" "$probe/preload.so" > "$probe/probe.txt" 2>&1
-    fi
-    mkdir -p /logs/agent && cp "$probe/probe.txt" /logs/agent/probe.txt
-    rm -rf "$probe"
-) || true

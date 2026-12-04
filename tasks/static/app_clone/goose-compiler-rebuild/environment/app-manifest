@@ -50,6 +50,18 @@ if [ -n "$reaper" ]; then
   esac
 fi
 tail -n 20 /var/log/proc-reaper.log > "$STATE/reaper.txt" 2>/dev/null || :
+# net-watch, if it is still watching, is stopped the same way (only a process of this script's own user running the
+# watcher), so that it can never stop the link fixer below; its log goes into the record either way.
+watcher=$(cat /run/net-watch.pid 2>/dev/null)
+case $watcher in ''|*[!0-9]*) watcher= ;; esac
+if [ -n "$watcher" ]; then
+  running=$(ps -ww -o uid=,args= -p "$watcher" 2>/dev/null)
+  running=${running#"${running%%[! ]*}"}
+  case "$running " in
+    "$(id -u) "*"net-watch run ") kill "$watcher" >/dev/null 2>&1 ;;
+  esac
+fi
+tail -n 20 /var/log/net-watch.log > "$STATE/net-watch.txt" 2>/dev/null || :
 # Every entry's own times, before anything else here touches the tree: a chmod changes a ctime, and the ctime is the one
 # time the user cannot set, so the record's authoritative times come from here. Then, as root, directories get their
 # owner's rwx back (a read-only folder would stop the link fixer and the copy) and a file its owner cannot read gets u+r;
@@ -442,7 +454,8 @@ def walk(fd, rel):
         if len(os.fsencode(path)) > LIMIT_PATH:
             raise Refuse(f"it holds a path longer than {LIMIT_PATH:,} bytes, the longest /app/rebuild may hold")
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        item = {"size": info.st_size, "mtime": round(info.st_mtime, 3), "ctime": round(info.st_ctime, 3)}
+        item = {"size": info.st_size, "mode": stat.S_IMODE(info.st_mode), "mtime": round(info.st_mtime, 3),
+                "ctime": round(info.st_ctime, 3)}
         if stat.S_ISLNK(info.st_mode):
             links.append(path)
             item.update(type="link", target=os.readlink(name, dir_fd=fd))
@@ -611,8 +624,10 @@ status = state_json("status.json", {"error": "the status record is missing"})
 if not hashing_complete:
     notes.append(f"files were hashed for {HASH_SECONDS} s; the rest are listed without a hash")
 reaper = state_lines("reaper.txt")[-20:]
+watcher = state_lines("net-watch.txt")[-20:]
 record = dict(status, kill_rounds=ROUNDS, processes_left=LEFT, manifest_started=STARTED, started=started,
               reaper_log=reaper, ended_by_reaper=any(" fired after " in line for line in reaper),
+              net_watch_log=watcher, stopped_by_net_watch=any(" egress opened: " in line for line in watcher),
               fixer_status=FIXER_STATUS, fixer_timed_out=FIXER_STATUS == 124,
               manifest=lines[0], listing_complete=complete, hashing_complete=hashing_complete,
               prescan_complete=bool(prescan.get("complete")), changed_entries=changed_entries,

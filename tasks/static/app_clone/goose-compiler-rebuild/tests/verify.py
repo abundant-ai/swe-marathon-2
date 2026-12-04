@@ -45,16 +45,14 @@ RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
 MARK_LIMIT = (
     1 << 20
 )  # bytes of the mark read, at most (a planted multi-GB mark is no reason to run out of memory)
-MISSING_MARK = (
-    "/app/rebuild arrived without app-manifest's mark (it did not run, or the copy was cut short); "
-    "it was scored as it arrived"
-)
 MARKER_RE = re.compile(rb"GOOSE-BUILD-MARKER-[0-9a-f]{32}")
 MARKER_LEN = len("GOOSE-BUILD-MARKER-") + 32
 REWARD_FILES = ("reward.txt", "reward.json")
-# the step verifier has 3,600 s; everything up to the reward file fits in this
-TOTAL_SEC = 3300
-MARGIN_SEC = 120  # no case starts when less than this is left of TOTAL_SEC
+# Each case gets its run's limit (runcases.CASE_SEC) and RESET_SEC for the cleanup around it; the whole budget,
+# MARGIN_SEC included, starts when grading starts, after the sealing and the scans, and fits in the verifier's time
+# with the work before and after it.
+RESET_SEC = 0.5
+MARGIN_SEC = 120  # no case starts when less than this is left of the budget
 # Files, directories and links in a submission, at most; more is not run: app-manifest's 200,000,
 # its own mark and record, the root, and some slack.
 MAX_ENTRIES = 200_100
@@ -69,6 +67,9 @@ CLEANUP_SEC = 60  # the cleanup after the last case, at most
 METRICS_SPACE = (
     1 << 18
 )  # bytes metrics.json holds from the start, so that writing it needs no new space
+SCORE_FILE = "score_raw.json"  # the raw score, written beside every published reward
+SCORE_SPACE = 1 << 17  # bytes it holds from the start, for the same reason
+REWARD_FORMULA = {"name": "fraction of private cases passed", "version": "1"}
 # Where the unprivileged user can leave files: these, and every other world-writable directory
 # that writable_dirs() finds when the evaluation starts.
 LEFTOVER_DIRS = ["/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue"]
@@ -151,9 +152,9 @@ def probe(prefix: list[str], argv: list[str], fallback: list[str] | None = None)
             break
         done = subprocess.run(
             prefix + command,
-            check=False,
             capture_output=True,
             text=True,
+            check=False,
             timeout=30,
             preexec_fn=runcases.limit,
             env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
@@ -607,13 +608,15 @@ def manifest_notes(top: Path) -> list[str]:
     """What app-manifest's mark and the copy that arrived say about /app/rebuild.
 
     app-manifest marks the tree before the copy, an empty one too, after bounding it and packing it
-    once the way the copy packs it, so that nothing left in it can make the copy fail. A tree that
-    arrived is graded as it arrived, with a note when the mark is missing or says it was refused.
+    once the way the copy packs it, so that nothing left in it can make the copy fail. Its first
+    line is "manifest <entries> <bytes>", or "refused" for a tree it did not let through, which is
+    graded as it arrived (empty); every line ends with a newline.
 
     Raises:
-        EvaluationError: Nothing arrived at all, so the copy never happened; or fewer entries or
-            bytes arrived than the mark counts, so the copy was cut short. More than marked (hard
-            links split, or files the transport added) is a note.
+        EvaluationError: Nothing arrived at all, so the copy never happened; the mark is missing,
+            not a regular file, unreadable, cut short or without a header, so the copy is not known
+            to be complete; or fewer entries or bytes arrived than the mark counts, so the copy was
+            cut short. More than marked (hard links split, or files the transport added) is a note.
     """
     try:
         empty = (
@@ -627,19 +630,23 @@ def manifest_notes(top: Path) -> list[str]:
         )
     mark = top / MANIFEST_MARK
     try:
+        if mark.is_symlink() or not mark.is_file():
+            raise EvaluationError(
+                "app-manifest's mark is missing or is not a regular file: the copy is not known to be complete"
+            )
         with open(
             mark, "r", errors="replace"
         ) as handle:  # bounded: the mark is read before sealing
-            text = (
-                handle.read(MARK_LIMIT + 1)
-                if mark.is_file() and not mark.is_symlink()
-                else ""
-            )
-    except OSError:
-        text = ""
+            text = handle.read(MARK_LIMIT + 1)
+    except OSError as exc:
+        raise EvaluationError(
+            f"app-manifest's mark could not be read: {type(exc).__name__}"
+        ) from exc
+    if "\n" not in text[:MARK_LIMIT]:
+        raise EvaluationError(
+            "app-manifest's mark is cut short: its first line has no end"
+        )
     lines = text[:MARK_LIMIT].splitlines()
-    if not lines:
-        return [MISSING_MARK]
     head, notes = (
         lines[0].split(),
         [f"app-manifest: {line}" for line in lines[1:] if line.strip()],
@@ -648,7 +655,7 @@ def manifest_notes(top: Path) -> list[str]:
         notes.append(
             f"app-manifest's mark is longer than {MARK_LIMIT:,} bytes; its first {MARK_LIMIT:,} were read"
         )
-    if head[:1] == ["refused"]:
+    if head == ["refused"]:
         return notes or ["app-manifest: /app/rebuild was not copied"]
     if (
         len(head) == 3
@@ -668,9 +675,9 @@ def manifest_notes(top: Path) -> list[str]:
                 f"{marked[0]:,} and {marked[1]:,} (hard links split, or files the transport added)"
             )
         return notes
-    return notes + [
-        "app-manifest's mark could not be read; /app/rebuild was graded as it arrived"
-    ]
+    raise EvaluationError(
+        "app-manifest's mark has no header this verifier knows: the copy is not known to be complete"
+    )
 
 
 def manifest_record(top: Path) -> dict:
@@ -709,6 +716,12 @@ def manifest_record(top: Path) -> dict:
                 record.get("ended_by_reaper")
             ),  # proc-reaper ended the user's processes
             "reaper_log": [str(line) for line in record.get("reaper_log", [])][-20:],
+            "net_watch_log": [str(line) for line in record.get("net_watch_log", [])][
+                -20:
+            ],
+            "stopped_by_net_watch": bool(
+                record.get("stopped_by_net_watch")
+            ),  # never a reason to change the reward
             "fixer_status": record.get("fixer_status"),
             "fixer_timed_out": bool(record.get("fixer_timed_out")),
             "manifest": record.get("manifest"),
@@ -736,6 +749,55 @@ def manifest_record(top: Path) -> dict:
         }
     except Exception as exc:  # noqa: BLE001 - a record, never a reason to lose the reward
         return {"error": type(exc).__name__}
+
+
+def restore_modes(top: Path) -> list[str]:
+    """Give back the execute bits app-manifest recorded (its record lists every file's mode) to files that arrived
+    without them, as a copy that keeps no modes delivers them: only to a regular file inside `top`, not reached
+    through a link, of the recorded size, and never taking a bit away. Never raises; says what it restored."""
+    try:
+        path = top / MANIFEST_RECORD
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
+            return []
+        entries = json.loads(path.read_text(encoding="utf-8", errors="replace")).get(
+            "entries", []
+        )
+        root, restored = os.path.realpath(top), 0
+        for item in entries:
+            if (
+                not isinstance(item, dict)
+                or item.get("type") != "file"
+                or not isinstance(item.get("mode"), int)
+                or not item["mode"] & 0o111
+                or not isinstance(item.get("path"), str)
+            ):
+                continue
+            target = top / item["path"]
+            if os.path.realpath(target) != os.path.join(
+                root, os.path.normpath(item["path"])
+            ):
+                continue
+            try:
+                now = os.lstat(target)
+            except OSError:
+                continue
+            if (
+                stat.S_ISREG(now.st_mode)
+                and now.st_size == item.get("size")
+                and not now.st_mode & 0o111
+            ):
+                os.chmod(target, stat.S_IMODE(now.st_mode) | (item["mode"] & 0o111))
+                restored += 1
+        return (
+            [
+                f"{restored} file(s) arrived without the execute bits app-manifest recorded; they were given back"
+            ]
+            if restored
+            else []
+        )
+    except Exception:  # noqa: BLE001 - a repair of what the copy lost, never a reason to lose the reward
+        return []
 
 
 def identity(path: Path) -> dict:
@@ -802,8 +864,9 @@ def grade(
     deadline: float | None = None,
 ) -> dict:
     """Run every private case through `prefix` (as `owner`) and count exact matches, starting no
-    case, and no reset, within MARGIN_SEC of `deadline` (time.monotonic(); by default TOTAL_SEC
-    from now): the cases left count as failed. The cleanup after the last case is the caller's.
+    case, and no reset, within MARGIN_SEC of `deadline` (time.monotonic(); by default, from now,
+    CASE_SEC and RESET_SEC for every case plus MARGIN_SEC): the cases left count as failed. The
+    cleanup after the last case is the caller's.
 
     A case that cannot be set up or started, runs too long or prints too much counts as failed:
     what the submission does never makes the evaluation an error.
@@ -849,11 +912,14 @@ def grade(
         metrics["by_kind"].setdefault(
             kind(case), {"total": 0, "run": 0, "passed": 0, "failed": 0}
         )["total"] += 1
-    failed, seconds = [], []
+    passed_ids, seconds, every = set(), [], [case["id"] for case in cases]
     if not program.is_file() or not os.access(program, os.X_OK):
         metrics["notes"].append("/app/rebuild/goose is missing or not executable")
         cases = []
-    deadline = time.monotonic() + TOTAL_SEC if deadline is None else deadline
+    if deadline is None:
+        deadline = (
+            time.monotonic() + len(cases) * (runcases.CASE_SEC + RESET_SEC) + MARGIN_SEC
+        )
     for case in cases:
         if time.monotonic() > deadline - MARGIN_SEC:
             metrics["stopped"] = "out of time; the remaining cases count as failed"
@@ -901,8 +967,10 @@ def grade(
         if runcases.matches(got, expected[case["id"]]):
             metrics["cases_passed"] += 1
             tally["passed"] += 1
-        else:
-            failed.append(case["id"])
+            passed_ids.add(case["id"])
+    failed = [
+        case_id for case_id in every if case_id not in passed_ids
+    ]  # cases not run count as failed
     seconds.sort()
     metrics["seconds_p99"] = seconds[int(0.99 * (len(seconds) - 1))] if seconds else 0.0
     metrics["runs_over_half_a_second"] = sum(value > 0.5 for value in seconds)
@@ -912,7 +980,43 @@ def grade(
         tally["failed"] = tally["total"] - tally["passed"]
     metrics["reward"] = round(metrics["cases_passed"] / metrics["cases_total"], 6)
     metrics["failed_sample"] = failed[:200]
+    metrics["failed_ids"] = failed
     return metrics
+
+
+def score_record(metrics: dict, private: Path) -> dict:
+    """The raw score of a published reward: the plain fraction of the private cases passed, before
+    any threshold or reshaping; the passed and total counts for each kind of case; the id of every
+    failed case; and the reward's formula, which here is that same fraction. A submission refused
+    before grading passed none of the cases."""
+    total, graded = metrics.get("cases_total"), metrics.get("cases_total") is not None
+    by_kind = {
+        kind: {"passed": tally["passed"], "total": tally["total"]}
+        for kind, tally in sorted(metrics.get("by_kind", {}).items())
+    }
+    if not graded:
+        try:
+            listed = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
+                "cases"
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            listed = []
+        total, by_kind = len(listed), {}
+        for case in listed:
+            kind = str(case.get("kind", (case.get("argv") or ["?"])[0]))
+            by_kind.setdefault(kind, {"passed": 0, "total": 0})["total"] += 1
+        by_kind = dict(sorted(by_kind.items()))
+    passed = metrics.get("cases_passed", 0)
+    return {
+        "score_raw": round(passed / total, 6) if total else 0.0,
+        "cases_passed": passed,
+        "cases_total": total,
+        "graded": graded,
+        "by_kind": by_kind,
+        "failed_ids": metrics.get("failed_ids", []) if graded else None,
+        "reward": metrics["reward"],
+        "reward_formula": REWARD_FORMULA,
+    }
 
 
 def final_cleanup(uid: int, until: float) -> None:
@@ -937,11 +1041,10 @@ def main() -> int:
         an evaluation error, which leaves no reward file.
     """
     began = time.monotonic()
-    deadline = began + TOTAL_SEC
     tests = Path(__file__).resolve().parent
     output = Path("/logs/verifier")
     output.mkdir(parents=True, exist_ok=True)
-    for name in REWARD_FILES + ("metrics.json", ".reward.tmp"):
+    for name in REWARD_FILES + ("metrics.json", ".reward.tmp", SCORE_FILE):
         (output / name).unlink(missing_ok=True)
     code = 1
     owner = None
@@ -965,6 +1068,9 @@ def main() -> int:
         (output / "metrics.json").write_text(
             json.dumps({"status": "running"}).ljust(METRICS_SPACE) + "\n"
         )
+        (output / SCORE_FILE).write_text(
+            json.dumps({"status": "running"}).ljust(SCORE_SPACE) + "\n"
+        )
         start_space = free_space()
         if (
             low_on_disk()
@@ -983,6 +1089,7 @@ def main() -> int:
         # What arrived, before the sandbox seals it: an error when nothing did or the copy was cut
         # short; app-manifest's record goes to metrics.json.
         manifest, record = manifest_notes(SUBMISSION), manifest_record(SUBMISSION)
+        manifest += restore_modes(SUBMISSION)
         builds = upstream_builds()
         prefix, owner, limits = sandbox()
         refused = None
@@ -1021,13 +1128,21 @@ def main() -> int:
                 "notes": [refused],
             }
         else:
-            metrics = grade(
-                SUBMISSION / "goose", tests / "private", prefix, owner, deadline
-            )
-            final_cleanup(owner[0], min(deadline, time.monotonic() + CLEANUP_SEC))
+            metrics = grade(SUBMISSION / "goose", tests / "private", prefix, owner)
+            final_cleanup(owner[0], time.monotonic() + CLEANUP_SEC)
         metrics["notes"] = manifest + metrics.get("notes", [])
-        # The reward first, in its reserved place, then renamed (no new space): nothing after it
-        # can cost it.
+        # The raw score, then the reward, each in its reserved place (no new space), the reward
+        # renamed onto reward.txt last: a published reward always has its raw score beside it, and
+        # nothing after the rename can cost either.
+        write_in_place(
+            output / SCORE_FILE,
+            (
+                json.dumps(
+                    score_record(metrics, tests / "private"), indent=1, sort_keys=True
+                )
+                + "\n"
+            ).encode(),
+        )
         write_in_place(output / ".reward.tmp", f"{metrics['reward']:.6f}".encode())
         os.replace(output / ".reward.tmp", output / "reward.txt")
         code = 0
@@ -1035,6 +1150,9 @@ def main() -> int:
             f"reward: {metrics['reward']:.6f} ({metrics['cases_passed']}/{metrics['cases_total']} cases)",
             flush=True,
         )
+        metrics.pop(
+            "failed_ids", None
+        )  # every failed id is in the raw score; metrics.json keeps a sample
         try:
             metrics.update(
                 limits=limits,
@@ -1064,7 +1182,7 @@ def main() -> int:
         )
         print(f"evaluation error: {message}", flush=True)
         if code != 0:
-            for name in REWARD_FILES + (".reward.tmp",):
+            for name in REWARD_FILES + (".reward.tmp", SCORE_FILE):
                 (output / name).unlink(missing_ok=True)
             try:
                 write_in_place(

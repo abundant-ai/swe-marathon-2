@@ -1,9 +1,10 @@
 FROM ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 AS program
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake python3 ca-certificates git && rm -rf /var/lib/apt/lists/*
-COPY upstream/ /src/
+COPY upstream.tar.gz /upstream.tar.gz
 COPY hardening/ /hardening/
-RUN sh /hardening/apply.sh /src \
+RUN mkdir -p /src && tar -xzf /upstream.tar.gz -C /src && rm /upstream.tar.gz \
+    && sh /hardening/apply.sh /src \
     && mkdir -p /opt/goose /usr/local/share/goose && cp -a /src/stdlib /usr/local/share/goose/stdlib \
     && sh /hardening/build.sh /src /build 4 \
     && cp /build/goose /opt/goose/goose && cp -a /build/tcclib /opt/goose/tcclib \
