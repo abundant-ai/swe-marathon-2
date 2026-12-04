@@ -1,11 +1,13 @@
 """Score the reference solution, the stub programs, the 5 s search alone and the generic program on one case build,
 and read the lines the build must meet before it is packaged.
 
-usage: PY measure.py CASES_DIR WORK_DIR
+usage: PY measure.py CASES_DIR WORK_DIR [--jobs N]
 
 PY is a Python 3.12 with duckdb 1.5.6. CASES_DIR holds a case build (cases.json, schemas.json, gold.json,
 answers.json); WORK_DIR receives the assembled program folders and one JSON result per program. Every program is
-scored with scripts/local_dev.py, so the judging and aggregation are the shipped code.
+scored with scripts/local_dev.py, so the judging and aggregation are the shipped code. --jobs scores up to N programs
+at once (default 1), each in its own process; CPU is measured per run, so the readings do not depend on N as long as
+every process has a core of its own.
 
 Lines:
   - the reference solution reads 1.0;
@@ -14,6 +16,7 @@ Lines:
   - the weakest generic program reads above 0 with at least 80% of references valid.
 """
 
+import concurrent.futures
 import json
 import os
 import shutil
@@ -59,13 +62,22 @@ def score(cases, prog, cpu):
 
 
 def main(argv):
-    if len(argv) != 3:
+    jobs = 1
+    if len(argv) == 5 and argv[3] == "--jobs":
+        jobs = int(argv[4])
+    elif len(argv) != 3:
         sys.exit(__doc__)
     cases, work = os.path.abspath(argv[1]), os.path.abspath(argv[2])
     os.makedirs(work, exist_ok=True)
+    progs = program_dirs(cases, work)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+        futs = {
+            name: ex.submit(score, cases, prog, cpu)
+            for name, (prog, cpu) in progs.items()
+        }
     results = {}
-    for name, (prog, cpu) in program_dirs(cases, work).items():
-        agg, text = score(cases, prog, cpu)
+    for name, fut in futs.items():
+        agg, text = fut.result()
         results[name] = agg
         with open(os.path.join(work, name + ".json"), "w") as h:
             json.dump(agg, h, indent=1, sort_keys=True)

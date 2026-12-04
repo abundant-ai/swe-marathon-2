@@ -692,6 +692,26 @@ def family_stats(results, chosen, families):
     return out
 
 
+def reference_stats(x):
+    """One reference's counts at each step, so a build's yield can be read against other pool minimums."""
+    st = x["stats"]
+    examined = st.get("examined")
+    return {
+        "qid": x["qid"],
+        "family": x["family"],
+        "dropped": x["dropped"],
+        "fixture_survivors": st.get("fixture_survivors", 0),
+        "random_survivors": st.get("random_survivors", 0),
+        "examined": examined,
+        "exposed": None
+        if examined is None or "undecided" not in st
+        else examined - st["undecided"],
+        "distinct_members": st.get("distinct_members"),
+        "pool": len(x["pool"]),
+        "cpu": st.get("cpu"),
+    }
+
+
 def _file_sha(path):
     with open(path, "rb") as h:
         return hashlib.sha256(h.read()).hexdigest()
@@ -797,6 +817,7 @@ def build(key, outdir, families=None, n_refs=None, workers=None, log=print):
         },
         "stats.json": {
             "families": family_stats(results, chosen, families),
+            "per_reference": [reference_stats(x) for x in results],
             "questions": len(chosen),
             "references": len(refs),
             "seconds": round(time.time() - t0, 1),
