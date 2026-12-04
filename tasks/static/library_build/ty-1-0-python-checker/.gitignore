@@ -1,0 +1,7 @@
+# Private or staged material for this task. None of it is committed: the checked projects and
+# their recorded diagnostics live in tests/private/ (kept outside this repository), and the
+# reference's release archive is staged into solution/release/ from the pinned official download
+# at packaging time.
+tests/private/
+solution/release/
+experiment/

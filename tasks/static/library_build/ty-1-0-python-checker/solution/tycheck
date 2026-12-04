@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+"""Check a project with ty 1.0.0 and print each diagnostic as one JSON line.
+
+usage: tycheck PROJECT_DIR
+
+Runs the ty program kept next to this file (ty-1.0.0/ty) on every Python file under PROJECT_DIR,
+from that folder, with the configuration the customers' CI uses: Python 3.13 on Linux, no Python
+environment (an empty one is made in a new temporary folder), the project folder as the only
+first-party root, the default rule levels plus the docs' recommended configuration. Each
+diagnostic in ty's gitlab output becomes {"path", "line", "column", "rule", "severity",
+"message"}; the exit status is 1 when there is at least one diagnostic and 0 when there is none.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TY = os.path.join(HERE, "ty-1.0.0", "ty")
+RULES = {
+    "dynamic-function-decorator-return": "error",
+    "missing-type-argument": "error",
+    "possibly-unresolved-reference": "warn",
+    "unsound-return": "error",
+}
+SEVERITY = {"major": "error", "minor": "warning", "info": "info", "critical": "error"}
+
+
+def config(env_dir):
+    lines = [
+        "[environment]",
+        'python-version = "3.13"',
+        'python-platform = "linux"',
+        'root = ["."]',
+        f'python = "{env_dir}"',
+        "",
+        "[rules]",
+    ]
+    lines += [f'{k} = "{v}"' for k, v in RULES.items()]
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: tycheck PROJECT_DIR", file=sys.stderr)
+        return 2
+    root = os.path.abspath(sys.argv[1])
+    work = tempfile.mkdtemp(prefix="tycheck-")
+    try:
+        env_dir = os.path.join(work, "env")
+        os.makedirs(os.path.join(env_dir, "bin"))
+        os.makedirs(os.path.join(env_dir, "lib", "python3.13", "site-packages"))
+        with open(os.path.join(env_dir, "pyvenv.cfg"), "w", encoding="utf-8") as h:
+            h.write(
+                f"home = {os.path.join(env_dir, 'bin')}\nversion = 3.13.0\n"
+                "include-system-site-packages = false\n"
+            )
+        conf = os.path.join(work, "ty.toml")
+        with open(conf, "w", encoding="utf-8") as h:
+            h.write(config(env_dir))
+        home = os.path.join(work, "home")
+        os.mkdir(home)
+        env = {"HOME": home, "PATH": "/usr/bin:/bin", "TZ": "UTC", "LANG": "C.UTF-8"}
+        p = subprocess.run(
+            [
+                TY,
+                "check",
+                "--config-file",
+                conf,
+                "--no-progress",
+                "--color",
+                "never",
+                "--output-format",
+                "gitlab",
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if p.returncode not in (0, 1):
+        sys.stderr.write(p.stderr.decode("utf-8", "replace"))
+        return 2
+    found = json.loads(p.stdout) if p.stdout.strip() else []
+    out = []
+    for d in found:
+        pos = d["location"]["positions"]["begin"]
+        out.append(
+            json.dumps(
+                {
+                    "path": d["location"]["path"],
+                    "line": pos["line"],
+                    "column": pos["column"],
+                    "rule": d["check_name"],
+                    "severity": SEVERITY.get(d.get("severity"), d.get("severity")),
+                    "message": d["description"].split(": ", 1)[-1],
+                }
+            )
+        )
+    if out:
+        sys.stdout.write("\n".join(out) + "\n")
+    return 1 if out else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

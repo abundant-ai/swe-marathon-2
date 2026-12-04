@@ -1,0 +1,17 @@
+{
+ "families": ["C0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "R"],
+ "names": {
+  "C0": "core: one module, builtins only, no generics or narrowing",
+  "F1": "calls, overloads and argument binding",
+  "F2": "generics: PEP 695 and legacy type variables, bounds, constraints, defaults, ParamSpec",
+  "F3": "narrowing, control flow and reachability",
+  "F4": "protocols and TypedDict",
+  "F5": "classes: overrides, abstract classes, final, MRO, slots",
+  "F6": "attributes, descriptors, properties and operators",
+  "F7": "dataclasses, enums, NamedTuple and NewType",
+  "F8": "async functions, generators and returns",
+  "R": "full-size projects, scored per diagnostic"
+ },
+ "weights": {"C0": 10, "F1": 13, "F2": 16, "F3": 18, "F4": 13, "F5": 7, "F6": 5, "F7": 3, "F8": 3,
+             "R": 12}
+}
