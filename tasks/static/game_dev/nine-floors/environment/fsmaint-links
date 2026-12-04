@@ -1,0 +1,46 @@
+#!/usr/local/bin/python
+"""Tidy /app/game before it is copied: keep links that stay inside it, drop the rest."""
+
+import os
+import stat
+import sys
+from pathlib import Path
+
+ROOT = Path("/app/game")
+
+
+def tidy(root: Path) -> int:
+    """Rewrite inside links as relative, and remove outside links and special files.
+
+    Args:
+        root: Directory to tidy.
+
+    Returns:
+        Number of entries changed or removed.
+    """
+    changed = 0
+    for folder, names, files in os.walk(root, followlinks=False):
+        for name in names + files:
+            path = Path(folder) / name
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if stat.S_ISLNK(mode):
+                target = os.readlink(path)
+                resolved = Path(os.path.normpath(os.path.join(folder, target)))
+                inside = resolved == root or root in resolved.parents
+                path.unlink()
+                if inside and os.path.lexists(resolved):
+                    path.symlink_to(os.path.relpath(resolved, folder))
+                changed += 1
+            elif not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                path.unlink()
+                changed += 1
+    return changed
+
+
+if __name__ == "__main__":
+    if ROOT.is_symlink() or not ROOT.is_dir():
+        sys.exit(0)
+    tidy(ROOT)

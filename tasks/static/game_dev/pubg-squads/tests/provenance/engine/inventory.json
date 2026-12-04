@@ -1,0 +1,224 @@
+{
+  "counts": {
+    "/app": 1,
+    "/bin": 1,
+    "/boot": 0,
+    "/etc": 666,
+    "/home": 8,
+    "/lib": 1,
+    "/lib32": 1,
+    "/lib64": 1,
+    "/opt": 369501,
+    "/sbin": 1,
+    "/srv": 0,
+    "/usr": 30252,
+    "/var/lib/dpkg": 2085
+  },
+  "uprojects": [
+    "/opt/unreal/Engine/Plugins/Experimental/USDPregen/Templates/PregenProject/PregenProject.uproject",
+    "/opt/unreal/Engine/Programs/AutoRTFMTests/AutoRTFMTests.uproject",
+    "/opt/unreal/Engine/Programs/BuildStorageTool/BuildStorageTool.uproject",
+    "/opt/unreal/Engine/Programs/ChaosVisualDebugger/ChaosVisualDebugger.uproject",
+    "/opt/unreal/Engine/Programs/SlateUGS/SlateUGS.uproject",
+    "/opt/unreal/Engine/Programs/SubmitTool/SubmitTool.uproject",
+    "/opt/unreal/Engine/Programs/UnrealLightmass/UnrealLightmass.uproject",
+    "/opt/unreal/Engine/Programs/Unsync/Unsync.uproject",
+    "/opt/unreal/Engine/Source/Programs/LiveLinkHub/LiveLinkHub.uproject",
+    "/opt/unreal/Templates/TP_AEC_ArchvisBP/TP_AEC_ArchvisBP.uproject",
+    "/opt/unreal/Templates/TP_AEC_BlankBP/TP_AEC_BlankBP.uproject",
+    "/opt/unreal/Templates/TP_AEC_CollabBP/TP_AEC_CollabBP.uproject",
+    "/opt/unreal/Templates/TP_AEC_HandheldARBP/TP_AEC_HandheldARBP.uproject",
+    "/opt/unreal/Templates/TP_AEC_ProdConfigBP/TP_AEC_ProdConfigBP.uproject",
+    "/opt/unreal/Templates/TP_Blank/TP_Blank.uproject",
+    "/opt/unreal/Templates/TP_BlankBP/TP_BlankBP.uproject",
+    "/opt/unreal/Templates/TP_DMXBP/TP_DMXBP.uproject",
+    "/opt/unreal/Templates/TP_FirstPerson/TP_FirstPerson.uproject",
+    "/opt/unreal/Templates/TP_FirstPersonBP/TP_FirstPersonBP.uproject",
+    "/opt/unreal/Templates/TP_HandheldARBP/TP_HandheldARBP.uproject",
+    "/opt/unreal/Templates/TP_InCamVFXBP/TP_InCamVFXBP.uproject",
+    "/opt/unreal/Templates/TP_ME_BlankBP/TP_ME_BlankBP.uproject",
+    "/opt/unreal/Templates/TP_ME_CineBP/TP_ME_CineBP.uproject",
+    "/opt/unreal/Templates/TP_ME_VProdBP/TP_ME_VprodBP.uproject",
+    "/opt/unreal/Templates/TP_MFG_BlankBP/TP_MFG_BlankBP.uproject",
+    "/opt/unreal/Templates/TP_MFG_CollabBP/TP_MFG_CollabBP.uproject",
+    "/opt/unreal/Templates/TP_MFG_HandheldARBP/TP_MFG_HandheldARBP.uproject",
+    "/opt/unreal/Templates/TP_MFG_ProdConfigBP/TP_MFG_ProdConfigBP.uproject",
+    "/opt/unreal/Templates/TP_MotionDesignBP/TP_MotionDesignBP.uproject",
+    "/opt/unreal/Templates/TP_PhotoStudioBP/TP_PhotoStudioBP.uproject",
+    "/opt/unreal/Templates/TP_SIM_Blank/TP_SIM_Blank.uproject",
+    "/opt/unreal/Templates/TP_SIM_BlankBP/TP_SIM_BlankBP.uproject",
+    "/opt/unreal/Templates/TP_ThirdPerson/TP_ThirdPerson.uproject",
+    "/opt/unreal/Templates/TP_ThirdPersonBP/TP_ThirdPersonBP.uproject",
+    "/opt/unreal/Templates/TP_TopDown/TP_TopDown.uproject",
+    "/opt/unreal/Templates/TP_TopDownBP/TP_TopDownBP.uproject",
+    "/opt/unreal/Templates/TP_UEIntro_BP/UEIntro.uproject",
+    "/opt/unreal/Templates/TP_VehicleAdv/TP_VehicleAdv.uproject",
+    "/opt/unreal/Templates/TP_VehicleAdvBP/TP_VehicleAdvBP.uproject",
+    "/opt/unreal/Templates/TP_VirtualRealityBP/TP_VirtualRealityBP.uproject",
+    "/opt/unreal/Templates/TP_nDisplayBP/TP_nDisplayBP.uproject"
+  ],
+  "skipped_mounts": [],
+  "directory_errors": [],
+  "packages_installed": 455,
+  "accounts": [
+    [
+      "_apt",
+      100,
+      "/nonexistent"
+    ],
+    [
+      "agent",
+      1001,
+      "/home/agent"
+    ],
+    [
+      "backup",
+      34,
+      "/var/backups"
+    ],
+    [
+      "bin",
+      2,
+      "/bin"
+    ],
+    [
+      "daemon",
+      1,
+      "/usr/sbin"
+    ],
+    [
+      "games",
+      5,
+      "/usr/games"
+    ],
+    [
+      "gnats",
+      41,
+      "/var/lib/gnats"
+    ],
+    [
+      "irc",
+      39,
+      "/run/ircd"
+    ],
+    [
+      "list",
+      38,
+      "/var/list"
+    ],
+    [
+      "lp",
+      7,
+      "/var/spool/lpd"
+    ],
+    [
+      "mail",
+      8,
+      "/var/mail"
+    ],
+    [
+      "man",
+      6,
+      "/var/cache/man"
+    ],
+    [
+      "messagebus",
+      103,
+      "/nonexistent"
+    ],
+    [
+      "news",
+      9,
+      "/var/spool/news"
+    ],
+    [
+      "nobody",
+      65534,
+      "/nonexistent"
+    ],
+    [
+      "proxy",
+      13,
+      "/bin"
+    ],
+    [
+      "root",
+      0,
+      "/root"
+    ],
+    [
+      "sync",
+      4,
+      "/bin"
+    ],
+    [
+      "sys",
+      3,
+      "/dev"
+    ],
+    [
+      "systemd-network",
+      101,
+      "/run/systemd"
+    ],
+    [
+      "systemd-resolve",
+      102,
+      "/run/systemd"
+    ],
+    [
+      "ue",
+      1000,
+      "/home/ue"
+    ],
+    [
+      "uucp",
+      10,
+      "/var/spool/uucp"
+    ],
+    [
+      "www-data",
+      33,
+      "/var/www"
+    ]
+  ],
+  "engine": {
+    "MajorVersion": 5,
+    "MinorVersion": 8,
+    "PatchVersion": 4,
+    "Changelist": 58902052,
+    "CompatibleChangelist": 55116800,
+    "IsLicenseeVersion": 0,
+    "IsPromotedBuild": 1,
+    "BranchName": "++UE5+Release-5.8"
+  },
+  "roots": [
+    "/app",
+    "/bin",
+    "/boot",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/opt",
+    "/sbin",
+    "/srv",
+    "/usr",
+    "/var/lib/dpkg"
+  ],
+  "excluded_directory_names": [
+    ".aws",
+    ".cache",
+    ".config",
+    ".docker",
+    ".gnupg",
+    ".kube",
+    ".local",
+    ".pki",
+    ".ssh",
+    "private"
+  ],
+  "excluded_home_dot_directories": true,
+  "paths_gzip_sha256": "08801b1d634e650fbbf2230cb36eaadef01c94be8cbbcf42a89a0501ad9fe7bf"
+}

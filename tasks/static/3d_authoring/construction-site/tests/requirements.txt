@@ -1,0 +1,3 @@
+pydantic-ai-slim[openai]==2.68.0
+logfire==4.41.0
+Pillow==12.0.0

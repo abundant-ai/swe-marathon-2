@@ -1,0 +1,2017 @@
+{
+ "env_strict_hits": [],
+ "forbidden_names": [],
+ "hidden_roots_present": [],
+ "other_files_count_bytes_by_dir_engine_excluded": {
+  "/etc/.pwd.lock": [
+   1,
+   0
+  ],
+  "/etc/ImageMagick-6": [
+   15,
+   243742
+  ],
+  "/etc/X11": [
+   15,
+   30524
+  ],
+  "/etc/adduser.conf": [
+   1,
+   3028
+  ],
+  "/etc/alternatives": [
+   1,
+   100
+  ],
+  "/etc/apt": [
+   11,
+   8320
+  ],
+  "/etc/bash_completion.d": [
+   1,
+   439
+  ],
+  "/etc/bindresvport.blacklist": [
+   1,
+   367
+  ],
+  "/etc/ca-certificates.conf": [
+   1,
+   5240
+  ],
+  "/etc/cloud": [
+   1,
+   17
+  ],
+  "/etc/cron.d": [
+   1,
+   201
+  ],
+  "/etc/cron.daily": [
+   2,
+   1601
+  ],
+  "/etc/debconf.conf": [
+   1,
+   2969
+  ],
+  "/etc/debian_version": [
+   1,
+   13
+  ],
+  "/etc/default": [
+   2,
+   1415
+  ],
+  "/etc/deluser.conf": [
+   1,
+   604
+  ],
+  "/etc/dpkg": [
+   7,
+   1536
+  ],
+  "/etc/e2scrub.conf": [
+   1,
+   685
+  ],
+  "/etc/fonts": [
+   51,
+   95862
+  ],
+  "/etc/fstab": [
+   1,
+   37
+  ],
+  "/etc/gai.conf": [
+   1,
+   2584
+  ],
+  "/etc/group": [
+   1,
+   558
+  ],
+  "/etc/group-": [
+   1,
+   544
+  ],
+  "/etc/gshadow": [
+   1,
+   466
+  ],
+  "/etc/gshadow-": [
+   1,
+   456
+  ],
+  "/etc/gtk-3.0": [
+   2,
+   1016
+  ],
+  "/etc/host.conf": [
+   1,
+   92
+  ],
+  "/etc/hostname": [
+   1,
+   13
+  ],
+  "/etc/hosts": [
+   1,
+   148
+  ],
+  "/etc/init.d": [
+   4,
+   8621
+  ],
+  "/etc/inputrc": [
+   1,
+   1748
+  ],
+  "/etc/issue": [
+   1,
+   26
+  ],
+  "/etc/issue.net": [
+   1,
+   19
+  ],
+  "/etc/ld.so.cache": [
+   1,
+   26532
+  ],
+  "/etc/ld.so.conf": [
+   1,
+   34
+  ],
+  "/etc/ld.so.conf.d": [
+   3,
+   200
+  ],
+  "/etc/legal": [
+   1,
+   267
+  ],
+  "/etc/libaudit.conf": [
+   1,
+   191
+  ],
+  "/etc/login.defs": [
+   1,
+   10734
+  ],
+  "/etc/logrotate.d": [
+   3,
+   405
+  ],
+  "/etc/lsb-release": [
+   1,
+   104
+  ],
+  "/etc/machine-id": [
+   1,
+   33
+  ],
+  "/etc/mime.types": [
+   1,
+   72029
+  ],
+  "/etc/mke2fs.conf": [
+   1,
+   744
+  ],
+  "/etc/netconfig": [
+   1,
+   767
+  ],
+  "/etc/networks": [
+   1,
+   91
+  ],
+  "/etc/nsswitch.conf": [
+   1,
+   494
+  ],
+  "/etc/openal": [
+   1,
+   18838
+  ],
+  "/etc/pam.conf": [
+   1,
+   552
+  ],
+  "/etc/pam.d": [
+   16,
+   15468
+  ],
+  "/etc/passwd": [
+   1,
+   1215
+  ],
+  "/etc/passwd-": [
+   1,
+   1174
+  ],
+  "/etc/perl": [
+   1,
+   611
+  ],
+  "/etc/profile": [
+   1,
+   582
+  ],
+  "/etc/pulse": [
+   1,
+   1201
+  ],
+  "/etc/python3": [
+   1,
+   94
+  ],
+  "/etc/python3.10": [
+   1,
+   155
+  ],
+  "/etc/resolv.conf": [
+   1,
+   256
+  ],
+  "/etc/security": [
+   10,
+   21771
+  ],
+  "/etc/selinux": [
+   1,
+   2041
+  ],
+  "/etc/sensors.d": [
+   1,
+   0
+  ],
+  "/etc/sensors3.conf": [
+   1,
+   10593
+  ],
+  "/etc/shadow": [
+   1,
+   658
+  ],
+  "/etc/shadow-": [
+   1,
+   631
+  ],
+  "/etc/shells": [
+   1,
+   128
+  ],
+  "/etc/ssl": [
+   2,
+   193163
+  ],
+  "/etc/subgid": [
+   1,
+   35
+  ],
+  "/etc/subgid-": [
+   1,
+   16
+  ],
+  "/etc/subuid": [
+   1,
+   35
+  ],
+  "/etc/subuid-": [
+   1,
+   16
+  ],
+  "/etc/sysctl.conf": [
+   1,
+   2355
+  ],
+  "/etc/sysctl.d": [
+   8,
+   5734
+  ],
+  "/etc/systemd": [
+   8,
+   9896
+  ],
+  "/etc/terminfo": [
+   1,
+   212
+  ],
+  "/etc/ucf.conf": [
+   1,
+   1260
+  ],
+  "/etc/update-motd.d": [
+   4,
+   7750
+  ],
+  "/etc/vdpau_wrapper.cfg": [
+   1,
+   51
+  ],
+  "/etc/xattr.conf": [
+   1,
+   681
+  ],
+  "/run/systemd": [
+   2,
+   49
+  ],
+  "/usr/bin": [
+   475,
+   84835919
+  ],
+  "/usr/include": [
+   2295,
+   20046109
+  ],
+  "/usr/lib": [
+   6081,
+   1415684582
+  ],
+  "/usr/lib32": [
+   277,
+   14371546
+  ],
+  "/usr/libexec": [
+   3,
+   92860
+  ],
+  "/usr/local": [
+   2,
+   3405
+  ],
+  "/usr/sbin": [
+   107,
+   5460424
+  ],
+  "/usr/share": [
+   11050,
+   66879249
+  ],
+  "/var/cache": [
+   11,
+   1100954
+  ],
+  "/var/lib": [
+   2109,
+   11303722
+  ],
+  "/var/log": [
+   11,
+   935772
+  ]
+ },
+ "owned_files_mode_uid_size_sha256": {
+  "/etc/bash.bashrc": [
+   "0o644",
+   0,
+   2319,
+   "29128d49b590338131373ec431a59c0b5318330050aac9ac61d5098517ac9a25"
+  ],
+  "/etc/environment": [
+   "0o644",
+   0,
+   166,
+   "ea0e017e549989c8d68f2a5177b103bafaff7782a347a1e37d4be1e3708c0762"
+  ],
+  "/etc/profile.d/01-locale-fix.sh": [
+   "0o644",
+   0,
+   96,
+   "68622f3b699382e43c6ac6d2371d948df6a44480ec4d26f53c44666a21fc571c"
+  ],
+  "/etc/profile.d/ubt-no-detour.sh": [
+   "0o644",
+   0,
+   67,
+   "65d361fec42a65a831c206cbcd7f1dc69b10496587cfedaa7ec41421b2bc395a"
+  ],
+  "/etc/skel/.bash_logout": [
+   "0o644",
+   0,
+   220,
+   "26882b79471c25f945c970f8233d8ce29d54e9d5eedcd2884f88affa84a18f56"
+  ],
+  "/etc/skel/.bashrc": [
+   "0o644",
+   0,
+   3771,
+   "342099da4dd28c394d3f8782d90d7465cb2eaa611193f8f378d6918261cb9bb8"
+  ],
+  "/etc/skel/.profile": [
+   "0o644",
+   0,
+   807,
+   "28b4a453b68dde64f814e94bab14ee651f4f162e15dd9920490aa1d49f05d2a4"
+  ],
+  "/home/agent/.bash_logout": [
+   "0o644",
+   1001,
+   220,
+   "26882b79471c25f945c970f8233d8ce29d54e9d5eedcd2884f88affa84a18f56"
+  ],
+  "/home/agent/.bashrc": [
+   "0o644",
+   1001,
+   3771,
+   "342099da4dd28c394d3f8782d90d7465cb2eaa611193f8f378d6918261cb9bb8"
+  ],
+  "/home/agent/.profile": [
+   "0o644",
+   1001,
+   807,
+   "28b4a453b68dde64f814e94bab14ee651f4f162e15dd9920490aa1d49f05d2a4"
+  ],
+  "/opt/library/UEGame/Config/DefaultEditor.ini": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/opt/library/UEGame/Config/DefaultEngine.ini": [
+   "0o644",
+   0,
+   1333,
+   "3d2d75c39f01dfbd9046d0d5f78ca3d0f531fe192d9afd59b73692f2aca661b5"
+  ],
+  "/opt/library/UEGame/Config/DefaultGame.ini": [
+   "0o644",
+   0,
+   68,
+   "317bb824006d065c492654555135ccc181fd42f9e12b5e242192b80e14c942ff"
+  ],
+  "/opt/library/UEGame/Config/DefaultInput.ini": [
+   "0o644",
+   0,
+   8942,
+   "b64f36cb4a165380dd69595e46b9c1736fcbcae6efa671f16928f1c0905c8967"
+  ],
+  "/opt/library/UEGame/Content/.keep": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/opt/library/UEGame/Demos/.keep": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/GameObserve.uplugin": [
+   "0o644",
+   0,
+   426,
+   "ee72304828d64c02db7d683cc499a6bf4e55e63f01149e92953f8471a5d3253b"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/GameObserve.Build.cs": [
+   "0o644",
+   0,
+   468,
+   "d746a06200dd5d3311630ab8d44b4769dc35a7156247633630d545f019f8aee4"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveBodyAim.inl": [
+   "0o644",
+   0,
+   1895,
+   "a527ea061ca694bcf359c26a7d1c995398fad5b99ea71e9cdd373506d4a8a66f"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveCombatSpatial.inl": [
+   "0o644",
+   0,
+   4423,
+   "0a61ba6a02470bd8944ea02866c4eccb41ef39b12be2d58011bd288b6165d5a0"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveContacts.inl": [
+   "0o644",
+   0,
+   4282,
+   "9771d6546545923ed4354224602527c6bd3b1806eec5fa1d467b5211d9219fe3"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDamageDelegates.inl": [
+   "0o644",
+   0,
+   4193,
+   "22ee1b0ec4cde4fb97a5b43cee46083836c6ca909c2e140fd72d8c2a1d4de82b"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.cpp": [
+   "0o644",
+   0,
+   4794,
+   "fbad9ed3d29595c78a54f465f91311d3ef68bcedfe5014fb0da9edaa16f8cc51"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.h": [
+   "0o644",
+   0,
+   1191,
+   "e59ff723008ff5be632ff914d99806a55a13516f45ec78795e88118e8bbadc96"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveFloorGraph.inl": [
+   "0o644",
+   0,
+   18906,
+   "4ef02b77befa3e8f1e76f1b2e970e5061af7ba1d36f08ad03243e6f8048c5b98"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveGoals.inl": [
+   "0o644",
+   0,
+   73189,
+   "767ec6e2cb155e3f27a8d1f5b6bbe1062bfddf5040eee5c30bf579fedeb1ecd1"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveModule.cpp": [
+   "0o644",
+   0,
+   85,
+   "4f527bb28b8c7b2c5b246423211069c064d88b10b715c983213ae22c52cfcf69"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveRoles.inl": [
+   "0o644",
+   0,
+   3230,
+   "51686a2edf003aa429e7b0a9a5b432650a93c34f85e96436fac068e15b46d91e"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveScenarioSetup.inl": [
+   "0o644",
+   0,
+   6622,
+   "27ef64ea91d8102e207e2b7484ab598bbe2dcd3a9bf778a79243ce1c64bcd6ee"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveStandaloneAim.inl": [
+   "0o644",
+   0,
+   4845,
+   "8f187e357e7ed360ba65e9cca3642d9a027bafd69cc7c1ccd76bb1ac7a5ef261"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveSubsystem.cpp": [
+   "0o644",
+   0,
+   148809,
+   "b40f41d7229e432e8dee43349d987dee5ad39d5b6d33c2d01cccdc9afc012ad6"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveTextInput.inl": [
+   "0o644",
+   0,
+   15972,
+   "68ac57649fc4e257db3ff8246cda31bb862a7e9f71cfcae75cd59ede2165a751"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRoutes.inl": [
+   "0o644",
+   0,
+   2338,
+   "abc559230a275fc6625ad534b52cc5d6302c9e0e892687ba805ca1adf993a21f"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRow.inl": [
+   "0o644",
+   0,
+   11231,
+   "1bf50f309eb99821c8f7ac9c77cf105730296f6ee0bc3fda09446f449ae54733"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWidgetGeometry.inl": [
+   "0o644",
+   0,
+   21391,
+   "2a896772680e0660937d9ccdb67c3f4adba1b91ef7c18c75a43229e8077b0836"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWorldInput.inl": [
+   "0o644",
+   0,
+   4286,
+   "96915aea343ef32429bc01be099afa545b108d126d8790e26823c8840a937d46"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GoalKey.inl": [
+   "0o644",
+   0,
+   419,
+   "a91557453117f7bd1301549706147fc0356effd25b4936b6a94b7b6e5f43504f"
+  ],
+  "/opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Public/GameObserveSubsystem.h": [
+   "0o644",
+   0,
+   19188,
+   "0ffb608c099881066d63f477e91313036d48e30777bcba5e8e3d04c5e98d36ae"
+  ],
+  "/opt/library/UEGame/UEGame.uproject": [
+   "0o644",
+   0,
+   389,
+   "fc93738db1abfde68f303789eeab085dec4dfa518e787acdad407a48c3ca42ea"
+  ],
+  "/usr/local/bin/sleep": [
+   "0o755",
+   0,
+   1193,
+   "ea5c6f4ed38ea7948acb0dfcd46a104c266ef16655b3251cab3fa4b838a90613"
+  ],
+  "/usr/local/bin/submit.sh": [
+   "0o755",
+   0,
+   1731,
+   "ba876afcecb8c3ec117ecccbf28099532ffead6847d89ebd64b4623ac02c3f97"
+  ],
+  "/usr/local/bin/ue-playtest": [
+   "0o755",
+   0,
+   4657,
+   "3e2aac1911dc1db19e9849e48aeea958a4b096f47a51f1e3b8a41ed77bb1f469"
+  ],
+  "/workspace/inputs/assets/UEGame/Config/DefaultEditor.ini": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/workspace/inputs/assets/UEGame/Config/DefaultEngine.ini": [
+   "0o644",
+   0,
+   1333,
+   "3d2d75c39f01dfbd9046d0d5f78ca3d0f531fe192d9afd59b73692f2aca661b5"
+  ],
+  "/workspace/inputs/assets/UEGame/Config/DefaultGame.ini": [
+   "0o644",
+   0,
+   68,
+   "317bb824006d065c492654555135ccc181fd42f9e12b5e242192b80e14c942ff"
+  ],
+  "/workspace/inputs/assets/UEGame/Config/DefaultInput.ini": [
+   "0o644",
+   0,
+   8942,
+   "b64f36cb4a165380dd69595e46b9c1736fcbcae6efa671f16928f1c0905c8967"
+  ],
+  "/workspace/inputs/assets/UEGame/Content/.keep": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/workspace/inputs/assets/UEGame/Demos/.keep": [
+   "0o644",
+   0,
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/GameObserve.uplugin": [
+   "0o644",
+   0,
+   426,
+   "ee72304828d64c02db7d683cc499a6bf4e55e63f01149e92953f8471a5d3253b"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/GameObserve.Build.cs": [
+   "0o644",
+   0,
+   468,
+   "d746a06200dd5d3311630ab8d44b4769dc35a7156247633630d545f019f8aee4"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveBodyAim.inl": [
+   "0o644",
+   0,
+   1895,
+   "a527ea061ca694bcf359c26a7d1c995398fad5b99ea71e9cdd373506d4a8a66f"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveCombatSpatial.inl": [
+   "0o644",
+   0,
+   4423,
+   "0a61ba6a02470bd8944ea02866c4eccb41ef39b12be2d58011bd288b6165d5a0"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveContacts.inl": [
+   "0o644",
+   0,
+   4282,
+   "9771d6546545923ed4354224602527c6bd3b1806eec5fa1d467b5211d9219fe3"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDamageDelegates.inl": [
+   "0o644",
+   0,
+   4193,
+   "22ee1b0ec4cde4fb97a5b43cee46083836c6ca909c2e140fd72d8c2a1d4de82b"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.cpp": [
+   "0o644",
+   0,
+   4794,
+   "fbad9ed3d29595c78a54f465f91311d3ef68bcedfe5014fb0da9edaa16f8cc51"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.h": [
+   "0o644",
+   0,
+   1191,
+   "e59ff723008ff5be632ff914d99806a55a13516f45ec78795e88118e8bbadc96"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveFloorGraph.inl": [
+   "0o644",
+   0,
+   18906,
+   "4ef02b77befa3e8f1e76f1b2e970e5061af7ba1d36f08ad03243e6f8048c5b98"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveGoals.inl": [
+   "0o644",
+   0,
+   73189,
+   "767ec6e2cb155e3f27a8d1f5b6bbe1062bfddf5040eee5c30bf579fedeb1ecd1"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveModule.cpp": [
+   "0o644",
+   0,
+   85,
+   "4f527bb28b8c7b2c5b246423211069c064d88b10b715c983213ae22c52cfcf69"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveRoles.inl": [
+   "0o644",
+   0,
+   3230,
+   "51686a2edf003aa429e7b0a9a5b432650a93c34f85e96436fac068e15b46d91e"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveScenarioSetup.inl": [
+   "0o644",
+   0,
+   6622,
+   "27ef64ea91d8102e207e2b7484ab598bbe2dcd3a9bf778a79243ce1c64bcd6ee"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveStandaloneAim.inl": [
+   "0o644",
+   0,
+   4845,
+   "8f187e357e7ed360ba65e9cca3642d9a027bafd69cc7c1ccd76bb1ac7a5ef261"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveSubsystem.cpp": [
+   "0o644",
+   0,
+   148809,
+   "b40f41d7229e432e8dee43349d987dee5ad39d5b6d33c2d01cccdc9afc012ad6"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveTextInput.inl": [
+   "0o644",
+   0,
+   15972,
+   "68ac57649fc4e257db3ff8246cda31bb862a7e9f71cfcae75cd59ede2165a751"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRoutes.inl": [
+   "0o644",
+   0,
+   2338,
+   "abc559230a275fc6625ad534b52cc5d6302c9e0e892687ba805ca1adf993a21f"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRow.inl": [
+   "0o644",
+   0,
+   11231,
+   "1bf50f309eb99821c8f7ac9c77cf105730296f6ee0bc3fda09446f449ae54733"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWidgetGeometry.inl": [
+   "0o644",
+   0,
+   21391,
+   "2a896772680e0660937d9ccdb67c3f4adba1b91ef7c18c75a43229e8077b0836"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWorldInput.inl": [
+   "0o644",
+   0,
+   4286,
+   "96915aea343ef32429bc01be099afa545b108d126d8790e26823c8840a937d46"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GoalKey.inl": [
+   "0o644",
+   0,
+   419,
+   "a91557453117f7bd1301549706147fc0356effd25b4936b6a94b7b6e5f43504f"
+  ],
+  "/workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Public/GameObserveSubsystem.h": [
+   "0o644",
+   0,
+   19188,
+   "0ffb608c099881066d63f477e91313036d48e30777bcba5e8e3d04c5e98d36ae"
+  ],
+  "/workspace/inputs/assets/UEGame/UEGame.uproject": [
+   "0o644",
+   0,
+   389,
+   "fc93738db1abfde68f303789eeab085dec4dfa518e787acdad407a48c3ca42ea"
+  ],
+  "/workspace/inputs/assets/brief/00_overview.md": [
+   "0o644",
+   0,
+   6343,
+   "bc8445d36dd6a222acbf6bd0d9179a36daf05e34f59d79b631422018c7d64948"
+  ],
+  "/workspace/inputs/assets/brief/01_foundation.md": [
+   "0o644",
+   0,
+   8253,
+   "c0e95585e4fa5337056af8eb2d58d90705ced714f6b6cf6f3c8079786a966fac"
+  ],
+  "/workspace/inputs/assets/brief/02_driving_economy.md": [
+   "0o644",
+   0,
+   6456,
+   "8b1337a92a0f31bc6b44b10c7ccf9ff5d8dee556ce2cc4e1ce9c48c4a2f74491"
+  ],
+  "/workspace/inputs/assets/brief/03_commerce.md": [
+   "0o644",
+   0,
+   1865,
+   "158263196a2c72499888406130dbf1f1de9cb20cd5ef3a0c69dbb67260a97404"
+  ],
+  "/workspace/inputs/assets/brief/04_city_life.md": [
+   "0o644",
+   0,
+   8300,
+   "03043a67541b16d52612f63dbf08f7fa4261f6860c939b007a51ccd19551cd52"
+  ],
+  "/workspace/inputs/assets/brief/05_integration.md": [
+   "0o644",
+   0,
+   4188,
+   "75027f13f3f4c0e3d19355d6d29b8360def49f7f0bf8a30ac2cbb7d9ce0cc30c"
+  ],
+  "/workspace/inputs/assets/brief/06_mayor_progression.md": [
+   "0o644",
+   0,
+   3773,
+   "740cbaa60f698da143df80db286b56e49de801f738f698028782a6d5860bab3e"
+  ],
+  "/workspace/inputs/assets/brief/07_council.md": [
+   "0o644",
+   0,
+   2015,
+   "a420a940d9dacaf7e628dfe439c79fecbb61dea602de35e65c6b57ed2cd538fa"
+  ],
+  "/workspace/inputs/assets/brief/08_campaign_and_subsystems.md": [
+   "0o644",
+   0,
+   33028,
+   "afc9453f70c2835398eaa5adf29cc1b9b466c0d19754612a21d15e5798d8056d"
+  ],
+  "/workspace/inputs/assets/brief/09_interaction_details_and_start_values.md": [
+   "0o644",
+   0,
+   12384,
+   "39526115b235c8678736a6757060ae9abf58aa2672d16bb0b51fb3cfb5741341"
+  ],
+  "/workspace/inputs/assets/brief/contract/city_layout.json": [
+   "0o644",
+   0,
+   22004,
+   "0125587baa091d80887f9d7113ba1084ce3a76240ffcc004fb0dce7d292c6fdd"
+  ],
+  "/workspace/inputs/assets/brief/contract/city_layout.md": [
+   "0o644",
+   0,
+   3061,
+   "f70f95c3cf9a1e2ca2b338972b48421f2afa280a23a2e1278df6a95402035aaf"
+  ],
+  "/workspace/inputs/assets/brief/contract/controls.md": [
+   "0o644",
+   0,
+   1716,
+   "09d0cbb52521364989818a1ed55e433f39ef7368b948a6df64a3c032f267751e"
+  ],
+  "/workspace/inputs/assets/brief/contract/demos.md": [
+   "0o644",
+   0,
+   2604,
+   "cd1acfe13d49bf02340a0c04a3c3587fcb84af3fbba5ab8ab6f5c1128a37ec2e"
+  ],
+  "/workspace/inputs/assets/brief/contract/locations.md": [
+   "0o644",
+   0,
+   13739,
+   "7f11be62ac2ede49bb2b8b0833b651455ccb918d44e835c2f82f4373d95d37b7"
+  ],
+  "/workspace/inputs/assets/brief/contract/observe.md": [
+   "0o644",
+   0,
+   29285,
+   "034f05872eb39407dc0d9e7f45d07f81cc07a0f027912d8c66982c91b876487e"
+  ],
+  "/workspace/inputs/assets/brief/contract/scenario.md": [
+   "0o644",
+   0,
+   14936,
+   "b65efd87c4cac6b6def568a4dea2e1d46c027821d4d989c3f561d23780b3360d"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/01_main_menu.jpg": [
+   "0o644",
+   0,
+   34597,
+   "83c6f4bbdce8884d9a0f54f4ccd6ea01a3e5d44244a32954f00b758e01f00fe4"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/02_play_submenu.jpg": [
+   "0o644",
+   0,
+   40407,
+   "2b15e4ee3dd2a40315cb1b74c19a3f5594121213f55db111a06b9ce75958f21c"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/03_city_spawn_hud.jpg": [
+   "0o644",
+   0,
+   183037,
+   "dd3c4c15a42fd98adaf8c1aa549f2ba113f5816f6c7e9d2024d5cb13807ddd50"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/04_city_traffic_pedestrians.jpg": [
+   "0o644",
+   0,
+   217811,
+   "fc5179357f850c2a971fc21379ed02004fc2d7cb3175bbdbc52d5c628b8c3f95"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/05_city_streets_elevated.jpg": [
+   "0o644",
+   0,
+   211447,
+   "843bb98c8c96cfd57f7d6845cd1048b71f05b64d5520417a3573662e35d3bf1f"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/07_kiosk_room.jpg": [
+   "0o644",
+   0,
+   102040,
+   "278d46973310a37aeba2065f12e9fe592c2f88f58b4721275844806f701e1188"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/08_kiosk_desktop.jpg": [
+   "0o644",
+   0,
+   48677,
+   "e14ebf495996412baa056468a62036454448214bc848c396cc4062c717823d67"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/09_kiosk_taxi_buy_question.jpg": [
+   "0o644",
+   0,
+   57789,
+   "4c4f1e0be4954c48373ab6c8f1aea230c944cb21b4cea1fe9978761ff20914f6"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/10_kiosk_taxi_bought.jpg": [
+   "0o644",
+   0,
+   64100,
+   "162dc196c8d820bcf6469127df2f8483f2075755c4872bfdc0f0d0e6948aeee0"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/11_taxi_stand.jpg": [
+   "0o644",
+   0,
+   226704,
+   "c30d7f7884f58c4fd0ebdb2a6badb5b86b74046992b73216f56be12f16e18318"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/12_taxi_driving_hud.jpg": [
+   "0o644",
+   0,
+   204518,
+   "add285fe0bdb9c68a6d66ec93bf9e9b1ed7ed92a9ff74b1b5b7b7793d183ed53"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/14_property_sign.jpg": [
+   "0o644",
+   0,
+   105569,
+   "218e04a0c20af98b819728f774ee79928b304d29bd6cbcc8bfb55d20d9404660"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/15_property_dialog.jpg": [
+   "0o644",
+   0,
+   61371,
+   "776b30a10e4b88f5bb9c119b852083952a7105cb658a71adbd2e04aa5d51d1e5"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/17_gun_shop_front.jpg": [
+   "0o644",
+   0,
+   176517,
+   "89db7744cd0768c1774a244201c2e246de7cbfde40e63a085e00fdb8f86e2713"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/18_gun_shop_interior.jpg": [
+   "0o644",
+   0,
+   135735,
+   "bbaa5815033ace27eac0a46f6941f8b0c67218b15b6fba66631db1ae0de5c323"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/19_gun_shop_counter.jpg": [
+   "0o644",
+   0,
+   156029,
+   "bfc5081919462df379134fc56aa3ed69fb208b5662754bd16a2308cb04c10e15"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/20_apartment_bed.jpg": [
+   "0o644",
+   0,
+   207226,
+   "4fee0055753dc7b1f9d8ee5187235b85906b8986652ef0b7d3ade9beb6470703"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/21_sleep_screen.jpg": [
+   "0o644",
+   0,
+   13290,
+   "4b0a71df97b266148f3f6fde60a0ca80e59d3860b6b6606f3aa5b4e785e42f8f"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/22_fish_stall.jpg": [
+   "0o644",
+   0,
+   160103,
+   "0d48cc602f90d30ca1e17e77e9e52460eb64dface0e81949e31f01cfe23bdad1"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/23_fish_stall_panel.jpg": [
+   "0o644",
+   0,
+   145514,
+   "c371160cabc3f23459cea940e9b4a46850de9c8a4e5269dd4a37fa6dddab5115"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/24_factory.jpg": [
+   "0o644",
+   0,
+   200183,
+   "c8f0073b6fda088e869f7846262e3de72399c7c975858c94b054bdb437afbaea"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/25_painting_studio.jpg": [
+   "0o644",
+   0,
+   198760,
+   "38558916941224c5e9b98e79c8fcd19d71576ba9840f48f76db9d7707a9041b1"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/26_player_character_front.jpg": [
+   "0o644",
+   0,
+   49786,
+   "e7a84c284b8d64c3e78743a1775b105918856b01c13e31e9ec2ce7fb67bd70dc"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/27_player_character_walking_back.jpg": [
+   "0o644",
+   0,
+   83923,
+   "ea0feff016583d0be1e92a8a6054bbc84f2cfa435db3a8a67b4604a231d3a2ed"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/28_player_character_side.jpg": [
+   "0o644",
+   0,
+   59421,
+   "feed016811aaae487077503d604a47f71e10fa76d50e557ab9409342d64569cb"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/29_fishing_pier_rod.jpg": [
+   "0o644",
+   0,
+   132171,
+   "0f208903fd923949bc761ebc75f98256952ce6628fbed5e175438207f34a2a02"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/30_fishing_reel.jpg": [
+   "0o644",
+   0,
+   212706,
+   "bcfaeb14fcef3753151bab1347781ac6382bb932c59fd32553928d8547c7942b"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/31_mission_panel.jpg": [
+   "0o644",
+   0,
+   196320,
+   "b53de08f658fbed7019801af5397a96af4e543f66b18235d5485c5abfc52cfcb"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/32_stall_bait_basket.jpg": [
+   "0o644",
+   0,
+   158755,
+   "f1d8eeb19e34fd2cd20f672d0b4bbc55f4c24266b0419c67c39886a0831c5deb"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/51_darkweb_password_note.png": [
+   "0o644",
+   0,
+   2884863,
+   "fcc6e871da719026a293a5189379d3951131dd0b4909abe4fa7f06a0e6b4ec38"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/52_gunshop_computer_desktop.png": [
+   "0o644",
+   0,
+   596527,
+   "6276143441ef72b5930f3a31fdc84261373b5a9a60e19a64af435037d1286f5b"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/54_council_vote.png": [
+   "0o644",
+   0,
+   839667,
+   "7ca29cb7f44ffa656d1218f6333bc2beda8089d617d24543dfe2872f983f18d8"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/55_council_rejected.png": [
+   "0o644",
+   0,
+   837563,
+   "d471a2198270c185c45da04e728dcbb9307b385bd49b60e0325c8546a266cc48"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/civic_candidates.jpg": [
+   "0o644",
+   0,
+   268965,
+   "7024ec73516f6c3556278139725355911bb637f48e2ba594f17ef843397c0071"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/civic_congratulations.jpg": [
+   "0o644",
+   0,
+   37197,
+   "66d54d345ee2fb1e081324d96f45a31b3393807e04ced5e270adbc5af91bb3b4"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/civic_laptop.jpg": [
+   "0o644",
+   0,
+   104681,
+   "bbff300f2e793d98ddd49e62e1b826092a5b8d354bc211a2c282cbf32e1373d4"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/civic_office.jpg": [
+   "0o644",
+   0,
+   312927,
+   "607dcef3f617c790f08ec69a11b4fd210e2ce5dc6802c0a366ea450855cefb41"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/combat_gang1_reload_safe__hangar_combat.jpg": [
+   "0o644",
+   0,
+   252558,
+   "18fb28a8571f30522eff3778836bc891ddd9e499bbfa5a0dc0a468bf9e2f420d"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/combat_krojin__gang4_arena.jpg": [
+   "0o644",
+   0,
+   297652,
+   "b6d50fcc727fa388bc5b2007e46b16ac310c5174baa8f4d4c19371e290e99682"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_gangs__club_combat.jpg": [
+   "0o644",
+   0,
+   349524,
+   "b19c87f49c65beca4e900ab64c9bde4d64174ad5c8ba584553b348fc397c8074"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_gangs__park_combat.jpg": [
+   "0o644",
+   0,
+   228241,
+   "fa19a9ab69f246d1ea0b936761f2a08b156d58802c2af10ef4bdf4f555a8353e"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_painting__painting_blank.png": [
+   "0o644",
+   0,
+   1614728,
+   "cdd4074dad7ba6f5c8aa5363aeba5cec4cbd96b7dde457c1dd620655c8f9b7d5"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_painting__painting_finished.png": [
+   "0o644",
+   0,
+   1616464,
+   "8d0ebd22f202f0ebb28fa4eba58b2aead9214c0cc6705ac8ac1e085622f111c0"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_quiz__quiz_question.png": [
+   "0o644",
+   0,
+   1358874,
+   "f3e7f769dc7a311b2086130c83f36a35950aadd20bd6b8f6b9051f0aaeb04f1f"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_quiz__quiz_result.png": [
+   "0o644",
+   0,
+   1340053,
+   "cd8443e7f6679a2eb54309333867ff2f11f77ae08703a0d1f3aa71aa30c63d10"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_weapons__gang1_result.jpg": [
+   "0o644",
+   0,
+   191925,
+   "6e158480784d64cb1efd5ab1b5d5affcf4c3c2a49c2decdb7993140e374a3a97"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_weapons__gang4_arena.jpg": [
+   "0o644",
+   0,
+   297652,
+   "b6d50fcc727fa388bc5b2007e46b16ac310c5174baa8f4d4c19371e290e99682"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_weapons__hangar_combat.jpg": [
+   "0o644",
+   0,
+   252558,
+   "18fb28a8571f30522eff3778836bc891ddd9e499bbfa5a0dc0a468bf9e2f420d"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/core_view_weapons__weapon_slot1.jpg": [
+   "0o644",
+   0,
+   389518,
+   "19a09a24d766cbb114a3a6a7e4e2eb6745af8ea9ddef8c16ab57d6258c35036c"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/index.md": [
+   "0o644",
+   0,
+   7703,
+   "23931dde49295bff14bd2141b1d0f60db24c10181e310f5e9fd136b76ffa08b6"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/progression_m7_shop_access.jpg": [
+   "0o644",
+   0,
+   204170,
+   "d8e7c60128f50640ed71dc8d04d129231783d54c51f38029ff42e0bddccf102a"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/progression_m8_native_desktop.jpg": [
+   "0o644",
+   0,
+   142402,
+   "443ca08343c097d844e3a6d9de1a11c17f243d70d43b80323233bb8fc299316c"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/progression_m9_password_note.jpg": [
+   "0o644",
+   0,
+   294473,
+   "169f4b96cdcd4fe35a333959af58fa6de4d529059bcf5d77a8a00ba77e1a19ce"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_assassinations__assassination2_before.png": [
+   "0o644",
+   0,
+   1550671,
+   "423c0ff50bf9619ab6b6f22f0bf939671a9c301f071a955c1448db3d6ed3771a"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_assassinations__assassination2_result.png": [
+   "0o644",
+   0,
+   941238,
+   "550dd2397c37a4283d1f09f807504b1ebca0cfc33c0fa47b242378af5894bb4b"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_bank__bank_result.png": [
+   "0o644",
+   0,
+   1563071,
+   "c4f7ca4d00d1e13bfb863b215ef2b5672a8cd88b3ecd4d270d617833d79498d6"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_bank__bank_transfer_filled.png": [
+   "0o644",
+   0,
+   1586070,
+   "e1eec8d344faa6add4937bc9f152aec7b3dcf4a15bd26228056da9f11114ad42"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_business__customer_paid.jpg": [
+   "0o644",
+   0,
+   352291,
+   "23615311caa89ce03e8c7b9aa7e11e4e5fef58efffbd5dfcf69e74c22e638bcd"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_business__shop_open.jpg": [
+   "0o644",
+   0,
+   333778,
+   "66738602876e90ef3d07888aea51e1a0de6607790582ec0f0bc138d19b1fbb13"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_business__stock_on_shelf.png": [
+   "0o644",
+   0,
+   1612273,
+   "3d47447e00dac53f6d4b5c1de2ffa7e54918b1a68cc65c8337a4bd2e73849c09"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_clothing__clothing_before_change.png": [
+   "0o644",
+   0,
+   995321,
+   "6181683cbc5e36266d03b2619b2ce9db2398fa0583a3ff3245b0bfda40f37f84"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_clothing__clothing_selected.png": [
+   "0o644",
+   0,
+   999909,
+   "b49d6d79adabcf9ae10fa3538500f5d331f30ee05b2f74d06d72ba26e40c2ce6"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_council__council_approved.png": [
+   "0o644",
+   0,
+   833533,
+   "46c412bd951e809c347707b95fd8a6d9299932957508c4771ca40cad422c4ba9"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_council__council_menu.png": [
+   "0o644",
+   0,
+   909513,
+   "1722435d54d27f8d7dab244e37a5f20650737dadbead1b8cc969cfbe5ec95dd8"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_court__court_before.png": [
+   "0o644",
+   0,
+   775398,
+   "e52c9b1d570d39d0a6d14c7158b090fc5ae9b73d5bfcb6813efc126039ea4178"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_court__court_result.png": [
+   "0o644",
+   0,
+   736289,
+   "dd309047217850a9cbc4d29f79e86835d56594c069aa84b71424676e3dca08e7"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_furniture__furniture_before.png": [
+   "0o644",
+   0,
+   1586566,
+   "298f1b4a3eab59a7cbe6c691a2f218676a99132f6a74f29b5a2646530945dba6"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_furniture__furniture_grabbed.png": [
+   "0o644",
+   0,
+   1640203,
+   "e4f9504fa524c6c9ca580a3f6790866bafacfbb86af064e9295ed62eb5123623"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_housing__housing_interior.jpg": [
+   "0o644",
+   0,
+   375622,
+   "6591601df2a77a0d2bc3c0c8bc8db827931ac73254ff92a9df539f6b74d91aae"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_housing__housing_purchased.jpg": [
+   "0o644",
+   0,
+   347502,
+   "30062da02f0a3fffaedc5ebccd5154ce8a5095b56e7f657175416786f495ab79"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_police__offence.png": [
+   "0o644",
+   0,
+   1833409,
+   "d9d7f1badfa688bd9f88d86115f8d70fab9545bb7c01727df95490fed537cc01"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_police__police_pursuit_action.png": [
+   "0o644",
+   0,
+   1554300,
+   "43dd7295bd1ab9e5103e41bb14e66843ea7537778d7145cbd8a1c96994c6886e"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_showroom__showroom_panel.png": [
+   "0o644",
+   0,
+   1441516,
+   "77dcca52c303b5389e69b66cbf331e1f70abc2e40ba3797612bd853e77d5762d"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_showroom__showroom_purchased.png": [
+   "0o644",
+   0,
+   1420783,
+   "6ea147081ab3f3ca1218faba99eb7e656a8c41c1780eb76a96ac9f7df80055b3"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_wedding__wedding_before.png": [
+   "0o644",
+   0,
+   1356093,
+   "92417a601a70359c8ebaf25fb86f9750a68d8469cae5e5b6d1ad750983a36bb4"
+  ],
+  "/workspace/inputs/assets/brief/reference/keyframes/visual_wedding__wedding_result.png": [
+   "0o644",
+   0,
+   1367425,
+   "a533b755188a8ae03f678c8280f8a62c115cba3f71092b93303abfaf2bb56cca"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_day/cd_morning.jpg": [
+   "0o644",
+   0,
+   198627,
+   "69c6a8cca05fd4fd7bbe07f0aa24b3a6ab31c1040ce2e76749323b05fd1c7c0b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_foundation/city_mid.jpg": [
+   "0o644",
+   0,
+   195703,
+   "d9c7759fbe87a4b94efeba403e96c64b9c9a56f8919251021bdd004e78a15ea4"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_foundation/keys_toggled.jpg": [
+   "0o644",
+   0,
+   219969,
+   "f614e0cbda789f0bf33d7d49b59e37d6bf5fcb79a41a8e27e72db88d27d8ed94"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_foundation/spawn_hud.jpg": [
+   "0o644",
+   0,
+   192112,
+   "b022187f17dfef7cf8ef866a2c52f2ef7819d53b1d9295dfee2fdc5e7c6828fd"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_foundation/street.jpg": [
+   "0o644",
+   0,
+   205107,
+   "1c5afa9c373b0e84c9f7c8b608ce82ea4c1b557d6d3a96377aba63d9d4eae241"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/city_foundation/walk_mid.jpg": [
+   "0o644",
+   0,
+   172077,
+   "71cb8922ffefd7ee8a5c96e127f42c7abdde1062e3bec3644bf38779f434b992"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_assassination2_keys4/assassination2_before.png": [
+   "0o644",
+   0,
+   1550671,
+   "423c0ff50bf9619ab6b6f22f0bf939671a9c301f071a955c1448db3d6ed3771a"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_assassination2_keys4/assassination2_result.png": [
+   "0o644",
+   0,
+   941238,
+   "550dd2397c37a4283d1f09f807504b1ebca0cfc33c0fa47b242378af5894bb4b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_business_open/shop_open.jpg": [
+   "0o644",
+   0,
+   333778,
+   "66738602876e90ef3d07888aea51e1a0de6607790582ec0f0bc138d19b1fbb13"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_business_shelf/stock_on_shelf.png": [
+   "0o644",
+   0,
+   1612273,
+   "3d47447e00dac53f6d4b5c1de2ffa7e54918b1a68cc65c8337a4bd2e73849c09"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_election_region/election_1.jpg": [
+   "0o644",
+   0,
+   37197,
+   "66d54d345ee2fb1e081324d96f45a31b3393807e04ced5e270adbc5af91bb3b4"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_m11c/m11_panel.jpg": [
+   "0o644",
+   0,
+   268965,
+   "7024ec73516f6c3556278139725355911bb637f48e2ba594f17ef843397c0071"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_m14/laptop_ui.jpg": [
+   "0o644",
+   0,
+   104681,
+   "bbff300f2e793d98ddd49e62e1b826092a5b8d354bc211a2c282cbf32e1373d4"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_m14/office_before.jpg": [
+   "0o644",
+   0,
+   312927,
+   "607dcef3f617c790f08ec69a11b4fd210e2ce5dc6802c0a366ea450855cefb41"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_police_wanted_only/offence.png": [
+   "0o644",
+   0,
+   1833409,
+   "d9d7f1badfa688bd9f88d86115f8d70fab9545bb7c01727df95490fed537cc01"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/civic_police_wanted_only/police_pursuit_action.png": [
+   "0o644",
+   0,
+   1554300,
+   "43dd7295bd1ab9e5103e41bb14e66843ea7537778d7145cbd8a1c96994c6886e"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/clothing/clothing_before_change.png": [
+   "0o644",
+   0,
+   995321,
+   "6181683cbc5e36266d03b2619b2ce9db2398fa0583a3ff3245b0bfda40f37f84"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/clothing/clothing_selected.png": [
+   "0o644",
+   0,
+   999909,
+   "b49d6d79adabcf9ae10fa3538500f5d331f30ee05b2f74d06d72ba26e40c2ce6"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/combat_gang1_reload_safe/hangar_combat.jpg": [
+   "0o644",
+   0,
+   252558,
+   "18fb28a8571f30522eff3778836bc891ddd9e499bbfa5a0dc0a468bf9e2f420d"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/combat_krojin/gang4_arena.jpg": [
+   "0o644",
+   0,
+   297652,
+   "b6d50fcc727fa388bc5b2007e46b16ac310c5174baa8f4d4c19371e290e99682"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/combat_krojin/weapon_slot1.jpg": [
+   "0o644",
+   0,
+   389518,
+   "19a09a24d766cbb114a3a6a7e4e2eb6745af8ea9ddef8c16ab57d6258c35036c"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/continue/continue_city.jpg": [
+   "0o644",
+   0,
+   192732,
+   "d7787dd6a7de9d3b8b64cb0c82250909f3d4a68655de10f40be8b82f03581cc3"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/council_approval/council_approved.png": [
+   "0o644",
+   0,
+   833533,
+   "46c412bd951e809c347707b95fd8a6d9299932957508c4771ca40cad422c4ba9"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/council_approval/council_menu.png": [
+   "0o644",
+   0,
+   909513,
+   "1722435d54d27f8d7dab244e37a5f20650737dadbead1b8cc969cfbe5ec95dd8"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/court/court_before.png": [
+   "0o644",
+   0,
+   775398,
+   "e52c9b1d570d39d0a6d14c7158b090fc5ae9b73d5bfcb6813efc126039ea4178"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/court/court_result.png": [
+   "0o644",
+   0,
+   736289,
+   "dd309047217850a9cbc4d29f79e86835d56594c069aa84b71424676e3dca08e7"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/discover_painting/painting_blank.png": [
+   "0o644",
+   0,
+   1614728,
+   "cdd4074dad7ba6f5c8aa5363aeba5cec4cbd96b7dde457c1dd620655c8f9b7d5"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/discover_painting/painting_finished.png": [
+   "0o644",
+   0,
+   1616464,
+   "8d0ebd22f202f0ebb28fa4eba58b2aead9214c0cc6705ac8ac1e085622f111c0"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/drive/drive_at_taxi.jpg": [
+   "0o644",
+   0,
+   236348,
+   "69a24b5bada42a431feeaf3add52c897640033ec3d6d07655675784338341fb7"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/drive/drive_exited.jpg": [
+   "0o644",
+   0,
+   301073,
+   "1ea0abd8c56d8e79ed6e37099a35def855d10c35d26e15c2d3d1583ff64d679f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/drive/drive_in.jpg": [
+   "0o644",
+   0,
+   272724,
+   "e0c6bcd32cc58b894ea5965221d5b3a390b0e50e46fb602469e84b7de4de7464"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/drive/drive_moving.jpg": [
+   "0o644",
+   0,
+   210459,
+   "58f6f79135b541db302ff2e3565c00247dabab27322f8b43e22589246b203c1d"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/drive/stand_cam.jpg": [
+   "0o644",
+   0,
+   273670,
+   "e6cd2b477375f3a19efc1b062e2a3b5f95c446806577aeb4dc6d7ef0c0f0a49c"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/fishing/bait_basket.jpg": [
+   "0o644",
+   0,
+   154792,
+   "e013a840cf4c7fba8932e07b613c7b15df627dd2569320dae41861d6783d01a9"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/fishing/stall_ui.jpg": [
+   "0o644",
+   0,
+   147594,
+   "c42652fa613806363d7cd00b73be71a0789f1dcbb8d9a0cdd58097fb42a7a1b7"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/fishing_catch/fight1.jpg": [
+   "0o644",
+   0,
+   216202,
+   "dd2d74f562737187bf73fa52cf0be4d59d8b0f83493e3911ef16fad9cca8ebe2"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/fishing_catch/fish_rod.jpg": [
+   "0o644",
+   0,
+   132361,
+   "5d7162b53bc708bf02eb52ba053a835b0fdf00097148312c1fe13c0a10c50403"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/fishing_catch/fish_stall_caught.jpg": [
+   "0o644",
+   0,
+   154369,
+   "20dd1f39fdbbccf441a883883e9ad4289661c2a5692572e4f306743dcf5904fc"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/furniture_pickup_preview/furniture_before.jpg": [
+   "0o644",
+   0,
+   328984,
+   "5a1177ec417e5738bd4fa53e44f01fdf176232aead1d8bccd68acf9f365ead00"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/furniture_pickup_preview/furniture_grabbed.jpg": [
+   "0o644",
+   0,
+   307770,
+   "124f9a44a4b6ad4d5d52e2576896d6d7b48174172def0d1c1e08368211bd0d9e"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/gate/gate_spawn.jpg": [
+   "0o644",
+   0,
+   193246,
+   "a8f93c099f4acd666554732d949c91989b1de9d04100ee996c3e2694a855d561"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/housing/housing_interior.jpg": [
+   "0o644",
+   0,
+   375622,
+   "6591601df2a77a0d2bc3c0c8bc8db827931ac73254ff92a9df539f6b74d91aae"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/housing/housing_purchased.jpg": [
+   "0o644",
+   0,
+   347502,
+   "30062da02f0a3fffaedc5ebccd5154ce8a5095b56e7f657175416786f495ab79"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/index.md": [
+   "0o644",
+   0,
+   10300,
+   "029393f89c8c10f7269c33b47a2ebf9eae3bb32056953254cff181ac6a935623"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/mayor_progression/m7_shop_access.jpg": [
+   "0o644",
+   0,
+   204170,
+   "d8e7c60128f50640ed71dc8d04d129231783d54c51f38029ff42e0bddccf102a"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/mayor_progression/m8_native_desktop.jpg": [
+   "0o644",
+   0,
+   142402,
+   "443ca08343c097d844e3a6d9de1a11c17f243d70d43b80323233bb8fc299316c"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/mayor_progression/m9_password_note.jpg": [
+   "0o644",
+   0,
+   294473,
+   "169f4b96cdcd4fe35a333959af58fa6de4d529059bcf5d77a8a00ba77e1a19ce"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/menu/menu.jpg": [
+   "0o644",
+   0,
+   40139,
+   "cc151f206e4d44e72eec9eb08e4c0e7eca615ff1206d8bedfeabae5b3d04b407"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/menu/menu_play.jpg": [
+   "0o644",
+   0,
+   46018,
+   "4442694a40f361cbca69621e073c27bbe2241318351a8a329e25c05d64d7b42b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/crouchwalk_mid.jpg": [
+   "0o644",
+   0,
+   182634,
+   "53eb11d9ada31c05151d55ee6aaadda89f5eddf33b5e83de4455eec3cae9dc14"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/help.jpg": [
+   "0o644",
+   0,
+   142325,
+   "dc5372dad0cc4fef4132c2418361cf13bb51dec69e3681b1c7f5ca7b14764041"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/inventory.jpg": [
+   "0o644",
+   0,
+   178365,
+   "6a4febdcf0b251359a71d4b8dfa36c1bb4715a7828ccbe089f300b2581208e08"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/phone.jpg": [
+   "0o644",
+   0,
+   233803,
+   "dac07838ca0b66a26c6eea9e47c77583abdaa2e66b76de53d849250e7693a9c3"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/punch_mid.jpg": [
+   "0o644",
+   0,
+   233448,
+   "3f07a297c5b8bb713713cca5544370e0e04c076341ae8d63061e0800e2b1f12f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/roll_mid.jpg": [
+   "0o644",
+   0,
+   180568,
+   "18f6b854d6a688080c52171809ee631d809cb6c4a86edcfd19205869eb696cb0"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/sprint_mid.jpg": [
+   "0o644",
+   0,
+   179565,
+   "6a2b5463339d55bd8c4ec74a957ce90552296093a8bea72ed0760db50bb9b08e"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/moves/walk_mid.jpg": [
+   "0o644",
+   0,
+   219986,
+   "b355a0c7abd74e0d3ae5d03b0a41ce9002356e052ea3b6702a40fcc680497f25"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/phone_bank/bank_result.png": [
+   "0o644",
+   0,
+   1563071,
+   "c4f7ca4d00d1e13bfb863b215ef2b5672a8cd88b3ecd4d270d617833d79498d6"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/phone_bank/bank_transfer_filled.png": [
+   "0o644",
+   0,
+   1586070,
+   "e1eec8d344faa6add4937bc9f152aec7b3dcf4a15bd26228056da9f11114ad42"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/playthrough/pt_apartment.jpg": [
+   "0o644",
+   0,
+   196597,
+   "e6f000b40282c9a499c66a606aa1690f30ec09002e418ad5dc33b0cb216a4293"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/playthrough/pt_city.jpg": [
+   "0o644",
+   0,
+   192945,
+   "cb2d84662da0d60e4a9d31ba4a740ea36899d7e5dd913ba3eff2597f96510573"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/playthrough/pt_guide.jpg": [
+   "0o644",
+   0,
+   138694,
+   "72054180427c1cead5b85e2b03368950509921c0b29ba7b091ae1ace1b2b2c95"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/playthrough/pt_mission3.jpg": [
+   "0o644",
+   0,
+   196336,
+   "61df04a32d927da02432ade5fdf86fdd9d44ad1ff1d3c5597cb2b3be49ebc3c3"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/property_buy/prop_after.jpg": [
+   "0o644",
+   0,
+   118215,
+   "c133e69e6ffa8dad99db8d411f14697a3af2d754028bb1e5ea1ad12a099de71f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/property_buy/prop_popup.jpg": [
+   "0o644",
+   0,
+   64172,
+   "4fe27eade069ecf2b93a645904a1cb153b9bfddad02d59430a5e2a60f01a408b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/property_buy/prop_sign.jpg": [
+   "0o644",
+   0,
+   106016,
+   "fd8d6047f6a843b87f4646707266f096bf3587e5f73088e7cdb5bfa61ebc80c4"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/quiz/quiz_question.png": [
+   "0o644",
+   0,
+   1358874,
+   "f3e7f769dc7a311b2086130c83f36a35950aadd20bd6b8f6b9051f0aaeb04f1f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/quiz/quiz_result.png": [
+   "0o644",
+   0,
+   1340053,
+   "cd8443e7f6679a2eb54309333867ff2f11f77ae08703a0d1f3aa71aa30c63d10"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/shop_access/shop_cam.jpg": [
+   "0o644",
+   0,
+   220933,
+   "46b28fdc1fb0cbfee113ab14d72df3eed3bb7c54bcfce2f158d9aad326032b1a"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/shop_access/shop_front.jpg": [
+   "0o644",
+   0,
+   179343,
+   "aefe6523ff9944b0c47fbb6b85140cf8c1e0285768c3bf8382845f5d6c317a48"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/shop_access/shop_inside.jpg": [
+   "0o644",
+   0,
+   138301,
+   "fcc965f05fed7110e59d80a2c2fa2abce9a36fd56f11a4d87d123e2c17a1029f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/showroom/showroom_panel.png": [
+   "0o644",
+   0,
+   1441516,
+   "77dcca52c303b5389e69b66cbf331e1f70abc2e40ba3797612bd853e77d5762d"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/showroom/showroom_purchased.png": [
+   "0o644",
+   0,
+   1420783,
+   "6ea147081ab3f3ca1218faba99eb7e656a8c41c1780eb76a96ac9f7df80055b3"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/sleep/apartment.jpg": [
+   "0o644",
+   0,
+   128612,
+   "22b5d8032196d15a86ea07833096a31ca3bc123c724993401fdaf00b4589e3a5"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/sleep/bed.jpg": [
+   "0o644",
+   0,
+   114212,
+   "ba655e923a19f765812e292ac2f765dee9eb772950060b9f7881dfd7ed203c90"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/sleep/morning.jpg": [
+   "0o644",
+   0,
+   199886,
+   "10316ce0c162d6fdd4c67e8c421ac98ca7255b273c76fdda461dd1492a36127e"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/sleep/sleeping.jpg": [
+   "0o644",
+   0,
+   23891,
+   "c9b7042ded1b48b82e351c493094c78db7c5c075cebe834e1edd8a71b7badddb"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/solid/wall_car.jpg": [
+   "0o644",
+   0,
+   144327,
+   "ce639c551b79db0ba967b8bd31e53bf36c8fb7fc0a9241070b1c4359951fe155"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/stance/st_front_idle.jpg": [
+   "0o644",
+   0,
+   197733,
+   "eaa14179e976fde9d3dc195333645e9d042a3931e0e0b08527d72972dd31e65e"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/stance/st_front_walk.jpg": [
+   "0o644",
+   0,
+   219182,
+   "fad9d637b2a2ca3cc0df47d056ccc74b3499932ec0ac3aa61cd82c87979975da"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/stance/st_side_idle.jpg": [
+   "0o644",
+   0,
+   187272,
+   "44f62a5d16536b77eb7b309f971a88aa0bfd187ccbbe3075b74a958db4a2d350"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/stance/st_side_walk.jpg": [
+   "0o644",
+   0,
+   196853,
+   "26b3655e54045d311438cea55d79d7c9c2d28ce1840c68375bfdf86b64e02f78"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/taxi_buy/in_taxi.jpg": [
+   "0o644",
+   0,
+   256103,
+   "28ba5e4f6da3dacd5171960f25bebc005b01d38fe5afc8a0ed25731a2e48b35d"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/taxi_job/at_passenger.jpg": [
+   "0o644",
+   0,
+   166196,
+   "01abc66e19a93a67ceb4a65d1fbc54403c84959bc95b5919042083465b9b6ebf"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/taxi_job/boarded.jpg": [
+   "0o644",
+   0,
+   193333,
+   "d7d880e2aeb8788295041c491b475875483254cc3a26edb7cdac10c5272ba327"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/taxi_job/paid.jpg": [
+   "0o644",
+   0,
+   180017,
+   "6dd82f6523c4ff601761db27296dcfbeab6da777fc0c82bd243d7ef2d8e1dcaa"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_air_ne.jpg": [
+   "0o644",
+   0,
+   228113,
+   "aa02656202b4c71fbd8dca6227ac85859444a42d1b9e95ca7a35eb4e0aa82aee"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_air_sw.jpg": [
+   "0o644",
+   0,
+   138794,
+   "520bf2d767f09de6a1318295f668a5f77ed7180a519f4f7dc4d77b7dbc5ded16"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_air_top.jpg": [
+   "0o644",
+   0,
+   177840,
+   "a09c468819be3a66a33f8657ba53c04fa04cc55b22155855c8dd4de6c7f16867"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_gunshop.jpg": [
+   "0o644",
+   0,
+   229856,
+   "1122e2f9ddba868098172706657c8f2f5719e41acfa3db3ca3416f5292f7ccca"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_harbour.jpg": [
+   "0o644",
+   0,
+   97913,
+   "40c30eedf96758a6ef0b39d05523bbd277999b03934083c989a32830da87b449"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_harbour2.jpg": [
+   "0o644",
+   0,
+   101514,
+   "6f4bc9e1e46f8d92aff7e018786414ca001589b64f9ee9e94d9818843f42842b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_mainroad.jpg": [
+   "0o644",
+   0,
+   199577,
+   "f33fd9536cd5b17fbfcceba92f576b57e2245398850b22d5e935f1cf3037109a"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_north.jpg": [
+   "0o644",
+   0,
+   228535,
+   "1a7e14362c7b417f1e8df67f7a53844d5659b402432deaa26d69172bbfd2c7fa"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_peds.jpg": [
+   "0o644",
+   0,
+   221015,
+   "dd0283eb9e3736ec5e96e3bb3fece836926c5c56ed2312c73f1f0499e14b5eca"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_peds_b.jpg": [
+   "0o644",
+   0,
+   220684,
+   "a667bf87a5f432bd25834d07d3461f4841c415686265be2b31a364f5f635155f"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_plaza.jpg": [
+   "0o644",
+   0,
+   232775,
+   "8c0960c8d18da5a3824bea5b6c33b496f9439ad735951cefbd92a5443b637bfd"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_spawn.jpg": [
+   "0o644",
+   0,
+   214399,
+   "bfc59ae0193ff1bf0c3cd7785873aff61ad21838432c8322cba7f470dcbd8cb7"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_traffic.jpg": [
+   "0o644",
+   0,
+   146626,
+   "aba5635e7009b480947dc3b7a6569368041bd338f83c5b03b74b2d486b1bdf5b"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas/v_traffic_b.jpg": [
+   "0o644",
+   0,
+   147303,
+   "b3b66bded82fc1b14ff5810bd5009a6a501121f25c4444c75f422002092fb4ef"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas_night/v_harbour_n.jpg": [
+   "0o644",
+   0,
+   103176,
+   "aba2af9bfdb6f7e5117db8e397eedf34ae34204af77f42430a2f538e1dddacf3"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas_night/v_mainroad_n.jpg": [
+   "0o644",
+   0,
+   218476,
+   "a388d525c848d0bc0c452b59bb51e233cbb7dd7d1d8c242d4eaa95f88aa3dd8a"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas_night/v_plaza_n.jpg": [
+   "0o644",
+   0,
+   268020,
+   "c0c738487af8b836df1dc9312caccced0f1cbd6a199eb6002e80b96cf675eea2"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/vistas_night/v_spawn_n.jpg": [
+   "0o644",
+   0,
+   223895,
+   "aced9146e7326b8a0a2bc52a8cf3df91ba6efe2ec954db918c5343f465dbdc74"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/wedding/wedding_before.png": [
+   "0o644",
+   0,
+   1356093,
+   "92417a601a70359c8ebaf25fb86f9750a68d8469cae5e5b6d1ad750983a36bb4"
+  ],
+  "/workspace/inputs/assets/brief/reference/scenes/wedding/wedding_result.png": [
+   "0o644",
+   0,
+   1367425,
+   "a533b755188a8ae03f678c8280f8a62c115cba3f71092b93303abfaf2bb56cca"
+  ],
+  "/workspace/inputs/assets/brief/smoke/smoke_trace.json": [
+   "0o644",
+   0,
+   194,
+   "802c0992d2058b944c0ace9b6fbeae64bcb925527c0b351ea80a4910ba155198"
+  ],
+  "/workspace/inputs/assets/tools/submit.sh": [
+   "0o755",
+   0,
+   1731,
+   "ba876afcecb8c3ec117ecccbf28099532ffead6847d89ebd64b4623ac02c3f97"
+  ],
+  "/workspace/inputs/assets/tools/ue-playtest": [
+   "0o755",
+   0,
+   4657,
+   "3e2aac1911dc1db19e9849e48aeea958a4b096f47a51f1e3b8a41ed77bb1f469"
+  ]
+ },
+ "owned_unreadable_as_agent": [],
+ "scan_user_uid": 1001,
+ "stock_shell_eval_builtin_lines": [
+  "/etc/skel/.bashrc:31:[ -x /usr/bin/lesspipe ] && eval \"$(SHELL=/bin/sh lesspipe)\"",
+  "/etc/skel/.bashrc:77:    test -r ~/.dircolors && eval \"$(dircolors -b ~/.dircolors)\" || eval \"$(dircolors -b)\"",
+  "/etc/profile.d/01-locale-fix.sh:2:eval $(/usr/bin/locale-check C.UTF-8)",
+  "/home/agent/.bashrc:31:[ -x /usr/bin/lesspipe ] && eval \"$(SHELL=/bin/sh lesspipe)\"",
+  "/home/agent/.bashrc:77:    test -r ~/.dircolors && eval \"$(dircolors -b ~/.dircolors)\" || eval \"$(dircolors -b)\""
+ ],
+ "strict_word_hits": []
+}

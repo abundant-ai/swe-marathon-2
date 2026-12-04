@@ -212,7 +212,6 @@ def resident(pid: int) -> int:
     try:
         done = subprocess.run(
             ["ps", "-o", "rss=", "-p", str(pid)],
-            check=False,
             capture_output=True,
             text=True,
             timeout=10,
@@ -270,7 +269,7 @@ def show(
             stderr=subprocess.DEVNULL,
             cwd=workdir,
             env=env,
-            preexec_fn=limit,  # noqa: PLW1509 - Install child limits before the command starts.
+            preexec_fn=limit,
         )
         proc.heard = time.monotonic()
         requests = "".join(

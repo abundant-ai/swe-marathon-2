@@ -20,7 +20,6 @@ and why cases were left out.
 from __future__ import annotations
 
 import hashlib
-import itertools
 import json
 import os
 import platform
@@ -359,7 +358,7 @@ def error_instances(
             (
                 case["id"],
                 match[1].strip(),
-                names | set(glyphs) | {a + b for a, b in itertools.pairwise(glyphs)},
+                names | set(glyphs) | {a + b for a, b in zip(glyphs, glyphs[1:])},
                 (outputs[case["id"]]["stdout"], outputs[case["id"]]["exit"]),
             )
         )
@@ -556,7 +555,7 @@ def perturbed_limits() -> None:
     except (ValueError, OSError):
         pass
     try:
-        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+        os.sched_setaffinity(0, {sorted(os.sched_getaffinity(0))[0]})
     except (AttributeError, OSError, IndexError):
         pass
 

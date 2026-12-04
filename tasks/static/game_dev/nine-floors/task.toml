@@ -1,0 +1,82 @@
+schema_version = "1.4"
+artifacts = [{ source = "/app/game", destination = "game" }]
+
+[task]
+name = "abundant/swe-m2_game-development_nine-floors"
+description = "Rebuild a nine-floor survival game behind a fixed Python interface, using only a running copy that shows frames, rewards and endings."
+authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
+
+[metadata]
+category = "game_dev"
+tags = ["game-development", "black-box-rebuild", "swe-marathon-2"]
+reward_type = "continuous"
+
+[agent]
+user = "dev"
+timeout_sec = 28800
+network_mode = "no-network"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/start-reference"
+timeout_sec = 300
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/start-reference"
+timeout_sec = 300
+
+[environment]
+workdir = "/app/game"
+cpus = 8
+memory_mb = 16384
+storage_mb = 30720
+gpus = 0
+network_mode = "no-network"
+build_timeout_sec = 3600
+
+[environment.env]
+JAX_PLATFORMS = "cpu"
+JAX_ENABLE_X64 = "0"
+
+[verifier]
+user = "root"
+environment_mode = "separate"
+timeout_sec = 3600
+network_mode = "no-network"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-links"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+workdir = "/"
+cpus = 8
+memory_mb = 16384
+storage_mb = 30720
+gpus = 0
+build_timeout_sec = 3600
+network_mode = "no-network"
+
+[metadata.task_rating]
+schema_version = 1
+status = "stale"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-11-27T04:24:34Z"
+source_ref = "sha256:0cd2eb63387cae4255d50c51983cefe442a47b61b29dc882e852d11d500b68da"
+harbor_report = "experiment/reviews/nine-floors-ship-check/check_report.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 4
+difficulty = 4
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "high"
+difficulty = "medium"
+initial_feasibility = "medium"

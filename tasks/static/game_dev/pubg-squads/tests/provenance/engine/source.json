@@ -1,0 +1,18 @@
+{
+  "image": "022499036267.dkr.ecr.us-east-1.amazonaws.com/unreal-engine/base/linux@sha256:d654ad8859754d9c51b74ea0ea915316881dff64e617eb47fbaac34539746a8d",
+  "bare_image_trial": "ridge-engine-image-inventory-9f44e425-3",
+  "game_environment_trial": "swe-m2_game-development_pubg-squads-85aa9566-175",
+  "scope": "Read-only inventory of installed software roots in a fresh container before the squad task installed any files. The capture lists names and types. Its report names the scanned roots, excluded private directories and any read errors. The attached startup receipt records the public task overlay after installation.",
+  "installed_paths": 402518,
+  "base_debian_packages": 455,
+  "packages_after_game_setup": 514,
+  "base_user_accounts": 24,
+  "unreal_projects_in_engine_tree": 41,
+  "unreal_projects_elsewhere_in_scanned_roots": 0,
+  "files": {
+    "inventory.json": "ddcb95c02e4ec3c6d30f3be4d17c0c93418236dd80558a052272e9565d6b1679",
+    "installed-paths.tsv.gz": "08801b1d634e650fbbf2230cb36eaadef01c94be8cbbcf42a89a0501ad9fe7bf",
+    "packages.tsv": "eb5362d86940361addbc58e2abc525c2d5d7218c4d37dd0539c359888e148fe2",
+    "ridge-engine-inventory.txt": "83c3f3bfff8c278eec66af825c7b9877d6b790d68a30acbf7e6b4a1bb4f0504c"
+  }
+}

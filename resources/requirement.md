@@ -115,7 +115,11 @@ needs. Store scratch work, experiment results, and generated bundles in the task
 Git-ignored `experiment/` directory. Exclude development tools, the task README,
 and experiments from runtime packages and candidate images. Do not create
 utilities shared across a task category. Add a shared abstraction only when the
-user requests one and there is a concrete use for it. Create future steps when
+user requests one and there is a concrete use for it. The one shared folder so
+far is [`harness_optimization/commons/`](../tasks/static/ai_research/harness_optimization/commons/README.md),
+created at the author's request for Orange and Strawberry. Its modules are
+copied into each task by its `sync.py`, because a task is built from its own
+directory; edit the original there, never a copy. Create future steps when
 requested, without placeholder implementations or unused directories.
 
 Task-root `checks/` and `scripts/` are optional development folders for local
@@ -211,6 +215,14 @@ trusted judgments come from and their limits. An oracle's output is not the only
 possible source of evidence, and agreement with one implementation is not a
 general definition of correctness.
 
+Every game task needs a pre-scripted playtest and a frame-based judge. Run the
+submitted game, send the player inputs in the script, and save named frames
+before, during and after the actions that matter. For a shared action in a
+multiplayer game, capture the relevant players' views. Have the judge cite the
+frames that show the outcome and say when a view is missing or inconclusive.
+Erik’s Path of Master v7 includes the original trace runner and screenshot
+judge. [Playtest](https://www.oddish.app/orgs/abundant/experiments/fdc539b7?task=path-of-master-windows-cd779eb7&version=7&taskPane=file&taskFile=tests%2Fscorer%2Fue_playtest.py) · [Frame judge](https://www.oddish.app/orgs/abundant/experiments/fdc539b7?task=path-of-master-windows-cd779eb7&version=7&taskPane=file&taskFile=tests%2Fscorer%2Fjudge.py)
+
 For open-ended research or optimization, distinguish measuring a submitted
 result from knowing the best achievable result. Define useful partial progress
 and any success threshold without assuming an unknown optimum. Specify metric
@@ -257,7 +269,7 @@ Define components, weights, normalization, denominators, thresholds, mandatory
 conditions, missing or skipped cases, and aggregation across turns. Explain why
 the result measures the requested outcome. Link each term to its implementation
 and boundary tests. Use the current formula from the
-[knowledge-assistant notes](../tasks/static/app_building/knowledge-work-assistant/README.md#reward-formula)
+[knowledge-assistant notes](../tasks/static/ai_research/harness_optimization/orange/README.md#reward-formula)
 as an example of task-specific documentation, not as universal weights.
 
 Keep denominators fixed when candidate checks fail or skip. Evaluation errors
@@ -358,7 +370,7 @@ the chosen model. Inspect the installed command's options before running it:
 
 ```bash
 uv run --frozen harbor check --help
-uv run --frozen harbor check -r resources/task-implementation.toml tasks/static/app_building/knowledge-work-assistant
+uv run --frozen harbor check -r resources/task-implementation.toml tasks/static/ai_research/harness_optimization/orange
 ```
 
 Read the task README alongside the result. A file review may not see

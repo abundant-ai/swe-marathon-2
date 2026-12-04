@@ -1,0 +1,42 @@
+[
+ {
+  "frame": 300,
+  "key": "Enter",
+  "event": "press"
+ },
+ {
+  "frame": 303,
+  "key": "Enter",
+  "event": "release"
+ },
+ {
+  "frame": 460,
+  "click_text": "^New Game$"
+ },
+ {
+  "frame": 475,
+  "click_text": "^Yes$"
+ },
+ {
+  "frame": 1300,
+  "shot": "smoke_spawn"
+ },
+ {
+  "wait": 2,
+  "key": "W",
+  "event": "press"
+ },
+ {
+  "wait": 60,
+  "key": "W",
+  "event": "release"
+ },
+ {
+  "wait": 30,
+  "shot": "smoke_walk"
+ },
+ {
+  "wait": 30,
+  "quit": true
+ }
+]

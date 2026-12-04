@@ -2,8 +2,7 @@
 
 Author notes. Nothing in this file is shipped to the candidate or to either image.
 
-SymPy 1.14.0 with the bodies of 2,671 functions and methods in 355 files removed
-(37,293 non-blank lines of body). Signatures, decorators, docstrings and all other
+SymPy 1.14.0 with the bodies of 2,115 functions and methods in 323 files removed. Signatures, decorators, docstrings and all other
 code stay. The candidate writes the bodies back, without network access, using a
 small `restore` command that reports progress and checks work against the graded
 view. The reward is continuous: the smaller of two shares measured on recorded
@@ -13,13 +12,18 @@ unit's examples and tests show, nor a documented result of their unit, nor one
 of their own arguments; see [Reward formula](#reward-formula)).
 
 This is a pilot brought over from a v1-style task. It has one implemented step,
-run as one working session inside Oddish's 12-hour attempt (the agent's limit is
-34,560 s; since 2026-11-24 the instruction states no time figure; the 48-hour
-chain of sessions it replaced is described under [Workload](#workload)).
+with a 12-hour agent limit. The brief states that allowance. The earlier chain
+of sessions is described under [Workload](#workload).
 It does not yet meet the v2 workload target; see [Workload](#workload) and
 [Remaining work](#remaining-work).
 
 ## Development log
+
+### 2026-11-27
+
+The v6 bundle starts from the published v5 corpus of 2,115 units in 323 files. The prompt and runtime give the agent 12 hours. Development and evaluation both use Harbor’s offline policy. A local observer records the first confirmed process and the first scan after session exit. The collector and verifier accept saves through the observed boundary. The observer no longer probes the network. The body checker accepts the module’s `Interval.open` constructor and ordinary dictionary displays with reserved keys. Its help explains the restrictions on other receivers.
+
+In an offline container, a final write immediately before exit survived collection. A 2.12-second startup delay left the full 43,200-second allowance. The verifier accepted the signed delivery. All 2,115 reference bodies passed the body checker. The collection includes [Opus trial 65](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_scientific-computing_sympy-restoration-66d29774&trial=swe-m2_scientific-computing_sympy-restoration-66d29774-65) and [Astra trial 66](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_scientific-computing_sympy-restoration-66d29774&trial=swe-m2_scientific-computing_sympy-restoration-66d29774-66).
 
 ### 2026-11-25
 

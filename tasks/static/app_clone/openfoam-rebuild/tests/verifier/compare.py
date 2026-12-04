@@ -1,7 +1,8 @@
 """Compares output with the expected output.
 
-Text is compared exactly. A number may differ by max(tolerance for its path, one unit in the
-last printed digit); binary numbers by a relative 1e-12. Files the reader cannot interpret
+Text is compared exactly. Integers must be equal. Any other number may differ by max(tolerance
+for its path, one unit in the last digit printed by OpenFOAM, at most one in the sixth
+significant digit in exponent form); binary numbers by a relative 1e-12. Files the reader cannot interpret
 must be identical byte for byte. With calibrating=True nothing is
 judged: the largest difference per path is recorded instead.
 """
@@ -10,7 +11,10 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
 
 import numpy as np
 
@@ -44,12 +48,26 @@ class Result:
         self.spreads[path] = max(self.spreads.get(path, 0.0), d)
 
 
-def _unit(decimals):
-    return np.power(10.0, -np.asarray(decimals, dtype=float))
+def _numbers(
+    path: str,
+    g: np.ndarray | list[float],
+    c: np.ndarray | list[float],
+    units: np.ndarray | float,
+    tols: Mapping[str, float],
+    res: Result,
+    calibrating: bool,
+) -> None:
+    """Compare equally shaped numeric data and update the shared result.
 
-
-def _numbers(path, g, c, units, tols, res: Result, calibrating: bool):
-    """g, c: arrays of equal shape; units: rounding allowance per element (or scalar)."""
+    Args:
+        path: Location within the expected output.
+        g: Reference values.
+        c: Candidate values.
+        units: Rounding allowances derived solely from the reference.
+        tols: Empirical absolute tolerances by path.
+        res: Accumulates the first mismatch or the measured spread.
+        calibrating: Whether this compares two reference runs.
+    """
     g = np.asarray(g, dtype=float)
     c = np.asarray(c, dtype=float)
     both_nan = np.isnan(g) & np.isnan(c)
@@ -62,7 +80,9 @@ def _numbers(path, g, c, units, tols, res: Result, calibrating: bool):
         return
     allowed = np.maximum(tols.get(path, 0.0), units)
     # plus the error of reading the two printed numbers into floats
-    bad = d > allowed + 4 * np.finfo(float).eps * np.maximum(np.abs(g), np.abs(c))
+    finite = np.isfinite(g) & np.isfinite(c)
+    roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
+    bad = (finite & (d > allowed + roundoff)) | (~finite & ~(both_nan | same_inf))
     if bad.any():
         idx = np.argwhere(bad)
         i = tuple(idx[0])
@@ -73,11 +93,24 @@ def _numbers(path, g, c, units, tols, res: Result, calibrating: bool):
         )
 
 
-def _walk(path, g, c, tols, res, calibrating):
+def _walk(
+    path: str, g: Any, c: Any, tols: Mapping[str, float], res: Result, calibrating: bool
+) -> None:
+    """Compare two parsed subtrees and record differences at their source path.
+
+    Args:
+        path: Current output location.
+        g: Expected node, which determines the numeric type and precision.
+        c: Candidate node.
+        tols: Absolute allowances measured across repeated reference runs.
+        res: Result accumulator.
+        calibrating: Whether to collect spread instead of scoring numeric differences.
+    """
     tg, tc = type(g), type(c)
     if isinstance(g, ff.Num) and isinstance(c, ff.Num):
-        if g.is_int and c.is_int and path not in tols:
-            if int(g.text) != int(c.text):
+        unit = ff.unit(g.text, g.float_field)
+        if np.isnan(unit) and g.is_int and path not in tols:
+            if Decimal(g.text) != Decimal(c.text):
                 if calibrating:
                     res.spread(path, abs(g.value - c.value))
                     res.int_paths.add(path)
@@ -88,7 +121,7 @@ def _walk(path, g, c, tols, res, calibrating):
             path,
             [g.value],
             [c.value],
-            _unit(ff._decimals(g.text)),
+            float(np.nan_to_num(unit)),
             tols,
             res,
             calibrating,
@@ -98,8 +131,23 @@ def _walk(path, g, c, tols, res, calibrating):
         if g.data.shape != c.data.shape:
             res.fail(path, f"list of shape {g.data.shape} expected, got {c.data.shape}")
             return
+        if g.is_int and path not in tols:
+            if not np.array_equal(g.data.astype(object), c.data.astype(object)):
+                if calibrating:
+                    res.spread(
+                        path,
+                        float(
+                            np.abs(g.data.astype(object) - c.data.astype(object)).max()
+                        ),
+                    )
+                    res.int_paths.add(path)
+                else:
+                    res.fail(path, "integer list differs")
+            return
         if g.texts is not None:
-            units = _unit(g.texts)
+            units = np.nan_to_num(g.texts)
+        elif g.is_int:
+            units = 0.0
         else:
             units = _BINARY_REL * (np.abs(g.data).max() if g.data.size else 0.0)
         _numbers(path, g.data, c.data, units, tols, res, calibrating)
@@ -129,20 +177,29 @@ def _walk(path, g, c, tols, res, calibrating):
             _walk(f"{path}[{i}]", a, b, tols, res, calibrating)
         return
     if isinstance(g, ff.Dict):
+        # entries in any order; a key written twice is matched in order
         kg, kc = g.keys(), c.keys()
-        if kg != kc:
+        if sorted(map(str, kg)) != sorted(map(str, kc)):
             missing = [str(k) for k in kg if k not in kc]
             extra = [str(k) for k in kc if k not in kg]
             res.fail(
                 path or "/",
                 f"keys differ (missing {missing[:5]}, unexpected {extra[:5]}"
-                + (", order differs" if not missing and not extra else "")
+                + (", repeated differently" if not missing and not extra else "")
                 + ")",
             )
             return
-        for (k, vg), (_, vc) in zip(g.entries, c.entries):
+        rest = {}
+        for k, vc in c.entries:
+            rest.setdefault(str(k), []).append(vc)
+        for k, vg in g.entries:
             _value(
-                f"{path}/{k if k is not None else '-'}", vg, vc, tols, res, calibrating
+                f"{path}/{k if k is not None else '-'}",
+                vg,
+                rest[str(k)].pop(0),
+                tols,
+                res,
+                calibrating,
             )
         return
     res.fail(path, f"cannot compare {_describe(g)}")

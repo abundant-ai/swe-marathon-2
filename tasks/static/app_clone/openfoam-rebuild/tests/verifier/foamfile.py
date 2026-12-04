@@ -10,8 +10,9 @@ comparer then requires them to be identical byte for byte.
 
 from __future__ import annotations
 
-import gzip
+import math
 import re
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -29,6 +30,7 @@ class Str(str):
 class Num:
     value: float
     text: str
+    float_field: bool = False
 
     @property
     def is_int(self) -> bool:
@@ -47,7 +49,7 @@ class Arr:
     is_int: bool  # every element was written as an integer
     texts: (
         np.ndarray | None
-    )  # ascii only: digits after the point, per element (for rounding)
+    )  # ascii only: rounding allowance per element, NaN for an integer (see unit)
 
 
 @dataclass
@@ -276,8 +278,15 @@ class _Reader:
             if m:
                 self.scalar_bytes = int(m.group(1)) // 8
 
-    def entry_value(self, key) -> list:
-        """Value of a dictionary entry: a sub-dictionary, or items up to ';'."""
+    def entry_value(self, key: Word | Str | Num) -> list:
+        """Read a dictionary value, including the declared type of a uniform field.
+
+        Args:
+            key: The dictionary key preceding the value.
+
+        Returns:
+            Parsed items up to the terminating semicolon, or one subdictionary.
+        """
         if self.peek() == b"{":
             self.token()
             return [self.dict_body()]
@@ -295,6 +304,16 @@ class _Reader:
             item = self.item(hint, items)
             if isinstance(item, Word) and item.startswith("List<"):
                 hint = item[5:-1]
+            elif item == "uniform":
+                field = re.search(
+                    r"(Scalar|Vector|SphericalTensor|SymmTensor|Tensor)Field$",
+                    self.file_class or "",
+                    re.IGNORECASE,
+                )
+                if field:
+                    hint = field.group(1).lower()
+                    if hint.endswith("tensor") and hint != "tensor":
+                        hint = hint[:-6] + "Tensor"
             items.append(item)
 
     def value_until_end(self) -> list:
@@ -320,7 +339,17 @@ class _Reader:
                 raise ParseError(f"unexpected {key!r} in dictionary")
             d.entries.append((key, self.entry_value(key)))
 
-    def item(self, hint, prev):
+    def item(self, hint: str | None, prev: list, *, element: bool = False) -> object:
+        """Read one value. The declared element type distinguishes field zeros from counts.
+
+        Args:
+            hint: OpenFOAM list or field element type, if declared.
+            prev: Tokens already consumed at this nesting level.
+            element: Whether the value occurs inside the declared list.
+
+        Returns:
+            A parsed token, dictionary or sequence.
+        """
         c = self.peek()
         if c == b"(":
             n = (
@@ -333,21 +362,33 @@ class _Reader:
                 if a is not None:
                     return a
             self.token()
-            return self.seq_body(")", "(")
+            return self.seq_body(")", "(", hint)
         if c == b"[":
             self.token()
             return self.seq_body("]", "[")
         if c == b"{":
             self.token()
             if prev and isinstance(prev[-1], Num):
-                return self.seq_body("}", "{")  # uniform list N{value}
+                return self.seq_body("}", "{", hint)  # uniform list N{value}
             return self.dict_body()
         t = self.token()
         if isinstance(t, bytes):
             raise ParseError(f"unexpected {t!r} at {self.i}")
+        if isinstance(t, Num) and (element or (prev and prev[-1] == "uniform")):
+            t.float_field = hint in _NCOMP and hint not in {"label", "bool"}
         return t
 
-    def seq_body(self, close: str, kind: str):
+    def seq_body(self, close: str, kind: str, hint: str | None = None) -> Arr | Seq:
+        """Read a delimited sequence, retaining declared types for numeric elements.
+
+        Args:
+            close: Closing delimiter.
+            kind: Opening delimiter used in the syntax tree.
+            hint: Declared type inherited by nested vector components.
+
+        Returns:
+            A numeric array or a heterogeneous sequence.
+        """
         items = []
         while True:
             c = self.peek()
@@ -362,7 +403,7 @@ class _Reader:
                     self.dict_body()
                 )  # named dictionary inside a list (boundary)
                 continue
-            items.append(self.item(None, items))
+            items.append(self.item(hint, items, element=True))
 
     def _dtype(self, typ):
         if typ == "label":
@@ -405,14 +446,51 @@ def _decimals(t: str) -> int:
     return len(m.group(2)) - int(m.group(3) or 0)
 
 
-def _as_array(kind: str, items: list):
-    """Turns a list of numbers, or of equal-length number tuples, into an Arr."""
+FLOAT_ZERO = 1e-15
+
+
+def unit(t: str, float_field: bool = False) -> float:
+    """Calculate the rounding allowance from a reference token.
+
+    Args:
+        t: Number as printed by OpenFOAM.
+        float_field: Whether the file declares a floating-point field element.
+
+    Returns:
+        Absolute rounding unit, or NaN for an exact integer token.
+    """
+    value = abs(float(t))
+    if value == 0 and (float_field or not re.fullmatch(r"[-+]?\d+", t)):
+        return FLOAT_ZERO
+    if re.fullmatch(r"[-+]?\d+", t) or not math.isfinite(value):
+        return math.nan
+    exponent = -_decimals(t)
+    if "e" in t.lower():
+        exponent = min(exponent, math.floor(math.log10(value)) - 5)
+    return 10.0**exponent
+
+
+def _as_array(kind: str, items: list) -> Arr | Seq:
+    """Pack homogeneous numeric sequences and keep integer labels lossless.
+
+    Args:
+        kind: Opening delimiter.
+        items: Child nodes in source order.
+
+    Returns:
+        An array with expected precision per element or the original sequence.
+    """
     if kind == "(" and items:
         if all(isinstance(x, Num) for x in items):
+            integral = all(x.is_int for x in items)
             return Arr(
-                np.array([x.value for x in items]),
-                all(x.is_int for x in items),
-                np.array([_decimals(x.text) for x in items]),
+                np.array(
+                    [int(x.text) for x in items]
+                    if integral
+                    else [x.value for x in items]
+                ),
+                integral and not any(x.float_field for x in items),
+                np.array([unit(x.text, x.float_field) for x in items]),
             )
         if all(isinstance(x, Arr) and x.data.ndim == 1 for x in items):
             k = len(items[0].data)
@@ -425,9 +503,32 @@ def _as_array(kind: str, items: list):
     return Seq(kind, items)
 
 
+MAX_GUNZIPPED = 4 << 30
+
+
+def _gunzip(data: bytes) -> bytes:
+    """Decode one gzip file for the FOAM reader.
+
+    Args:
+        data: Encoded bytes.
+    Returns:
+        Uncompressed content within the configured size limit.
+    Raises:
+        ParseError: The stream is invalid or too large.
+    """
+    z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+    try:
+        out = z.decompress(data, MAX_GUNZIPPED)
+    except zlib.error as exc:
+        raise ParseError("invalid gzip data") from exc
+    if z.unconsumed_tail:
+        raise ParseError("compressed content too large")
+    return out
+
+
 def parse(data: bytes, context: dict | None = None) -> Dict:
     if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
+        data = _gunzip(data)
     r = _Reader(data)
     for k, v in (context or {}).items():
         setattr(r, k, v)

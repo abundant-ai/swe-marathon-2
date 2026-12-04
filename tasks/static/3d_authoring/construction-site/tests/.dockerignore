@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!blender_offline.c
+!requirements.txt
+**/.git
+!*.py
+!*.json
+!crossing_prompt.md
+!test.sh
+!references/
+!references/*.jpg

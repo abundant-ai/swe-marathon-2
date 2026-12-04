@@ -28,6 +28,14 @@ archive or binary.
 
 ## Development log
 
+### 2026-11-27
+
+Recovered the v5 private cases, CLI probes, pinned Linux reference archive and kept-case digest from Oddish. The documentation rebuild used the pinned specification commit. V5 had no current Oddish findings. The brief now gives the developer 12 hours. Harbor and the collection hook both use 43,200 seconds. All four network settings are `no-network`. Six renderer checks and both deadline regressions passed. The built runtime bundle passed Oddish preflight.
+
+TCP connections to two public addresses returned `ENETUNREACH` in the offline development and final verifier images. The [Harbor semantic review](experiment/2026-11-27-release/harbor-check.json) returned no ratings because the configured API account had exhausted its credits.
+
+Uploaded v6 and matched all 142 files in its Oddish archive against the local runtime bundle. Both model trials started in the SWE-Marathon 2 collection. [Opus 5.5 trial 59](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_carve-html-renderer-from-spec-only-d3bd3d08&trial=swe-m2_software-engineering_carve-html-renderer-from-spec-only-d3bd3d08-59) · [GPT-6.2 Astra trial 60](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_carve-html-renderer-from-spec-only-d3bd3d08&trial=swe-m2_software-engineering_carve-html-renderer-from-spec-only-d3bd3d08-60) The repository’s Harbor linter predates the agent setup hooks. The pinned trial runner recognized both hooks and its linter passed. The [full reference replay](experiment/2026-11-27-release/control/verified/metrics.json) scored 1.0 after collection from the offline development image and transfer to a fresh offline verifier.
+
 ### 2026-11-25
 
 Moved the single brief, verifier and solution to the task root. Harbor reads the

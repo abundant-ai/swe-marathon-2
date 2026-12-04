@@ -1,0 +1,356 @@
+{
+  "dataset_revision": "d36685e273713975ee20299bbf1ab64165575b3c",
+  "review_date": "2026-11-26",
+  "policy": "Do not edit upstream data in place or rewrite gold from candidate responses. Each approved correction must retain original and replacement answer/facts, exact source excerpts and hashes, rationale, reviewer, and new dataset release revision. Pending cases remain disclosed evaluation limitations.",
+  "corrections_applied": 0,
+  "cases": [
+    {
+      "question_id": "qst_0325",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The chat explicitly cuts tenant routing/per-tenant network plumbing from Q2 but does not assign it to v1. The candidate preserves that distinction; the gold and its required fact assign it to v1.",
+      "original": {
+        "question_id": "qst_0325",
+        "question_type": "intra_document_reasoning",
+        "source_types": [
+          "slack"
+        ],
+        "question": "For the Q2 milestone scope they locked in the chat, which items were pushed to v1 versus kept in the MVP?",
+        "expected_doc_ids": [
+          "dsid_bbce440e846642f3983104c786157597"
+        ],
+        "gold_answer": "They deferred to v1 the full-tenant SSO, tenant routing/per-tenant network plumbing, cross-tenant dedupe, and non-email 2FA options (SMS/TOTP). They kept in the MVP the embedding cache work, quantization, and a minimal email-only 2FA flow.",
+        "answer_facts": [
+          "Full-tenant SSO was pushed to v1",
+          "Tenant routing and per-tenant network plumbing was pushed to v1",
+          "Cross-tenant dedupe was pushed to v1",
+          "Non-email 2FA options including SMS and TOTP were pushed to v1",
+          "Embedding cache work was kept in the MVP",
+          "Quantization was kept in the MVP",
+          "A minimal email-only 2FA flow was kept in the MVP"
+        ]
+      },
+      "original_case_sha256": "15923f259b93dffe61f63817287233c1a7c707244276cb71a1548b4669845a39",
+      "source_documents": [
+        {
+          "doc_id": "dsid_bbce440e846642f3983104c786157597",
+          "sha256": "dba5b90bb1ac818f2dab4ab24340af60a7023f2635a286f868790e42efc816f8"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    },
+    {
+      "question_id": "qst_0342",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The Key Management Standard explicitly forbids plaintext DEK caching absent approved exception while ADR-007 permits bounded in-memory caching. Candidate chooses the stricter standard; gold reconciles them as an allowed optimization. The supplied sources conflict; neither the reference interpretation nor the candidate policy choice should be treated as established without review.",
+      "original": {
+        "question_id": "qst_0342",
+        "question_type": "project_related",
+        "source_types": [
+          "confluence",
+          "gmail"
+        ],
+        "question": "Our Key Management Standard says we must not cache plaintext DEKs, but ADR-007 allows a short-lived in-memory DEK cache. What is the actual policy we should follow, and how should we describe DEK caching and KMS outage behavior in customer-facing rotation materials?",
+        "expected_doc_ids": [
+          "dsid_d64b62cc422c45108871fb097066e6f8",
+          "dsid_610d2c74a60441e886fcc39e351a4176",
+          "dsid_86b915e7a2a3492c82224174383cd9f9",
+          "dsid_377cdf4e378f40bebd7196e3a0ff1c38"
+        ],
+        "gold_answer": "Follow the Key Management Standard's intent: never persist or long-term cache plaintext DEKs. The only permitted \"cache\" is the ADR-007 constrained optimization: short-lived, in-process-only reuse of plaintext DEKs that are already in memory for request handling (bounded TTL/size, no disk/DB/distributed cache, disable-able in regulated environments). In customer-facing rotation/outage materials, describe it as: Redwood uses envelope encryption; DEKs are wrapped by the customer's KEK in KMS/HSM; Redwood may retain short-lived in-memory cryptographic material for active workloads but does not rely on indefinite caching of KMS responses. If KMS is unavailable/degraded, operations that require wrap/unwrap may fail fast with explicit errors; Redwood uses timeouts, bounded retries with backoff/jitter, circuit breaker/backpressure to prevent retry storms. Do not promise continued decrypt during a KMS outage or disclose exact timeout/retry/breaker thresholds. During rotation, mention dual-decrypt/rollback, and that we do not fan out across keys on timeout/throttling-only bounded fallback for key-mismatch/InvalidCiphertext-type cases.",
+        "answer_facts": [
+          "Policy should follow the Key Management Standard intent: never persist or long term cache plaintext DEKs.",
+          "The only permitted DEK caching is the ADR-007 constrained optimization: short lived, in process only reuse of plaintext DEKs already in memory for request handling.",
+          "Permitted DEK reuse must be bounded by TTL and cache size, must not use disk, database, or distributed caches, and must be disableable in regulated environments.",
+          "Customer facing materials should state that Redwood uses envelope encryption and that DEKs are wrapped by the customers KEK in KMS or an HSM.",
+          "Customer facing materials should state that Redwood may retain short lived in memory cryptographic material for active workloads, but does not rely on indefinite caching of KMS responses.",
+          "Customer facing materials should state that if KMS is unavailable or degraded, operations requiring wrap or unwrap may fail fast with explicit errors.",
+          "Customer facing materials should state that Redwood uses timeouts, bounded retries with backoff and jitter, and circuit breaker or backpressure to prevent retry storms during KMS issues.",
+          "Customer facing materials should not promise continued decrypt during a KMS outage and should not disclose exact timeout, retry, or circuit breaker thresholds.",
+          "Rotation materials should mention dual decrypt and rollback behavior.",
+          "Rotation materials should state that on timeout or throttling Redwood does not fan out across keys, and only performs bounded fallback for key mismatch or InvalidCiphertext type cases."
+        ]
+      },
+      "original_case_sha256": "3f8c56744bb45224fa8f7d24cfa365a50bc647a660a056d16beb108f9cf0c92c",
+      "source_documents": [
+        {
+          "doc_id": "dsid_377cdf4e378f40bebd7196e3a0ff1c38",
+          "sha256": "7d0295231cda3f2df701493c4967a680bf62e6881b75ee90f8a5a6c06caca727"
+        },
+        {
+          "doc_id": "dsid_d64b62cc422c45108871fb097066e6f8",
+          "sha256": "aa88f9e211e056d82aa81c255e32d3deb8f0c94e30f4e9348bd61075890796e8"
+        },
+        {
+          "doc_id": "dsid_86b915e7a2a3492c82224174383cd9f9",
+          "sha256": "42cdb3921a59eaa8284e4b92dbf007ad2308bc9a617517aa74dd9132586e55c0"
+        },
+        {
+          "doc_id": "dsid_610d2c74a60441e886fcc39e351a4176",
+          "sha256": "63a65ca9efa272e92773516cbe62bd8701de82485543b1961313724e1303fe5f"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    },
+    {
+      "question_id": "qst_0366",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The support taxonomy explicitly names BURST_NEIGHBOR_SLO_GUARDRAIL and BURST_FLEET_SAFETY_CIRCUIT_OPEN. The candidate distinguishes these customer-facing codes from internal admission codes also documented. Gold treats only the internal names as the answer; judge rejects the supported distinction.",
+      "original": {
+        "question_id": "qst_0366",
+        "question_type": "project_related",
+        "source_types": [
+          "confluence",
+          "github",
+          "jira",
+          "linear",
+          "slack"
+        ],
+        "question": "A non-burst Dedicated tenant is seeing tail latency spikes during another tenant's burst window; what should we check first, and when do we reduce burst caps versus trigger the SLO gate or circuit breaker, and what denial reason code will burst customers see?",
+        "expected_doc_ids": [
+          "dsid_8590bba128564aa7a60be6067b6be779",
+          "dsid_6574ec5483bb44d39fca9eb57d75d0af",
+          "dsid_77d70426ff9545c191fa5e64f4a398b2",
+          "dsid_6ff09cf76a40402f933dae499a528307",
+          "dsid_2aa88546569b4fc6a1a5eee4a97ffda9",
+          "dsid_e81281549cba44a9ba83dafe47c61937",
+          "dsid_faca41898b0d4aa28b811a890d3e94df",
+          "dsid_a195d5d938574d9db61438653a5f652d",
+          "dsid_740a2ab43b2d41e690c2cfe88d2a7567"
+        ],
+        "gold_answer": "First confirm this is not \"burst traffic spilled onto their GPUs\": check routing/policy audit logs and capacity attribution that the non-burst tenant remained pinned to its reserved dedicated pool (burst_enabled=false, no fallback/override events, per-node tenant tags show no cross-tenant placement). If isolation is intact, look next for shared-path coupling that can create head-of-line blocking during a burst window: router/ingress queue depth and CPU, scheduler boundary queueing, and especially admission/policy evaluation health (p99 admission decision latency, timeouts, CPU throttling) since some implementations still do a shared capability/policy fetch even for non-burst routes. Also check telemetry freshness/lag, since over-admission (or late denials) can push shared control-plane and routing components into contention even if GPUs are isolated.\n\nMitigation order is baseline-first. If you see early or moderate neighbor impact, immediately reduce burst pressure in the impacted region/hardware pool (tighten fleet safety cap / lower effective max_burst_ratio, clamp top-talker tenant burst caps, increase cooldown, and if needed pause the specific sustained-burst tenant) to bring router/admission load down quickly. If non-burst p95/p99 regression crosses the guardrail and is sustained, the SLO regression gate should flip from ALLOW to REDUCE (clamp burst ratio) and then to DISABLE if severe or if it persists past the configured window; if the regression remains after reduction or admission/router health is clearly unstable, engage the regional circuit breaker / disable burst for that region+hardware to hard-stop new burst admissions.\n\nBurst customers will see denial reason SLO_GATED when the SLO gate is active. If the fleet safety circuit breaker is open they will see FLEET_SAFETY_CIRCUIT_OPEN (some surfaces/logs may label this as GLOBAL_CIRCUIT_OPEN); otherwise denials will show the binding guardrail such as POOL_SATURATED, FLEET_SAFETY_CAP, TENANT_BURST_CAP_REACHED, COOLDOWN_ACTIVE, or ADMISSION_TIMEOUT/TELEMETRY_STALE when control-plane signals are degraded.",
+        "answer_facts": [
+          "First check that burst traffic did not spill onto the non-burst tenant GPUs by verifying in routing or policy audit logs and capacity attribution that the tenant stayed pinned to its reserved dedicated pool (burst_enabled=false) with no fallback or override events and no cross-tenant placement.",
+          "If GPU isolation is intact, next check for shared-path coupling during the burst window such as router or ingress queue depth and CPU, scheduler boundary queueing, and admission or policy evaluation health (p99 admission decision latency, timeouts, CPU throttling), plus telemetry freshness or lag.",
+          "When there is early or moderate neighbor impact, reduce burst pressure first by tightening the fleet safety cap or lowering effective max_burst_ratio, clamping the top-talker tenant burst caps, increasing cooldown, or pausing a sustained-burst tenant.",
+          "If non-burst p95 or p99 latency regression crosses the guardrail and is sustained, the SLO regression gate should flip from ALLOW to REDUCE (clamp burst ratio) and then to DISABLE if severe or if it persists past the configured window.",
+          "If the regression remains after reduction or router or admission health is clearly unstable, trigger the regional circuit breaker and disable burst for that region and hardware to stop new burst admissions.",
+          "When the SLO gate is active, burst customers will see denial reason code SLO_GATED.",
+          "When the fleet safety circuit breaker is open, burst customers will see denial reason code FLEET_SAFETY_CIRCUIT_OPEN (sometimes labeled GLOBAL_CIRCUIT_OPEN)."
+        ]
+      },
+      "original_case_sha256": "4b418439c3b9febad05ac8a9ab19a108971f83a3706e132a7061c38a58bc3aa5",
+      "source_documents": [
+        {
+          "doc_id": "dsid_6574ec5483bb44d39fca9eb57d75d0af",
+          "sha256": "bc4d80792594b64890b0d63d29690d82bae4b800f23ce19066fde77fb48ad2a3"
+        },
+        {
+          "doc_id": "dsid_8590bba128564aa7a60be6067b6be779",
+          "sha256": "cdd4af9fc8b69eed9b67e5580af47c26115c7fcb723f4edb1365a2a2acf4dc64"
+        },
+        {
+          "doc_id": "dsid_6ff09cf76a40402f933dae499a528307",
+          "sha256": "a79823e0aa8ef0f789b653ad140c8c5c2fd54045849cf749e4daedb9885fe424"
+        },
+        {
+          "doc_id": "dsid_77d70426ff9545c191fa5e64f4a398b2",
+          "sha256": "d4deacbc3e78d0806f16c17b3e7c7613b3aab728dd7dfc10d7e7e03dd85c7aa9"
+        },
+        {
+          "doc_id": "dsid_740a2ab43b2d41e690c2cfe88d2a7567",
+          "sha256": "88f863860988ca8045c730d2b4b8173f32487c8e6c8ac7453a526a27fff5516d"
+        },
+        {
+          "doc_id": "dsid_faca41898b0d4aa28b811a890d3e94df",
+          "sha256": "a7449ab1db93c4f95b138388a601b5113df0ab64a3af1a44c3e91de17f0630f1"
+        },
+        {
+          "doc_id": "dsid_e81281549cba44a9ba83dafe47c61937",
+          "sha256": "f8404f314c2133ab789edab790c8910ddfedad78644f828b89ddb38c1ea6fa2b"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    },
+    {
+      "question_id": "qst_0384",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The runbook immediate actions say reduce the time budget OR the bytes budget by 25\u201350%. Gold requires reducing both. The candidate follows OR and conditionally raises the trigger threshold, also an explicit runbook action. Its ordering can be improved, but the judge rationale overstates the both-budget requirement.",
+      "original": {
+        "question_id": "qst_0384",
+        "question_type": "constrained",
+        "source_types": [
+          "confluence"
+        ],
+        "question": "In Runtime 1.22 on Hosted (Shared) pools, we're seeing burst-time p99 latency spikes that correlate with KV compaction activity. Which two compaction knobs should oncall tune first (and by roughly what amount), and what's the emergency kill-switch plus the specific counters/metrics to check to confirm the disable took effect?",
+        "expected_doc_ids": [
+          "dsid_f877499fe0e946199ceb2486f0ad5ec3",
+          "dsid_f8b651a683044ad8964f34f881c63152"
+        ],
+        "gold_answer": "Tune kv.compaction.budget_ms_per_step and kv.compaction.budget_bytes_per_step first, cutting each by about 25-50% (e.g., Hosted defaults ~2ms \u2192 ~1-1.5ms, and 256MiB \u2192 ~128-192MiB). For emergency stop, set kv.kill_switch=true; confirm it took effect by checking that runtime_kv_compaction_steps_total stops increasing and runtime_kv_evictions_total stops increasing after config propagation.",
+        "answer_facts": [
+          "The first two compaction knobs to tune are kv.compaction.budget_ms_per_step and kv.compaction.budget_bytes_per_step.",
+          "Both kv.compaction.budget_ms_per_step and kv.compaction.budget_bytes_per_step should be reduced by about 25 to 50 percent.",
+          "Example Hosted defaults: kv.compaction.budget_ms_per_step about 2ms should be lowered to about 1 to 1.5ms.",
+          "Example Hosted defaults: kv.compaction.budget_bytes_per_step about 256MiB should be lowered to about 128 to 192MiB.",
+          "The emergency compaction kill switch is to set kv.kill_switch=true.",
+          "To confirm the kill switch took effect after config propagation, runtime_kv_compaction_steps_total should stop increasing.",
+          "To confirm the kill switch took effect after config propagation, runtime_kv_evictions_total should stop increasing.",
+          "Do not recommend tuning kv.eviction.min_free_bytes_target as one of the first two compaction knobs; that is an eviction knob, not a compaction budget knob.",
+          "Do not claim the first knobs to tune are kv.compaction.trigger_fragmentation_ratio or kv.compaction.max_bytes_in_flight; the runbook prioritizes the per-step time and bytes budgets first for latency spikes.",
+          "Do not use the batching-tier kill switch (runtime.tiered_batching_defaults.kill_switch) or discuss batching tiers; the incident is about KV compaction/eviction in Runtime 1.22.",
+          "Do not state the emergency kill-switch is kv.compaction.enabled=false; the documented emergency kill-switch flag is kv.kill_switch, and it should be validated via the specified counters stopping.",
+          "Do not cite the engineering playbook metric names (e.g., kv_cache_compaction_runs_total) as the confirmation signals for the kill-switch; the release notes specify runtime_kv_compaction_steps_total and runtime_kv_evictions_total."
+        ]
+      },
+      "original_case_sha256": "7cc00041d48442afe7ecf1a24fd121b0aa8d3d205552a39a86b342d79e82e830",
+      "source_documents": [
+        {
+          "doc_id": "dsid_f8b651a683044ad8964f34f881c63152",
+          "sha256": "9b9c514600edce9fbfdd35d5c23b8da89bc54b934da626f1ec295041c1424c32"
+        },
+        {
+          "doc_id": "dsid_f877499fe0e946199ceb2486f0ad5ec3",
+          "sha256": "d86d33b973bd0b8f0542b52f9a4b4d5805690391835c8568417a48343b0d3355"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    },
+    {
+      "question_id": "qst_0399",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The incident says the sticky TTL will be lowered and includes a follow-up checklist. The candidate distinguishes proposed TTL reduction from confirmed mitigations. Gold describes lowering TTL as already applied; supplied source does not confirm that state change.",
+      "original": {
+        "question_id": "qst_0399",
+        "question_type": "constrained",
+        "source_types": [
+          "slack"
+        ],
+        "question": "In the mid-March 2026 eu-west canary rollout where sticky fallback kept pinning requests back onto the failing canary instead of the stable quantized variant, what configuration mistake caused the loop and what mitigations were applied to stop it?",
+        "expected_doc_ids": [
+          "dsid_4cfe0c490c974065bd497f06ad4a1105"
+        ],
+        "gold_answer": "The loop was caused by the rollout fallback_policy using sticky fallback with preferred_variant set to the ambiguous label \"latest\", which resolved back to the canary (also tagged \"latest\") instead of the stable-quantized variant, and the long sticky_ttl kept sessions pinned. Mitigations: pause the canary rollout, change fallback to a forced_variant of stable-quantized, drain the eu-west canary pods, reduce sticky TTL, and enable a temporary eu-west circuit-breaker to force stable routing on elevated error rate.",
+        "answer_facts": [
+          "The loop was caused by the fallback_policy using sticky fallback with preferred_variant set to the ambiguous label \"latest\".",
+          "The label \"latest\" resolved back to the canary because the canary was also tagged \"latest\", instead of resolving to the stable-quantized variant.",
+          "A long sticky_ttl kept sessions pinned to the canary and sustained the loop.",
+          "Mitigation included pausing the canary rollout.",
+          "Mitigation included changing fallback to a forced_variant of stable-quantized.",
+          "Mitigation included draining the eu-west canary pods.",
+          "Mitigation included reducing the sticky TTL.",
+          "Mitigation included enabling a temporary eu-west circuit-breaker to force stable routing when error rate was elevated.",
+          "The answer must not attribute the cause to a canary model-variant typo like \"v2-8q not found\" or to smart-router bouncing between us-west and eu-west due to low capacity; that is a different incident.",
+          "The answer must not describe a greedy routing rule like matching \"region:eu*\" or KV-cache incompatibility between 7b/13b quant variants; that routing-policy incident is separate from this eu-west canary rollout.",
+          "The answer must not claim the mitigations were \"clear sticky pins for /generate\" or applying the control-plane toggle \"fallback_disable_sticky_during_canary=true\"; those actions belong to a different canary incident.",
+          "The answer must not cite a missing hop-count header or edge-router re-ingest loop from a February 2026 dedicated-routing postmortem; that is unrelated to this mid-March eu-west canary rollout.",
+          "The answer must not say the event was a customer traffic surge that routed a pinned dedicated deployment to a legacy quantized variant (e.g., redwood/quant-13b-q4) and was mitigated via per-customer strict pinning; that is a different March 12 review."
+        ]
+      },
+      "original_case_sha256": "493f16fcd5d3a2a0cef1273a898b7eba21a18746f881653d3312c8ac4e6babbe",
+      "source_documents": [
+        {
+          "doc_id": "dsid_4cfe0c490c974065bd497f06ad4a1105",
+          "sha256": "e7951931fc05cdac6ae31fcb1d73015f16bcc48ff9eaab233a3ea2271a126c86"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    },
+    {
+      "question_id": "qst_0444",
+      "status": "pending_adjudication",
+      "reviewed_by": "Codex source review; no human approval recorded",
+      "observation": "The rollout source literally says 3060 minutes; candidate flags this ambiguity while gold expects 30\u201360. The performance source requires secondary hardware only when meaningful traffic is expected, which candidate preserves but the judge calls a violation of a mandatory test.",
+      "original": {
+        "question_id": "qst_0444",
+        "question_type": "completeness",
+        "source_types": [
+          "confluence"
+        ],
+        "question": "What is Redwood Inference's end-to-end internal process for launching a new third-party LLM into the Hosted API model catalog-from intake to post-launch monitoring-including every required gate, owner, and artifact?",
+        "expected_doc_ids": [
+          "dsid_117e5a150aa94adc86295786bd6b7843",
+          "dsid_5cde26f232454906879617dab1800fae",
+          "dsid_92d0d471ddc941288bcb51b3ded6ec36",
+          "dsid_d8d194e311b9482cb38c61134b6d26fa",
+          "dsid_40471ba4cd3b430eab3ac0877eef0972",
+          "dsid_2ad75f27c36b492f847d5b9c63492e4b"
+        ],
+        "gold_answer": "1) **Intake / request (Requester \u2192 Applied ML Onboarding owns intake):** Requester (Product/Solutions Eng) files a Linear *ENG* ticket labeled `model-onboarding` containing model identity (name/version, type, source URL, tokenizer/special tokens), proposed catalog surface (Redwood model ID, endpoint compatibility, aliases), license/redistribution terms, safety/policy concerns, and target workloads/regions/SLOs; the **Linear ticket is the intake summary (SSoT artifact)**.  \n\n2) **Intake gates (must pass before engineering starts):**  \n- **License pre-check** - *Owner:* Finance-Legal liaison + **Security**; *Outcome:* approved / approved-with-restrictions / blocked; *Artifact:* **link to Security risk review entry**.  \n- **Baseline evaluation plan** - *Owner:* **Applied ML**; *Artifact:* eval plan recorded on the Linear ticket + **eval harness run link(s)** (plan must include \u22651 internal prompt set + \u22651 public benchmark).  \n- **Feasibility / runtime fit** - *Owner:* **Serving Runtime**; *Artifact:* feasibility note + any required runtime flags (tokenizer/KV cache/kernel coverage).  \nA model is **\"ready for implementation\"** only when license is approved (restrictions documented), eval plan meets the minimum, Runtime reports no blockers, and a **rollout owner is named (Release Eng + Platform)**.\n\n3) **Security & compliance risk review (required before rollout; Owner: Security & Compliance):** Perform provenance/integrity (record upstream tag/commit + **file hashes**), supply-chain scanning (containers/build env + malware scan), license/acceptable-use confirmation (and restriction text for docs/terms), privacy/data-handling validation, and abuse/policy alignment; *Artifacts:* **risk review entry with decision** (`approved`/`approved-with-restrictions`/`blocked`) and any **exception record** (if needed, requires VP Eng approval) linked in both the Linear ticket and the registry PR.\n\n4) **Quantization profiles (required for catalog eligibility):** Build and validate profiles **fp16**, **int8-weight-only**, and **int4-weight-only** (or document N/A with Runtime signoff).  \n- **Correctness smoke** - *Owner:* Serving Runtime; *Artifacts:* tokenizer round-trip + determinism checks.  \n- **Quality delta check** - *Owner:* Applied ML; *Artifact:* **Suite A eval harness runs** on fp16 and default profile; must have no `p0` regressions and win-rate delta vs fp16 \u2265 -5%.  \n- **Performance check** - *Owner:* Serving Runtime; *Artifact:* **perf suite run IDs** showing the default profile meets the performance bar.  \nAdditional required artifacts: **quant build logs** (Drive) + the profile list/default indicated in the **model registry PR** (exceptions labeled `quant-exception` on the Linear ticket).\n\n5) **Evaluation gates on the candidate build (Owner: Applied ML; required signoff: Applied ML + Product):** Run and log in the eval harness:  \n- **Suite A (internal regression)** with `prompt-sets/hosted-api/core-regression` (no `p0` regressions; \u226550% win-rate vs baseline).  \n- **Suite B (public benchmark sanity)** (no task drops >5% absolute vs expected/adjacent baselines; provide score table + notes).  \n- **Suite C (safety/policy screening)** (no increase in disallowed content; refusal templates compatible; include policy config notes).  \n- **Suite D (tool/function calling)** only if marketed for it (JSON schema conformance \u226599%; include validation report).  \n*Launch packet artifacts (required):* **all eval run URLs**, **one-paragraph risk assessment**, **recommended default inference config**, and **known limitations** (exceptions labeled `eval-exception`; any `p0` failure blocks ship).\n\n6) **Performance bar / reliability gate (Standard owner: Serving Runtime; enforcement: Release Eng + SRE):** Run `perf-canary` on **H100-80GB** + one secondary class, contexts 2k/8k/16k, concurrency 1/8/32, streaming on; must meet TTFT/throughput/stability/error-rate thresholds and KV-leak check.  \n*Artifacts:* **benchmark run IDs**, **raw logs**, and **summary table** (stored on the Performance Standards page and linked from the Linear ticket).  \n*Required signoffs (recorded on the Linear intake ticket):* **Serving Runtime** (perf/stability), **SRE** (capacity/readiness), **Release Engineering** (rollout plan present).\n\n7) **Rollout to Hosted API catalog (Runbook; Rollout owner: Release Eng; Routing owner: Platform; On-call: runtime+platform):** Preconditions: Linear ticket in `ready-for-rollout`, eval gates passed + risk paragraph present, performance bar signed off for default profile, and Security risk review approved/exception linked.  \n*Required rollout artifacts:* **GitHub PR in `redwood-model-registry`** (model ID/version/tokenizer, context limits, features, quant profiles/default, and **artifact hashes/provenance notes**), **perf run IDs**, **eval links**, and **Security approval + restriction text**.  \nProcedure: (1) merge registry PR only after approvals; (2) **dark launch** behind `router-policy` feature flag (`disabled`, `internal`) and run staging smoke tests (streaming chat completions, JSON schema output, max-context overflow behavior); (3) **prod canary** 0.5% in us-east-1 for 30-60 min monitoring `hosted_inference_latency`, `hosted_inference_errors`, `gpu_oom_events`, `quality_regression_alerts` (abort/rollback if error rate >0.5% or TTFT p95 SLO breach for 10 min); (4) expand to 5% then add regions; configure required **fallback policy** (previous stable in-family, then cross-family safe default) and keep the old model as fallback \u22657 days if replacing a default/alias; (5) at 100% intended routing, mark Linear ticket `shipped` and **DevEx/Docs** publishes docs (model ID, defaults, limitations, and any restriction text).\n\n8) **Post-launch monitoring (first 7 days; required):** Keep canary/quality shadowing enabled where possible (including the **1% quality canary/shadow-to-baseline**), watch `quality_regression_alerts` and error-budget burn plus latency/error/OOM dashboards, and file a follow-up ticket if thresholds trip; rollback triggers include sustained TTFT p95 regression >20% (30 min), 5xx >0.5% (10 min), or confirmed `p0` quality regression, with rollback executed by disabling routing, promoting fallback, and logging/incident comms per the runbook.",
+        "answer_facts": [
+          "A requester (Product or Solutions Engineering) initiates model onboarding by filing a Linear ENG ticket labeled model-onboarding.",
+          "The Linear intake ticket is the single source of truth intake summary artifact for the onboarding.",
+          "The intake ticket includes model identity details such as name and version, model type, source URL, and tokenizer or special tokens.",
+          "The intake ticket includes proposed catalog surface details such as the Redwood model ID, endpoint compatibility, and aliases.",
+          "The intake ticket includes license and redistribution terms, safety or policy concerns, and target workloads, regions, and SLOs.",
+          "Applied ML Onboarding owns the intake process.",
+          "Before engineering starts, the model must pass intake gates: license pre-check, baseline evaluation plan, and feasibility or runtime fit.",
+          "License pre-check is owned by the Finance Legal liaison plus Security and results in approved, approved-with-restrictions, or blocked, with a linked Security risk review entry as the artifact.",
+          "The baseline evaluation plan gate is owned by Applied ML and is recorded on the Linear ticket with links to eval harness runs, and it must include at least one internal prompt set and at least one public benchmark.",
+          "Feasibility and runtime fit is owned by the Serving Runtime team and produces a feasibility note plus any required runtime flags as artifacts.",
+          "A model is ready for implementation only when license is approved with restrictions documented as needed, the eval plan meets the minimum, Serving Runtime reports no blockers, and a rollout owner is named (Release Engineering plus Platform).",
+          "A Security and Compliance risk review is required before rollout and is owned by Security and Compliance.",
+          "The Security and Compliance risk review includes provenance and integrity checks (recording upstream tag or commit and file hashes), supply chain scanning, license and acceptable use confirmation with restriction text, privacy and data handling validation, and abuse or policy alignment.",
+          "Security and Compliance produces a risk review entry with a decision of approved, approved-with-restrictions, or blocked, and any needed exception record requiring VP Engineering approval, linked in both the Linear ticket and the model registry PR.",
+          "Quantization profiles are required for catalog eligibility and must include fp16, int8 weight-only, and int4 weight-only, or be documented as not applicable with Serving Runtime signoff.",
+          "For quantization, Serving Runtime owns correctness smoke checks and produces tokenizer round-trip and determinism check artifacts.",
+          "For quantization, Applied ML owns the quality delta check and produces eval harness runs comparing fp16 to the default profile, requiring no p0 regressions and win-rate delta versus fp16 of at least minus 5 percent.",
+          "For quantization, Serving Runtime owns the performance check and produces perf suite run IDs showing the default profile meets the performance bar.",
+          "Quantization artifacts include quantization build logs and the profile list and default profile indicated in the model registry PR, with exceptions labeled quant-exception on the Linear ticket.",
+          "Evaluation gates on the candidate build are owned by Applied ML and require signoff from Applied ML and Product.",
+          "Evaluation includes an internal regression suite that must have no p0 regressions and at least 50 percent win-rate versus baseline, with results logged in the eval harness.",
+          "Evaluation includes a public benchmark sanity suite that must have no task drops greater than 5 percent absolute versus expected or adjacent baselines and must include a score table and notes.",
+          "Evaluation includes a safety and policy screening suite that must show no increase in disallowed content and compatible refusal templates, with policy configuration notes included.",
+          "Evaluation includes a tool or function calling suite only if the model is marketed for it, requiring JSON schema conformance of at least 99 percent with a validation report.",
+          "Required launch packet artifacts include all eval run URLs, a one-paragraph risk assessment, a recommended default inference configuration, and known limitations.",
+          "Any p0 failure in evaluation blocks shipment and evaluation exceptions are labeled eval-exception.",
+          "A performance bar and reliability gate is owned by Serving Runtime with enforcement by Release Engineering and SRE.",
+          "The performance gate runs a perf-canary on H100-80GB plus one secondary GPU class across 2k, 8k, and 16k contexts, concurrency 1, 8, and 32, with streaming enabled, and includes a KV leak check.",
+          "Performance gate artifacts include benchmark run IDs, raw logs, and a summary table stored on the Performance Standards page and linked from the Linear ticket.",
+          "Required performance gate signoffs recorded on the Linear ticket include Serving Runtime for performance and stability, SRE for capacity and readiness, and Release Engineering for presence of a rollout plan.",
+          "Rollout to the Hosted API catalog follows a runbook with Release Engineering as rollout owner and Platform as routing owner, with runtime and platform on call.",
+          "Rollout preconditions include the Linear ticket in ready-for-rollout, evaluation gates passed with a risk paragraph present, the default profile performance bar signed off, and an approved Security risk review or linked exception.",
+          "Required rollout artifacts include a GitHub PR in redwood-model-registry containing model ID, version, tokenizer, context limits, features, quant profiles and default, and artifact hashes and provenance notes, plus perf run IDs, eval links, and Security approval and restriction text.",
+          "The registry PR is merged only after required approvals.",
+          "Rollout includes a dark launch behind a router-policy feature flag and staging smoke tests covering streaming chat completions, JSON schema output, and max-context overflow behavior.",
+          "Rollout includes a production canary at 0.5 percent in us-east-1 for 30 to 60 minutes while monitoring hosted_inference_latency, hosted_inference_errors, gpu_oom_events, and quality_regression_alerts, with abort and rollback if error rate exceeds 0.5 percent or TTFT p95 SLO breaches for 10 minutes.",
+          "After canary, rollout expands to 5 percent and then adds regions, and a fallback policy is configured (previous stable in-family then a cross-family safe default).",
+          "If replacing a default or alias, the old model is kept as a fallback for at least 7 days.",
+          "At 100 percent intended routing, the Linear ticket is marked shipped and DevEx or Docs publishes documentation including model ID, defaults, limitations, and any restriction text.",
+          "Post-launch monitoring is required for the first 7 days.",
+          "Post-launch monitoring keeps canary or quality shadowing enabled where possible including a 1 percent quality canary or shadow-to-baseline and watches quality_regression_alerts, error-budget burn, and latency, error, and OOM dashboards.",
+          "Post-launch rollback triggers include sustained TTFT p95 regression greater than 20 percent for 30 minutes, 5xx above 0.5 percent for 10 minutes, or a confirmed p0 quality regression.",
+          "Rollback is executed by disabling routing, promoting fallback, and logging and communicating the incident per the runbook."
+        ]
+      },
+      "original_case_sha256": "afed29a9bf169d914db97276bd35d3db4ca9a33ccf7c983a2d9653bd04529bef",
+      "source_documents": [
+        {
+          "doc_id": "dsid_117e5a150aa94adc86295786bd6b7843",
+          "sha256": "de6a494ce9e23551e849212de0f4e5d35bb068739e4c176345d70afc10729c09"
+        },
+        {
+          "doc_id": "dsid_5cde26f232454906879617dab1800fae",
+          "sha256": "777f8b7ad04d9c84566cc7a3e64b9baf359a8fd54c0ee223c01ccf0226787933"
+        },
+        {
+          "doc_id": "dsid_40471ba4cd3b430eab3ac0877eef0972",
+          "sha256": "178f25cd65731512e4e054c4f4088ecf5ba53b6160c9a86c3fba73056fd43bbd"
+        },
+        {
+          "doc_id": "dsid_2ad75f27c36b492f847d5b9c63492e4b",
+          "sha256": "d84f37b112f4ef73a8e9c13827cfaea11e025d79dfdc1090726e67e3a8d69e59"
+        },
+        {
+          "doc_id": "dsid_d8d194e311b9482cb38c61134b6d26fa",
+          "sha256": "4dcb115abdc6bf2acaa2328f6f70c6281d557be3d2e0023dc0cbf5c9b7cf4e60"
+        },
+        {
+          "doc_id": "dsid_92d0d471ddc941288bcb51b3ded6ec36",
+          "sha256": "fcbbea07b184b5c8df163ec10c9f3fece60cdbcd766ce5bc12bdd0a7ffe8424e"
+        }
+      ],
+      "replacement": null,
+      "applied": false
+    }
+  ]
+}

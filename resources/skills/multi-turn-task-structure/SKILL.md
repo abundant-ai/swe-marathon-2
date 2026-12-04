@@ -125,7 +125,7 @@ image merely because both images need one shared file. Keep the README, task-roo
 populate a dedicated verifier image.
 
 Use the task's packaging script before preflight, upload, or execution. The
-[knowledge-work assistant packager](../../../tasks/static/app_building/knowledge-work-assistant/scripts/package_step.py)
+[knowledge-work assistant packager](../../../tasks/static/ai_research/harness_optimization/orange/scripts/package_step.py)
 is an example for that task. Write generated bundles under `experiment/dist/`,
 edit only maintained source files, and validate an extracted bundle from an
 isolated process. Exclude `experiment/` from input selection to prevent a bundle

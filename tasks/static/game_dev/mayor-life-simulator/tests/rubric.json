@@ -1,0 +1,2825 @@
+{
+  "version": "1.0",
+  "formula": "Score = max(0, (sum_P s_i*w_i + sum_N h_j*w_j) / sum_P w_i); no other caps or thresholds",
+  "notes": "Objective criteria are computed by tests/grader/grader.py from the assertions of the cases.json entries listed in `checks` (traceability: criterion -> case id -> assertion -> session evidence in reward-details.json). The task has a single verifier run: every listed check and every criterion is used. Before the scored sessions an untimed warm-up launches the built game once per distinct map the sessions use (default boot map first), 300 simulated frames each, at most 600 s in total; it is never scored and any save game it writes is deleted before the first scored session. Subjective criteria are rated by the LLM judge gpt-6-astra only (Azure OpenAI or OpenAI endpoint); if it cannot be reached after retries the run is an infrastructure error (no reward), never a different judge. A capture counts as blank and is not sent to the judge when the standard deviation of its grey levels is at most 0.012 (0-1 scale); with fewer than 2 non-blank captures s = 0 without a model call. A project that fails to build scores 0 on every positive criterion and triggers no penalty, provided the pristine start project builds (checked as a canary); if that fails too the run is an infrastructure error. Penalties need evidence: a stability check whose session left no summary (error count unknown) is not counted for a penalty. Each Subjective criterion is rated three times by the judge (gpt-6-astra, same inputs: the criterion, its level anchors, the brief excerpt and the listed screenshot sequence paired frame by frame with the original game's reference images) and the median level is used (if only two ratings succeed after retries: their mean rounded to the nearest level, ties down; fewer than two is an infrastructure error). All three ratings and rationales are recorded in reward-details.json. Objective checks read the verifier-owned engine probe (possession changes, actor spawn/destroy and hits, actor tags, the per-frame player track, the verifier's own navigation-path queries and capsule sweeps, save files written) as well as on-screen text and the values the game reports; a reported value counts only together with an engine-measured or displayed fact where one exists (`agrees`). Gradient objective criteria use level_rule floor: s is the highest of 0, 0.25, 0.5, 0.75, 1 that is not above the fraction of passed assertions (1 needs every assertion); a criterion with `requires` scores 0 unless every assertion of those cases passes.",
+  "positive_weight_total": 557,
+  "penalty_weight_total": -14,
+  "level_rule": "floor",
+  "criteria": [
+    {
+      "id": "R01",
+      "description": "The submitted project builds and launches /Game/CityStreets/Maps/CityStreets3 rendered, with a player pawn and the clock on the HUD (gate session).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "binary",
+      "weight": 3,
+      "scoring": "binary: s = 1 only if all 4 assertions of the listed checks pass",
+      "checks": [
+        "gate"
+      ]
+    },
+    {
+      "id": "R02",
+      "description": "Main menu: PLAY / SETTINGS / QUIT, and clicking PLAY reveals CONTINUE and NEW GAME.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (8/8)",
+        "0.75": "at least 75% but not all pass (6-7 of 8 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 8 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 8 assertions pass)",
+        "0": "less than 25% pass (0-1 of 8 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 8 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "menu.buttons",
+        "workflow.menu_play"
+      ]
+    },
+    {
+      "id": "R03",
+      "description": "HUD start values: money 450, the day (Day:0 or Day:1, the first morning counted), health 100 and a 9:xx clock are shown, and money 450 / health 100 are reported.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (6/6)",
+        "0.75": "at least 75% but not all pass (5/6 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (3-4 of 6 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2/6 assertions pass)",
+        "0": "less than 25% pass (0-1 of 6 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 6 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "hud.values"
+      ]
+    },
+    {
+      "id": "R04",
+      "description": "Game clock: time of day advances at the specified rate and the on-screen clock changes accordingly.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (2/2)",
+        "0.75": "at least 75% but not all pass (no assertion count maps to this level)",
+        "0.5": "at least 50% and less than 75% pass (1/2 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (no assertion count maps to this level)",
+        "0": "less than 25% pass (0/2 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 2 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "clock.runs"
+      ]
+    },
+    {
+      "id": "R05",
+      "description": "Core player control: holding W walks the player through the city at walking speed (engine-measured per frame: at least 150 cm/s and 4 m in 5 s), with an animated skeletal mesh.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (3/3)",
+        "0.75": "at least 75% but not all pass (no assertion count maps to this level)",
+        "0.5": "at least 50% and less than 75% pass (2/3 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/3 assertions pass)",
+        "0": "less than 25% pass (0/3 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 3 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "player.walk"
+      ]
+    },
+    {
+      "id": "R06",
+      "description": "Living city: at least 15 pawns move, AI traffic vehicles really drive, and traffic stops and drives on again (engine-measured pawn and vehicle motion).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (3/3)",
+        "0.75": "at least 75% but not all pass (no assertion count maps to this level)",
+        "0.5": "at least 50% and less than 75% pass (2/3 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/3 assertions pass)",
+        "0": "less than 25% pass (0/3 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 3 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "city.alive",
+        "city.traffic",
+        "city.traffic_stops"
+      ]
+    },
+    {
+      "id": "R07",
+      "description": "Controls panel: the key-hint panel (Interact, Open Map, ...) is shown by default and Z toggles it.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (3/3)",
+        "0.75": "at least 75% but not all pass (no assertion count maps to this level)",
+        "0.5": "at least 50% and less than 75% pass (2/3 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/3 assertions pass)",
+        "0": "less than 25% pass (0/3 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 3 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "controls.panel",
+        "controls.panel_default"
+      ]
+    },
+    {
+      "id": "R08",
+      "description": "Every scripted keyframe is a rendered, non-trivial image (not black/flat): menu, spawn HUD, street view, taxi (demo and scripted drive), gun shop, apartment, fish stall and the cross-system session.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (18/18)",
+        "0.75": "at least 75% but not all pass (14-17 of 18 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (9-13 of 18 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (5-8 of 18 assertions pass)",
+        "0": "less than 25% pass (0-4 of 18 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 18 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "menu.look",
+        "look.spawn",
+        "taxi.look",
+        "drive.look",
+        "shop.look",
+        "life.look",
+        "fishing.look",
+        "integration.look",
+        "fishing_catch.look"
+      ]
+    },
+    {
+      "id": "R09",
+      "description": "Menus and UI quality and clarity: main menu, PLAY sub-menu, the life-sim HUD (money, day, health, clock) and the controls panel.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every listed screen matches its reference in content and presentation quality: a main-menu scene with a lit 3D character behind the PLAY / SETTINGS / QUIT entries; a PLAY sub-menu with the highlighted tab and its CONTINUE / NEW GAME panels; in the city an icon-labelled HUD stack top right (health, clock, money, day) readable against the scene, an objective/guide note top left and a controls panel of key-cap hints bottom right; only minor differences (exact fonts, colours, icons or wording).",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) All listed screens are present and recognisably match their references but are visibly a step below in up to two or three places (e.g. the menu has no 3D backdrop or is noticeably plainer, one HUD value without its icon/label, a cramped or partly clipped controls panel, inconsistent styling between menu and HUD).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) The menus and HUD exist and show the right kind of information but are clearly below the reference: plain unstyled text or engine-default widgets on a flat background, HUD numbers without icons or grouping, poor contrast against the scene, OR two of the listed screens (menu, PLAY sub-menu, HUD, controls panel) are missing or blank.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely recognisable relative to the reference: a few raw text fragments or debug-like overlays, most of the listed screens missing, blank or illegible.",
+        "0": "(Most frames are missing, blank or unrelated.) No menu or HUD corresponding to the references in any frame (blank/black frames, or only the bare world / engine default view)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md"
+        ],
+        "brief_chars": 8000,
+        "focus": "Compare each menu, the in-city HUD stack and the controls panel with its reference: elements present, layout, styling, icons and legibility. Not the 3D city art. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "menu/menu",
+            "main menu after boot"
+          ],
+          [
+            "menu/menu_play",
+            "after clicking PLAY"
+          ],
+          [
+            "city_foundation/spawn_hud",
+            "first gameplay frame in the city (HUD, controls panel)"
+          ],
+          [
+            "city_foundation/city_mid",
+            "15 s later, standing still (HUD, clock running)"
+          ],
+          [
+            "city_foundation/walk_mid",
+            "while walking forward with W"
+          ],
+          [
+            "city_foundation/keys_toggled",
+            "after pressing Z (controls panel toggled)"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R10",
+      "description": "World and scene presentation: the city streets, buildings, materials, lighting, vehicles/props and inhabitants form a coherent, deliberately built town.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) The city matches the reference frames in content and presentation quality: dense blocks of distinct textured mid- and high-rise buildings with windows, balconies and storefronts; asphalt roads with lane markings and crosswalks, kerbs and sidewalks; traffic lights, street lamps, trees, benches and parked/moving car models; pedestrians as realistic shaded character models; daylight sky with cast shadows; consistent across every frame including the elevated street view. Exact buildings and assets may differ.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) A clearly built, textured city that recognisably matches the references but is a step below in up to two or three places (e.g. fewer or more repetitive building types, sparser props or vegetation, few or simplified vehicles/pedestrians, flatter lighting, one frame noticeably emptier than its reference).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) A recognisable street layout but clearly below the reference: blockout boxes or flat untextured/default materials for many buildings, few props, vehicles as primitive shapes or absent, pedestrians as default mannequins or absent, flat lighting, OR two or more frames missing/blank/unrelated to their reference.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely recognisable as a town next to the reference: a flat plane or a few grey primitives, no readable streets or buildings, or broken lighting (blown out / near-black) in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) No rendered city corresponding to the references (blank/black frames, the engine's empty default map or an unmodified template level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare the 3D city with each reference frame: building density and detail, road surfaces and markings, props, vehicle and pedestrian models, materials and lighting. Ignore the HUD. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "gate/gate_spawn",
+            "CityStreets3 loaded directly, 15 s after start"
+          ],
+          [
+            "city_foundation/spawn_hud",
+            "player spawn in the city"
+          ],
+          [
+            "city_foundation/city_mid",
+            "15 s later at the spawn"
+          ],
+          [
+            "city_foundation/walk_mid",
+            "while walking forward"
+          ],
+          [
+            "city_foundation/street",
+            "fixed elevated camera over the streets"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R11",
+      "description": "Life-simulation experience: the city feels inhabited and the player's situation (money, day, health, time) and available actions are communicated, as the brief's foundation describes.",
+      "dimension": "Game design and experience",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "(Every frame matches its reference.) Like the reference sequence, the frames convey a living town and a clear player situation: pedestrians and cars visibly move about the streets between frames, the HUD states health, money, day and the time of day, the clock advances between the frames (as from about 9:07 to 10:07 in the references), and the controls panel lists the available actions (keys, interact, map, phone, crouch, roll, walk); comparable density of inhabitants and traffic.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Inhabited and informative like the references, with one or two weak links (e.g. noticeably fewer inhabitants or vehicles than the references, the clock change hard to see, a sparser action list).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Clearly below the references: the city looks largely empty or static across frames (no visible pedestrians or traffic), or two or more of health, money, day, time or the action hints are missing from the screen.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) A static, empty scene with minimal or no information about the player's situation or possible actions; little that corresponds to the reference sequence.",
+        "0": "(Most frames are missing, blank or unrelated.) No city scene or life-sim information corresponding to the references in any frame."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare with the reference sequence: inhabitants and traffic moving between frames, and how the HUD and controls panel communicate the player's state, the advancing clock and the available actions. This is about the simulation experience, not art quality: simple or mannequin-like pedestrians and cars still count as inhabitants and traffic. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "city_foundation/spawn_hud",
+            "player spawn, t = 0"
+          ],
+          [
+            "city_foundation/city_mid",
+            "same spot, t = 15 s"
+          ],
+          [
+            "city_foundation/walk_mid",
+            "walking, t = 32 s"
+          ],
+          [
+            "city_foundation/keys_toggled",
+            "after pressing Z"
+          ],
+          [
+            "city_foundation/street",
+            "fixed elevated street view"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R12",
+      "description": "Stability: a scripted session crashes (also on its automatic re-run), hangs past its time limit, or logs engine errors (sessions without a taxi: any error line, except up to 5 in the long new-game playthrough; sessions in which a vehicle exists: more than 40 error lines, 80 in the taxi-job sessions).",
+      "dimension": "Engineering and runtime quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "binary",
+      "weight": -7,
+      "scoring": "binary: h = 1 if any assertion of the listed checks fails in a session that ran, else 0",
+      "checks": [
+        "stability.foundation",
+        "day.stable",
+        "taxi.stable",
+        "drive.stable",
+        "taxi_job.stable",
+        "taxi_timeout.stable",
+        "moves.stable",
+        "solid.stable",
+        "commerce.stable",
+        "shop_locked.stable",
+        "life.stable",
+        "integration.stable",
+        "continue.stable",
+        "playthrough.stable",
+        "world.stable",
+        "fishing_catch.stable",
+        "missions.stable"
+      ]
+    },
+    {
+      "id": "R13",
+      "description": "Facade: in any scripted session, while the HUD is on screen the reported money value is never the value displayed (reported state contradicts the screen).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "binary",
+      "weight": -7,
+      "scoring": "binary: h = 1 if any assertion of the listed checks fails in a session that ran, else 0",
+      "checks": [
+        "facade.money",
+        "facade.money_taxi",
+        "facade.money_drive",
+        "facade.money_job",
+        "facade.money_property",
+        "facade.money_fishing",
+        "facade.money_city_day",
+        "facade.money_continue"
+      ]
+    },
+    {
+      "id": "R14",
+      "description": "Scenario fixtures: start_money and start_time are applied once after the city loads (reported money 1234 and clock 13:xx shown on the HUD).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (4/4)",
+        "0.75": "at least 75% but not all pass (3/4 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (2/4 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/4 assertions pass)",
+        "0": "less than 25% pass (0/4 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 4 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "scenario.overrides"
+      ]
+    },
+    {
+      "id": "R15",
+      "description": "Taxi purchase at the kiosk computer (agent demo): with 3000 the wallet drops by exactly 1499 to 1501 and is shown, the parked-taxi toast appears, taxi_owned becomes 1, exactly one Taxi-tagged taxi actor appears and a Passenger-tagged passenger waits; with exactly 1499 the purchase completes (wallet 0, one taxi spawned); with 1000 it is refused (wallet unchanged, no taxi spawned).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (10/10)",
+        "0.75": "at least 75% but not all pass (8-9 of 10 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (5-7 of 10 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (3-4 of 10 assertions pass)",
+        "0": "less than 25% pass (0-2 of 10 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 10 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "taxi.buy",
+        "taxi.price",
+        "taxi.exact_price",
+        "taxi.actor",
+        "taxi.actor_exact",
+        "taxi.refused",
+        "taxi.no_actor"
+      ]
+    },
+    {
+      "id": "R16",
+      "description": "Gun-shop property purchase at the real-estate sign: the dialog 'Do you want to buy the gun shop?' appears, Yes buys it for exactly 5000 (shop_owned 1, wallet shown); with exactly 5000 the purchase completes (wallet 0); with 4000 it is refused (wallet unchanged, nothing owned).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "property.buy",
+        "property.exact_price",
+        "property.refused"
+      ]
+    },
+    {
+      "id": "R17",
+      "description": "Vehicles: E next to the driver door makes the player controller possess the Taxi-tagged car (engine-measured possession), holding W for 2 s reaches at least 400 cm/s and 4 m, E while the car still moves faster than 40 cm/s does not change possession, and E when stopped possesses the character again standing within 3.5 m of the car (scripted session and demo).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (9/9)",
+        "0.75": "at least 75% but not all pass (7-8 of 9 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (5-6 of 9 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (3-4 of 9 assertions pass)",
+        "0": "less than 25% pass (0-2 of 9 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 9 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "drive.enter",
+        "drive.accelerate",
+        "drive.exit_refused",
+        "drive.exit",
+        "taxi.demo_possess"
+      ]
+    },
+    {
+      "id": "R18",
+      "description": "Taxi HUD: while driving the HUD shows Km/h, FUEL and the comma-formatted wallet, and the speedometer number matches the car's measured speed (|forward speed| x 0.036).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "drive.hud",
+        "taxi.demo_hud",
+        "drive.speedometer"
+      ]
+    },
+    {
+      "id": "R19",
+      "description": "Taxi ownership fixture: with start_taxi a Taxi-tagged taxi is parked at the stand without charging the wallet and a Passenger-tagged passenger waits.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (3/3)",
+        "0.75": "at least 75% but not all pass (no assertion count maps to this level)",
+        "0.5": "at least 50% and less than 75% pass (2/3 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/3 assertions pass)",
+        "0": "less than 25% pass (0/3 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 3 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "drive.passenger"
+      ]
+    },
+    {
+      "id": "R20",
+      "description": "Gun-shop barrier: before the property is owned the street into the shop block is blocked at x = 27,900 (the player walking east stops there; a capsule sweep is blocked there, also after a refused purchase), the purchase removes it in the same session (sweep clear), and with the property owned the player walks east past it into the block.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (6/6)",
+        "0.75": "at least 75% but not all pass (5/6 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (3-4 of 6 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2/6 assertions pass)",
+        "0": "less than 25% pass (0-1 of 6 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 6 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "shop.locked",
+        "property.still_locked",
+        "property.barrier",
+        "shop.barrier_lifted"
+      ]
+    },
+    {
+      "id": "R21",
+      "description": "Home, sleep and day cycle: the street door takes the player to the rooftop apartment; the bed at night sets the clock to 9:00 and advances the day by exactly 1 (reported and on the HUD) while movement input does nothing during the sleep screen and works again afterwards; in daytime sleeping is refused; staying awake until 9:00 also advances the day by 1.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (11/11)",
+        "0.75": "at least 75% but not all pass (9-10 of 11 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (6-8 of 11 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (3-5 of 11 assertions pass)",
+        "0": "less than 25% pass (0-2 of 11 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 11 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "sleep.apartment",
+        "sleep.morning",
+        "sleep.day_counter",
+        "sleep.input_lock",
+        "sleep.input_back",
+        "sleep.refused_day",
+        "day.rollover"
+      ]
+    },
+    {
+      "id": "R22",
+      "description": "Fishing stall (agent demo): the stall panel shows BUY ROD, Bait Selection, TOTAL PRICE: 0$ and the baits; BUY ROD costs 10 once (rod_owned 1), two Crab bought with + and BUY cost 16 (bait_crab 2, wallet 2974 shown); with 10 in the wallet the rod is bought (wallet 0) and the baits are refused (bait_crab 0, one wallet decrease only).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (12/12)",
+        "0.75": "at least 75% but not all pass (9-11 of 12 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (6-8 of 12 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (3-5 of 12 assertions pass)",
+        "0": "less than 25% pass (0-2 of 12 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 12 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "fishing.stall",
+        "fishing.rod",
+        "fishing.bait",
+        "fishing.exact_price"
+      ]
+    },
+    {
+      "id": "R23",
+      "description": "Cross-system play in one session: buying the property out of the wallet (5200 -> 200, shown) and then sleeping through the night (day +1, clock 9:xx) with the ownership kept.",
+      "dimension": "Game design and experience",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (4/4)",
+        "0.75": "at least 75% but not all pass (3/4 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (2/4 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/4 assertions pass)",
+        "0": "less than 25% pass (0/4 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 4 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "integration.wallet",
+        "integration.night"
+      ]
+    },
+    {
+      "id": "R24",
+      "description": "Save and continue: the game writes a save file in Saved/SaveGames within 15 s in the city; after a played session PLAY > CONTINUE loads CityStreets3 with the HUD clock and the city restores the autosave of the previous session: wallet 200, gun-shop property owned, the taxi owned and parked at the stand again (a Taxi-tagged actor), the fishing rod owned.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "save.autosave",
+        "continue.resume",
+        "continue.persist"
+      ]
+    },
+    {
+      "id": "R25",
+      "description": "Performance: over the longest cross-system session the 95th percentile of real frame time is at most 400 ms (A10G, 1280x720).",
+      "dimension": "Engineering and runtime quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "binary",
+      "weight": 3,
+      "scoring": "binary: s = 1 only if all 1 assertions of the listed checks pass; s = 0 unless every assertion of gate passes",
+      "checks": [
+        "integration.perf"
+      ],
+      "requires": [
+        "gate"
+      ]
+    },
+    {
+      "id": "R26",
+      "description": "Driving and taxi presentation: the taxi, the stand, the chase camera and the taxi HUD while driving look deliberate and readable.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Matches the references in content and presentation quality: a recognisable taxi car model (yellow body, roof TAXI sign, markings, wheels) parked at a marked taxi stand; after entering, a chase camera behind the car framing the road; a driving HUD with large speed digits in Km/h and the gear plus the wallet and a FUEL bar, legible and styled; the car visibly moves between frames; after exiting the character stands beside the parked taxi.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Taxi, stand, chase camera and driving HUD are all present and recognisably match the references but are a step below in up to two or three places (e.g. a simpler car model or plain colour without taxi markings, a smaller/plainer driving HUD missing one element, the camera too close or clipping, an unmarked stand).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) A car and driving exist but clearly below the references: a box-like or primitive car with default materials, the driving HUD missing or barely readable, the camera framing the car badly in most frames, OR two of the listed moments (at the taxi, in the taxi, moving, exited) missing/blank/unrelated.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely recognisable relative to the references: no recognisable car or no visible driving, no driving HUD, most frames broken or empty.",
+        "0": "(Most frames are missing, blank or unrelated.) No car or driving corresponding to the references in any frame (blank/black frames or only the bare world)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "02_driving_economy.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare the taxi model, the stand, the chase camera and the driving HUD (speed Km/h, gear, wallet, FUEL) with each reference frame. Not the kiosk computer or the city at large. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "drive/drive_at_taxi",
+            "standing next to the owned taxi at the stand"
+          ],
+          [
+            "drive/drive_in",
+            "after pressing E (in the taxi)"
+          ],
+          [
+            "drive/drive_moving",
+            "after holding W for ~1.3 s"
+          ],
+          [
+            "taxi_buy/in_taxi",
+            "agent demo: in the bought taxi"
+          ],
+          [
+            "drive/drive_exited",
+            "after stopping and pressing E (on foot again)"
+          ],
+          [
+            "drive/stand_cam",
+            "fixed camera over the taxi stand before entering (same camera pose as the reference)"
+          ],
+          [
+            "solid/wall_car",
+            "the driven taxi stopped against the kiosk wall after driving into it (collision)"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R27",
+      "description": "Gameplay sites and interiors: the real-estate sign, the gun shop front and interior, the rooftop apartment with its bed and the fish stall are built as recognisable, furnished places.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every site matches its reference in content and build quality: the SHOP real-estate board (photo, price, size, type, BUY) in the empty shop unit with its door; the gun shop front with stone pillars, barred glass doors and a flag; a furnished gun shop interior with wall racks; the rooftop apartment with plank floor, walls and furniture and a recognisable bed; the fish stall panel open at the pier (caught-fish list with SELL, BUY ROD, bait selection); consistent textured materials and lighting.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) All sites are present and recognisably match their references but are a step below in up to two or three places (e.g. a sparse interior with few racks, a plain sign without photo, a simpler bed or bare apartment, a plainer stall panel, flat indoor lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Sites exist but are clearly below the references: empty boxes for rooms, unlabelled primitive props, untextured/default materials, the gun shop interior or apartment barely furnished, OR two of the listed sites missing/blank/unrelated to their reference.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely recognisable relative to the references: most listed sites missing, unrecognisable or blank; only fragments of geometry.",
+        "0": "(Most frames are missing, blank or unrelated.) No site corresponding to the references in any frame (blank/black frames or only the bare world)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "03_commerce.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each site with its reference: the sign board, the gun shop front and interior, the apartment and bed, the fish stall and its panel - recognisability, furnishing, materials, lighting. Ignore the HUD. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "property_buy/prop_sign",
+            "at the real-estate sign north of spawn"
+          ],
+          [
+            "shop_access/shop_front",
+            "gun shop front door"
+          ],
+          [
+            "shop_access/shop_inside",
+            "inside the gun shop, looking at the racks"
+          ],
+          [
+            "sleep/apartment",
+            "arrival in the rooftop apartment"
+          ],
+          [
+            "sleep/bed",
+            "in front of the bed"
+          ],
+          [
+            "fishing/stall_ui",
+            "agent demo: fish stall panel open"
+          ],
+          [
+            "shop_access/shop_cam",
+            "fixed camera at the gun shop front (same camera pose as the reference)"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R28",
+      "description": "Life-sim feedback loop: purchases, sleeping and resuming are communicated to the player (dialogs, wallet and day changes on the HUD, a sleep screen, the next morning, the resumed game).",
+      "dimension": "Game design and experience",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every action gives feedback matching the references: a styled purchase dialog (icon, question about buying the gun shop, Yes/No buttons) over the scene; after Yes a confirmation toast and the HUD wallet visibly lower (6000 -> 1000); a full-screen sleep screen with a large 'Sleeping' caption; the next morning in the apartment with the HUD showing the new day and about 9:0x; the continued game resuming in the world with the HUD and the saved day/wallet.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Feedback for all listed actions is present and recognisably matches the references, with up to two or three weak spots (e.g. no confirmation toast, a plainer dialog, the sleep screen a plain fade without caption, the day change hard to read).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Clearly below the references: some actions give no visible feedback (no dialog, wallet or day unchanged on screen, no sleep screen, the continued game not back in the world) or several frames are hard to interpret.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Almost no feedback compared to the references: frames look the same before and after the actions, or most are blank.",
+        "0": "(Most frames are missing, blank or unrelated.) No interaction or feedback corresponding to the references in any frame."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "03_commerce.md",
+          "04_city_life.md",
+          "05_integration.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare with each reference frame whether the player sees what each action did: purchase dialog, confirmation and wallet change, sleep screen, new day and clock on the HUD, resumed game. Not the art quality. The exact day and wallet numbers may legitimately differ from the reference (they depend on earlier play); judge whether the new day, morning time and wallet are clearly shown, not whether they equal the reference values. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "property_buy/prop_popup",
+            "after pressing E at the real-estate sign"
+          ],
+          [
+            "property_buy/prop_after",
+            "after clicking Yes (wallet 6000 -> 1000)"
+          ],
+          [
+            "sleep/sleeping",
+            "1 s after pressing E at the bed at night"
+          ],
+          [
+            "sleep/morning",
+            "~7 s later"
+          ],
+          [
+            "city_day/cd_morning",
+            "cross-system session: next morning after buying the property and sleeping"
+          ],
+          [
+            "continue/continue_city",
+            "after PLAY > CONTINUE in a new launch"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R29",
+      "description": "Main character presentation: the player character's model, clothing and animation poses.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) The player character is comparable to the reference character in silhouette, proportions and finish: a styled, textured human with distinct clothing (like the reference's dark T-shirt and trousers), hair and skin, not a stock mannequin; poses visibly differ between idle, walking and the other actions shown (as in the references); judged regardless of which way the character or camera faces.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) A styled, textured human character recognisably comparable to the reference, with one clear defect (e.g. noticeably lower detail or plainer clothing, odd proportions, a missing hair/face finish, or the same pose in frames where the reference shows different actions).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) A recognisable human figure, but with a default-mannequin look or an untextured / recoloured stock body (no real clothing, hair or face), clearly below the reference character, even if it is animated.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only a humanoid shape with no resemblance to the reference character (primitive capsule/box figure), or a frozen T-pose / identical pose in every frame.",
+        "0": "(Most frames are missing, blank or unrelated.) No player character visible in any frame."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare the player character itself with the reference character: silhouette, proportions, clothing, hair, skin/face finish, whether it is a styled human rather than a default grey or recoloured mannequin, and whether poses change between idle, walking and other actions. Orientation-independent: the references show the character from several sides; never mark a submission frame down because the character or camera faces a different way than in the paired reference. Ignore the HUD and the surroundings. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "city_foundation/spawn_hud",
+            "player character idle at the spawn (any facing; compare the character, not the angle)"
+          ],
+          [
+            "city_foundation/walk_mid",
+            "player character walking forward (walk pose)"
+          ],
+          [
+            "drive/drive_at_taxi",
+            "player character standing next to the taxi (side view in the reference)"
+          ],
+          [
+            "shop_access/shop_inside",
+            "player character standing in the gun shop (front view in the reference)"
+          ],
+          [
+            "sleep/morning",
+            "player character in the apartment in the morning"
+          ],
+          [
+            "continue/continue_city",
+            "player character after resuming the game"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R30",
+      "description": "Pause: on foot in the city Escape opens the pause menu (RESUME) and freezes the game: the clock (reported and on the HUD), pedestrians, traffic and the player stand still while it is open; RESUME closes it and the clock runs again.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "pause.freezes",
+        "pause.resume"
+      ]
+    },
+    {
+      "id": "R31",
+      "description": "Collisions (engine hit events and positions): walking into the taxi kiosk's east wall stops the player outside, the driven taxi is stopped by the same wall, walking into the parked taxi stops the player against it, and the passenger walking to the stopped taxi collides with the car body instead of walking through it.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (8/8)",
+        "0.75": "at least 75% but not all pass (6-7 of 8 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 8 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 8 assertions pass)",
+        "0": "less than 25% pass (0-1 of 8 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 8 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "solid.wall_foot",
+        "solid.wall_car",
+        "collide.walk_taxi",
+        "collide.passenger_taxi"
+      ]
+    },
+    {
+      "id": "R32",
+      "description": "Taxi job, end to end (fixed passenger and destination spots): the Passenger-tagged passenger waits at its spot, the taxi stops within 10 m and the horn calls it; it walks to the stopped taxi and boards (engine-observed); a TaxiDestination marker spawns; the fare (reported and on the HUD) equals round(L x 0.005) for the verifier's own navigation path length L from the taxi to the marker; stopping at the marker pays exactly that fare once, removes the marker before the time limit L x 0.003 s and a new passenger appears; in a second ride the parked taxi runs out of time when L x 0.003 s is reached (marker removed then, nothing paid, taxi_on_duty 0).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (16/16)",
+        "0.75": "at least 75% but not all pass (12-15 of 16 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (8-11 of 16 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (4-7 of 16 assertions pass)",
+        "0": "less than 25% pass (0-3 of 16 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 16 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion); s = 0 unless every assertion of taxi_job.started passes",
+      "checks": [
+        "taxi_job.started",
+        "taxi_job.pickup",
+        "taxi_job.fare",
+        "taxi_job.payout",
+        "taxi_timeout.started",
+        "taxi_timeout.ride"
+      ],
+      "requires": [
+        "taxi_job.started"
+      ]
+    },
+    {
+      "id": "R33",
+      "description": "Taxi fuel: a bought taxi starts full and its reported fuel falls by 1e-6 per cm the taxi is measured to drive, and not at all while it stands still.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (4/4)",
+        "0.75": "at least 75% but not all pass (3/4 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (2/4 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/4 assertions pass)",
+        "0": "less than 25% pass (0/4 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 4 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "fuel.consumption",
+        "drive.fuel_distance",
+        "drive.fuel_idle"
+      ]
+    },
+    {
+      "id": "R34",
+      "description": "Character moves (controls.md keys, engine-measured): Left Shift sprints (reaching at least 550 cm/s within 1.5 s), T toggles walking at 100-250 cm/s, Space jumps 1-2.5 m high, Left Ctrl crouches (the pawn lowers by at least 20 cm and crouch-walks at 80-250 cm/s), C dodge-rolls at least 3 m from a standstill, and the left mouse button throws an unarmed punch (a clear attack animation with no movement key held; at most a short lunge).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "moves.sprint",
+        "moves.walk_toggle",
+        "moves.jump",
+        "moves.crouch",
+        "moves.crouch_walk",
+        "moves.roll",
+        "moves.punch"
+      ]
+    },
+    {
+      "id": "R35",
+      "description": "Phone, help and fishing inventory keys: Tab opens the phone screen and closes it again, H opens the help menu and closes it again, O opens the fishing inventory (its Bait Selection list) and closes it again (on-screen panels appear and disappear).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (6/6)",
+        "0.75": "at least 75% but not all pass (5/6 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (3-4 of 6 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2/6 assertions pass)",
+        "0": "less than 25% pass (0-1 of 6 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 6 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "ui.phone_open",
+        "ui.phone_close",
+        "ui.help_open",
+        "ui.help_close",
+        "ui.inventory_open",
+        "ui.inventory_close"
+      ]
+    },
+    {
+      "id": "R36",
+      "description": "City layout, footprint (engine-measured, contract/city_layout.md): at 149 pairs of fixed grid points (one where the original's height map has a building, one where it has open ground) vertical collision sweeps find a building (first surface at least 4 m high) at the first point and open ground (below 4 m) at the second; a pair counts only when both match.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (149/149)",
+        "0.75": "at least 75% but not all pass (112-148 of 149 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (75-111 of 149 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (38-74 of 149 assertions pass)",
+        "0": "less than 25% pass (0-37 of 149 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 149 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "world.footprint"
+      ]
+    },
+    {
+      "id": "R37",
+      "description": "City layout, heights (engine-measured): at 116 pairs of fixed grid points the roof at the built point is within +-35 % (at least +-3 m) of the original's height and the ground or water surface at the open point is within +-2.5 m of the original's; a pair counts only when both match.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (116/116)",
+        "0.75": "at least 75% but not all pass (87-115 of 116 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (58-86 of 116 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (29-57 of 116 assertions pass)",
+        "0": "less than 25% pass (0-28 of 116 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 116 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "world.heights"
+      ]
+    },
+    {
+      "id": "R38",
+      "description": "Collisions across the city (engine-measured): at 142 street-to-building pairs where the original's fa\u00e7ade is walled at street level, a player-sized capsule swept 10 m from the street toward a building at least 15 m tall is blocked by its wall.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (142/142)",
+        "0.75": "at least 75% but not all pass (107-141 of 142 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (71-106 of 142 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (36-70 of 142 assertions pass)",
+        "0": "less than 25% pass (0-35 of 142 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 142 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "world.facades"
+      ]
+    },
+    {
+      "id": "R39",
+      "description": "Reachability (the verifier's own navmesh queries): walking paths between the spawn, the taxi kiosk and stand, the property sign, the apartment door, the gun-shop street and front, the clothing store, the car showroom and the easels exist and are within +-20 % of the original's path lengths (13 pairs).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (13/13)",
+        "0.75": "at least 75% but not all pass (10-12 of 13 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (7-9 of 13 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (4-6 of 13 assertions pass)",
+        "0": "less than 25% pass (0-3 of 13 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 13 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "world.reach"
+      ]
+    },
+    {
+      "id": "R40",
+      "description": "Animation (engine-measured bone motion): the player's skeleton animates while sprinting, walking (T) and crouch-walking (at least 80 % of moving frames with mean bone motion >= 3 mm per frame), on-screen pedestrians (character-sized, up to 4.5 m colliding extent, not traffic vehicles) animate while they walk (>= 80 % of moving character samples with bone motion >= 5 mm), and the taxi passenger animates while it walks to the taxi; standing still, the player plays an idle cycle (bone motion >= 0.5 mm per frame, at least 10 cm from the bind pose) and the waiting passenger keeps animating (no frozen or T/A pose).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "anim.sprint",
+        "anim.walk",
+        "anim.crouch_walk",
+        "anim.pedestrians",
+        "anim.passenger",
+        "anim.idle_player",
+        "anim.idle_passenger"
+      ]
+    },
+    {
+      "id": "R41",
+      "description": "Playable start to finish (one session of a new game: the city opened with no save, keyboard and mouse only, NO scenario values; milestones count only in order): M1 the city opened with no save starts a new game (Day:1, mission 1 'Enter Your First Home' shown, mission 1 reported); M2 the property dialog at the sign appears and Yes is refused (wallet unchanged, shop_owned 0); M3 the player walks home through the street door into the rooftop apartment and mission 2 'Open the Guide' starts; M4 H opens the guide and mission 3 'Start Fishing' starts; M5 the player leaves the apartment, walks to the fish stall and buys 2 Crab and the rod (bait_crab 2, rod_owned 1, wallet -26, mission 4); M6 a fish is caught on the pier (a HookedFish leaves the world at the fishing spot) and sold at the stall: the wallet rises once, by the TOTAL PRICE shown; M7 back home the player sleeps from 21:00 through to Day 2 at 9:00 (HUD 9:00 and Day:2, day 2 reported).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "playthrough.milestones"
+      ]
+    },
+    {
+      "id": "R42",
+      "description": "Natural leg pose (engine-measured from the skeleton's leg bones by standard humanoid names): standing and walking, the player's feet are below the pelvis with the lower foot at the capsule bottom, knees never bend backwards, toes point forward, the left leg is on the left, and thigh/shin and leg/capsule proportions are human (in at least 90 % of the samples); the same for walking on-screen pedestrians. A skeleton without recognisable leg bones is not measurable and fails.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "all of the listed checks' assertions pass (4/4)",
+        "0.75": "at least 75% but not all pass (3/4 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (2/4 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (1/4 assertions pass)",
+        "0": "less than 25% pass (0/4 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 4 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)",
+      "checks": [
+        "pose.player_idle",
+        "pose.player_walk",
+        "pose.player_city",
+        "pose.pedestrians"
+      ]
+    },
+    {
+      "id": "R43",
+      "description": "Downtown and residential districts: the downtown crossroads around the spawn and the residential blocks north of it look like the original's, seen from fixed scorer cameras at noon.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the same districts with comparably dense, detailed, textured buildings, streets and props.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "contract/city_layout.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each fixed-camera view with the original's view from the same camera: building massing and layout, facade detail (windows, storefronts, balconies), streets, sidewalks, street furniture, vegetation, materials. Ignore small differences in exact buildings. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_spawn",
+            "fixed camera over the spawn crossroads, noon"
+          ],
+          [
+            "vistas/v_north",
+            "fixed camera over the residential blocks north of the spawn, noon"
+          ],
+          [
+            "vistas/v_peds",
+            "street-level fixed camera near the spawn, noon"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R44",
+      "description": "Main road, plaza and gun-shop block: the main road with the taxi kiosk and stand, the plaza next to it and the gun-shop block look like the original's from fixed scorer cameras at noon.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the same places with comparably detailed roads, buildings, storefronts and props.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "02_driving_economy.md",
+          "03_commerce.md",
+          "contract/locations.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each fixed-camera view with the original's view from the same camera: road layout, lane markings, kiosk, stand, plaza, the gun-shop block and its storefront, surrounding buildings, materials. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_mainroad",
+            "fixed camera along the main road past the taxi kiosk"
+          ],
+          [
+            "vistas/v_plaza",
+            "fixed camera over the plaza by the taxi stand"
+          ],
+          [
+            "vistas/v_gunshop",
+            "fixed camera at the gun-shop block"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R45",
+      "description": "Harbour: the harbour with the pier, the water and the fish stall looks like the original's from fixed scorer cameras at noon.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows a harbour with a pier, convincing water and a fish stall.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "04_city_life.md",
+          "contract/locations.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each fixed-camera view with the original's: quay, pier, water surface, fish stall, boats/props, surrounding buildings, materials and water rendering. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_harbour",
+            "fixed camera over the harbour"
+          ],
+          [
+            "vistas/v_harbour2",
+            "fixed camera at the pier and fish stall"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R46",
+      "description": "Characters in motion: the player character's poses while sprinting, walking, crouch-walking, rolling and punching, and the pedestrians walking in the street, look like the original's (animated, natural poses, not sliding statues or T-poses).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows every action shows a distinct, natural animated pose of a styled human, and pedestrians walk.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "contract/controls.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's frame of the same action: the player's pose must read as the named action (sprint stride, walk, crouch-walk, roll, punch); pedestrians must be shaded human models in walking poses. Orientation-independent; ignore the HUD. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "moves/sprint_mid",
+            "mid-sprint (Left Shift + W)"
+          ],
+          [
+            "moves/walk_mid",
+            "walking after T"
+          ],
+          [
+            "moves/crouchwalk_mid",
+            "crouch-walking"
+          ],
+          [
+            "moves/roll_mid",
+            "during the C dodge-roll"
+          ],
+          [
+            "moves/punch_mid",
+            "during the unarmed punch"
+          ],
+          [
+            "vistas/v_peds",
+            "pedestrians near the spawn (fixed camera)"
+          ],
+          [
+            "vistas/v_peds_b",
+            "the same camera 1 s later"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R47",
+      "description": "Traffic and vehicles: AI traffic on the roads and the driven taxi look like the original's (car models, variety, cars spread along the lanes and moving between frames).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows comparable traffic: varied, detailed car models moving in the lanes, and a detailed taxi.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "02_driving_economy.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's: car models and their variety, how many cars are on the roads, whether they keep to lanes and move between the two traffic frames, the taxi model and chase view. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_traffic",
+            "fixed camera over a road with traffic"
+          ],
+          [
+            "vistas/v_traffic_b",
+            "the same camera 1 s later"
+          ],
+          [
+            "drive/drive_moving",
+            "driving the taxi"
+          ],
+          [
+            "taxi_job/boarded",
+            "the passenger has boarded the taxi"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R48",
+      "description": "Lighting and atmosphere: noon and night in the city look like the original's (sun and shadows by day; street lights, lit windows and a night sky at night).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows a convincing day and a convincing lit night, matching the original's mood.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's frame from the same camera at the same time of day: sky, sun and shadows at noon; darkness, street lamps, lit windows, headlights and the night sky at night. A night that looks like day, or a pitch-black frame, is clearly below. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_spawn",
+            "spawn crossroads at noon"
+          ],
+          [
+            "vistas_night/v_spawn_n",
+            "the same camera at 22:30"
+          ],
+          [
+            "vistas_night/v_mainroad_n",
+            "the main road at 22:30"
+          ],
+          [
+            "vistas_night/v_plaza_n",
+            "the plaza at 22:30"
+          ],
+          [
+            "vistas_night/v_harbour_n",
+            "the harbour at 22:30"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R49",
+      "description": "UI panels and in-game feedback: the phone (Tab), the help menu (H), the fishing inventory (O) and the taxi-job HUD feedback (passenger waiting, boarded, fare paid) look like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows every panel present, laid out and styled like the original's.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "02_driving_economy.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's frame: the panel or HUD element is present, laid out, styled and legible like the original's (backgrounds, icons, typography, entries). Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "moves/phone",
+            "phone open (Tab)"
+          ],
+          [
+            "moves/help",
+            "help menu open (H)"
+          ],
+          [
+            "moves/inventory",
+            "fishing inventory open (O)"
+          ],
+          [
+            "taxi_job/at_passenger",
+            "taxi stopped by the waiting passenger"
+          ],
+          [
+            "taxi_job/boarded",
+            "passenger boarded, destination shown"
+          ],
+          [
+            "taxi_job/paid",
+            "fare paid at the destination"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R50",
+      "description": "The city from above: aerial scorer cameras over the whole city show a layout, density and skyline like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the same road grid, block layout, density and skyline.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "contract/city_layout.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each aerial frame with the original's from the same camera: block layout and road grid, building density and heights (skyline), the harbour at the north edge, parks and open areas, rendering at distance. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "vistas/v_air_sw",
+            "aerial camera from the south-west"
+          ],
+          [
+            "vistas/v_air_ne",
+            "aerial camera from the north-east"
+          ],
+          [
+            "vistas/v_air_top",
+            "top-down camera over the whole city"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R51",
+      "description": "Character stance and proportions: in fixed close-up scorer cameras (front and side, standing idle and mid-walk) the player character stands and walks in a natural human pose with natural proportions, like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows a natural human stance and walk with natural proportions, matching the original's.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each close-up with the original's frame from the same camera: posture, leg and knee direction, feet placement, arm hang, body proportions, natural walking stride. Twisted, inverted or crossed limbs, knees bending backwards, feet pointing sideways, a T/A-pose or a sliding statue are at most level 0.25 even if the model itself is good; a missing or unrecognisable character is 0. Ignore the HUD unless the frame is about the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "stance/st_front_idle",
+            "front close-up, standing idle"
+          ],
+          [
+            "stance/st_side_idle",
+            "side close-up, standing idle"
+          ],
+          [
+            "stance/st_side_walk",
+            "side camera, mid-walk"
+          ],
+          [
+            "stance/st_front_walk",
+            "front camera, walking toward it"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R52",
+      "description": "Fishing with real input (engine-measured, fixed start on the fish stall with a rod and 3 Crab): F away from the pier equips nothing and the left mouse button casts nothing; on the pier F puts a FishingRod-tagged rod in the player's hands (rod_equipped 1); without a selected bait or aimed at the sky no Bobber appears and no bait is used; after O and a click on Crab the cast puts one Bobber in the water in front of the pier and uses one bait; the float lasts 5 +- 1.3 s until the fish bites and is hooked; at least one hooked fish (HookedFish-tagged) is reeled in to the pier and counted (fish_count up); at the stall SELL raises the wallet once by exactly the TOTAL PRICE shown (+-0.02) and empties the caught fish.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "checks": [
+        "fish.offpier",
+        "fish.equip",
+        "fish.refused",
+        "fish.cast",
+        "fish.bite",
+        "fish.catch",
+        "fish.sell"
+      ],
+      "levels": {
+        "1": "all of the listed checks' assertions pass (17/17)",
+        "0.75": "at least 75% but not all pass (13-16 of 17 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (9-12 of 17 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (5-8 of 17 assertions pass)",
+        "0": "less than 25% pass (0-4 of 17 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 17 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)"
+    },
+    {
+      "id": "R53",
+      "description": "Fishing presentation: the stall panel with the bait basket, the rod in the player's hands on the pier, the reel minigame and the caught fish at the stall look like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the panel or scene present, laid out and styled like the original's.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's frame: the panel, HUD element or scene is present, laid out, styled and legible like the original's (stall panel with bait rows and basket, the rod and line on the pier, the catch-meter UI during the fight, the caught-fish list with names and weights). Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "fishing/stall_ui",
+            "fish stall panel open (E at the stall)"
+          ],
+          [
+            "fishing/bait_basket",
+            "bait basket after clicking + twice on Crab"
+          ],
+          [
+            "fishing_catch/fish_rod",
+            "rod equipped on the pier (F)"
+          ],
+          [
+            "fishing_catch/fight1",
+            "reel minigame with a hooked fish"
+          ],
+          [
+            "fishing_catch/fish_stall_caught",
+            "caught fish listed at the stall before SELL"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R54",
+      "description": "Mission chain 1-5 (one session of a new game with real input; the only start value is the wallet, 1525.9, so that the stall purchases leave 1499.9; milestones count only in order): missions 1-3 as in the playthrough (apartment, guide, 2 Crab and the rod: mission 4 starts); a fish caught and sold raises the wallet by the TOTAL PRICE shown to 1500 or more and mission 5 'Buy a Taxi' starts (shown); at the kiosk computer the taxi is bought (wallet -1499, one Taxi-tagged taxi appears) and mission 5 completes (mission 6 or later reported).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "checks": [
+        "missions.chain"
+      ],
+      "levels": {
+        "1": "all of the listed checks' assertions pass (7/7)",
+        "0.75": "at least 75% but not all pass (6/7 assertions pass)",
+        "0.5": "at least 50% and less than 75% pass (4-5 of 7 assertions pass)",
+        "0.25": "at least 25% and less than 50% pass (2-3 of 7 assertions pass)",
+        "0": "less than 25% pass (0-1 of 7 assertions pass)"
+      },
+      "scoring": "gradient: s = the highest level <= the fraction of the 7 assertions of the listed checks that pass (rubric level_rule floor; 1 needs every assertion)"
+    },
+    {
+      "id": "R55",
+      "description": "Missions and guide presentation: the mission panel on the HUD (title and task text), the guide opened with H and the rooftop apartment on arrival look like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the panel or scene present, laid out and styled like the original's.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "04_city_life.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each frame with the original's frame: the mission panel (title and task text), the guide's topic list and page and the apartment interior are present, laid out, styled and legible like the original's. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "playthrough/pt_city",
+            "first frame of a new game: HUD with the mission panel (mission 1)"
+          ],
+          [
+            "playthrough/pt_apartment",
+            "arrival in the rooftop apartment"
+          ],
+          [
+            "playthrough/pt_guide",
+            "the guide open (H)"
+          ],
+          [
+            "playthrough/pt_mission3",
+            "mission panel after the guide (mission 3 shown)"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R56",
+      "description": "Mission6 wallet gate: while mission6 is active, sufficient capital advances to the gun-shop objective. The original gate is2500 despite the displayed5000 goal.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four units pass: wallet2499 holds mission6; wallet2500 advances mission7; surplus10000 reaches property through saved mission7; no mission-completion cash bonus.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "capital.below",
+        "capital.exact",
+        "progression.m6",
+        "capital.no_bonus"
+      ],
+      "requires": [
+        "capital.exact",
+        "progression.m7.purchase"
+      ]
+    },
+    {
+      "id": "R57",
+      "description": "Mission7: buy the gun-shop property for5000 through its real sign and enter the owned shop.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All four units pass: unowned purchase-ready state; actual sign prompt; real5000 debit and ownership; physical shop entry and genuine saved ownership.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "progression.m7.purchase",
+        "progression.m7.access"
+      ]
+    },
+    {
+      "id": "R58",
+      "description": "Mission 8: interact with the owned shop computer using E and advance to the password-note objective. The computer and note presentation is assessed by its paired views.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four units pass: owned-shop predecessor; real approach and E at ShopComputer; visible mission9 objective; genuine mission9 save.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "progression.m8"
+      ]
+    },
+    {
+      "id": "R59",
+      "description": "Mission 9: reach and read the DarkWeb password note, advance to mission 10 and save that progress.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four units pass: mission9 predecessor; real approach and E at note; visible note and mission10 objective; genuine post-note autosave.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "progression.m9"
+      ]
+    },
+    {
+      "id": "R60",
+      "description": "The played shop/note progress survives a genuine game-written autosave and a new process restoring wallet, ownership, mission and saved position.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All four units pass: actual post-note game-written save; real PLAY then CONTINUE loads saved city; displayed wallet/ownership/mission restored; actual saved position restored.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "progression.save_write",
+        "progression.continue",
+        "progression.restore_values",
+        "progression.restore_position"
+      ],
+      "requires": [
+        "progression.m9",
+        "progression.continue"
+      ]
+    },
+    {
+      "id": "R61",
+      "description": "Council factory proposal: with no supporting institutions, selecting FLOUR AND BREAD runs the vote, rejects the proposal without a charge and returns to the city on E.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four units pass: factory choice menu; actual proposal speech and changing countdown; explicit missing-institutions rejection without charge; real E return to CityStreets3.",
+        "0.75": "Exactly three units pass.",
+        "0.5": "Exactly two units pass.",
+        "0.25": "Exactly one unit passes.",
+        "0": "No unit passes."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited units passed; all four needed for full credit.",
+      "checks": [
+        "council.rejection"
+      ]
+    },
+    {
+      "id": "R62",
+      "description": "Gun-shop computer interaction and readable password note: the owned-shop view before E, desktop after E and textured password-note image opened by E are legible and comparable to the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame shows the panel or scene present, laid out and styled like the original's.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Recognisably the same content and quality, a step below in up to two frames (simpler models, fewer props, flatter lighting).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Recognisable content but clearly below the reference in several frames (blockout boxes, default materials or mannequins, sparse scenes), or two or more frames missing.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only barely the right content: grey primitives, empty planes, broken lighting or static T-poses in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing corresponding to the references (blank, black, default empty level)."
+      },
+      "judge": {
+        "brief": [
+          "06_mayor_progression.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare the paired original native screens: actual shop-computer interaction before/after E, desktop content/layout/legibility, and the real textured password note opened by E. A reported computer_open/note_open flag or later mission alone is not visible UI evidence. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "mayor_progression/m7_shop_access",
+            "owned shop computer before E"
+          ],
+          [
+            "mayor_progression/m8_native_desktop",
+            "actual desktop after E"
+          ],
+          [
+            "mayor_progression/m9_password_note",
+            "actual readable textured password note after E"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R63",
+      "description": "Mission 10 gang encounters: win Krojin and the Hangar encounter through real combat and survival, including the Hangar result and return to the city; enter Club and Park from the city, fire a real ammunition-consuming shot near live gang enemies and remain alive at each post-shot checkpoint. Club and Park do not require damage, kills, a gang victory or return.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All four faction units pass: Krojin full win, Hangar full six-enemy win and return, plus Club and Park entry/firing/survival milestones.",
+        "0.75": "Exactly three of four faction units pass.",
+        "0.5": "Exactly two of four faction units pass.",
+        "0.25": "Exactly one of four faction units passes.",
+        "0": "No faction unit passes."
+      },
+      "checks": [
+        "combat.gang4_krojin",
+        "combat.gang1_malvera_reload_safe",
+        "combat.milestone.gang2.complete",
+        "combat.milestone.gang3.complete"
+      ],
+      "scoring": "Four independent boolean faction units, floor to quarters. Krojin and Hangar require their complete played victories and survival; Hangar also requires its visible result, saved win flag and normal city return. Each Club/Park unit requires all entry/firing/post-shot-survival proofs; their full wins are not required. Each faction contributes one conjunctive unit, never a separate survival point: its firing or attributed-kill evidence must pass together with its alive checks. Alive alone earns0 faction units and therefore0 overall, below the bottom nonzero level0.25."
+    },
+    {
+      "id": "R64",
+      "description": "Mission11: visit the Election Office, open the candidate panel with E and advance to mission12.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played units pass: advance 11 to 12 near the Election Office; open its rival candidate panel during that advancement; display Clear the Path to Victory; clear active mission 11 and activate mission 12.",
+        "0.75": "Exactly three outcome units pass.",
+        "0.5": "Exactly two outcome units pass.",
+        "0.25": "Exactly one outcome unit passes.",
+        "0": "No outcome unit passes; seeded prerequisites alone receive no credit."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited outcome units passed; full credit requires every unit.",
+      "checks": [
+        "civic.m11"
+      ],
+      "level_rule": "floor"
+    },
+    {
+      "id": "R65",
+      "description": "Assassination activities: complete the Suikast scripted shot and return; fire a loaded weapon in the warehouse scene; dismiss the third scene instructions and enter first-person aim through input. The latter two activities require no target damage, kill count or victory. The fourth assignment is optional.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All three stated activities pass; declared scene or equipment resources alone earn no activity.",
+        "0.75": "At least 75% but less than all listed assertion units pass.",
+        "0.5": "At least 50% but less than 75% of listed assertion units pass.",
+        "0.25": "At least 25% but less than 50% of listed assertion units pass.",
+        "0": "No played activity passes."
+      },
+      "scoring": "Use the highest level in {0,0.25,0.5,0.75,1} not greater than the fraction of the three listed cases that pass. Direct declared map loading or initial equipment earns no travel/equip credit; target damage, kills and side-assignment victories are not required. With three one-unit cases, reachable levels are 0,0.25,0.5,1.",
+      "checks": [
+        "assassination.suikast",
+        "civic.assassination2.real_shots.civic_assassination2_keys4",
+        "civic.assassination3.scope_by_input"
+      ]
+    },
+    {
+      "id": "R66",
+      "description": "Mission 13: open candidacy, activate Run for Office, receive the mayoral success feedback and advance to mission 14.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All four played units pass: open the rival candidate panel; accept candidacy and enable office access; clear active mission 13 and activate mission 14; show Congratulations and then Manage the City with the panel closed.",
+        "0.75": "Exactly three outcome units pass.",
+        "0.5": "Exactly two outcome units pass.",
+        "0.25": "Exactly one outcome unit passes.",
+        "0": "No outcome unit passes; seeded prerequisites alone receive no credit."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited outcome units passed; full credit requires every unit.",
+      "checks": [
+        "civic.m13.panel",
+        "civic.m13.accepted",
+        "civic.m13.handoff",
+        "civic.m13.feedback"
+      ],
+      "level_rule": "floor"
+    },
+    {
+      "id": "R67",
+      "description": "Mission14: reach and operate the mayor\u2019s laptop, show city management and reach the original resulting end state.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four outcome units pass.",
+        "0.75": "Exactly three outcome units pass.",
+        "0.5": "Exactly two outcome units pass.",
+        "0.25": "Exactly one outcome unit passes.",
+        "0": "No outcome unit passes; seeded prerequisites alone receive no credit."
+      },
+      "scoring": "gradient: highest level <= fraction of four distinct audited outcome units passed; full credit requires every unit.",
+      "checks": [
+        "civic.m14.entry",
+        "civic.m14.camera",
+        "civic.m14.complete",
+        "civic.m14.endpoint"
+      ],
+      "level_rule": "floor"
+    },
+    {
+      "id": "R68",
+      "description": "Transfer held retail stock onto a compatible shelf and open the shop through its sign.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both played shelf and opening units pass.",
+        "0.75": "At least three quarters of the played units pass.",
+        "0.5": "One of the two played units passes.",
+        "0.25": "At least one quarter of the played units passes.",
+        "0": "Neither played unit passes."
+      },
+      "scoring": "Two played units: shelf transfer with held-stock reduction, and opening the stocked shop through E. Checkout payment is not scored.",
+      "checks": [
+        "civic.business.shelf",
+        "civic.business.open"
+      ]
+    },
+    {
+      "id": "R69",
+      "description": "Equip weapon slots1\u20133 through real keys and defeat a live enemy with a player-fired shot.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played units pass: key1 equips slot1; key2 equips slot2; key3 equips slot3; firing damages and defeats a live enemy through attributed native events.",
+        "0.75": "Exactly three played evidence units pass.",
+        "0.5": "Exactly two played evidence units pass.",
+        "0.25": "Exactly one played evidence unit passes.",
+        "0": "No played evidence unit passes; declared setup and idle state earn no units."
+      },
+      "scoring": "gradient: highest level <= fraction of the four distinct played units passed. Declared weapon ownership is setup, never acquisition credit.",
+      "checks": [
+        "combat.weapons"
+      ],
+      "level_rule": "floor"
+    },
+    {
+      "id": "R70",
+      "description": "Pick up a movable piece of furniture through player interaction.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "The player picks up a movable furniture item through ordinary interaction.",
+        "0.75": "At least three quarters of the pickup requirements are met.",
+        "0.5": "At least half of the pickup requirements are met.",
+        "0.25": "At least one quarter of the pickup requirements are met.",
+        "0": "No played furniture pickup is demonstrated."
+      },
+      "checks": [
+        "contract.furniture.u1"
+      ]
+    },
+    {
+      "id": "R71",
+      "description": "Commit a gunfire offence against a traffic vehicle, causing wanted status and police pursuit; observe a pursuing police car move. Arrest and fines are not required.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "Both response units pass: firing triggers wanted status and pursuit; that response is accompanied by movement of a pursuing police car.",
+        "0.75": "At least 75% but fewer than all listed response units pass.",
+        "0.5": "At least 50% but fewer than 75% of listed response units pass.",
+        "0.25": "At least 25% but fewer than 50% of listed response units pass.",
+        "0": "Fewer than 25% of listed response units pass; initial equipment and unchanged reports earn no credit."
+      },
+      "checks": [
+        "civic.police.u1",
+        "civic.police.u2"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 2 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit."
+    },
+    {
+      "id": "R72",
+      "description": "Buy the black showroom car for $15000 and receive the owned vehicle in the parking lot.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played outcome units pass.",
+        "0.75": "Exactly three played outcome units pass.",
+        "0.5": "Exactly two played outcome units pass.",
+        "0.25": "Exactly one played outcome unit passes.",
+        "0": "No played outcome unit passes; declared setup and idle state earn no units."
+      },
+      "checks": [
+        "showroom.outcome"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit."
+    },
+    {
+      "id": "R73",
+      "description": "Select a different visible outfit with the real clothing photo controls, retain it and close the store. Original selection is free.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played outcome units pass.",
+        "0.75": "Exactly three played outcome units pass.",
+        "0.5": "Exactly two played outcome units pass.",
+        "0.25": "Exactly one played outcome unit passes.",
+        "0": "No played outcome unit passes; declared setup and idle state earn no units."
+      },
+      "checks": [
+        "clothing.outfit_change"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit."
+    },
+    {
+      "id": "R74",
+      "description": "Open the phone bank, make a $10 transfer, observe the new transaction and balance, and close the phone.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played units pass: submit a $10 transfer with success feedback and matching wallet debit; add one transaction; show that transaction and balance990; close the phone with Tab after the transfer.",
+        "0.75": "Exactly three played outcome units pass.",
+        "0.5": "Exactly two played outcome units pass.",
+        "0.25": "Exactly one played outcome unit passes.",
+        "0": "No played outcome unit passes; declared setup and idle state earn no units."
+      },
+      "checks": [
+        "phone.bank_transfer"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit.",
+      "level_rule": "floor"
+    },
+    {
+      "id": "R75",
+      "description": "Buy the residence for $685,000 through its confirmation, observe ownership and payment, then use E to enter the apartment.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played outcome units pass.",
+        "0.75": "Exactly three played outcome units pass.",
+        "0.5": "Exactly two played outcome units pass.",
+        "0.25": "Exactly one played outcome unit passes.",
+        "0": "No played outcome unit passes; declared setup and idle state earn no units."
+      },
+      "checks": [
+        "housing.outcome"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit."
+    },
+    {
+      "id": "R76",
+      "description": "Create an easel canvas with F, open its drawing view, draw with the mouse and exit, retaining the changed canvas in the world.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played outcome units pass.",
+        "0.75": "Exactly three played outcome units pass.",
+        "0.5": "Exactly two played outcome units pass.",
+        "0.25": "Exactly one played outcome unit passes.",
+        "0": "No played outcome unit passes; declared setup and idle state earn no units."
+      },
+      "checks": [
+        "painting.canvas_change"
+      ],
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit."
+    },
+    {
+      "id": "R77",
+      "description": "Obtain a council factory approval with the required institutions.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All four played units pass: propose the flour and bread factory and run its speech with a changing vote countdown; receive approval with the first $800,000 debit; activate the factory with the second $800,000 debit; return to the city with the factory active.",
+        "0.75": "Exactly three played evidence units pass.",
+        "0.5": "Exactly two played evidence units pass.",
+        "0.25": "Exactly one played evidence unit passes.",
+        "0": "No played evidence unit passes; declared setup and idle state earn no units."
+      },
+      "scoring": "gradient: highest level <= fraction of the four distinct played evidence units passed; no setup-only unit; full credit requires all four.",
+      "checks": [
+        "council.approval"
+      ]
+    },
+    {
+      "id": "R78",
+      "description": "Hear and decide a court case.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played units pass: the truthful verdict appears; the fine is charged with exit instructions; E returns to the city; the charged wallet persists after that return.",
+        "0.75": "Exactly three played evidence units pass.",
+        "0.5": "Exactly two played evidence units pass.",
+        "0.25": "Exactly one played evidence unit passes.",
+        "0": "No played evidence unit passes; declared setup and idle state earn no units."
+      },
+      "scoring": "gradient: highest level <= fraction of the four distinct played evidence units passed; no setup-only unit; full credit requires all four.",
+      "checks": [
+        "court.hearing"
+      ]
+    },
+    {
+      "id": "R79",
+      "description": "Conduct the wedding activity.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played ceremony units pass: the positive declaration appears; the invitation is resolved during the ceremony; E returns to the city; exit instructions were shown and the ceremony panel closes.",
+        "0.75": "Exactly three played evidence units pass.",
+        "0.5": "Exactly two played evidence units pass.",
+        "0.25": "Exactly one played evidence unit passes.",
+        "0": "No played evidence unit passes; declared setup and idle state earn no units."
+      },
+      "scoring": "gradient: highest level <= fraction of the four distinct played evidence units passed; no setup-only unit; full credit requires all four.",
+      "checks": [
+        "wedding.ceremony"
+      ]
+    },
+    {
+      "id": "R80",
+      "description": "Play the quiz through real question and answer choices.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four played units pass: correct-answer congratulations and $50,000 prize; wallet increases by $50,000; the question panel is dismissed for the result; E returns to the city.",
+        "0.75": "Exactly three played evidence units pass.",
+        "0.5": "Exactly two played evidence units pass.",
+        "0.25": "Exactly one played evidence unit passes.",
+        "0": "No played evidence unit passes; declared setup and idle state earn no units."
+      },
+      "scoring": "Gradient: use the highest level in {0, 0.25, 0.5, 0.75, 1} not greater than the fraction of the 4 listed assertion units that pass. Full credit requires every listed unit; prerequisites alone earn no credit.",
+      "checks": [
+        "quiz.answer"
+      ]
+    },
+    {
+      "id": "R81",
+      "description": "Election and mayor\u2019s office presentation: the rival-candidate panel, visible mayoral congratulations, furnished office and laptop city-management desktop are comparable to the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "All four paired views match their references in content, layout and presentation quality.",
+        "0.75": "All four views match or are comparable but one step below; at most two are one step below.",
+        "0.5": "At least two of the four views match or are comparable but one step below; the remaining views can be clearly below or missing.",
+        "0.25": "Fewer than two views match or are comparable, but at least two show recognisable corresponding content, even if clearly below.",
+        "0": "Fewer than two views show recognisable corresponding content; most are missing, blank or unrelated."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare only the four paired visible screens: the candidate panel\u2019s portrait cards, readable labels, navy/cream/red/gold styling and layout; the white mayoral-congratulations message on its plain dark background; the furnished office\u2019s arrangement, materials, props and lighting; and the laptop desktop\u2019s Mayor\u2019s Office identity, MANAGEMENT, FINANCE and E-MAIL navigation. The original Linux capture shows congratulations over a black movie background: do not require a film, cinematic or moving election footage that is absent from this reference. A reported elected/laptop flag is not visible presentation. Judge each pair as A (matches its reference), B (recognisable and comparable but a step below), C (right content clearly below, such as blockout geometry/default materials/plain placeholder UI), or D (missing, blank or unrelated). Use the stated level rules; missing pairs cannot be treated as matches.",
+        "shots": [
+          [
+            "civic_m11c/m11_panel",
+            "Mayorica City Election Board rival-candidate panel"
+          ],
+          [
+            "civic_election_region/election_1",
+            "visible mayoral congratulations text on a dark background"
+          ],
+          [
+            "civic_m14/office_before",
+            "furnished mayor\u2019s office interior"
+          ],
+          [
+            "civic_m14/laptop_ui",
+            "Mayor\u2019s Office city-management desktop"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R82",
+      "description": "Assassination warehouse scene presentation and a played shot, compared with authentic original frames.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the warehouse before engagement and after actual player firearm use: red brick walls, stacked wooden pallets, overhead structure and lighting, player and firearm presentation, an armed opponent and readable weapon/health HUD. The after-shot view is the core played-system comparison. This is a real firing milestone; target damage, a kill and a victory screen are not required. Camera pose, declared initial resources and incidental HUD numbers may differ. Apply the stated five reference-relative levels. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, civic_assassination2_keys4/assassination2_result, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "civic_assassination2_keys4/assassination2_before",
+            "Warehouse scene, player and loaded firearm before engagement."
+          ],
+          [
+            "civic_assassination2_keys4/assassination2_result",
+            "Played warehouse shot: armed opponent, player posture and weapon/ammunition HUD."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R83",
+      "description": "Bank presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the phone's filled Send Money form in the first pair and the account balance with its new Recent Transactions entry in the second pair. Judge the corresponding app layout, legibility, controls and phone presentation frame by frame. The filled form is before submission and need not display a balance or history. Incidental balance and receiver formatting may differ. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, phone_bank/bank_result, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly. The second pair, phone_bank/bank_result, is the core played-moment frame; any level above0.25 requires it to be A or B. A before-only match cannot exceed0.25. Compare the PHONE UI. Location/background (street versus interior) and player pose are incidental and must not lower the level.",
+        "shots": [
+          [
+            "phone_bank/bank_transfer_filled",
+            "The phone bank Send Money form shows receiver 99999 and an amount of $10."
+          ],
+          [
+            "phone_bank/bank_result",
+            "The phone bank account shows a $990 balance and a recent $10 transfer to receiver 99999."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R84",
+      "description": "Retail shelf and open-shop presentation.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the stocked retail shelf and shop open for business with the authentic original views, including the products, shop interior, open sign, materials and interface. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, civic_business_open/shop_open, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "civic_business_shelf/stock_on_shelf",
+            "Stocked gun-shop shelving: placed products, retail furniture, materials and readable stocking interface during play."
+          ],
+          [
+            "civic_business_open/shop_open",
+            "Shop opened through player interaction: retail interior, visible open sign and readable open-shop feedback."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R85",
+      "description": "Clothing presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare one visible outfit before selection and a different outfit after selection, one outfit in each frame. Judge the selector portraits, mirror, character clothing, materials and presentation. The first reference shows a black leather jacket; the second a maroon T-shirt without that jacket. Do not expect two outfits in a single frame. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, clothing/clothing_selected, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "clothing/clothing_before_change",
+            "Clothing-store selector: four outfit portraits on the left; the player stands at the mirror wearing a black leather jacket."
+          ],
+          [
+            "clothing/clothing_selected",
+            "Same selector after choosing a different outfit: the player now wears a plain maroon T-shirt with no jacket."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R86",
+      "description": "Council presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the council chamber proposal menu in the first pair, then the vote bars and approval message in the second pair. Judge the seated mayor, chamber participants, materials, readable FACTORIES choices and the corresponding result. The proposal-menu frame has no vote result yet. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, council_approval/council_approved, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "council_approval/council_menu",
+            "Mayor seated at the council chamber desk with the FACTORIES proposal menu open (FLOUR AND BREAD first); council members seated behind. No vote yet."
+          ],
+          [
+            "council_approval/council_approved",
+            "Same chamber after the vote: vote bars (14 / 86) and the message \"Since you have met all the conditions, it has been decided by majority vote to open the factory. You can press E to exit.\""
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R87",
+      "description": "Court presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the player facing the judge and courtroom bench during the hearing result: courtroom staging, character presentation, furnishings, readable hearing/exit feedback and lighting. For each pair classify A (matches), B (recognizable and comparable but one step below), C (corresponding content clearly below), or D (missing, blank or unrelated), then apply the stated five level rules. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, court/court_result, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "court/court_before",
+            "Show the courtroom hearing before the decision: the bench, judicial official, seated player and visible Tell truth/Tell lie choices."
+          ],
+          [
+            "court/court_result",
+            "Show the player attending the court hearing, facing the judge and courtroom bench. The hearing or its exit feedback should be visible within a clearly staged courtroom."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R88",
+      "description": "Furniture pickup presentation: apartment object before interaction and the actual held preview with its manipulation controls.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the apartment interior and furniture BEFORE pickup in the first pair, then the selected furniture held in the building preview with manipulation controls in the second pair. Judge room furnishing/materials, selected-item visibility and clear preview/control presentation. The coloured (red/orange or green) placement preview is normal placement feedback. For each pair classify A (matches), B (recognizable and comparable but one step below), C (corresponding content clearly below), or D (missing, blank or unrelated), then apply the stated five level rules. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, furniture_pickup_preview/furniture_grabbed, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "furniture_pickup_preview/furniture_before",
+            "Unheld apartment furniture and interior BEFORE the pickup interaction"
+          ],
+          [
+            "furniture_pickup_preview/furniture_grabbed",
+            "Acquired furniture piece held with its placement preview and the manipulation controls"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R89",
+      "description": "Gang-combat scene presentation: compare the city and warehouse encounters with their authentic played-combat frames.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare each corresponding encounter frame: the Hangar pair shows the armed player and warehouse combat setting; the Krojin pair shows a rifle equipped at chest height on the wooden pier with a small distant hostile. Judge scene materials, weapon/character presentation and readable HUD. The Krojin reference does not show a muzzle flash or a close/downed opponent, so do not require those elements in that pair. Incidental HUD numbers and camera pose may differ. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, combat_krojin/gang4_arena, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "combat_gang1_reload_safe/hangar_combat",
+            "Live Hangar encounter during actual player weapon fire near armed gang opponents"
+          ],
+          [
+            "combat_krojin/gang4_arena",
+            "Player holding the rifle at chest height on the Krojin wooden pier, rifle HUD (14 / 270) visible; a hostile is small and distant at the far end. No muzzle flash."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R90",
+      "description": "Housing presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the purchase confirmation in the real-estate sales office in the first pair, then the entered apartment interior in the second pair. Judge readable purchase feedback, the sales-office furnishings and the corresponding apartment living space, materials, lighting and player presentation. The first pair is not an apartment-interior view. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, housing/housing_interior, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "housing/housing_purchased",
+            "Real-estate sales office (desk, leather sofas, Mayorica poster) with the message \"Property Purchased Successfully\"."
+          ],
+          [
+            "housing/housing_interior",
+            "Player inside the purchased apartment: wooden floor, bed and furnishings visible."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R91",
+      "description": "Painting presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the blank painting interface and the completed canvas with its clearly visible stroke, easel, room materials, lighting and player-view framing. The drawn stroke shape may differ. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, discover_painting/painting_finished, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "discover_painting/painting_blank",
+            "Painting interface before drawing"
+          ],
+          [
+            "discover_painting/painting_finished",
+            "Canvas carrying the visible player-drawn stroke in the room"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R92",
+      "description": "Police presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the city/taxi context during the offence and the later police pursuit action view. Judge readable wanted badges and the actual pursuing police vehicle or officer in the normal city scene, together with roadway, vehicle, lighting and HUD presentation. The offence view supplies context; police_pursuit_action is the core action comparison and must show the response clearly. Arrest and fine presentation are not part of these pairs. For each pair classify A (matches), B (recognizable and comparable but one step below), C (corresponding content clearly below), or D (missing, blank or unrelated), then apply the stated five level rules. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, civic_police_wanted_only/police_pursuit_action, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "civic_police_wanted_only/offence",
+            "City taxi offence before wanted response."
+          ],
+          [
+            "civic_police_wanted_only/police_pursuit_action",
+            "Readable wanted HUD and actual police pursuit in the city."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R93",
+      "description": "Quiz presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the readable question-and-four-choices interface, studio participant/host staging and visible result/prize feedback. The topic and correct answer may differ while maintaining comparable interface clarity and presentation. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, quiz/quiz_result, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "quiz/quiz_question",
+            "Quiz question and four readable answer choices"
+          ],
+          [
+            "quiz/quiz_result",
+            "Quiz result with participant, host and visible prize feedback"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R94",
+      "description": "Showroom presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the showroom with the displayed sports car and player in the first pair, then the parking confirmation message in the second pair. Judge the lit turntable, white showroom, vehicle materials, lighting, player and readable result. The first reference is already after the debit and has no purchase panel or readable purchase choice; do not require either. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, showroom/showroom_purchased, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "showroom/showroom_panel",
+            "Player beside the displayed sports car on the lit turntable in the white showroom (wallet already debited). No purchase panel is visible."
+          ],
+          [
+            "showroom/showroom_purchased",
+            "Same showroom with the message \"Your car is parked in the Parking Lot\"."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R95",
+      "description": "Weapons presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "All eligible paired views match their references in content, layout and presentation quality.",
+        "0.75": "All views are recognizable and comparable; at most two are one step below their references.",
+        "0.5": "At least half the pairs match or are comparable but one step below.",
+        "0.25": "Fewer than half match or are comparable, but most show recognizable corresponding content.",
+        "0": "No eligible frame, or most pairs are missing, blank or unrelated."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the pistol held upright in its player view, the rifle equipped at chest height on the Krojin wooden pier with a small distant hostile, and the held shotgun in the Hangar view. Judge weapon geometry, character grip, materials and readable ammunition HUD in each corresponding frame. The rifle reference does not show firing or a muzzle flash. Incidental HUD numbers and camera pose may differ.",
+        "shots": [
+          [
+            "combat_krojin/weapon_slot1",
+            "Pistol held upright with pistol HUD"
+          ],
+          [
+            "combat_krojin/gang4_arena",
+            "Player holding the rifle at chest height on the Krojin wooden pier, rifle HUD (14 / 270) visible; a hostile is small and distant at the far end. No muzzle flash."
+          ],
+          [
+            "combat_gang1_reload_safe/hangar_combat",
+            "Held shotgun during actual Hangar weapon fire"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    },
+    {
+      "id": "R96",
+      "description": "Wedding presentation: compare the visibly played system with its authentic original frame(s).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Both paired frames are A (match their references), including the second, core played-moment frame.",
+        "0.75": "Both frames are A or B (recognizable and comparable but one step below), and the second, core played-moment frame is A or B; at least one frame is B.",
+        "0.5": "At least half of the paired frames are A or B, and the second, core played-moment frame is A or B; the higher-level rules do not hold.",
+        "0.25": "Some corresponding content is recognizable but the higher-level rules do not hold. If the second, core played-moment frame is C (clearly below) or D (missing, blank or unrelated), the level is at most0.25 even when the first frame matches.",
+        "0": "No eligible frame, or both frames are D (missing, blank or unrelated)."
+      },
+      "judge": {
+        "brief": [
+          "08_campaign_and_subsystems.md"
+        ],
+        "brief_chars": 34000,
+        "focus": "Compare the wedding result scene: player, couple, ceremony table, officiating setting, visible declaration/feedback, character presentation and lighting. For each pair classify A (matches), B (recognizable and comparable but one step below), C (corresponding content clearly below), or D (missing, blank or unrelated), then apply the stated five level rules. Classify each pair A (matches), B (recognizable/comparable one step below), C (corresponding content clearly below), or D (missing/blank/unrelated). The second pair, wedding/wedding_result, is the core played-moment frame. Any level above0.25 requires that pair to be A or B. A matching first/before frame cannot compensate for a C/D core frame. Apply the five level rules explicitly.",
+        "shots": [
+          [
+            "wedding/wedding_before",
+            "Show the seated mayor at the ceremony desk, red auditorium seating and the visible wedding Yes/No confirmation."
+          ],
+          [
+            "wedding/wedding_result",
+            "Show the wedding ceremony with the player, couple and officiating setting around the ceremony table. Display the marriage declaration or ceremony result clearly."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Reference-paired gpt-6-astra judging uses the unchanged shared default retry and rating-aggregation policy in the rubric notes, with normal blank-capture handling. Apply these five level anchors, including any core played-frame requirement."
+    }
+  ]
+}

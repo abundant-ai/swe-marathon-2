@@ -1,0 +1,1 @@
+[{"frame":650,"click_text":"^NEW GAME$"},{"wait":2400,"shot":"map01"},{"wait":60,"quit":true}]

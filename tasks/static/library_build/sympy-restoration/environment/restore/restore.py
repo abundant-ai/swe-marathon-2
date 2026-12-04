@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""restore - workspace helper for restoring SymPy's function bodies.
+"""restore - our recovery tooling's helper for writing back the blanked function bodies of SymPy.
 
   restore status                 progress summary
   restore next [N] [--file F]    next N units still to restore; F is a file or a directory
@@ -9,14 +9,16 @@
                                  run the docstring examples of restored units (20 s per
                                  unit); the first failing example is shown for up to
                                  three failing units per call
-  restore pytest [pytest args]   run the repository tests against the delivered form
+  restore pytest [pytest args]   run the repository tests on your tree as the build takes it
                                  (60 s per test unless --timeout is given)
-  restore sync FILE              rewrite FILE in delivered form (refused while a body
-                                 in it is rejected or the file does not parse)
-  restore reset FILE             put FILE back to its original skeleton state
+  restore sync FILE              rewrite FILE as the build takes it (refused while a body
+                                 in it uses a listed construct or the file does not parse)
+  restore reset FILE             put FILE back to its blanked state
 
-Only the bodies of the restorable functions are delivered.
-`check` and `pytest` run on exactly that form of your work tree.
+Each blanked body holds the numbered placeholder our recovery tooling put there,
+such as `raise NotImplementedError("RESTORE U0421")`; the commands name a unit by
+its id (U0421). The build takes only the bodies of the restorable functions from
+your tree; `check` and `pytest` run on your tree in that form.
 """
 
 from __future__ import annotations
@@ -28,7 +30,6 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 BASE = os.environ.get("RESTORE_BASE", "/opt/restore")
 WORK = os.environ.get("RESTORE_WORK", "/app")
@@ -47,7 +48,7 @@ RESTARTS = 8
 
 
 def run_examples(names_by_module, workers, timeout=20.0):
-    """Run docstring examples, one process per module. Returns {dotted: record}.
+    """Run docstring examples, one process per module. Returns {dotted: result}.
 
     A unit that ends its process, or keeps it busy past its time, fails alone: the
     units behind it run again in a new process, at most RESTARTS times per module.
@@ -76,7 +77,6 @@ def run_examples(names_by_module, workers, timeout=20.0):
                     npath,
                     str(timeout),
                 ],
-                check=False,
                 capture_output=True,
                 text=True,
                 env=env,
@@ -185,15 +185,12 @@ def body_sig(u):
         return ""
 
 
-_line_cache = {}
-
-
-def current_line(u, cache=_line_cache):
+def current_line(u, cache={}):
     """Line of the unit's def in the work tree (best effort)."""
     f = u["file"]
     if f not in cache:
         try:
-            tree = ast.parse(Path(os.path.join(WORK, f)).read_text(encoding="utf-8"))
+            tree = ast.parse(open(os.path.join(WORK, f), encoding="utf-8").read())
             cache[f] = restorelib.index_functions(tree)
         except (OSError, SyntaxError, ValueError):
             cache[f] = {}
@@ -211,7 +208,7 @@ def fresh_result(st, u, sig=None):
 
 def cmd_status(args):
     st = load_state()
-    units, _byfile, states, notes = refresh(st)
+    units, byfile, states, notes = refresh(st)
     save_state(st)
     n = len(units)
     todo = sum(1 for u in units if states[u["uid"]] == "todo")
@@ -240,7 +237,7 @@ def cmd_status(args):
         print(f"  ... and {len(bad) - 10} more broken")
     for rel in notes[:5]:
         print(
-            f"  note: {rel} has edits outside restorable bodies; they are not delivered"
+            f"  note: {rel} has edits outside restorable bodies; they do not reach the build"
         )
     if todo:
         nxt = min(
@@ -267,7 +264,7 @@ def cmd_next(args):
         elif a.isdigit():
             k = int(a)
     st = load_state()
-    units, _byfile, states, _notes = refresh(st)
+    units, byfile, states, notes = refresh(st)
     save_state(st)
     if only:
         only = (
@@ -311,13 +308,13 @@ def cmd_show(args):
     if not args:
         print("usage: restore show UID")
         return 2
-    units, _byfile = restorelib.load_units(UNITS)
+    units, byfile = restorelib.load_units(UNITS)
     u = find_unit(units, args[0])
     if u is None:
         print("unknown unit:", args[0])
         return 2
     path = os.path.join(WORK, u["file"])
-    src = Path(path).read_text(encoding="utf-8")
+    src = open(path, encoding="utf-8").read()
     lines = src.split("\n")
     try:
         nodes = restorelib.index_functions(ast.parse(src)).get(u["qualname"]) or []
@@ -330,7 +327,7 @@ def cmd_show(args):
             f"{u['uid']}: function {u['qualname']} not found in {u['file']} (was it renamed or deleted?)"
         )
         return 1
-    doc, _rest = restorelib._doc_and_rest(fn)
+    doc, rest = restorelib._doc_and_rest(fn)
     start = min([d.lineno for d in fn.decorator_list] + [fn.lineno])
     end = doc.end_lineno if doc is not None else fn.lineno
     print(
@@ -416,7 +413,7 @@ def cmd_check(args):
     quiet = "-q" in args
     args = [a for a in args if a != "-q"]
     st = load_state()
-    units, _byfile, states, notes = refresh(st)
+    units, byfile, states, notes = refresh(st)
     by_uid = {u["uid"]: u for u in units}
     sel = select_units(units, states, st, args)
     if not sel:
@@ -488,14 +485,14 @@ def cmd_check(args):
             head += f"  ({r['failed']} of {r['tried']} examples fail)"
         print(head)
         if shown < 3 or len(sel) <= 3:
-            ex, _nblocks = excerpt(r.get("out"))
+            ex, nblocks = excerpt(r.get("out"))
             if ex:
                 print(ex)
             shown += 1
     save_state(st)
     for rel in notes[:5]:
         print(
-            f"note: {rel} has edits outside restorable bodies; they are not delivered"
+            f"note: {rel} has edits outside restorable bodies; they do not reach the build"
         )
     print(
         "checked {}: {} pass, {} fail, {} blocked, {} todo{}".format(
@@ -532,7 +529,7 @@ def cmd_pytest(args):
     if not any(a.startswith("--timeout") for a in args):
         base += ["--timeout", "60"]
     # paths inside the work tree, absolute or relative to the current directory, are run
-    # in the delivered form of the tree
+    # on the tree in the form the build takes
     mapped = []
     root = os.path.realpath(WORK)
     for a in args:
@@ -557,7 +554,7 @@ def cmd_sync(args):
         print("usage: restore sync FILE")
         return 2
     st = load_state()
-    _units, byfile, states, _notes = refresh(st)
+    units, byfile, states, notes = refresh(st)
     save_state(st)
     rel = _rel(args[0])
     if rel not in byfile:
@@ -570,12 +567,14 @@ def cmd_sync(args):
     ]
     if lost:
         print(
-            f"{rel}: not rewritten. {len(lost)} unit(s) in it are rejected or the file does not parse, "
+            f"{rel}: not rewritten. {len(lost)} unit(s) in it use a listed construct or the file does not parse, "
             "and rewriting would replace their bodies with placeholders. Fix them first (see `restore check`)."
         )
         return 1
     shutil.copyfile(os.path.join(CAND, rel), os.path.join(WORK, rel))
-    print(f"{rel} rewritten in delivered form (skeleton + your restored bodies)")
+    print(
+        f"{rel} rewritten as the build takes it (the blanked file + your restored bodies)"
+    )
 
 
 def cmd_reset(args):
@@ -585,12 +584,10 @@ def cmd_reset(args):
     rel = _rel(args[0])
     src = os.path.join(SKEL, rel)
     if not os.path.isfile(src):
-        print(f"{rel}: not a file of the original tree")
+        print(f"{rel}: not a file of the checkout")
         return 2
     shutil.copyfile(src, os.path.join(WORK, rel))
-    print(
-        f"{rel} reset to its original skeleton state (restored bodies in it are gone)"
-    )
+    print(f"{rel} reset to its blanked state (restored bodies in it are gone)")
 
 
 def cmd_rules(args):

@@ -1,0 +1,357 @@
+{
+ "image": "022499036267.dkr.ecr.us-east-1.amazonaws.com/unreal-engine/games/mayor-life-simulator/linux@sha256:2a101b59757bc51b3e3ae46611eb8e573fde92811eff2ccaca6ffe5625fcae5e",
+ "config": {
+  "User": "root",
+  "Env": [
+   "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+   "DEBIAN_FRONTEND=noninteractive",
+   "LANG=C.UTF-8",
+   "UE_ROOT=/opt/unreal",
+   "NVIDIA_VISIBLE_DEVICES=all",
+   "NVIDIA_DRIVER_CAPABILITIES=all",
+   "UnrealBuildTool_UnrealBuildAccelerator__StoreCapacityGb=1",
+   "UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false"
+  ],
+  "Cmd": [
+   "/bin/bash"
+  ],
+  "WorkingDir": "/workspace",
+  "Labels": {
+   "org.opencontainers.image.version": "22.04"
+  }
+ },
+ "layers_newest_first": [
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs /opt/library/UEGame /usr/local/bin/ue-playtest /usr/local/bin/submit.sh  && chmod -R a+rX,go-w /workspace/inputs /opt/library/UEGame  && chmod 755 /workspace/inputs/assets/tools/ue-playtest /workspace/inputs/assets/tools/submit.sh /usr/local/bin/ue-playtest /usr/local/bin/submit.sh # buildkit",
+   "size": "836kB"
+  },
+  {
+   "created_by": "COPY tools/ue-playtest tools/submit.sh /usr/local/bin/ # buildkit",
+   "size": "28.7kB"
+  },
+  {
+   "created_by": "COPY tools/ue-playtest tools/submit.sh /workspace/inputs/assets/tools/ # buildkit",
+   "size": "32.8kB"
+  },
+  {
+   "created_by": "COPY GameObserve /opt/library/UEGame/Plugins/GameObserve # buildkit",
+   "size": "451kB"
+  },
+  {
+   "created_by": "COPY GameObserve /workspace/inputs/assets/UEGame/Plugins/GameObserve # buildkit",
+   "size": "455kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /workspace/inputs/assets/UEGame/Plugins/GameObserve /opt/library/UEGame/Plugins/GameObserve # buildkit",
+   "size": "41kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/brief && chmod -R a+rX,go-w /workspace/inputs/assets/brief && (! find /workspace/inputs -type l | grep .) # buildkit",
+   "size": "89.3MB"
+  },
+  {
+   "created_by": "COPY brief /workspace/inputs/assets/brief # buildkit",
+   "size": "89.3MB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /workspace/inputs/assets/brief # buildkit",
+   "size": "16.4kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c find /opt/unreal -xdev -name '*.pyc' -print0 | xargs -0 -r grep -laF '<build-host source path> | xargs -r -d '\\n' rm -f # buildkit",
+   "size": "201kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /opt/unreal/Engine/Saved/UnrealBuildTool/Cache && install -d -o ue -g ue -m 775 /opt/unreal/Engine/Saved/UnrealBuildTool/Cache # buildkit",
+   "size": "28.7kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs /opt/library/UEGame /usr/local/bin/ue-playtest /usr/local/bin/submit.sh /usr/local/bin/sleep  && chmod -R a+rX,go-w /workspace/inputs /opt/library/UEGame  && chmod 755 /workspace/inputs/assets/tools/ue-playtest /workspace/inputs/assets/tools/submit.sh /usr/local/bin/ue-playtest /usr/local/bin/submit.sh /usr/local/bin/sleep # buildkit",
+   "size": "836kB"
+  },
+  {
+   "created_by": "COPY tools/ue-playtest tools/submit.sh tools/sleep /usr/local/bin/ # buildkit",
+   "size": "32.8kB"
+  },
+  {
+   "created_by": "COPY tools/ue-playtest tools/submit.sh /workspace/inputs/assets/tools/ # buildkit",
+   "size": "32.8kB"
+  },
+  {
+   "created_by": "COPY UEGame.uproject /opt/library/UEGame/UEGame.uproject # buildkit",
+   "size": "20.5kB"
+  },
+  {
+   "created_by": "COPY UEGame.uproject /workspace/inputs/assets/UEGame/UEGame.uproject # buildkit",
+   "size": "24.6kB"
+  },
+  {
+   "created_by": "COPY GameObserve /opt/library/UEGame/Plugins/GameObserve # buildkit",
+   "size": "451kB"
+  },
+  {
+   "created_by": "COPY GameObserve /workspace/inputs/assets/UEGame/Plugins/GameObserve # buildkit",
+   "size": "455kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /workspace/inputs/assets/UEGame/Plugins /opt/library/UEGame/Plugins # buildkit",
+   "size": "32.8kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/brief && chmod -R a+rX,go-w /workspace/inputs/assets/brief && (! find /workspace/inputs -type l | grep .) # buildkit",
+   "size": "89.3MB"
+  },
+  {
+   "created_by": "COPY brief /workspace/inputs/assets/brief # buildkit",
+   "size": "89.3MB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /workspace/inputs/assets/brief # buildkit",
+   "size": "16.4kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve && chmod -R a+rX,go-w /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "598kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "324kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /workspace/inputs/assets/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "328kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve && chmod -R a+rX,go-w /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "582kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "328kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /workspace/inputs/assets/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "332kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve && chmod -R a+rX,go-w /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "524kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "262kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /workspace/inputs/assets/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "266kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve && chmod -R a+rX,go-w /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "524kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "295kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /workspace/inputs/assets/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "299kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve && chmod -R a+rX,go-w /workspace/inputs/assets/UEGame/Plugins/TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "492kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /opt/library/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "279kB"
+  },
+  {
+   "created_by": "COPY TaskObserve /workspace/inputs/assets/UEGame/Plugins/TaskObserve # buildkit",
+   "size": "283kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "RUN /bin/sh -c echo 'UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false' >> /etc/environment  && echo 'export UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false' > /etc/profile.d/ubt-no-detour.sh # buildkit",
+   "size": "20.5kB"
+  },
+  {
+   "created_by": "ENV UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false",
+   "size": "0B"
+  },
+  {
+   "created_by": "RUN /bin/sh -c chown -R root:root /workspace/inputs /opt/library/UEGame && chmod -R a+rX,go-w /workspace/inputs /opt/library/UEGame  && chmod 755 /workspace/inputs/assets/tools/ue-playtest /workspace/inputs/assets/tools/submit.sh  && cp /workspace/inputs/assets/tools/ue-playtest /workspace/inputs/assets/tools/submit.sh /usr/local/bin/  && chown -R agent:agent /workspace/exports && chown agent:agent /workspace  && find /workspace/inputs -type l | (! grep .) # buildkit",
+   "size": "9.54MB"
+  },
+  {
+   "created_by": "COPY inputs/assets/UEGame /opt/library/UEGame # buildkit",
+   "size": "315kB"
+  },
+  {
+   "created_by": "COPY inputs /workspace/inputs # buildkit",
+   "size": "9.55MB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c rm -rf /workspace/Submission /workspace/brief /opt/library/Submission  && mkdir -p /workspace/inputs /workspace/exports/project /opt/library # buildkit",
+   "size": "28.7kB"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "ENV UnrealBuildTool_UnrealBuildAccelerator__StoreCapacityGb=1",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "COPY --chmod=755 sleep /usr/local/bin/sleep # buildkit",
+   "size": "20.5kB"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "USER root",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "USER agent",
+   "size": "0B"
+  },
+  {
+   "created_by": "COPY --chown=agent:agent brief /workspace/brief # buildkit",
+   "size": "11.3MB"
+  },
+  {
+   "created_by": "COPY bin/ue-playtest bin/submit.sh /usr/local/bin/ # buildkit",
+   "size": "28.7kB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c cp -a /opt/library/Submission /workspace/Submission && chmod -R u+w /workspace/Submission && chown -R agent:agent /workspace  && mkdir -p /opt/zen-data && chmod 777 /opt/zen-data  && for h in /root /home/agent /home/ue; do mkdir -p $h/.config/Epic/UnrealEngine/Common/Zen && ln -sfn /opt/zen-data $h/.config/Epic/UnrealEngine/Common/Zen/Data; done  && chown -R agent:agent /home/agent/.config && chown -R ue:ue /home/ue/.config # buildkit",
+   "size": "205kB"
+  },
+  {
+   "created_by": "COPY empty/Submission /opt/library/Submission # buildkit",
+   "size": "123kB"
+  },
+  {
+   "created_by": "ENV UE_ROOT=/opt/unreal",
+   "size": "0B"
+  },
+  {
+   "created_by": "WORKDIR /workspace",
+   "size": "4.1kB"
+  },
+  {
+   "created_by": "COPY --chown=1000:1000 UE /opt/unreal # buildkit",
+   "size": "78GB"
+  },
+  {
+   "created_by": "RUN /bin/sh -c apt-get update && apt-get install -y --no-install-recommends       ca-certificates curl git python3 python3-pip python3-venv xz-utils unzip jq procps zstd       libvulkan1 mesa-vulkan-drivers vulkan-tools libgl1 libegl1 libxrandr2 libxinerama1 libxcursor1 libxi6 libxss1       libnss3 libasound2 libpulse0 libsdl2-2.0-0 libatk1.0-0 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libxkbcommon0       libpango-1.0-0 libcairo2 libcups2 libdrm2 libxcomposite1 libxdamage1 xvfb ffmpeg imagemagick       clang lld build-essential  && rm -rf /var/lib/apt/lists/*  && mkdir -p /usr/share/vulkan/icd.d  && printf '{\"file_format_version\":\"1.0.0\",\"ICD\":{\"library_path\":\"libGLX_nvidia.so.0\",\"api_version\":\"1.3\"}}\\n' > /usr/share/vulkan/icd.d/nvidia_icd.json  && groupadd -g 1000 ue && useradd -m -u 1000 -g 1000 -s /bin/bash ue  && useradd -m -u 1001 -s /bin/bash agent && mkdir -p /workspace && chown agent:agent /workspace # buildkit",
+   "size": "1.22GB"
+  },
+  {
+   "created_by": "ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 UE_ROOT=/opt/unreal NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all",
+   "size": "0B"
+  },
+  {
+   "created_by": "/bin/sh -c #(nop)  CMD [\"/bin/bash\"]",
+   "size": "0B"
+  },
+  {
+   "created_by": "/bin/sh -c #(nop) ADD file:ba52f9eec2a5a7de74e9a460017725370755c2d4814dd746bde7507601befb53 in / ",
+   "size": "87.7MB"
+  },
+  {
+   "created_by": "/bin/sh -c #(nop)  LABEL org.opencontainers.image.version=22.04",
+   "size": "0B"
+  },
+  {
+   "created_by": "/bin/sh -c #(nop)  ARG LAUNCHPAD_BUILD_ARCH",
+   "size": "0B"
+  },
+  {
+   "created_by": "/bin/sh -c #(nop)  ARG RELEASE",
+   "size": "0B"
+  }
+ ]
+}

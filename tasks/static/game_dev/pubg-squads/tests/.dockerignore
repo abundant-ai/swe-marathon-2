@@ -1,0 +1,12 @@
+*
+!rubric.json
+!test.sh
+!verify.py
+!room_worker.py
+!verifier/
+!verifier/**
+!observer/
+!observer/**
+**/.git
+**/__pycache__
+**/*.pyc

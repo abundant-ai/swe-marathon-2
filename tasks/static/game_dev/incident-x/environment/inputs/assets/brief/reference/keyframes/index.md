@@ -1,0 +1,68 @@
+# Reference screenshots of the original Incident X (1280x720)
+
+Screens and scenes of your game are expected to match these screenshots in content and presentation quality (same elements, comparable layout, styling, lighting, atmosphere, character detail and legibility; exact art, fonts and colours may differ).
+
+- `menu.jpg`: main menu (LVL_MainMenu): INCIDENT X logo top-left, PLAY / SETTINGS tabs, hero art with sparks
+- `quit_dialog.jpg`: QUIT confirmation (REQUEST, "Are you sure to quit the game?", Confirm / Cancel) over the blurred menu
+- `chapters.jpg`: SELECT CHAPTER list: eight chapter picture tiles in two rows, Back
+- `pause.jpg`: pause menu (RESUME, SETTINGS, MAP OVERVIEW, EXIT)
+- `hud.jpg`: Map_01 start: quest panel top-left (timer, It Comes…, both objectives), rainy purple dusk
+- `aim.jpg`: aiming (right mouse button held): close over-the-shoulder view
+- `combat_allies.jpg`: Map_01 with allied soldiers around the player
+- `kaiju.jpg`: Map_01 kaiju in the fog
+- `gameover.jpg`: GAME OVER screen after the player died
+- `death_ragdoll.jpg`: the player's death: the soldier collapses (death camera) before GAME OVER
+- `char_side_idle.jpg`: the player soldier from the side, idle, rifle held in both hands
+- `char_front.jpg`: the player soldier from the front, idle with the rifle
+- `char_side_aim.jpg`: the player soldier from the side, aiming (rifle shouldered along the aim direction)
+- `char_side_fire.jpg`: the player soldier from the side, aiming and firing (muzzle flash, tracer)
+- `map2.jpg`: Map2 Beast From Beast: orange smog
+- `map3.jpg`: Map3 Hot Feet start: quest panel, burning wrecks at night
+- `map3_area98.jpg`: Map3 along the route to Area 98
+- `map4.jpg`: Map4 Firefight: dark amber dusk road
+- `map4_quest.jpg`: Map4 quest panel with the Enemies Killed counter
+- `map5.jpg`: Map5 Hero To All: orange dusk street with trucks
+- `map6.jpg`: Map6 Frontline Advance: hazy daylight
+- `map7.jpg`: Map7 Exterminate This!: grey overcast avenue
+- `map8.jpg`: Map8 Save The City: dusk street with lit trees and banners
+- `map8_quest.jpg`: Map8 quest panel (four objectives, timer)
+
+Fixed-camera views (no UI) of the original maps and characters; your maps and characters seen from the same camera poses are expected to match them:
+- `en_Map_01.jpg`: Map_01, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map_01_1.jpg`: Map_01, street view from the player spawn
+- `st_Map_01_2.jpg`: Map_01, street view from an enemy spawn point
+- `st_Map_01_3.jpg`: Map_01, overhead view of the playable area
+- `en_Map2.jpg`: Map2, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map2_1.jpg`: Map2, street view from the player spawn
+- `st_Map2_2.jpg`: Map2, street view from an enemy spawn point
+- `st_Map2_3.jpg`: Map2, overhead view of the playable area
+- `en_Map3.jpg`: Map3, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map3_1.jpg`: Map3, street view from the player spawn
+- `st_Map3_2.jpg`: Map3, street view from an enemy spawn point
+- `st_Map3_3.jpg`: Map3, overhead view of the playable area
+- `en_Map4.jpg`: Map4, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map4_1.jpg`: Map4, street view from the player spawn
+- `st_Map4_2.jpg`: Map4, street view from an enemy spawn point
+- `st_Map4_3.jpg`: Map4, overhead view of the playable area
+- `en_Map5.jpg`: Map5, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map5_1.jpg`: Map5, street view from the player spawn
+- `st_Map5_2.jpg`: Map5, street view from an enemy spawn point
+- `st_Map5_3.jpg`: Map5, overhead view of the playable area
+- `en_Map6.jpg`: Map6, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map6_1.jpg`: Map6, street view from the player spawn
+- `st_Map6_2.jpg`: Map6, street view from an enemy spawn point
+- `st_Map6_3.jpg`: Map6, overhead view of the playable area
+- `en_Map7.jpg`: Map7, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map7_1.jpg`: Map7, street view from the player spawn
+- `st_Map7_2.jpg`: Map7, street view from an enemy spawn point
+- `st_Map7_3.jpg`: Map7, overhead view of the playable area
+- `en_Map8.jpg`: Map8, first-round enemies near their spawn points (camera at an enemy spawn point)
+- `st_Map8_1.jpg`: Map8, street view from the player spawn
+- `st_Map8_2.jpg`: Map8, street view from an enemy spawn point
+- `st_Map8_3.jpg`: Map8, overhead view of the playable area
+- `mc_3.jpg`: Map_01, the soldier walking, seen from a fixed side camera (Map_01)
+- `ally_close.jpg`: Map_01 spawn, allied soldiers up close (player view turned to the nearest ally)
+- `kaiju_near.jpg`: Map_01 kaiju from a fixed camera about 40 m from it (near its lair, towards the player spawn)
+- `robots_Map2.jpg`: Map2 robot squad (its pod) from a fixed camera about 15 m from the `robot` positions
+- `base_Map6.jpg`, `base_Map8.jpg`: the defended base of Map6 / Map8 from a fixed camera 25 m from it, on the player-spawn side
+- `street_fight.jpg`: Map_01 first round, fixed camera 6 m behind and 4.5 m above the player spawn looking down the street at the fight

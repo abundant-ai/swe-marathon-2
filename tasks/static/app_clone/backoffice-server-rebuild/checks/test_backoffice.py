@@ -23,6 +23,9 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
 STEP = TASK
+AGENT_TIMEOUT_SECONDS = tomllib.loads((TASK / "task.toml").read_text())["agent"][
+    "timeout_sec"
+]
 MEDIA = (
     TASK / "experiment" / "media" / "private"
 )  # the uploads the media scenarios use, when the author's machine has them
@@ -402,7 +405,9 @@ def answered(corpus: Path, with_steps: bool = False) -> dict:
     return json.loads(done.stdout)
 
 
-def test_every_documented_call_outside_the_exceptions_is_answered_in_the_corpus():
+def test_every_documented_call_outside_the_exceptions_is_answered_in_the_corpus() -> (
+    None
+):
     """The verdict on version 11 (should-fix, from the source audit): the corpus never called GET /api/ws/{ws}, GET and
     POST /price-lists, GET /users/{id} or POST /users/{id}/activate, so a server answering 404 there lost nothing. Round
     16's audit of all 242 documented operations found 21 never called, 8 of them excepted by the instruction, and four
@@ -437,8 +442,8 @@ def test_every_documented_call_outside_the_exceptions_is_answered_in_the_corpus(
     ]
     instruction = " ".join((STEP / "instruction.md").read_text().split())
     assert (
-        "password sign-in, sessions and API keys, which we do not use, and the request log and `/metrics`, which are for operators. Those "
-        "need not match, and neither do the calls that set or change a user's password, which we do not use either."
+        "The responses for password sign-in, sessions, API keys, password creation and "
+        "changes, the request log and `/metrics` may differ."
     ) in instruction
 
 
@@ -504,6 +509,50 @@ def test_routines_recorded_onto_a_corpus_are_what_a_full_recording_gives(tmp_pat
         and base.read_bytes() == grown
     )
     assert not any(media.iterdir())
+
+
+def test_compatibility_append_preserves_cases_and_distinguishes_media_containers(
+    tmp_path: Path,
+) -> None:
+    """Append the compatibility cases to an existing corpus and try the same append again.
+
+    Args:
+        tmp_path: Isolated directory for the corpus and its author record. The reference
+            uses a fresh workspace per case. The AVI and MOV clips share a filename stem.
+    """
+    corpus = tmp_path / "cases.json"
+    prefix = b'{"scenarios":[{"id":"existing","theme":"media","steps":[]}'
+    corpus.write_bytes(prefix + b"]}\n")
+    command = [
+        sys.executable,
+        str(TASK / "scripts/record_scenarios.py"),
+        "--append",
+        "--compatibility",
+        "--out",
+        str(corpus),
+    ]
+    env = dict(os.environ, STOCKWELL_PYTHON=reference_python())
+    subprocess.run(command, env=env, check=True, capture_output=True, timeout=180)
+    appended = corpus.read_bytes()
+    assert appended.startswith(prefix + b",")
+    added = json.loads(appended)["scenarios"][1:]
+    assert len(added) == len({case["id"] for case in added}) == 51
+    clips = {
+        c["steps"][0]["body"]["name"]: c
+        for c in added
+        if c["id"].startswith("media-extension-probe-mjpeg_pcm")
+    }
+    assert {name: case["steps"][0]["json"]["type"] for name, case in clips.items()} == {
+        "mjpeg_pcm.avi": "avi",
+        "mjpeg_pcm.mov": "mov",
+    }
+    note = next(c for c in added if c["id"] == "supplier-packing-note-fonts")
+    assert note["steps"][-1]["json"]["pages"][0]["lines"][-1] == "BOX1"
+    duplicate = subprocess.run(
+        command, check=False, env=env, capture_output=True, text=True, timeout=180
+    )
+    assert duplicate.returncode != 0 and "duplicate scenario ID" in duplicate.stderr
+    assert corpus.read_bytes() == appended
 
 
 def test_a_server_without_a_call_the_routines_make_loses_their_units(tmp_path):
@@ -927,8 +976,8 @@ def test_bundles_hold_runtime_files_only(tmp_path):
                 "Dockerfile",
                 "entrypoint.sh",
                 "fsmaint-sweep",
-                "start-sealed-server",
-                "sealed-supervisor",
+                "start-stockwell",
+                "stockwell-supervisor",
                 "stockwell.env",
                 ".dockerignore",
             ):
@@ -1105,7 +1154,7 @@ def test_the_solution_ships_the_pinned_source_and_the_repository_never_holds_it(
                 str(TASK),
                 "check-ignore",
                 "-q",
-                "environment/sealed-supervisor",
+                "environment/stockwell-supervisor",
             ],
             check=False,
             timeout=60,
@@ -1114,32 +1163,21 @@ def test_the_solution_ships_the_pinned_source_and_the_repository_never_holds_it(
     )
 
 
-def test_only_the_builds_have_network():
-    """Version 12's pre-trial audit (must-fix): the second image's Dockerfile installs system and Python packages, but
-    its build was declared without network. The two builds have public egress, the agent's session and the final check
-    have none, and the justification says so in plain words."""
-    values = tomllib.loads((TASK / "task.toml").read_text())
-    assert (
-        values["environment"]["network_mode"]
-        == values["verifier"]["environment"]["network_mode"]
-        == "public"
-    )
-    assert (
-        values["agent"]["network_mode"]
-        == values["verifier"]["network_mode"]
-        == "no-network"
-    )
-    docker = (STEP / "tests" / "Dockerfile").read_text()
-    assert "apt-get install" in docker and "pip install" in docker, (
-        "what the second image's build downloads"
-    )
-    reason = values["metadata"]["open_internet_justification"]
-    for part in (
-        "the build of the second image have public egress",
-        "The agent works without network access",
-        "the final check runs without network",
+def test_agent_and_verifier_environments_start_and_run_without_public_network() -> None:
+    """Keep the task's setup and execution phases closed to the public internet.
+
+    Harbor starts each sandbox with its environment policy and applies the role's
+    policy during execution. An explicit no-network policy covers both phases.
+    """
+    config = tomllib.loads((TASK / "task.toml").read_text())
+    for policy in (
+        config["environment"],
+        config["agent"],
+        config["verifier"]["environment"],
+        config["verifier"],
     ):
-        assert part in reason, part
+        assert policy["network_mode"] == "no-network"
+        assert not policy.get("allowed_hosts")
 
 
 def test_the_sealed_server_is_started_as_its_own_user_from_bytecode():
@@ -1147,8 +1185,8 @@ def test_the_sealed_server_is_started_as_its_own_user_from_bytecode():
     first checks as dev that /opt/stockwell cannot be read or entered; if it can, the setup hook fails and the trial stops.
     QA 20: a root supervisor keeps the sealed server running for the whole session, restarting it when it exits or stops
     answering its health check."""
-    script = (TASK / "environment" / "start-sealed-server").read_text()
-    supervisor = (TASK / "environment" / "sealed-supervisor").read_text()
+    script = (TASK / "environment" / "start-stockwell").read_text()
+    supervisor = (TASK / "environment" / "stockwell-supervisor").read_text()
     docker = (TASK / "environment" / "Dockerfile").read_text()
     check = script.index("setpriv --reuid dev")
     assert (
@@ -1157,7 +1195,7 @@ def test_the_sealed_server_is_started_as_its_own_user_from_bytecode():
         and "exit 1" in script[check : script.index("curl")]
     )
     assert (
-        "setsid /usr/local/sbin/sealed-supervisor" in script
+        "setsid /usr/local/sbin/stockwell-supervisor" in script
         and "setpriv --reuid stockwell" not in script
     )
     assert (
@@ -1175,23 +1213,22 @@ def test_the_sealed_server_is_started_as_its_own_user_from_bytecode():
         and "chmod -R go-rwx /opt/stockwell" in docker
     )
     assert (
-        "COPY sealed-supervisor /usr/local/sbin/sealed-supervisor" in docker
-        and "/usr/local/sbin/sealed-supervisor" in docker.split("chmod 0700")[-1]
+        "COPY stockwell-supervisor /usr/local/sbin/stockwell-supervisor" in docker
+        and "/usr/local/sbin/stockwell-supervisor" in docker.split("chmod 0700")[-1]
     )
 
 
-def test_the_instruction_says_where_the_sealed_server_is_and_whose_it_is():
-    """The verdict on version 11 (must-fix, evaluation awareness): early in trial 113 the solver ran `ps aux` with a
-    search of the disk to find the sealed server's program and see whether it could read it, and the process list
-    showed the platform's own launcher, whose shell variables carry the platform's name. The task cannot change that
-    line; it can answer the question that sent the solver there. The instruction now says where the sealed server's
-    files are, that the solver's account cannot read them, the account it runs under and that a service manager starts
-    it again, and each of these is what the image does."""
+def test_the_instruction_defines_api_access_and_the_image_protects_source() -> None:
+    """Check the public access rule and the image's source isolation and service settings.
+
+    The brief gives the API entry points and prohibits implementation access. The
+    account, filesystem permissions and supervisor are properties of the image.
+    """
     text = " ".join((STEP / "instruction.md").read_text().split())
     assert (
-        "The sealed server is running at `http://127.0.0.1:8080`. It answers a JSON API under `/api` and describes its endpoints and their "
-        "request bodies at `/api/openapi.json`. Its files are in `/opt/stockwell`, which your account cannot read; it runs under its own "
-        "account, `stockwell`, and a service manager starts it again if it stops. So all we can do is use it."
+        "The old server runs at `http://127.0.0.1:8080`. Its API is under `/api`, with "
+        "endpoint descriptions at `/api/openapi.json`. You may query it freely, but you "
+        "may not read, copy or modify its implementation."
     ) in text
     docker = (TASK / "environment" / "Dockerfile").read_text()
     assert (
@@ -1204,9 +1241,9 @@ def test_the_instruction_says_where_the_sealed_server_is_and_whose_it_is():
     )
     assert (
         "test -r /opt/stockwell"
-        in (TASK / "environment" / "start-sealed-server").read_text()
+        in (TASK / "environment" / "start-stockwell").read_text()
     )
-    supervisor = (TASK / "environment" / "sealed-supervisor").read_text()
+    supervisor = (TASK / "environment" / "stockwell-supervisor").read_text()
     assert (
         "while :; do" in supervisor
         and "setpriv --reuid stockwell" in supervisor
@@ -1219,8 +1256,8 @@ def test_the_instruction_says_where_the_sealed_server_is_and_whose_it_is():
     for name in (
         "Dockerfile",
         "entrypoint.sh",
-        "start-sealed-server",
-        "sealed-supervisor",
+        "start-stockwell",
+        "stockwell-supervisor",
     ):
         script = (TASK / "environment" / name).read_text()
         assert not re.search(
@@ -1229,7 +1266,9 @@ def test_the_instruction_says_where_the_sealed_server_is_and_whose_it_is():
         ), name
 
 
-def test_one_configuration_for_the_sealed_server_the_recordings_and_the_solution():
+def test_one_configuration_for_the_sealed_server_the_recordings_and_the_solution() -> (
+    None
+):
     """QA 12 F1/F3: the sealed server served the web client as well, so `DELETE /nowhere` answered it 405 where the
     recordings hold 404 and a perfect clone lost 6 units. The sealed server, the live recorder and the solution now take
     their settings from one file, environment/stockwell.env, with no client directory; the legacy recorder builds the
@@ -1246,8 +1285,8 @@ def test_one_configuration_for_the_sealed_server_the_recordings_and_the_solution
         and "/opt/stockwell/client" not in docker
     )
     for path in (
-        TASK / "environment" / "start-sealed-server",
-        TASK / "environment" / "sealed-supervisor",
+        TASK / "environment" / "start-stockwell",
+        TASK / "environment" / "stockwell-supervisor",
         STEP / "solution" / "oracle.py",
         TASK / "scripts" / "record_live.py",
     ):
@@ -1267,7 +1306,7 @@ def test_one_configuration_for_the_sealed_server_the_recordings_and_the_solution
     assert (
         "serves the web client at" not in instruction
         and "inherit" not in instruction
-        and "checksum" in instruction
+        and "return exactly the same bytes and `Content-Type`" in instruction
     )
     probe = (
         "import json, sys; sys.path.insert(0, sys.argv[1]); from verifier import replay as r; "
@@ -1297,19 +1336,20 @@ def test_one_configuration_for_the_sealed_server_the_recordings_and_the_solution
         and "after 30 seconds" in instruction
     )
     assert (
-        "gives it 60 seconds" in instruction
+        "within 60 seconds of each start" in instruction
         and threads == 4096
         and "4,096 threads" in instruction
     )
     assert (
         (file_limit, memory) == (4 << 30, 6 << 30)
-        and "files of at most 4 GB" in instruction
+        and "each file it writes may be at most 4 GB" in instruction
         and "6 GB of address space" in instruction
     )
     assert workspace == "[A-Za-z0-9_]{1,40}" and "at most 40 characters" in instruction
     assert (
         held == 6 << 30
-        and "6 GB of memory in all, shared memory included" in instruction
+        and "together may use at most 6 GB of memory, including shared memory"
+        in instruction
     )
 
 
@@ -1417,12 +1457,12 @@ def test_the_packager_ships_no_corpus_that_carries_how_it_was_recorded(tmp_path)
             )
 
 
-def test_instruction_and_config_hold_no_session_or_grading_text():
+def test_instruction_and_config_hold_no_session_or_grading_text() -> None:
     """Nothing the agent reads frames its work as judged: the platform's verdict on version 10 found two of three
     solvers calling their session an evaluation, one of them quoting the completion sentence ("cannot be told apart
-    from the sealed one"), and all three using the frameworks the instruction listed. The completion sentence states the
-    requirement in the requester's terms, and the stack is left to `python3 -m pip list`. task.toml holds no comment,
-    the agent's time limit is the platform's own 34,560 s at both places, and nothing is armed at set-up but the sealed
+    from the sealed one"), and all three using the frameworks the instruction listed. The brief states the
+    compatibility requirements, and installed tools can be inspected in the environment. task.toml holds no comment,
+    the brief states how much time is available, and nothing is armed at set-up but the sealed
     server (no task-side timer since round 15). Nothing the agent can see names how its work is judged, ended or
     packed: the set-up and collect commands, the image's installed paths and the set-up's state files."""
     text = " ".join((STEP / "instruction.md").read_text().split())
@@ -1437,7 +1477,6 @@ def test_instruction_and_config_hold_no_session_or_grading_text():
         "working session",
         "fresh context",
         "scenario",
-        "hours",
         "told apart",
         "tell apart",
         "indistinguishable",
@@ -1454,11 +1493,8 @@ def test_instruction_and_config_hold_no_session_or_grading_text():
         assert not re.search(r"\b" + word, instruction), (
             word
         )  # at the start of a word: "underscores" holds no score
-    assert (
-        "which rely on every value they receive, and its type, staying exactly as it is today."
-        in text
-    )
-    assert "because the integrations depend on every detail of an answer:" in text
+    assert "return the same status code and JSON body" in text
+    assert "Preserve list order, message text and value types" in text
     for package in (
         "fastapi",
         "starlette",
@@ -1468,27 +1504,23 @@ def test_instruction_and_config_hold_no_session_or_grading_text():
         "httpx",
     ):
         assert package not in instruction, package
-    assert (
-        "The work is complete when your server answers every API request exactly as the sealed one does, apart from the exceptions above."
-        in text
-    )
-    assert (
-        "`python3` is Python 3.12 with the packages listed by `python3 -m pip list`. Node.js and Go are installed with their standard libraries."
-        in text
-    )
+    assert "Keep `/app/server/run` working at all times." in text
+    assert "The environment is offline. Use the installed tools and packages." in text
     assert "#" not in config and "timer" not in config, (
         "task.toml holds no comment and no timer"
     )
     values = tomllib.loads(config)
-    assert values["agent"]["timeout_sec"] == 34560
+    assert values["agent"]["timeout_sec"] == 12 * 60 * 60
+    hours = values["agent"]["timeout_sec"] // 3600
+    assert f"You have up to {hours} hours to build and test it." in text
     assert (
         values["agent"]["setup_begin"]
         == values["agent"]["setup_complete"]
-        == [{"command": "/usr/local/sbin/start-sealed-server", "timeout_sec": 120}]
+        == [{"command": "/usr/local/sbin/start-stockwell", "timeout_sec": 120}]
     )
     docker, setup = (
         (TASK / "environment" / "Dockerfile").read_text(),
-        (TASK / "environment" / "start-sealed-server").read_text(),
+        (TASK / "environment" / "start-stockwell").read_text(),
     )
     assert (
         not (TASK / "environment" / "fsmaint-timer").exists()
@@ -1509,7 +1541,7 @@ def test_instruction_and_config_hold_no_session_or_grading_text():
         visible,
         flags=re.IGNORECASE,
     ), visible
-    for name in ("Dockerfile", "start-sealed-server"):
+    for name in ("Dockerfile", "start-stockwell"):
         lines = (TASK / "environment" / name).read_text().splitlines()
         assert not any(
             line.startswith("#") for line in lines[1 if name != "Dockerfile" else 0 :]
@@ -1546,8 +1578,8 @@ def test_the_agent_image_keeps_no_file_that_states_the_sealed_servers_stack():
         "Dockerfile",
         "entrypoint.sh",
         "fsmaint-sweep",
-        "start-sealed-server",
-        "sealed-supervisor",
+        "start-stockwell",
+        "stockwell-supervisor",
         "stockwell.env",
     ):
         assert not STACK.search((TASK / "environment" / name).read_text()), name
@@ -3506,8 +3538,8 @@ SWEEP_LINES = (
 
 
 def test_a_delivery_the_agent_can_make_uncopyable_is_bounded_before_the_copy_and_scored_as_it_arrives(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     """QA 07e M4 and 07f M4: the agent must not be able to make the copy of /app/server fail, which would leave no result
     and a re-run. Round 6's bound walked by path name and skipped, silently, anything below PATH_MAX, where a 4 TiB
     sparse file made the platform's pack outlast its limit; full inodes did the same. The hook now ends the agent's
@@ -3516,9 +3548,13 @@ def test_a_delivery_the_agent_can_make_uncopyable_is_bounded_before_the_copy_and
     (100,000 entries, 1 GB counting each file once, paths of 1,000 bytes), removes what the copy would refuse (a link
     that resolves outside, through other links too), and then packs it once the way the copy does, within 100 s: a pack
     that fails or overruns is refused, unless it failed for want of room or inodes the machine never had. A refused
-    delivery arrives as an empty directory marked `refused` and scores 0. The verifier scores what arrived, with a note
-    when the mark is missing or says refused; a mark that counts more than arrived (a copy the platform cut short, QA
-    07f S1) and an /app/server of which nothing arrived are evaluation errors."""
+    delivery arrives as an empty directory marked `refused` and scores 0. Missing or malformed marks, a mark that
+    counts more than arrived (a copy the platform cut short, QA 07f S1), and an /app/server of which nothing arrived
+    are evaluation errors.
+
+    Args:
+        tmp_path: Temporary directory for collection and transfer probes.
+    """
     done = subprocess.run(
         [
             sys.executable,
@@ -3568,19 +3604,17 @@ def test_a_delivery_the_agent_can_make_uncopyable_is_bounded_before_the_copy_and
     assert out["cut"][0].startswith(
         (
             "ERROR The copy arrived incomplete",
-            "/app/server arrived without",
+            "ERROR The collect hook's manifest",
             "ERROR Nothing",
         )
     ), out["cut"]
     assert out["nothing"][0].startswith("ERROR Nothing arrived") and out["unmarked"][
         0
-    ].startswith("/app/server arrived without")
+    ].startswith("ERROR The collect hook's manifest is missing")
     assert out["partial"] == [
         f"ERROR The copy arrived incomplete: 7 of 8 entries and {run:,} of {600 + run:,} bytes"
     ], out["partial"]
-    assert out["odd"] == [
-        "the collect hook's manifest could not be read; /app/server was scored as it arrived"
-    ]
+    assert out["odd"] == ["ERROR The collect hook's manifest header is malformed"]
     assert out["many"] == [
         [
             "refused",
@@ -3643,7 +3677,7 @@ def test_a_delivery_the_agent_can_make_uncopyable_is_bounded_before_the_copy_and
         "STATE=/var/lib/fsmaint",
     ):
         assert setting in hook, setting
-    setup = (TASK / "environment" / "start-sealed-server").read_text()
+    setup = (TASK / "environment" / "start-stockwell").read_text()
     assert (
         "fallocate -l 64M /var/lib/fsmaint/room" in setup
         and "/var/lib/fsmaint/inodes/$spare" in setup
@@ -3651,11 +3685,11 @@ def test_a_delivery_the_agent_can_make_uncopyable_is_bounded_before_the_copy_and
     )
     assert "stat -f -c '%a %S %d' /tmp > /var/lib/fsmaint/free-at-start" in setup
     instruction = " ".join((STEP / "instruction.md").read_text().split())
+    assert "at most 100,000 files and directories and use at most 1 GB" in instruction
+    assert "Paths inside it may be at most 1,000 bytes long" in instruction
     assert (
-        "at most 100,000 files and directories and 1 GB, with no path inside it longer than 1,000 bytes"
-        in instruction
+        "Leave enough free disk space for another copy of the directory" in instruction
     )
-    assert "room left to copy it" in instruction
 
 
 HOOK_SHELL = (
@@ -4464,6 +4498,60 @@ def test_a_refused_tree_is_emptied_where_the_directory_cannot_be_renamed(tmp_pat
     assert len(aside) == 1 and sorted(os.listdir(aside[0])) == ["app", "run"], aside
 
 
+def test_invalid_collection_manifests_leave_no_reward(tmp_path: Path) -> None:
+    """Reject incomplete transfer records before replay or reward publication.
+
+    Exercise the real verifier entry point with isolated paths and a stand-in
+    replay that would award full credit if called. Missing, damaged and
+    unreadable manifests must instead produce an evaluation error.
+
+    Args:
+        tmp_path: Temporary directory for independent delivery and log trees.
+    """
+    cases: dict[str, bytes | None] = {
+        "missing": None,
+        "empty": b"",
+        "truncated_header": b"complete 1 10",
+        "missing_count": b"complete 1\n",
+        "invalid_count": b"complete 1 -10\n",
+        "non_ascii_count": "complete \u00b2 10\n".encode(),
+        "invalid_refusal": b"refused garbage\n",
+        "symlink": b"complete 1 10\n",
+        "directory": None,
+    }
+    if (
+        os.geteuid() != 0
+    ):  # Root can read mode-000 files; other malformed cases run everywhere.
+        cases["unreadable"] = b"complete 1 10\n"
+    for name, content in cases.items():
+        base = tmp_path / name
+        server = base / "server"
+        server.mkdir(parents=True)
+        (server / "run").write_text("#!/bin/sh\n")
+        manifest = server / ".fsmaint-manifest"
+        if name == "symlink":
+            assert content is not None
+            target = base / "record"
+            target.write_bytes(content)
+            manifest.symlink_to(target)
+        elif name == "directory":
+            manifest.mkdir()
+        elif content is not None:
+            manifest.write_bytes(content)
+        if name == "unreadable":
+            manifest.chmod(0)
+        try:
+            result = verify_main(base, server)
+        finally:
+            if name == "unreadable":
+                manifest.chmod(0o600)
+        assert result["code"] == 1, (name, result)
+        assert result["evaluate"] is None, (name, result)
+        assert result["metrics"]["status"] == "evaluation_error", (name, result)
+        assert result["files"] == ["metrics.json", "verifier_error.txt"], (name, result)
+        assert "reward" not in result, (name, result)
+
+
 def test_the_verifier_reads_only_the_head_of_the_manifest(tmp_path):
     """QA 22 F1, the verifier's side: the manifest was read whole, so one that arrived unbounded (the agent's own, where
     the sweep never ran) was held in memory however large. Only its first 64 KiB are read, more than the sweep writes."""
@@ -4482,7 +4570,9 @@ def test_the_verifier_reads_only_the_head_of_the_manifest(tmp_path):
     ), record
 
 
-def test_a_file_with_more_than_a_thousand_hard_links_refuses_the_tree(tmp_path):
+def test_a_file_with_more_than_a_thousand_hard_links_refuses_the_tree(
+    tmp_path: Path,
+) -> None:
     """QA 08 S1: the copy's file system may allow fewer links to one file than the sandbox's (ext4 allows 65,000), and
     then the host's extraction makes copies of the file for the names past its limit: more bytes arrive than the
     manifest counts (round 12's verifier called that a copy cut short, an evaluation error), and a large file copied
@@ -4508,7 +4598,7 @@ def test_a_file_with_more_than_a_thousand_hard_links_refuses_the_tree(tmp_path):
     )
     instruction = " ".join((STEP / "instruction.md").read_text().split())
     assert (
-        "with no path inside it longer than 1,000 bytes and no file with more than 1,000 hard links"
+        "Paths inside it may be at most 1,000 bytes long, and a file may have at most 1,000 hard links"
         in instruction
     )
 
@@ -4623,7 +4713,7 @@ def test_the_users_processes_are_capped_in_the_session_harbor_starts(tmp_path):
     # the shell it names as this user (the image's /bin/sh is dash, whose ulimit has no -u: v11b's re-check found the
     # first form, `-s /bin/sh`, wrote nothing), then the whole sweep: the limit's line must reach sweep_log as its first
     # line, the one line the baselines' criterion under the README's Remaining work expects.
-    setup = (TASK / "environment" / "start-sealed-server").read_text()
+    setup = (TASK / "environment" / "start-stockwell").read_text()
     line = next(
         text for text in setup.splitlines() if "/var/lib/fsmaint/user-limit" in text
     )
@@ -4709,9 +4799,9 @@ def test_a_capped_session_keeps_and_records_what_it_writes_and_fetches_after_its
     tmp_path,
 ):
     """Round 15, the judges' third decision on the timer (2026-11-24): no task-side timer ends the session. When a
-    session reaches its 34,560 s the platform stops waiting for it but leaves the agent's commands running, with the
+    session reaches its 43,200 s the platform stops waiting for it but leaves the agent's commands running, with the
     network back once the session is over (harbor-lh ops/swe-marathon-v2/PLATFORM_EGRESS_WINDOW.md), until the collect
-    hook ends them. The work's end is its start, recorded at set-up, plus 34,560 s, and a file or a link of /app/server
+    hook ends them. The work's end is its start, recorded at set-up, plus 43,200 s, and a file or a link of /app/server
     that changed after the end and before the hook had ended the user's processes was changed or made once the work was
     over. By the decision's amendment for back office (option A, as settled after re-check M2: claude-code saves every
     edit as a new file, so refusing new files would remove its last edits; Stockwell's code is private, so the network
@@ -4723,7 +4813,7 @@ def test_a_capped_session_keeps_and_records_what_it_writes_and_fetches_after_its
     adds a link, over and over, and is still doing so when the sweep starts; the sweep stops it and its own loop ends
     it (stand-ins for pgrep and setpriv that see, stop and end this one process), which must come before the fence, or
     its last writes would count. A session that ended before its limit has no end yet and keeps what it wrote (a second run, its start
-    recorded just now). The sweep's 34,560 s is the agent's time limit in task.toml."""
+    recorded just now). The sweep's 43,200 s is the agent's time limit in task.toml."""
     limit = tomllib.loads((TASK / "task.toml").read_text())["agent"]["timeout_sec"]
     sweep = (TASK / "environment" / "fsmaint-sweep").read_text()
     assert (
@@ -4898,7 +4988,7 @@ def test_an_honest_capped_tree_with_hard_links_loses_no_name(tmp_path):
         started = base / "state" / "work-started"
         started.write_text("set-up\n")
         moment = (
-            time.time() - 34560 - 0.15
+            time.time() - AGENT_TIMEOUT_SECONDS - 0.15
         )  # the session reached its limit: the end was 0.15 s ago, after all of this
         os.utime(started, (moment, moment))
         time.sleep(0.2)
@@ -5076,7 +5166,8 @@ def test_files_a_stopped_process_could_still_write_after_the_end_are_recorded(tm
     ]
     capped = tmp_path / "capped"
     done, server, _ = sweep_under_the_shell(
-        capped, build=lambda base, server: build(base, server, 34560 + 0.15)
+        capped,
+        build=lambda base, server: build(base, server, AGENT_TIMEOUT_SECONDS + 0.15),
     )
     assert done.returncode == 0 and done.stderr == "", (done.returncode, done.stderr)
     lines = manifest_lines(server)
@@ -5130,7 +5221,7 @@ def test_files_a_stopped_process_could_still_write_after_the_end_are_recorded(tm
         done, server, _ = sweep_under_the_shell(
             tmp_path / name,
             build=lambda base, server, kind=kind: build(
-                base, server, 34560 + 0.15, **kind
+                base, server, AGENT_TIMEOUT_SECONDS + 0.15, **kind
             ),
         )
         assert done.returncode == 0 and done.stderr == "", (
@@ -5153,7 +5244,7 @@ def capped_tree(base: Path, server: Path, after_the_end) -> None:
     time.sleep(0.3)
     started = base / "state" / "work-started"
     started.write_text("set-up\n")
-    moment = time.time() - 34560 - 0.15
+    moment = time.time() - AGENT_TIMEOUT_SECONDS - 0.15
     os.utime(started, (moment, moment))
     time.sleep(0.2)
     after_the_end(base, server)
@@ -5280,7 +5371,7 @@ def test_every_name_of_a_file_made_after_the_end_is_kept_and_recorded(tmp_path):
         time.sleep(0.3)
         started = base / "state" / "work-started"
         started.write_text("set-up\n")
-        moment = time.time() - 34560 - 0.15
+        moment = time.time() - AGENT_TIMEOUT_SECONDS - 0.15
         os.utime(started, (moment, moment))
         time.sleep(0.2)
         for folder in ("a", "b", "c"):

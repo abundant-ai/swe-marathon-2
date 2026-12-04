@@ -1,0 +1,9 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Squad play observation",
+  "Description": "Read-only Unreal measurements for paired native-client playtests.",
+  "CanContainContent": false,
+  "Modules": [{"Name": "SquadPlayObserve", "Type": "Runtime", "LoadingPhase": "Default"}]
+}

@@ -1,0 +1,1018 @@
+[
+  {
+    "question_id": "qst_0007",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "In a rolling investigation of a model regression on policy-related prompts after a recent deploy, what was the average triage rubric score change between the older baseline build and the newer optimized build in the first comparison run?",
+    "expected_doc_ids": [
+      "dsid_72ec4a9962ba43e88acd61abbba1052d"
+    ],
+    "gold_answer": "In the first comparison run, the baseline build averaged 2.7 while the newer optimized build averaged 1.9, a decrease of 0.8 rubric points.",
+    "answer_facts": [
+      "In the first comparison run, the older baseline build averaged a triage rubric score of 2.7",
+      "In the first comparison run, the newer optimized build averaged a triage rubric score of 1.9",
+      "The average triage rubric score decreased by 0.8 points from the baseline build to the newer optimized build in the first comparison run"
+    ]
+  },
+  {
+    "question_id": "qst_0030",
+    "question_type": "basic",
+    "source_types": [
+      "linear"
+    ],
+    "question": "In the Console feature that compares canary or A-B cohorts and links metric anomalies to request traces, what customer tiers are allowed into the beta via a feature flag gate?",
+    "expected_doc_ids": [
+      "dsid_54525a33e2d44d4a9b665feaf8fab624"
+    ],
+    "gold_answer": "The beta is gated via a Console feature flag to customers on the Dedicated and Hosted tiers (with opt-in for selected customers).",
+    "answer_facts": [
+      "The beta is gated via a Console feature flag.",
+      "Customers on the Dedicated tier are allowed into the beta via the feature flag gate.",
+      "Customers on the Hosted tier are allowed into the beta via the feature flag gate.",
+      "Access to the beta is opt-in for selected customers."
+    ]
+  },
+  {
+    "question_id": "qst_0046",
+    "question_type": "basic",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?",
+    "expected_doc_ids": [
+      "dsid_3be2b45196414cad9b187551da3ed448"
+    ],
+    "gold_answer": "Redwood proposed a 5-business-day turnaround to deliver the operational runbook.",
+    "answer_facts": [
+      "Redwood proposed a 5-business-day turnaround to deliver the operational runbook."
+    ]
+  },
+  {
+    "question_id": "qst_0053",
+    "question_type": "basic",
+    "source_types": [
+      "slack"
+    ],
+    "question": "What metric label allowlist and caps did the SRE team decide for v1 shadow traffic metrics to prevent high-cardinality issues (including limits for route and experiment labels)?",
+    "expected_doc_ids": [
+      "dsid_87ef890a0795443bb74815e8a6378405"
+    ],
+    "gold_answer": "For v1 shadow traffic *metrics* (time-series), the team set this metric-label allowlist:\n\n**A) Always allowed (low-cardinality):** deployment_mode, region, model_id, quant_profile, rubric_version, metric_name (from a fixed bundle), variant (control|shadow), outcome_class.\n\n**B) Allowed only with guardrails (capped/bucketed):**\n- route_id: only top **50 routes per tenant per day**, otherwise route_id=\"__other__\" (and can be dropped entirely under cardinality protection mode)\n- rollout_id: limited to active rollouts\n- experiment_id: max **10 active experiments per tenant**, otherwise experiment_id=\"__inactive__\"\n- prompt_tokens_bucket: coarse buckets.\n\n**C) Explicitly forbidden as metric labels (event-only):** tenant/customer identifiers, request_fingerprint/request_id/trace_id, prompt_id/prompt_hash, headers/custom tags, raw error strings, and model_version/build IDs.",
+    "answer_facts": [
+      "For v1 shadow traffic time-series metrics, the SRE team defined a metric-label allowlist to prevent high-cardinality issues.",
+      "Always-allowed low-cardinality labels were: deployment_mode, region, model_id, quant_profile, rubric_version, metric_name (from a fixed bundle), variant (control or shadow), and outcome_class.",
+      "route_id was allowed only with guardrails: keep only the top 50 routes per tenant per day, otherwise set route_id to __other__ (and route_id can be dropped entirely under cardinality protection mode).",
+      "rollout_id was allowed only with guardrails: limited to active rollouts.",
+      "experiment_id was allowed only with guardrails: maximum 10 active experiments per tenant, otherwise set experiment_id to __inactive__.",
+      "prompt_tokens_bucket was allowed only with guardrails: use coarse buckets.",
+      "Explicitly forbidden as metric labels (event-only) were: tenant or customer identifiers, request_fingerprint/request_id/trace_id, prompt_id/prompt_hash, headers or custom tags, raw error strings, and model_version/build IDs."
+    ]
+  },
+  {
+    "question_id": "qst_0054",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "What was the decision for when and how to roll out the new lattice scheduler into a limited canary, and what condition would allow expanding it to higher traffic models?",
+    "expected_doc_ids": [
+      "dsid_cfc80f61d84848c58d961b49d1b3a774"
+    ],
+    "gold_answer": "They decided to move the lattice scheduler into a restricted canary for low-traffic models during a Mon-Wed window next week. If p95 latency improves and there are no errors, they would expand it to medium-tier (higher traffic) models.",
+    "answer_facts": [
+      "They decided to roll out the lattice scheduler into a restricted canary for low-traffic models.",
+      "The restricted canary rollout was planned for a Mon-Wed window next week.",
+      "They would expand the lattice scheduler to medium-tier (higher traffic) models if p95 latency improves and there are no errors."
+    ]
+  },
+  {
+    "question_id": "qst_0060",
+    "question_type": "basic",
+    "source_types": [
+      "linear"
+    ],
+    "question": "What was identified as the root cause of the hover double-outline or glow issue on small icon-style buttons, and what change was proposed to prevent stacked shadow artifacts?",
+    "expected_doc_ids": [
+      "dsid_8381e16639f148c7863aa3d393cb64da"
+    ],
+    "gold_answer": "The root cause was overlapping CSS box-shadows-one coming from the component's hover token and another from an outer focus-ring theme variable-briefly stacking into a double outline/glow on icon-only/compact buttons. The proposed fix was to move both treatments into theme variables and avoid stacked shadows by expressing focus as an outline (instead of an additional shadow) for compact/icon buttons.",
+    "answer_facts": [
+      "The hover double-outline or glow on small icon-style buttons was caused by overlapping CSS box-shadows briefly stacking together.",
+      "One box-shadow came from the component hover token and the other came from an outer focus-ring theme variable.",
+      "The proposed change was to prevent stacked shadow artifacts by expressing focus as an outline instead of an additional shadow for compact or icon-only buttons."
+    ]
+  },
+  {
+    "question_id": "qst_0063",
+    "question_type": "basic",
+    "source_types": [
+      "hubspot"
+    ],
+    "question": "For the NorthPoint Signalworks dedicated pilot, what p95 latency target did they set for short chat interactions?",
+    "expected_doc_ids": [
+      "dsid_4b0f5e573e5e4ce8bbbcf370c3ea7eaa"
+    ],
+    "gold_answer": "They set a p95 latency target of under 180 ms for short chat interactions (≤512 tokens).",
+    "answer_facts": [
+      "For the NorthPoint Signalworks dedicated pilot, the p95 latency target for short chat interactions was under 180 ms."
+    ]
+  },
+  {
+    "question_id": "qst_0064",
+    "question_type": "basic",
+    "source_types": [
+      "slack"
+    ],
+    "question": "What remediation timeline by severity did the security team propose for the upcoming external penetration test findings?",
+    "expected_doc_ids": [
+      "dsid_d555b86d66ab43a48018e16e0ec90eb0"
+    ],
+    "gold_answer": "They proposed a remediation SLA of 7 days for Critical findings, 30 days for High, and 90 days for Medium.",
+    "answer_facts": [
+      "The proposed remediation SLA for Critical findings was 7 days",
+      "The proposed remediation SLA for High findings was 30 days",
+      "The proposed remediation SLA for Medium findings was 90 days"
+    ]
+  },
+  {
+    "question_id": "qst_0078",
+    "question_type": "basic",
+    "source_types": [
+      "linear"
+    ],
+    "question": "In the proposal for an anchor-based trace drilldown panel that pins a span or request correlation, what is the MVP limitation on how many anchors can be pinned in a workspace?",
+    "expected_doc_ids": [
+      "dsid_1a40ab782f8b4d80929a9668462912e2"
+    ],
+    "gold_answer": "The MVP is limited to a single anchored span or correlation ID per workspace.",
+    "answer_facts": [
+      "In the MVP, only one anchor can be pinned per workspace",
+      "The single pinned anchor in the MVP can be either an anchored span or a correlation ID"
+    ]
+  },
+  {
+    "question_id": "qst_0091",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "In the key rotation runbook, what is the recommended default rotation interval for per-tenant key encryption keys used to wrap data keys?",
+    "expected_doc_ids": [
+      "dsid_9eda2ec9cbda4188936246d888df1d0b"
+    ],
+    "gold_answer": "The runbook recommends rotating per-tenant Key-Encryption Keys (KEKs) every 6-12 months (with automated DEK rewraps during low-traffic windows).",
+    "answer_facts": [
+      "The runbook recommends rotating per-tenant key encryption keys used to wrap data keys every 6 to 12 months."
+    ]
+  },
+  {
+    "question_id": "qst_0098",
+    "question_type": "basic",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "In the MedSecure logging and PII redaction POC email thread, what method did Redwood propose for pseudonymizing trace or request IDs so correlation works within a tenant but not across customers?",
+    "expected_doc_ids": [
+      "dsid_c23a3d9d049d4fe79acf83653b564e0b"
+    ],
+    "gold_answer": "Redwood proposed per-tenant deterministic pseudonymization: each tenant gets a unique KMS-wrapped salt, and trace/request IDs are transformed using HMAC-SHA256 with that salt (then truncated to 16 bytes and stored as base64) so IDs correlate within a tenant but not across customers.",
+    "answer_facts": [
+      "Redwood proposed per-tenant deterministic pseudonymization for trace or request IDs so they correlate within a tenant but not across customers.",
+      "Each tenant would have a unique KMS-wrapped salt used for the pseudonymization.",
+      "Trace or request IDs would be transformed using HMAC-SHA256 with the tenant salt, then truncated to 16 bytes and stored as base64."
+    ]
+  },
+  {
+    "question_id": "qst_0111",
+    "question_type": "basic",
+    "source_types": [
+      "linear"
+    ],
+    "question": "What are the acceptance thresholds for rerank performance in the mini-bundle unified inference API, including the required top-1 precision and the P95 latency limit?",
+    "expected_doc_ids": [
+      "dsid_bc47b415ef06458098e0c7a76a7e588c"
+    ],
+    "gold_answer": "The rerank acceptance criteria require top-1 precision of at least 88% on the benchmark set, with P95 latency no greater than 220 ms in the hosted region.",
+    "answer_facts": [
+      "The rerank acceptance criteria require top-1 precision of at least 88% on the benchmark set",
+      "The rerank acceptance criteria require P95 latency no greater than 220 ms in the hosted region"
+    ]
+  },
+  {
+    "question_id": "qst_0112",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "In the proposed small business token pricing tiers, what is the monthly included token allowance for the plan priced at $25 per month?",
+    "expected_doc_ids": [
+      "dsid_d85fcb5f989b44f8a51723a07be79e45"
+    ],
+    "gold_answer": "The $25/month plan (Builder) includes 10 million tokens per month.",
+    "answer_facts": [
+      "The $25 per month plan includes 10 million tokens per month."
+    ]
+  },
+  {
+    "question_id": "qst_0122",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "Which GPU cluster or pool was flagged as having relatively low average usage but high churn, making its free capacity unreliable during a specific morning UTC window?",
+    "expected_doc_ids": [
+      "dsid_89e9c8a4822b471a8e132d6c2b188b80"
+    ],
+    "gold_answer": "APAC-eu1-pool-A was flagged for low average utilization (about 47%) but high entropy (0.72), meaning its headroom is unreliable due to churn during roughly 09:00-13:00 UTC.",
+    "answer_facts": [
+      "APAC-eu1-pool-A was flagged as having relatively low average usage but high churn",
+      "APAC-eu1-pool-A had low average utilization of about 47 percent",
+      "APAC-eu1-pool-A had high entropy of 0.72 indicating churn",
+      "APAC-eu1-pool-A had unreliable headroom or free capacity during roughly 09:00 to 13:00 UTC"
+    ]
+  },
+  {
+    "question_id": "qst_0127",
+    "question_type": "basic",
+    "source_types": [
+      "github"
+    ],
+    "question": "What is the phased rollout plan for the change that smooths dedicated autoscaling signals and adds an advisory gateway-to-controller backpressure mechanism?",
+    "expected_doc_ids": [
+      "dsid_dc9df99fcfd64f5f89791781b699610c"
+    ],
+    "gold_answer": "The rollout is staged: (1) ship feature-gated off by default, (2) enable on Canary Dedicated clusters for 48 hours, (3) enable for opt-in customers via a console toggle, and (4) turn it on by default after two weeks of stable metrics.",
+    "answer_facts": [
+      "The rollout is staged in four phases",
+      "Phase 1 ships the change feature-gated and off by default",
+      "Phase 2 enables the change on Canary Dedicated clusters for 48 hours",
+      "Phase 3 enables the change for opt-in customers via a console toggle",
+      "Phase 4 turns the change on by default after two weeks of stable metrics"
+    ]
+  },
+  {
+    "question_id": "qst_0130",
+    "question_type": "basic",
+    "source_types": [
+      "hubspot"
+    ],
+    "question": "What latency goals did the founder of Birch Branch Apps mention for short in-app chat responses during their early discovery call?",
+    "expected_doc_ids": [
+      "dsid_7e3d8cd8246142a0b803eddffbeaed87"
+    ],
+    "gold_answer": "Connor said they're targeting about 200-400 ms median latency for short chat turns, with p95 under 800 ms, and that they could start at around a 500 ms median during the trial.",
+    "answer_facts": [
+      "Connor mentioned a target median latency of about 200-400 ms for short in-app chat turns",
+      "Connor mentioned a target p95 latency under 800 ms for short in-app chat turns",
+      "Connor said they could start at around a 500 ms median latency during the trial"
+    ]
+  },
+  {
+    "question_id": "qst_0134",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "What was the suspected root cause behind the brief p99 latency spikes on the hosted chat inference route during small burst traffic?",
+    "expected_doc_ids": [
+      "dsid_b9542668ae9b4163a932e4d16d26cd42"
+    ],
+    "gold_answer": "The leading suspicion was a KV-cache eviction storm-likely triggered by an eviction-boundary bug where a single long-context request causes aggressive shard invalidation, dropping cache hit-rate and forcing expensive cold-start decoding. This tail-latency spike may be compounded by bursty tiny micro-batches and occasional GPU memory fragmentation stalls on a worker.",
+    "answer_facts": [
+      "The suspected root cause of the brief p99 latency spikes was a KV-cache eviction storm on the hosted chat inference route during small burst traffic.",
+      "The KV-cache eviction storm was believed to be triggered by an eviction-boundary bug where a single long-context request causes aggressive shard invalidation, reducing cache hit rate and forcing expensive cold-start decoding."
+    ]
+  },
+  {
+    "question_id": "qst_0139",
+    "question_type": "basic",
+    "source_types": [
+      "hubspot"
+    ],
+    "question": "What false positive threshold did the prospect set for suggested code review comments in the evaluation criteria for their PR review assistant POC?",
+    "expected_doc_ids": [
+      "dsid_9f92a42dc8d24c93a0a696a0727063b9"
+    ],
+    "gold_answer": "They set a target of keeping the false-positive rate on suggested review comments below 8%.",
+    "answer_facts": [
+      "The prospect set a target false positive rate for suggested code review comments below 8%."
+    ]
+  },
+  {
+    "question_id": "qst_0155",
+    "question_type": "basic",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "What are the lifecycle states and key transitions for the edge adapter service that registers with a control plane and can fall back to hosted inference?",
+    "expected_doc_ids": [
+      "dsid_cb89198715bc4be5b363a0d052f9407b"
+    ],
+    "gold_answer": "The adapter's lifecycle states are INIT (boot/verify dependencies), REGISTERING (attempting control-plane join), ACTIVE (serving local traffic), DRAINING (stop new sessions and finish existing), DEGRADED (resource failure; limited service and/or redirected to hosted), and RETIRED (operator shutdown). Key transitions are INIT → REGISTERING → ACTIVE; ACTIVE → DRAINING (operator/rollout) → RETIRED; any state → DEGRADED on resource failure; and DEGRADED → ACTIVE after recovery.",
+    "answer_facts": [
+      "The edge adapter lifecycle states include INIT, REGISTERING, ACTIVE, DRAINING, DEGRADED, and RETIRED.",
+      "A key transition sequence is INIT to REGISTERING to ACTIVE.",
+      "Another key transition sequence is ACTIVE to DRAINING to RETIRED.",
+      "The transition from ACTIVE to DRAINING can be triggered by an operator action or a rollout.",
+      "Any lifecycle state can transition to DEGRADED on a resource failure.",
+      "In the DEGRADED state, the service provides limited service and or redirects traffic to hosted inference.",
+      "After recovery, the service can transition from DEGRADED back to ACTIVE."
+    ]
+  },
+  {
+    "question_id": "qst_0182",
+    "question_type": "semantic",
+    "source_types": [
+      "linear"
+    ],
+    "question": "During a failover between two active locations, what is the default time window where a short-lived resume credential is accepted on the destination before doing full authentication again?",
+    "expected_doc_ids": [
+      "dsid_d9ca33382713461aa726403f8ff7dea0"
+    ],
+    "gold_answer": "The default token-grace window is 45 seconds, during which a valid resume token is accepted on the destination region before full authentication revalidation.",
+    "answer_facts": [
+      "The default token grace window during failover is 45 seconds.",
+      "During this 45 second window, a valid short lived resume credential is accepted on the destination region before full authentication is performed again."
+    ]
+  },
+  {
+    "question_id": "qst_0184",
+    "question_type": "semantic",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "When is the 60 to 90 minute technical deep dive scheduled with the healthcare client about running model serving inside their own isolated network, and what is the time window in Pacific time?",
+    "expected_doc_ids": [
+      "dsid_74cd6ebda84547e2a534f8f6d1b49739"
+    ],
+    "gold_answer": "The 60-90 minute technical deep dive (private hosting architecture review) is scheduled for Tuesday, October 24, 2028, from 10:00 to 11:15 AM Pacific Time.",
+    "answer_facts": [
+      "The 60 to 90 minute technical deep dive is scheduled for Tuesday, October 24, 2028.",
+      "The technical deep dive is scheduled from 10:00 AM to 11:15 AM Pacific Time."
+    ]
+  },
+  {
+    "question_id": "qst_0197",
+    "question_type": "semantic",
+    "source_types": [
+      "confluence"
+    ],
+    "question": "During a major production outage, what is the prescribed sequence of actions for the first 60 to 90 minutes, from opening the live coordination call through confirming the service is healthy again?",
+    "expected_doc_ids": [
+      "dsid_25b0de9bfa854d3c9acfa961555c9d45"
+    ],
+    "gold_answer": "Follow the Ten-Step Restoration Sprint: (1) Acknowledge the alert and open the incident bridge (Zoom/Meet), create the incident channel (#inc-xxxx), and post initial status (0-5m). (2) Perform quick impact triage by confirming affected services via dashboards and classifying scope (regional/global; data/control plane), then produce a short impact statement (5-10m). (3) Stabilize traffic using graduated controls (rate limits, routing/traffic division to healthy regions) and, where available, fall back to lighter model variants or reduced sequence-length modes (10-20m). (4) Execute a hotfix window by applying validated, small, reversible mitigations from the relevant service runbooks and document all changes in the incident channel (20-40m). (5) Validate restoration by running synthetic probes and verifying p95/p99 latency and error rates are returning to baseline, capturing pre/post metrics and commands used (30-50m).",
+    "answer_facts": [
+      "The prescribed sequence is called the Ten-Step Restoration Sprint.",
+      "Within 0 to 5 minutes, acknowledge the alert, open the incident bridge call (Zoom or Meet), create the incident channel (for example, #inc-xxxx), and post an initial status update.",
+      "Within 5 to 10 minutes, perform quick impact triage by confirming affected services via dashboards, classifying scope (regional vs global and data plane vs control plane), and producing a short impact statement.",
+      "Within 10 to 20 minutes, stabilize traffic using graduated controls such as rate limits and routing or dividing traffic to healthy regions, and where available fall back to lighter model variants or reduced sequence-length modes.",
+      "Within 20 to 40 minutes, execute a hotfix window by applying validated, small, reversible mitigations from the relevant service runbooks and document all changes in the incident channel.",
+      "Within 30 to 50 minutes, validate restoration by running synthetic probes, verifying p95 and p99 latency and error rates are returning to baseline, and capturing pre and post metrics and the commands used."
+    ]
+  },
+  {
+    "question_id": "qst_0201",
+    "question_type": "semantic",
+    "source_types": [
+      "slack"
+    ],
+    "question": "During the Feb 14, 2026 APAC region outage where vector generation requests intermittently failed with server errors due to a cache layer getting overloaded by a scheduled warmup task, what immediate mitigation did the oncall apply to reduce the cascading retries across downstream nodes?",
+    "expected_doc_ids": [
+      "dsid_96e315a4f8644c8bbafe05c2e0c0b775"
+    ],
+    "gold_answer": "The oncall flipped the model-cache service circuit breaker to a \"soft\" state (via the admin API) to reduce fanout to downstream slow nodes and cut the retry storm.",
+    "answer_facts": [
+      "The oncall changed the model-cache service circuit breaker to a soft state",
+      "The circuit breaker was flipped via the admin API",
+      "The purpose of flipping the circuit breaker was to reduce fanout to downstream slow nodes and cut the retry storm"
+    ]
+  },
+  {
+    "question_id": "qst_0211",
+    "question_type": "semantic",
+    "source_types": [
+      "jira"
+    ],
+    "question": "In our hosted chat streaming, a corporate gateway forces the stream into a polling style connection and after a reconnect the assistant reply consistently loses the last couple sentences and the final completion status never arrives; what is the recommended short term mitigation for customers until a server side fix is deployed?",
+    "expected_doc_ids": [
+      "dsid_23438eef0a4c47f1a8921f4a74353a2b"
+    ],
+    "gold_answer": "Until the server-side fix is rolled out, customers should either enable direct SSE passthrough for the hosted API endpoints (so the gateway doesn't downgrade to long-polling) or increase the proxy/gateway keepalive timeout to at least 60 seconds to avoid the reconnect that triggers truncation and missing finish metadata.",
+    "answer_facts": [
+      "Short term mitigation is to enable direct SSE passthrough for the hosted API endpoints so the corporate gateway does not downgrade the stream to long polling",
+      "Alternative short term mitigation is to increase the proxy or gateway keepalive timeout to at least 60 seconds to avoid the reconnect that causes truncated assistant output and missing final completion status metadata"
+    ]
+  },
+  {
+    "question_id": "qst_0228",
+    "question_type": "semantic",
+    "source_types": [
+      "jira"
+    ],
+    "question": "On Windows ARM tablets in our SF office, why does switching between the two WiFi bands make our always-on VPN still show connected but suddenly stop reaching private 10.x services until a reboot, with routes preferring the wrong network after the handoff?",
+    "expected_doc_ids": [
+      "dsid_e20c31eb5466411ab6c7be17d08d02f5"
+    ],
+    "gold_answer": "Because during 2.4→5GHz roaming on the Surface Pro ARM devices, Windows (via the Qualcomm Wi-Fi NDIS driver) recalculates and flips the Wi-Fi interface metric, and the AP controller can transiently reassign the client to the guest VLAN. That combination makes the 10.10.0.0/16 split-tunnel routes get preferred via the lower-metric physical interface/gateway on the guest VLAN, so WireGuard still shows an active handshake but traffic to private 10.x services is sent out the wrong network until a reboot or metric/route reset.",
+    "answer_facts": [
+      "During 2.4 GHz to 5 GHz roaming on the Surface Pro ARM devices, Windows (via the Qualcomm Wi-Fi NDIS driver) can recalculate and flip the Wi-Fi interface metric.",
+      "During the band handoff, the AP controller can transiently reassign the client to the guest VLAN.",
+      "The metric flip plus guest VLAN reassignment can cause split-tunnel routes for 10.10.0.0/16 (and thus private 10.x services) to be preferred via the lower-metric physical Wi-Fi interface and its gateway on the guest VLAN instead of the VPN.",
+      "WireGuard can still show an active connection/handshake even while traffic to private 10.x services is being sent out the wrong network due to route preference.",
+      "Connectivity to private 10.x services does not recover until a reboot or an interface metric/route reset corrects the route selection."
+    ]
+  },
+  {
+    "question_id": "qst_0231",
+    "question_type": "semantic",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "For the healthcare client contract review about sending patient records through our connector into the vendor platform, what is the promised retention duration for ingestion related audit traces and the default way customers can obtain exports?",
+    "expected_doc_ids": [
+      "dsid_5f46d65ae298435889c524bf559f4948"
+    ],
+    "gold_answer": "Redwood commits to a 12-month retention for ingestion/audit traces. For exports, they will provide monthly exports by default (with additional ad-hoc exports available on request, typically within 5 business days).",
+    "answer_facts": [
+      "Redwood commits to a 12-month retention period for ingestion related audit traces.",
+      "By default, customers can obtain exports through monthly exports provided by Redwood."
+    ]
+  },
+  {
+    "question_id": "qst_0247",
+    "question_type": "semantic",
+    "source_types": [
+      "fireflies"
+    ],
+    "question": "In the partner sales planning call between a vendor and an ISV, what were the concrete due dates in late December for each side to send the pilot inputs and the vendor deliverables?",
+    "expected_doc_ids": [
+      "dsid_cc2f84330d014d03b8c49f8e92063b07"
+    ],
+    "gold_answer": "Orbital (the ISV) committed to send the pilot inputs-target account list, topology, and sample prompts-by 12/22. Redwood (the vendor) committed to send the co-sell one-pager and pricing spreadsheet by 12/23, and to deliver benchmark results by 12/29.",
+    "answer_facts": [
+      "Orbital (the ISV) committed to send the pilot inputs (target account list, topology, and sample prompts) by 12/22.",
+      "Redwood (the vendor) committed to send the co-sell one-pager and pricing spreadsheet by 12/23.",
+      "Redwood (the vendor) committed to deliver benchmark results by 12/29."
+    ]
+  },
+  {
+    "question_id": "qst_0256",
+    "question_type": "semantic",
+    "source_types": [
+      "jira"
+    ],
+    "question": "During a gradual rollout of a new large model on a single production tenant in early March 2026, some sessions that were supposed to stay on a customer-specified version briefly got routed to a cheaper compressed build, causing worse answers without any server error spike. What was the immediate mitigation applied at the request routing layer to prevent this kind of misrouting when a version lock is provided?",
+    "expected_doc_ids": [
+      "dsid_df40f9a66b914f29839322d19f8922bb"
+    ],
+    "gold_answer": "They hotfixed the edge route-resolver to enforce the pin header at selection time: if a request includes an explicit model pin, the router rejects any fallback variant whose tokenizer family doesn't match the pinned model (preventing routing to the quantized q4 build when the pin is provided).",
+    "answer_facts": [
+      "A hotfix was applied to the edge route-resolver (request router).",
+      "The hotfix enforced the model pin header during model selection.",
+      "When a request includes an explicit model pin, the router rejects any fallback variant whose tokenizer family does not match the pinned model (preventing routing to the quantized q4 build when pinned)."
+    ]
+  },
+  {
+    "question_id": "qst_0260",
+    "question_type": "semantic",
+    "source_types": [
+      "fireflies"
+    ],
+    "question": "From a late July 2025 call with a vendor, what was the specific console tuning recommendation for the search route that included both a suggested batch size and a quantization setting?",
+    "expected_doc_ids": [
+      "dsid_9bf09a549d22494c9672ecdd79896878"
+    ],
+    "gold_answer": "In the console's Optimize suggestions panel for the search route, Redwood recommended using a batch size of 8 along with a quantization profile of x4.",
+    "answer_facts": [
+      "The console Optimize suggestions panel for the search route recommended a batch size of 8",
+      "The console Optimize suggestions panel for the search route recommended a quantization profile of x4"
+    ]
+  },
+  {
+    "question_id": "qst_0271",
+    "question_type": "semantic",
+    "source_types": [
+      "jira"
+    ],
+    "question": "How should we handle a short term external engineering team working out of our London site so they can get into the lab and then send two sensitive prototype boards back to the US with proper custody tracking and customs clearance after the week ends?",
+    "expected_doc_ids": [
+      "dsid_db87c0dec8444b1d83b06cbbe725d3a8"
+    ],
+    "gold_answer": "Provision the contractor with a temporary visitor badge for 2026-03-15 to 2026-03-21 (with explicit escort requirements) and ensure their access list/group membership is set so the badge opens the lab doors; allocate the reserved hotdesk and a secure locker with keys/combination coordinated via onsite security. For returning the two encrypted prototype dev boards to the US, collect device serials, part numbers, value, and ECCN/classification, then use Security's chain-of-custody and tamper-evident packaging process and Legal's export templates (commercial invoice and end-user declaration); ship via the pre-approved carrier (DHL Express corporate account) with pickup booked for 2026-03-22 and all customs/export documents attached, and upload scanned export docs and shipment confirmation afterward.",
+    "answer_facts": [
+      "Provide the contractors with temporary visitor badges for the duration of the London site visit, with explicit escort requirements.",
+      "Ensure the contractors are on the correct access list or group membership so their badges open the lab doors.",
+      "Allocate a reserved hotdesk for the visiting team.",
+      "Provide a secure locker for the visiting team and coordinate the locker keys or combination via onsite security.",
+      "Before shipping the two prototype boards to the US, collect device serial numbers, part numbers, declared value, and ECCN or export classification.",
+      "Use Securitys chain-of-custody process and tamper-evident packaging for the prototype boards.",
+      "Use Legals export documentation templates, including a commercial invoice and an end-user declaration.",
+      "Ship the boards via a pre-approved carrier account, specifically the DHL Express corporate account.",
+      "Attach all required customs and export documents to the shipment.",
+      "After shipment, upload scanned export documents and the shipment confirmation."
+    ]
+  },
+  {
+    "question_id": "qst_0284",
+    "question_type": "semantic",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "What phone number did the recruiter provide for the frontend engineering candidate so the interviewers could reach her quickly if she was running late?",
+    "expected_doc_ids": [
+      "dsid_497e2620f4ab45f29db9aa4193cf9e2b"
+    ],
+    "gold_answer": "The recruiter provided Priya Rao's phone number as +1 (415) 555-0123 for quick reach if she was running late.",
+    "answer_facts": [
+      "The recruiter provided Priya Rao's phone number as +1 (415) 555-0123 so interviewers could reach her quickly if she was running late."
+    ]
+  },
+  {
+    "question_id": "qst_0289",
+    "question_type": "semantic",
+    "source_types": [
+      "jira"
+    ],
+    "question": "What caused the March 2026 morning spike where a dedicated east coast deployment started cutting off live generated replies mid stream and briefly overcounted usage charges due to retry and double counting behavior?",
+    "expected_doc_ids": [
+      "dsid_5d8045f7d37d41b99605880834c17329"
+    ],
+    "gold_answer": "The spike was caused by a KV prefix cache miss storm in the us-east dedicated pool that drove CPU pressure and triggered a router backpressure safety path, which began resetting long-lived streaming connections (truncating replies). Clients then retried, and an idempotency gap in the billing ingestion/ack pipeline for early-terminated streams led to duplicate acknowledgement events and a brief overcounting of usage charges.",
+    "answer_facts": [
+      "The March 2026 morning spike was caused by a KV prefix cache miss storm in the us-east dedicated pool.",
+      "The cache miss storm drove CPU pressure and triggered a router backpressure safety path.",
+      "The router backpressure safety path reset long-lived streaming connections, cutting off live generated replies mid stream.",
+      "Client retries plus an idempotency gap in the billing ingestion/ack pipeline for early-terminated streams caused duplicate acknowledgement events.",
+      "The duplicate acknowledgement events briefly overcounted usage charges."
+    ]
+  },
+  {
+    "question_id": "qst_0298",
+    "question_type": "semantic",
+    "source_types": [
+      "fireflies"
+    ],
+    "question": "From a partner intro call with a services firm that resells and operates enterprise AI stacks, what was the expected lead time they were told for standing up an isolated customer environment in an EU region when customer key management is required?",
+    "expected_doc_ids": [
+      "dsid_a9d76bcb3bc1475abc9d6f8f83a6eba8"
+    ],
+    "gold_answer": "They were told a Private (isolated) VPC deployment in an EU region typically takes about 2-4 weeks to provision, depending on infrastructure readiness and the KMS/HSM key-management setup.",
+    "answer_facts": [
+      "The expected lead time for standing up an isolated customer environment in an EU region with customer key management required was typically about 2 to 4 weeks.",
+      "The 2 to 4 week provisioning time could vary depending on infrastructure readiness and the KMS or HSM key-management setup."
+    ]
+  },
+  {
+    "question_id": "qst_0302",
+    "question_type": "intra_document_reasoning",
+    "source_types": [
+      "slack"
+    ],
+    "question": "For the 90-day AcmeSec eval, what do they need to send to get Splunk HEC audit log exports wired up, and which internal team members are responsible for wiring the export and sending the pricing quote?",
+    "expected_doc_ids": [
+      "dsid_85482a6b56e747e29edb35ebec10ab67"
+    ],
+    "gold_answer": "To wire up Splunk HEC audit log exports, AcmeSec needs to send their Splunk HEC endpoint and HEC token. Sam (Solutions) is responsible for wiring the HEC export, and Kevin (Sales-Eng) is responsible for sending the pricing quote.",
+    "answer_facts": [
+      "AcmeSec must send their Splunk HEC endpoint and HEC token to wire up Splunk HEC audit log exports.",
+      "Sam from Solutions is responsible for wiring the HEC export.",
+      "Kevin from Sales-Eng is responsible for sending the pricing quote."
+    ]
+  },
+  {
+    "question_id": "qst_0307",
+    "question_type": "intra_document_reasoning",
+    "source_types": [
+      "slack"
+    ],
+    "question": "For the StrataCore joint benchmark on the S100 card, what model and metrics are they benchmarking, and what artifacts will be included in the post run internal results bundle for signoff?",
+    "expected_doc_ids": [
+      "dsid_be03b2f295574a9081065a0500ef605e"
+    ],
+    "gold_answer": "They're benchmarking the rdx-13b model, and StrataCore specifically wants perf-per-watt (perf/W) and throughput on their S100 card. The post-run internal results bundle for signoff will include the telemetry, the SI CSVs, and BIOS snapshots.",
+    "answer_facts": [
+      "The StrataCore joint benchmark on the S100 card is benchmarking the rdx-13b model.",
+      "StrataCore wants the benchmark metrics perf-per-watt (perf/W) and throughput on the S100 card.",
+      "The post-run internal results bundle for signoff will include telemetry, SI CSVs, and BIOS snapshots."
+    ]
+  },
+  {
+    "question_id": "qst_0335",
+    "question_type": "intra_document_reasoning",
+    "source_types": [
+      "gmail"
+    ],
+    "question": "For the StellarNow executive briefing to align on the mutual action plan, who is the customer executive sponsor and what time window was ultimately confirmed for the meeting?",
+    "expected_doc_ids": [
+      "dsid_29fbaa51102242e5a1efe670e7214591"
+    ],
+    "gold_answer": "The customer executive sponsor is Tanya Bennett (CPO), and the executive briefing was ultimately confirmed for Tue, Jul 7, 2026 from 3:00-3:45pm PDT.",
+    "answer_facts": [
+      "The customer executive sponsor is Tanya Bennett (CPO).",
+      "The executive briefing meeting time window was ultimately confirmed for Tue, Jul 7, 2026 from 3:00 to 3:45pm PDT."
+    ]
+  },
+  {
+    "question_id": "qst_0340",
+    "question_type": "intra_document_reasoning",
+    "source_types": [
+      "slack"
+    ],
+    "question": "For the private customer collector debug bundle upload 403 escalation, what support ticket number is being updated and what request ID should be included if escalating to infra?",
+    "expected_doc_ids": [
+      "dsid_402f0ac3cd174f30b3a306c2e4def472"
+    ],
+    "gold_answer": "They're updating support ticket #SUP-4219, and if escalating to infra they should include request ID req-2026-11-07-9a12b3c4.",
+    "answer_facts": [
+      "The support ticket being updated is SUP-4219.",
+      "If escalating to infra, include request ID req-2026-11-07-9a12b3c4."
+    ]
+  },
+  {
+    "question_id": "qst_0344",
+    "question_type": "project_related",
+    "source_types": [
+      "confluence",
+      "github",
+      "jira"
+    ],
+    "question": "Do we need to recalculate or annotate Dedicated throughput SLO compliance for streaming-heavy deployments before the streaming double-counting fix, and how should Support handle any credit requests tied to that period?",
+    "expected_doc_ids": [
+      "dsid_e33c122264214846a8b7df7701d31482",
+      "dsid_409618a3958944f9b78362ed7e01bb33",
+      "dsid_a5a5235d973e421c870e11ceea4887ed",
+      "dsid_4b2ac6984bdf4737a18520e158b04453"
+    ],
+    "gold_answer": "Don't do an automatic backfill/recalculation of Dedicated throughput SLO compliance for the pre-PR-19422 period; instead, annotate any SLO reports/dashboards spanning that boundary because streaming workloads could have inflated tokens/sec (masking real misses). If a customer requests credits tied to that period, Support should not pre-approve; gather the impact window/deployment/tier, engage SRE/Observability to validate the breach using corrected accounting (prefer finalized usage completion tokens rather than the old streaming counter), confirm exclusions, then run the standard credit-review/approval workflow (Product entitlement check + Finance/Legal as needed) and communicate the decision.",
+    "answer_facts": [
+      "Do not automatically backfill or recalculate Dedicated throughput SLO compliance for the pre-PR-19422 period.",
+      "Annotate SLO reports or dashboards that span the pre-PR-19422 boundary.",
+      "Streaming-heavy workloads before the fix could have inflated tokens per second and masked real SLO misses.",
+      "If a customer requests credits for that period, Support should not pre-approve the request.",
+      "Support should gather the impact window, deployment, and tier details for any credit request tied to that period.",
+      "Support should engage SRE or Observability to validate whether a breach occurred using corrected accounting.",
+      "For validation, prefer finalized usage completion tokens rather than the old streaming counter.",
+      "Support should confirm any applicable exclusions before proceeding with credits.",
+      "Support should run the standard credit review and approval workflow, including a product entitlement check and involving Finance or Legal as needed.",
+      "Support should communicate the final credit decision to the customer."
+    ]
+  },
+  {
+    "question_id": "qst_0359",
+    "question_type": "project_related",
+    "source_types": [
+      "confluence",
+      "github",
+      "jira",
+      "linear"
+    ],
+    "question": "Can you reconcile the current public error contract for data residency policy blocks across the ADR, the gateway implementation, and the PM requirements, and confirm the exact HTTP status and error.code/subcode fields SDKs should key off of?",
+    "expected_doc_ids": [
+      "dsid_617d538c79334f4b9ddfd5c50c05ee4b",
+      "dsid_ae455bffe226412c9973991ef2d34a72",
+      "dsid_d67b4ea2d8834799ae617b1ccddf1f6e",
+      "dsid_2d0330be987e4163bfd9c42c69bc1e40",
+      "dsid_5b0c65ca162a43a0938bebabe9b1d53f",
+      "dsid_0bebeaedbe794ec38ae1d6f4ddd5c2b6"
+    ],
+    "gold_answer": "Canonical public contract remains ADR-022: residency policy blocks return HTTP 409 Conflict and use the standard error envelope with error.code=\"residency_policy_violation\". SDKs should key primarily off error.code==\"residency_policy_violation\" (and 409) and then branch on error.subcode in {\"region_not_allowed\",\"primary_region_unavailable\",\"policy_misconfigured\"}; if subcode is missing, treat it as a generic residency_policy_violation and do not retry by default (except primary_region_unavailable may be retried with backoff without cross-region reroute).\n\nGateway enforcement is expected to emit the ADR-022 shape/status for both streaming and non-streaming requests (409 returned before any streaming bytes; if a stream has already started, it must terminate with a final structured error event rather than downgrading to a generic 5xx).\n\nPM requirements introduced alternate top-level residency codes (e.g. \"residency_region_not_allowed\" and \"residency_cross_region_fallback_blocked\") and earlier gateway drafts referenced other variants; these should be reconciled to the ADR by keeping a single top-level error.code (\"residency_policy_violation\") and expressing the specific reason via subcode (region_not_allowed for targeted/outside allowed set, primary_region_unavailable for fallback-not-permitted/capacity cases, policy_misconfigured for invalid policy state). For robustness during rollout, SDKs may also treat any of the PM/gateway variant residency codes as equivalent to residency_policy_violation and map them onto the same ResidencyPolicyViolationError surface.",
+    "answer_facts": [
+      "Canonical public contract is ADR-022 for data residency policy blocks.",
+      "Residency policy blocks return HTTP 409 Conflict.",
+      "Residency policy blocks use the standard error envelope with error.code set to residency_policy_violation.",
+      "SDKs should key primarily off error.code == residency_policy_violation and the 409 status.",
+      "SDKs should branch on error.subcode values region_not_allowed, primary_region_unavailable, or policy_misconfigured.",
+      "If error.subcode is missing, SDKs should treat it as a generic residency_policy_violation and not retry by default.",
+      "primary_region_unavailable may be retried with backoff but without cross-region reroute.",
+      "Gateway enforcement should emit the ADR-022 status and error shape for both streaming and non-streaming requests.",
+      "For streaming, 409 should be returned before any streaming bytes; if streaming has started, the stream should terminate with a final structured error event rather than a generic 5xx.",
+      "PM and earlier gateway drafts introduced alternate top-level residency error codes such as residency_region_not_allowed and residency_cross_region_fallback_blocked.",
+      "Those alternate residency codes should be reconciled by keeping the single top-level error.code residency_policy_violation and expressing the specific reason via error.subcode.",
+      "During rollout, SDKs may treat PM or gateway variant residency codes as equivalent to residency_policy_violation and map them to the same ResidencyPolicyViolationError surface."
+    ]
+  },
+  {
+    "question_id": "qst_0365",
+    "question_type": "project_related",
+    "source_types": [
+      "confluence",
+      "github",
+      "google_drive",
+      "linear",
+      "slack"
+    ],
+    "question": "Fast tier p99 is regressing in canary, what SLO targets and abort criteria apply and what rollback steps should we take? Which dashboards and reason codes should we use to confirm whether admission control or requeue behavior is causing it.",
+    "expected_doc_ids": [
+      "dsid_b01c12d7b75240c6a712313d764bd8a7",
+      "dsid_e5a26c404092453ab2ce88abc76d2ebf",
+      "dsid_db9c549c8c1740778e29b4351689b9c5",
+      "dsid_4b145e62988d40bab07d2bc3e66206a0",
+      "dsid_b78080193f474c3b99811541b7be74d3",
+      "dsid_4680a1c924c24f0b9369809e0038ea31",
+      "dsid_99c13a4a518442b1819aa5cf02a52f3f",
+      "dsid_105c8412280b4fe9abddec455c092216",
+      "dsid_9291e4abdec54e108c37f0c0918f5972"
+    ],
+    "gold_answer": "Fast tier SLO targets (reference workload envelope: p95 prompt tokens <= 2,048; p95 completion tokens <= 1,024; within per-model capacity guidance; non-streaming normalized at prompt=512/completion=256): streaming TTFT p99 900ms (p95 450ms); streaming inter-token latency p99 60ms/token (p95 35ms/token); non-streaming E2E p99 2.80s (p95 1.60s, p50 0.85s). (For context only: standard TTFT p99 1,200ms and E2E p99 3.80s; cost-efficient TTFT p99 2,000ms and E2E p99 7.00s.)\n\nCanary abort / rollback criteria (runtime-1.22 rollout checklist): SEV-0 immediate kill switch if fast tier p99 latency regresses >= +25% vs baseline for 30 minutes in any canary region for top-3 models OR any single enterprise priority route; or 5xx >= 2x baseline for 15 minutes; or timeouts/cancellations >= 2x baseline for 15 minutes; or runaway/monotonic queue depth growth for >10 minutes with no recovery and admission control not stabilizing; or metric series cardinality above agreed cap for >10 minutes / ingestion cost spike to paging threshold. SEV-1 pause rollout + revert canary if standard tier p95 regresses >= +15% for 60 minutes; or streaming TTFT regresses >= +20% for 30 minutes; or increased 429/503 due to backpressure without corresponding improvement in tail latency; or Dedicated precedence bug is customer-impacting and reproducible.\n\nRollback steps (do scoped first if localized): 1) Scoped rollback: disable tiered defaults for the specific region and/or model_family and/or route (or Dedicated tenant) that is regressing; if only fast tier is problematic, force standard tier only for that scope as an intermediate mitigation. 2) If impact is broad or unclear, flip the global kill switch in control plane: tiered_batching_defaults_enabled=false to revert to legacy/previous batching behavior (propagates within the normal config window). 3) Validate rollback: confirm profile/tier selection telemetry shifts from tiered defaults to legacy/disabled (reason codes move away from tier_default_applied / tier_default and toward legacy/disabled modes), then allow ~10-20 minutes for queues to drain and confirm p99 and queue-wait histograms trend back toward baseline; confirm error rates (5xx, 429/503, timeouts/cancellations) normalize.\n\nDashboards to use (on-call path): start with \"Tiered Batching: Executive Overview\" for per-tier latency percentiles (streaming TTFT and decode token latency / ITL, and non-streaming request latency) plus queue health, batching efficiency, overload/admission signals, and reason-code distribution. For rollout deltas use \"Tiered Batching: Rollout / Canary Health\" (canary vs control p99/p95 deltas by tier, error deltas, telemetry cardinality guard). For root cause use \"Tiered Batching: Scheduler Deep Dive\" (prefill vs decode service time, max-wait budget utilization, head-of-line blocking / starvation indicators, continuous batching cycle time). If Dedicated/precedence is suspected, use the restricted \"Tiered Batching: Dedicated Overrides and Precedence\" dashboard.\n\nReason codes and metrics to distinguish admission control vs requeue behavior:\n- Admission control / overload driven: look for elevated redwood_scheduler_admission_reject_total with reason in {overload, queue_full, max_wait_exceeded, policy_denied} and for redwood_scheduler_overload_mode_active toggling to 1; correlate with increased 429/503 and/or drops in accepted RPS. In profile selection, expect selection reason_code shifting toward overload_mode or fallback_variant. Also check tier_source / tier_effective to confirm the tier did not silently change (tier_source should remain default/route_policy/customer_override rather than compatibility_fallback).\n- Requeue / scheduler loop driven (self-inflicted tail): p99 regresses while p50/p95 are stable, queue depth may be modest, but queue-wait percentiles and long-tail queue age increase; in logs/traces and scheduler events look for repeated requeue decisions with reasons like WAIT_BUDGET_EXCEEDED and PREFILL_BATCH_LOCKED (and any fast-tier deadline boost / starvation guard triggers if enabled). In this case admission_reject_total may stay low while queue_wait_seconds_bucket p99/p95 worsens and TTFT p99 inflates. Correlate with batching panels (batch tokens, batch size, fill ratio) and prefill lock / prefill duration indicators in Deep Dive to see if long-prefill batches are monopolizing the prefill lane.\n\nProfile selection explainability counters to anchor investigation: redwood_batching_profile_selected_total grouped by tier and reason_code (tier_default, route_policy, customer_override, model_constraint, overload_mode, fallback_variant) plus the rollout checklist reason codes used in 1.22 for precedence/fallback auditing (tier_default_applied, route_policy_override, dedicated_tenant_override, model_constraint_fallback, overload_mode_enabled, streaming_protection_applied, guardrail_clamp). Use these to confirm whether the fast tier is actually being applied and whether a fallback/overload profile is being selected during the regression window.",
+    "answer_facts": [
+      "Fast tier streaming TTFT SLO target is p99 900 ms (p95 450 ms).",
+      "Fast tier streaming inter-token latency SLO target is p99 60 ms per token (p95 35 ms per token).",
+      "Fast tier non-streaming end-to-end latency SLO target is p99 2.80 s (p95 1.60 s, p50 0.85 s).",
+      "Canary SEV-0 abort criterion is to trigger the immediate kill switch if fast tier p99 latency regresses by at least 25 percent versus baseline for 30 minutes in any canary region for the top 3 models or any single enterprise priority route.",
+      "Canary SEV-0 abort criterion is to trigger the immediate kill switch if 5xx errors are at least 2x baseline for 15 minutes.",
+      "Canary SEV-0 abort criterion is to trigger the immediate kill switch if timeouts or cancellations are at least 2x baseline for 15 minutes.",
+      "Canary SEV-0 abort criterion includes runaway or monotonic queue depth growth for more than 10 minutes with no recovery and admission control not stabilizing.",
+      "Canary SEV-1 criterion is to pause rollout and revert canary if standard tier p95 latency regresses by at least 15 percent for 60 minutes.",
+      "Canary SEV-1 criterion is to pause rollout and revert canary if streaming TTFT regresses by at least 20 percent for 30 minutes.",
+      "Rollback step 1 is a scoped rollback by disabling tiered defaults for the specific region and or model family and or route (or Dedicated tenant) that is regressing.",
+      "If only fast tier is problematic, an intermediate mitigation is to force standard tier only for the affected scope.",
+      "Rollback step 2 is to flip the global control plane kill switch tiered_batching_defaults_enabled=false to revert to legacy batching behavior.",
+      "Rollback validation includes confirming profile or tier selection telemetry shifts away from tier_default_applied or tier_default toward legacy or disabled modes.",
+      "Rollback validation includes allowing about 10 to 20 minutes for queues to drain and confirming p99 latency and queue-wait histograms return toward baseline and error rates normalize.",
+      "Primary dashboard to start with is Tiered Batching: Executive Overview for per-tier latency percentiles, queue health, overload or admission signals, and reason-code distribution.",
+      "For rollout deltas and canary versus control comparisons use Tiered Batching: Rollout / Canary Health.",
+      "For root cause analysis use Tiered Batching: Scheduler Deep Dive.",
+      "If Dedicated or precedence behavior is suspected use Tiered Batching: Dedicated Overrides and Precedence.",
+      "To confirm admission control or overload driven issues, look for elevated redwood_scheduler_admission_reject_total with reasons such as overload, queue_full, max_wait_exceeded, or policy_denied and correlate with increased 429 or 503 and or reduced accepted RPS.",
+      "To confirm admission control involvement, check redwood_scheduler_overload_mode_active toggling to 1 and expect profile selection reason_code to shift toward overload_mode or fallback_variant.",
+      "To confirm whether tier selection changed during the incident, check tier_source and tier_effective (tier_source should remain default, route_policy, or customer_override rather than compatibility_fallback).",
+      "To confirm requeue or scheduler loop driven tail latency, look for p99 regression with relatively stable p50 and p95, modest queue depth but worse long-tail queue-wait percentiles and increased queue age.",
+      "Requeue-driven behavior can be corroborated by logs or scheduler events showing repeated requeue reasons like WAIT_BUDGET_EXCEEDED and PREFILL_BATCH_LOCKED.",
+      "In requeue-driven cases, redwood_scheduler_admission_reject_total may stay low while queue_wait_seconds_bucket p99 and p95 worsen and TTFT p99 inflates.",
+      "To diagnose requeue-related causes, correlate with batching panels (batch tokens, batch size, fill ratio) and prefill lock or prefill duration indicators in Scheduler Deep Dive.",
+      "Use redwood_batching_profile_selected_total grouped by tier and reason_code (tier_default, route_policy, customer_override, model_constraint, overload_mode, fallback_variant) to confirm whether fast tier is applied or a fallback or overload profile is selected during the regression window."
+    ]
+  },
+  {
+    "question_id": "qst_0367",
+    "question_type": "project_related",
+    "source_types": [
+      "confluence",
+      "gmail",
+      "jira",
+      "slack"
+    ],
+    "question": "For an enterprise ticket like SUP-1842 where streaming disconnects happen in us-east, when should we escalate from a Support bridge to a formal incident and post a status page update, and what customer update cadence and credits wording should we use?",
+    "expected_doc_ids": [
+      "dsid_b632b2d6f86f41c6820e52ae56549a35",
+      "dsid_2dc6ac1e1db14588913165002c062961",
+      "dsid_0b129c86cc6240b088a137d6634eef25",
+      "dsid_85ade33e53334639be778b9c7aabe637",
+      "dsid_d11b935761d94f10911c358aba04f4df",
+      "dsid_8d97d64cfcb14cd3b13589b86b0a0c02",
+      "dsid_51895b7e9f2942898291b66b72886b15",
+      "dsid_b64f6bb160574675932dacbbfaa59965",
+      "dsid_d8f3577836ad4646a404dc043115156d"
+    ],
+    "gold_answer": "Escalate from a Support bridge to a formal incident (#incidents) and open a status page incident when the issue is no longer customer-specific triage and meets any of the comms-alignment criteria (default to YES unless explicitly waived by IC + CS leadership). Concretely, move to #incidents and treat as incident-worthy if any are true: (1) suspected or confirmed multi-customer impact (2+ customers with the same symptom in the same region/model within 60 minutes, or duplicate inbound volume), (2) evidence or strong suspicion of regional/service degradation even if only one enterprise customer reported first, based on telemetry such as streaming resets/truncations >= 0.5% of streams for 10 minutes, 5xx >= 2% for 10 minutes, timeouts >= 1% for 10 minutes, or p95 latency >= 2x baseline for 15 minutes (do not wait for perfect metrics if impact is credible), (3) mitigation requires coordinated on-call action that changes production behavior (rollback, traffic shift, routing/fallback changes, capacity moves) or you need cross-team coordination/comms roles, (4) tier-critical impact (Enterprise/Dedicated/Private) where SLA or credits concerns are expected, or (5) impact persists beyond ~15 minutes without quick mitigation (if uncertain, open a cautious \"Investigating\" status incident). Once in #incidents, keep the Support bridge only for customer-specific coordination and mirror the IC as the source of truth.\n\nCustomer update cadence for Enterprise: if P0, first response within 15 minutes (24/7) and meaningful updates every 30 minutes while active; if P1, first response within 30 minutes (24/7) and updates every 60 minutes while actively mitigating. For any declared incident, mirror the IC/comms lead cadence and always include the next update time; if you are blocked or there is no change, still send a time-based \"still investigating/monitoring, next update at X\" update.\n\nCredits wording: do not promise credits and do not write \"SLA breach\" or any admission of fault. Use: \"If youd like to request service credits per your agreement, were reviewing the incident timeline and observed impact against the applicable SLA terms and can confirm any applicable credits once the impact assessment is finalized.\" For SUP-1842 specifically, if pressed, commit only to a decision timeline: \"Well get back to you by Wednesday, Feb 11.\" Any goodwill credit or credit amount requires CS leadership approval (Jasmine Liu; coordinate via Rachel Kim) and route any contract interpretation to Legal (Sofia Mendes); default credit application is a billing adjustment on the next invoice unless CS leadership explicitly approves mid-cycle.",
+    "answer_facts": [
+      "Escalate from a Support bridge to a formal incident in #incidents and open a status page incident when the issue is no longer customer specific triage and meets comms alignment criteria, defaulting to escalating unless explicitly waived by the Incident Commander and Customer Success leadership.",
+      "Treat the issue as incident worthy if there is suspected or confirmed multi customer impact, such as two or more customers with the same symptom in the same region or model within 60 minutes or a spike in duplicate inbound reports.",
+      "Treat the issue as incident worthy if there is evidence or strong suspicion of regional or service degradation even if only one enterprise customer reported first, based on telemetry.",
+      "Example telemetry thresholds that justify incident escalation include streaming resets or truncations at or above 0.5 percent of streams for 10 minutes, 5xx errors at or above 2 percent for 10 minutes, timeouts at or above 1 percent for 10 minutes, or p95 latency at or above 2x baseline for 15 minutes.",
+      "Do not wait for perfect metrics to escalate if customer impact is credible.",
+      "Treat the issue as incident worthy if mitigation requires coordinated on call action that changes production behavior, such as rollback, traffic shift, routing or fallback changes, or capacity moves, or if cross team coordination and comms roles are needed.",
+      "Treat the issue as incident worthy if the impact is tier critical for Enterprise or Dedicated or Private customers where SLA or credits concerns are expected.",
+      "Treat the issue as incident worthy if impact persists beyond about 15 minutes without quick mitigation, and if uncertain open a cautious Investigating status incident.",
+      "Once in #incidents, keep the Support bridge only for customer specific coordination and use the Incident Commander as the source of truth for updates.",
+      "For Enterprise customer communications, if severity is P0, provide the first response within 15 minutes (24/7) and meaningful updates every 30 minutes while active.",
+      "For Enterprise customer communications, if severity is P1, provide the first response within 30 minutes (24/7) and updates every 60 minutes while actively mitigating.",
+      "For any declared incident, mirror the Incident Commander or comms lead cadence and always include the next update time, even if there is no new information.",
+      "Credits wording should not promise credits and should not state an SLA breach or include admissions of fault.",
+      "Use credits language like: If youd like to request service credits per your agreement, were reviewing the incident timeline and observed impact against the applicable SLA terms and can confirm any applicable credits once the impact assessment is finalized.",
+      "If pressed on credits for a specific ticket, commit only to a decision timeline rather than a credit outcome.",
+      "Any goodwill credit or credit amount requires Customer Success leadership approval.",
+      "Default credit application is a billing adjustment on the next invoice unless Customer Success leadership explicitly approves mid cycle."
+    ]
+  },
+  {
+    "question_id": "qst_0391",
+    "question_type": "constrained",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "In the hosted API incident in late April 2026 where streaming requests started returning 502/504 and non-streaming requests also saw a sharp tail-latency increase, what was the underlying trigger (involving an edge keepalive/connection-TTL change) and what immediate mitigations were used to restore service?",
+    "expected_doc_ids": [
+      "dsid_0b0595a6d39247ada6238d8311b587f8"
+    ],
+    "gold_answer": "It was triggered by an edge configuration change that cut upstream connection keepalive/TTL from 90s to 10s, increasing connection churn and exposing a streaming-proxy TCP write-stall bug that caused 502/504 on streaming and sharp tail-latency for non-streaming. Service was restored by rolling restarting the streaming-proxy fleet to clear stuck buffers, rolling back the edge TTL/keepalive setting to 90s, and applying temporary traffic shaping (soft concurrency limits and rejecting new sessions on overloaded proxies).",
+    "answer_facts": [
+      "The incident was triggered by an edge configuration change that reduced upstream connection keepalive or connection TTL from 90 seconds to 10 seconds.",
+      "Reducing keepalive or TTL increased upstream connection churn.",
+      "The increased connection churn exposed a streaming-proxy TCP write-stall bug, leading to 502 and 504 errors on streaming requests and sharp tail-latency increases on non-streaming requests.",
+      "Service was restored by rolling restarting the streaming-proxy fleet to clear stuck buffers.",
+      "Service was restored by rolling back the edge keepalive or TTL setting from 10 seconds back to 90 seconds.",
+      "Service was restored by applying temporary traffic shaping such as soft concurrency limits and rejecting new sessions on overloaded proxies.",
+      "The answer must not describe the 2026-04-11 incident involving scheduler coalescing, acceptor backoff/hedge loop regressions, or forced KV-lease refresh as the root cause or mitigations.",
+      "The answer must not describe the 2026-04-18 incident where session-checkpoint serialization/compression and synchronous session-store writes caused stalls, nor list mitigations like disabling compression or switching session persistence to best-effort.",
+      "The answer must not describe the March 2026 us-east-1 streaming stall event mitigated by disabling NGINX ingress proxy buffering, changing chunk flush intervals, or per-client rate limiting.",
+      "The answer must not claim the mitigation was primarily manual scaling of model pools or enabling a fallback model variant for /v1/generate (those actions are from a separate watch digest)."
+    ]
+  },
+  {
+    "question_id": "qst_0404",
+    "question_type": "constrained",
+    "source_types": [
+      "confluence"
+    ],
+    "question": "We saw quality regressions after enabling an INT8/mixed-precision variant and suspect KV-cache rounding on long-context requests. What request header can we set as a quick mitigation to bypass the KV cache, and in the dynamic quant handoff policy for the interactive-chat route what minimum KV-cache hit-rate and max sequence length are required before routing to a quant variant?",
+    "expected_doc_ids": [
+      "dsid_ad70fa7335294e2988193e2a6645a5ba",
+      "dsid_8f0301d7b2414031b392da5566f98ce6"
+    ],
+    "gold_answer": "Set the request header X-RW-Cache-Mode: bypass to bypass the KV cache. For the interactive-chat dynamic quant handoff policy, only route to a quant variant when KV-cache hit-rate is at least 60% and the request sequence length is at most 2048 tokens.",
+    "answer_facts": [
+      "Setting the request header X-RW-Cache-Mode: bypass bypasses the KV cache.",
+      "For the interactive-chat dynamic quant handoff policy, routing to a quant variant requires a KV-cache hit-rate of at least 60%.",
+      "For the interactive-chat dynamic quant handoff policy, routing to a quant variant requires the request sequence length to be at most 2048 tokens.",
+      "The answer must not use a different cache-bypass header name (e.g., anything other than X-RW-Cache-Mode: bypass).",
+      "The answer must not claim the interactive-chat route's minimum KV-cache hit-rate is 30% or 0% (those appear for other routes in the routing matrix).",
+      "The answer must not claim the interactive-chat route's max sequence length for quant routing is 8192 or 1024 (those limits belong to other routes in the routing matrix).",
+      "The answer must not substitute general quantization rollback/eval thresholds (RSI, fidelity deltas, etc.) in place of the routing requirements requested."
+    ]
+  },
+  {
+    "question_id": "qst_0407",
+    "question_type": "constrained",
+    "source_types": [
+      "jira"
+    ],
+    "question": "In March 2026, what caused duplicate tool/webhook executions during *streaming* chat retries only when the idempotency key contained non-ASCII characters (e.g., emoji/diacritics) and the request went over HTTP/2 through the edge proxy-and what were the recommended workaround and the server-side fix (including what normalization we applied)?",
+    "expected_doc_ids": [
+      "dsid_f983fca1510e4cf492c0f39a4984d80c"
+    ],
+    "gold_answer": "It was caused by the idempotency key's raw header bytes changing across retries when non-ASCII/composed Unicode was used: different SDKs emitted different Unicode normalization (NFD vs NFC) and the HTTP/2 edge proxy sometimes percent-encoded/folded the header, so the server dedupe store saw two distinct keys and re-executed the tool/webhook. Workaround: avoid non-ASCII in idempotency keys or encode them (e.g., base64/hex) before sending. Server-side fix: canonicalize idempotency keys on ingestion/lookup by normalizing to UTF-8 NFC so NFD/NFC/edge-mutated variants map to the same key.",
+    "answer_facts": [
+      "Duplicate tool/webhook executions happened because idempotency key header bytes changed across streaming chat retries when the key contained non-ASCII or composed Unicode characters.",
+      "Different SDKs emitted different Unicode normalization for the idempotency key (NFD vs NFC), producing different header byte sequences.",
+      "When the request went over HTTP/2 through the edge proxy, the proxy could percent-encode or fold the idempotency header, further changing its raw bytes.",
+      "Because the server deduplication store compared the raw idempotency key bytes, it treated the variants as distinct keys and re-executed the tool/webhook.",
+      "Recommended workaround was to avoid non-ASCII characters in idempotency keys or pre-encode the key (for example base64 or hex) before sending.",
+      "Server-side fix was to canonicalize idempotency keys on ingestion and lookup so NFD, NFC, and edge-mutated variants map to the same key.",
+      "The canonicalization applied was normalization of the idempotency key to UTF-8 NFC.",
+      "The answer must not attribute the duplicates to chunked transfer encoding or an idempotency header being split/folded across chunk boundaries, nor recommend the 'idempotency_in_body=true' workaround (that is a different incident).",
+      "The answer must not claim the duplicates were caused by reusing the same ephemeral idempotency key across a client-side batch (per-batch token reuse under burst streaming load).",
+      "The answer must not claim the issue was due to customers truncating an MD5-based idempotency token, proxy fixed-size header buffers, or proxy case-folding of hex strings, nor recommend sending the full 32-character MD5 as the workaround.",
+      "The answer must not reference webhook delivery retry schedules, SLO targets, HMAC signature verification, or recipient-side Redis/DynamoDB/Postgres dedupe-store guidance from the general webhook guide.",
+      "The answer must not describe the fix as a streaming timebox, idempotent cancel handling, or resume tokens/checkpoints for reconnect; those changes are unrelated to the non-ASCII idempotency key normalization bug."
+    ]
+  },
+  {
+    "question_id": "qst_0414",
+    "question_type": "conflicting_info",
+    "source_types": [
+      "gmail",
+      "jira"
+    ],
+    "question": "INC-9821: was the degraded GPU node an OOM or intermittent driver/kernel launch stalls?",
+    "expected_doc_ids": [
+      "dsid_5611f05242ae4e6b9ae68d3c3e91bd54",
+      "dsid_0c1f1c83e8d44d2fa3a9f6c7b2d7b9f1"
+    ],
+    "gold_answer": "After deeper node telemetry review (2026-09-01), Redwood concluded the degraded GPU instance was primarily experiencing intermittent driver/kernel launch stalls (not a sustained GPU OOM). Earlier triage/postmortem language had speculated about an OOM or generic kernel failure/degraded kernel behavior, but this was later corrected.",
+    "answer_facts": [
+      "The answer must state that the later correction identified intermittent driver/kernel launch stalls on the GPU node as the primary issue.",
+      "The answer must explicitly state there was no sustained GPU OOM (i.e., it was not primarily an OOM).",
+      "The answer must indicate that earlier reporting/hypotheses mentioned OOM and/or a kernel failure/degraded kernel, and that this was later corrected.",
+      "The answer must not claim the incident was caused by data exfiltration or a security breach (docs state no evidence of data integrity or security issues).",
+      "The answer must not introduce a different root cause unrelated to autoscaler behavior + a degraded node (e.g., 'database outage', 'network misconfiguration')."
+    ]
+  },
+  {
+    "question_id": "qst_0418",
+    "question_type": "conflicting_info",
+    "source_types": [
+      "confluence",
+      "github"
+    ],
+    "question": "In the SLO→customer impact classifier, what score ranges map to Tiers 1-4 in v2, and what were the previous thresholds?",
+    "expected_doc_ids": [
+      "dsid_981f4a0281054f9aaaec7887156eebc4",
+      "dsid_b837e1140d1a4c3d8efd2f42d9b6a799"
+    ],
+    "gold_answer": "V2 thresholds: Score ≥85 → Tier 1; 70-84 → Tier 2; 35-69 → Tier 3; <35 → Tier 4. Previous thresholds: Score ≥80 → Tier 1; 60-79 → Tier 2; 30-59 → Tier 3; <30 → Tier 4.",
+    "answer_facts": [
+      "The answer must state the v2 tier mapping uses Score ≥85 for Tier 1.",
+      "The answer must state the v2 tier mapping uses 70-84 for Tier 2.",
+      "The answer must state the v2 tier mapping uses 35-69 for Tier 3.",
+      "The answer must state the v2 tier mapping uses Score <35 for Tier 4.",
+      "The answer must state the previous tier mapping used Score ≥80 for Tier 1.",
+      "The answer must state the previous tier mapping used 60-79 for Tier 2.",
+      "The answer must state the previous tier mapping used 30-59 for Tier 3.",
+      "The answer must state the previous tier mapping used Score <30 for Tier 4.",
+      "The answer must not invent additional tiers beyond 1-4.",
+      "The answer must not change the v2 Tier 1 threshold to any value other than 85 (e.g., not 80, 90, or 100)."
+    ]
+  },
+  {
+    "question_id": "qst_0433",
+    "question_type": "completeness",
+    "source_types": [
+      "confluence"
+    ],
+    "question": "What is Redwood Inference's end-to-end process for rotating secrets and credentials used by production services (including emergency rotation)?",
+    "expected_doc_ids": [
+      "dsid_8c92178c254d467c9854db67aac7c9be",
+      "dsid_a898d2541b944cdebeec03ec9d9ba130",
+      "dsid_cf06e75be4f94156ac338f62e3ee028b",
+      "dsid_97b25b6f83c542e7b81d6504b5653dcb",
+      "dsid_3e991a24c7bc4e91b99eb5846b927558",
+      "dsid_74ebb73359364bc791707a92a3227e3a"
+    ],
+    "gold_answer": "For planned rotation, the owning service team identifies the secret (Vault path) and **all consumers** via the Credential Dependencies inventory, confirms tier/cadence and access, then rotates using a repeatable pattern: preferably **dual-valid overlap** (generate new credential → write as a new Vault version without deleting old → deploy/update consumers to read latest and, if applicable, accept old+new → monitor auth/health for ≥30 minutes (≥60 for Tier 0) → disable/deprecate the old credential at the issuer → remove the old Vault version after the overlap window, default 7 days) or, if overlap isn't possible, a **cutover** (scheduled change window → change issuer-side credential → immediately update Vault → restart/redeploy all consumers → validate/rollback if needed). After any rotation, they complete the verification checklist (ensure all rollouts/reloads completed, monitor auth/dependency metrics, run critical canaries, confirm audit logs and that any break-glass access is revoked) and record the event in a change record.\n\nFor **emergency rotation** (suspected compromise/exposure/anomalies), an incident is opened and \"emergency secret rotation\" is declared (secret names/paths only), break-glass may be used via the approved workflow for **time-limited (60 min)** Tier 0/1 rotate access with full audit logging; the IC/Security/SRE prioritize and rotate **Tier 0 then Tier 1**, selecting dual-valid where possible or cutover otherwise, updating issuer + Vault and restarting/redeploying all consumers, pausing to reassess if impact worsens, recording exact timestamps, then revoking break-glass immediately and documenting rotated secrets/services plus any follow-up rotations (derived/cached tokens) in the incident timeline and post-incident summary for Security review.",
+    "answer_facts": [
+      "For planned rotation, the owning service team identifies the secret (Vault path) and all consumers via the Credential Dependencies inventory.",
+      "For planned rotation, the owning service team confirms tier and cadence and access before rotating.",
+      "Preferred planned rotation method is dual-valid overlap: generate a new credential, write it as a new Vault version without deleting the old, deploy/update consumers to read the latest and if applicable accept both old and new, monitor authentication and service health for at least 30 minutes (at least 60 minutes for Tier 0), then disable or deprecate the old credential at the issuer, and remove the old Vault version after the overlap window (default 7 days).",
+      "If overlap is not possible, planned rotation uses a cutover: schedule a change window, change the credential at the issuer, immediately update Vault, restart or redeploy all consumers, and validate with rollback if needed.",
+      "After any rotation, the team completes a verification checklist that includes ensuring all rollouts/reloads completed, monitoring auth/dependency metrics, running critical canaries, confirming audit logs, and revoking any break-glass access.",
+      "After any rotation, the rotation event is recorded in a change record.",
+      "For emergency rotation (suspected compromise, exposure, or anomalies), an incident is opened and emergency secret rotation is declared using secret names/paths only.",
+      "During emergency rotation, break-glass access may be used via the approved workflow for time-limited (60 minute) Tier 0/1 rotate access with full audit logging.",
+      "During emergency rotation, IC/Security/SRE prioritize rotating Tier 0 then Tier 1.",
+      "During emergency rotation, they use dual-valid overlap where possible or cutover otherwise, update the issuer and Vault, and restart/redeploy all consumers.",
+      "During emergency rotation, they pause to reassess if impact worsens and record exact timestamps.",
+      "After emergency rotation, break-glass access is revoked immediately and the rotated secrets/services and any follow-up rotations (derived/cached tokens) are documented in the incident timeline and post-incident summary for Security review."
+    ]
+  },
+  {
+    "question_id": "qst_0447",
+    "question_type": "completeness",
+    "source_types": [
+      "confluence"
+    ],
+    "question": "What is Redwood Inference's complete end-to-end process for shipping an emergency serving-runtime hotfix to production (Hosted + Dedicated), including required approvals, checklists, rollout/rollback steps, and mandatory customer communications?",
+    "expected_doc_ids": [
+      "dsid_452dc45d76754cbca8a3674170599633",
+      "dsid_e5fe3fd0cf444668a64970ec00818f46",
+      "dsid_ac2fdba09cc24cd98ba60f5da114780c",
+      "dsid_8c3d5e26a1c841199d3bcd7aea5d495e",
+      "dsid_6807c651b55546559733c7c6f8dc133d",
+      "dsid_5d509e588f994166a2ccc6e39cbf6cb5"
+    ],
+    "gold_answer": "To ship an emergency **serving-runtime hotfix** to production (Hosted + Dedicated), Redwood Inference follows this end-to-end process:\n\n1) **Open the emergency change + record the minimum checklist** (in a Linear/Jira ticket and the incident timeline/thread): state the fix hypothesis, what's changing (code/config/infra), blast radius (Hosted regions, Dedicated clusters/customers, model families), risk assessment (security/data/perf), a **rollback plan with explicit triggers**, and who owns post-change monitoring; ensure an incident channel/thread exists with an identified IC.\n\n2) **Get required approvals (no exceptions):** two-person approval from **(a) IC (or SRE on-call)** and **(b) the serving-runtime Service Owner (or delegate)**, recorded in PR review/incident thread/change record. Add scenario-based approvals as applicable: **Security on-call** (security/exploit), **Product on-call/PM** (customer-visible behavior changes), and **Customer Success Escalation Manager (CSEM)** when Dedicated/customer maintenance coordination is required.\n\n3) **Prepare the hotfix PR (Serving Runtime Hotfix Runbook):** cut `hotfix/runtime-<YYYYMMDD>-<short-issue>`, cherry-pick only the minimal fix, update the Runtime Hotfixes changelog, open a PR (prefer release branch), and obtain emergency reviews from **runtime on-call + SRE on-call (or IC)**; include incident link, risk, rollback, and rollout owners.\n\n4) **Build + supply-chain sign artifacts (mandatory):** run the approved hotfix build pipeline to produce the new runtime image in the production registry plus **SBOM** and **provenance attestation**, and **verify cosign signatures/attestations before rollout**; image signing cannot be skipped (SBOM delay is only allowed with Security on-call approval and must be attached within 4 hours).\n\n5) **Validate before rollout (minimum required even in Sev-1):** run unit tests for the affected module, one perf canary for a representative model, and a stress test matching the incident pattern; record results in the PR confirming error-rate improvement, **no >10% p95 regression** (same workload), and no increase in OOM/GPU reset counters.\n\n6) **Post rollout notes to the incident channel:** new runtime image tag, expected rollout impact (restarts/brief resets), the **canary target**, and **rollback criteria** (metrics + customer symptom). A canary is required unless explicitly waived by IC (with rationale recorded).\n\n7) **Roll out to Hosted (Platform/SRE; Hosted Rollout + Rollback Procedure):** announce rollout start + tag; set `runtime_image_tag=<new-tag>` and sync via ArgoCD (`hosted-runtime`). Roll out in order **us-west-2a canary (10%) → us-west-2 (50%) → us-east-1 (50%) → eu-central-1 (50%) → global**, monitoring each step for at least 15 minutes (success rate, p95 for top routes, GPU OOM, router fallback, error-budget burn). **Rollback immediately** by reverting to the last-known-good tag and ArgoCD syncing if 5xx/stream aborts persist >5 min, OOM spikes >2× baseline, p95 regresses >20% for >10 min, crash loops appear, or customer reports correlate with rollout start; announce rollback and next steps in the incident channel.\n\n8) **Roll out to Dedicated (Infra + CSEM; Dedicated Cluster Hotfix Rollout Notes):** collect required inputs (customer/cluster ID, current/target tags, expected restart impact, rollback tag, scope), obtain approvals (**IC/SRE + Dedicated service owner + CSEM sign-off on messaging**), and **communicate to customers** (unless IC explicitly waives due to active outage): state brief interruption risk, provide a rollout window, and describe rollback criteria in plain language. Canary one Dedicated cluster first (prefer internal dogfood/lowest-traffic with CSEM approval) and validate ~30 minutes (success rate, p95, OOM, restart frequency, customer health checks); then schedule remaining clusters, rolling **no more than 3 in parallel unless IC approves**. Per cluster: confirm comms sent, update Helm `runtime_image_tag`, ArgoCD sync `dedicated-<cluster-id>-runtime`, watch for CrashLoopBackOff, run customer smoke checks (chat/embeddings/streaming). If rollback triggers hit, revert the tag, restart if needed, and **notify the customer immediately** (CSEM).\n\n9) **Mandatory Sev-1 customer communications (Status Page + Customer Notifications):** IC owns accuracy/cadence; CSEM owns direct enterprise/Dedicated outreach; initial acknowledgment **within 10 minutes**, updates **every 30 minutes** while impact continues, and a resolution message **within 15 minutes** of confirmed mitigation. Each update must include customer symptoms, affected surfaces (regions/clusters/models), mitigation steps, ETA with confidence level, and any workarounds; provide a post-incident summary within **1 business day** (required for enterprise).\n\n10) **Post-change closeout:** update the incident timeline with start/change/outcome, record cluster/region outcomes, and within **2 business days** complete incident follow-up (what changed and why it worked), document any release-process deviations/corrective actions, remove temporary flags/throttles (with owner + deadline), and create a task to promote the hotfix into the next regular release.",
+    "answer_facts": [
+      "An emergency serving-runtime hotfix requires opening an emergency change ticket and recording a minimum checklist: fix hypothesis, what is changing (code/config/infra), blast radius (Hosted regions and Dedicated clusters/customers), risk assessment (security/data/perf), an explicit rollback plan with triggers, and a named owner for post-change monitoring, with an incident channel/thread and identified incident commander (IC).",
+      "Required approvals for an emergency serving-runtime hotfix are two-person approval from (a) the IC or SRE on-call and (b) the serving-runtime Service Owner (or delegate), recorded in the PR review or incident thread/change record.",
+      "Additional scenario-based approvals apply: Security on-call for security or exploit risk, Product on-call or PM for customer-visible behavior changes, and a Customer Success Escalation Manager (CSEM) when Dedicated or customer maintenance coordination is required.",
+      "The hotfix PR process includes cutting a hotfix branch, cherry-picking only the minimal fix, updating the runtime hotfixes changelog, and opening a PR (prefer the release branch) that includes incident link, risk, rollback plan, and rollout owners, with emergency reviews from runtime on-call and SRE on-call (or IC).",
+      "Before rollout, the hotfix build must produce a new runtime image in the production registry along with SBOM and provenance attestation, and cosign signatures/attestations must be verified; image signing cannot be skipped, and any SBOM delay requires Security on-call approval and must be attached within 4 hours.",
+      "Minimum pre-rollout validation is required even in Sev-1: unit tests for the affected module, a performance canary for a representative model, and a stress test matching the incident pattern, with results recorded (including error-rate improvement, no more than 10 percent p95 regression on the same workload, and no increase in OOM/GPU reset counters).",
+      "Before executing rollout steps, the incident channel must be updated with the new runtime image tag, expected rollout impact (restarts/brief resets), the canary target, and rollback criteria; a canary is required unless explicitly waived by the IC with rationale recorded.",
+      "Hosted rollout is executed by Platform/SRE by setting runtime_image_tag to the new tag and syncing via ArgoCD for hosted-runtime, with rollout in order: us-west-2a canary (10 percent), then us-west-2 (50 percent), us-east-1 (50 percent), eu-central-1 (50 percent), then global.",
+      "Hosted rollout requires monitoring each step for at least 15 minutes using metrics including success rate, p95 for top routes, GPU OOM, router fallback, and error-budget burn.",
+      "Hosted rollback is performed by reverting to the last-known-good tag and ArgoCD syncing if any rollback trigger occurs, and the rollback plus next steps must be announced in the incident channel.",
+      "Hosted rollback triggers include: 5xx or stream aborts persisting more than 5 minutes, OOM spikes more than 2x baseline, p95 latency regressing more than 20 percent for more than 10 minutes, crash loops, or customer reports correlating with rollout start.",
+      "Dedicated rollout is executed by Infra with CSEM involvement, after collecting required inputs (customer/cluster ID, current/target tags, expected restart impact, rollback tag, and scope) and obtaining approvals from IC/SRE, the Dedicated service owner, and CSEM sign-off on customer messaging.",
+      "For Dedicated, customers must be communicated to (unless the IC explicitly waives due to active outage), including brief interruption risk, a rollout window, and rollback criteria in plain language.",
+      "Dedicated rollout must canary one cluster first (prefer internal dogfood or lowest-traffic with CSEM approval) and validate for about 30 minutes using metrics including success rate, p95, OOM, restart frequency, and customer health checks.",
+      "After Dedicated canary validation, remaining clusters are scheduled with no more than 3 clusters in parallel unless the IC approves more.",
+      "Per Dedicated cluster, execution includes confirming customer communications were sent, updating Helm runtime_image_tag, ArgoCD syncing dedicated-<cluster-id>-runtime, monitoring for CrashLoopBackOff, and running customer smoke checks (chat/embeddings/streaming).",
+      "If Dedicated rollback triggers are hit, the tag is reverted (and restarted if needed) and the customer must be notified immediately by CSEM.",
+      "Mandatory Sev-1 customer communications include use of a Status Page and customer notifications, with the IC owning accuracy and cadence and the CSEM owning direct enterprise/Dedicated outreach.",
+      "Sev-1 communications timing requirements are: initial acknowledgment within 10 minutes, updates every 30 minutes while impact continues, and a resolution message within 15 minutes of confirmed mitigation.",
+      "Each Sev-1 customer update must include customer symptoms, affected surfaces (regions/clusters/models), mitigation steps, ETA with confidence level, and any workarounds.",
+      "A post-incident summary is required within 1 business day for enterprise customers.",
+      "Post-change closeout includes updating the incident timeline with start/change/outcome and recording region/cluster outcomes, completing incident follow-up within 2 business days (what changed and why it worked), documenting release-process deviations and corrective actions, removing temporary flags/throttles with an owner and deadline, and creating a task to promote the hotfix into the next regular release."
+    ]
+  },
+  {
+    "question_id": "qst_0457",
+    "question_type": "miscellaneous",
+    "source_types": [
+      "confluence"
+    ],
+    "question": "Do I need approval to add a large planter or wall mounted art in a Redwood office, and what details should I include in the request?",
+    "expected_doc_ids": [
+      "dsid_bb14e2f3925b4e27829c4f3c1aea3af1"
+    ],
+    "gold_answer": "Yes-larger items like floor-standing planters or wall-hung installations over 30 inches in any dimension require approval. Email people-ops@redwood.com with the location, dimensions, weight, and installation/mounting method (and include an owner/contact and maintenance plan as applicable).",
+    "answer_facts": [
+      "Larger items like floor-standing planters or wall-hung installations over 30 inches in any dimension require approval in a Redwood office.",
+      "Approval requests should be emailed to people-ops@redwood.com.",
+      "The request should include the item location, dimensions, weight, and installation or mounting method.",
+      "The request should include an owner or contact and a maintenance plan if applicable."
+    ]
+  },
+  {
+    "question_id": "qst_0461",
+    "question_type": "miscellaneous",
+    "source_types": [
+      "google_drive"
+    ],
+    "question": "What is the proposed weekly cleanup schedule and routine for tidying the engineering kitchen fridge so old opened items get discarded?",
+    "expected_doc_ids": [
+      "dsid_22b0987227cd4fdb94d67e5a62bbde40"
+    ],
+    "gold_answer": "The proposed routine is to label all opened jars with the date, and if something has been open for more than 14 days, check its smell/appearance and discard it if needed. A quick weekly tidy is scheduled for Fridays at 4pm to wipe counters, check the fridge, and toss obvious trash.",
+    "answer_facts": [
+      "All opened jars should be labeled with the date they were opened",
+      "If an item has been open for more than 14 days, its smell and appearance should be checked and it should be discarded if needed",
+      "A quick weekly tidy is scheduled for Fridays at 4pm",
+      "The weekly tidy includes wiping counters, checking the fridge, and tossing obvious trash"
+    ]
+  }
+]

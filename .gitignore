@@ -1,5 +1,6 @@
 .env
 .env.*
+.DS_Store
 /HERB/
 /.venv/
 /.pytest_cache/
@@ -15,7 +16,7 @@
 /tasks/**/environment/resources/corpus/
 /tasks/**/steps/**/tests/private/
 /tasks/usersim/*/tests/private/
-/tasks/static/*/*/tests/private/
+/tasks/static/**/tests/private/
 /tasks/usersim/*/tests/gpu-runtime/data/
 /tasks/usersim/*/tests/gpu-runtime/resources/corpus/
 /tasks/**/artifacts/

@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "room",
+      "weight": 12,
+      "title": "Lobby, readiness and room capacity",
+      "checks": [
+        {
+          "id": "room.join",
+          "description": "Two separate clients actually host/join the same room and can recover from a bad address without restarting. Changing a seat on one changes the other view."
+        },
+        {
+          "id": "room.seats",
+          "description": "Each squad has four seats. Race two clients for the same fourth seat; exactly one enters. Switching squads clears that player's ready state."
+        },
+        {
+          "id": "room.countdown",
+          "description": "With seven ready players or an incomplete occupied squad the round waits. Eight ready players arranged 4+4 start a five-second countdown. Cancel during countdown and observe both clients return to waiting, then start again."
+        },
+        {
+          "id": "room.capacity",
+          "description": "Connect forty independently running clients to one room, seat them 10×4, try a forty-first, and start the match. Corroborate separate process and network identities with admission results, separate inputs and replicated roster changes."
+        },
+        {
+          "id": "room.during",
+          "description": "Try joining an active match with room to spare. The new player waits. Disconnect an ordinary active player; the round continues and reconnecting cannot return that player to active play. A server shutdown returns remaining clients to a usable menu."
+        }
+      ]
+    },
+    {
+      "id": "world",
+      "weight": 9,
+      "title": "World, movement, navigation and driving",
+      "checks": [
+        {
+          "id": "world.terrain",
+          "description": "Walk from Farm through an enterable house to Depot and the ridge. From the road and a walkable crest, match the streets and hills to the labelled map. Identify houses by their roof, windows and wall finishes and walk into a furnished room."
+        },
+        {
+          "id": "world.starts",
+          "description": "In a ten-squad round, confirm ten distinct protected starts, each with four separately controlled people and reachable weapons and compatible supplies for all four."
+        },
+        {
+          "id": "world.movement",
+          "description": "Walk, sprint, crouch through a low opening, try to stand there, emerge, jump and stop on a slope. From the side, follow the planted boot, the turn of the hips and shoulders and the lengthening stride as the player accelerates. Follow takeoff, forward travel, knee bend on landing and recovery from both views. Check solid cover and camera clipping."
+        },
+        {
+          "id": "world.sedans",
+          "description": "Locate two different sedans at separate road entrances. Enter, drive, stop and exit. An observer sees the same occupied car change position. A killed driver releases the seat and leaves reachable belongings."
+        }
+      ]
+    },
+    {
+      "id": "items",
+      "weight": 14,
+      "title": "Equipment, quantities and contested ownership",
+      "checks": [
+        {
+          "id": "items.catalog",
+          "description": "Find the four named weapons, three compatible ammo types, and helmets and vests in levels I, II and III during normal play. Equip the tiers in sequence. The inventory names the two worn levels, a nearby player sees the matching shapes change, and replacing worn gear leaves its old tier at the source. Weapon slots and reserves stay independent. Fresh weapons start empty, ammo boxes add 30, and rockets add one. Find a Red Dot Sight, 2x Scope and 4x Scope as loose loot. A Red Dot fitted to a selected rifle is identifiable in the inventory and gives a wide, unmagnified view with an illuminated dot."
+        },
+        {
+          "id": "items.compatibility",
+          "description": "Load the AK-47 from 7.62, the M16 and SCAR from the same 5.56 reserve, and the RPG from rockets. Switching active slots keeps each weapon's loaded count. Fit sights to the three rifles and try a sight with the RPG selected. An exchange leaves the old sight at the source. Compare a fixed landmark through the 2x and 4x from both camera perspectives. Check magnification against the unmagnified eye-level view, distinct reticles, independent cameras and restoration on release."
+        },
+        {
+          "id": "items.swap",
+          "description": "Fill both slots, select a third weapon and cancel. Confirm no change. Repeat and explicitly choose the replaced slot; another player can then take the displaced weapon, with its loaded rounds intact."
+        },
+        {
+          "id": "items.contested",
+          "description": "Two clients with the same loot list request one last item. Exactly one inventory increases, the losing client keeps its original loadout, and checking the source again shows the item is gone. A loose pickup can disappear when emptied."
+        },
+        {
+          "id": "items.controls",
+          "description": "Switch with 1/2, inspect Tab, use E on co-located loot and vehicle, and select the intended prompt. A loot-panel click cannot also fire. Consult the controls screen while another player continues moving."
+        }
+      ]
+    },
+    {
+      "id": "combat",
+      "weight": 12,
+      "title": "Combat consequences across clients",
+      "checks": [
+        {
+          "id": "combat.use",
+          "description": "Use the right mouse button to enter the closer aiming view and return to the original view. Accept either hold-to-aim or toggle-to-aim. Fire each equipped weapon with a compatible load. Confirm expenditure, corresponding world impact or opponent consequence, and empty-weapon feedback without an additional hit. Use V during play to switch from a shoulder view to eye level and back. First person shows the held weapon and hands; aim and release return to the chosen view. The other player keeps their own camera and sees the same character. On each rifle use B to switch fire modes. Holding left mouse once spends one round in semi-auto and several in full-auto, then stops on release or an empty magazine. The HUD identifies the active mode. Each rifle retains its own setting. The RPG fires once per press."
+        },
+        {
+          "id": "combat.reload",
+          "description": "Complete a partial reload and reconcile loaded and reserve counts. Interrupt another reload by switching and by entering a vehicle; let the animation deadline pass and check both counts. Repeat across death via the body inventory."
+        },
+        {
+          "id": "combat.cover",
+          "description": "Have an observer move behind solid cover and across an open doorway. Through-cover views keep the enemy and labels hidden. The wall intercepts the shot; the opening admits the interaction on both views."
+        },
+        {
+          "id": "combat.teams",
+          "description": "A new player starts at 100 health. Friendly fire leaves a squadmate's health unchanged; an opposing player can reduce it. Stay in safety afterwards and confirm no automatic healing. In comparable hits to the same covered part, the higher equipped tier reduces health loss. Zone damage follows its separate rule."
+        },
+        {
+          "id": "combat.projectile",
+          "description": "Watch rifle rounds and an RPG travel before contact. At a clear sightline compare a short flight with a longer visibly descending flight and see the first obstacle stop it. The firer and a nearby observer see the same contact. An opponent hit gives a brief green splash and a small puncture that follows the moving character. A miss into scenery gives dust or chips at the surface and leaves the player unmarked. A rocket ends in one impact."
+        }
+      ]
+    },
+    {
+      "id": "zone",
+      "weight": 15,
+      "title": "Live circle, clock and damage",
+      "checks": [
+        {
+          "id": "zone.schedule",
+          "description": "Observe the wall and clock through all five holds (60, 50, 40, 30, 20 s) and contractions (30, 25, 20, 15, 10 s). Measure the 400, 300, 205, 120, 50 and 0 m radii using independently calibrated in-world or map distances."
+        },
+        {
+          "id": "zone.motion",
+          "description": "During each contraction sample intermediate times, including its midpoint. The blue edge and centre move continuously and evenly; the white destination is nested and reachable. Compare two clients."
+        },
+        {
+          "id": "zone.exposure",
+          "description": "Cross the current boundary in both directions. Loss per second follows 1, 2, 4, 8, 12 for phases 1–5 in holds and shrinks. Re-entry stops damage; a player exactly on the boundary remains safe."
+        },
+        {
+          "id": "zone.worldwall",
+          "description": "Track the wall passing a fixed tree or building and then the player. Check the same edge on the map, plus an exposure warning legible without colour, including indoors."
+        },
+        {
+          "id": "zone.closure",
+          "description": "Check exposure in a building and in a vehicle. At 5:00 the final centre also damages remaining players at 12 health per second. Once a result settles, the clock and damage stop."
+        }
+      ]
+    },
+    {
+      "id": "bodies",
+      "weight": 14,
+      "title": "Death, range and conservation",
+      "checks": [
+        {
+          "id": "bodies.death",
+          "description": "Kill a player who has two identifiable weapons, nonzero loaded counts and a partial reserve stack. Death prevents inputs and respawn. Account for every remaining item and round in the body. Account for any worn helmet and vest at their equipped levels."
+        },
+        {
+          "id": "bodies.reach",
+          "description": "Probe a body and loose loot from just inside, exactly at and just outside 2.0 m in 3D, with independently measured ground points. Check the interaction again after opening the panel and moving out of reach."
+        },
+        {
+          "id": "bodies.obstruction",
+          "description": "Within 2 m, intervene with a solid wall or floor; looting cannot transfer the item. Reapproach through an unobstructed route and obtain it. Try the interaction while seated."
+        },
+        {
+          "id": "bodies.persistence",
+          "description": "Kill or disconnect a stocked member while both squads still live. The owner returns to lobby or disconnects. A teammate and an opponent can each take selected quantities. Another visitor finds precisely the remainder."
+        },
+        {
+          "id": "bodies.exchange",
+          "description": "Take a weapon from a body with two full slots. The displaced weapon and its loaded rounds stay at the body, other loot stays available, and another player can obtain the displaced weapon. Any attached sight and selected rifle mode stay with each weapon when it changes hands."
+        }
+      ]
+    },
+    {
+      "id": "result",
+      "weight": 12,
+      "title": "Squad result, dinner and reset",
+      "checks": [
+        {
+          "id": "result.survivor",
+          "description": "Leave a single member of one squad alive while opponents remain. The round continues; eliminate the last opposing member and compare winner, roster and counts across the survivor, opponent and eliminated teammate in the lobby."
+        },
+        {
+          "id": "result.tie",
+          "description": "Arrange the last opposing survivors' elimination on the same zone tick. Both clients receive a draw and nobody celebrates."
+        },
+        {
+          "id": "result.dinner",
+          "description": "Observe the surviving members of the winning squad sitting together with cooked chicken. Look at the side of each visible chair to see the hips settle on the seat and the boots meet the floor. Follow each bite to the mouth and back. The wrist turns with the forearm, the fingers hold the end of the portion, and both sleeves clear the furniture. Look for visible wood grain, a browned roast and surface shading in the native views. Confirm the correct squad and winner text. Repeat with a lone survivor. Dead members remain credited but absent from the meal. During the celebration, ordinary combat and pickup inputs leave health and inventory unchanged."
+        },
+        {
+          "id": "result.reset",
+          "description": "Return the same clients to the lobby and play again. Ready indicators reset, former casualties can join, and inventories, health, world loot, bodies, vehicles, circle and result reset."
+        }
+      ]
+    },
+    {
+      "id": "presentation",
+      "weight": 8,
+      "title": "Rendered and audible evidence",
+      "checks": [
+        {
+          "id": "presentation.body",
+          "description": "Show a human figure in field clothes with a distinct head, vest or jacket, trousers and boots. Check a planted boot on a slope, crouch clearance and equipment moving with the wearer. Follow the same character from both sides, over the shoulder and in first person. While the player stands, crouches, moves and fires, the right hand stays on the rear grip, its index finger reaches the modeled trigger during a shot, and the stock meets the right shoulder. The other hand stays farther forward. Look for gaps, fingers inside the mesh or a wrist bending back into the forearm."
+        },
+        {
+          "id": "presentation.actions",
+          "description": "Compare the four held models, a reload and a slot change in fresh frame sequences and audio from two nearby perspectives. Match each loose weapon to its equipped silhouette from shape and finish. Check the fit of both hands and follow the wrists back to the forearms when the player brings each model to rest. Distinct poses, effects and sounds accompany the actions. Impact location and timing match what the players did."
+        },
+        {
+          "id": "presentation.maphud",
+          "description": "The 1280×720 HUD and map expose own health, slots, reserves, squad roster, living counts, named landmarks and current/next circle. Each client's compass follows its own camera as it turns, with north matching the top of the map. Opponents' location or private inventories are not exposed through cover."
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "weight": 4,
+      "title": "Editable project and reproducible demonstrations",
+      "checks": [
+        {
+          "id": "delivery.linux",
+          "description": "Build and cook the delivered source from a clean workspace using build.sh. Start separate packaged clients with play.sh; verify a live rendered main menu, independent inputs and network play."
+        },
+        {
+          "id": "delivery.documentation",
+          "description": "The delivery README identifies the UE version, asset credits, labelled map, balance and functioning launch commands, including two clients locally and a full room."
+        },
+        {
+          "id": "delivery.routes",
+          "description": "Inspect both requested demonstrations, then follow the written routes on a fresh build. The contested bag and lone-survivor rounds reproduce the recorded outcomes."
+        }
+      ]
+    }
+  ]
+}

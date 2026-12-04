@@ -1,0 +1,22 @@
+# Neutral-wording layer for Mayor: brief, start-project plugin (renamed), project file, tools. COPY-only.
+FROM 022499036267.dkr.ecr.us-east-1.amazonaws.com/unreal-engine/games/mayor-life-simulator/linux@sha256:e2932bbf32d2849d4904fdc87bcbcfadd4c2560bf347a9dab0fa79292f94c57d
+USER root
+RUN rm -rf /workspace/inputs/assets/brief
+COPY brief /workspace/inputs/assets/brief
+RUN chown -R root:root /workspace/inputs/assets/brief && chmod -R a+rX,go-w /workspace/inputs/assets/brief && (! find /workspace/inputs -type l | grep .)
+# Replace both start-project plugin trees and project files; remove the old trees before COPY.
+RUN rm -rf /workspace/inputs/assets/UEGame/Plugins /opt/library/UEGame/Plugins
+COPY GameObserve /workspace/inputs/assets/UEGame/Plugins/GameObserve
+COPY GameObserve /opt/library/UEGame/Plugins/GameObserve
+COPY UEGame.uproject /workspace/inputs/assets/UEGame/UEGame.uproject
+COPY UEGame.uproject /opt/library/UEGame/UEGame.uproject
+COPY tools/ue-playtest tools/submit.sh /workspace/inputs/assets/tools/
+COPY tools/ue-playtest tools/submit.sh tools/sleep /usr/local/bin/
+RUN chown -R root:root /workspace/inputs /opt/library/UEGame /usr/local/bin/ue-playtest /usr/local/bin/submit.sh /usr/local/bin/sleep \
+ && chmod -R a+rX,go-w /workspace/inputs /opt/library/UEGame \
+ && chmod 755 /workspace/inputs/assets/tools/ue-playtest /workspace/inputs/assets/tools/submit.sh /usr/local/bin/ue-playtest /usr/local/bin/submit.sh /usr/local/bin/sleep
+# Engine build-cache records from earlier builds on other hosts name unrelated source paths: remove them (UnrealBuildTool recreates its cache).
+RUN rm -rf /opt/unreal/Engine/Saved/UnrealBuildTool/Cache && install -d -o ue -g ue -m 775 /opt/unreal/Engine/Saved/UnrealBuildTool/Cache
+# Python bytecode caches written on the engine build host embed that host's source path: remove those (Python works without them).
+RUN find /opt/unreal -xdev -name '*.pyc' -print0 | xargs -0 -r grep -laF '<build-host source path>' | xargs -r -d '\n' rm -f
+WORKDIR /workspace

@@ -453,7 +453,7 @@ def run_case(
             "seconds": 0.0,
             "cpu": 0.0,
         }
-    errors = tempfile.TemporaryFile() if keep_stderr else None  # noqa: SIM115 - The stream stays open for the owning process.
+    errors = tempfile.TemporaryFile() if keep_stderr else None
     free = disk_baseline()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = time.monotonic()
@@ -466,7 +466,7 @@ def run_case(
             stdout=subprocess.PIPE,
             stderr=errors or subprocess.DEVNULL,
             start_new_session=True,
-            preexec_fn=preexec or limit,  # noqa: PLW1509 - Install child limits before the command starts.
+            preexec_fn=preexec or limit,
         )
     except (OSError, subprocess.SubprocessError):
         if errors:

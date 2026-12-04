@@ -1,0 +1,16 @@
+[project]
+name = "strawberry-runtime"
+version = "1.0.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "pydantic==2.14.3",
+    "tiktoken==0.14.0",
+    "PyYAML==6.0.3",
+    "openai==3.49.0",
+]
+
+[dependency-groups]
+verifier = ["pydantic-ai-slim[openai]==2.68.0", "logfire==4.41.0"]
+
+[tool.uv]
+package = false

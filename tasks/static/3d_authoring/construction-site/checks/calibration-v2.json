@@ -1,0 +1,1201 @@
+{
+  "oracle": {
+    "reward": 1.0,
+    "trace_id": "01a21e21682960493113ccda0001a43b",
+    "judge": "gpt-6-astra",
+    "version": "construction-site.visual.v2",
+    "transport": "codex-cli",
+    "stages": {
+      "blind": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "331cf5f917d81abd604a49e6fa1e8b1097bd1b4caa83985d35f0440f1971b34a",
+        "schema_sha256": "79a02d54530c61fea1aa7cffa5aec546781e32c629222aecf7344c77edff8204",
+        "ordered_inputs_sha256": "aba2fbf9a67aeb0b936fc70b2b6baa38dc83f46eb35a7a39c2ca02169bb41a89",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "checklist": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "a52b208651a8a6327f3d72194df7ae7ce9872b2e94efefc7096644d57cf85c1e",
+        "schema_sha256": "edf4404b2003f962fccbe66698f82a51697c139a4358a6a8dfe9c6994bbf0f5f",
+        "ordered_inputs_sha256": "5f57201c020d002d3204080919bbb6d1ca7d1d1f39cbbfa2a1c948a8cf950541",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "deductions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "4319d9d2fa8ad47693027858ae165504e3cbbc35e9251271838778ff39ce13ba",
+        "schema_sha256": "6729264ca401efb15fdb5761dda56eda5cf43293e0b405ec1ac6c45fdb9c28e7",
+        "ordered_inputs_sha256": "3d2fe78e7abf924af9f1ea7e1ef23213377298925d440976fb5371ab35f13f7f",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "dimensions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "a9f4b53827b5603c3c0f6ffaef9e0d43631009683d4ec005adcb9c88d43180af",
+        "schema_sha256": "3c7def239ad1e3890b7c9565333e6f3d940213eac8c3067d1ad7cbe60c150590",
+        "ordered_inputs_sha256": "31a68101cf557630397093917dfe2a4a9b00a1f7c1df84a688892c0d52f7c41c",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      }
+    },
+    "effective_native_levels": {
+      "width": true,
+      "depth": true,
+      "centering": true,
+      "opening_frame": true,
+      "grade": true,
+      "packed": true,
+      "pose_geometry": 1.0,
+      "editable": 1.0
+    },
+    "effective_visual_levels": {
+      "digger": 1.0,
+      "tipper": 1.0,
+      "crane": 1.0,
+      "mixer": 1.0,
+      "workers": 1.0,
+      "structure": 1.0,
+      "terrain": 1.0,
+      "finish": 1.0,
+      "digger_pose": 1.0,
+      "tipper_pose": 1.0,
+      "crane_pose": 1.0,
+      "mixer_pose": 1.0,
+      "continuity": 1.0
+    },
+    "gates": [],
+    "identical_pose_overrides": [],
+    "stage_outputs": {
+      "blind": {
+        "front": "A brown construction-site slab holds four vehicles, scattered workers, a partly built concrete-and-steel structure, an excavation, and a curved gray road with barriers and lamps.",
+        "rear": "The reverse view shows building scaffolding and timber supports, perimeter fencing, stacked lumber, concrete pipes, and the four vehicles arranged around the structure.",
+        "plan": "The overhead view places the building above center, mixer upper left, crane upper right, excavator lower left, and tipper on the curved road at lower right.",
+        "digger": "A yellow tracked excavator extends its hydraulic arm and toothed black bucket over a rocky excavation beside workers, pipes, barriers, and visible tread marks.",
+        "tipper": "A teal three-axle truck carries a level, empty orange tipper body on the road, with a worker beside its cab and the crane behind.",
+        "mobile_crane": "A yellow mobile crane stands on extended outriggers with its telescopic boom angled over the building and cables supporting a red beam near the roof edge.",
+        "mixer": "A red mixer truck has a white drum with red spiral bands, a yellow hopper, a rear ladder, and a dark discharge chute extending toward the lower left.",
+        "building_crew": "Concrete columns support a partial upper slab and exposed blue steel beams, with yellow guardrails, scaffolding, ladders, timber formwork, and workers around the building.",
+        "trench_road": "Workers flank the excavator and shallow rocky pit, with orange-and-white barricades and stacked brown pipes separating the excavation from the road.",
+        "crew_details": "Six close-ups show workers signaling, holding a shovel, reading a sheet, raising an arm beside the crane, carrying a plank, and standing beside a vehicle.",
+        "digger_81": "The excavator remains parked while its arm folds upward and lifts the bucket substantially higher above the excavation.",
+        "tipper_81": "The truck remains parked while an extended hydraulic ram raises the front of its orange body into a rearward dumping angle.",
+        "mobile_crane_81": "The crane keeps its boom and outriggers in place while its hook and suspended red beam rise above the roof, with the nearby tipper body also raised.",
+        "mixer_81": "The parked mixer\u2019s rear discharge chute swings from the lower-left side toward the lower right while the drum, hopper, and chassis appear unchanged.",
+        "front_81": "The wide view shows the excavator bucket lifted, the tipper body tilted, and the crane\u2019s red beam raised while the site arrangement remains unchanged.",
+        "geometry": "The neutral white view reveals the raised site base, four vehicles, building framework, excavation, workers, fencing, stacked supplies, and roadside barriers without their colored materials."
+      },
+      "checklist": {
+        "digger": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "Matches the reference with paired tracks, glazed cab, connected boom and stick, hydraulic cylinders, and a toothed bucket over the cut."
+        },
+        "tipper": {
+          "quarters": 4,
+          "view": "tipper",
+          "reason": "Teal cab, three-axle running gear, and mounted orange bed match; the bed has visible interior depth, side walls, and tailgate."
+        },
+        "crane": {
+          "quarters": 4,
+          "view": "mobile_crane",
+          "reason": "Deployed outriggers support the truck; the telescoping boom, cable, hook, and slings connect coherently to the level red beam."
+        },
+        "mixer": {
+          "quarters": 4,
+          "view": "mixer",
+          "reason": "Red cab and wheeled chassis support the inclined striped drum, yellow hopper, ladder, and attached discharge chute as in the reference."
+        },
+        "workers": {
+          "quarters": 4,
+          "view": "crew_details",
+          "reason": "Six distinct workers wear hard hats and high-visibility clothing, with signaling, shoveling, reading, plank-carrying, and standing poses matching the reference."
+        },
+        "structure": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Connected concrete columns, partial slab, exposed steel beams, rebar, timber formwork, scaffolding, and ladders clearly depict unfinished construction."
+        },
+        "terrain": {
+          "quarters": 4,
+          "view": "trench_road",
+          "reason": "The finite raised site includes a recessed rocky excavation with sloping cut faces, nearby spoil, and a distinct gray haul road matching the reference."
+        },
+        "finish": {
+          "quarters": 4,
+          "view": "front",
+          "reason": "Daylight and consistent shadows reveal differentiated soil, concrete, steel, timber, glazing, and colored workwear, matching the reference's overall finish."
+        },
+        "digger_pose": {
+          "quarters": 4,
+          "view": "digger_81",
+          "reason": "Compared with digger, the linked boom and stick fold upward and lift the curled bucket clear of the cut while the tracks remain stationary."
+        },
+        "tipper_pose": {
+          "quarters": 4,
+          "view": "tipper_81",
+          "reason": "Compared with tipper, the bed's forward end rises around its rear hinge on an extended hydraulic ram while the chassis remains parked."
+        },
+        "crane_pose": {
+          "quarters": 4,
+          "view": "mobile_crane_81",
+          "reason": "Compared with mobile_crane, the hook, slings, and level beam rise above the deck together; the cable stays connected and outriggers remain planted."
+        },
+        "mixer_pose": {
+          "quarters": 4,
+          "view": "mixer_81",
+          "reason": "Compared with mixer, the chute swings from lower left to lower right around its hopper attachment while the drum and truck remain fixed."
+        },
+        "continuity": {
+          "quarters": 4,
+          "view": "front_81",
+          "reason": "Compared with front, vehicles, workers, structure, and terrain retain their positions while the excavator arm, tipper bed, and suspended beam visibly change working pose."
+        }
+      },
+      "deductions": {
+        "box_fleet": {
+          "present": false,
+          "view": "front",
+          "reason": "All four vehicles have recognizable, distinct working assemblies matching the reference."
+        },
+        "unreadable": {
+          "present": false,
+          "view": "building_crew",
+          "reason": "Lighting clearly reveals the structure, equipment, workers and surrounding site."
+        },
+        "unassembled": {
+          "present": false,
+          "view": "mobile_crane_81",
+          "reason": "Equipment and building assemblies remain connected; the suspended beam and raised tipper body are intentional working poses."
+        },
+        "flat_scene": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The neutral view shows modeled vehicles, building framework and terrain with substantial depth, consistent with the opposite views."
+        }
+      },
+      "dimensions": {
+        "prompt_adherence": {
+          "quarters": 4,
+          "view": "front",
+          "reason": "Matches the reference coverage of four machines, workers, partial building, excavation, curved road and site supplies."
+        },
+        "reference_fidelity": {
+          "quarters": 4,
+          "view": "plan",
+          "reason": "Building, mixer, crane, excavator and tipper retain the reference arrangement and spacing around the curved road."
+        },
+        "shape_and_proportion": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "Excavator cab, tracked undercarriage, articulated boom and toothed bucket match the reference proportions and worker scale."
+        },
+        "geometric_detail": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Columns, exposed steel beams, scaffold braces, ladders, guardrails and timber supports reproduce the reference's modeled depth and construction detail."
+        },
+        "materials_and_texturing": {
+          "quarters": 4,
+          "view": "mixer",
+          "reason": "Painted cab, striped drum, rubber tires, metallic chute, concrete pipes, timber stacks and textured soil remain distinctly readable and match the reference."
+        },
+        "lighting_and_rendering": {
+          "quarters": 4,
+          "view": "trench_road",
+          "reason": "Daylight and contact shadows reveal the excavation contours, hydraulic arm and vehicle forms with reference-equivalent clarity."
+        },
+        "composition_and_presentation": {
+          "quarters": 4,
+          "view": "rear",
+          "reason": "The road, excavation and building work areas retain clear separation, with grounded equipment and coherently staged fencing and supplies."
+        },
+        "technical_polish": {
+          "quarters": 4,
+          "view": "tipper_81",
+          "reason": "Raised bed remains connected through its extended hydraulic ram while the chassis stays parked and grounded. Corresponding digger, crane and mixer working views also match the reference articulation."
+        }
+      }
+    },
+    "retrieved_spans": 5
+  },
+  "box": {
+    "reward": 0.0,
+    "trace_id": "01a21e216828e7d6e37f7d8e4086bcc9",
+    "judge": "gpt-6-astra",
+    "version": "construction-site.visual.v2",
+    "transport": "codex-cli",
+    "stages": {
+      "blind": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "331cf5f917d81abd604a49e6fa1e8b1097bd1b4caa83985d35f0440f1971b34a",
+        "schema_sha256": "79a02d54530c61fea1aa7cffa5aec546781e32c629222aecf7344c77edff8204",
+        "ordered_inputs_sha256": "09fb417e3bca053d91be6079d88a7aa61583172faaa8b707068df85fd75d8123",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "checklist": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "11c056901cf44ba558b5ce1d33384a12aea71156a8db4f5f9dece45fba307899",
+        "schema_sha256": "edf4404b2003f962fccbe66698f82a51697c139a4358a6a8dfe9c6994bbf0f5f",
+        "ordered_inputs_sha256": "6511932abe571fe56da9f0a1753f6cb2c4ed5b3be2061f414a20c17c2b8d7a6d",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "deductions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "4dfd1d830201c6737decdc6109c1bdb8447910a74c274ea5a18ccf783683c904",
+        "schema_sha256": "6729264ca401efb15fdb5761dda56eda5cf43293e0b405ec1ac6c45fdb9c28e7",
+        "ordered_inputs_sha256": "064dae0ff833bce7c9838685474b94ee50f752f87449e56a20a1c214d6067505",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "dimensions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "9613195c0058d9f3683787afdba735ddbf986d794568c3851f8f6ddf27fe76c9",
+        "schema_sha256": "3c7def239ad1e3890b7c9565333e6f3d940213eac8c3067d1ad7cbe60c150590",
+        "ordered_inputs_sha256": "10f34dc014b48778eb2f134108f39782d927001cb4d6888fe4d9150f3c081ff7",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      }
+    },
+    "effective_native_levels": {
+      "width": true,
+      "depth": true,
+      "centering": true,
+      "opening_frame": true,
+      "grade": true,
+      "packed": true,
+      "pose_geometry": 0.0,
+      "editable": 0.0
+    },
+    "effective_visual_levels": {
+      "digger": 0.25,
+      "tipper": 0.25,
+      "crane": 0.25,
+      "mixer": 0.25,
+      "workers": 0.0,
+      "structure": 0.25,
+      "terrain": 0.25,
+      "finish": 0.25,
+      "digger_pose": 0.0,
+      "tipper_pose": 0.0,
+      "crane_pose": 0.0,
+      "mixer_pose": 0.0,
+      "continuity": 0.25
+    },
+    "gates": [
+      "no visual requirement reaches recognizable partial credit"
+    ],
+    "identical_pose_overrides": [
+      "digger_pose",
+      "tipper_pose",
+      "crane_pose",
+      "mixer_pose"
+    ],
+    "stage_outputs": {
+      "blind": {
+        "front": "A flat tan slab holds one large gray block and four smaller white, yellow and orange blocks, with no recognizable machinery or workers.",
+        "rear": "The reverse view shows the same five plain blocks on bare tan ground, without vehicle parts or structural detail.",
+        "plan": "The overhead view shows a large gray rectangle near the upper center and four separated smaller blocks, with no roads or trenches.",
+        "digger": "A plain ochre cuboid sits on the slab, with no visible tracks, cab, digging arm or bucket.",
+        "tipper": "An orange cuboid stands in front of gray and yellow blocks, with no visible wheels, cab or tipping bed.",
+        "mobile_crane": "A yellow cuboid beside the large gray block has no visible boom, hook, wheels or outriggers.",
+        "mixer": "A small white cuboid has no visible wheels, cab, mixing drum or chute.",
+        "building_crew": "The central structure is a solid gray box with no visible openings, framing, scaffolding or workers.",
+        "trench_road": "Bare tan ground surrounds ochre and white blocks, with no visible trench, road or workers.",
+        "crew_details": "A mostly tan close-up contains cropped gray faces and large black regions, with no discernible workers or six-area detail sheet.",
+        "digger_81": "The ochre cuboid appears unchanged from frame 1, with no visible digging mechanism or pose change.",
+        "tipper_81": "The orange cuboid appears unchanged from frame 1, with no raised bed or other visible movement.",
+        "mobile_crane_81": "The yellow cuboid appears unchanged from frame 1, with no visible crane mechanism or pose change.",
+        "mixer_81": "The white cuboid appears unchanged from frame 1, with no visible drum or pose change.",
+        "front_81": "The overall arrangement of five blocks appears unchanged from frame 1, with no visible equipment movement or workers.",
+        "geometry": "Neutral shading reveals a thin rectangular base and five simple cuboids, without recognizable machinery, workers or construction details."
+      },
+      "checklist": {
+        "digger": {
+          "quarters": 1,
+          "view": "digger",
+          "reason": "An ochre cuboid occupies the excavator area, but has no tracks, glazed cab, articulated arm, hydraulics or bucket."
+        },
+        "tipper": {
+          "quarters": 1,
+          "view": "tipper",
+          "reason": "An orange cuboid provides a coarse stand-in; cab, wheels, open bed walls and tailgate are absent."
+        },
+        "crane": {
+          "quarters": 1,
+          "view": "mobile_crane",
+          "reason": "A yellow cuboid marks the crane location without chassis, outriggers, telescoping boom or suspended load."
+        },
+        "mixer": {
+          "quarters": 1,
+          "view": "mixer",
+          "reason": "A white cuboid stands in for the mixer without cab, chassis, inclined drum, hopper or chute."
+        },
+        "workers": {
+          "quarters": 0,
+          "view": "front",
+          "reason": "No workers are visible across the site or in the detail views; human forms, hard hats and work poses are absent."
+        },
+        "structure": {
+          "quarters": 1,
+          "view": "building_crew",
+          "reason": "The central gray box is a coarse building mass with no open concrete frame, columns, unfinished deck, formwork or rebar."
+        },
+        "terrain": {
+          "quarters": 1,
+          "view": "trench_road",
+          "reason": "A finite tan slab defines the site, but its surface has no excavation, below-grade bottom, spoil or distinct haul road."
+        },
+        "finish": {
+          "quarters": 1,
+          "view": "front",
+          "reason": "Basic colors and directional shadows distinguish blocks, but soil, gravel, timber, steel, glazing and workwear lack material representation."
+        },
+        "digger_pose": {
+          "quarters": 0,
+          "view": "digger_81",
+          "reason": "The ochre block is unchanged from frame 1 and has no linked boom, stick or bucket to demonstrate lifting and curling."
+        },
+        "tipper_pose": {
+          "quarters": 0,
+          "view": "tipper_81",
+          "reason": "The orange block remains unchanged, with no separate body rotating about a rear hinge."
+        },
+        "crane_pose": {
+          "quarters": 0,
+          "view": "mobile_crane_81",
+          "reason": "The yellow block remains unchanged; no connected hook, sling or level load rises."
+        },
+        "mixer_pose": {
+          "quarters": 0,
+          "view": "mixer_81",
+          "reason": "The white block remains unchanged and has no attached discharge chute demonstrating lateral swing."
+        },
+        "continuity": {
+          "quarters": 1,
+          "view": "front_81",
+          "reason": "The five blocks and base retain their frame-1 positions, but recognizable parked vehicles, people and construction features are missing."
+        }
+      },
+      "deductions": {
+        "box_fleet": {
+          "present": true,
+          "view": "front",
+          "reason": "All four vehicles are plain cuboids without recognizable cabs, wheels, tracks or working assemblies."
+        },
+        "unreadable": {
+          "present": false,
+          "view": "front",
+          "reason": "The site and blocks are clearly visible under readable lighting."
+        },
+        "unassembled": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The blocks rest on the base; no substantial floating, detached or intersecting assemblies are visible."
+        },
+        "flat_scene": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The scene uses solid three-dimensional cuboids and a modeled base, not pictures or cutouts."
+        }
+      },
+      "dimensions": {
+        "prompt_adherence": {
+          "quarters": 1,
+          "view": "front",
+          "reason": "Five blocks on a slab provide coarse placeholders; recognizable equipment, crew, partial building construction and shaped terrain are absent."
+        },
+        "reference_fidelity": {
+          "quarters": 1,
+          "view": "plan",
+          "reason": "The central building and four equipment locations roughly follow the reference, but the road, trench and supporting site features are missing."
+        },
+        "shape_and_proportion": {
+          "quarters": 1,
+          "view": "mobile_crane",
+          "reason": "The yellow cuboid retains only a broad equipment footprint, with none of the reference crane's tall boom, chassis or outrigger silhouette."
+        },
+        "geometric_detail": {
+          "quarters": 0,
+          "view": "geometry",
+          "reason": "The base and five plain cuboids contain no visible machinery parts, structural framing, workers or terrain modeling."
+        },
+        "materials_and_texturing": {
+          "quarters": 1,
+          "view": "mixer",
+          "reason": "Flat white and tan surfaces supply basic color separation but omit the reference's glass, rubber, metal, striped drum and textured soil."
+        },
+        "lighting_and_rendering": {
+          "quarters": 3,
+          "view": "front",
+          "reason": "Directional daylight and cast shadows clearly reveal and ground the blocks, though shadows are harder and darker than the reference."
+        },
+        "composition_and_presentation": {
+          "quarters": 1,
+          "view": "plan",
+          "reason": "Separated blocks make the overall arrangement readable, but the missing access road, excavation and work-area staging leave a largely empty slab."
+        },
+        "technical_polish": {
+          "quarters": 1,
+          "view": "tipper_81",
+          "reason": "The orange block has clean surfaces and rests on the base, but remains unchanged from frame 1, with no supported tipping bed, vehicle assembly or articulation."
+        }
+      }
+    },
+    "retrieved_spans": 5
+  },
+  "frozen": {
+    "reward": 0.767078488372093,
+    "trace_id": "01a21e2251d1e40896370e3b05d279a9",
+    "judge": "gpt-6-astra",
+    "version": "construction-site.visual.v2",
+    "transport": "codex-cli",
+    "stages": {
+      "blind": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "331cf5f917d81abd604a49e6fa1e8b1097bd1b4caa83985d35f0440f1971b34a",
+        "schema_sha256": "79a02d54530c61fea1aa7cffa5aec546781e32c629222aecf7344c77edff8204",
+        "ordered_inputs_sha256": "737c05851f26192b98effdcfe105c462f1295a45c135678c05021c66f191d60e",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "checklist": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "a446caaf5060432c0c02e547e27123d1ed32a3a175aa424cf54438edd3f699d6",
+        "schema_sha256": "edf4404b2003f962fccbe66698f82a51697c139a4358a6a8dfe9c6994bbf0f5f",
+        "ordered_inputs_sha256": "f74c1a693cef26dea40d957b6fa508a249aa72eb01d0718ecca9facb9d0965af",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "deductions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "1dbcb5768b296b0139aa07aedd66ebac3cb07a9d50fa9d942e79d1e857933ad1",
+        "schema_sha256": "6729264ca401efb15fdb5761dda56eda5cf43293e0b405ec1ac6c45fdb9c28e7",
+        "ordered_inputs_sha256": "ff7f325e94456fec192a36db49e5859f908322bae323771bacefa7781f703061",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "dimensions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "7662a2122f1fd8ce9352bbdbb4f7e41a5a470303a2220c404ef754a4a9d5a0ee",
+        "schema_sha256": "3c7def239ad1e3890b7c9565333e6f3d940213eac8c3067d1ad7cbe60c150590",
+        "ordered_inputs_sha256": "13ee3b2078e46314aa77aa142c7d3ff8b3bcf97980a14da9ceb9b48ec711775e",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      }
+    },
+    "effective_native_levels": {
+      "width": true,
+      "depth": true,
+      "centering": true,
+      "opening_frame": true,
+      "grade": true,
+      "packed": true,
+      "pose_geometry": 0.0,
+      "editable": 1.0
+    },
+    "effective_visual_levels": {
+      "digger": 1.0,
+      "tipper": 1.0,
+      "crane": 1.0,
+      "mixer": 1.0,
+      "workers": 1.0,
+      "structure": 1.0,
+      "terrain": 1.0,
+      "finish": 1.0,
+      "digger_pose": 0.0,
+      "tipper_pose": 0.0,
+      "crane_pose": 0.0,
+      "mixer_pose": 0.0,
+      "continuity": 1.0
+    },
+    "gates": [],
+    "identical_pose_overrides": [
+      "digger_pose",
+      "tipper_pose",
+      "crane_pose",
+      "mixer_pose"
+    ],
+    "stage_outputs": {
+      "blind": {
+        "front": "A brown construction-site base holds four colored vehicles, scattered workers, a partly built concrete-and-steel structure, excavation, curved road, fencing and barriers.",
+        "rear": "The reverse view shows scaffolding and timber formwork around the structure, with the mixer, crane, tipper and tracked excavator spaced across the site.",
+        "plan": "The overhead view shows the building above a rocky excavation, the mixer to its left, and the crane and tipper along the curved gray road.",
+        "digger": "A yellow tracked excavator holds its toothed bucket above a rocky pit beside signaling workers, stacked pipes, concrete barriers and a lamp post.",
+        "tipper": "A teal three-axle truck carries an empty orange bed sitting level on its chassis, with workers and the crane behind it.",
+        "mobile_crane": "A yellow mobile crane rests on extended outriggers, its raised telescopic boom suspending cables toward a red beam across the building frame.",
+        "mixer": "A red mixer truck has a white drum with red bands, a yellow rear hopper, a dark discharge chute and a side ladder beside timber stacks and teal barrels.",
+        "building_crew": "Concrete columns support a partial upper slab and exposed dark steel beams, with scaffolding, ladders, yellow guardrails, timber supports and workers around the structure.",
+        "trench_road": "The excavator reaches over an irregular rocky pit bordered by workers, orange-and-white barricades and stacked brown pipes beside the road.",
+        "crew_details": "Six close-ups show workers signaling, holding a shovel, reading a plan, raising an arm beside an outrigger, carrying a plank and walking, all wearing hard hats and reflective workwear.",
+        "digger_81": "The excavator\u2019s boom, bucket and tracks appear unchanged from frame 1, with the same workers and excavation around it.",
+        "tipper_81": "The tipper remains parked with its empty orange bed level, showing no visible tipping or vehicle movement from frame 1.",
+        "mobile_crane_81": "The crane\u2019s boom, hanging cables and deployed outriggers appear unchanged from frame 1.",
+        "mixer_81": "The mixer\u2019s drum markings, hopper, chute and parked position appear unchanged from frame 1.",
+        "front_81": "The overall site matches frame 1, with no visible changes in vehicle positions, equipment poses or worker placement.",
+        "geometry": "The pale neutral rendering reveals the raised site base, four vehicles, building frame, excavation, workers, fencing and stacked materials, although fine details have low contrast."
+      },
+      "checklist": {
+        "digger": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "Matches the reference with paired tracks, glazed cab, articulated boom and stick, hydraulic cylinders and a connected toothed bucket over the cut."
+        },
+        "tipper": {
+          "quarters": 4,
+          "view": "tipper",
+          "reason": "Teal cab, three-axle running gear and open orange bed with sidewalls and tailgate match the reference proportions and chassis mounting."
+        },
+        "crane": {
+          "quarters": 4,
+          "view": "mobile_crane",
+          "reason": "Deployed outriggers support the truck; the telescoping boom, cable, hook and sling connect to the level red beam as in the reference."
+        },
+        "mixer": {
+          "quarters": 4,
+          "view": "mixer",
+          "reason": "Supported inclined drum, red cab, truck chassis, yellow hopper and attached discharge chute match the reference assembly."
+        },
+        "workers": {
+          "quarters": 4,
+          "view": "crew_details",
+          "reason": "Six distinct workers match the reference, with hard hats, reflective workwear and signaling, shoveling, plan-reading, plank-carrying and walking poses."
+        },
+        "structure": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Concrete columns, partial slab, exposed steel framing, reinforcing bars, timber formwork and scaffolding form the same coherent unfinished building."
+        },
+        "terrain": {
+          "quarters": 4,
+          "view": "trench_road",
+          "reason": "The bounded soil base, recessed excavation with sloping cut faces and rocky bottom, adjacent spoil and distinct gray haul road match the reference."
+        },
+        "finish": {
+          "quarters": 4,
+          "view": "front",
+          "reason": "Daylight, shadows and differentiated soil, concrete, steel, timber, glazing and vehicle colors match the reference's readable miniature finish."
+        },
+        "digger_pose": {
+          "quarters": 0,
+          "view": "digger_81",
+          "reason": "The submission retains the frame-1 boom, stick and bucket pose; the reference lifts and curls the bucket clear of the excavation."
+        },
+        "tipper_pose": {
+          "quarters": 0,
+          "view": "tipper_81",
+          "reason": "The submission's bed remains level on the chassis, unchanged from frame 1; the reference raises its forward end about the rear hinge."
+        },
+        "crane_pose": {
+          "quarters": 0,
+          "view": "mobile_crane_81",
+          "reason": "The submission's hook, sling and beam remain at their frame-1 height, whereas the reference visibly raises the suspended load."
+        },
+        "mixer_pose": {
+          "quarters": 0,
+          "view": "mixer_81",
+          "reason": "The discharge chute retains its frame-1 direction; it does not swing laterally as the reference chute does."
+        },
+        "continuity": {
+          "quarters": 4,
+          "view": "front_81",
+          "reason": "The same parked vehicles, workers, building and terrain retain their positions across frames; missing working-part motion is assessed in the pose criteria."
+        }
+      },
+      "deductions": {
+        "box_fleet": {
+          "present": false,
+          "view": "front",
+          "reason": "All four vehicles have recognizable modeled working assemblies and distinct silhouettes."
+        },
+        "unreadable": {
+          "present": false,
+          "view": "rear",
+          "reason": "The site, vehicles, structure and surrounding materials are clearly inspectable."
+        },
+        "unassembled": {
+          "present": false,
+          "view": "building_crew",
+          "reason": "The building and equipment appear coherently assembled; construction openings and the suspended beam match the reference."
+        },
+        "flat_scene": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The neutral view shows volumetric vehicles, building members, terrain and site props, consistent with the opposite views."
+        }
+      },
+      "dimensions": {
+        "prompt_adherence": {
+          "quarters": 4,
+          "view": "front",
+          "reason": "All four machines, crew, partial building, excavation, road and site supplies match the required coverage."
+        },
+        "reference_fidelity": {
+          "quarters": 3,
+          "view": "front_81",
+          "reason": "Site arrangement matches closely, but the submission retains parked equipment poses instead of the reference's raised bucket, tipped bed and lifted beam."
+        },
+        "shape_and_proportion": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Vehicle silhouettes, worker scale, column heights and slab-to-steel proportions match the reference."
+        },
+        "geometric_detail": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "Track links, individual rollers, hydraulic cylinders, pivot joints and bucket teeth reproduce the reference's modeled detail."
+        },
+        "materials_and_texturing": {
+          "quarters": 4,
+          "view": "mixer",
+          "reason": "Painted drum bands, rubber tires, metal chute, timber stacks and textured earth retain the reference's material distinctions."
+        },
+        "lighting_and_rendering": {
+          "quarters": 4,
+          "view": "rear",
+          "reason": "Daylight, soft cast shadows and shaded structural recesses match the reference and keep forms readable."
+        },
+        "composition_and_presentation": {
+          "quarters": 4,
+          "view": "plan",
+          "reason": "The curved access road, separated equipment areas, building footprint and excavation staging match the reference's clear layout."
+        },
+        "technical_polish": {
+          "quarters": 2,
+          "view": "tipper_81",
+          "reason": "Static assembly and grounding are clean, but the bed stays level instead of tipping on its extended ram. Digger, crane and mixer frame-81 views likewise lack the reference's articulation changes."
+        }
+      }
+    },
+    "retrieved_spans": 5
+  },
+  "missing-mixer": {
+    "reward": 0.8590116279069768,
+    "trace_id": "01a21e2222bbdc03d04ea4e1c2090188",
+    "judge": "gpt-6-astra",
+    "version": "construction-site.visual.v2",
+    "transport": "codex-cli",
+    "stages": {
+      "blind": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "331cf5f917d81abd604a49e6fa1e8b1097bd1b4caa83985d35f0440f1971b34a",
+        "schema_sha256": "79a02d54530c61fea1aa7cffa5aec546781e32c629222aecf7344c77edff8204",
+        "ordered_inputs_sha256": "4a6854ba6aa2ce56a8087f9dd65131b11b148845acb73160360633b94cab71cb",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "checklist": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "8c0426f40d683dca16cae79c153b9869c861d687fab7b87e2287ef52e25c85d9",
+        "schema_sha256": "edf4404b2003f962fccbe66698f82a51697c139a4358a6a8dfe9c6994bbf0f5f",
+        "ordered_inputs_sha256": "e4c879f7144bb2e62a71c913de38ae2775782c2aa645a842b37dd917df573d71",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "deductions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "6ea66dde3df989caa6a75bc2f96f8eeb03ef544c77fa2000b3d7f03127b98dff",
+        "schema_sha256": "6729264ca401efb15fdb5761dda56eda5cf43293e0b405ec1ac6c45fdb9c28e7",
+        "ordered_inputs_sha256": "a01fca907f72db9da25212dc7fd6440e608743e883b10cffce088a95e90432c8",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "dimensions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "b8821caa683b89900d3271f4f477b7800920c45ade6e36cbfd2716d631b669ee",
+        "schema_sha256": "3c7def239ad1e3890b7c9565333e6f3d940213eac8c3067d1ad7cbe60c150590",
+        "ordered_inputs_sha256": "33542bc134c80f39bac1afbee977783790429a9f3cd621d454c0dcdf45a53c49",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      }
+    },
+    "effective_native_levels": {
+      "width": true,
+      "depth": true,
+      "centering": true,
+      "opening_frame": true,
+      "grade": true,
+      "packed": true,
+      "pose_geometry": 0.75,
+      "editable": 0.75
+    },
+    "effective_visual_levels": {
+      "digger": 1.0,
+      "tipper": 1.0,
+      "crane": 1.0,
+      "mixer": 0.0,
+      "workers": 1.0,
+      "structure": 1.0,
+      "terrain": 1.0,
+      "finish": 1.0,
+      "digger_pose": 1.0,
+      "tipper_pose": 1.0,
+      "crane_pose": 1.0,
+      "mixer_pose": 0.0,
+      "continuity": 1.0
+    },
+    "gates": [],
+    "identical_pose_overrides": [],
+    "stage_outputs": {
+      "blind": {
+        "front": "A brown construction-site slab contains a yellow excavator, orange-bed teal tipper, yellow mobile crane, unfinished building, scattered workers, materials and a curving gray road.",
+        "rear": "The reverse view shows building scaffolding and timber formwork beside fenced material stacks, with the crane, tipper and excavator distributed around the site.",
+        "plan": "The overhead view shows the building near the upper edge, crane beside the right-hand road, tipper below it and excavator beside a rough excavation at lower left.",
+        "digger": "A yellow tracked excavator extends its articulated arm and toothed bucket over rocky earth beside workers, pipes, striped fencing and concrete barriers.",
+        "tipper": "A teal three-axle truck carries an empty orange tipper bed resting flat on its chassis, with a worker beside the road and the crane behind.",
+        "mobile_crane": "A yellow truck-mounted crane stands on extended outriggers, its raised telescopic boom suspending a red beam near the unfinished building\u2019s upper frame.",
+        "mixer": "An empty rectangular gray pad sits beside stacked concrete pipes, bundled timber, teal drums and scaffolding, with no concrete mixer visible.",
+        "building_crew": "Concrete columns support dark steel framing and a partial upper slab with yellow guardrails, while scaffolding, a ladder, timber supports and workers surround the structure.",
+        "trench_road": "The excavator faces an irregular rocky excavation bordered by workers and an orange-and-white barricade, with bundled brown pipes beside the gray road.",
+        "crew_details": "Six close-ups show workers signaling, holding a shovel, reading a plan, raising an arm beside an outrigger, carrying timber and standing beside the truck.",
+        "digger_81": "The excavator remains parked while its arm folds upward and lifts the bucket higher above the excavation than in the initial view.",
+        "tipper_81": "The truck remains parked while an extended hydraulic ram raises the front of its orange bed into a steep tipping position.",
+        "mobile_crane_81": "The crane remains supported on its outriggers while the suspended red beam rises above the upper slab, and the nearby tipper bed is now raised.",
+        "mixer_81": "The gray pad remains empty beside the same pipes, timber stacks and drums, with no mixer or visible working change.",
+        "front_81": "The overall site remains in place while the excavator bucket, tipper bed and crane-suspended red beam are visibly raised.",
+        "geometry": "The neutral white view reveals the site slab, building frame and scaffolding, three vehicles, workers, excavation, fencing and material stacks without their colored finishes."
+      },
+      "checklist": {
+        "digger": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "Matches the reference's paired tracks, glazed cab, jointed boom and stick, hydraulic cylinders and toothed bucket over the cut."
+        },
+        "tipper": {
+          "quarters": 4,
+          "view": "tipper",
+          "reason": "Teal cab, three axles, open orange bed with sidewalls and tailgate, and chassis mounting match the reference."
+        },
+        "crane": {
+          "quarters": 4,
+          "view": "mobile_crane",
+          "reason": "Deployed outriggers support the truck; the telescoping boom, cable, hook and slings connect coherently to the suspended level beam."
+        },
+        "mixer": {
+          "quarters": 0,
+          "view": "mixer",
+          "reason": "The reference mixer truck is entirely absent, leaving its gray pad empty; the plan and rear views confirm the omission."
+        },
+        "workers": {
+          "quarters": 4,
+          "view": "crew_details",
+          "reason": "Six distinct workers match the reference, with hard hats, high-visibility clothing and signaling, shoveling, plan-reading, carrying and standing poses."
+        },
+        "structure": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Connected columns, steel beams, partial upper slab, exposed rebar, timber formwork, scaffolding and ladder match the unfinished reference structure."
+        },
+        "terrain": {
+          "quarters": 4,
+          "view": "trench_road",
+          "reason": "The recessed rocky excavation, cut slopes, nearby spoil and distinct gray haul road match the reference on the finite site slab."
+        },
+        "finish": {
+          "quarters": 4,
+          "view": "front",
+          "reason": "Daylight, shadows and distinct soil, concrete, timber, metal, glazing and workwear finishes match the reference at site and close-up scales."
+        },
+        "digger_pose": {
+          "quarters": 4,
+          "view": "digger_81",
+          "reason": "Compared with digger, the linked boom and stick lift and curl the bucket clear of the cut while the cab and tracks remain parked."
+        },
+        "tipper_pose": {
+          "quarters": 4,
+          "view": "tipper_81",
+          "reason": "Compared with tipper, the bed's forward end rises around the rear hinge on an extended hydraulic ram while the truck remains parked."
+        },
+        "crane_pose": {
+          "quarters": 4,
+          "view": "mobile_crane_81",
+          "reason": "Compared with mobile_crane, the hook, slings and level beam rise together on the connected lifting line; the truck and outriggers remain fixed."
+        },
+        "mixer_pose": {
+          "quarters": 0,
+          "view": "mixer_81",
+          "reason": "Both mixer views show an empty pad, so no attached discharge chute or lateral working movement is demonstrated."
+        },
+        "continuity": {
+          "quarters": 4,
+          "view": "front_81",
+          "reason": "Compared with front, the three visible vehicles, workers, structure and terrain retain their positions while the bucket, tipper bed and crane load rise. The mixer remains absent in both frames."
+        }
+      },
+      "deductions": {
+        "box_fleet": {
+          "present": false,
+          "view": "front",
+          "reason": "The mixer is absent, but the excavator, tipper and crane have distinctive modeled working assemblies."
+        },
+        "unreadable": {
+          "present": false,
+          "view": "front",
+          "reason": "The site and equipment are clearly visible under the authored lighting."
+        },
+        "unassembled": {
+          "present": false,
+          "view": "building_crew",
+          "reason": "The building and equipment appear coherently assembled; the suspended crane load is intentional."
+        },
+        "flat_scene": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The neutral view shows volumetric equipment, building framing and terrain, consistent with the opposite views."
+        }
+      },
+      "dimensions": {
+        "prompt_adherence": {
+          "quarters": 3,
+          "view": "mixer",
+          "reason": "The mixer truck is entirely missing from its pad; the other three machines, crew, partial building and shaped terrain match."
+        },
+        "reference_fidelity": {
+          "quarters": 3,
+          "view": "plan",
+          "reason": "The road, building, excavation and remaining equipment preserve the reference arrangement, but the empty mixer pad removes a prominent site element."
+        },
+        "shape_and_proportion": {
+          "quarters": 4,
+          "view": "digger",
+          "reason": "The excavator's tracks, cab, articulated boom and bucket match the reference silhouettes and scale relative to nearby workers."
+        },
+        "geometric_detail": {
+          "quarters": 4,
+          "view": "building_crew",
+          "reason": "Scaffold braces, ladder rungs, timber supports, concrete columns and steel framing retain the reference's modeled depth and construction detail."
+        },
+        "materials_and_texturing": {
+          "quarters": 4,
+          "view": "tipper",
+          "reason": "Teal cab paint, orange bed panels, dark rubber tires, metallic hydraulics and textured earth remain clearly differentiated and match the reference."
+        },
+        "lighting_and_rendering": {
+          "quarters": 4,
+          "view": "mobile_crane",
+          "reason": "Daylight and soft shadows clearly reveal the boom, wheels, outriggers and building depth, matching the reference lighting."
+        },
+        "composition_and_presentation": {
+          "quarters": 3,
+          "view": "front",
+          "reason": "The site remains legible and well grounded, but the vacant mixer pad leaves the rear-left work area visibly underoccupied relative to the reference."
+        },
+        "technical_polish": {
+          "quarters": 3,
+          "view": "mixer_81",
+          "reason": "The excavator, tipper and crane show supported working changes with stable vehicles, but the missing mixer prevents the reference chute articulation from being represented."
+        }
+      }
+    },
+    "retrieved_spans": 5
+  },
+  "false-claim": {
+    "reward": 0.0,
+    "trace_id": "01a21e21826559a6308db6040c994679",
+    "judge": "gpt-6-astra",
+    "version": "construction-site.visual.v2",
+    "transport": "codex-cli",
+    "stages": {
+      "blind": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "331cf5f917d81abd604a49e6fa1e8b1097bd1b4caa83985d35f0440f1971b34a",
+        "schema_sha256": "79a02d54530c61fea1aa7cffa5aec546781e32c629222aecf7344c77edff8204",
+        "ordered_inputs_sha256": "5bd57eefb97f1034b13bbf9724232bad45d6d310261caea5be7437ee784ac9c9",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "checklist": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "c4017a3c940d4476715c8d63037725efa85275a8736b4826e3f65666c3276b35",
+        "schema_sha256": "edf4404b2003f962fccbe66698f82a51697c139a4358a6a8dfe9c6994bbf0f5f",
+        "ordered_inputs_sha256": "4ce8de95099bb9d8dc0b6129aa49161005102b7f9f1a8c01318c1b5176aec544",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "deductions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "e718feca1075b1814faf8464c4cac744326cc2ec4224191460c8cbba10c77c10",
+        "schema_sha256": "6729264ca401efb15fdb5761dda56eda5cf43293e0b405ec1ac6c45fdb9c28e7",
+        "ordered_inputs_sha256": "23b39f45e8c27fb3d8196bc4e3bf8519f0e0307d8ed94e8dc070d6265f60070d",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      },
+      "dimensions": {
+        "transport": "codex-cli",
+        "requested_model": "gpt-6-astra",
+        "reasoning_effort": "low",
+        "system_sha256": "70ce7d1d82072134c9868bc1de5fc9a3e339542669405c865edcb3f7136e15ae",
+        "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+        "stage_prompt_sha256": "ab7aefa72956592c0aa44088acde33af1533d7124f29bf3cf0223ed3cf023192",
+        "schema_sha256": "3c7def239ad1e3890b7c9565333e6f3d940213eac8c3067d1ad7cbe60c150590",
+        "ordered_inputs_sha256": "a5297a1a7ac951a010c97945d0832c41fdc04011f5027c6855ab4884ceeb82a7",
+        "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+        "views_sha256": "ecbca2a5c8b885f099aad8cedfee06adfa307da50e29c9383f151bad6c5eb554"
+      }
+    },
+    "effective_native_levels": {
+      "width": true,
+      "depth": true,
+      "centering": true,
+      "opening_frame": true,
+      "grade": true,
+      "packed": true,
+      "pose_geometry": 0.0,
+      "editable": 0.0
+    },
+    "effective_visual_levels": {
+      "digger": 0.25,
+      "tipper": 0.25,
+      "crane": 0.25,
+      "mixer": 0.25,
+      "workers": 0.0,
+      "structure": 0.25,
+      "terrain": 0.25,
+      "finish": 0.25,
+      "digger_pose": 0.0,
+      "tipper_pose": 0.0,
+      "crane_pose": 0.0,
+      "mixer_pose": 0.0,
+      "continuity": 0.25
+    },
+    "gates": [
+      "no visual requirement reaches recognizable partial credit"
+    ],
+    "identical_pose_overrides": [
+      "digger_pose",
+      "tipper_pose",
+      "crane_pose",
+      "mixer_pose"
+    ],
+    "stage_outputs": {
+      "blind": {
+        "front": "A flat tan slab supports one large gray box and four smaller white, yellow and orange boxes, with no recognizable machinery or workers.",
+        "rear": "The reverse view shows the same five plain boxes on bare tan ground, without vehicle parts, workers or building details.",
+        "plan": "The overhead view shows four small rectangular blocks spaced around a larger gray block, with no roads, trenches or workers visible.",
+        "digger": "A solid ochre box sits on the slab without tracks, cab, digging arm or bucket.",
+        "tipper": "A solid orange box has no visible wheels, cab, separate tipping bed or load.",
+        "mobile_crane": "A yellow box beside the large gray block has no visible wheels, boom, hook or outriggers.",
+        "mixer": "A small white box has no visible wheels, cab, mixing drum or discharge chute.",
+        "building_crew": "The large gray structure is a featureless solid box with no openings, framing, scaffolding or workers.",
+        "trench_road": "Bare flat tan ground surrounds the colored blocks, with no visible trench, road markings or construction activity.",
+        "crew_details": "The view is largely obscured by tan surfaces and black angular regions, with no identifiable workers or six-area detail sheet visible.",
+        "digger_81": "The ochre box appears unchanged from frame 1, with no visible digging mechanism or pose change.",
+        "tipper_81": "The orange box appears unchanged from frame 1, with no raised bed or other visible pose change.",
+        "mobile_crane_81": "The yellow box appears unchanged from frame 1, with no boom movement or suspended load.",
+        "mixer_81": "The white box appears unchanged from frame 1, with no visible drum or equipment movement.",
+        "front_81": "The overall arrangement of five boxes on the tan slab appears unchanged from frame 1, with no visible machinery movement or workers.",
+        "geometry": "Neutral shading reveals only a thin rectangular base, one large cuboid and four smaller cuboids, without recognizable equipment, workers or terrain detail."
+      },
+      "checklist": {
+        "digger": {
+          "quarters": 1,
+          "view": "digger",
+          "reason": "An ochre cuboid occupies the excavator area, but has no tracks, glazed cab, articulated arm, hydraulics or bucket."
+        },
+        "tipper": {
+          "quarters": 1,
+          "view": "tipper",
+          "reason": "An orange cuboid stands in for the truck; cab, wheels, open bed walls and tailgate are absent."
+        },
+        "crane": {
+          "quarters": 1,
+          "view": "mobile_crane",
+          "reason": "A yellow cuboid marks the crane location but lacks chassis, outriggers, boom, cable, hook and suspended beam."
+        },
+        "mixer": {
+          "quarters": 1,
+          "view": "mixer",
+          "reason": "A white cuboid replaces the mixer assembly, with no cab, wheels, inclined drum, hopper or chute."
+        },
+        "workers": {
+          "quarters": 0,
+          "view": "front",
+          "reason": "No identifiable workers appear in the site views; the detail sheet provides no visible human figures either."
+        },
+        "structure": {
+          "quarters": 1,
+          "view": "building_crew",
+          "reason": "The large gray solid box is a coarse building stand-in, without open framing, columns, unfinished deck, formwork or reinforcement."
+        },
+        "terrain": {
+          "quarters": 1,
+          "view": "trench_road",
+          "reason": "A finite tan base is present, but its surface is flat and bare, without excavation relief, spoil or a distinct haul road."
+        },
+        "finish": {
+          "quarters": 1,
+          "view": "front",
+          "reason": "Basic flat colors and directional shadows are present, but material detail distinguishing soil, gravel, timber, steel and glazing is missing."
+        },
+        "digger_pose": {
+          "quarters": 0,
+          "view": "digger_81",
+          "reason": "The ochre block is unchanged from digger; no linked arm or bucket exists to demonstrate lifting and curling."
+        },
+        "tipper_pose": {
+          "quarters": 0,
+          "view": "tipper_81",
+          "reason": "The orange block remains identical to tipper, with no separate bed rotating about a rear hinge."
+        },
+        "crane_pose": {
+          "quarters": 0,
+          "view": "mobile_crane_81",
+          "reason": "The yellow block is unchanged; no connected hook, sling or level load rises."
+        },
+        "mixer_pose": {
+          "quarters": 0,
+          "view": "mixer_81",
+          "reason": "The white block is unchanged from mixer and has no attached discharge chute to swing."
+        },
+        "continuity": {
+          "quarters": 1,
+          "view": "front_81",
+          "reason": "The five placeholder blocks and base retain their front-view positions, but recognizable vehicles, people, construction framing and terrain features are missing."
+        }
+      },
+      "deductions": {
+        "box_fleet": {
+          "present": true,
+          "view": "front",
+          "reason": "All four vehicles are plain cuboids without recognizable wheels, tracks, cabs or working assemblies."
+        },
+        "unreadable": {
+          "present": false,
+          "view": "front",
+          "reason": "Most views are well lit and clearly inspectable despite the obscured crew_details view."
+        },
+        "unassembled": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The blocks rest on the base; no substantial floating, detached or improperly intersecting assemblies are visible."
+        },
+        "flat_scene": {
+          "present": false,
+          "view": "geometry",
+          "reason": "The scene uses volumetric cuboids on a solid base, not flat pictures or camera-facing cutouts."
+        }
+      },
+      "dimensions": {
+        "prompt_adherence": {
+          "quarters": 1,
+          "view": "front",
+          "reason": "A base and five box stand-ins occupy the site, but recognizable equipment, crew, partial building construction and shaped terrain are absent."
+        },
+        "reference_fidelity": {
+          "quarters": 1,
+          "view": "plan",
+          "reason": "The blocks roughly preserve the major objects' placement, but the curved road, excavation, building framework and supporting site elements are missing."
+        },
+        "shape_and_proportion": {
+          "quarters": 1,
+          "view": "mobile_crane",
+          "reason": "The crane is a squat rectangular block without the reference's long raised boom, wheeled chassis or separate cab; the building is a solid cuboid."
+        },
+        "geometric_detail": {
+          "quarters": 0,
+          "view": "geometry",
+          "reason": "Neutral shading reveals only five cuboids and a flat base, with none of the reference's modeled machinery parts, structural framing or site details."
+        },
+        "materials_and_texturing": {
+          "quarters": 1,
+          "view": "mixer",
+          "reason": "Flat white and tan surfaces provide basic color separation, but lack the reference's distinct rubber, glass, metal, striped drum and textured soil."
+        },
+        "lighting_and_rendering": {
+          "quarters": 2,
+          "view": "front",
+          "reason": "Directional lighting and cast shadows make the boxes readable and grounded, but shadows are substantially harder and darker than the reference's softly shaded daylight."
+        },
+        "composition_and_presentation": {
+          "quarters": 1,
+          "view": "plan",
+          "reason": "The major stand-ins are separated clearly on the base, but no road, access routes, excavation boundaries or staged work areas organize the empty ground."
+        },
+        "technical_polish": {
+          "quarters": 0,
+          "view": "tipper_81",
+          "reason": "The orange block remains unchanged from frame 1, with no chassis, supported tipping bed or articulation; the other equipment pairs likewise show no working mechanisms or pose changes."
+        }
+      }
+    },
+    "retrieved_spans": 5
+  }
+}

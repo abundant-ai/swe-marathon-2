@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "GameObserve",
+	"Description": "Game-state reporting, independent observation, input-trace playback and keyframe capture.",
+	"Category": "Testing",
+	"CreatedBy": "",
+	"CanContainContent": false,
+	"Modules": [ { "Name": "GameObserve", "Type": "Runtime", "LoadingPhase": "PreDefault" } ],
+	"Plugins": [ { "Name": "EnhancedInput", "Enabled": true } ]
+}

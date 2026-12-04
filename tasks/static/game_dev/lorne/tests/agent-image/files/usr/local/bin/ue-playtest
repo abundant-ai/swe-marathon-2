@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""ue-playtest: run the game with an input trace and collect screenshots, logs and observations.
+
+  ue-playtest --project /workspace/exports/project/UEGame.uproject [--map /Game/Maps/Start]
+              --trace trace.json --out ./playtest-out [--max-seconds 600] [--nullrhi] [--res 1280x720]
+
+Trace format (JSON array, frames are simulation frames at a fixed 30 fps):
+  {"frame": 90,  "key": "Enter", "event": "press"}            raw key press/release
+  {"frame": 100, "action": "/Game/Input/IA_Move", "value": [0,1,0], "hold": true}   hold an Enhanced Input action
+  {"frame": 160, "action": "/Game/Input/IA_Move", "release": true}
+  {"frame": 200, "shot": "after_spawn"}                      keyframe screenshot -> <out>/shots/after_spawn.png
+  {"frame": 900, "quit": true}                               end the run
+
+Outputs in --out: observe.jsonl (reported state, events, independent observations),
+shots/*.png, game.log (engine log), summary.json (errors, frames, fps percentiles, exit code).
+"""
+import argparse, json, os, subprocess, sys, time, re, shutil
+
+UE = os.environ.get("UE_ROOT", "/opt/unreal")
+ap = argparse.ArgumentParser()
+ap.add_argument("--project", required=True)
+ap.add_argument("--map", default="")
+ap.add_argument("--trace", required=True)
+ap.add_argument("--out", required=True)
+ap.add_argument("--max-seconds", type=int, default=900)
+ap.add_argument("--nullrhi", action="store_true", help="no rendering (fast logic-only run; no screenshots)")
+ap.add_argument("--res", default="1280x720")
+ap.add_argument("--fps", type=int, default=30)
+ap.add_argument("--extra", default="", help="extra engine args")
+a = ap.parse_args()
+
+out = os.path.abspath(a.out); os.makedirs(out + "/shots", exist_ok=True)
+for f in ("observe.jsonl", "game.log", "summary.json"):
+    if os.path.exists(f"{out}/{f}"): os.remove(f"{out}/{f}")
+rx, ry = a.res.split("x")
+editor = f"{UE}/Engine/Binaries/Linux/UnrealEditor"
+cmd = [editor, os.path.abspath(a.project)] + ([a.map] if a.map else []) + [
+    "-game", "-unattended", "-nosplash", "-nop4", "-NoSound" if a.nullrhi else "-AudioMixer",
+    f"-GameInputTrace={os.path.abspath(a.trace)}", f"-GameObserveOut={out}/observe.jsonl", f"-GameShotDir={out}/shots",
+    # fixed-step simulation at --fps (-deterministic = fixed time step + fixed seed); no audio output; no ini writes
+    "-nosound", "-NOINI", f"-fps={a.fps}", "-deterministic", "-FixedSeed",
+    f"-abslog={out}/game.log", "-stdout", "-FullStdOutLogOutput", "-ExecCmds=DisableAllScreenMessages",
+]
+cmd += ["-nullrhi"] if a.nullrhi else ["-RenderOffscreen", "-windowed", f"-ResX={rx}", f"-ResY={ry}"]
+cmd += a.extra.split()
+t0 = time.time()
+try:
+    p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=a.max_seconds)
+    code, timed_out = p.returncode, False
+except subprocess.TimeoutExpired:
+    code, timed_out = None, True
+    subprocess.run(["pkill", "-f", f"GameObserveOut={out}/observe.jsonl"])
+errors, load_errors, fatal = [], [], False
+NOISE = re.compile(r"LogPython|\[AssetLog\]|LogLinker|LogBlueprint|LogWebMMoviePlayer|LogUIActionRouter|LogStreaming|LogShaderCompilers")
+if os.path.exists(f"{out}/game.log"):
+    for line in open(f"{out}/game.log", errors="replace"):
+        if "Fatal error" in line or "Assertion failed" in line: fatal = True
+        if not re.search(r"\bError:", line): continue
+        m = re.match(r"\[[^\]]*\]\[\s*(\d+)\]", line)          # [timestamp][frame]
+        in_play = bool(m and int(m.group(1)) > 0)
+        (errors if (in_play and not NOISE.search(line)) else load_errors).append(line.strip()[:300])
+frames, p50, p95 = 0, [], []
+if os.path.exists(f"{out}/observe.jsonl"):
+    for line in open(f"{out}/observe.jsonl", errors="replace"):
+        try: j = json.loads(line)
+        except Exception: continue
+        if j.get("t") == "obs":
+            frames = max(frames, int(j.get("frame", 0)))
+            # skip the first 10 s of simulation (map load / shader warm-up hitches)
+            if "real_ms_p50" in j and j.get("sim", 0) > 10: p50.append(j["real_ms_p50"]); p95.append(j["real_ms_p95"])
+summary = {
+    "exit_code": code, "timed_out": timed_out, "crashed": fatal, "wall_seconds": round(time.time() - t0, 1),
+    "frames_simulated": frames, "error_lines": len(errors), "first_errors": errors[:20], "load_error_lines": len(load_errors),
+    "real_frame_ms_p50": sorted(p50)[len(p50)//2] if p50 else None,
+    "real_frame_ms_p95": sorted(p95)[int(len(p95)*0.95)] if p95 else None,
+    "shots": sorted(os.listdir(f"{out}/shots")),
+}
+json.dump(summary, open(f"{out}/summary.json", "w"), indent=1)
+print(json.dumps(summary, indent=1))
+sys.exit(0 if (not timed_out and not fatal) else 1)

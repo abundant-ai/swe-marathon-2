@@ -1,0 +1,52 @@
+schema_version = "1.4"
+artifacts = ["/app/strawberry"]
+
+[task]
+name = "abundant/swe-m2-airesearch-harnesopt-strawberry"
+description = "Build persistent memory for an assistant working with returning users."
+authors = [{name = "Rundong Liu", email = "rundong@abundant.ai"}]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+user = "candidate"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "bedrock-runtime.us-east-1.amazonaws.com"]
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com"]
+cpus = 4
+memory_mb = 32768
+storage_mb = 102400
+build_timeout_sec = 1800
+workdir = "/app"
+
+[environment.env]
+STRAWBERRY_TERRA_KEY = "${OPENAI_API_KEY}"
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+timeout_sec = 43200
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-api.pydantic.dev", "logfire-us.pydantic.dev", "logfire-eu.pydantic.dev"]
+
+[verifier.environment]
+cpus = 8
+memory_mb = 32768
+storage_mb = 102400
+build_timeout_sec = 1800
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-api.pydantic.dev", "logfire-us.pydantic.dev", "logfire-eu.pydantic.dev"]
+workdir = "/app"
+
+[verifier.env]
+STRAWBERRY_TERRA_KEY = "${OPENAI_API_KEY}"
+STRAWBERRY_SOL_KEY = "${OPENAI_API_KEY}"
+STRAWBERRY_HISTORY_CONCURRENCY = "4"
+STRAWBERRY_JUDGE_CONCURRENCY = "16"
+STRAWBERRY_INFRA_RETRIES = "3"
+STRAWBERRY_JUDGE_RETRIES = "3"

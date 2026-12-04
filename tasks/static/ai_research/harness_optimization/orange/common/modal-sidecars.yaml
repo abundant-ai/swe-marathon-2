@@ -1,0 +1,30 @@
+# The local Modal controller reads this definition; it is not copied into /app.
+main_environment:
+  ORANGE_CHROMA_HOST: chroma
+  ORANGE_CHROMA_PORT: "8000"
+sidecars:
+  chroma:
+    build: chroma-service
+    user: "10002:10002"
+    workdir: /opt/chroma-service
+    command:
+      - /bin/sh
+      - -c
+      - exec .venv/bin/uvicorn orange_chroma.server:create_app --factory --host 0.0.0.0 --port 8000 --limit-concurrency "${CHROMA_HTTP_CONCURRENCY:?required}" --timeout-keep-alive 5
+    environment:
+      CHROMA_MAX_READ_RECORDS: "100"
+      CHROMA_MAX_BODY_BYTES: "16777216"
+      CHROMA_HTTP_CONCURRENCY: "256"
+      CHROMA_PERSIST_DIRECTORY: /var/lib/orange-chroma
+      ANONYMIZED_TELEMETRY: "False"
+    allowed_hosts: []
+    healthcheck:
+      command:
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v2/heartbeat', timeout=2)
+      timeout_sec: 120.0
+      interval_sec: 2.0
+      command_timeout_sec: 3
+transfer_timeout_sec: 600
+cleanup_timeout_sec: 30.0

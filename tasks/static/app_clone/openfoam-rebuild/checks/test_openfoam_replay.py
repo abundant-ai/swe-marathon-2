@@ -3,6 +3,7 @@ reproduces that part of the recorded outcome."""
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from openfoam_verifier import recorded as R
@@ -133,3 +134,22 @@ def test_time_limit_and_processes():
     assert runs.time_limit(Case("r", "s", "p", (), (), {}, 2.0)) == 2.0 * runs.SLOWDOWN
     assert R.processes("mpirun", ["-np", "4", "simpleFoam", "-parallel"]) == 4
     assert R.processes("simpleFoam", ["-np", "4"]) == 1
+
+
+def test_silent_executable(dataset: tuple[Path, dict]) -> None:
+    """An installed executable that exits successfully without doing any work earns zero."""
+    assert failing(replay(dataset, "exit 0\n")) == set(CHECKS)
+
+
+def test_internal_errors_propagate(
+    dataset: tuple[Path, dict], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing comparator invalidates evaluation instead of lowering the candidate score."""
+
+    def broken(*args: object) -> None:
+        """Model an internal comparison failure after the run has finished."""
+        raise RuntimeError("internal regression")
+
+    monkeypatch.setattr(runs.R, "check", broken)
+    with pytest.raises(RuntimeError, match="internal regression"):
+        replay(dataset, GOOD)

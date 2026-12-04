@@ -113,6 +113,7 @@ def put(name, record):
 while time.time() - started < 120:
     plan = scenario()
     now = time.time() if plan.get("live", True) else started - 100
+    put("observer.json", {"pid": os.getpid()})
     put("netcheck.json", {"started_at": started, "pid": os.getpid(), "hosts": {"pypi.org": ["192.0.2.1"]}, "min_closed_polls": 3,
                           "local_limit": 3, "polls": 10, "local_polls": plan.get("local_polls", 0), "openings": plan.get("openings", []),
                           "closing": plan.get("closing"), "last_poll": [now, plan.get("last", "closed")]})
@@ -209,7 +210,7 @@ class Hooks:
             ("/opt/restore/units.json", str(self.units)),
         ]
         if real_netcheck:
-            text = (ENV_DIR / "fsmaint-netcheck").read_text()
+            text = (ENV_DIR / "fsmaint-session").read_text()
             for old, new in rewrites:
                 text = text.replace(old, new)
             for setting, value in (netcheck_settings or {}).items():
@@ -220,9 +221,9 @@ class Hooks:
                     flags=re.MULTILINE,
                 )
                 assert count == 1, setting
-            (self.lib / "fsmaint-netcheck").write_text(text)
+            (self.lib / "fsmaint-session").write_text(text)
         else:
-            (self.lib / "fsmaint-netcheck").write_text(
+            (self.lib / "fsmaint-session").write_text(
                 NETCHECK_STAND_IN.replace("STATE", repr(str(self.state)), 1)
             )
         found = dict.fromkeys(settings, 0)
@@ -269,14 +270,14 @@ class Hooks:
 
     def setup(self) -> None:
         """setup_begin, then setup_complete, as task.toml runs them; wait for the net check's first status."""
-        for args in ((), ("--netcheck",)):
+        for args in ((), ("--start-session",)):
             done = self.run("fsmaint-reserve", *args)
             assert done.stdout == "" and done.stderr == "", done
         for _ in range(200):
-            if (self.state / "netcheck.json").exists():
+            if (self.state / "observer.json").exists():
                 return
             time.sleep(0.05)
-        raise AssertionError("the net check did not start")
+        raise AssertionError("the session observer did not start")
 
     def work_started(self) -> float:
         return float((self.state / "work-started").read_text())
@@ -1255,7 +1256,7 @@ def test_the_mark_decides_between_an_error_a_zero_and_grading(
 def load_netcheck(state: Path):
     """The shipped net check as a module, its state directory moved to `state`."""
     loader = importlib.machinery.SourceFileLoader(
-        "fsmaint_netcheck", str(ENV_DIR / "fsmaint-netcheck")
+        "fsmaint_netcheck", str(ENV_DIR / "fsmaint-session")
     )
     spec = importlib.util.spec_from_loader("fsmaint_netcheck", loader)
     module = importlib.util.module_from_spec(spec)
@@ -1447,7 +1448,7 @@ def test_the_probe_tells_a_closed_network_from_a_machine_that_cannot_look(tmp_pa
         "local",
         "thread",
     )
-    text = (ENV_DIR / "fsmaint-netcheck").read_text()
+    text = (ENV_DIR / "fsmaint-session").read_text()
     assert (
         "os.setuid(entry.pw_uid)" in text
         and 'PROBE_USER = "nobody"' in text
@@ -1531,7 +1532,7 @@ def test_a_session_is_an_exec_of_the_user_and_no_process_it_starts_ever_is(tmp_p
 
 def test_the_collect_step_reads_sessions_as_the_net_check_does():
     netcheck, sweep = (
-        (ENV_DIR / "fsmaint-netcheck").read_text(),
+        (ENV_DIR / "fsmaint-session").read_text(),
         (ENV_DIR / "fsmaint-sweep").read_text(),
     )
     for name in ("read_status", "processes", "sessions"):
@@ -1569,9 +1570,9 @@ def test_the_agent_works_as_dev_and_the_hooks_are_out_of_its_reach(task_root):
     toml = (task_root / "task.toml").read_text()
     head = toml.split("\n[[steps]]")[0]
     for literal in (
-        '[agent]\ntimeout_sec = 34560\nnetwork_mode = "no-network"\nuser = "dev"\n',
+        '[agent]\ntimeout_sec = 43200\nnetwork_mode = "no-network"\nuser = "dev"\n',
         '[[agent.setup_begin]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve"\nuser = "root"',
-        '[[agent.setup_complete]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve --netcheck"\nuser = "root"',
+        '[[agent.setup_complete]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve --start-session"\nuser = "root"',
         '[[verifier.collect]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-sweep"\nuser = "root"\ntimeout_sec = 600',
     ):
         assert literal in head, (
@@ -1604,7 +1605,7 @@ def test_the_agent_works_as_dev_and_the_hooks_are_out_of_its_reach(task_root):
     for word in ("fsmaint", "collect", "sweep", "mark", "verifier", "late", "signed"):
         assert not re.search(rf"\b{word}\b", instruction.lower()), word
     # the hooks say nothing of what the copy is for
-    for name in ("fsmaint-reserve", "fsmaint-netcheck", "fsmaint-sweep"):
+    for name in ("fsmaint-reserve", "fsmaint-session", "fsmaint-sweep"):
         text = (
             (ENV_DIR / name).read_text().lower().replace("oom_score_adj", "")
         )  # the kernel's own file name
@@ -1703,7 +1704,7 @@ def test_the_work_limit_is_the_time_limit_the_task_gives(task_root):
     in_verifier = int(
         re.search(r"^WORK_LIMIT_SEC = (\d+)", delivery_text, re.MULTILINE)[1]
     )
-    assert limits == {in_sweep} == {in_verifier} == {34560}, (
+    assert limits == {in_sweep} == {in_verifier} == {43200}, (
         limits,
         in_sweep,
         in_verifier,
@@ -2329,3 +2330,15 @@ def test_a_collect_step_that_can_start_no_process_leaves_a_noted_0_not_an_error(
     assert any("began and did not finish" in note for note in graded["notes"]), graded[
         "notes"
     ]
+
+
+def test_signed_session_deadline_starts_after_setup(verifier_call) -> None:
+    """The signed collector timestamps give a confirmed session the full allowance."""
+    assert (
+        verifier_call(
+            "import json\nfrom verifier.delivery import work_limit\n"
+            "print(json.dumps(work_limit({'work_started': 100, 'sweep_started_at': 800, "
+            "'sessions': {'first_process': {'start': 130}}})))"
+        )
+        == 130 + 43200
+    )

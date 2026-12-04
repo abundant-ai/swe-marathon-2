@@ -1,0 +1,3 @@
+# Keep pinned third-party function definitions and prompts byte-for-byte intact.
+force-exclude = true
+exclude = ["*.py"]

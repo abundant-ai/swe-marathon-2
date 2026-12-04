@@ -1,0 +1,14 @@
+{
+  "resources_path": "/opt/resources/resources.json",
+  "chunk_tokens": 500,
+  "chunk_overlap_tokens": 50,
+  "tokenizer_encoding": "cl100k_base",
+  "ingest_batch_size": 64,
+  "question_timeout_seconds": 1200,
+  "request_timeout_seconds": 180,
+  "max_output_tokens": 4096,
+  "reasoning_effort": "medium",
+  "output_retries": 3,
+  "transport_retries": 8,
+  "runtime_contract": "orange-broker-v1"
+}

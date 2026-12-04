@@ -1,0 +1,17 @@
+agents:
+  - name: nop
+    n_trials: 1
+environment: thunder
+experiment_id: 6d33bbbd
+max_trial_attempts: 1
+harbor:
+  source: https://github.com/abundant-ai/harbor
+  ref: 4018e66b99082d9c1e41faf074afd1881a25374f
+  environment:
+    kwargs:
+      gpu_type: A100
+      sandbox_timeout_sec: 172800
+      compose_up_timeout_sec: 3600
+  verifier:
+    env:
+      ORANGE_EVAL_ORACLE_CACHE: "0"

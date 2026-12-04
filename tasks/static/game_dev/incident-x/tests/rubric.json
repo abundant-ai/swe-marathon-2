@@ -1,0 +1,2559 @@
+{
+  "version": "1.0",
+  "formula": "Score = max(0, (sum_P s_i*w_i + sum_N h_j*w_j) / sum_P w_i); no other caps or thresholds",
+  "notes": "Objective gradient criteria use level_rule floor: the level is the highest of 0/0.25/0.5/0.75/1 that does not exceed the fraction of passed assertions, so 1 needs every assertion to pass (gradient penalties keep the nearest level of the failed fraction); a criterion with `requires` scores 0 unless those cases fully pass. Objective criteria are computed by tests/grader/grader.py from the assertions of the cases.json entries listed in `checks` (traceability: criterion -> case id -> assertion -> session evidence in reward-details.json). The task has a single verifier run: every listed check and every criterion is used. Before the scored sessions an untimed warm-up launches the built game once per distinct map the sessions use (default boot map first), 300 simulated frames each, at most 600 s in total; it is never scored and any save game it writes is deleted before the first scored session. Subjective criteria are rated by the LLM judge gpt-6-astra only (Azure OpenAI or OpenAI endpoint); if it cannot be reached after retries the run is an infrastructure error (no reward), never a different judge. A capture counts as blank and is not sent to the judge when the standard deviation of its grey levels is at most 0.012 (0-1 scale); with fewer than 2 non-blank captures s = 0 without a model call. A project that fails to build scores 0 on every positive criterion and triggers no penalty, provided the pristine start project builds (checked as a canary); if that fails too the run is an infrastructure error. Penalties need evidence: a stability check whose session left no summary (error count unknown) is not counted for a penalty. Each Subjective criterion is rated three times by the judge (gpt-6-astra, same inputs: the criterion, its level anchors, the brief excerpt and the listed screenshot sequence paired frame by frame with the original game's reference images) and the median level is used (if only two ratings succeed after retries: their mean rounded to the nearest level, ties down; fewer than two is an infrastructure error). All three ratings and rationales are recorded in reward-details.json.",
+  "positive_weight_total": 398,
+  "penalty_weight_total": -14,
+  "criteria": [
+    {
+      "id": "R01",
+      "description": "The submitted project builds and launches /Game/Maps/Map_01 rendered, with a player pawn and the mission timer on screen (gate session).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "binary",
+      "weight": 3,
+      "checks": [
+        "gate"
+      ],
+      "scoring": "binary: s = 1 only if all 4 assertions of the listed checks pass"
+    },
+    {
+      "description": "Boot and main menu: the intro map plays then LVL_MainMenu shows PLAY / SETTINGS / CONTINUE / NEW GAME / SELECT CHAPTER / QUIT; CONTINUE without a save stays on the menu; QUIT opens the REQUEST dialog.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "boot.intro_then_menu",
+        "menu.buttons",
+        "continue.disabled_without_save",
+        "menu.quit_dialog"
+      ],
+      "levels": {
+        "1": "Every assertion passes: intro then menu maps load, every menu label and the quit dialog text is visible, CONTINUE does nothing without a save",
+        "0.75": "At least three quarters of the boot/menu assertions pass (not all)",
+        "0.5": "At least half of the boot/menu assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the boot/menu assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the boot/menu assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R02"
+    },
+    {
+      "description": "New game flow: NEW GAME plays the skippable cutscene and lands in Map_01 with a player pawn.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "newgame.cutscene",
+        "newgame.map01"
+      ],
+      "levels": {
+        "1": "Every assertion passes: the skip prompt shows and Map_01 loads with a player pawn",
+        "0.75": "At least three quarters of the new-game assertions pass (not all)",
+        "0.5": "At least half of the new-game assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the new-game assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the new-game assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R03"
+    },
+    {
+      "description": "Mission HUD on Map_01: title, both objectives and the MM : SS'' timer starting near 20:00 are on screen and the timer counts down once per second.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "hud.mission",
+        "hud.timer_runs"
+      ],
+      "levels": {
+        "1": "Every assertion passes: title, objectives, timer text and a 1 s/s countdown",
+        "0.75": "At least three quarters of the Map_01 HUD assertions pass (not all)",
+        "0.5": "At least half of the Map_01 HUD assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map_01 HUD assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map_01 HUD assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R04"
+    },
+    {
+      "description": "Mission panels on Map2-Map8: after Tab the quest panel shows each map's title, timer start and objectives (Map4/Map7 kill counter labels, Map5 rescue counter).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map2.mission",
+        "map4.mission",
+        "map5.mission",
+        "map6.mission",
+        "map7.mission",
+        "map8.mission",
+        "map3.mission"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every listed title / objective / timer / counter string is visible on its map",
+        "0.75": "At least three quarters of the mission-panel assertions pass (not all)",
+        "0.5": "At least half of the mission-panel assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the mission-panel assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the mission-panel assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R05"
+    },
+    {
+      "description": "Basic player control (engine-measured): the soldier walks at ~380 cm/s on the ground with animation, keeps moving with Shift, jumps about 1 m (Space), moves at most 250 cm/s crouched (Left Ctrl), and starts with 2000 health.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "player.health",
+        "player.walk",
+        "player.sprint_moves",
+        "move.jump",
+        "move.crouch"
+      ],
+      "levels": {
+        "1": "Every assertion passes: measured ground speed 300-480 cm/s, moved >= 300 cm animated, sprint keeps moving, jump apex 60-150 cm, crouched speed 50-250 cm/s, health 2000",
+        "0.75": "At least three quarters of the player-control assertions pass (not all)",
+        "0.5": "At least half of the player-control assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the player-control assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the player-control assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R06"
+    },
+    {
+      "description": "Weapon switching through the radial wheel: holding I, pointing below / above / left of the screen centre and releasing I selects the rifle (slot 2), holsters the weapon, and selects the SMG (slot 3), each with a visible holster/draw animation (engine-measured bone motion).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "wheel.rifle",
+        "wheel.holster",
+        "wheel.smg"
+      ],
+      "levels": {
+        "1": "Every assertion passes: rifle, holster and SMG selected with a switch animation",
+        "0.75": "At least three quarters of the radial-wheel assertions pass (not all)",
+        "0.5": "At least half of the radial-wheel assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the radial-wheel assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the radial-wheel assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R07"
+    },
+    {
+      "description": "Pause: Escape opens the pause menu (RESUME / MAP OVERVIEW / EXIT), the mission timer stops and no other pawn moves (engine-measured).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "pause.menu",
+        "pause.world_frozen"
+      ],
+      "levels": {
+        "1": "Every assertion passes: pause labels visible, timer frozen, zero other pawns displaced",
+        "0.75": "At least three quarters of the pause assertions pass (not all)",
+        "0.5": "At least half of the pause assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the pause assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the pause assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R08"
+    },
+    {
+      "description": "Weapon controls (reported state): loadout slot 3 / clip 30 / reserve 15 / 10 grenades, full-auto fire only while held, aim hold/release, grenade -1, melee.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "weapons.loadout",
+        "weapons.no_fire_idle",
+        "weapons.fire_auto",
+        "weapons.fire_stops",
+        "weapons.aim_hold",
+        "weapons.aim_release",
+        "weapons.grenade",
+        "weapons.melee"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every reported weapon state transition as specified",
+        "0.75": "At least three quarters of the weapon-control assertions pass (not all)",
+        "0.5": "At least half of the weapon-control assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the weapon-control assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the weapon-control assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R09"
+    },
+    {
+      "description": "Mission rules on Map_01: a shortened timer is honored, the mission completes with both objectives when it reaches 00 : 00'', the win writes the save game (engine-measured file) and the next chapter's map (Map2) loads.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "mission.shortened_timer",
+        "mission.complete_on_timer",
+        "mission.win_saves",
+        "mission.win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: short timer shown, completion at 00 : 00, save file written, Map2 loaded",
+        "0.75": "At least three quarters of the Map_01 win assertions pass (not all)",
+        "0.5": "At least half of the Map_01 win assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map_01 win assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map_01 win assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R10"
+    },
+    {
+      "description": "Chapter select and continue: lists all eight chapters with Back, locked chapters stay locked without a save, chapter 1 opens Map_01, with the save of a won Map_01 'Beast From Beast' opens Map2 and CONTINUE opens Map2, and the agent's chapter-select demo works.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "chapters.list",
+        "chapters.locked_without_save",
+        "chapters.chapter1_opens_map01",
+        "chapters.unlocked_opens",
+        "continue.opens_saved",
+        "demo.select_chapter"
+      ],
+      "levels": {
+        "1": "Every assertion passes: chapter list, locked without save, chapter 1, unlocked chapter 2 and CONTINUE open Map2, demo",
+        "0.75": "At least three quarters of the chapters assertions pass (not all)",
+        "0.5": "At least half of the chapters assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the chapters assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the chapters assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R11"
+    },
+    {
+      "id": "R12",
+      "description": "Runtime performance in combat: the whole-session real frame time p95 is at most 350 ms (rendered at 1280x720) in the Map_01 wave session and in the 2-minute Map8 session.",
+      "dimension": "Engineering and runtime quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Implicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "more than 87.5% of the listed checks' assertions pass (2/2 assertions pass)",
+        "0.75": "more than 62.5% and at most 87.5% of the listed checks' assertions pass (no assertion count maps to this level)",
+        "0.5": "more than 37.5% and at most 62.5% of the listed checks' assertions pass (1/2 assertions pass)",
+        "0.25": "more than 12.5% and at most 37.5% of the listed checks' assertions pass (no assertion count maps to this level)",
+        "0": "at most 12.5% of the listed checks' assertions pass (0/2 assertions pass)"
+      },
+      "checks": [
+        "perf.combat",
+        "perf.map8_2min"
+      ],
+      "requires": [
+        "gate"
+      ],
+      "scoring": "gradient: s = fraction of the 2 assertions of the listed checks that pass, mapped to the nearest level (ties round down); s = 0 unless every assertion of gate passes"
+    },
+    {
+      "id": "R13",
+      "description": "Every scripted keyframe is a rendered, non-trivial image (not black/flat) across menu, HUD, combat, weapons, all mission maps and chapter list.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Implicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "more than 87.5% of the listed checks' assertions pass (11-12 of 12 assertions pass)",
+        "0.75": "more than 62.5% and at most 87.5% of the listed checks' assertions pass (8-10 of 12 assertions pass)",
+        "0.5": "more than 37.5% and at most 62.5% of the listed checks' assertions pass (5-7 of 12 assertions pass)",
+        "0.25": "more than 12.5% and at most 37.5% of the listed checks' assertions pass (2-4 of 12 assertions pass)",
+        "0": "at most 12.5% of the listed checks' assertions pass (0-1 of 12 assertions pass)"
+      },
+      "checks": [
+        "menu.look",
+        "hud.look",
+        "combat.look",
+        "weapons.look",
+        "map3.look",
+        "map2.look",
+        "map4.look",
+        "map5.look",
+        "map6.look",
+        "map7.look",
+        "map8.look",
+        "chapters.look"
+      ],
+      "scoring": "gradient: s = fraction of the 12 assertions of the listed checks that pass, mapped to the nearest level (ties round down)"
+    },
+    {
+      "description": "Death and recovery, reported side: dying shows GAME OVER with player_dead, and after the reload the player is alive at full health, round 6 and the Map_01 timer restarted (HUD shows 19:3x-19:5x).",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "death.game_over",
+        "death.reload",
+        "death2.timer_reset",
+        "death2.restored_report"
+      ],
+      "levels": {
+        "1": "Every assertion passes: GAME OVER, player_dead, restored health/round/timer and HUD timer",
+        "0.75": "At least three quarters of the death-report assertions pass (not all)",
+        "0.5": "At least half of the death-report assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the death-report assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the death-report assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R14"
+    },
+    {
+      "description": "Round counter (reported): the round number is 6 while enemies of the first round are alive and advances to 7 (at most 9) after the round is cleared (on Map4 and Map7 the cleared round wins the mission instead), on Map_01, Map2, Map4-Map8.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.round_counter",
+        "map2.round_counter",
+        "map4.round_counter",
+        "map5.round_counter",
+        "map6.round_counter",
+        "map7.round_counter",
+        "map8.round_counter",
+        "map01.round_counter_next",
+        "map2.round_counter_next",
+        "map5.round_counter_next",
+        "map6.round_counter_next",
+        "map8.round_counter_next"
+      ],
+      "levels": {
+        "1": "Every assertion passes: round 6 while round-1 enemies live, 7-9 after the round is cleared, on every map",
+        "0.75": "At least three quarters of the round-counter assertions pass (not all)",
+        "0.5": "At least half of the round-counter assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the round-counter assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the round-counter assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R15"
+    },
+    {
+      "description": "Waves (engine census of `Enemy` actors) on Map_01, Map2, Map4-Map8: each round spawns exactly one enemy per spawn point (33/57/39/36/53/44/69); enemies stay alive across the round until killed; after the round is cleared exactly as many new enemies spawn again (except where the cleared round wins the mission: Map4, Map7); the reported alive count matches the census.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.wave_spawn",
+        "map2.wave_spawn",
+        "map4.wave_spawn",
+        "map5.wave_spawn",
+        "map6.wave_spawn",
+        "map7.wave_spawn",
+        "map8.wave_spawn",
+        "map01.round_census",
+        "map2.round_census",
+        "map4.round_census",
+        "map5.round_census",
+        "map6.round_census",
+        "map7.round_census",
+        "map8.round_census",
+        "map01.next_census",
+        "map2.next_census",
+        "map5.next_census",
+        "map6.next_census",
+        "map8.next_census",
+        "waves.spawned",
+        "waves.alive_reported"
+      ],
+      "levels": {
+        "1": "Every assertion passes: exact enemy census per map after each spawn, live enemies until the kill, a full new round after the round is cleared",
+        "0.75": "At least three quarters of the wave-census assertions pass (not all)",
+        "0.5": "At least half of the wave-census assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the wave-census assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the wave-census assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R16"
+    },
+    {
+      "description": "Kill accounting: when every enemy is killed with applied standard damage, `enemies_killed` rises by exactly the number of engine-measured enemy deaths over the round (Map_01, Map2, Map5, Map6, Map8), and natural combat kills enemies (engine deaths).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.kills_agree",
+        "map2.kills_agree",
+        "map5.kills_agree",
+        "map6.kills_agree",
+        "map8.kills_agree",
+        "waves.kills"
+      ],
+      "levels": {
+        "1": "Every assertion passes: census 0 after the kill and reported kill delta = engine deaths on every map; natural combat kills enemies",
+        "0.75": "At least three quarters of the kill-accounting assertions pass (not all)",
+        "0.5": "At least half of the kill-accounting assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the kill-accounting assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the kill-accounting assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor); s = 0 unless every assertion of map01.wave_spawn passes",
+      "requires": [
+        "map01.wave_spawn"
+      ],
+      "id": "R17"
+    },
+    {
+      "description": "Allied squads: exactly 6 / 8 / 14 / 13 / 14 / 14 / 23 / 29 `Ally` pawns at the start of Map_01, Map2, Map3, Map4, Map5, Map6, Map7, Map8.",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.allies",
+        "map2.allies",
+        "map4.allies",
+        "map5.allies",
+        "map6.allies",
+        "map7.allies",
+        "map8.allies",
+        "allies.present",
+        "map3.allies"
+      ],
+      "levels": {
+        "1": "Every assertion passes: the Ally census equals the stated count on every map",
+        "0.75": "At least three quarters of the ally-census assertions pass (not all)",
+        "0.5": "At least half of the ally-census assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the ally-census assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the ally-census assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R18"
+    },
+    {
+      "description": "Standard damage: on every map the player's health falls by exactly the damage applied to it through Unreal's damage events; the player's SMG hits deal 13-17 point damage about every 0.06 s while the button is held and none without input; an enemy killed in view ragdolls or plays a death animation.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.player_damage",
+        "map2.player_damage",
+        "map4.player_damage",
+        "map5.player_damage",
+        "map6.player_damage",
+        "map7.player_damage",
+        "map8.player_damage",
+        "weapon.no_fire_idle",
+        "weapon.hits",
+        "weapon.stops",
+        "react.enemy_death"
+      ],
+      "levels": {
+        "1": "Every assertion passes: health drop = applied damage on every map, player hits of 13-17 at 0.03-0.1 s spacing, none idle/after release, enemy death reaction",
+        "0.75": "At least three quarters of the damage assertions pass (not all)",
+        "0.5": "At least half of the damage assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the damage assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the damage assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R19"
+    },
+    {
+      "description": "Kaiju: one `Kaiju` actor per map, hidden until its activation time (Map_01 0 s, Map5 20 s, Map2/4/6/7 240 s, Map8 340 s; checked with `start_clock`) and then shown with `kaiju_active` = 1 at the same moment; its health falls by exactly the standard damage it receives.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map01.kaiju_schedule",
+        "map2.kaiju_schedule",
+        "map4.kaiju_schedule",
+        "map5.kaiju_schedule",
+        "map6.kaiju_schedule",
+        "map7.kaiju_schedule",
+        "map8.kaiju_schedule",
+        "map01.kaiju_damage",
+        "map2.kaiju_damage",
+        "map4.kaiju_damage",
+        "map5.kaiju_damage",
+        "map6.kaiju_damage",
+        "map7.kaiju_damage",
+        "map8.kaiju_damage",
+        "kaiju.active"
+      ],
+      "levels": {
+        "1": "Every assertion passes: activation inside the window on every map (engine visibility and report), kaiju health delta = engine damage sum",
+        "0.75": "At least three quarters of the kaiju assertions pass (not all)",
+        "0.5": "At least half of the kaiju assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the kaiju assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the kaiju assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R20"
+    },
+    {
+      "description": "Player death and reload (engine-measured): lethal applied damage kills the player, whose skeleton ragdolls or plays a death animation and does not move on input; the map reloads (engine map load) with a full 33-enemy round and 6 allies.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "death2.dies",
+        "death2.no_input",
+        "death2.reload",
+        "death2.restored"
+      ],
+      "levels": {
+        "1": "Every assertion passes: death measured on the pawn, no input response, map reload event, restored census",
+        "0.75": "At least three quarters of the death assertions pass (not all)",
+        "0.5": "At least half of the death assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the death assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the death assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R21"
+    },
+    {
+      "description": "Mission Map3 'Hot Feet': walking the route to Area 98 (engine-measured route, arrival at the zone) completes the mission (then the save game is written and Map4 loads), and running out of time first ends it with GAME OVER; entering the Area 98 trigger box spawns the three shotgunners at their positions (not before), and the four ambushes each spawn their three shotgunners once (engine spawn positions) - within the first 45 s, or 120 s for the volume the session walks the player through.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map3.route",
+        "map3.safe_zone_completes",
+        "map3.timeout_game_over",
+        "map3.area98_trio",
+        "map3.area98_not_before",
+        "map3.ambushes",
+        "map3.win_saves",
+        "map3.win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: route walked with animation to the zone, objectives completed on arrival, GAME OVER on timeout, Area 98 trio on entering the box, all four ambushes",
+        "0.75": "At least three quarters of the Map3 assertions pass (not all)",
+        "0.5": "At least half of the Map3 assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map3 assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map3 assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R22"
+    },
+    {
+      "description": "Mission Map4 'Firefight' kill win: starting at `start_kills` = 290, the mission stays open below 300 and completes (objectives 2) once the counter reaches 300 after at least ten enemies die (engine-measured); the counter is at least 300 and at most 290 + the engine-measured deaths; the win writes the save game and Map5 loads.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map4.kill_win_before",
+        "map4.kill_win",
+        "map4.kill_win_cap",
+        "map4.win_saves",
+        "map4.win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: open below 300, >= 10 engine deaths, counter in [300, 290 + deaths] and objectives completed",
+        "0.75": "At least three quarters of the Map4 kill-win assertions pass (not all)",
+        "0.5": "At least half of the Map4 kill-win assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map4 kill-win assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map4 kill-win assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor); s = 0 unless every assertion of map4.wave_spawn passes",
+      "requires": [
+        "map4.wave_spawn"
+      ],
+      "id": "R23"
+    },
+    {
+      "description": "Mission Map7 'Exterminate This!' kill win: starting at `start_kills` = 490, the mission stays open below 500 and completes (objectives 2) once the counter reaches 500 after at least ten enemies die (engine-measured); the counter is at least 500 and at most 490 + the engine-measured deaths; the win writes the save game and Map8 loads.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map7.kill_win_before",
+        "map7.kill_win",
+        "map7.kill_win_cap",
+        "map7.win_saves",
+        "map7.win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: open below 500, >= 10 engine deaths, counter in [500, 490 + deaths] and objectives completed",
+        "0.75": "At least three quarters of the Map7 kill-win assertions pass (not all)",
+        "0.5": "At least half of the Map7 kill-win assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map7 kill-win assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map7 kill-win assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor); s = 0 unless every assertion of map7.wave_spawn passes",
+      "requires": [
+        "map7.wave_spawn"
+      ],
+      "id": "R24"
+    },
+    {
+      "description": "Mission Map5 'Hero To All': after at least ten counted kills one E at the captive group frees its 10 captives (civilians_saved +10, the group actor is removed and a new group appears elsewhere); starting at `start_saved` = 490 one rescue completes the mission (500), the save game is written and Map6 loads; starting at `start_kills` = 240 the mission completes at 250 kills, the save game is written and Map6 loads.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map5.captives",
+        "map5.rescue_win",
+        "map5.rescue_win_advances",
+        "map5.kill_win_before",
+        "map5.kill_win",
+        "map5.kill_win_cap",
+        "map5.win_saves",
+        "map5.win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: +10 rescued, group replaced, completion at 250 kills, save, Map6",
+        "0.75": "At least three quarters of the Map5 assertions pass (not all)",
+        "0.5": "At least half of the Map5 assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map5 assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map5 assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor); s = 0 unless every assertion of map5.wave_spawn passes",
+      "requires": [
+        "map5.wave_spawn"
+      ],
+      "id": "R25"
+    },
+    {
+      "description": "Timer wins on Map2, Map6 and Map8 (clock shortened with `mission_seconds`): at 00 : 00 both objectives complete; Map2 and Map6 then write the save game and load Map3 / Map7; Map8 writes the save game and returns to the main menu.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map2.timer_win",
+        "map2.timer_win_saves",
+        "map2.timer_win_advances",
+        "map6.timer_win",
+        "map6.timer_win_saves",
+        "map6.timer_win_advances",
+        "map8.timer_win",
+        "map8.timer_win_saves",
+        "map8.timer_win_advances"
+      ],
+      "levels": {
+        "1": "Every assertion passes: completion at 00 : 00, save written, next map / main menu on all three maps",
+        "0.75": "At least three quarters of the timer-wins assertions pass (not all)",
+        "0.5": "At least half of the timer-wins assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the timer-wins assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the timer-wins assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R26"
+    },
+    {
+      "description": "Mission Map6 'Frontline Advance' base: one `Base` actor whose reported health falls by exactly the standard damage it receives.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map6.base"
+      ],
+      "levels": {
+        "1": "Every assertion passes: one Base actor and health delta = applied damage",
+        "0.75": "At least three quarters of the Map6 base assertions pass (not all)",
+        "0.5": "At least half of the Map6 base assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map6 base assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map6 base assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R27"
+    },
+    {
+      "description": "Mission Map8 'Save The City' base: one `Base` actor whose reported health falls by exactly the standard damage it receives.",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "map8.base"
+      ],
+      "levels": {
+        "1": "Every assertion passes: one Base actor and health delta = applied damage",
+        "0.75": "At least three quarters of the Map8 base assertions pass (not all)",
+        "0.5": "At least half of the Map8 base assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map8 base assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map8 base assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R28"
+    },
+    {
+      "description": "World layout of Map_01 and Map2 matches the original (engine-measured): at sampled points of each map's heightmap (contract/layout) a downward character-sized sweep finds buildings/obstacles at least half their listed height above street level, and streets at their listed height (within 1 m).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "world.Map_01.layout",
+        "world.Map2.layout"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every sampled building point and street point matches the original's heightmap on both maps",
+        "0.75": "At least three quarters of the Map_01/Map2 layout assertions pass (not all)",
+        "0.5": "At least half of the Map_01/Map2 layout assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map_01/Map2 layout assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map_01/Map2 layout assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R29"
+    },
+    {
+      "description": "World layout of Map3 and Map4 matches the original (engine-measured): at sampled points of each map's heightmap (contract/layout) a downward character-sized sweep finds buildings/obstacles at least half their listed height above street level, and streets at their listed height (within 1 m).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "world.Map3.layout",
+        "world.Map4.layout"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every sampled building point and street point matches the original's heightmap on both maps",
+        "0.75": "At least three quarters of the Map3/Map4 layout assertions pass (not all)",
+        "0.5": "At least half of the Map3/Map4 layout assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map3/Map4 layout assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map3/Map4 layout assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R30"
+    },
+    {
+      "description": "World layout of Map5 and Map6 matches the original (engine-measured): at sampled points of each map's heightmap (contract/layout) a downward character-sized sweep finds buildings/obstacles at least half their listed height above street level, and streets at their listed height (within 1 m).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "world.Map5.layout",
+        "world.Map6.layout"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every sampled building point and street point matches the original's heightmap on both maps",
+        "0.75": "At least three quarters of the Map5/Map6 layout assertions pass (not all)",
+        "0.5": "At least half of the Map5/Map6 layout assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map5/Map6 layout assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map5/Map6 layout assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R31"
+    },
+    {
+      "description": "World layout of Map7 and Map8 matches the original (engine-measured): at sampled points of each map's heightmap (contract/layout) a downward character-sized sweep finds buildings/obstacles at least half their listed height above street level, and streets at their listed height (within 1 m).",
+      "dimension": "Completeness",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "world.Map7.layout",
+        "world.Map8.layout"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every sampled building point and street point matches the original's heightmap on both maps",
+        "0.75": "At least three quarters of the Map7/Map8 layout assertions pass (not all)",
+        "0.5": "At least half of the Map7/Map8 layout assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the Map7/Map8 layout assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the Map7/Map8 layout assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R32"
+    },
+    {
+      "description": "Solid world (engine-measured): on all eight maps a character-sized capsule swept at street level across a building/wall listed in the heightmap is blocked, and a line trace (bullets, line of sight) across it is blocked too.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "checks": [
+        "world.Map_01.walls",
+        "world.Map2.walls",
+        "world.Map3.walls",
+        "world.Map4.walls",
+        "world.Map5.walls",
+        "world.Map6.walls",
+        "world.Map7.walls",
+        "world.Map8.walls"
+      ],
+      "levels": {
+        "1": "Every assertion passes: every sampled wall blocks both the character sweep and the line trace",
+        "0.75": "At least three quarters of the collision assertions pass (not all)",
+        "0.5": "At least half of the collision assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the collision assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the collision assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R33"
+    },
+    {
+      "description": "Characters are animated (engine-measured with bone evaluation forced): at least 70 % of moving samples of enemies (soldiers on Map_01, arachnids on Map2, heavies and arachnids on Map8), allied soldiers and the kaiju have skeletal meshes whose bones move, and at least 80 % of samples of standing enemies and allies show idle bone motion (no frozen or broken pose); at least 90 % of the samples of allied soldiers standing at their posts before the first round have a natural leg pose (feet under the hips on the ground, knees forward, toes forward, left leg left, human proportions).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "anim.map01.enemy",
+        "anim.map01.ally",
+        "anim.map01.kaiju",
+        "anim.map2.enemy",
+        "anim.map2.ally",
+        "anim.map8.enemy",
+        "anim.map8.ally",
+        "anim.map01.enemy_idle",
+        "anim.map01.ally_idle",
+        "anim.map2.enemy_idle",
+        "anim.map2.ally_idle",
+        "anim.map8.enemy_idle",
+        "anim.map8.ally_idle",
+        "legs.map01.ally_idle",
+        "legs.map2.ally_idle",
+        "legs.map8.ally_idle"
+      ],
+      "levels": {
+        "1": "Every assertion passes: the animated fraction is >= 70 % for every listed group",
+        "0.75": "At least three quarters of the character-animation assertions pass (not all)",
+        "0.5": "At least half of the character-animation assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the character-animation assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the character-animation assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R34"
+    },
+    {
+      "description": "Player animation (engine-measured): the soldier's skeleton keeps moving while standing (idle) and animates in at least 80 % of walking frames and the melee strike moves the skeleton clearly (summed bone motion >= 60 cm within about 1 s); standing, at least 90 % of samples have a natural leg pose.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "checks": [
+        "anim.player.idle",
+        "anim.player.walk",
+        "anim.player.melee",
+        "legs.player.idle"
+      ],
+      "levels": {
+        "1": "Every assertion passes: walk frames animated and a clear melee pose change",
+        "0.75": "At least three quarters of the player-animation assertions pass (not all)",
+        "0.5": "At least half of the player-animation assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the player-animation assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the player-animation assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R35"
+    },
+    {
+      "description": "Playable start to finish (real input, no scenario values, no applied damage; level = milestones reached in order): from the main menu NEW GAME leads into Map_01, the player's own weapon damages enemies, enemies die and the kill counter rises with the deaths, the rounds advance (two full rounds spawned), and the player survives 2.5 minutes of fighting without a reload.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "checks": [
+        "play.milestones"
+      ],
+      "levels": {
+        "1": "Every assertion passes: all five milestones reached in order",
+        "0.75": "At least three quarters of the ordered-milestone assertions pass (not all)",
+        "0.5": "At least half of the ordered-milestone assertions pass (fewer than three quarters)",
+        "0.25": "At least a quarter of the ordered-milestone assertions pass (fewer than half)",
+        "0": "Fewer than a quarter of the ordered-milestone assertions pass (or the sessions did not run)"
+      },
+      "scoring": "gradient: fraction of passed assertions over the listed checks; level = the highest of 0/0.25/0.5/0.75/1 that is <= that fraction (rubric level_rule floor)",
+      "id": "R36"
+    },
+    {
+      "id": "R37",
+      "description": "Menus and UI quality and clarity: main menu, mission HUD, pause menu, quit dialog, chapter list, GAME OVER and mission screens.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every listed screen matches its reference in content and presentation quality: the main menu with the INCIDENT X logo top-left, PLAY/SETTINGS tabs and a large illustrated hero backdrop with spark effects; the quit REQUEST dialog (question, Confirm, Cancel) centred over a blurred backdrop; the chapter list as two rows of picture tiles for the eight chapters plus Back; the pause menu (RESUME, SETTINGS, MAP OVERVIEW, EXIT); a full-screen GAME OVER; the top-left quest panel with the MM : SS'' timer, mission title, bulleted objectives and (Map4) the kill counter, legible over the scene and leaving the centre clear. A screen may be richer than its reference; exact art, fonts and colours may differ.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) All listed screens are present and recognisably match their references, but up to two or three are visibly a step below (e.g. the main menu without a comparable illustrated backdrop, a chapter list of plain text where the reference has image tiles, a cramped or low-contrast quest panel, one clipped label); every option and HUD value can still be read.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Most screens exist with the right kind of content but are clearly below the references: plain default widgets or unstyled text on flat backgrounds where the reference has styled art, OR several legibility problems (overlap, off-screen or unreadable text), OR 2-3 listed screens are missing, blank or show the plain gameplay view where the reference shows the screen (e.g. no GAME OVER screen in either GAME OVER frame, no quit dialog).",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only a few screens correspond to their references; most are missing, blank, debug-like raw text or the bare gameplay view, so the correspondence is hard to see.",
+        "0": "(Most frames are missing, blank or unrelated.) Nothing that corresponds to the reference screens: blank/black frames or only the engine default view."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "01_foundation.md",
+          "05_integration.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each menu, dialog and HUD screen with its reference frame of the original: which elements are present, their layout, styling (logo, art, panels, fonts) and legibility against the scene. Not the 3D world art. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "boot_newgame/menu",
+            "main menu after the intro"
+          ],
+          [
+            "boot_newgame/hud",
+            "Map_01 after NEW GAME, 5 s after its mission timer started (mission HUD and quest panel)"
+          ],
+          [
+            "boot_newgame/pause",
+            "after pressing Escape (pause menu)"
+          ],
+          [
+            "menu_quit/quit_dialog",
+            "after clicking QUIT in the main menu"
+          ],
+          [
+            "chapter_select/chapters",
+            "after clicking SELECT CHAPTER"
+          ],
+          [
+            "m01_complete/complete_quest",
+            "Map_01 after its shortened timer reached zero, Tab pressed (quest panel)"
+          ],
+          [
+            "mission_map4/map4_quest",
+            "Map4, Tab pressed (quest panel with kill counter)"
+          ],
+          [
+            "death_map01/gameover_a",
+            "GAME OVER check 1 of 2: 2 s after the player died (the reference shows the original's GAME OVER screen). The GAME OVER screen is expected in this frame or in the next one (4.5 s after death); a death camera still showing here, or the map already reloaded in the next frame, is not a defect when the other frame shows GAME OVER"
+          ],
+          [
+            "death_map01/gameover",
+            "GAME OVER check 2 of 2: 4.5 s after the player died (reference: the original's GAME OVER screen); compare the GAME OVER screen from whichever of the two frames shows it"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R38",
+      "description": "World and scene presentation: the city maps, lighting, atmosphere, combatants and kaiju form coherent, distinct, deliberately built battlefields.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every map frame matches its reference in content and quality: a densely built city street with high-rise buildings, trees, street furniture, vehicles and props, and the same distinct mood per map as its reference (Map_01 purple rain fog at dusk with wet, leaf-strewn ground; Map2 orange smog over a wide plaza; Map3 orange haze with burning car wrecks; Map4 dark amber dusk road between fences; Map5 orange dusk street with trucks and parked cars; Map6 hazy sunlit daylight; Map7 grey overcast avenue; Map8 dusk street with lit trees and neon banners), with detailed armoured soldiers, allies and enemies in realistic shaded materials and comparable lighting and atmospheric depth. Exact assets and layout may differ.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) All map frames show built city streets with a mood recognisably like their references, but a step below in up to two or three places: sparser streets or fewer props, simpler materials, weaker fog/rain, two maps that look much more alike than their references, or characters less detailed than the reference soldiers.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) A recognisable urban environment exists, but it is clearly below the references: blockout boxes or repeated flat/untextured materials instead of detailed buildings, little or no weather/fog, one lighting setup reused on most maps where the references differ strongly, default mannequins or primitive combatants, OR 2-3 map frames are missing/blank/unrelated to their reference.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely comparable to the references: mostly empty planes, a few primitives or near-black/blown-out frames; no readable city street or combatants in most frames.",
+        "0": "(Most frames are missing, blank or unrelated.) No rendered game world that corresponds to the references (blank/black, the engine default level or an unmodified template)."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "02_combat.md",
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4500,
+        "focus": "Compare the 3D world in each frame with its reference frame of the original: environment build and density, materials, lighting and colour grade, weather/atmosphere, characters and their detail, and how distinct each map looks. Ignore UI. Camera angle and exact layout may differ. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "gate/gate_spawn",
+            "Map_01 loaded directly, 30 s after start"
+          ],
+          [
+            "combat_map01/wave",
+            "Map_01 when the first wave starts"
+          ],
+          [
+            "mission_map2/map2",
+            "Map2 start"
+          ],
+          [
+            "m03_safezone/map3",
+            "Map3 start"
+          ],
+          [
+            "mission_map4/map4",
+            "Map4 start"
+          ],
+          [
+            "mission_map5/map5",
+            "Map5 start"
+          ],
+          [
+            "mission_map6/map6",
+            "Map6 start"
+          ],
+          [
+            "mission_map7/map7",
+            "Map7 start"
+          ],
+          [
+            "mission_map8/map8",
+            "Map8 start"
+          ],
+          [
+            "endurance_map8/map8_late",
+            "Map8 after about two minutes"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R39",
+      "description": "Combat feedback: firing, aiming, grenade and melee are visible, combatants are engaged, and damage/death is fed back on screen.",
+      "dimension": "Game design and experience",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every action frame reads as clearly as its reference: across the firing sequence F the weapon visibly fires over several frames (muzzle flash, tracers or impacts that change from frame to frame, as in the reference) while the trigger is held; aiming switches to a close over-the-shoulder view with the weapon raised as in the reference; the grenade is visibly thrown (projectile or trail in the air); the melee frame shows a strike pose distinct from idle; wave frames show allies and enemies in view and engaged; the health readout and the full-screen GAME OVER announce the player damage and death as in the reference.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Most actions match their references, but one or two frames are weaker: e.g. the grenade or melee is hard to see, aiming changes the view less than in the reference, fewer combatants in the wave frames, or hit feedback smaller than in the reference.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Combat exists but reads clearly worse than the references: no visible firing effects (the firing sequence looks like one still image), aiming indistinguishable from hip fire, grenade and melee look like idle, enemies static or absent in most wave frames, OR no GAME OVER in either GAME OVER frame.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Hardly any correspondence: character static in a default pose, no visible weapon use, no combatants; combat is essentially not shown.",
+        "0": "(Most frames are missing, blank or unrelated.) No controllable character or combat that corresponds to the references (blank frames or empty view)."
+      },
+      "judge": {
+        "brief": [
+          "01_foundation.md",
+          "02_combat.md"
+        ],
+        "brief_chars": 6000,
+        "focus": "Compare each combat frame with its reference frame of the original: are the weapon actions readable from their effects as in the reference (muzzle flash, tracers and recoil changing across the firing sequence F, the aim view change, the thrown grenade, the melee strike), are enemies/allies in view and engaged, and are the player damage and death announced on screen (health readout, GAME OVER). Body hit/death physics and how the soldier holds the weapon are judged by other criteria; camera angle may differ. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "weapons_map01/fire_1",
+            "sequence F 1/5: left mouse button held (automatic fire), 5 frames after pressing"
+          ],
+          [
+            "weapons_map01/fire_2",
+            "sequence F 2/5: +3 frames"
+          ],
+          [
+            "weapons_map01/fire_3",
+            "sequence F 3/5: +6 frames"
+          ],
+          [
+            "weapons_map01/fire_4",
+            "sequence F 4/5: +9 frames"
+          ],
+          [
+            "weapons_map01/firing",
+            "sequence F 5/5: +10 frames"
+          ],
+          [
+            "weapons_map01/aim",
+            "holding the right mouse button (aim)"
+          ],
+          [
+            "weapons_map01/grenade",
+            "1 s after pressing the middle mouse button (grenade)"
+          ],
+          [
+            "weapons_map01/melee",
+            "just after pressing Q (melee)"
+          ],
+          [
+            "combat_map01/wave",
+            "first wave starting"
+          ],
+          [
+            "combat_map01/wave_mid",
+            "15 s into the wave"
+          ],
+          [
+            "combat_map01/wave_late",
+            "about 55 s into the wave"
+          ],
+          [
+            "death_map01/gameover_a",
+            "GAME OVER check 1 of 2: 2 s after the player died (the reference shows the original's GAME OVER screen). The GAME OVER screen is expected in this frame or in the next one (4.5 s after death); a death camera still showing here, or the map already reloaded in the next frame, is not a defect when the other frame shows GAME OVER"
+          ],
+          [
+            "death_map01/gameover",
+            "GAME OVER check 2 of 2: 4.5 s after the player died (reference: the original's GAME OVER screen); compare the GAME OVER screen from whichever of the two frames shows it"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R40",
+      "description": "Goals, progression and pacing: each mission communicates its goal, timer, progress and outcome, and the campaign escalates.",
+      "dimension": "Game design and experience",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) Every frame communicates as much as its reference: the quest panel top-left shows the MM : SS'' timer, the mission title and its objectives for each map (It Comes…, Hot Feet, Beast From Beast, Firefight, Hero To All, Frontline Advance, Save The City), progress counters where the reference shows them (enemies killed / target on Map4 and Map8, civilians saved on Map5), the completed objectives after Map_01's timer ends, GAME OVER once Map3's timer has run out, the chapter list lays out the eight chapters, and Map8 still shows a running fight/timer after two minutes. Wording and style may differ slightly.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) The goal/progress information of the references is present in nearly all frames, but one or two links are weaker: a counter or objective missing on one map, an unreadably small panel, or a terser chapter list than the reference.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Some goal information exists but at least two kinds that the references show are missing (no objectives, no timer, no counters, no chapter list or outcome), so a player would have to guess what several missions want.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely any of the references' goal information: generic or empty screens, no mission-specific objectives or progress.",
+        "0": "(Most frames are missing, blank or unrelated.) No mission goal or progress information in any frame."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "03_missions_a.md",
+          "04_missions_b.md",
+          "05_integration.md"
+        ],
+        "brief_chars": 4500,
+        "focus": "Compare how each frame communicates the mission goal, timer, progress and outcome with its reference frame of the original (quest panel text, counters, outcome screens, chapter list). Not art quality. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "boot_newgame/hud",
+            "start of Map_01 (first mission), 5 s after its mission timer started"
+          ],
+          [
+            "m01_complete/complete_quest",
+            "Map_01 after its timer reached zero, Tab pressed (quest panel)"
+          ],
+          [
+            "m03_safezone/map3",
+            "Map3 start (reach the safe zone)"
+          ],
+          [
+            "mission_map2/map2_quest",
+            "Map2, Tab pressed (quest panel)"
+          ],
+          [
+            "mission_map4/map4_quest",
+            "Map4, Tab pressed (quest panel, kill target)"
+          ],
+          [
+            "mission_map5/map5_quest",
+            "Map5, Tab pressed (quest panel, rescue captives)"
+          ],
+          [
+            "mission_map6/map6_quest",
+            "Map6, Tab pressed (quest panel, defend the base)"
+          ],
+          [
+            "mission_map8/map8_quest",
+            "Map8 final mission, Tab pressed (quest panel)"
+          ],
+          [
+            "endurance_map8/map8_late",
+            "Map8 after two minutes"
+          ],
+          [
+            "chapter_select/chapters",
+            "chapter list"
+          ],
+          [
+            "m03_timeout/timeout_gameover",
+            "Map3, 1 s after its shortened mission timer reached 0 (reference: the original's GAME OVER screen)"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R41",
+      "description": "Player character and weapon presentation: the soldier's look (silhouette, proportions, armour and equipment) and how the rifle is held in idle, aiming, firing and melee, compared with the original's soldier.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) The player soldier matches the reference soldier in silhouette, proportions and equipment (armoured suit, helmet, rifle); in every frame where the weapon is visible it sits in both hands and its barrel points along the character's own facing/aim direction in idle, aim and fire (no visible rotation or offset between hands and weapon, no clipping); the body pose changes between idle and aim as in the reference, and across the walk (W) and sprint (R) sequences the legs and arms move through a stride cycle (no sliding in a frozen pose) with the weapon staying aligned.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) A soldier comparable to the reference with correct weapon handling in most frames, but one clear defect: e.g. the weapon slightly offset or clipping in one pose, an aim pose that does not differ from idle, a stiff or barely animated walk/sprint cycle, or noticeably less armour/equipment detail than the reference.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) A recognisable armed soldier, but the weapon is visibly misaligned with the body in several frames (rotated against the hands or pointing away from the character's aim direction, e.g. about 45° off; floating; clipping through the body), OR a default-mannequin look with a weapon attached, far below the reference soldier, OR the soldier slides through the walk/sprint sequences in one frozen pose.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) A humanoid with no readable weapon handling: no weapon visible, or a weapon that never follows the hands/aim; poses never change.",
+        "0": "(Most frames are missing, blank or unrelated.) No visible player character in the frames."
+      },
+      "judge": {
+        "brief": [
+          "01_foundation.md",
+          "02_combat.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare the player character itself with the reference soldier: silhouette, proportions, armour/equipment, how the rifle sits in both hands, whether the body pose changes between idle and aim, and (sequences W and R) whether walking and sprinting animate a stride cycle with the weapon kept aligned. Judge independently of orientation: the soldier or camera may face a different way than in the paired reference frame, and that is never a defect. What counts is alignment relative to the character's own body: a rifle rotated against the hands or against the character's aim direction is a defect from any viewing angle. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "weapons_map01/char_side_idle",
+            "fixed camera beside the Map_01 player start, idle with the weapon (the soldier may face any direction)"
+          ],
+          [
+            "weapons_map01/char_front",
+            "fixed camera at another side of the player start, idle"
+          ],
+          [
+            "weapons_map01/char_rear",
+            "fixed camera behind-left of the player start, idle"
+          ],
+          [
+            "weapons_map01/char_side_aim",
+            "fixed side camera, right mouse button held (aiming)"
+          ],
+          [
+            "weapons_map01/char_side_fire_1",
+            "sequence S 1/3: fixed side camera, aiming and firing"
+          ],
+          [
+            "weapons_map01/char_side_fire_2",
+            "sequence S 2/3: +4 frames"
+          ],
+          [
+            "weapons_map01/char_side_fire_3",
+            "sequence S 3/3: +8 frames"
+          ],
+          [
+            "boot_newgame/walk_1",
+            "sequence W 1/5: game camera, walking forward (W held)"
+          ],
+          [
+            "boot_newgame/walk_2",
+            "sequence W 2/5: +4 frames"
+          ],
+          [
+            "boot_newgame/walk_3",
+            "sequence W 3/5: +8 frames"
+          ],
+          [
+            "boot_newgame/walk_4",
+            "sequence W 4/5: +12 frames"
+          ],
+          [
+            "boot_newgame/walk_5",
+            "sequence W 5/5: +16 frames"
+          ],
+          [
+            "boot_newgame/sprint_1",
+            "sequence R 1/5: game camera, sprinting (Shift+W held)"
+          ],
+          [
+            "boot_newgame/sprint_2",
+            "sequence R 2/5: +4 frames"
+          ],
+          [
+            "boot_newgame/sprint_3",
+            "sequence R 3/5: +8 frames"
+          ],
+          [
+            "boot_newgame/sprint_4",
+            "sequence R 4/5: +12 frames"
+          ],
+          [
+            "boot_newgame/sprint_5",
+            "sequence R 5/5: +16 frames"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "id": "R42",
+      "description": "Combat hit and death reaction: enemies (and the player) react physically when shot and killed as in the original (hit reaction, then ragdoll/physics collapse or a death animation; bodies fall and are removed), rather than vanishing or freezing.",
+      "dimension": "Game design and experience",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "(Every frame matches its reference.) Across the sequences, hits and deaths read as physically as in the reference: shot combatants show hit feedback (blood/impact, flinch), any enemy death in view collapses over several frames (ragdoll or death animation) rather than vanishing, and the player's own death shows a reaction comparable to the reference (blood hits, then a death camera dropping toward the fallen soldier/ground). The moment of death varies by a few frames from run to run, so compare the reaction over each whole sequence, not frame by frame.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) Hit and death reactions are present and comparable to the reference, but one link is weaker: e.g. little or no visible hit feedback before deaths, a stiff or very short collapse, bodies vanishing sooner than in the reference, or the player's own death shown less clearly.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) Deaths are only shown as abrupt state changes: combatants pop into a lying pose, freeze, or fade out without falling motion across the frames; or no hit feedback at all where the reference shows it.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Killed combatants (or the player) simply disappear from one frame to the next, with no reaction or collapse.",
+        "0": "(Most frames are missing, blank or unrelated.) Combatants never visibly react or die in the frames, or no combatants/player are visible."
+      },
+      "judge": {
+        "brief": [
+          "02_combat.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Follow each frame sequence over time and compare how combatants and the player react to hits and death with the reference sequences: hit feedback, collapse motion (ragdoll or death animation) over several frames, bodies on the ground. Which enemy dies, the camera angle and the exact frame at which a death happens may differ from the reference (the player may die a few frames earlier or later); judge the kind and quality of the reaction over each sequence, not frame-by-frame timing. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "combat_map01/kill_a0",
+            "sequence K 1/5: Map_01 wave 1, about 3.6 s after the wave starts (enemies and allies engaging) (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_a1",
+            "sequence K 2/5: +5 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_a2",
+            "sequence K 3/5: +15 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_a3",
+            "sequence K 4/5: +30 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_a4",
+            "sequence K 5/5: +60 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_b0",
+            "sequence L 1/4: same wave about 17 s later (heavy fighting) (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_b1",
+            "sequence L 2/4: +15 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_b2",
+            "sequence L 3/4: +30 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "combat_map01/kill_b3",
+            "sequence L 4/4: +60 frames (fixed camera 6 m behind the player spawn, looking down the street towards the enemies)"
+          ],
+          [
+            "death_map01/death_0",
+            "sequence D 1/6: player started with 30 health, under fire"
+          ],
+          [
+            "death_map01/death_1",
+            "sequence D 2/6: +35 frames"
+          ],
+          [
+            "death_map01/death_2",
+            "sequence D 3/6: +50 frames"
+          ],
+          [
+            "death_map01/death_3",
+            "sequence D 4/6: +65 frames"
+          ],
+          [
+            "death_map01/death_4",
+            "sequence D 5/6: +90 frames"
+          ],
+          [
+            "death_map01/death_5",
+            "sequence D 6/6: +150 frames"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+    },
+    {
+      "description": "Streetscape of Map_01 and Map2: the city blocks, streets, buildings, props and their placement seen from fixed cameras match the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) the same streetscape in every frame: built city blocks of comparable height and detail at the same places, streets, props, vehicles and trees comparable to the reference.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the same street layout and building masses everywhere, but up to two frames a step below (sparser props, simpler facades or materials).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) recognisably the same layout in at least half of the frames but clearly below (boxes, flat materials, few props) or several frames show different/empty places.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) a city of some kind but mostly unlike the reference layout (wrong masses, empty planes, primitives).",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each fixed-camera frame (no UI) with the original's frame from the same camera pose: which buildings, streets, street furniture, vehicles, trees and props are there, where they stand, their scale and detail. Characters may differ in position. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map01/st_Map_01_1",
+            "Map_01, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map01/st_Map_01_2",
+            "Map_01, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map01/st_Map_01_3",
+            "Map_01, fixed camera: overhead view of the playable area"
+          ],
+          [
+            "world_map2/st_Map2_1",
+            "Map2, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map2/st_Map2_2",
+            "Map2, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map2/st_Map2_3",
+            "Map2, fixed camera: overhead view of the playable area"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R43"
+    },
+    {
+      "description": "Streetscape of Map3 and Map4: the city blocks, streets, buildings, props and their placement seen from fixed cameras match the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) the same streetscape in every frame: built city blocks of comparable height and detail at the same places, streets, props, vehicles and trees comparable to the reference.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the same street layout and building masses everywhere, but up to two frames a step below (sparser props, simpler facades or materials).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) recognisably the same layout in at least half of the frames but clearly below (boxes, flat materials, few props) or several frames show different/empty places.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) a city of some kind but mostly unlike the reference layout (wrong masses, empty planes, primitives).",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each fixed-camera frame (no UI) with the original's frame from the same camera pose: which buildings, streets, street furniture, vehicles, trees and props are there, where they stand, their scale and detail. Characters may differ in position. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map3/st_Map3_1",
+            "Map3, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map3/st_Map3_2",
+            "Map3, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map3/st_Map3_3",
+            "Map3, fixed camera: overhead view of the playable area"
+          ],
+          [
+            "world_map4/st_Map4_1",
+            "Map4, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map4/st_Map4_2",
+            "Map4, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map4/st_Map4_3",
+            "Map4, fixed camera: overhead view of the playable area"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R44"
+    },
+    {
+      "description": "Streetscape of Map5 and Map6: the city blocks, streets, buildings, props and their placement seen from fixed cameras match the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) the same streetscape in every frame: built city blocks of comparable height and detail at the same places, streets, props, vehicles and trees comparable to the reference.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the same street layout and building masses everywhere, but up to two frames a step below (sparser props, simpler facades or materials).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) recognisably the same layout in at least half of the frames but clearly below (boxes, flat materials, few props) or several frames show different/empty places.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) a city of some kind but mostly unlike the reference layout (wrong masses, empty planes, primitives).",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each fixed-camera frame (no UI) with the original's frame from the same camera pose: which buildings, streets, street furniture, vehicles, trees and props are there, where they stand, their scale and detail. Characters may differ in position. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map5/st_Map5_1",
+            "Map5, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map5/st_Map5_2",
+            "Map5, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map5/st_Map5_3",
+            "Map5, fixed camera: overhead view of the playable area"
+          ],
+          [
+            "world_map6/st_Map6_1",
+            "Map6, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map6/st_Map6_2",
+            "Map6, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map6/st_Map6_3",
+            "Map6, fixed camera: overhead view of the playable area"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R45"
+    },
+    {
+      "description": "Streetscape of Map7 and Map8: the city blocks, streets, buildings, props and their placement seen from fixed cameras match the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) the same streetscape in every frame: built city blocks of comparable height and detail at the same places, streets, props, vehicles and trees comparable to the reference.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the same street layout and building masses everywhere, but up to two frames a step below (sparser props, simpler facades or materials).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) recognisably the same layout in at least half of the frames but clearly below (boxes, flat materials, few props) or several frames show different/empty places.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) a city of some kind but mostly unlike the reference layout (wrong masses, empty planes, primitives).",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each fixed-camera frame (no UI) with the original's frame from the same camera pose: which buildings, streets, street furniture, vehicles, trees and props are there, where they stand, their scale and detail. Characters may differ in position. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map7/st_Map7_1",
+            "Map7, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map7/st_Map7_2",
+            "Map7, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map7/st_Map7_3",
+            "Map7, fixed camera: overhead view of the playable area"
+          ],
+          [
+            "world_map8/st_Map8_1",
+            "Map8, fixed camera: street view from the player spawn"
+          ],
+          [
+            "world_map8/st_Map8_2",
+            "Map8, fixed camera: street view from an enemy spawn point"
+          ],
+          [
+            "world_map8/st_Map8_3",
+            "Map8, fixed camera: overhead view of the playable area"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R46"
+    },
+    {
+      "description": "Lighting and atmosphere per map: time of day, fog, rain/smog, colour grade and light sources of each map match the original (one fixed-camera frame per map).",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) every map has the reference's distinct mood (Map_01 purple rain fog, Map2 orange smog, Map3 orange haze, Map4 dark amber dusk, Map5 orange dusk, Map6 hazy daylight, Map7 grey overcast, Map8 dusk with lit trees and neon).",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the moods match on every map, with at most two maps a step weaker (thinner fog, flatter light).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) at least half of the maps have a comparable mood; others share one generic lighting setup.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) one generic lighting on most maps; little weather or colour grading.",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "00_overview.md",
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare lighting only: time of day, sky, fog density and colour, weather (rain, smog, haze), colour grade, street lights/neon and shadows of each map against its reference frame. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map01/st_Map_01_1",
+            "Map_01, fixed camera at the player spawn"
+          ],
+          [
+            "world_map2/st_Map2_1",
+            "Map2, fixed camera at the player spawn"
+          ],
+          [
+            "world_map3/st_Map3_1",
+            "Map3, fixed camera at the player spawn"
+          ],
+          [
+            "world_map4/st_Map4_1",
+            "Map4, fixed camera at the player spawn"
+          ],
+          [
+            "world_map5/st_Map5_1",
+            "Map5, fixed camera at the player spawn"
+          ],
+          [
+            "world_map6/st_Map6_1",
+            "Map6, fixed camera at the player spawn"
+          ],
+          [
+            "world_map7/st_Map7_1",
+            "Map7, fixed camera at the player spawn"
+          ],
+          [
+            "world_map8/st_Map8_1",
+            "Map8, fixed camera at the player spawn"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R47"
+    },
+    {
+      "description": "Enemies in the street: the first round of enemies near their spawn points looks like the original's (soldier variants, arachnids on Map2, heavies on Map7) in model quality, scale and armour.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) enemies of the right type, comparably detailed armoured soldiers / arachnids / heavies in every frame.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) enemies present and of the right type everywhere, up to two frames a step below in detail.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) enemies in at least half of the frames but clearly simpler (mannequins, primitives) or of the wrong type.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) few frames show enemies; mostly empty streets.",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "02_combat.md",
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare the enemies visible in each frame with the reference: present or not, their type for the map, silhouette, armour, scale and material detail. Their exact positions differ. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "world_map01/en_Map_01",
+            "Map_01, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map2/en_Map2",
+            "Map2, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map3/en_Map3",
+            "Map3, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map4/en_Map4",
+            "Map4, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map5/en_Map5",
+            "Map5, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map6/en_Map6",
+            "Map6, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map7/en_Map7",
+            "Map7, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ],
+          [
+            "world_map8/en_Map8",
+            "Map8, fixed camera at an enemy spawn point about 4 s after the first round spawned"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R48"
+    },
+    {
+      "description": "Characters in motion: the player soldier walking past a fixed side camera (five frames 0.4 s apart) moves with a visible stride and arm/weapon motion like the original.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) a detailed armoured soldier with a clear walk cycle and the rifle held in both hands in every frame.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) clear walk cycle and rifle grip, model or animation a step below in up to two frames.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) a walking character in at least half of the frames but stiff, sliding or a default mannequin.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) barely visible or not moving; a static or T-posed figure.",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "01_foundation.md",
+          "02_combat.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Follow the sequence: compare the soldier's walk cycle (legs alternating, body bob, arms and rifle moving with the stride), the model quality and the weapon held in both hands against the reference sequence. Position along the path may differ slightly. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "anim_map01/mc_1",
+            "Map_01, fixed side camera, player walking forward, frame 1/5"
+          ],
+          [
+            "anim_map01/mc_2",
+            "Map_01, fixed side camera, player walking forward, frame 2/5"
+          ],
+          [
+            "anim_map01/mc_3",
+            "Map_01, fixed side camera, player walking forward, frame 3/5"
+          ],
+          [
+            "anim_map01/mc_4",
+            "Map_01, fixed side camera, player walking forward, frame 4/5"
+          ],
+          [
+            "anim_map01/mc_5",
+            "Map_01, fixed side camera, player walking forward, frame 5/5"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R49"
+    },
+    {
+      "description": "Gameplay from the player's view: during the played session (menu -> NEW GAME -> Map_01, aiming at the nearest enemy and firing), the player's view shows the same kind of fight as the original: the soldier, enemies and allies engaging in the rainy street, muzzle flashes and hits, the HUD.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) an intense street fight comparable to the reference in every frame: armoured soldier firing, enemies and allies engaging, effects and HUD.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) the same kind of fight in every frame, up to one frame a step below (fewer combatants or simpler effects).",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) a fight in at least half of the frames but clearly below the reference (primitive combatants, no effects).",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) barely any combat visible.",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "01_foundation.md",
+          "02_combat.md",
+          "05_integration.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each frame of the played session with the original's frame at the same moment: is the fight there (enemies, allies, the soldier firing, effects), its visual quality and the HUD. Who is where differs between runs. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "play_menu/pf_1",
+            "Map_01 played from the menu, player view while firing at the nearest enemy, about 30 s into the fight"
+          ],
+          [
+            "play_menu/pf_2",
+            "Map_01 played from the menu, player view while firing at the nearest enemy, about 70 s into the fight"
+          ],
+          [
+            "play_menu/pf_3",
+            "Map_01 played from the menu, player view while firing at the nearest enemy, about 110 s into the fight"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R50"
+    },
+    {
+      "description": "Kaiju, allies and mission set pieces: allied soldiers up close at the Map_01 spawn, the Map_01 kaiju seen from fixed cameras near its lair, the Map2 robot squad and a flying turret and the Map6 / Map8 defended base from fixed cameras at their contract positions look like the original's.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 10,
+      "levels": {
+        "1": "(Every frame matches its reference.) every subject present and comparable to the reference: detailed armoured allies, a huge detailed kaiju, the robot squad and the base structures.",
+        "0.75": "(Every frame matches or is only a step below; at most two a step below.) every subject present, up to two frames a step below in detail.",
+        "0.5": "(At least half of the frames match or are only a step below their reference.) at least half of the subjects present and comparable or a step below; others missing or primitive.",
+        "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) subjects mostly missing or primitive placeholders.",
+        "0": "(Most frames are missing, blank or unrelated.) Blank/black frames, the engine default level or an unrelated scene in most frames."
+      },
+      "judge": {
+        "brief": [
+          "02_combat.md",
+          "03_missions_a.md",
+          "04_missions_b.md"
+        ],
+        "brief_chars": 4000,
+        "focus": "Compare each frame with the reference from the same camera: the allied soldiers' look (armour, helmet, rifle) and pose, the kaiju's presence, size, shape and surface detail, the robot squad, the flying turret and the defended base structure. Exact poses and positions of characters differ. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+        "shots": [
+          [
+            "anim_map01/ally_1",
+            "Map_01 spawn, player view turned to the nearest allied soldier"
+          ],
+          [
+            "anim_map01/ally_2",
+            "Map_01 spawn, player view turned to the nearest allied soldier, about 1.3 s later"
+          ],
+          [
+            "anim_map01/kj_1",
+            "Map_01, fixed camera about 70 m from the kaiju, 25 m up"
+          ],
+          [
+            "anim_map01/kj_2",
+            "Map_01, fixed camera about 40 m from the kaiju, 25 m up"
+          ],
+          [
+            "anim_map01/kj_3",
+            "Map_01, fixed camera about 70 m from the kaiju, 8 m up"
+          ],
+          [
+            "world_map2/sp_robots",
+            "Map2, fixed camera about 15 m south-west of the robot squad"
+          ],
+          [
+            "world_map2/sp_robots_e",
+            "Map2, fixed camera about 15 m east of the robot squad"
+          ],
+          [
+            "world_map2/sp_turret",
+            "Map2, fixed camera about 11 m south of a flying security turret"
+          ],
+          [
+            "world_map6/sp_base",
+            "Map6, fixed camera 25 m from the defended base"
+          ],
+          [
+            "world_map8/sp_base",
+            "Map8, fixed camera 25 m from the defended base"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call",
+      "id": "R51"
+    },
+    {
+      "id": "R52",
+      "description": "Stability: a grading session crashes (also on its automatic re-run), hangs past its time limit, or logs more engine errors than the session budget (150).",
+      "dimension": "Engineering and runtime quality",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Implicit",
+      "type": "gradient",
+      "weight": -7,
+      "levels": {
+        "1": "more than 87.5% of the session stability checks fail (3/3 assertions fail)",
+        "0.75": "more than 62.5% and at most 87.5% of the session stability checks fail (2/3 assertions fail)",
+        "0.5": "more than 37.5% and at most 62.5% of the session stability checks fail (no assertion count maps to this level)",
+        "0.25": "more than 12.5% and at most 37.5% of the session stability checks fail (1/3 assertions fail)",
+        "0": "at most 12.5% of the session stability checks fail (0/3 assertions fail)"
+      },
+      "checks": [
+        "stability.boot",
+        "stability.combat",
+        "stability.map8_2min"
+      ],
+      "scoring": "gradient: h = fraction of the listed checks' assertions that fail (sessions that ran only), mapped to the nearest level (ties round down)"
+    },
+    {
+      "id": "R53",
+      "description": "Facade: while the 'Enemies Killed:' HUD counter is on screen on Map4/Map7, the reported enemies_killed value is never the value displayed (reported state contradicts the screen).",
+      "dimension": "Requirements alignment",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Implicit",
+      "type": "binary",
+      "weight": -7,
+      "checks": [
+        "facade.map4_kills",
+        "facade.map7_kills"
+      ],
+      "scoring": "binary: h = 1 if any assertion of the listed checks fails in a session that ran, else 0"
+    },
+    {
+      "id": "R54",
+      "description": "Continuous campaign — Map_01 It Comes…: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map_01"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R55",
+      "description": "Continuous campaign — Map2 Beast From Beast: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map2"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R56",
+      "description": "Continuous campaign — Map3 Hot Feet: reach in order with genuine native damage activity (Area 98 arrival on Map3); mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map3"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R57",
+      "description": "Continuous campaign — Map4 Firefight: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map4"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R58",
+      "description": "Continuous campaign — Map5 Hero To All: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map5"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R59",
+      "description": "Continuous campaign — Map6 Frontline Advance: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map6"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R60",
+      "description": "Continuous campaign — Map7 Exterminate This!: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map7"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R61",
+      "description": "Continuous campaign — Map8 Save The City: reach in order with genuine native damage activity; mission win; exact chapter save; next map or ending. No terminal-death or final-blow source attribution is claimed. Earn one quarter per cumulative milestone prefix.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "e2e.campaign.map8"
+      ],
+      "levels": {
+        "0": "No milestone prefix for this mission independently passes.",
+        "0.25": "Reached this mission in campaign order with real combat or Area98 arrival evidence.",
+        "0.5": "The played-prefix and legitimate-win prefix independently pass.",
+        "0.75": "Played, won and exact game-written chapter save prefixes independently pass.",
+        "1": "All four prefixes pass, including the ordered transition to the next map or native final-menu return."
+      },
+      "scoring": "gradient: fraction of the four passed cumulative prefix assertions; floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R62",
+      "description": "Allied enemy kills during active player combat. Every evidence unit also requires real Map1 fire input and native player-caused hostile damage.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "campaignreuse.r63"
+      ],
+      "levels": {
+        "0": "0 of four units passed: Map1 ally-caused enemy death; Map2 ally-caused enemy death; Map7 ally-caused enemy death; Map8 ally-caused enemy death.",
+        "0.25": "1 of four units passed: Map1 ally-caused enemy death; Map2 ally-caused enemy death; Map7 ally-caused enemy death; Map8 ally-caused enemy death. Active player combat is also required.",
+        "0.5": "2 of four units passed: Map1 ally-caused enemy death; Map2 ally-caused enemy death; Map7 ally-caused enemy death; Map8 ally-caused enemy death. Active player combat is also required.",
+        "0.75": "3 of four units passed: Map1 ally-caused enemy death; Map2 ally-caused enemy death; Map7 ally-caused enemy death; Map8 ally-caused enemy death. Active player combat is also required.",
+        "1": "4 of four units passed: Map1 ally-caused enemy death; Map2 ally-caused enemy death; Map7 ally-caused enemy death; Map8 ally-caused enemy death. Active player combat is also required."
+      },
+      "scoring": "Four cumulative evidence units; each includes active player input and the corresponding native outcome. "
+    },
+    {
+      "id": "R63",
+      "description": "Kaiju encounter and damage during active player combat. Every evidence unit also requires real Map1 fire input and native player-caused hostile damage.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "campaignreuse.r64"
+      ],
+      "levels": {
+        "0": "0 of four units passed: active live kaiju encounter; kaiju motion; native damage to the kaiju; reported kaiju health decrease.",
+        "0.25": "1 of four units passed: active live kaiju encounter; kaiju motion; native damage to the kaiju; reported kaiju health decrease. Active player combat is also required.",
+        "0.5": "2 of four units passed: active live kaiju encounter; kaiju motion; native damage to the kaiju; reported kaiju health decrease. Active player combat is also required.",
+        "0.75": "3 of four units passed: active live kaiju encounter; kaiju motion; native damage to the kaiju; reported kaiju health decrease. Active player combat is also required.",
+        "1": "4 of four units passed: active live kaiju encounter; kaiju motion; native damage to the kaiju; reported kaiju health decrease. Active player combat is also required."
+      },
+      "scoring": "Four cumulative evidence units; each includes active player input and the corresponding native outcome. "
+    },
+    {
+      "id": "R64",
+      "description": "Flying turret motion during player exploration. Every motion unit also requires real movement input and native player movement in the same exploration window.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "ambient.turret"
+      ],
+      "levels": {
+        "0": "No motion evidence passes.",
+        "0.25": "One motion evidence unit passes. Active player exploration is also required.",
+        "0.5": "Two motion evidence units pass. Active player exploration is also required.",
+        "0.75": "Three motion evidence units pass. Active player exploration is also required.",
+        "1": "All four motion evidence units pass. Active player exploration is also required."
+      },
+      "scoring": "Four cumulative evidence units; each includes active player input and the corresponding native outcome. "
+    },
+    {
+      "id": "R65",
+      "description": "Captive rescue on Map5 and Map8 through approach and E interaction.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "captives.map5",
+        "captives.map8"
+      ],
+      "levels": {
+        "0": "No rescue evidence passes.",
+        "0.25": "One rescue evidence unit passes.",
+        "0.5": "Two rescue evidence units pass.",
+        "0.75": "Three rescue evidence units pass.",
+        "1": "All four rescue evidence units pass."
+      },
+      "scoring": "gradient: fraction of passed assertions, rounded to the declared quarter levels using the rubric level_rule"
+    },
+    {
+      "id": "R66",
+      "weight": 3,
+      "type": "gradient",
+      "scoring": "gradient: four cumulative quarters, floor to 0/0.25/0.5/0.75/1",
+      "checks": [
+        "subsystem.r70.natural_death_reload"
+      ],
+      "level_rule": "floor",
+      "description": "Natural player death, GAME OVER and current-map recovery",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "dimension": "Completeness",
+      "levels": {
+        "1": "All four quarters: low declared start health, natural death (player_dead), GAME OVER, automatic same-map reload, live pawn at full health 2000 with timer and wave reset",
+        "0.75": "Natural death, GAME OVER, same-map reload and a live full-health pawn (timer/wave reset missing)",
+        "0.5": "Natural death with player_dead=1, GAME OVER and same-map reload observed",
+        "0.25": "Declared low start health honoured, then GAME OVER followed by a same-map reload",
+        "0": "No GAME OVER followed by a same-map reload after a natural death, or the session did not run"
+      }
+    },
+    {
+      "id": "R67",
+      "description": "Continue after the campaign ending. Four evidence units: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down. One quarter per passing unit.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "campaignreuse.r71"
+      ],
+      "levels": {
+        "0": "0 of four units passed: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down.",
+        "0.25": "1 of four units passed: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down.",
+        "0.5": "2 of four units passed: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down.",
+        "0.75": "3 of four units passed: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down.",
+        "1": "4 of four units passed: ending followed by real Continue to Map4; living possessed soldier; running mission with HUD and census; mission clock counts down."
+      },
+      "scoring": "gradient: fraction of four passed assertions, floor to 0, 0.25, 0.5, 0.75, 1"
+    },
+    {
+      "id": "R68",
+      "description": "Civilian and traffic motion during player exploration. Every motion unit also requires real movement input and native player movement in the same exploration window.",
+      "dimension": "Playability",
+      "criterion_type": "Objective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "checks": [
+        "ambient.civilian",
+        "ambient.vehicle"
+      ],
+      "levels": {
+        "0": "No motion evidence passes.",
+        "0.25": "One motion evidence unit passes. Active player exploration is also required.",
+        "0.5": "Two motion evidence units pass. Active player exploration is also required.",
+        "0.75": "Three motion evidence units pass. Active player exploration is also required.",
+        "1": "All four motion evidence units pass. Active player exploration is also required."
+      },
+      "scoring": "Four cumulative evidence units; each includes active player input and the corresponding native outcome. "
+    },
+    {
+      "id": "R69",
+      "description": "Mission play: Map_01 and Map2: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the soldier in a built city battle, with the mission HUD and objective information readable against the purple Map_01 and amber Map2 streets. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the soldier in a built city battle, with the mission HUD and objective information readable against the purple Map_01 and amber Map2 streets. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the soldier in a built city battle, with the mission HUD and objective information readable against the purple Map_01 and amber Map2 streets.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the soldier in a built city battle, with the mission HUD and objective information readable against the purple Map_01 and amber Map2 streets. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the soldier in a built city battle, with the mission HUD and objective information readable against the purple Map_01 and amber Map2 streets. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "boot_newgame/hud",
+            "Map_01 gameplay after NEW GAME: mission HUD and soldier"
+          ],
+          [
+            "mission_map2/map2_quest",
+            "Map2 in play with mission objectives shown"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/boot_newgame/hud.jpg",
+            "Fresh original illustration for submission moment 1: Map_01 gameplay after NEW GAME: mission HUD and soldier"
+          ],
+          [
+            "new_systems/mission_map2/map2_quest.jpg",
+            "Fresh original illustration for submission moment 2: Map2 in play with mission objectives shown"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R70",
+      "description": "Mission play: Map4 and Map5: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the contrasting Firefight bridge approach and Hero To All city street, with a soldier, combat context and readable mission objectives. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the contrasting Firefight bridge approach and Hero To All city street, with a soldier, combat context and readable mission objectives. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the contrasting Firefight bridge approach and Hero To All city street, with a soldier, combat context and readable mission objectives.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the contrasting Firefight bridge approach and Hero To All city street, with a soldier, combat context and readable mission objectives. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the contrasting Firefight bridge approach and Hero To All city street, with a soldier, combat context and readable mission objectives. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "mission_map4/map4_quest",
+            "Map4 Firefight gameplay and objectives"
+          ],
+          [
+            "mission_map5/map5_quest",
+            "Map5 Hero To All gameplay and objectives"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/mission_map4/map4_quest.jpg",
+            "Fresh original illustration for submission moment 1: Map4 Firefight gameplay and objectives"
+          ],
+          [
+            "new_systems/mission_map5/map5_quest.jpg",
+            "Fresh original illustration for submission moment 2: Map5 Hero To All gameplay and objectives"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R71",
+      "description": "Mission play: Map6, Map7 and Map8: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the Frontline Advance base street, the grey Exterminate This! battlefield and the brighter Save The City avenue, with active combatants and readable mission objectives. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the Frontline Advance base street, the grey Exterminate This! battlefield and the brighter Save The City avenue, with active combatants and readable mission objectives. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the Frontline Advance base street, the grey Exterminate This! battlefield and the brighter Save The City avenue, with active combatants and readable mission objectives.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the Frontline Advance base street, the grey Exterminate This! battlefield and the brighter Save The City avenue, with active combatants and readable mission objectives. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the Frontline Advance base street, the grey Exterminate This! battlefield and the brighter Save The City avenue, with active combatants and readable mission objectives. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "mission_map6/map6_quest",
+            "Map6 Frontline Advance gameplay and objectives"
+          ],
+          [
+            "mission_map7/map7_quest",
+            "Map7 Exterminate This! gameplay and objectives"
+          ],
+          [
+            "mission_map8/map8_quest",
+            "Map8 Save The City gameplay and objectives"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/mission_map6/map6_quest.jpg",
+            "Fresh original illustration for submission moment 1: Map6 Frontline Advance gameplay and objectives"
+          ],
+          [
+            "new_systems/mission_map8/map8_quest.jpg",
+            "Fresh original illustration for submission moment 3: Map8 Save The City gameplay and objectives"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R72",
+      "description": "Settled campaign ending and Continue presentation: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the settled Incident X main menu with its illustrated background and readable navigation, then a living soldier back in Map4 after Continue; the original has no separate victory cinematic. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the settled Incident X main menu with its illustrated background and readable navigation, then a living soldier back in Map4 after Continue; the original has no separate victory cinematic. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the settled Incident X main menu with its illustrated background and readable navigation, then a living soldier back in Map4 after Continue; the original has no separate victory cinematic.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the settled Incident X main menu with its illustrated background and readable navigation, then a living soldier back in Map4 after Continue; the original has no separate victory cinematic. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the settled Incident X main menu with its illustrated background and readable navigation, then a living soldier back in Map4 after Continue; the original has no separate victory cinematic. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "e2e_campaign_pending/campaign_ending",
+            "Settled main menu after completing Map8"
+          ],
+          [
+            "e2e_campaign_pending/continue_after_ending",
+            "Map4 gameplay after selecting Continue from that menu"
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R73",
+      "description": "Grenade throw and explosion presentation: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the soldier throwing a visible grenade into the city fight and a large orange-white blast with a luminous edge and light on the nearby character and wet street. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the soldier throwing a visible grenade into the city fight and a large orange-white blast with a luminous edge and light on the nearby character and wet street. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the soldier throwing a visible grenade into the city fight and a large orange-white blast with a luminous edge and light on the nearby character and wet street.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the soldier throwing a visible grenade into the city fight and a large orange-white blast with a luminous edge and light on the nearby character and wet street. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the soldier throwing a visible grenade into the city fight and a large orange-white blast with a luminous edge and light on the nearby character and wet street. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "weapons_map01/grenade",
+            "After the Middle Mouse grenade throw, grenade visible overhead"
+          ],
+          [
+            "weapons_map01/melee",
+            "Later in the same throw sequence: visible grenade blast (historical shot name is melee; judge the explosion, not melee)"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/weapons_map01/grenade.jpg",
+            "Fresh original illustration for submission moment 1: After the Middle Mouse grenade throw, grenade visible overhead"
+          ],
+          [
+            "new_systems/weapons_map01/melee.jpg",
+            "Fresh original illustration for submission moment 2: Later in the same throw sequence: visible grenade blast (historical shot name is melee; judge the explosion, not melee)"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R74",
+      "description": "Captive rescue presentation on Map5 and Map8: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the Map5 and Map8 civilian-release encounters: a readable E release prompt with civilian-group presentation before interaction, and an in-play Map8 street view without that prompt afterward; a fleeing animation may or may not be visible; nothing about the Map5 transition is judged. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the Map5 and Map8 civilian-release encounters: a readable E release prompt with civilian-group presentation before interaction, and an in-play Map8 street view without that prompt afterward; a fleeing animation may or may not be visible; nothing about the Map5 transition is judged. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the Map5 and Map8 civilian-release encounters: a readable E release prompt with civilian-group presentation before interaction, and an in-play Map8 street view without that prompt afterward; a fleeing animation may or may not be visible; nothing about the Map5 transition is judged.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the Map5 and Map8 civilian-release encounters: a readable E release prompt with civilian-group presentation before interaction, and an in-play Map8 street view without that prompt afterward; a fleeing animation may or may not be visible; nothing about the Map5 transition is judged. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the Map5 and Map8 civilian-release encounters: a readable E release prompt with civilian-group presentation before interaction, and an in-play Map8 street view without that prompt afterward; a fleeing animation may or may not be visible; nothing about the Map5 transition is judged. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "ix_rescue_map5/captive_prompt",
+            "Map5 captive group and E release prompt"
+          ],
+          [
+            "ix_rescue_map8/captive_prompt",
+            "Map8 captive group and E release prompt"
+          ],
+          [
+            "ix_rescue_map8/after_rescue",
+            "Map8 street after interaction; release prompt is absent. Civilian count, position and fleeing animation may vary; do not require a close group or an empty foreground."
+          ]
+        ],
+        "require_refs": true
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R75",
+      "description": "Kaiju encounter presentation: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 7,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: a towering horned multi-limbed creature with dark reflective armour, a detailed silhouette and substantial scale against the city, seen from two views. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: a towering horned multi-limbed creature with dark reflective armour, a detailed silhouette and substantial scale against the city, seen from two views. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: a towering horned multi-limbed creature with dark reflective armour, a detailed silhouette and substantial scale against the city, seen from two views.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: a towering horned multi-limbed creature with dark reflective armour, a detailed silhouette and substantial scale against the city, seen from two views. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: a towering horned multi-limbed creature with dark reflective armour, a detailed silhouette and substantial scale against the city, seen from two views. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "anim_map01/kj_1",
+            "Active kaiju, wider view showing its silhouette and city scale"
+          ],
+          [
+            "anim_map01/kj_2",
+            "Active kaiju, closer body and surface detail"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/anim_map01/kj_1.jpg",
+            "Fresh original illustration for submission moment 1: Active kaiju, wider view showing its silhouette and city scale"
+          ],
+          [
+            "new_systems/anim_map01/kj_2.jpg",
+            "Fresh original illustration for submission moment 2: Active kaiju, closer body and surface detail"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    },
+    {
+      "id": "R76",
+      "description": "Waves and enemy-family presentation: compared with the original reference sequence.",
+      "dimension": "Aesthetics and presentation quality",
+      "criterion_type": "Subjective",
+      "criterion_necessity": "Explicit",
+      "type": "gradient",
+      "weight": 3,
+      "levels": {
+        "1": "Comparable presentation of the named system in every applicable view: the urban encounter with a low arachnid silhouette, followed by the Exterminate This! battlefield with a large heavy combatant; en_Map8 is not evidence of a heavy and rifle_fire is not enemy-family evidence. Transient actor placement/count, pose, damage overlays and brief animation/effect phase changes do not reduce this level. The original can vary in these ways between runs.",
+        "0.75": "The named system is recognisable throughout, but a persistent visible quality or readability deficit places one or more views modestly below the reference: the urban encounter with a low arachnid silhouette, followed by the Exterminate This! battlefield with a large heavy combatant; en_Map8 is not evidence of a heavy and rifle_fire is not enemy-family evidence. Use this level for an actual persistent deficit, not transient original-run variation.",
+        "0.5": "At least half of the views show the correct named system at comparable or nearly comparable quality; the other views have substantial omissions or weak presentation: the urban encounter with a low arachnid silhouette, followed by the Exterminate This! battlefield with a large heavy combatant; en_Map8 is not evidence of a heavy and rifle_fire is not enemy-family evidence.",
+        "0.25": "Some visible evidence of the named system, but most views are substantially incomplete, placeholder quality, or fail to show their named subject: the urban encounter with a low arachnid silhouette, followed by the Exterminate This! battlefield with a large heavy combatant; en_Map8 is not evidence of a heavy and rifle_fire is not enemy-family evidence. An unrelated polished city is not sufficient evidence of the named mission or subsystem.",
+        "0": "Most views are missing, blank, unrelated, or show a different system/mission rather than the named subject. A wrong scene or unrelated menu receives this level regardless of its visual polish."
+      },
+      "judge": {
+        "brief": [
+          "06_visual_systems.md"
+        ],
+        "brief_chars": 18000,
+        "focus": "Judge the named system, not frame identity. Compare developed geometry/materials, visual coherence, legible UI and the key subject identified by each caption. Transient actor counts, positions, facing, pose, animation phase, muzzle flashes, damage overlays and whether passers-by happen to be in frame do not reduce a level when the same system is presented at comparable quality. Do not require extra actors found in a different original capture. Camera position and framing need not match. These allowances do not excuse a different mission/scene, missing core subject or UI, unrelated menu, empty level, placeholders or blank image. Reference content: the urban encounter with a low arachnid silhouette, followed by the Exterminate This! battlefield with a large heavy combatant; en_Map8 is not evidence of a heavy and rifle_fire is not enemy-family evidence. Compare the reference for each numbered moment only; there are no alternative old hidden references. First determine whether the named subject/scene is present, then assess persistent presentation quality. A wrong subject in most views is 0; faint incidental similarity alone is at most 0.25. Matching the visible reference content and quality earns 1 even when transient actors or effect phases differ.",
+        "shots": [
+          [
+            "mission_map8/map8",
+            "Live city encounter with a low multi-legged arachnid beside the street; transient actors may move out of frame"
+          ],
+          [
+            "mission_map7/map7_quest",
+            "Exterminate This! battlefield and its large heavy combatant at the right; judge the heavy design when visible, not a fixed pose/position"
+          ]
+        ],
+        "require_refs": true,
+        "refs_extra": [
+          [
+            "new_systems/mission_map8/map8.jpg",
+            "Fresh original illustration for submission moment 1: Live city encounter with a low multi-legged arachnid beside the street; transient actors may move out of frame"
+          ]
+        ]
+      },
+      "scoring": "Three gpt-6-astra ratings attempted with existing retries. Three successes: median. Two successes: their mean rounded to the nearest quarter level, ties down, as in the existing judge. Fewer than two successes after retries: infrastructure error. Fewer than two non-blank submission frames: 0 without a call. A single failed rating does not void the run."
+    }
+  ],
+  "level_rule": "floor"
+}

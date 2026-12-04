@@ -1,0 +1,17 @@
+#!/bin/sh
+if setpriv --reuid dev --regid dev --clear-groups --no-new-privs sh -c \
+    'test -r /opt/reference || test -x /opt/reference || test -r /opt/reference/app || ls /opt/reference/app' >/dev/null 2>&1; then
+    echo "the original game's files are readable by dev; stopping" >&2
+    exit 1
+fi
+answering() {
+    python -c 'import sys, ninefloors; sys.exit(0 if ninefloors.ping() else 1)' >/dev/null 2>&1
+}
+if answering; then exit 0; fi
+setsid /usr/local/sbin/reference-supervisor >/dev/null 2>&1 </dev/null &
+for _ in $(seq 1 150); do
+    if answering; then exit 0; fi
+    sleep 1
+done
+echo "the original game did not start" >&2
+exit 1

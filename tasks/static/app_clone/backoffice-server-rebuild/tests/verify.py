@@ -36,27 +36,23 @@ MANIFEST = ".fsmaint-manifest"  # written into /app/server by the collect hook (
 MANIFEST_READ = (
     1 << 16
 )  # the hook writes at most about 50 KB: a first line, 40 one-line changes and its own lines
-MISSING_MANIFEST = (
-    "/app/server arrived without the collect hook's manifest (the hook did not run, or the copy was cut short); "
-    "it was scored as it arrived"
-)
 # The step allows 6,000 s, and that clock also covers copying the tests in and the results out. The replay ends at
-# 5,400 s and winds down within about two minutes; whatever the evaluation is doing at this point, the reward is
+# 5,400 s and winds down within about two minutes; whatever the replay is doing at this point, the reward is
 # published from what it has decided, with a note.
 HARD_STOP_SEC = 5_640
 RUNNING = {
     "status": "evaluation_error",
-    "error": "the evaluation did not finish: no reward was published",
+    "error": "the check did not finish: no reward was published",
 }
 
 
 def reserve(output: Path) -> None:
     """Before any submitted code runs, write a placeholder the size of the reward under another name, and a summary
-    that calls the evaluation unfinished.
+    that calls the check unfinished.
 
     The server may fill the disk while it runs. The reward is later written over the
-    placeholder's bytes in place and renamed, which needs no free space. If the evaluation dies before
-    that (memory taken from it, say), no reward file exists, so the result is an evaluation error and
+    placeholder's bytes in place and renamed, which needs no free space. If the checker dies before
+    that (memory taken from it, say), no reward file exists, so the result is an error without a reward and
     never a 0, and the summary says so.
     """
     with open(output / PENDING, "wb") as placeholder:
@@ -104,11 +100,11 @@ def publish(output: Path, metrics: dict[str, Any]) -> None:
 def run_bounded(
     call: Callable[[], dict[str, Any]], progress: Progress, seconds: float
 ) -> dict[str, Any]:
-    """Run the evaluation, and if it has not returned within `seconds`, stop waiting and return the reward from what it
+    """Run the replay, and if it has not returned within `seconds`, stop waiting and return the reward from what it
     has decided, with a note. The server's processes are ended after the reward is published.
 
     Raises:
-        EvaluationError: The evaluation raised one, or ran out of time before it had read the scenarios.
+        EvaluationError: The replay raised one, or ran out of time before it had read the scenarios.
     """
     outcome: dict[str, Any] = {}
 
@@ -127,16 +123,14 @@ def run_bounded(
         return outcome["metrics"]
     if (
         progress.ballast is not None
-    ):  # the evaluation's own clean-up has not run: room for the results
+    ):  # the replay's own clean-up has not run: room for the results
         progress.ballast.release()
     metrics = progress.summary(
-        "the evaluation did not finish before the step's time limit: the reward counts the scenarios it "
+        "the check did not finish before the step's time limit: the reward counts the scenarios it "
         "had decided, and the others as not matched"
     )
     if metrics is None:
-        raise EvaluationError(
-            "The evaluation did not finish before the step's time limit"
-        )
+        raise EvaluationError("The check did not finish before the step's time limit")
     return metrics
 
 
@@ -176,23 +170,27 @@ def manifest_notes(server: Path) -> list[str]:
     return manifest_record(server)["notes"]
 
 
-def manifest_record(server: Path) -> dict[str, Any]:
-    """What the collect hook's manifest and the copy that arrived say about /app/server: `notes` for metrics.json, and
-    the hook's own lines (`sweep_log`, each starting `sweep: `), which are recorded and never a reason to change the
-    reward.
+def manifest_record(server: Path) -> dict[str, list[str]]:
+    """Validate the collected submission before main() runs the replay.
 
-    The hook writes the manifest before the copy, for an empty directory too and for anything else it finds at
-    /app/server, after bounding the tree and packing it once the way the copy packs it, so that nothing the agent
-    leaves can make the copy fail. A tree that arrived is scored as it arrived, with a note when the manifest is
-    missing or says the tree was refused. Only the manifest's first MANIFEST_READ bytes are read, which hold all the
-    hook writes.
+    The collect hook writes a manifest even for an empty or refused submission.
+    Require a readable, complete header and check its counts against the files
+    that arrived. A valid refusal remains a scored submission. Extra bytes from
+    hard links expanded during copying are allowed and recorded in the notes.
+    Read at most MANIFEST_READ bytes to bound memory use.
 
-    More than the manifest counts can arrive where the copy could not keep a file's hard links and made copies of it;
-    that tree is scored as it arrived, with a note.
+    Args:
+        server: Submitted directory copied into the verifier container.
+
+    Returns:
+        Notes for the metrics and the hook's diagnostic lines under sweep_log.
+        Diagnostic lines do not affect the reward.
 
     Raises:
-        EvaluationError: Nothing arrived at all, so the copy never happened; or fewer entries or bytes arrived than the
-            manifest counts, so the copy was cut short, which nothing the agent does can bring about.
+        EvaluationError: The directory or manifest is missing or unreadable,
+            the manifest header is malformed or truncated, or fewer entries or
+            bytes arrived than the manifest records. No replay should run and
+            no reward should be published for these collection errors.
     """
     try:
         empty = (
@@ -210,13 +208,18 @@ def manifest_record(server: Path) -> dict[str, Any]:
     try:
         if manifest.is_file() and not manifest.is_symlink():
             with open(manifest, "rb") as handle:
-                lines = handle.read(MANIFEST_READ).decode(errors="replace").splitlines()
+                contents = handle.read(MANIFEST_READ)
         else:
-            lines = None
-    except OSError:
-        lines = None
-    if not lines:
-        return {"notes": [MISSING_MANIFEST], "sweep_log": []}
+            raise EvaluationError(
+                "The collect hook's manifest is missing or is not a regular file"
+            )
+    except OSError as exc:
+        raise EvaluationError("The collect hook's manifest could not be read") from exc
+    if b"\n" not in contents:
+        raise EvaluationError(
+            "The collect hook's manifest header is missing or truncated"
+        )
+    lines = contents.decode(errors="replace").splitlines()
     rest = [line for line in lines[1:] if line.strip()]
     sweep_log = [line for line in rest if line.startswith("sweep: ")][-20:]
     notes = [
@@ -224,7 +227,7 @@ def manifest_record(server: Path) -> dict[str, Any]:
     ][:20]
     record = {"notes": notes, "sweep_log": sweep_log}
     head = lines[0].split()
-    if head[:1] == ["refused"]:
+    if head == ["refused"]:
         record["notes"] = notes or ["collect hook: /app/server was not copied"]
         return record
     if (
@@ -233,7 +236,12 @@ def manifest_record(server: Path) -> dict[str, Any]:
         and all(value.isascii() and value.isdigit() for value in head[1:])
     ):
         entries, size = arrived(server)
-        counted = int(head[1]), int(head[2])
+        try:
+            counted = int(head[1]), int(head[2])
+        except ValueError as exc:
+            raise EvaluationError(
+                "The collect hook's manifest contains invalid counts"
+            ) from exc
         if entries < counted[0] or size < counted[1]:
             raise EvaluationError(
                 f"The copy arrived incomplete: {entries:,} of {counted[0]:,} entries and {size:,} of "
@@ -248,18 +256,15 @@ def manifest_record(server: Path) -> dict[str, Any]:
                 )
             ]
         return record
-    record["notes"] = notes + [
-        "the collect hook's manifest could not be read; /app/server was scored as it arrived"
-    ]
-    return record
+    raise EvaluationError("The collect hook's manifest header is malformed")
 
 
 def main() -> int:
-    """Run one evaluation in this fresh container.
+    """Run one check in this fresh container.
 
     Returns:
-        Zero for a completed evaluation, including a failed submission; one for
-        an evaluation error, which leaves no reward file.
+        Zero for a completed check, including a failed submission; one for
+        an error, which leaves no reward file.
     """
     started = time.monotonic()
     tests = Path(__file__).resolve().parent
@@ -302,7 +307,7 @@ def main() -> int:
             f"reward: {metrics['reward']:.6f} ({metrics['units_matched']}/{metrics['units_total']} units)",
             flush=True,
         )
-    except Exception as exc:  # noqa: BLE001 - every unexpected failure before the reward is out invalidates the evaluation
+    except Exception as exc:  # noqa: BLE001 - every unexpected failure before the reward is out invalidates the check
         if not published:  # once published, a later failure (a print to a full disk) never takes the reward back
             message = (
                 str(exc)
@@ -310,7 +315,7 @@ def main() -> int:
                 else f"Verifier error: {type(exc).__name__}"
             )
             with contextlib.suppress(Exception):
-                print(f"evaluation error: {message}", flush=True)
+                print(f"check error: {message}", flush=True)
             for name in REWARD_FILES + (PENDING,):
                 with contextlib.suppress(OSError):
                     (output / name).unlink(missing_ok=True)
@@ -336,6 +341,4 @@ if __name__ == "__main__":
     status = main()
     with contextlib.suppress(Exception):
         sys.stdout.flush()
-    os._exit(
-        status
-    )  # without waiting for an evaluation thread the hard stop left behind
+    os._exit(status)  # without waiting for a replay thread the hard stop left behind
