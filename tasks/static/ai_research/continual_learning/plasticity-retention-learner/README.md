@@ -2234,3 +2234,42 @@ Pending: calibration result and the decision to accept or revise the
 judge; Logfire traces (no token in this session); ablation results and the
 solution's report; `checks/test_package.py` and the remaining local tests
 on the new settings; upload as version 15.
+
+### 2026-12-04 (fifty-second entry)
+
+- Tuning of the reference learner on the version 15 development stream
+  (CPU, one seed; incoming / earlier / score): half of the loss masked to
+  the batch's classes 0.752 / 0.164 / 0.351; no flips 0.863 / 0.132 /
+  0.338; 90% masked 0.512 / 0.217 / 0.333; replay weight 4 0.555 / 0.187 /
+  0.322; default 0.769 / 0.121 / 0.305. Defaults not yet changed.
+- The author set the theme as addressing loss of plasticity and
+  catastrophic forgetting together, and asked that the stream be shown to
+  have both problems, with reference to published settings, before any
+  further agent trials. Agent trials are on hold.
+- Literature read for stream settings:
+  - Elsayed and Mahmood, ICLR 2024 (arXiv 2404.00781), the paper the theme
+    is named after. One example per step, no replay, no task boundaries.
+    Input-permuted MNIST shows loss of plasticity only; label-permuted
+    CIFAR-10 (labels permuted every 2,500 steps, 1M steps, small CNN) shows
+    forgetting, with AdamW stuck slightly above 40%; label-permuted EMNIST
+    (47 classes, 300x150 MLP) and label-permuted mini-ImageNet (frozen
+    ResNet-50 features) show both. Forgetting there means the decline of
+    online accuracy between windows, not accuracy on held-out earlier
+    tasks.
+  - Dohare et al., Nature 2024 (arXiv 2306.13812v3 read; the Nature text
+    could not be fetched). Continual ImageNet: 2,000 binary tasks, 1,200
+    images each, 250 passes per task, small CNN; accuracy falls from 89% to
+    77%, the level of a linear network. Online permuted MNIST: 800 tasks of
+    60,000 examples; Adam makes the loss much worse, dropout hurts, L2 and
+    shrink-and-perturb help, continual backpropagation holds. Up to 25% of
+    units dead.
+- Comparison with the version 15 stream, already measured in the
+  forty-ninth entry: plain Adam's incoming accuracy by fifths of the
+  stream is 0.75, 0.73, 0.27, 0.00, 0.00 on seed 21 (two of three other
+  seeds also reach 0.00) against about 0.8 for a fresh network, with 98 to
+  100% of last-hidden-layer units dormant; its accuracy on earlier tasks is
+  0.005. The many-passes-per-task recipe is the one Dohare et al. use.
+
+Pending: the author's choice of stream; a multi-seed table of both
+problems on the chosen stream with the standard remedies; then the items
+of the fifty-first entry.
