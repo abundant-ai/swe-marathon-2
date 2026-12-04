@@ -247,7 +247,9 @@ their family, as they should, since they touch only the units that exercise them
 
 ### Remaining
 
-1. `docker build` of both images and the platform reference x2 and empty x2 in separate mode.
-2. The platform QA verdict on that exact version (every finding closed, low tier included).
-3. Then the first model runs (Opus x3, one mid-tier run). Since 2026-12-03 these runs are the calibration probe,
+1. An independent hygiene and format review of these exact bytes (`6173d547e465`) and the adversarial QA
+   passes, before upload.
+2. `docker build` of both images and the platform reference x2 and empty x2 in separate mode.
+3. The platform QA verdict on that exact version (every finding closed, low tier included).
+4. Then the first model runs (Opus x3, one mid-tier run). Since 2026-12-03 these runs are the calibration probe,
    and the kill rules registered for the design apply to their scores.
