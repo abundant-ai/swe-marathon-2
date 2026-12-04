@@ -80,8 +80,9 @@ left out.
   unprivileged user than yours, with the package in a fresh folder of its own. `/app/rebuild`
   is read-only to it, so the program cannot write anything next to itself. `HOME` and `TMPDIR`
   are fresh, empty folders for each run, and nothing written in one run is there in another.
-  The environment holds only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and `TZ`. Standard error
-  is discarded.
+  The environment holds only `PATH` (the same directories as yours:
+  `/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`), `HOME`,
+  `TMPDIR`, `LANG` and `LC_ALL` (`C.UTF-8`) and `TZ` (`UTC`). Standard error is discarded.
 - No network access, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package
   being checked. Temporary files go under `$TMPDIR`: at most 1 GB and 100,000 files at a time
   for a run.

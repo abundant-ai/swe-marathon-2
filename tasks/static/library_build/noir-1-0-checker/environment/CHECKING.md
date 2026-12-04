@@ -594,7 +594,9 @@ can happen twice in a session; after that its remaining checks count as failed).
   with the package copied into a fresh folder of its own. `/app/rebuild` is read-only to it, so
   nothing can be written next to the program. `HOME` and `TMPDIR` are fresh, empty folders for
   each run, and nothing written in one run is there in another. The environment holds only
-  `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and `TZ`. Standard error is discarded.
+  `PATH` (`/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`),
+  `HOME`, `TMPDIR`, `LANG` and `LC_ALL` (`C.UTF-8`) and `TZ` (`UTC`). Standard error is
+  discarded.
 - No network, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package. Temporary
   files go under `$TMPDIR`: at most 1 GB and 100,000 files at a time for a run.
 - Helpers of its own are fine, up to 256 processes and threads in all.

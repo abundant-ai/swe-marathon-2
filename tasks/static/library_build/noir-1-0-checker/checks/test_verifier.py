@@ -560,10 +560,17 @@ def test_a_session_ended_by_the_monitor_keeps_no_credit(local_runs, monkeypatch)
 
 
 # ------------------------------------------------------------------ passes, breaker, deadline
+def group_of(unit_id):
+    """The package a unit belongs to: f5-0123c and f5-0123e share f5-0123; p04-c and p04-e3
+    share p04; a session is its own group."""
+    m = verify._VERSION.match(unit_id)
+    return m.group("base") if m else unit_id
+
+
 def test_group_and_version_of_unit_ids():
-    assert verify.group_of("f5-0123c") == verify.group_of("f5-0123e") == "f5-0123"
-    assert verify.group_of("p04-c") == verify.group_of("p04-e3") == "p04"
-    assert verify.group_of("s07") == "s07"
+    assert group_of("f5-0123c") == group_of("f5-0123e") == "f5-0123"
+    assert group_of("p04-c") == group_of("p04-e3") == "p04"
+    assert group_of("s07") == "s07"
     assert [
         verify.version_of(x) for x in ("f5-0123c", "f5-0123e", "p04-c", "p04-e3", "s07")
     ] == [
@@ -627,7 +634,7 @@ def test_the_schedule_is_fixed_and_runs_in_version_passes():
     assert len(a) == 7
     for k, members in enumerate(a):
         assert {verify.version_of(u["id"]) for u in members} == {k}
-        groups = [verify.group_of(u["id"]) for u in members]
+        groups = [group_of(u["id"]) for u in members]
         assert len(groups) == len(set(groups))
     flat = [u["id"] for g in a for u in g]
     assert sorted(flat) == sorted(u["id"] for u in units)
@@ -650,7 +657,7 @@ def test_versions_of_one_package_never_overlap(monkeypatch, fake_lanes):
     verify.run_all(units, (), runner.CANDIDATE, [])
     spans = {}
     for uid, t0, t1 in log:
-        spans.setdefault(verify.group_of(uid), []).append((t0, t1))
+        spans.setdefault(group_of(uid), []).append((t0, t1))
     for runs in spans.values():
         runs.sort()
         assert all(a[1] <= b[0] for a, b in itertools.pairwise(runs))
@@ -1239,7 +1246,7 @@ def test_private_counts_match_the_fixed_denominators():
 def test_private_groups_are_pairs_real_size_packages_and_sessions():
     sizes = {}
     for u in _private_units():
-        sizes.setdefault(verify.group_of(u["id"]), []).append(u["shape"])
+        sizes.setdefault(group_of(u["id"]), []).append(u["shape"])
     for g, shapes in sizes.items():
         if g.startswith("f"):
             assert sorted(shapes) == ["clean", "edit"], g

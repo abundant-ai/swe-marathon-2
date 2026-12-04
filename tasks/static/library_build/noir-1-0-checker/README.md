@@ -434,7 +434,7 @@ Should-fix:
 - Smaller: `PYTHONDONTWRITEBYTECODE` in the runs' environment; messages over 400 characters have
   no kind, so matching stays linear in the output; a tally that does not match the fixed counts
   is a fault. The apt packages stay unpinned, as in the other tasks, with retries; the checking
-  image still fetches the pinned nargo build while it is built, as Dogwood's does.
+  image still fetches the pinned nargo build while it is built, as other tasks' checking images do.
 
 Checks run: `ruff check` and `ruff format --check` (clean); `pytest checks`: 51 passed and the
 shim check passed separately against the macOS build (every 23rd unit). The local checks drive
@@ -496,11 +496,12 @@ Checking program and runner:
 - **The grading deadline was tighter than a submission at every limit.** The deadline is now
   7,200 s and the verifier timeout 8,400 s; a check pins the worst-case arithmetic against the
   fixed counts with 20% to spare.
-- **Concurrent lanes could relay one version of a package to the next** through loopback or
-  abstract sockets or the user keyring. Units now run in version passes with every lane idle and
+- **Concurrent lanes could relay one version of a package to the next** through loopback (or
+  abstract) sockets or the user keyring. Units now run in version passes with every lane idle and
   every lane task ended between passes, and each lane user's keyrings are cleared after every
-  run. `checks/hostile/relay.py` finds the edit when its helper survives between runs and
-  nothing once the helpers end (local check).
+  run. `checks/hostile/relay.py` (a loopback helper and the user keyring) finds the edit when
+  its helper survives between runs and nothing once the helpers end (local check); abstract
+  sockets are closed by the same passes but no hostile tree exercises them.
 - **Memory of retained outputs and classification cost.** Each unit is folded into its family as
   it finishes; only reference-mode mismatches are kept (truncated). Message kinds are worked out
   only for reports within two lines of an expected diagnostic of the same severity and file, at
@@ -587,6 +588,16 @@ Checks run: `ruff check` and `ruff format --check`; `pytest checks` (all pass, t
 replay included). Not run: any Docker build, the platform runs of this version, the hostile
 trees on the platform.
 
+Afterwards, still version 2 before its upload: a three-judge gate panel ruled on adversary change
+7, duplication and the correlation rule (agent trials wait for a clean-room probe of this view
+below 0.40, the platform verdict and the hostile trees), so the novelty section was narrowed to
+what the other checkers lack and the catalogue count corrected (six catalogued kinds have no
+private witness). An independent hygiene and verifier-format review asked for the task metadata
+in `task.toml`, removal of two unused functions from the checking program, non-recursive folder
+walks in the collect step and the settling (a folder nested past Python's recursion limit
+faulted them), the run `PATH` stated in the brief (it now matches the working image's), and a
+narrower claim for the relay checker; all done.
+
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |
@@ -600,7 +611,7 @@ trees on the platform.
 | 7 | A link, pipe or socket that breaks the copy of `/app/rebuild`, or a cut-short copy graded as empty | Collect step | The root collect step settles links by the stated rule and removes pipes, sockets and devices; its root-only record is a second artifact, and a copied folder that differs from it is a fault (local checks on a planted folder) | Collect step, record and the checker's own settling | 🟡 YELLOW / UNASSESSED until the platform runs |
 | 8 | Spam diagnostics to collect kind and line credit | Scoring | Stand-ins: generic, every-`let`, first-line-of-function, three kinds on every line and every kind five times per file all score 0; near-duplicates of a matched diagnostic cost 1 - their tier's credit | False report charge 1.0, at most 5 + n per unit; at most 1,000 diagnostics per run; kind tier only within 2 lines | 🟢 GREEN / LOW |
 | 9 | Print the visible outputs, or reuse visible code | Scoring | Private package names, identifiers and layouts never match the visible ones; no private package shares four consecutive lines with the examples or docs (a check) | None needed | 🟢 GREEN / LOW |
-| 10 | Tell clean from changed packages, or diff two versions of one package, through run-folder names, state left between runs, or a live peer process (loopback, abstract sockets, keyrings) | Checking image | Opaque folder names; shared folders closed; every lane task ended, keyrings cleared and IPC removed after each run; version passes with all lanes idle between them (local checks; planted twin-diff and relay checkers) | Version passes | 🟡 YELLOW / UNASSESSED until the hostile trees run on the platform |
+| 10 | Tell clean from changed packages, or diff two versions of one package, through run-folder names, state left between runs, or a live peer process (loopback or abstract sockets, keyrings) | Checking image | Opaque folder names; shared folders closed; every lane task ended, keyrings cleared and IPC removed after each run; version passes with all lanes idle between them (local checks; planted twin-diff checker, and a relay checker over loopback and the keyring; abstract sockets not exercised) | Version passes | 🟡 YELLOW / UNASSESSED until the hostile trees run on the platform |
 | 11 | Stall or exhaust the checking machine (unread session input, fork bomb, memory, disk, huge output, deep JSON) | Checking image | Writer thread; per-check timing and bounded restarts; resident-memory and per-run disk and file monitor; host disk floor (a fault); process limit; OOM score; output ended at 8 MB; any decoder failure a failed run; deadline and breaker (local checks) | Any stall past the deadline is a fault, not a score | 🟡 YELLOW / UNASSESSED until the platform runs |
 | 12 | Work changed after the session limit | Collect step | The collect step ends the user's processes but does not flag late edits | Accepted residual | 🟡 YELLOW / MEDIUM |
 

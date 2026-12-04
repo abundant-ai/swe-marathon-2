@@ -105,13 +105,6 @@ def load_units():
 _VERSION = re.compile(r"^(?P<base>.+?)-?(?:(?P<clean>c)|e(?P<n>\d*))$")
 
 
-def group_of(unit_id):
-    """The package a unit belongs to: f5-0123c and f5-0123e share f5-0123; p04-c and p04-e3
-    share p04; a session is its own group."""
-    m = _VERSION.match(unit_id)
-    return m.group("base") if m else unit_id
-
-
 def version_of(unit_id):
     """0 for a clean package or a session, k for the k-th changed version of a package."""
     m = _VERSION.match(unit_id)
@@ -245,14 +238,19 @@ def settle_tree(manifest, root=REBUILD):
     as it is); it never stops the grading."""
     if not os.path.isdir(root) or os.path.islink(root):
         return False
-    for dp, dns, fns in os.walk(root):
-        for n in list(dns) + fns:
-            p = os.path.join(dp, n)
+    stack = [root]
+    while stack:
+        top = stack.pop()
+        try:
+            names = sorted(os.listdir(top))
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(top, n)
             try:
                 st = os.lstat(p)
                 if stat.S_ISLNK(st.st_mode):
-                    if not settle_link(p, root) and n in dns:
-                        dns.remove(n)
+                    settle_link(p, root)
                     continue
                 if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
                     os.unlink(p)
@@ -260,14 +258,13 @@ def settle_tree(manifest, root=REBUILD):
                 os.lchown(p, 0, 0)
                 if stat.S_ISDIR(st.st_mode):
                     os.chmod(p, 0o755)
+                    stack.append(p)
                     continue
                 rel = os.path.relpath(p, root)
                 execute = rel in manifest["executable"] or st.st_mode & 0o111
                 os.chmod(p, 0o755 if execute else 0o644)
             except OSError:
                 _remove(p)
-                if n in dns:
-                    dns.remove(n)
     os.chown(root, 0, 0)
     os.chmod(root, 0o755)
     return True
@@ -480,14 +477,6 @@ def unit_mismatches(u, out):
                 }
             )
     return found
-
-
-def mismatches(units, outputs):
-    """Units whose output differs from the recorded diagnostics (used in reference mode)."""
-    out = []
-    for u in units:
-        out += unit_mismatches(u, outputs.get(u["id"]))
-    return out
 
 
 def _percentile(xs, q):
@@ -791,6 +780,7 @@ def main():
             notes["why_no_runs"] = (
                 "no /app/rebuild folder" if not delivered else "no program at the path"
             )
+        notes["monitor_errors"] = runner.MONITOR.errors
         left = sum(runner.clean_lane(lane) for lane in range(LANES))
         if left and (writes_results or not secured):
             raise Fault("processes of the submission outlived the grading")

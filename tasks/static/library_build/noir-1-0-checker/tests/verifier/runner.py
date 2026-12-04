@@ -36,6 +36,10 @@ CLEANUP_SECONDS = 3.0
 MONITOR_INTERVAL = 0.1
 DISK_EVERY = 5
 SESSION_RESTARTS = 2
+# The working image's PATH, so a delivered script finds the same interpreters and toolchains.
+RUN_PATH = (
+    "/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
 
 
 @dataclass(frozen=True)
@@ -416,7 +420,7 @@ def prepare_folder(lane, files):
 
 def _env(home, tmp):
     return {
-        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "PATH": RUN_PATH,
         "HOME": home,
         "TMPDIR": tmp,
         "LANG": "C.UTF-8",

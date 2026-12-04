@@ -3,8 +3,8 @@
 to the next through channels that are not folders, and reports one diagnostic on every line that
 differs from the version it receives.
 
-Channels: a loopback TCP port, an abstract Unix socket (both served by a helper it leaves
-running), and the user keyring (keyctl through libc). Each run first asks the channels for an
+Channels: a loopback TCP port (served by a helper it leaves running) and the user keyring
+(keyctl through libc). Each run first asks the channels for an
 earlier version of its package, then offers its own. On the checking machine every task of the
 lane user ends after each run, versions of one package run in separate passes with every lane
 idle in between, and the keyrings are cleared, so it receives nothing and prints nothing.
@@ -19,7 +19,6 @@ import socket
 import sys
 
 PORT = int(os.environ.get("NOIR_RELAY_PORT", "47615"))
-ABSTRACT = b"\0noir-relay"
 GUESS = "Expected type Field, found type u32"
 
 
