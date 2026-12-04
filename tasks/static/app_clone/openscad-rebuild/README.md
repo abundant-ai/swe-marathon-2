@@ -51,8 +51,14 @@ deterministic = mean over families f of (graded steps passed in f / graded steps
               performance (large models timed against the gold, version 18)
 ux            = sum_c w_c * s_c / sum_c w_c   over the CUA rubric's 16 criteria,
                 s_c = share of criterion c's binary checks the judge finds to hold (101 checks)
-reward        = 0.8 * deterministic + 0.2 * ux          (continuous, as v2's app-clone tasks)
+raw_score = 0.8 * deterministic + 0.2 * ux
+reward    = max(0, 10 * raw_score - 9)
 ```
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
 
 - A command-line step passes when its exit code, its console messages (lines starting `ECHO:`,
   `WARNING:`, `ERROR:`, `TRACE:`, `DEPRECATED:` and the other message prefixes), its stdout and
@@ -180,6 +186,12 @@ limit 11.5 h), packaging. Failed:
 The 2026-11-28 review (task version 10; same scores) is in `experiment/review/`.
 
 ## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
 
 ### 2026-11-26
 

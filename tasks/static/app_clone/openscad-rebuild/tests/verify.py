@@ -2,9 +2,11 @@
 GUI session with it, runs the computer-use rubric, and writes the report and reward to
 /logs/verifier. Runs as root; the submission's processes run as the agent's user and cannot read
 the recorded answers (/data is root-only)."""
+
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -14,8 +16,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
-import nonet  # noqa: E402
-from source import prepare_source  # noqa: E402
+import nonet
+from source import prepare_source
+
 APP = Path("/app/rebuild")
 DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
@@ -40,7 +43,7 @@ class EvaluationError(Exception):
 def processors() -> int:
     n = len(os.sched_getaffinity(0))
     try:
-        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
         if quota != "max":
             n = min(n, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
@@ -59,7 +62,9 @@ def build() -> tuple[bool, str]:
         shutil.rmtree(APP / "bin")
     rejection, deleted = prepare_source(APP)
     if deleted:
-        print(f"deleted {deleted} prebuilt native files from the submission", flush=True)
+        print(
+            f"deleted {deleted} prebuilt native files from the submission", flush=True
+        )
     if rejection:
         return False, rejection
     subprocess.run(["chown", "-R", f"{UID}:{UID}", str(APP)], check=True)
@@ -67,26 +72,88 @@ def build() -> tuple[bool, str]:
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir()
     os.chown(home, UID, UID)
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-    log = open(OUTPUT / "build.log", "w")
-    try:
-        p = subprocess.run(["bash", "compile.sh"], cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT,
-                           timeout=BUILD_TIMEOUT, user=UID, group=UID, extra_groups=[],
-                           preexec_fn=nonet.install)  # no network sockets
-        ok = p.returncode == 0
-        why = f"compile.sh exit {p.returncode}"
-    except subprocess.TimeoutExpired:
-        ok, why = False, "compile.sh timed out"
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(home),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+    with open(OUTPUT / "build.log", "w") as log:
+        try:
+            p = subprocess.run(
+                ["bash", "compile.sh"],
+                check=False,
+                cwd=APP,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=BUILD_TIMEOUT,
+                user=UID,
+                group=UID,
+                extra_groups=[],
+                preexec_fn=nonet.install,
+            )  # no network sockets
+            ok = p.returncode == 0
+            why = f"compile.sh exit {p.returncode}"
+        except subprocess.TimeoutExpired:
+            ok, why = False, "compile.sh timed out"
     # From here on the submission cannot change itself: /app/rebuild becomes root's, and so does
     # anything else the build left owned by its user (a link from /app/rebuild into /tmp would
     # otherwise keep part of the program writable between stages).
     kill_submission()
     subprocess.run(["chown", "-R", "root:root", str(APP)], check=True)
     subprocess.run(["chmod", "-R", "go-w,a+rX", str(APP)], check=True)
-    subprocess.run(["find", "/", "-xdev", "(", "-path", "/proc", "-o", "-path", "/sys", "-o", "-path", str(APP), ")",
-                    "-prune", "-o", "-uid", str(UID), "-exec", "chown", "-h", "root:root", "{}", "+"], check=False)
-    subprocess.run(["find", "/tmp", "/var/tmp", "/dev/shm", "-xdev", "!", "-type", "l", "-perm", "-o+w",
-                    "!", "-perm", "-1000", "-exec", "chmod", "o-w", "{}", "+"], check=False)
+    subprocess.run(
+        [
+            "find",
+            "/",
+            "-xdev",
+            "(",
+            "-path",
+            "/proc",
+            "-o",
+            "-path",
+            "/sys",
+            "-o",
+            "-path",
+            str(APP),
+            ")",
+            "-prune",
+            "-o",
+            "-uid",
+            str(UID),
+            "-exec",
+            "chown",
+            "-h",
+            "root:root",
+            "{}",
+            "+",
+        ],
+        check=False,
+    )
+    subprocess.run(
+        [
+            "find",
+            "/tmp",
+            "/var/tmp",
+            "/dev/shm",
+            "-xdev",
+            "!",
+            "-type",
+            "l",
+            "-perm",
+            "-o+w",
+            "!",
+            "-perm",
+            "-1000",
+            "-exec",
+            "chmod",
+            "o-w",
+            "{}",
+            "+",
+        ],
+        check=False,
+    )
     binary = APP / "bin" / "openscad"
     if ok and not (binary.is_file() and os.access(binary, os.X_OK)):
         ok, why = False, "bin/openscad not built"
@@ -104,7 +171,14 @@ def kill_submission() -> None:
 def run(cmd: list[str], log: str, timeout: int, env_extra: dict | None = None) -> None:
     env = dict(os.environ, OPENSCAD_RUN_AS=str(UID), DISPLAY=":7", **(env_extra or {}))
     with open(OUTPUT / log, "w") as f:
-        p = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, timeout=timeout)
+        p = subprocess.run(
+            cmd,
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
     if p.returncode != 0:
         raise EvaluationError(f"{cmd[1]} failed (exit {p.returncode}); see {log}")
 
@@ -122,46 +196,95 @@ def deterministic(jobs: int) -> dict:
     """Recorded command-line runs and GUI sessions: share passed per family."""
     tree = DATA / "tree"
     fresh_stage()
-    run([PY, str(HERE / "verifier/replay.py"), str(DATA / "rec"), str(APP / "bin/openscad"), str(GRADE / "replay"),
-         "--data", str(tree / "data"), "--examples", str(tree / "examples"), "--gen", str(tree / "gen"),
-         "--jobs", str(jobs)], "replay.log", 4 * 3600)
+    run(
+        [
+            PY,
+            str(HERE / "verifier/replay.py"),
+            str(DATA / "rec"),
+            str(APP / "bin/openscad"),
+            str(GRADE / "replay"),
+            "--data",
+            str(tree / "data"),
+            "--examples",
+            str(tree / "examples"),
+            "--gen",
+            str(tree / "gen"),
+            "--jobs",
+            str(jobs),
+        ],
+        "replay.log",
+        4 * 3600,
+    )
     fresh_stage()
-    run([PY, str(HERE / "verifier/gui_grade.py"), str(DATA / "gui"), str(APP / "bin/openscad"), str(GRADE / "gui-grade"),
-         "--gen", str(tree / "gen"), "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+    run(
+        [
+            PY,
+            str(HERE / "verifier/gui_grade.py"),
+            str(DATA / "gui"),
+            str(APP / "bin/openscad"),
+            str(GRADE / "gui-grade"),
+            "--gen",
+            str(tree / "gen"),
+            "--jobs",
+            str(min(4, jobs)),
+        ],
+        "gui.log",
+        3 * 3600,
+    )
     fresh_stage()
-    run([PY, str(HERE / "verifier/perf.py"), GOLD, str(APP / "bin/openscad"), str(GRADE / "perf")],
-        "perf.log", PERF_TIMEOUT)
+    run(
+        [
+            PY,
+            str(HERE / "verifier/perf.py"),
+            GOLD,
+            str(APP / "bin/openscad"),
+            str(GRADE / "perf"),
+        ],
+        "perf.log",
+        PERF_TIMEOUT,
+    )
     kill_submission()
-    cli = json.load(open(GRADE / "replay/summary.json"))
-    gui = json.load(open(GRADE / "gui-grade/gui.json"))
-    perf = json.load(open(GRADE / "perf/perf.json"))
+    cli = json.loads((GRADE / "replay/summary.json").read_text())
+    gui = json.loads((GRADE / "gui-grade/gui.json").read_text())
+    perf = json.loads((GRADE / "perf/perf.json").read_text())
     shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
     shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
     shutil.copy(GRADE / "perf/perf.json", OUTPUT / "perf-results.json")
     families = {f: v["share"] for f, v in cli["families"].items()}
     families |= {f: v["share"] for f, v in gui["families"].items()}
     families["performance"] = perf["share"]
-    return {"families": families, "score": sum(families.values()) / len(families),
-            "detail": {f: v for f, v in cli["families"].items()} | gui["families"]
-            | {"performance": {k: perf[k] for k in ("passed", "total", "share")}}}
+    return {
+        "families": families,
+        "score": sum(families.values()) / len(families),
+        "detail": {f: v for f, v in cli["families"].items()}
+        | gui["families"]
+        | {"performance": {k: perf[k] for k in ("passed", "total", "share")}},
+    }
 
 
 def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
     if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
         return float("nan")
-    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600)
+    p = subprocess.run(
+        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
+    )
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
-    return float(json.load(open(OUTPUT / "ux/reward.json"))["reward"])
+    return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
 
 
 def main() -> int:
+    """Run the verifier and publish raw scores before the final reward.
+
+    Returns:
+        Zero for a graded submission or one if evaluation fails.
+    """
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(OUTPUT, 0o700)  # mkdir's mode does not apply to an existing directory
     shutil.rmtree(GRADE, ignore_errors=True)
     GRADE.mkdir(parents=True, mode=0o700)
-    for name in ("reward.json", "reward.txt", "metrics.json"):
+    for name in ("raw_scores.json", "reward.json", "reward.txt", "metrics.json"):
         (OUTPUT / name).unlink(missing_ok=True)
     # Reserve the reward file's space before any submitted code runs; it is published by a rename,
     # which needs no space, so a submission that fills the disk cannot block the reward.
@@ -170,13 +293,18 @@ def main() -> int:
     report: dict = {}
     try:
         if os.geteuid() != 0:
-            raise EvaluationError("the verifier must start as root to run the submission as another user")
+            raise EvaluationError(
+                "the verifier must start as root to run the submission as another user"
+            )
         if not DATA.is_dir():
             raise EvaluationError(f"{DATA} missing")
         if not APP.is_dir():
             raise EvaluationError(f"{APP} was not delivered")
-        xvfb = subprocess.Popen(["Xvfb", ":7", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        xvfb = subprocess.Popen(
+            ["Xvfb", ":7", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         time.sleep(2)
         built, why = build()
         kill_submission()
@@ -192,12 +320,24 @@ def main() -> int:
         xvfb.terminate()
         report["deterministic"] = det
         report["cua"] = ux
-        reward = det["score"] if ux != ux else W_DETERMINISTIC * det["score"] + W_UX * ux
-        metrics = {"reward": reward, "deterministic": det["score"],
-                   "cua": None if ux != ux else ux, **{f"family/{k}": v for k, v in det["families"].items()},
-                   "seconds": round(time.time() - t0)}
+        raw_score = (
+            det["score"]
+            if math.isnan(ux)
+            else W_DETERMINISTIC * det["score"] + W_UX * ux
+        )
+        raw_scores = {
+            "raw_score": raw_score,
+            "deterministic": det["score"],
+            "cua": None if math.isnan(ux) else ux,
+            **{f"family/{k}": v for k, v in det["families"].items()},
+        }
+        reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
+        metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}
         (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
+        (OUTPUT / "raw_scores.json").write_text(
+            json.dumps(raw_scores, allow_nan=False) + "\n"
+        )
         with open(RESERVE, "r+b") as f:
             f.write(json.dumps({"reward": reward}).encode().ljust(4096, b" "))
         RESERVE.rename(OUTPUT / "reward.json")
@@ -205,9 +345,9 @@ def main() -> int:
         return 0
     except Exception as e:  # noqa: BLE001
         report["error"] = f"{type(e).__name__}: {e}"
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
-        for name in ("reward.json", "reward.txt", ".reward.reserve"):
+        for name in ("raw_scores.json", "reward.json", "reward.txt", ".reward.reserve"):
             (OUTPUT / name).unlink(missing_ok=True)
+        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         print(f"evaluation error: {report['error']}", file=sys.stderr)
         return 1
 
