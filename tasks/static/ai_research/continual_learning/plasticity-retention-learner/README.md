@@ -1332,3 +1332,12 @@ here". Added a four-step block under the plasticity and retention
 definitions (raw stream score, stream score between floor and ceiling, A
 across kinds, reward with K and D) with the reference solution on
 `cifar100-five-plus-one` as the worked example.
+
+### 2026-12-04 (thirteenth entry)
+
+Comment on the explanatory page asking for an equation and a figure of how
+the reward changes. Replaced the four-step list with four typeset equations
+(MathML, so no outside library is loaded) and a contour figure of the
+stream score over plasticity and retention on `cifar100-five-plus-one`,
+with plain Adam, the two ceilings, the reference solution (0.81) and
+`codex` (0.28) plotted.
