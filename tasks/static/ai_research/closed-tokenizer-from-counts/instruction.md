@@ -45,23 +45,24 @@ most 300,000,000 bytes in total).
   sign, at most 12 digits; spaces or tabs around the number and CR LF line ends are fine), and at
   most 1,000,000,000 bytes of output in all. Lines after the last count that hold only spaces,
   tabs or a CR are ignored; it prints nothing else after the line for the last request.
-- It runs offline and never calls the endpoint.
+- It runs offline: the machine it runs on has no network and no count endpoint.
 - It runs on a machine like this one (Debian bookworm, x86_64, 4 CPU cores) that has Python 3.12
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
   started from a copy of `/app/counter` in another directory, by another account, so it must find
   its data relative to its own location; it may write temporary files under `$TMPDIR`.
-- It is run once for each batch of 250 requests (up to 1 MB of text in all). A run should finish
-  within 60 seconds, using at most 2 GB of memory and at most 1 GB of temporary files in at most
-  100,000 files and directories; it may have at most 512 processes and threads at once, and each
-  process may have at most 2 GB of heap and private writable memory mappings (its data size
-  limit). A run still going after 240 seconds, or using far more memory, disk space or files than
-  that, is stopped.
+- It is run once for each batch of 250 requests (up to 830,000 bytes of UTF-8 text in all,
+  system prompts and message contents). A run should finish within 60 seconds, using at most 2 GB
+  of memory and at most 1 GB of temporary files in at most 100,000 files and directories; it may
+  have at most 512 processes and threads at once, and each process may have at most 2 GB of heap
+  and private writable memory mappings (its data size limit). A run still going after 240
+  seconds, or using far more memory, disk space or files than that, is stopped.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account is not used; a hard link there to another account's file that also has a name
   outside `/app/counter` is dropped), and it is copied as regular files and directories, every
-  name of a file with several names included. A symbolic link to a file inside `/app/counter`
-  becomes a copy of that file; a link to a file that is itself left out, every other link, and
-  any pipe, socket or device are dropped. Names must be UTF-8. A path more than 1,000 bytes long,
+  name of a file with several names included. A symbolic link whose path leads to a file inside
+  `/app/counter` becomes a copy of that file; a link to a file that is itself left out, every
+  other link (one whose path leads outside, even to another name of a file inside), and any pipe,
+  socket or device are dropped. Names must be UTF-8. A path more than 1,000 bytes long,
   or more than 64 levels deep below `/app/counter`, is left out. A tree of more than 100,000
   entries, with more than 1,000 names of files that have another name, or with more than
   300,000,000 bytes of files (every name and every link copy counted) is not copied at all. What

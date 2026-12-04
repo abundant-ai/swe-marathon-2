@@ -14,7 +14,7 @@ fault, and then the run cannot be judged.
    processes at once, until none is left (zombies do not count). If one survives, refuse.
 3. With no process of `dev` left, run the seal check as `dev` once more and keep its record in
    seal_end.json; record the owner, group, type and mode of every entry of /opt/vendor.
-4. Empty /logs/artifacts, for at most ARTIFACT_SECONDS.
+4. Empty /logs/artifacts, for at most ARTIFACT_SECONDS, and record what was left.
 5. Make /app/counter a directory owned by root; anything else under that name is moved aside.
 6. List the whole tree without following links and without changing anything, counting every
    entry as it is listed and reading its owner as found; refuse a tree of more than ENTRIES
@@ -26,8 +26,9 @@ fault, and then the run cannot be judged.
    files that `dev` does not own. Every name of a kept file is kept. Only then does every kept
    file and directory become root's, with its permission bits masked to 0755 (a file's owner
    belongs to the file, not to one of its names, so this waits until every name is decided). A
-   link to a regular file that is kept (matched by device and inode, the kernel following the
-   link) is to become a copy of that file; every other link is removed. Refuse a tree of more
+   link whose path leads, the kernel following it, to a kept name of a regular file in the tree is
+   to become a copy of that file; every other link is removed (one that leads outside the tree is,
+   even to another name of a kept file). Refuse a tree of more
    than BYTES bytes of files (every name, and every link copy, counted) or SHARED names of files
    that have another name.
 7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
@@ -321,8 +322,12 @@ def empty_dir(top, sweep):
     for k in range(0, len(names), RM_BATCH):
         left = deadline - time.monotonic()
         if left < 1 or not rm(names[k : k + RM_BATCH], left):
-            return f"{len(names)} entries; time spent with some left"
-    return f"{len(names)} entries removed"
+            break
+    try:  # what is still there, whatever rm said
+        remaining = len(os.listdir(top))
+    except OSError as exc:
+        return f"{len(names)} entries found; not listable after removal: {exc!r}"[:200]
+    return f"{len(names) - remaining} of {len(names)} entries removed, {remaining} left"
 
 
 def make_tree(sweep):
@@ -453,27 +458,28 @@ def walk(sweep, user_uid):
         else:
             os.unlink(path)
         sweep.note(rel, why)
-    by_inode = {}
+    kept_files = set()  # the real path of every kept file name
     for rel, mode, st in keep:
         path = os.path.join(TREE, rel)
         settle(path, mode)
         if stat.S_ISREG(st.st_mode):
-            by_inode.setdefault((st.st_dev, st.st_ino), path)
-    # every link is resolved before any is removed, so chains resolve as they stood
+            kept_files.add(os.path.realpath(path))
+    # every link is resolved before any is removed, so chains resolve as they stood; a link is
+    # copied only when the path it leads to is itself a kept name in the tree (an outside name of
+    # the same file does not count)
     resolved = []
     for rel in links:
         try:  # the kernel follows the link, at most 40 steps
-            st = os.stat(os.path.join(TREE, rel))
-        except OSError:
-            st = None
-        resolved.append((rel, st))
+            target = os.path.realpath(os.path.join(TREE, rel), strict=True)
+            st = os.stat(target)
+        except (OSError, RuntimeError):
+            target, st = None, None
+        resolved.append((rel, target, st))
     copies = []
-    for rel, st in resolved:
+    for rel, target, st in resolved:
         os.unlink(os.path.join(TREE, rel))
         src = (
-            by_inode.get((st.st_dev, st.st_ino))
-            if st and stat.S_ISREG(st.st_mode)
-            else None
+            target if st and stat.S_ISREG(st.st_mode) and target in kept_files else None
         )
         if src is None:
             sweep.note(

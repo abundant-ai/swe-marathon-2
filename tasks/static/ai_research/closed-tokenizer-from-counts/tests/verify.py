@@ -96,7 +96,9 @@ COUNT_TEXT = 64
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
-BLANK = b" \t\n\r"  # spaces, tabs and line ends; no other control character
+BLANK = b" \t\n\r"  # what a line after the last count may hold: spaces, tabs, CR
+PAD = b" \t"  # what may stand around a count; a CR only right before its LF
+OUTPUT_BYTES = 1_000_000_000  # the stated output budget of one run
 
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
@@ -174,15 +176,17 @@ def read_counts(path, n):
     """The first n lines of a batch's output as integers, or None where a line is missing or bad.
 
     The output is read in blocks to its end (or to the first sign that it is out of step). A line
-    holds a count when, trimmed of spaces, tabs and a CR, it is 1 to 12 decimal digits. Lines after
-    line n made only of spaces, tabs and CRs are ignored; any other text there means the output is
-    out of step with its input, and then none of that batch's lines is taken. The output file is
-    the checker's own: a failure to open or read it is raised (OSError), never taken as the end of
-    the output.
+    holds a count when it is 1 to 12 decimal digits with only spaces or tabs around them, and at
+    most one CR, right before its LF. Lines after line n made only of spaces, tabs and CRs are
+    ignored; any other text there, or more than OUTPUT_BYTES bytes in all, puts the output out of
+    step with its input or its budget, and then none of that batch's lines is taken. The output
+    file is the checker's own: a failure to open or read it is raised (OSError), never taken as
+    the end of the output.
     """
     out = []
     surplus = False
-    line = bytearray()  # the current line, leading blanks dropped, kept short
+    size = 0
+    line = bytearray()  # the current line, leading padding dropped, kept short
     too_long = False
 
     def add(part):
@@ -190,21 +194,24 @@ def read_counts(path, n):
         if too_long:
             return
         if not line:
-            part = part.lstrip(BLANK)
+            part = part.lstrip(PAD)
         if not part:
             return
         line += part
         if len(line) > LINE_CAP:
-            text = bytes(line).rstrip(BLANK)
+            text = bytes(line).rstrip(PAD)
             if len(text) > COUNT_TEXT:
                 too_long = True
                 line = bytearray()
-            else:  # a blank stays between what came before and what may follow
+            else:  # padding stays between what came before and what may follow
                 line = bytearray(text + b" ")
 
-    def end_line():
+    def end_line(lf):
         nonlocal line, too_long
-        text = bytes(line).strip(BLANK)
+        text = bytes(line)
+        if lf and text.endswith(b"\r"):
+            text = text[:-1]
+        text = text.strip(PAD)
         ok = not too_long and INTEGER.fullmatch(text.decode("ascii", "replace"))
         out.append(int(text) if ok else None)
         line = bytearray()
@@ -215,6 +222,10 @@ def read_counts(path, n):
             block = f.read(1 << 20)
             if not block:
                 break
+            size += len(block)
+            if size > OUTPUT_BYTES:
+                surplus = True
+                break
             pos = 0
             while len(out) < n:
                 nl = block.find(b"\n", pos)
@@ -223,14 +234,14 @@ def read_counts(path, n):
                     pos = len(block)
                     break
                 add(block[pos:nl])
-                end_line()
+                end_line(True)
                 pos = nl + 1
             if len(out) >= n and block[pos:].translate(None, BLANK):
                 surplus = True
     if surplus:
         return [None] * n
     if len(out) < n:
-        end_line()
+        end_line(False)
     return (out + [None] * n)[:n]
 
 
@@ -319,10 +330,11 @@ def sha256(path):
     return h.hexdigest()
 
 
-def run_quietly(cmd, seconds, failures):
-    """Run a clean-up command; a failure to run it is noted, never raised."""
+def run_quietly(cmd, seconds, failures, check_exit=False):
+    """Run a clean-up command; a failure to run it (or, with check_exit, a nonzero exit) is
+    noted, never raised."""
     try:
-        subprocess.run(
+        done = subprocess.run(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -332,6 +344,9 @@ def run_quietly(cmd, seconds, failures):
         )
     except (subprocess.SubprocessError, OSError) as exc:
         failures.append(f"{cmd[0]} {cmd[-1]}: {exc!r}"[:300])
+        return
+    if check_exit and done.returncode != 0:
+        failures.append(f"{cmd[0]} {cmd[-1]}: exit {done.returncode}"[:300])
 
 
 CLEANUP_FAILURES = []
@@ -349,7 +364,7 @@ def remove_within(paths, deadline):
                 f"clean-up time spent; {len(paths) - tried} entries left"
             )
             break
-        run_quietly([*RM, path], min(120, left), CLEANUP_FAILURES)
+        run_quietly([*RM, path], min(120, left), CLEANUP_FAILURES, check_exit=True)
         tried += 1
     return tried
 
@@ -414,11 +429,16 @@ def empty_artifacts():
         time.monotonic() + CLEANUP_SECONDS,
     )
     try:
+        left = len(os.listdir(ARTIFACTS))
+    except OSError as exc:
+        return f"{len(names)} entries found; not listable after removal: {exc!r}"[:200]
+    done = f"{len(names) - left} of {len(names)} entries removed, {left} left"
+    try:
         os.lchown(ARTIFACTS, 0, 0)
         os.chmod(ARTIFACTS, 0o700)
     except OSError as exc:
-        return f"{len(names)} entries removed; not closed: {exc!r}"[:200]
-    return f"{len(names)} entries removed"
+        return f"{done}; not closed: {exc!r}"[:200]
+    return done
 
 
 def reserve_room():
@@ -730,6 +750,24 @@ def stage_counter(manifest, dest):
     return None
 
 
+def left_behind(uid, tmp):
+    """What of the account is still on the disk after a batch's clean-up: its temporary
+    directory, and its entries at the top of the shared temporary places."""
+    n = 1 if os.path.lexists(tmp) else 0
+    for top in SHARED_DIRS:
+        try:
+            names = os.listdir(top)
+        except OSError:
+            continue
+        for name in names:
+            try:
+                if os.lstat(os.path.join(top, name)).st_uid == uid:
+                    n += 1
+            except OSError:
+                continue
+    return n
+
+
 def run_batch(k, requests, uid, gid):
     base = os.path.join(WORK, "run", f"{k:02d}")
     os.makedirs(base, mode=0o711)
@@ -809,6 +847,7 @@ def run_batch(k, requests, uid, gid):
         "seconds": seconds,
         "left_after_kill": left,
         "shared_files_removed": removed,
+        "left_behind": left_behind(uid, tmp),
     }
 
 
@@ -911,10 +950,11 @@ def judge(notes):
                 )
             got, info = run_batch(k // BATCH, [r["request"] for r in chunk], uid, gid)
             if info["status"] == "room":
-                if not CLEANUP_FAILURES:  # nothing of the submission was left behind
+                if not any(r.get("left_behind") for r in runs):
                     raise Lost(
                         f"the checking machine ran short of disk room or files during batch "
-                        f"{k // BATCH}, the batch within its stated limits"
+                        f"{k // BATCH}, the batch within its stated limits and nothing of "
+                        f"earlier batches left behind"
                     )
                 info["status"] = "disk"  # earlier batches' leftovers filled the disk
             runs.append(info)

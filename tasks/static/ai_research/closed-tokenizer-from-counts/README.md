@@ -123,9 +123,11 @@ request and each occurs at least three times in the corpus.
 | Chat text (U) | 0.65, 49% | 9.9% | 53% |
 | Sessions (S) | 1.03, 68% | 13.1% | 77% |
 
-The sample holds 2,500 requests, 5,070,313 code points and 2,100,660 tokens; the largest request
-has 24,592 code points, 7,861 tokens and 24 messages, and the largest batch of 250 holds 817,472
-bytes of text.
+The sample holds 2,500 requests (2,480 distinct: in every batch of 250, two rows repeat an
+earlier request of the same kind and length class, one directly after it and one 100 rows away),
+5,087,360 code points and 2,105,897 tokens; the largest request has 24,592 code points, 7,861
+tokens and 24 messages, and the largest batch of 250 holds 829,093 bytes of text (the brief states
+830,000). The measurements in the tables below were taken before the repeats replaced 20 rows.
 
 ## Reward
 
@@ -186,9 +188,9 @@ reward out again from the file.
      make where the kernel allows it) is dropped and recorded as a foreign link; any other entry
      of another account, a file whose every name is in the tree included, is recorded under that
      account;
-   - resolves every link before any is removed; a link to a kept regular file is to become a copy,
-     every other link (to a directory, to nothing, out of the tree, or to a file left out) is
-     removed;
+   - resolves every link before any is removed; a link whose path leads to a kept name of a
+     regular file in the tree is to become a copy, every other link (to a directory, to nothing,
+     out of the tree even to another name of a kept file, or to a file left out) is removed;
    - makes room, in bytes and in inodes, on the disks that hold `/tmp` and the tree for the copy,
      link copies included (removing what was moved aside, then what `dev` left in `/tmp`,
      `/var/tmp`, `/home/dev` and `/app` outside the tree, then anything else `dev` owns on that
@@ -255,7 +257,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 146 checks pass, sample gates and the `score_raw.json` checks included |
+| `checks/dry_run.py` | 152 checks pass, sample gates and the `score_raw.json` checks included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread) |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -624,3 +626,29 @@ service's files and process was seen closed in every platform run so far.
   refused at set-up and at the end of the work in every run; the isolation check passed in both
   reference runs (lowest p 0.001 and 0.020, largest |rho| 0.08 and 0.05).
 
+### 2026-12-04 (third round, sixth version)
+
+- The platform's review of the fifth version raised seven points, all handled here:
+  - The brief said the counter never calls the endpoint, which the separate checking machine
+    cannot observe. The brief now states the condition it can: the machine the counter runs on
+    has no network and no count endpoint.
+  - A CR that did not stand right before its LF was trimmed from a count line, and the output's
+    stated byte budget was not counted. A CR now counts only right before its LF, and output past
+    1,000,000,000 bytes puts the batch out of its budget.
+  - No batch repeated a request. In every batch of 250, two rows now repeat an earlier request of
+    the same kind and length class (one adjacent, one 100 rows away), so the sample holds 2,480
+    distinct requests in 2,500 rows, with the cell sizes unchanged.
+  - No batch came near the stated 1 MB of text. The brief now states 830,000 bytes of UTF-8 text
+    (system prompts and message contents); the largest batch holds 829,093.
+  - The watch's shortage of room was blamed on the submission whenever any clean-up note
+    existed. Each batch now records what of `cand` it left behind after its clean-up, and only
+    an earlier batch's leftovers make the shortage the submission's.
+  - The clean-up of the publish folder reported entries as removed when it had only tried. Both
+    the checker and the collect step now list the folder again and record what is left.
+  - A symbolic link whose path led outside the tree, to another name of a kept file, was copied.
+    A link is now copied only when the path it leads to is a kept name in the tree.
+- Checks run: `checks/dry_run.py` 152 of 152; the reference through the staging copy on the new
+  sample, 2,500 of 2,500; ruff 0.17.6 check and format clean; packaging twice gives the same
+  hash.
+
+- Bundle: `6d80dd751432` (81 files, 21.82 MB).

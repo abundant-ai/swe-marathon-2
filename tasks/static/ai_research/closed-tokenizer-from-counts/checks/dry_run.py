@@ -153,6 +153,25 @@ def parsing(v):
             read(b"5\n6\n\x0c\n", 2) == [None, None],
             "a form feed after the last count is not a blank line: the batch is out of step",
         )
+        check(
+            read(b"\r21\n21\r \n21 \r\n", 3) == [None, None, 21],
+            "a CR counts only right before its LF: not before the digits, not before padding",
+        )
+        check(
+            read(b"5\n21\r", 2) == [5, None],
+            "a last line ending in a lone CR is no count",
+        )
+        cap = v.OUTPUT_BYTES
+        v.OUTPUT_BYTES = 12
+        try:
+            check(
+                read(b"5\n6\n" + b"\n" * 8, 2) == [5, 6]
+                and read(b"5\n6\n" + b"\n" * 9, 2) == [None, None],
+                "output over the stated byte budget (counted to the end, blank lines included) "
+                "puts the batch out of its budget; output at the budget is read",
+            )
+        finally:
+            v.OUTPUT_BYTES = cap
         try:
             v.read_counts(str(Path(d) / "missing"), 2)
             raised = False
@@ -919,6 +938,52 @@ def sweep_hard_links():
         )
 
 
+def sweep_link_paths():
+    """A symbolic link is copied only when its path leads to a kept name in the tree; one that
+    leads outside is dropped even when the outside name is another name of a kept file."""
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (tree / "data").write_bytes(b"d" * 64)
+        os.link(tree / "data", base / "outside")
+        os.symlink(os.path.relpath(base / "outside", tree), tree / "to-outside")
+        os.symlink("data", tree / "to-data")
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
+        names = sorted(f[0] for f in m["files"])
+        check(
+            names == ["data", "sub/rules.txt", "to-data", "tokcount"]
+            and not os.path.lexists(tree / "to-outside")
+            and not m["refused"]
+            and not m["fault"],
+            "a link to an outside name of a kept file is dropped; a link inside is copied",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        (base / "artifacts").mkdir()
+        (base / "artifacts" / "a").write_text("x")
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
+        check(
+            m["artifacts"] == "1 of 1 entries removed, 0 left",
+            "the collect step records what it removed from the publish folder and what is left",
+        )
+    v = load(f"verify_art_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        art = Path(d) / "artifacts"
+        art.mkdir()
+        (art / "a").write_text("x")
+        (art / "b").mkdir()
+        v.ARTIFACTS = str(art)
+        v.RM = PORTABLE_RM
+        got = v.empty_artifacts()
+        check(
+            got.startswith("2 of 2 entries removed, 0 left"),
+            f"the checker records what it removed from the publish folder ({got[:40]})",
+        )
+
+
 def sweep_foreign_owners():
     """Another account's file in the tree is recorded under that account (the checker then does
     not judge the tree), also when it has several names there; a name made in the tree for
@@ -1394,11 +1459,9 @@ def room_shortage():
     """A batch stopped because the machine ran short of room leaves the run unjudged when nothing
     of the submission was left behind; when earlier batches left files behind, it is the
     submission's doing and the batch is scored as stopped for disk."""
-    for leftovers, want_lost in (
-        ([], True),
-        (["clean-up time spent; 9 entries left"], False),
-    ):
+    for earlier_left, want_lost in ((0, True), (9, False)):
         v = load(f"verify_room_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        v.BATCH = 10  # two batches over the 17 rows: the stop comes in the second
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "tests" / "private").mkdir(parents=True)
@@ -1441,11 +1504,17 @@ def room_shortage():
             v.stage_counter = lambda manifest, dest: None
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
-            v.CLEANUP_FAILURES[:] = leftovers
-            v.run_batch = lambda k, reqs, uid, gid: (
-                [3] * len(reqs),
-                {"batch": k, "status": "room", "seconds": 1.0},
-            )
+            v.CLEANUP_FAILURES[:] = ["rm /tmp/x: exit 1"]  # unrelated: never evidence
+
+            def batch(k, reqs, uid, gid, left=earlier_left):
+                return [3] * len(reqs), {
+                    "batch": k,
+                    "status": 0 if k == 0 else "room",
+                    "seconds": 1.0,
+                    "left_behind": left if k == 0 else 0,
+                }
+
+            v.run_batch = batch
             try:
                 _reward, metrics = v.judge({})
                 lost = False
@@ -1454,13 +1523,14 @@ def room_shortage():
             if want_lost:
                 check(
                     lost,
-                    "a batch stopped for the machine's shortage of room, with nothing of the "
-                    "submission left behind, leaves the run unjudged",
+                    "a batch stopped for the machine's shortage of room, with nothing of an "
+                    "earlier batch left behind, leaves the run unjudged (an unrelated clean-up "
+                    "note is not evidence)",
                 )
             else:
                 check(
-                    not lost and metrics["batches"][0]["status"] == "disk",
-                    "the same stop after earlier batches left files behind is the "
+                    not lost and metrics["batches"][1]["status"] == "disk",
+                    "the same stop after an earlier batch left files behind is the "
                     "submission's: scored, the batch marked stopped for disk",
                 )
 
@@ -1639,6 +1709,7 @@ def main():
     sweep_room_in_time()
     sweep_hard_links()
     sweep_foreign_owners()
+    sweep_link_paths()
     sweep_refusals()
     seal_check_logic()
     ledger_absent()
