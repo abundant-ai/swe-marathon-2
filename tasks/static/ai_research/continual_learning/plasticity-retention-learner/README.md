@@ -1733,3 +1733,11 @@ Cancelled the candidate tasks `ref-fast`, `cbp-replay`, `ref-cbp`,
 `ref-layernorm`, `ref-mask`, `ref-mask-layernorm` and `ref-mask-cbp`, and
 trial -48 (the bundled reference solution on version 12, the same method as
 `ref`). Running: `…-c11-ref` and `…-c11-cbp`.
+
+### 2026-12-04 (thirtieth entry)
+
+Author request: one agent trial each with gpt-6.2-sol and
+deepseek-v4.1-flash. Submitted on version 12: -49 (codex,
+openai/gpt-6.2-sol) and -50 (claude-code, relace/deepseek-v4.1-flash), one
+attempt each. Not yet known when they were submitted: whether the 900 s
+stream limit holds on the GPU, since `ref` and `cbp` had not finished.
