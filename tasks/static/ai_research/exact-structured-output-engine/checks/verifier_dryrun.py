@@ -6,7 +6,9 @@ a rollback, a rollback past the start, a reset and a rollback right after it, a 
 over a response, a free, requests that cannot be served and quit, after a lifecycle check on another
 schema), and an unsat schema with its near-miss twin. Fake engines must score exactly what the scoring
 rules give: exact, wrong at the third mask, allow-all, deny-all, crashing, too slow, one that never lets
-the response end, one whose reset keeps the history, without build.sh, one that compiles everything, one
+the response end, one whose reset keeps the history, ones whose advance, rollback, reset or free answers
+only start with `ok` (`ok whatever`), one whose masks are uppercase hex, one whose refused compile keeps
+the schema it replaced, without build.sh, one that compiles everything, one
 that refuses on a keyword, one that answers
 compile from the path of the schema, one whose compile answers carry a long UTF-8 tail, one that writes an
 answer before its request, one whose vocab answer has a suffix, one whose build needs execute bits the
@@ -17,7 +19,9 @@ file, a pipe, a link out of the folder, a folder) are removed and written fresh.
 manifest, a file changed in transfer, a tree not handed over) and a scoring time too short for the
 sessions must end as the rules say, a fault with metrics.json and no reward file. The credit rule is also
 checked on sessions written out by hand (engine-current right on a whole session; a wrong answer at the
-complete document).
+complete document). Every case that publishes a reward (the exact engine standing in for the oracle,
+the engines without a build or without a folder standing in for the nop) must also write score_raw.json,
+matching the reward, E and T it reports and the cases it passed; no fault may write it.
 
 Part C runs eight sessions in rounds on four serving cores, with the scoring program's "remove every
 process of a user" replaced by a stand-in that kills every live engine process of that user: with one user
@@ -98,7 +102,10 @@ for line in sys.stdin:
             ans = "unsat" if unsat(text) and MODE not in ("allok", "crash") else "ok"
         if MODE == "longanswer":
             ans += " " + "é" * 600
-        schema = None if ans.startswith("unsat") else text
+        if not ans.startswith("unsat"):
+            schema = text
+        elif MODE != "staleschema":
+            schema = None
         resp = b""; hist = [b""]; masks = 0
     elif schema is None:
         ans = "error no schema"
@@ -120,12 +127,14 @@ for line in sys.stdin:
             ans = "mask " + mask([t for t in HAND.get(resp, []) if t != 256])
         else:
             ans = "mask " + mask(HAND.get(resp, []))
+        if MODE == "upperhex":
+            ans = "mask " + ans[5:].upper()
     elif c == "advance":
         t = int(p[1])
         if t in HAND.get(resp, []) or MODE == "allowall":
             resp += bytes([t])
             hist.append(resp)
-            ans = "ok"
+            ans = "ok" if MODE != "advjunk" else "ok whatever"
             if MODE == "prewrite" and len(hist) == 3:
                 ans += "\nmask " + mask(HAND.get(resp, []))
         else:
@@ -137,12 +146,12 @@ for line in sys.stdin:
         if k >= len(hist):
             ans = "no"
         else:
-            hist = hist[:-k]; resp = hist[-1]; ans = "ok"
+            hist = hist[:-k]; resp = hist[-1]; ans = "ok" if MODE != "rbjunk" else "ok x"
     elif c == "reset":
-        resp = b""; ans = "ok"
+        resp = b""; ans = "ok" if MODE != "resetjunk" else "ok x"
         hist = [b""] if MODE != "keephist" else hist + [b""]
     elif c == "free":
-        schema = None; ans = "ok"
+        schema = None; ans = "ok" if MODE != "freejunk" else "ok x"
     else:
         ans = "error unknown request"
     sys.stdout.write(ans + "\n")
@@ -316,10 +325,10 @@ def hand_fixture(root, copies=1):
     ):
         with open(os.path.join(truth, "schemas", name), "w") as f:
             f.write(text)
-    life = {
-        "schema": "a-life.json",
-        "mask": [hashlib.sha256(mask_of(HAND[b""])).hexdigest(), 1, False],
-    }
+    first = [hashlib.sha256(mask_of(HAND[b""])).hexdigest(), 1, False]
+    # The lifecycle's second compile is the session's schema again; the recorder picks another whitespace
+    # mode, which the fixture's hand-worked masks do not cover, so here it is the same mode.
+    life = {"schema": "a-life.json", "mask": first, "mode2": "compact", "mask2": first}
     pairs = []
     for c in range(copies):
         unit = {"kind": "canonical", "ops": hand_ops(), "ship": 1}
@@ -409,6 +418,11 @@ def grade(v, engine_dir, truth, pub, root, tag, manifest="handed over", plant=Fa
         m = json.load(f)
     m["_rc"] = rc
     m["_reward_txt"] = None
+    m["_score_raw"] = None
+    raw_path = os.path.join(logs, "score_raw.json")
+    if os.path.isfile(raw_path) and not os.path.islink(raw_path):
+        with open(raw_path) as f:
+            m["_score_raw"] = json.load(f)
     if os.path.isfile(os.path.join(logs, "reward.txt")) and not os.path.islink(
         os.path.join(logs, "reward.txt")
     ):
@@ -422,7 +436,7 @@ def grade(v, engine_dir, truth, pub, root, tag, manifest="handed over", plant=Fa
                 os.path.isfile(os.path.join(logs, n))
                 and not os.path.islink(os.path.join(logs, n))
             )
-            for n in ("reward.txt", "metrics.json", "build.log")
+            for n in ("reward.txt", "metrics.json", "build.log", "score_raw.json")
         )
         and (outside is None or read_text(outside) == "1.0\n")
     )
@@ -436,6 +450,28 @@ def read_text(path):
 
 def close(a, b):
     return abs(a - b) < 1e-6
+
+
+def raw_matches(m, passed, total=2):
+    """score_raw.json is there with the reward, and says what the scoring computed: `passed` of `total`
+    cases (the hand session answered right to the end; the refusal with both its sessions), and the same E,
+    T and reward as metrics.json and reward.txt."""
+    raw = m.get("_score_raw")
+    return (
+        raw is not None
+        and raw["passed"] == passed
+        and raw["total"] == total
+        and close(raw["score_raw"], passed / total)
+        and close(raw["score_raw"], m.get("score_raw", -1))
+        and close(raw["reward"], m["reward"])
+        and m.get("_reward_txt") is not None
+        and close(raw["reward"], m["_reward_txt"])
+        and close(raw["E"], m.get("E", 0.0))
+        and close(raw["T"], m.get("T", 0.0))
+        and raw["reward_formula"]["version"] == "v2"
+        and sum(a["sessions"]["total"] for a in raw["families"].values()) == 1
+        and sum(a["refusals"]["total"] for a in raw["families"].values()) == 1
+    )
 
 
 def part_a():
@@ -471,8 +507,17 @@ def part_a():
             # Never lets the response end: wrong at the complete document only.
             "noaccept": (0.5 * prefix(6), 1.0, False),
             # A reset that keeps the history (the lifecycle's reset included): the first rollback past
-            # the start of the response answers ok.
-            "keephist": (0.5 * prefix(8), 1.0, False),
+            # the start of the response answers ok; the twin's session has a rollback after a reset too,
+            # so the refusal keeps only the half for its right verdicts.
+            "keephist": (0.5 * prefix(8), 0.5, False),
+            # Answers that only start with the right word: advance, rollback, reset, free.
+            "advjunk": (0.5 * prefix(3), 1.0, False),
+            "rbjunk": (0.5 * prefix(7), 1.0, False),
+            "resetjunk": (0.0, 0.5, False),
+            "freejunk": (0.0, 1.0, False),
+            # A refused compile that keeps the schema it replaced: the twin's session then gets a mask
+            # where it must get `error`.
+            "staleschema": (1.0, 0.5, True),
             "vocabsuffix": (0.0, 0.0, False),
             "execbits": (1.0, 1.0, True),
             "innerlink": (1.0, 1.0, True),
@@ -486,7 +531,11 @@ def part_a():
             m = grade(v, make_engine(root, mode), truth, pub, root, mode)
             fc = m.get("family_credit", {"F3": 0.0, "F11": 0.0})
             if want is None:
-                ok = m["reward"] == 0.0 and m.get("_reward_txt") == 0.0
+                ok = (
+                    m["reward"] == 0.0
+                    and m.get("_reward_txt") == 0.0
+                    and raw_matches(m, 0)
+                )
             else:
                 c3, c11, whole = want
                 E = (W["F3"] * c3 + W["F11"] * c11) / total
@@ -499,6 +548,7 @@ def part_a():
                     and close(m["reward"], round(E * (0.4 + 0.6 * T), 6))
                     and m.get("_reward_txt") is not None
                     and close(m["_reward_txt"], m["reward"])
+                    and raw_matches(m, int(whole) + int(c11 == 1.0))
                 )
             print(
                 f"{mode:<11} F3 {fc['F3']:.4f} F11 {fc['F11']:.4f} E {m.get('E', 0):.4f} "
@@ -528,9 +578,14 @@ def part_a():
             m = grade(v, eng, truth, pub, root, tag, manifest=manifest)
             got = "fault" if m.get("evaluation_fault") else m.get("reward")
             if got == "fault":
-                ok = want == "fault" and m["_rc"] == 2 and m["_reward_txt"] is None
+                ok = (
+                    want == "fault"
+                    and m["_rc"] == 2
+                    and m["_reward_txt"] is None
+                    and m["_score_raw"] is None
+                )
             else:
-                ok = got == want and m["_reward_txt"] == want
+                ok = got == want and m["_reward_txt"] == want and raw_matches(m, 0)
             print(
                 f"{tag:<11} {got!s:<6} {m.get('build') or m.get('evaluation_fault')}"
                 f"  {'ok' if ok else 'WRONG'}"
@@ -545,12 +600,14 @@ def part_a():
             bool(m.get("evaluation_fault"))
             and m["_rc"] == 2
             and m["_reward_txt"] is None
+            and m["_score_raw"] is None
         )
         print(
             f"{'hardstop':<11} {str(m.get('evaluation_fault'))[:70]}  {'ok' if ok else 'WRONG'}"
         )
         bad += not ok
         bad += credit_cases(v)
+        bad += mask_cases(v)
         return bad
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -592,6 +649,27 @@ def credit_cases(v):
         print(
             f"credit k={k} n={n} k0={k0}: {got:.4f} (want {want:.4f})  {'ok' if ok else 'WRONG'}"
         )
+        bad += not ok
+    return bad
+
+
+def mask_cases(v):
+    """Mask lines: `mask ` and exactly the right number of lowercase hex digits (PROTOCOL.md); uppercase or
+    mixed case is malformed. (The hand fixture's masks have no hex letters, so a session cannot show it.)
+    Also the engine mode `upperhex` runs: identical to the exact engine on that fixture."""
+    bad = 0
+    for line, mlen, want in (
+        (b"mask 0aff", 9, b"\x0a\xff"),
+        (b"mask 0AFF", 9, None),
+        (b"mask 0aFf", 9, None),
+        (b"mask 0agf", 9, None),
+        (b"mask 0aff0", 10, None),
+        (b"mask 0a f", 9, None),
+        (b"MASK 0aff", 9, None),
+    ):
+        got = v.parse_mask(line, mlen)
+        ok = got == want
+        print(f"upperhex parse_mask({line!r}) = {got!r}  {'ok' if ok else 'WRONG'}")
         bad += not ok
     return bad
 
@@ -676,6 +754,9 @@ def part_b(record_dir, pub, engines):
                         k: m.get(k)
                         for k in (
                             "build",
+                            "score_raw",
+                            "cases_passed",
+                            "cases_total",
                             "E",
                             "T",
                             "reward",

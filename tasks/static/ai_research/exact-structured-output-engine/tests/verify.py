@@ -28,13 +28,16 @@
    process pinned to its core, with 3 GB of address space, at most 256 processes and 256 MiB per file, in an
    empty folder with a random name that holds `schema.json`. Start, `vocab`, `compile` and every request of
    the response share (SESSION_BASE_S + SESSION_PER_MASK_S per mask request) * c seconds; the checks
-   between the first compile and the response (`free`, on some sessions a `compile` of another schema with
-   its first mask and `accepting` answer and a `free`, then `compile` again and `reset`) have their own
+   between the first compile and the response (`free`, or on some sessions a `compile` of another schema
+   and then of the session's own in another whitespace mode, each over the one loaded and each with its
+   first mask and `accepting` answer, then `free`; then `compile` again and `reset`) have their own
    LIFECYCLE_S * c. The checkpoints are the compile answer, then every mask with its `accepting` answer.
-   Between them every `advance` answers `ok` (`no` for a token the mask refuses), `rollback` answers `ok`
-   (`no` past the start of the response, a reset or a compile), `reset` and a `compile` of the same schema
-   answer `ok`, a request the engine cannot serve (after `free`) answers `error`, and `quit` ends the
-   process with status 0 and no answer. The first wrong answer ends the session. An engine process that
+   Between them every `advance` answers `ok` (`no` for a token the mask refuses, a special token
+   included), `rollback` answers `ok` (`no` past the start of the response, a reset or a compile), `reset`
+   and a `compile` of the same schema answer `ok`, a request the engine cannot serve (after `free`)
+   answers `error`, and `quit` ends the process with status 0 and no answer. Only a `compile` answer and
+   an `error` answer are read by their first word; every other answer must be exactly the line PROTOCOL.md
+   gives (a mask: `mask `, then lowercase hex). The first wrong answer ends the session. An engine process that
    cannot be started is retried; an engine ended by a kill signal this program did not send, before any
    wrong answer, has its session run once more. Every session is run: when the time left before
    GRADE_HARD_STOP_S cannot hold the next round at its limits, the scoring ends as a fault, never with a
@@ -44,12 +47,19 @@
    checkpoint weights (1, but ACCEPT_WEIGHT times the run before it for a checkpoint where the response is
    already a complete document), credit = 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every request of the session
    answered right]. A schema that must be refused (unsat, unsupported) has a near-miss twin from the same
-   construct that compiles `ok`; each is compiled in a session of its own, and the refusal earns 1 when both
-   answers are right.
+   construct that compiles `ok`; each is compiled in a session of its own. After the refusal, `mask`,
+   `advance`, `rollback`, `accepting` and `reset` must answer `error` and a compile of the twin `ok`; the
+   twin's session compiles the refused schema over its own (`mask` must then answer `error`) and its own
+   again. A refusal earns 1/2 when both compile answers are right and 1/2 more when both sessions are
+   answered right to the end.
 5. E = the family-weighted mean of the mean session credit of each family. For every session on an
    in-house vocabulary answered entirely right, s = 1/2 min(1, COMPILE_MS * c / its compile time) +
    1/2 min(1, MASK_MS * c / the median of its mask times); T = the family-weighted mean of s over the
    families that have such sessions (0 when none has). Reward = E * (0.4 + 0.6 T).
+6. score_raw.json, written with every reward (0 included) and never with a fault: score_raw is the plain
+   share of cases passed (unit sessions answered right to the end, and refusals whose two sessions are),
+   with no weight, prefix credit, speed term or baseline; with it, per family, passed and total sessions,
+   refusals and checkpoints right in a row, and the reward formula's name and version.
 
 An evaluation fault (no hand-off manifest, an artifact lost or changed in transfer, a missing recorded
 file, a process of the submission that cannot be ended, sessions the scoring time cannot hold, an engine
@@ -83,10 +93,15 @@ PUBLIC_VOCAB = "/opt/ssm-vocab"
 PUBLIC_NAMES = ("qwen3", "o200k", "tekken")
 WORK = "/var/lib/ssm-grade"
 LOGS = "/logs/verifier"
-OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "build.log")
+OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "build.log", "score_raw.json")
+# The reward formula, named in score_raw.json so a stored trial says which rule produced its reward.
+REWARD_FORMULA = {
+    "name": "E x (0.4 + 0.6 T); prefix credit beyond engine-current's first failure, half for a whole session",
+    "version": "v2",
+}
 BUILD_USER = "engine"
 SESSION_USER = "engine{}"
-MAX_WORKERS = 8
+MAX_WORKERS = 16
 
 WEIGHTS = {
     "F1": 6,
@@ -106,11 +121,11 @@ BUILD_S = 900
 # A session's ceiling: SESSION_BASE_S (start and `vocab` 5 s, `compile` 2 s, 1 s for the light requests)
 # plus SESSION_PER_MASK_S for every mask request of its response (a mask and its `accepting` answer), times c.
 SESSION_BASE_S = 8.0
-SESSION_PER_MASK_S = 0.33
+SESSION_PER_MASK_S = 0.66
 LIFECYCLE_S = 10.0
 QUIT_S = 2.0
 COMPILE_MS = 2000.0
-MASK_MS = 300.0
+MASK_MS = 600.0
 # Every session is run: a delivery is never scored on part of its sessions. The rounds are planned from the
 # limits above (the most a round may take is its longest session's limits, plus the time to end and check
 # its processes), and the whole scoring must end within GRADE_HARD_STOP_S of this program's start, which
@@ -137,7 +152,7 @@ PRLIMIT = "/usr/bin/prlimit"
 TASKSET = "/usr/bin/taskset"
 IPCRM = "/usr/bin/ipcrm"
 PKILL = "/usr/bin/pkill"
-CAL_REF_S = 0.115
+CAL_REF_S = 0.05
 CAL_CLAMP = (1.0, 5.0)
 # The same work as /app/bin/calibrate: a fixed loop of dictionary, tuple and string work, best of seven.
 CAL_SOURCE = """
@@ -170,6 +185,7 @@ for s in (signal.SIGSTOP, signal.SIGKILL):
     except OSError:
         pass
 """
+LONG_ANSWER = "<an answer longer than 256 bytes>"
 NATIVE_MAGIC = (
     b"\x7fELF",
     b"\xfe\xed\xfa\xce",
@@ -814,18 +830,24 @@ class Proc:
         return r, time.perf_counter() - t0
 
     def word(self, line):
-        """The first word of the answer to `line` (decoded with replacement), or None."""
+        """The first word of the answer to `line` (decoded with replacement), or None. Only `compile`
+        answers (PROTOCOL.md: the rest of the line is ignored) and `error` answers (which carry a text) are
+        read this way."""
         r, dt = self.request(line)
         if r is None:
             return None, dt
-        return r[0].split(b" ", 1)[0].rstrip(b"\r").decode("ascii", "replace"), dt
+        return r[0].split(b" ", 1)[0].decode("ascii", "replace"), dt
 
     def exact(self, line):
-        """The whole answer to `line` (ASCII), or None."""
+        """The whole answer line to `line`, which must be exactly one of the answers PROTOCOL.md's table
+        gives; a line longer than the bytes kept comes back as LONG_ANSWER, which equals none of them.
+        None when there is no answer."""
         r, dt = self.request(line)
-        if r is None or r[1]:
+        if r is None:
             return None, dt
-        return r[0].rstrip(b"\r").decode("ascii", "replace"), dt
+        if r[1]:
+            return LONG_ANSWER, dt
+        return r[0].decode("ascii", "replace"), dt
 
     def quit(self, wait_s):
         """Send quit: the engine must answer nothing and exit with status 0 within wait_s."""
@@ -932,15 +954,22 @@ class Job:
 
     @property
     def session_s(self):
-        """The session's ceiling at c = 1: start, `vocab`, `compile` and every request of the response."""
+        """The session's ceiling at c = 1: start, `vocab`, `compile` and every request of the response; a
+        refusal's session also compiles its twin, and the twin's session the refused schema and its own
+        again, each with the compile limit."""
+        if self.unit is None:
+            return (
+                SESSION_BASE_S
+                + (1 if self.role == "refusal" else 2) * COMPILE_MS / 1000.0
+            )
         return SESSION_BASE_S + SESSION_PER_MASK_S * self.n_masks
 
     @property
     def worst_s(self):
         """The most this session may take at c = 1 under the stated limits, ending included."""
-        t = self.session_s + JOB_OVERHEAD_S
+        t = self.session_s + JOB_OVERHEAD_S + QUIT_S
         if self.unit is not None:
-            t += LIFECYCLE_S + QUIT_S
+            t += LIFECYCLE_S
         return t
 
 
@@ -960,32 +989,114 @@ def new_result(n, n_ops):
     }
 
 
-def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
+def refusal_steps(job, mode, d, eos):
+    """The requests of a refusal or near-miss-twin session after its compile answer, each with the answer
+    it must get (("q", None) is `quit`). After `unsat` or `unsupported` the engine holds no schema, so the
+    requests that need one answer `error`, and a compile of the twin must then work. The twin's session
+    compiles the refused schema over its loaded one, after which nothing can be served either, and then
+    its own schema again."""
+    tid = 0 if eos != 0 else 1
+    other = "compile {} {}".format(mode, os.path.join(d, "twin.json"))
+    own = "compile {} {}".format(mode, os.path.join(d, "schema.json"))
+    if job.role == "refusal":
+        return [
+            ("mask", "error"),
+            (f"advance {tid}", "error"),
+            ("rollback 1", "error"),
+            ("accepting", "error"),
+            ("reset", "error"),
+            (other, "ok"),
+            ("accepting", "no"),
+            ("q", None),
+        ]
+    return [
+        ("accepting", "no"),
+        ("rollback 1", "no"),
+        (other, job.pair["compile"]),
+        ("mask", "error"),
+        (own, "ok"),
+        ("reset", "ok"),
+        ("rollback 1", "no"),
+        ("q", None),
+    ]
+
+
+def first_word_request(req):
+    """Requests whose answer is judged by its first word: `compile` (the rest of the line is ignored) and
+    any request that must answer `error <text>`."""
+    return req.startswith("compile ")
+
+
+def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor, eos=None):
     """One session in a fresh engine process. `pw` is this serving core's own user: no other session runs
     as it while this one does."""
     unit = job.unit
     ops = unit["ops"] if unit is not None else []
-    res = new_result(1 + sum(1 for op in ops if op[0] == "m"), len(ops))
+    mode = job.pair["mode"]
     d = os.path.join(WORK, "run", secrets.token_hex(16))
+    after = refusal_steps(job, mode, d, eos) if unit is None else []
+    res = new_result(
+        1 + sum(1 for op in ops if op[0] == "m"),
+        len(ops) if unit is not None else len(after),
+    )
     os.mkdir(d, 0o700)
     files = {"schema.json": job.schema}
     life = unit.get("life") if unit is not None else None
     if life:
         files["other.json"] = life["schema"]
+    if unit is None:
+        files["twin.json"] = (
+            job.pair["control"] if job.role == "refusal" else job.pair["schema"]
+        )
     for name, src in files.items():
         shutil.copyfile(os.path.join(TRUTH, "schemas", src), os.path.join(d, name))
     if is_root():
         os.chown(d, pw.pw_uid, pw.pw_gid)
         for name in files:
             os.chown(os.path.join(d, name), pw.pw_uid, pw.pw_gid)
-    mode = job.pair["mode"]
     schema_path = os.path.join(d, "schema.json")
+    mlen = 5 + 2 * nbytes
     proc = None
 
     def fail(note, wrong=True):
         res["note"] = note if not proc or wrong else f"{note} ({proc.why})"
         res["wrong"] = wrong
         return res
+
+    def answer(req, want):
+        """None when `req` got `want` (judged as PROTOCOL.md says), else the failure note (with whether
+        it was a wrong answer rather than none)."""
+        if want == "error" or first_word_request(req):
+            got, _ = proc.word(req)
+        else:
+            got, _ = proc.exact(req)
+        if got is None:
+            return f"no answer to {req.split()[0]}", False
+        if got != want:
+            return f"{req.split()[0]} answered {got[:16]!r}, want {want}", True
+        return None
+
+    def check_mask(want, what):
+        """The mask, then the accepting answer, against a recorded [digest, popcount, accepting]."""
+        r, dt = proc.request("mask", mlen + 16)
+        if r is None:
+            return (f"no mask answer{what}", False), dt
+        raw = parse_mask(r[0], mlen) if not r[1] else None
+        if raw is None:
+            return (f"mask answer malformed{what}", True), dt
+        if hashlib.sha256(raw).hexdigest() != want[0]:
+            pc = int.from_bytes(raw, "little").bit_count()
+            side = "over" if pc > want[1] else "under"
+            return (
+                f"mask differs{what}: {pc} allowed, {want[1]} expected ({side})",
+                True,
+            ), dt
+        ans, _ = proc.exact("accepting")
+        if ans is None:
+            return ("no accepting answer", False), dt
+        if ans != ("yes" if want[2] else "no"):
+            return (f"accepting answered {ans[:8]!r}{what}", True), dt
+        return None, dt
 
     try:
         t_phase = time.monotonic()
@@ -1008,65 +1119,54 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
             return fail(f"compile {word[:12]}, want {job.expect}")
         res["k"] = 1
         res["compile_s"] = ctime
-        if job.role != "unit":
+        if unit is None:
+            # The requests after a refusal or its twin's compile, on the session's own clock.
+            for req, want in after:
+                if req == "q":
+                    why = proc.quit(QUIT_S * factor)
+                    if why is not None:
+                        return fail(why)
+                else:
+                    bad = answer(req, want)
+                    if bad is not None:
+                        return fail(*bad)
+                res["ops_done"] += 1
             return res
         # The checks between the first compile and the response run on their own clock.
         session_left -= time.monotonic() - t_phase
         proc.deadline = time.monotonic() + LIFECYCLE_S * factor
-        steps = [("free", "ok")]
         if life:
-            steps += [
+            # Another schema, then the session's own in another whitespace mode, each compiled over the
+            # one loaded (no `free` between), each with its first mask and accepting answer.
+            steps = [
                 ("compile {} {}".format(mode, os.path.join(d, "other.json")), "ok"),
                 ("mask", life["mask"]),
-                ("free", "ok"),
             ]
+            if life.get("mode2"):
+                steps += [
+                    ("compile {} {}".format(life["mode2"], schema_path), "ok"),
+                    ("mask", life["mask2"]),
+                ]
+            steps += [("free", "ok")]
+        else:
+            steps = [("free", "ok")]
         steps += [(f"compile {mode} {schema_path}", "ok"), ("reset", "ok")]
-        mlen = 5 + 2 * nbytes
         for req, want in steps:
             if req == "mask":
-                r, _ = proc.request("mask", mlen + 16)
-                if r is None:
-                    return fail("no mask for the other schema", wrong=False)
-                if (
-                    r[1]
-                    or hashlib.sha256(parse_mask(r[0], mlen) or b"").hexdigest()
-                    != want[0]
-                ):
-                    return fail("the other schema's first mask differs")
-                ans, _ = proc.exact("accepting")
-                if ans is None:
-                    return fail("no accepting answer", wrong=False)
-                if ans != ("yes" if want[2] else "no"):
-                    return fail(f"the other schema's accepting answer {ans[:8]!r}")
-                continue
-            word, _ = proc.word(req)
-            if word is None:
-                return fail(f"no answer to {req.split()[0]}", wrong=False)
-            if word != want:
-                return fail(f"{req.split()[0]} answered {word[:16]!r}")
+                bad, _ = check_mask(want, " (lifecycle)")
+            else:
+                bad = answer(req, want)
+            if bad is not None:
+                return fail(*bad)
         t_phase = time.monotonic()
         proc.deadline = t_phase + max(0.0, session_left)
         for op in ops:
             kind = op[0]
             if kind == "m":
-                r, dt = proc.request("mask", mlen + 16)
-                if r is None:
-                    return fail("no mask answer", wrong=False)
-                raw = parse_mask(r[0], mlen) if not r[1] else None
-                if raw is None:
-                    return fail("mask answer malformed")
-                if hashlib.sha256(raw).hexdigest() != op[1]:
-                    pc = int.from_bytes(raw, "little").bit_count()
-                    side = "over" if pc > op[2] else "under"
-                    return fail(
-                        f"mask differs: {pc} allowed, {op[2]} expected ({side})"
-                    )
+                bad, dt = check_mask(op[1:], "")
+                if bad is not None:
+                    return fail(*bad)
                 res["masks"].append(dt)
-                ans, _ = proc.exact("accepting")
-                if ans is None:
-                    return fail("no accepting answer", wrong=False)
-                if ans != ("yes" if op[3] else "no"):
-                    return fail(f"accepting answered {ans[:8]!r}")
                 res["k"] += 1
             elif kind == "q":
                 why = proc.quit(QUIT_S * factor)
@@ -1074,18 +1174,13 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
                     return fail(why)
             elif kind == "C":
                 # The same schema compiled again over a response in progress: a fresh, empty response.
-                word, _ = proc.word(f"compile {mode} {schema_path}")
-                if word is None:
-                    return fail("no answer to compile", wrong=False)
-                if word != "ok":
-                    return fail(f"compile again answered {word[:16]!r}, want ok")
+                bad = answer(f"compile {mode} {schema_path}", "ok")
+                if bad is not None:
+                    return fail(*bad)
             else:
-                req, want = request_of(op)
-                word, _ = proc.word(req)
-                if word is None:
-                    return fail(f"no answer to {req.split()[0]}", wrong=False)
-                if word != want:
-                    return fail(f"{req.split()[0]} answered {word[:16]!r}, want {want}")
+                bad = answer(*request_of(op))
+                if bad is not None:
+                    return fail(*bad)
             res["ops_done"] += 1
         return res
     finally:
@@ -1100,7 +1195,8 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
 
 
 def request_of(op):
-    """The request line of a session step other than a mask or quit, and the first word it must get."""
+    """The request line of a session step other than a mask, `compile` or quit, and the answer it must
+    get: `ok` or `no` exactly, or `error` with any text after it."""
     kind = op[0]
     if kind in ("a", "x"):
         return f"advance {op[1]}", "ok" if kind == "a" else "no"
@@ -1115,22 +1211,25 @@ def request_of(op):
     raise EvaluationFault(f"unknown session step {kind!r}")
 
 
+HEX_DIGITS = frozenset(b"0123456789abcdef")
+
+
 def parse_mask(line, mlen):
+    """The mask's raw bytes, or None unless the line is `mask ` and exactly the right number of lowercase
+    hex digits (PROTOCOL.md)."""
     if len(line) != mlen or not line.startswith(b"mask "):
+        return None
+    if not HEX_DIGITS.issuperset(line[5:]):
         return None
     try:
         return bytes.fromhex(line[5:].decode("ascii"))
-    except (UnicodeDecodeError, ValueError):
+    except ValueError:  # an odd number of digits
         return None
 
 
 def rerun_wanted(res):
     """An engine ended by a kill signal this program did not send, before any wrong answer."""
-    return (
-        not res["wrong"]
-        and res["signal"] in RERUN_SIGNALS
-        and not (res["k"] == res["n"] and res["ops_done"] == res["n_ops"])
-    )
+    return not res["wrong"] and res["signal"] in RERUN_SIGNALS and not session_done(res)
 
 
 def make_jobs(pairs):
@@ -1223,6 +1322,59 @@ def p95(xs):
 
 
 # ----------------------------------------------------------------------------------- main
+def session_done(res):
+    """A session answered right to its end: every checkpoint and every other request."""
+    return res["k"] >= res["n"] and res["ops_done"] == res["n_ops"]
+
+
+def raw_counts(pairs):
+    """score_raw.json before any session has run: per family, [passed, total] of the unit sessions
+    answered right to the end, of the refusals counted whole (the refusal and its twin both answered right
+    to the end), and of the unit sessions' checkpoints right in a row from the start."""
+    fams = {
+        f: {"sessions": [0, 0], "refusals": [0, 0], "checkpoints": [0, 0]}
+        for f in WEIGHTS
+    }
+    for p in pairs:
+        a = fams.setdefault(
+            p["family"], {"sessions": [0, 0], "refusals": [0, 0], "checkpoints": [0, 0]}
+        )
+        if p["compile"] == "ok":
+            for u in p["units"]:
+                a["sessions"][1] += 1
+                a["checkpoints"][1] += 1 + sum(1 for op in u["ops"] if op[0] == "m")
+        else:
+            a["refusals"][1] += 1
+    raw = {"families": fams, "reward_formula": dict(REWARD_FORMULA)}
+    finish_raw(raw, 0.0, 0.0, 0.0)
+    return raw
+
+
+def finish_raw(raw, E, T, reward):
+    """Fill in the totals: score_raw is the plain share of cases passed (unit sessions answered right to
+    the end, and whole refusals), before any weight, prefix credit, speed term or baseline."""
+    passed = total = 0
+    for a in raw["families"].values():
+        for key in ("sessions", "refusals"):
+            passed += a[key][0]
+            total += a[key][1]
+    raw["passed"], raw["total"] = passed, total
+    raw["score_raw"] = round(passed / total, 6) if total else 0.0
+    cp = [sum(a["checkpoints"][i] for a in raw["families"].values()) for i in (0, 1)]
+    raw["checkpoints_right_share"] = round(cp[0] / cp[1], 6) if cp[1] else 0.0
+    raw["E"], raw["T"], raw["reward"] = round(E, 6), round(T, 6), reward
+
+
+def raw_json(raw):
+    """score_raw.json's text, with each [passed, total] written out by name."""
+    out = dict(raw)
+    out["families"] = {
+        f: {k: {"passed": v[0], "total": v[1]} for k, v in a.items()}
+        for f, a in raw["families"].items()
+    }
+    return json.dumps(out, indent=1, sort_keys=True)
+
+
 def load_truth():
     pairs_path = os.path.join(TRUTH, "pairs.jsonl")
     if not os.path.isfile(pairs_path):
@@ -1249,7 +1401,7 @@ def prepare_vocabs(pairs):
     vdir = os.path.join(WORK, "vocab")
     os.makedirs(vdir)
     os.chmod(vdir, 0o755)
-    paths, sizes, digests = {}, {}, {}
+    paths, sizes, digests, eos = {}, {}, {}, {}
     for name in sorted({p["vocab"] for p in pairs}):
         base = PUBLIC_VOCAB if name in PUBLIC_NAMES else TRUTH
         src = os.path.join(base, name + ".vocab")
@@ -1263,13 +1415,16 @@ def prepare_vocabs(pairs):
             f.readline()
             f.readline()
             sizes[name] = int(f.readline().split()[1])
-    return paths, sizes, digests
+            eos[name] = int(f.readline().split()[1])
+    return paths, sizes, digests, eos
 
 
 def grade(t_start, metrics, outputs):
     """Everything up to the reward; returns the reward. Raises EvaluationFault for a fault of the
     scoring; anything the submission does wrong is scored."""
     pairs, metrics["recording_sha256"] = load_truth()
+    # Written with every reward from here on (zero counts until sessions run), never with a fault.
+    metrics["_score_raw"] = raw_counts(pairs)
     build_pw = user_entry(BUILD_USER)
     if os.path.isdir(WORK):
         shutil.rmtree(WORK)
@@ -1355,7 +1510,7 @@ def grade(t_start, metrics, outputs):
     metrics["serving_cores"] = cores
     metrics["usable_cpus"] = usable
 
-    vocab_paths, sizes, metrics["vocab_sha256"] = prepare_vocabs(pairs)
+    vocab_paths, sizes, metrics["vocab_sha256"], eos_ids = prepare_vocabs(pairs)
     os.makedirs(os.path.join(WORK, "run"))
     os.chmod(os.path.join(WORK, "run"), 0o711)
 
@@ -1384,6 +1539,7 @@ def grade(t_start, metrics, outputs):
                 (sizes[vn] + 7) // 8,
                 sizes[vn],
                 factor,
+                eos_ids[vn],
             )
             res = run_session(job, *args)
             if rerun_wanted(res):
@@ -1424,9 +1580,9 @@ def grade(t_start, metrics, outputs):
         raise EvaluationFault("a session has no result")
 
     fam_credit = {f: [] for f in WEIGHTS}
-    control_ok = {
-        j.pair["id"]: results[id(j)]["k"] == 1 for j in order if j.role == "control"
-    }
+    control = {j.pair["id"]: results[id(j)] for j in order if j.role == "control"}
+    control_ok = {pid: r["k"] == 1 for pid, r in control.items()}
+    raw = metrics["_score_raw"]
     notes, failed = {}, []
     over = under = full = at_end = 0
     all_masks, walls, rss = [], [], []
@@ -1448,16 +1604,25 @@ def grade(t_start, metrics, outputs):
                 failed.append(f"{job.label} k={res['k']}/{res['n']}: {res['note']}")
         if job.role == "control":
             continue
+        fam_raw = raw["families"][pair["family"]]
         if job.role == "refusal":
-            c = 1.0 if res["k"] == 1 and control_ok.get(pair["id"]) else 0.0
+            # Half for the right verdicts on the refused schema and on its twin, half when both sessions
+            # are answered right to the end.
+            twin = control.get(pair["id"])
+            verdicts = res["k"] == 1 and twin is not None and twin["k"] == 1
+            both = verdicts and session_done(res) and session_done(twin)
+            c = 0.5 * verdicts + 0.5 * both
             fam_credit[pair["family"]].append(c)
+            fam_raw["refusals"][0] += both
             continue
         c = credit(res, job.unit.get("ship", 1), checkpoint_weights(job.unit))
         fam_credit[pair["family"]].append(c)
+        fam_raw["sessions"][0] += session_done(res)
+        fam_raw["checkpoints"][0] += min(res["k"], res["n"])
         complete = [False] + [op[3] for op in job.unit["ops"] if op[0] == "m"]
         at_end += res["k"] < res["n"] and complete[res["k"]]
         all_masks.extend(res["masks"])
-        whole = res["k"] == res["n"] and res["ops_done"] == res["n_ops"]
+        whole = session_done(res)
         full += whole
         if whole and pair["vocab"].startswith("inhouse") and res["masks"]:
             mm = statistics.median(res["masks"])
@@ -1474,8 +1639,12 @@ def grade(t_start, metrics, outputs):
     t = {f: sum(v) / len(v) for f, v in speed.items() if v}
     T = sum(WEIGHTS[f] * t[f] for f in t) / sum(WEIGHTS[f] for f in t) if t else 0.0
     reward = round(E * (0.4 + 0.6 * T), 6)
+    finish_raw(raw, E, T, reward)
     metrics.update(
         {
+            "score_raw": raw["score_raw"],
+            "cases_passed": raw["passed"],
+            "cases_total": raw["total"],
             "E": round(E, 6),
             "T": round(T, 6),
             "family_credit": {f: round(v, 4) for f, v in p.items()},
@@ -1554,6 +1723,9 @@ def main():
     except Exception:  # noqa: BLE001 - any failure here is the scoring's, never the submission's
         fault = traceback.format_exc()[-4000:]
     log_path = metrics.pop("_build_log", None)
+    raw = metrics.pop("_score_raw", None)
+    if fault is None and raw is None:
+        fault = "a reward without its raw score"
     if fault is not None:
         try:
             settle(outputs, metrics)
@@ -1568,6 +1740,10 @@ def main():
         with open(log_path, "rb") as f:
             outputs.write("build.log", f.read(LOG_HEAD + LOG_TAIL + 4096))
     metrics["reward"] = reward
+    raw["reward"] = reward
+    metrics["score_raw"] = raw["score_raw"]
+    metrics["cases_passed"], metrics["cases_total"] = raw["passed"], raw["total"]
+    outputs.write("score_raw.json", raw_json(raw))
     outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
     # Last: the reward exists only once everything else is done.
     outputs.remove(("reward.json",))

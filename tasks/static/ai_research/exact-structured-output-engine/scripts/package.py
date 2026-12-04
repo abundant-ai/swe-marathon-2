@@ -5,7 +5,9 @@ usage: python3 -I scripts/package.py [--output DIR]
 The bundle holds what the two images read: task.toml, instruction.md, environment/, tests/ (the scoring
 program, its Dockerfile, and tests/private/: the secret, the generator, the recorder, the replay check, the
 reference engine and the shipped engine's copy) and solution/ (solve.sh and the reference staged as an
-engine tree). The README, checks/, scripts/ and experiment/ stay out, as do caches. Before writing, it
+engine tree). The reference engine goes into tests/private/ as one archive, ssm.tar.gz, which only the
+recording stage of the scoring image unpacks: it is input to the recording, like the secret, and the scoring
+program never needs it. The README, checks/, scripts/ and experiment/ stay out, as do caches. Before writing, it
 stages the private parts (scripts/stage.py) and checks the brief, the shipped files, and that no worked
 example of the docs or tickets has the keyword shape of a construct the generator makes.
 
@@ -14,7 +16,9 @@ OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same
 """
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -22,10 +26,13 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = {"__pycache__", ".DS_Store", ".git", ".ruff_cache", ".pytest_cache"}
+REFERENCE = os.path.join("tests", "private", "ssm")
+PACKED = "tests/private/ssm.tar.gz"
 NEED = [
     "tests/private/secret",
     "tests/private/gen.py",
@@ -77,13 +84,54 @@ KEYWORDS = CONSTRUCTS | {
 PUBLIC_SECRET = b"public check of the generator's keyword shapes"
 
 
+def pack_reference():
+    """tests/private/ssm as a gzip-compressed tar with fixed times, owners and modes, so packing the same
+    files twice gives the same bytes; returns its path (under experiment/, which is not committed)."""
+    src = os.path.join(TASK, REFERENCE)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        names = []
+        for root, dirs, fs in os.walk(src):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP)
+            names.append(root)
+            names += [
+                os.path.join(root, f)
+                for f in sorted(fs)
+                if f not in SKIP and not f.endswith(".pyc")
+            ]
+        for p in names:
+            info = tarfile.TarInfo(os.path.relpath(p, os.path.dirname(src)))
+            info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
+            if os.path.isdir(p):
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
+            else:
+                with open(p, "rb") as f:
+                    body = f.read()
+                info.size, info.mode = len(body), 0o644
+                tar.addfile(info, io.BytesIO(body))
+    out = os.path.join(TASK, "experiment", "staging", "ssm.tar.gz")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with (
+        open(out, "wb") as f,
+        gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz,
+    ):
+        gz.write(buf.getvalue())
+    return out
+
+
 def files():
     out = {}
     for top in ("task.toml", "instruction.md"):
         out[top] = os.path.join(TASK, top)
     for top in ("environment", "tests", "solution"):
         for root, dirs, fs in os.walk(os.path.join(TASK, top)):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP)
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if d not in SKIP
+                and os.path.join(root, d) != os.path.join(TASK, REFERENCE)
+            )
             for f in sorted(fs):
                 if f in SKIP or f.endswith(".pyc"):
                     continue
@@ -91,6 +139,7 @@ def files():
                 if os.path.islink(p):
                     raise SystemExit(f"{p} is a link; the bundle holds files only")
                 out[os.path.relpath(p, TASK)] = p
+    out[PACKED] = pack_reference()
     return dict(sorted(out.items()))
 
 

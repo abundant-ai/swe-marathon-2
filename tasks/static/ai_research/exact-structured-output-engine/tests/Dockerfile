@@ -42,12 +42,15 @@ RUN mkdir /out \
 # gates (every family full, F11's split kept, few witness failures), and prints the SHA-256 of what it
 # wrote. A quarter of the sessions are then replayed through the reference's own `serve` with the scoring
 # program's session code (private/replay.py), so a truth that only the in-process path produces fails here.
+# The reference engine arrives as an archive (private/ssm.tar.gz) and is unpacked only in this stage; the
+# scoring image holds what the recording wrote, never the reference.
 FROM base AS record
 COPY --from=vocab /out/ /opt/ssm-vocab/
 COPY private/ /record/private/
 COPY verify.py /record/verify.py
 RUN cd /record/private \
-    && w=$(nproc) && if [ "$w" -gt 4 ]; then w=4; fi \
+    && tar -xzf ssm.tar.gz && rm ssm.tar.gz && test -f ssm/engine.py \
+    && w=$(nproc) && if [ "$w" -gt 8 ]; then w=8; fi \
     && PYTHONHASHSEED=0 python3 -s -P -B record.py secret /opt/ssm-vocab /record/out /record/private/shipped \
          --workers "$w" \
     && (cd /record/out && sha256sum -c SHA256SUMS) \
@@ -57,13 +60,13 @@ RUN cd /record/private \
 # the output folder), so no directory on that PATH, nothing in one and none of their parents may be
 # writable by another user; the Rust image's toolchain folders are closed for that, exactly as on the
 # working machine. The engine is built as the unprivileged user `engine` and served as `engine1` to
-# `engine8` (one per serving core); none of them has a home or owns anything in the image. A small Rust
+# `engine16` (one per serving core); none of them has a home or owns anything in the image. A small Rust
 # crate, a C++ file and a Python line are built and run as `engine`, offline, the way the scoring program
 # builds an engine, so a toolchain that only works for root fails here and not at scoring.
 FROM base
 ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN for u in engine engine1 engine2 engine3 engine4 engine5 engine6 engine7 engine8; do \
+RUN for u in engine $(seq -f 'engine%g' 1 16); do \
          useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"; \
        done \
     && chmod -R go-w /usr/local/cargo /usr/local/rustup \
@@ -102,7 +105,6 @@ sys.exit("recording short: %s" % bad if bad else 0)' \
     && chmod 0700 /tests/test.sh \
     && open=$(find / -xdev -perm -0002 ! -type l ! -path /tmp ! -path /var/tmp ! -path /run/lock ! -path /dev/shm -print) \
     && if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi \
-    && owned=$(find / -xdev \( -user engine -o -user engine1 -o -user engine2 -o -user engine3 -o -user engine4 \
-         -o -user engine5 -o -user engine6 -o -user engine7 -o -user engine8 \) -print) \
+    && owned=$(for u in engine $(seq -f 'engine%g' 1 16); do find / -xdev -user "$u" -print; done) \
     && if [ -n "$owned" ]; then echo "owned by an engine user: $owned" >&2; exit 1; fi
 WORKDIR /

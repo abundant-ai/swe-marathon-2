@@ -45,11 +45,15 @@ any moment, one schema.
 | `free` | `ok` | Drop the schema. Until the next `compile`, `mask`, `advance`, `rollback`, `accepting` and `reset` are requests the engine cannot serve. |
 | `quit` | none | Exit with status 0, without an answer. |
 
+**Answers.** Every answer except `compile`'s and `error <text>` is exactly the line the table shows, with
+nothing else on it: `ok`, `no`, `yes`, `ok <size>`, `mask <hex>`.
+
 **Compile answers** (DIALECT.md, "Compile answers"). Only the first word counts; anything after a space is
 ignored, however long, and need not be ASCII. After `unsat` or `unsupported` the engine holds no schema,
-as after `free`.
+as after `free`, also when it held one before that `compile`.
 
-**Masks.** The hex string has exactly `ceil(size / 8)` bytes, two hex digits each. Token `i` is bit
+**Masks.** The hex string has exactly `ceil(size / 8)` bytes, two lowercase hex digits each
+(`0`-`9`, `a`-`f`). Token `i` is bit
 `i mod 8` of byte `i div 8`, counting the least significant bit as bit 0. Bit `i` is 1 exactly when
 token `i` is allowed. Bits past `size - 1` are 0.
 - A text token is allowed exactly when the response, followed by that token's bytes, can still be

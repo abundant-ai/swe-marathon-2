@@ -2,12 +2,12 @@
 """Print this machine's speed factor c for the limits of docs/LATENCY.md.
 
 c is the time of a fixed loop of dictionary, tuple and string work, best of seven runs, over its time on the
-reference machine (0.115 s), clamped to [1, 5].
+reference machine (0.05 s), clamped to [1, 5].
 """
 
 import time
 
-REF_S = 0.115
+REF_S = 0.05
 
 
 def loop():

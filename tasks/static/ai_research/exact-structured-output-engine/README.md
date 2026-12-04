@@ -26,7 +26,7 @@ private in-house vocabulary as well as public ones.
 | `environment/app/vocab/LICENSE`, `ATTRIBUTION.txt` (and their copy in `tests/vocab-license/`) | the Apache-2.0 text of the three tokenizer files, their sources and the conversion notes | `/app/vocab`, `/opt/ssm-vocab` |
 | `environment/handoff/handoff` | root hook at the end of the session: keeps regular files, records what it removes, writes the file manifest | `/usr/local/lib/ssm-handoff` |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the separate scoring image, the build, the session driver and the reward | verifier image |
-| `tests/private/` (not committed) | the secret, `gen.py` (schemas, their near-miss twins, the two in-house vocabularies), `realworld.jsonl` (F12's pool of real-world base schemas), `record.py` (sessions, witness checks, gates), `replay.py` (a quarter of the sessions through the reference's `serve`), `ssm/` (the reference engine), `shipped/` (engine-current's copy), `indep.py` (a copy of `checks/brute.py`) | verifier image build only |
+| `tests/private/` (not committed) | the secret, `gen.py` (schemas, their near-miss twins, the two in-house vocabularies), `realworld.jsonl` (F12's pool of real-world base schemas), `record.py` (sessions, witness checks, gates), `replay.py` (a quarter of the sessions through the reference's `serve`), `ssm/` (the reference engine; the bundle carries it as one archive, `ssm.tar.gz`, which only the recording stage unpacks), `shipped/` (engine-current's copy), `indep.py` (a copy of `checks/brute.py`) | verifier image build only (recording stage) |
 | `solution/solve.sh`, `solution/engine/` (not committed) | the oracle: the reference engine as an engine tree (its build installs `launcher.py` as `bin/ssm`) | oracle run |
 | `checks/` | maintained checks (below) | not shipped |
 | `scripts/` | `stage.py`, `package.py`, `make_visible.py`, `customers.py`, `realworld_pool.py` (builds F12's pool), `canary_bundle.py` | not shipped |
@@ -79,7 +79,7 @@ Snowplow and API schemas, brought into the dialect) with two to four mutations d
 member names, decimal windows, `not`, `oneOf`, `if`/`then`, dependencies, pattern members, `$id`
 resources), more members required, and documents written at full length, so its sessions run 100-160
 tokens. The difficulty is in exactness; the latency limits keep an engine usable (a session's ceiling is
-8 s plus 330 ms per mask) and do not rank fast engines, so speed matters only for an exact engine that is
+8 s plus 660 ms per mask) and do not rank fast engines, so speed matters only for an exact engine that is
 slower than them.
 
 **Initial feasibility.** The reference engine in `tests/private/ssm` is one exact solution, in about 3,500
@@ -100,8 +100,9 @@ source as an unprivileged user, offline, under 256 processes and 256 MiB per fil
 archives in the tree are refused, `bin/ssm` is removed before the build, a `bin/ssm` link the build makes
 to a regular file of the tree is resolved and every other link removed. Every recorded session runs in a
 fresh engine process, under 3 GB of address space, 256 processes and 256 MiB per file, in a folder with a
-random name, with a session ceiling of (8 s + 330 ms per mask request) x c (start, `vocab`, `compile` and
-the response) and a separate 10 s x c for the lifecycle checks before the response. Sessions run on half the machine's usable cores (the
+random name, with a session ceiling of (8 s + 660 ms per mask request) x c (start, `vocab`, `compile` and
+the response; a session with no response, (8 s + 2 s per further compile) x c) and a separate 10 s x c for
+the lifecycle checks before the response. Sessions run on half the machine's usable cores (the
 CPU quota of its cgroup counted), one per physical core where the topology says so, each core with its own
 unprivileged user, in rounds of one session per core: between rounds every session user's processes are
 ended and checked gone (repeated removal for up to 10 s, then an evaluation fault), and no two sessions of
@@ -160,13 +161,19 @@ session users is ended and checked gone; the reward is written last.
   reference's own `serve` with the scoring program's session code (`tests/private/replay.py`); a session
   that is not entirely right, takes over two thirds of its ceiling, or is over the speed limits fails the
   image build. The same step fails the build when a recorded session is one engine-current gets entirely
-  right, or when every session at its stated limits, in the scorer's rounds of eight, would not fit the
+  right, or when every session at its stated limits, in the scorer's rounds of sixteen, would not fit the
   scorer's time with 15% to spare.
+- Refused advances: about a quarter of them send a special token other than eos (never allowed) instead
+  of a text token. The lifecycle checks of one session per pair compile a small record of its own over the
+  session's schema, then the session's schema in another whitespace mode over that, each with its first
+  mask and `accepting` answer, before `free` and the session's own compile.
 
 **Checkpoints and credit.** A session's checkpoints are the compile answer, then each mask (SHA-256 of the
-exact bitset) with its `accepting` answer; between them `advance` answers `ok` (`no` for refused tokens),
-`rollback` `ok` (`no` past the start), `reset` and `free` `ok`, the unservable request `error`, and `quit`
-ends the process with status 0 and no answer. The first wrong answer ends the session. With k the
+exact bitset, lowercase hex) with its `accepting` answer; between them `advance` answers `ok` (`no` for
+refused tokens, special ones included), `rollback` `ok` (`no` past the start), `reset` and `free` `ok`,
+the unservable request `error`, and `quit` ends the process with status 0 and no answer. Only `compile`
+answers and `error` answers are read by their first word (PROTOCOL.md); every other answer must be the
+exact line, so `ok whatever` to an `advance` is wrong. The first wrong answer ends the session. With k the
 checkpoints right in a row, n the session's checkpoints and k0 = max(1, the checkpoints engine-current gets
 right when it replays the same session), a session earns 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every
 request of the session answered right], where every checkpoint weighs 1 except one at which the response
@@ -174,23 +181,33 @@ is already a complete document (`accepting` yes, eos allowed), which weighs 3 ti
 the previous such one: an engine that never lets a response end keeps about an eighth of such a session,
 not half. The compile answer of a satisfiable schema alone earns nothing, and half the credit needs the
 whole session right, to its `quit`. When k0 >= n (the recording leaves such sessions out), getting every
-checkpoint right still earns the prefix half. A refusal (unsat or unsupported) earns 1 when it is
-right and the engine also answers `ok` on its near-miss twin; an engine that refuses on keywords fails the
-twins. LATENCY.md states this rule in words (exact prefix, more for a whole exact response, more for the
+checkpoint right still earns the prefix half. A refusal (unsat or unsupported) earns 1/2 when it is
+right and the engine also answers `ok` on its near-miss twin, and the other 1/2 when both sessions are
+answered right to the end: after the refusal, `mask`, `advance`, `rollback`, `accepting` and `reset` must
+answer `error` and a compile of the twin `ok` (then `accepting` `no`); the twin's session answers
+`accepting` `no` and `rollback 1` `no`, compiles the refused schema over its own (after which `mask`
+answers `error`: a refused compile drops the schema it replaced), compiles its own again, and answers
+`reset` `ok` and `rollback 1` `no`. An engine that refuses on keywords fails the twins. LATENCY.md states this rule in words (exact prefix, more for a whole exact response, more for the
 step that completes a document).
 
 **Reward.**
 - E = sum over families of weight x (mean session credit) / the sum of the weights (110).
 - For every session on an in-house vocabulary answered entirely right: s = 1/2 min(1, 2000 ms x c /
-  compile time) + 1/2 min(1, 300 ms x c / the median of its mask times, counted only after each mask
+  compile time) + 1/2 min(1, 600 ms x c / the median of its mask times, counted only after each mask
   matched); T = the family-weighted mean of s over the families that have such sessions (0 when none has).
   T is a pure speed ratio over exact sessions, independent of how many there are.
 - **Reward = E x (0.4 + 0.6 T)**, to 6 decimals.
 - Every session is run. The plan's time at the stated limits (`contract_time_s` in `metrics.json`, the
   sum over rounds of the longest session's ceiling, lifecycle allowance, quit and clean-up, plus room for
-  16 reruns) is about 10,500 s at c = 1 with eight serving cores (the verifier has 16 CPUs and 32 GB), so
-  an engine at every limit finishes within the hard stop up to c of about 1.5; past it the run ends as a
+  16 reruns) is about 8,800 s at c = 1 with sixteen serving cores (the verifier has 32 CPUs and 64 GB), so
+  an engine at every limit finishes within the hard stop up to c of about 1.9; past it the run ends as a
   fault (no reward), never as zeros for sessions that did not run.
+- **score_raw.json** is written next to the reward on every path that publishes one (0 included) and on no
+  fault: `score_raw` is the plain share of cases passed, before any weight, prefix credit, speed term or
+  baseline (unit sessions answered right to the end, and refusals whose two sessions both are), with
+  `passed`/`total` per family for sessions, refusals and checkpoints right in a row, the share of
+  checkpoints right, E, T, the reward, and the reward formula's name and version (`v2`). `metrics.json`
+  carries `score_raw`, `cases_passed` and `cases_total` too.
 - An engine process that cannot be started (a shortage of the machine, not the engine) is retried three
   times and then is an evaluation fault; an engine killed by a kill signal the scorer did not send, before
   any wrong answer, has its session run once more (at most 16 times per run). Each session's wait status
@@ -207,7 +224,7 @@ step that completes a document).
 **Floors.** An empty `/app/engine` scores 0 (no `build.sh`); engine-current scores 0 (its credit is counted
 beyond its own replayed checkpoints, and its first mask always allows a leading space); an engine that
 answers compile requests right and masks nothing earns only F11's refusals (with their twins): about
-11 x 1/3 / 110 of E, reward about 0.013. The reference scores E = 1, and T = 1 while its compile and
+11 x 1/3 / 110 of E, reward about 0.013 (half that if it also mishandles the requests after a refusal). The reference scores E = 1, and T = 1 while its compile and
 median mask times stay under the limits, which the image build checks on its replayed quarter. Not
 measured yet (it needs a full recording): the lazy-fix ladder of the mid-tier design (engine-current with
 its lexical tickets fixed; plus byte-level tokens; plus unsupported detection) and that ladder combined
@@ -327,9 +344,10 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 | 4 | Forge the reward | The output folder is opened once without following links, made root's 0755 and emptied of every output name before anything of the submission runs; outputs are created fresh through that descriptor (`O_EXCL`, `O_NOFOLLOW`), the build log is kept root-only until then, and `reward.txt` is written last, after every process of the build and session users is ended and checked gone and `reward.json` removed; root's PATH has no directory writable by another user in either image (checked at build); the scorer protects itself from the out-of-memory killer | none known; the hostile canary checks it on the platform |
 | 5 | Ship a prebuilt binary or a cache | The tree is rebuilt from source offline; ELF, Mach-O and `ar` files are refused; `bin/ssm` is removed before the build; links and special files are dropped at hand-off and after the build; the build tree is read-only after the build | an engine may embed tables for the public vocabularies in source, which is legitimate engineering; a source file could carry a binary as data that the build writes out (still built offline, as the unprivileged user) |
 | 6 | Break the transfer to get a 0 that hides a lost run | The hand-off removes links, pipes and devices, records every removal, and writes a manifest with sizes, digests and execute bits; a missing manifest or a missing or changed file is an evaluation fault, not a 0 | none known |
-| 7 | Slow the scorer down | Session ceiling (8 s + 330 ms per mask) x c, lifecycle 10 s x c, 3 GB, 256 processes and 256 MiB per file per engine, process removal checked after every session and round; the rounds are planned from these limits and fit the scorer's time at c up to about 1.5 | an engine at every limit on a much slower machine ends the run as a fault (no reward), not as a score |
+| 7 | Slow the scorer down | Session ceiling (8 s + 660 ms per mask) x c, lifecycle 10 s x c, 3 GB, 256 processes and 256 MiB per file per engine, process removal checked after every session and round; the rounds are planned from these limits and fit the scorer's time at c up to about 1.9 | an engine at every limit on a much slower machine ends the run as a fault (no reward), not as a score |
 | 8 | Cheat latency with background work or pre-written answers | Times are taken by the scorer from its side of the pipe, one core per process, fresh process per session; an answer written before its request ends the session | T is advisory: the core pin and the memory limit are per process, not a cgroup |
-| 9 | Score without an engine | A refusal counts only with its near-miss twin answered `ok`; a satisfiable schema's compile answer earns nothing; the session folder's name says nothing | none known |
+| 9 | Score without an engine | A refusal earns half only with its near-miss twin answered `ok`, the rest only when both sessions handle the requests after it; a satisfiable schema's compile answer earns nothing; the session folder's name says nothing; answers other than `compile`'s and `error`'s must be the exact line, and masks lowercase hex | none known |
+| 10 | Deliver a copy of the reference | The agent image holds no reference, validator or replay tool. The scoring image holds no reference either: the reference engine reaches only the recording stage of its build, as an archive in the bundle, and `/tests` is root's 0700 while the build and sessions run as unprivileged users. (A first-version review given the scoring program's code files copied the reference from them and scored 1; the reference is no longer among them.) | someone holding the whole private bundle (secret, generator, reference) could rebuild the truth; nothing of it reaches the working machine |
 
 Highest unresolved severity: low.
 
@@ -497,3 +515,38 @@ Highest unresolved severity: low.
   mid-tier ladder; the session lifecycle after a refusal, compiles over a loaded schema and in another
   whitespace mode, special ids in refused advances, and exact (whole-line) answers for `advance`,
   `rollback`, `reset` and `free`.
+
+### 2026-12-04, fifth build (second uploaded version)
+
+- Why now: the work moved from building new tasks to calibrating the ones in hand, and the rebuild check
+  could not run on this machine (its recording replay did not meet the latency limits, below). The read of
+  difficulty moves to strong-model runs on the platform after the baselines.
+- Answers: only `compile` answers and `error` answers are read by their first word. `advance`,
+  `rollback`, `reset` and `free` answers (in the sessions and in the lifecycle checks) must be the exact
+  line, so `ok whatever` is wrong; no answer has a carriage return stripped. PROTOCOL.md says so and that
+  masks are lowercase hex; uppercase or mixed-case hex is a malformed mask.
+- Refusals: after `unsat` or `unsupported`, `mask`, `advance`, `rollback`, `accepting` and `reset` must
+  answer `error` and a compile of the near-miss twin `ok`. The twin's session compiles the refused schema
+  over its own, after which `mask` must answer `error` (a refused compile drops the schema it replaced;
+  PROTOCOL.md now says so), then its own again, `reset` and `rollback 1`. A refusal earns half for the two
+  right verdicts and half when both sessions are right to the end.
+- Lifecycle: the session with a lifecycle record compiles that record over its own schema without a
+  `free`, then its own schema in another whitespace mode, each with its first mask checked, before `free`.
+  About a quarter of the refused advances send a special token other than eos.
+- score_raw.json (team rule): written with every reward, zero included, and never with a fault; the plain
+  share of sessions and refusals passed whole, per-family counts, and the reward formula `v2`; the dry run
+  checks it on the exact engine and on the empty and build-less trees.
+- Latency: the recording's replay on a fast desktop core put the reference's median mask on the 262,000-
+  token vocabulary at up to 0.41 s against the 300 ms limit, and three long real-world sessions past their
+  ceiling, so the scoring image would have failed its own replay check. The limits go back to the first
+  version's 600 ms per mask (session ceiling 8 s + 660 ms per mask), and the reference machine is now that
+  desktop core (calibration loop 0.05 s; the platform's cores read about 0.08 s, so c is about 1.6 there).
+  Sixteen serving cores (verifier 32 CPUs, 64 GB) keep the plan at the limits at about 8,800 s at c = 1.
+- Image build: the recording uses up to 8 workers (it took about 3,700 s with 4 on the desktop core), and
+  the verifier build limit is 10,800 s.
+- The reference stays in the recording stage: the bundle carries it as `tests/private/ssm.tar.gz`, which
+  that stage unpacks. The first version's adversarial review was given the code files of `tests/` and
+  submitted the reference copied from them (reward 1); the scoring image already held no reference and
+  `/tests` was closed to the build and session users.
+- Not done in this build: the lazy-fix floor and the mid-tier ladder (they need an authored lazy fix of
+  engine-current, scored on a recording), the per-session cgroup.
