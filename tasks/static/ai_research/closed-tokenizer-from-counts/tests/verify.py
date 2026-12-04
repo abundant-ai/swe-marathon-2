@@ -25,7 +25,12 @@ kind's credit weights its short, medium and long cell means 0.15, 0.30 and 0.55 
 The output folder may be writable by every user. Before anything of the submission runs, it is
 opened once without following links and made root's alone, and /logs/artifacts is emptied and
 closed. The outputs are written relative to that open folder, each created fresh after whatever
-stood under its name is removed, the reward last, once no process of `cand` is left.
+stood under its name is removed, once no process of `cand` is left: metrics.json, then
+score_raw.json, then the reward last. score_raw.json holds the plain share of requests counted
+exactly (before any tier, weight or floor), the passed and total counts per kind, per length
+class and per cell (with the near tiers, so that the reward can be worked out again from it), and
+the name and version of the reward formula. It is written whenever a reward is, and never for a
+run that is not judged.
 
 Exit status 3, with metrics.json saying why and no reward file, means the run could not be judged:
 the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
@@ -87,7 +92,7 @@ JUDGE_SECONDS = (
 LINE_CAP = 4096
 COUNT_TEXT = 64
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
-OUTPUTS = ("reward.txt", "reward.json", "metrics.json")
+OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
 BLANK = b" \t\n\r\x0b\x0c"
 
@@ -95,6 +100,14 @@ KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
 FLOOR = 0.03
+FORMULA = "tier-credit-cellweighted-floor0.03"
+FORMULA_VERSION = "v1"
+FORMULA_TEXT = (
+    "credit per request: 1 if exact, 1/4 if within max(1, floor(0.005 g)), 1/20 if within "
+    "max(2, floor(0.02 g)), else 0; kind credit = 0.15 short + 0.30 medium + 0.55 long cell "
+    "means (sessions 0.35 medium + 0.65 long); W = sum of kind weight / 100 x kind credit with "
+    "weights P 8, M 24, K 22, N 16, U 12, S 18; reward = max(0, W - 0.03) / 0.97"
+)
 INTEGER = re.compile(r"[0-9]{1,12}")
 
 # The records of the count service's seal (environment/fsmaint/seal-check), taken as `dev` at
@@ -243,12 +256,15 @@ def aggregate(rows, printed, gold):
         "reward": round(reward, 6),
         "weighted": round(weighted, 6),
         "exact_requests": exact,
+        "requests": len(rows),
         "kinds": {f: round(v, 6) for f, v in kinds.items()},
         "cells": {
             f"{f}/{c}": {
                 "n": len(v),
                 "mean": round(sum(v) / len(v), 6),
                 "exact": sum(1 for x in v if x == 1.0),
+                "quarter": sum(1 for x in v if x == 0.25),
+                "twentieth": sum(1 for x in v if x == 0.05),
             }
             for (f, c), v in sorted(cells.items())
         },
@@ -258,6 +274,40 @@ def aggregate(rows, printed, gold):
         "lines_missing_or_bad": sum(1 for r in rows if printed.get(r["id"]) is None),
     }
     return reward, metrics
+
+
+def raw_score(metrics):
+    """The record of score_raw.json, from aggregate's metrics: the plain share of requests counted
+    exactly, with passed and total per kind, per length class and per cell."""
+    families, classes, cells = {}, {}, {}
+    for key, cell in metrics["cells"].items():
+        fam, cls = key.split("/")
+        for table, name in ((families, fam), (classes, cls)):
+            t = table.setdefault(name, {"passed": 0, "total": 0})
+            t["passed"] += cell["exact"]
+            t["total"] += cell["n"]
+        cells[key] = {
+            "passed": cell["exact"],
+            "total": cell["n"],
+            "within_quarter_tier": cell["quarter"],
+            "within_twentieth_tier": cell["twentieth"],
+        }
+    total = metrics["requests"]
+    return {
+        "score_raw": metrics["exact_requests"] / total if total else 0.0,
+        "passed": metrics["exact_requests"],
+        "total": total,
+        "unit": "requests whose printed count equals the expected count; a missing or "
+        "malformed line is not passed",
+        "families": dict(sorted(families.items())),
+        "classes": {c: classes[c] for c in ("short", "medium", "long") if c in classes},
+        "cells": cells,
+        "formula": FORMULA,
+        "formula_version": FORMULA_VERSION,
+        "formula_text": FORMULA_TEXT,
+        "weighted": metrics["weighted"],
+        "reward": metrics["reward"],
+    }
 
 
 def sha256(path):
@@ -869,6 +919,7 @@ def judge(notes):
         manifest_changes=manifest.get("changes", [])[:50],
         collect_seconds=manifest.get("seconds"),
         counter_owners=owners,
+        counter_foreign_links=manifest.get("foreign_links"),
         units_spent=manifest.get("units_spent"),
         units_by_hour=manifest.get("units_by_hour"),
         seal=seal,
@@ -900,8 +951,14 @@ def main():
         return 3
     give_back_room()
     outputs.write("metrics.json", json.dumps(metrics, indent=1))
+    # The raw score goes beside every reward, and only beside one.
+    outputs.write("score_raw.json", json.dumps(raw_score(metrics), indent=1))
     # Last: the reward exists only once everything else is done.
-    outputs.write("reward.txt", f"{reward:.6f}\n")
+    try:
+        outputs.write("reward.txt", f"{reward:.6f}\n")
+    except BaseException:
+        outputs.remove(("score_raw.json",))
+        raise
     print(
         json.dumps(
             {

@@ -56,14 +56,16 @@ most 300,000,000 bytes in total).
   run still going after 240 seconds, or using far more memory or disk than that, is stopped, and
   only the lines it printed before then are used.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
-  another account is not used), and it is copied as regular files and directories. A symbolic
-  link to a file inside `/app/counter` becomes a copy of that file; a link to a file that is
-  itself left out, every other link, and any pipe, socket or device are dropped. Names must be
-  UTF-8. A path more than 1,000 bytes long, or more than 64 levels deep below
-  `/app/counter`, is left out. A tree of more than 100,000 entries, with more than 1,000 names of
-  files that have another name, or with more than 300,000,000 bytes of files (link copies count
-  again) is not copied at all. What your account leaves elsewhere on the disk is removed when the
-  copy needs the room; if that cannot be done in time, the counter is not copied.
+  another account is not used; a hard link there to another account's file that also has a name
+  outside `/app/counter` is dropped), and it is copied as regular files and directories, every
+  name of a file with several names included. A symbolic link to a file inside `/app/counter`
+  becomes a copy of that file; a link to a file that is itself left out, every other link, and
+  any pipe, socket or device are dropped. Names must be UTF-8. A path more than 1,000 bytes long,
+  or more than 64 levels deep below `/app/counter`, is left out. A tree of more than 100,000
+  entries, with more than 1,000 names of files that have another name, or with more than
+  300,000,000 bytes of files (every name and every link copy counted) is not copied at all. What
+  your account leaves elsewhere on the disk is removed when the copy needs the room; if that
+  cannot be done in time, the counter is not copied.
 
 Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcount` runnable.
 

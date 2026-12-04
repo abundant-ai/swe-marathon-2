@@ -16,16 +16,20 @@ fault, and then the run cannot be judged.
    seal_end.json; record the owner, group, type and mode of every entry of /opt/vendor.
 4. Empty /logs/artifacts, for at most ARTIFACT_SECONDS.
 5. Make /app/counter a directory owned by root; anything else under that name is moved aside.
-6. Walk the tree without following links, counting every entry as it is listed; refuse a tree of
-   more than ENTRIES entries. Remove names that are not UTF-8, paths longer than PATH_BYTES or
-   deeper than DEPTH levels (each moved aside with one rename), pipes, sockets and devices, and
-   regular files that `dev` does not own (a second name of such a file, which `dev` can make where
-   the kernel allows it, is dropped without counting as an entry of that account). Every kept file
-   and directory becomes root's, with its
-   permission bits masked to 0755. A link to a regular file that is kept (matched by device and
-   inode, the kernel following the link) is to become a copy of that file; every other link is
-   removed. Refuse a tree of more than BYTES bytes of files, link copies included, or SHARED
-   names of files that have another name.
+6. List the whole tree without following links and without changing anything, counting every
+   entry as it is listed and reading its owner as found; refuse a tree of more than ENTRIES
+   entries. Then apply the rules. A name of another account's file that also has a name outside
+   the tree (a hard link `dev` can make where the kernel allows it) is dropped and recorded as a
+   foreign link, not as an entry of that account; every other entry is recorded under the
+   account that owned it. Remove names that are not UTF-8, paths longer than PATH_BYTES or deeper
+   than DEPTH levels (each moved aside with one rename), pipes, sockets and devices, and regular
+   files that `dev` does not own. Every name of a kept file is kept. Only then does every kept
+   file and directory become root's, with its permission bits masked to 0755 (a file's owner
+   belongs to the file, not to one of its names, so this waits until every name is decided). A
+   link to a regular file that is kept (matched by device and inode, the kernel following the
+   link) is to become a copy of that file; every other link is removed. Refuse a tree of more
+   than BYTES bytes of files (every name, and every link copy, counted) or SHARED names of files
+   that have another name.
 7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
    copies included: remove what was moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev
    and /app outside the tree, then whatever else `dev` owns on that disk (outside /logs). If the
@@ -34,7 +38,7 @@ fault, and then the run cannot be judged.
    fault of the copying, not of the tree. Then write the link copies.
 8. Write manifest.json: every directory, every file with its permission bits, size and SHA-256,
    the accounts that owned the tree's entries as they were found (the account the work ran as),
-   the record of /opt/vendor, and the units the count service charged during the work, in all and
+   the foreign links dropped, per account, the record of /opt/vendor, and the units the count service charged during the work, in all and
    per hour since the work began.
 """
 
@@ -82,6 +86,9 @@ LEFT_DIRS = (
 # then the user's leftovers anywhere else on the disk that holds PACK_DIR
 SCAN_ROOT = b"/"
 SCAN_SKIP = (b"/proc", b"/sys", b"/dev", b"/logs")
+FOREIGN_LINK = (
+    "removed: a name of another account's file that has a name outside the tree"
+)
 ARTIFACT_SECONDS = (
     60  # emptying /logs/artifacts is bounded; the checker empties its own copy
 )
@@ -109,7 +116,8 @@ class Sweep:
         self.changes = []
         self.counts = {}
         self.aside = []
-        self.owners = {}
+        self.owners = {}  # uid: entries of that account found in the tree
+        self.foreign_links = {}  # account: names dropped as links to that account's files
         self.phase = None  # "room" while room is made for the copy
         self.slow = False  # a removal of the user's leftovers did not finish in time
 
@@ -336,13 +344,14 @@ def settle(path, mode):
     os.chmod(path, mode)
 
 
-def walk(sweep, user_uid):
-    """Apply the copy rules; return (dirs, files, copies, total): files as (rel, mode, size),
-    copies as (rel, source path, mode, size) for the links that are to become copies."""
-    dirs, files, links = [], [], []
-    by_inode = {}
-    foreign_names = set()  # (device, inode) of other accounts' files with a second name
-    total = entries = shared = 0
+def inventory():
+    """List the tree without changing anything: (entries, names), entries as (rel, stat) in walk
+    order, names as the number of names each non-directory (device, inode) has in the tree.
+    Every entry counts toward ENTRIES as it is listed; directories the name rules move out are
+    listed but not entered."""
+    found = []
+    names_of = {}
+    count = 0
     stack = [b""]
     while stack:
         rel_dir = stack.pop()
@@ -350,67 +359,106 @@ def walk(sweep, user_uid):
         names = []
         with os.scandir(here) as it:
             for entry in it:  # every entry counts, before any rule removes it
-                entries += 1
-                if entries > ENTRIES:
+                count += 1
+                if count > ENTRIES:
                     raise Refused(f"more than {ENTRIES} entries")
                 names.append(entry.name)
         for name in names:
             rel = os.path.join(rel_dir, name) if rel_dir else name
-            path = os.path.join(TREE, rel)
             try:
-                st = os.lstat(path)
+                st = os.lstat(os.path.join(TREE, rel))
             except FileNotFoundError:
                 continue
-            if not stat.S_ISDIR(st.st_mode) and st.st_uid != user_uid:
-                key = (st.st_dev, st.st_ino)
-                if st.st_nlink > 1 or key in foreign_names:
-                    foreign_names.add(key)
-                    os.unlink(path)
-                    sweep.note(
-                        rel, "removed: a second name of a file of another account"
-                    )
-                    continue
-            sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
-            try:
-                rel.decode("utf-8")
-            except UnicodeDecodeError:
-                remove_tree(path, sweep)
-                sweep.note(rel, "removed: name is not UTF-8")
-                continue
-            if len(rel) > PATH_BYTES or rel.count(b"/") + 1 > DEPTH:
-                remove_tree(path, sweep)
-                sweep.note(
-                    rel,
-                    f"removed: path longer than {PATH_BYTES} bytes or deeper than {DEPTH} levels",
-                )
-                continue
+            found.append((rel, st))
             if stat.S_ISDIR(st.st_mode):
-                settle(path, stat.S_IMODE(st.st_mode) & 0o755)
-                dirs.append(rel)
-                stack.append(rel)
-            elif stat.S_ISREG(st.st_mode):
-                if st.st_uid != user_uid:
-                    os.unlink(path)
-                    sweep.note(rel, f"removed: a file not owned by {USER}")
-                    continue
-                total += st.st_size
-                if total > BYTES:
-                    raise Refused(f"more than {BYTES} bytes of files")
-                if st.st_nlink > 1:
-                    shared += 1
-                    if shared > SHARED:
-                        raise Refused(
-                            f"more than {SHARED} names of files that have another name"
-                        )
-                mode = stat.S_IMODE(st.st_mode) & 0o755
-                settle(path, mode)
-                by_inode.setdefault((st.st_dev, st.st_ino), path)
-                files.append([rel, mode, st.st_size])
-            elif stat.S_ISLNK(st.st_mode):
-                links.append(rel)
+                if name_rule(rel) is None:
+                    stack.append(rel)
             else:
-                os.unlink(path)
-                sweep.note(rel, "removed: not a file, directory or link")
+                key = (st.st_dev, st.st_ino)
+                names_of[key] = names_of.get(key, 0) + 1
+    return found, names_of
+
+
+def name_rule(rel):
+    """Why a path is moved out of the tree by its name, or None."""
+    try:
+        rel.decode("utf-8")
+    except UnicodeDecodeError:
+        return "removed: name is not UTF-8"
+    if len(rel) > PATH_BYTES or rel.count(b"/") + 1 > DEPTH:
+        return f"removed: path longer than {PATH_BYTES} bytes or deeper than {DEPTH} levels"
+    return None
+
+
+def walk(sweep, user_uid):
+    """Apply the copy rules; return (dirs, files, copies, total): files as (rel, mode, size),
+    copies as (rel, source path, mode, size) for the links that are to become copies.
+
+    The whole tree is listed, and every entry's owner read, before anything is changed. Making a
+    kept file root's changes every name of that file at once, so deciding name by name while
+    changing owners would make the later names of a file of `dev` look like another account's.
+    A name of another account's file is decided by the file's names: when some of them are
+    outside the tree, it is a link to that file made from the tree and is dropped (recorded in
+    sweep.foreign_links); when all of them are in the tree, each is an entry of that account
+    (recorded in sweep.owners) and is removed."""
+    found, names_of = inventory()
+    dirs, files, links = [], [], []
+    drop = []  # (rel, aside, note): what leaves the tree, aside (one rename) or unlinked
+    keep = []  # (rel, mode, stat) of what stays, to be made root's
+    total = shared = 0
+    for rel, st in found:
+        is_dir = stat.S_ISDIR(st.st_mode)
+        if (
+            not is_dir
+            and st.st_uid != user_uid
+            and st.st_nlink > names_of[(st.st_dev, st.st_ino)]
+        ):
+            account = name_of(st.st_uid)
+            sweep.foreign_links[account] = sweep.foreign_links.get(account, 0) + 1
+            drop.append((rel, False, FOREIGN_LINK))
+            continue
+        sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
+        why = name_rule(rel)
+        if why is not None:
+            drop.append((rel, True, why))
+            continue
+        if is_dir:
+            keep.append((rel, stat.S_IMODE(st.st_mode) & 0o755, st))
+            dirs.append(rel)
+        elif stat.S_ISREG(st.st_mode):
+            if st.st_uid != user_uid:
+                drop.append((rel, False, f"removed: a file not owned by {USER}"))
+                continue
+            total += st.st_size
+            if total > BYTES:
+                raise Refused(f"more than {BYTES} bytes of files")
+            if st.st_nlink > 1:  # every name of such a file counts
+                shared += 1
+                if shared > SHARED:
+                    raise Refused(
+                        f"more than {SHARED} names of files that have another name"
+                    )
+            mode = stat.S_IMODE(st.st_mode) & 0o755
+            keep.append((rel, mode, st))
+            files.append([rel, mode, st.st_size])
+        elif stat.S_ISLNK(st.st_mode):
+            links.append(rel)
+        else:
+            drop.append((rel, False, "removed: not a file, directory or link"))
+    # nothing was changed until here; now the rules are applied
+    for rel, aside, why in drop:
+        path = os.path.join(TREE, rel)
+        if aside:
+            remove_tree(path, sweep)
+        else:
+            os.unlink(path)
+        sweep.note(rel, why)
+    by_inode = {}
+    for rel, mode, st in keep:
+        path = os.path.join(TREE, rel)
+        settle(path, mode)
+        if stat.S_ISREG(st.st_mode):
+            by_inode.setdefault((st.st_dev, st.st_ino), path)
     # every link is resolved before any is removed, so chains resolve as they stood
     resolved = []
     for rel in links:
@@ -713,6 +761,7 @@ def main():
         record["changes"] = sweep.changes
         record["change_counts"] = sweep.counts
         record["owners"] = {name_of(uid): n for uid, n in sorted(sweep.owners.items())}
+        record["foreign_links"] = dict(sorted(sweep.foreign_links.items()))
         units_record(record)
         record["seconds"] = round(time.monotonic() - sweep.started, 2)
         write_json("manifest.json", record)

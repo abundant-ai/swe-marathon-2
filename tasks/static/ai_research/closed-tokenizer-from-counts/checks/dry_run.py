@@ -9,6 +9,11 @@ counter is also copied through the checking program's own staging step and run o
 request sample, batch by batch, which must give 1.0, and an empty tree must give 0; and the
 sample gates run (`sample_gates`): length stubs score 0, the published v1 counter with a framing
 a few endpoint calls show scores at least 0.02, and framings one off it stay above 0.
+
+The collect step runs here as the account running the dry run, which cannot change owners. Its
+calls go through `Owners`, which keeps each file's owner per inode as the kernel does (making one
+name root's makes every name of that file root's) and can give chosen files another owner, so the
+hard-link rules are tried against the ownership changes the collect step really makes.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
@@ -245,6 +251,118 @@ def floor_is_smooth(v):
     check(rising, "past the floor each further exact long request raises the reward")
 
 
+KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
+CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
+SESSION_WEIGHTS = {"medium": 0.35, "long": 0.65}
+
+
+def reward_from_raw(raw):
+    """The reward worked out again from score_raw.json alone, by the stated formula."""
+    w = 0.0
+    for fam, kw in KIND_WEIGHTS.items():
+        cw = SESSION_WEIGHTS if fam == "S" else CLASS_WEIGHTS
+        for cls, weight in cw.items():
+            c = raw["cells"][f"{fam}/{cls}"]
+            mean = (
+                c["passed"]
+                + 0.25 * c["within_quarter_tier"]
+                + 0.05 * c["within_twentieth_tier"]
+            ) / c["total"]
+            w += kw / 100 * weight * mean
+    return max(0.0, w - 0.03) / 0.97
+
+
+def publish(judged, name):
+    """Run the checking program's main() with judge() replaced by `judged` (a function of the
+    notes that returns (reward, metrics) or raises Lost), in a temporary output folder with a
+    stale score_raw.json and reward.txt planted; return (status, {output name: text})."""
+    v = load(
+        f"verify_publish_{name}_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+    )
+    with tempfile.TemporaryDirectory() as d:
+        logs = Path(d) / "logs"
+        logs.mkdir()
+        for stale in ("score_raw.json", "reward.txt"):
+            (logs / stale).write_text("stale")
+        v.LOGS = str(logs)
+        v.ARTIFACTS = str(Path(d) / "artifacts")
+        v.ROOM = str(Path(d) / "room")
+        v.RM = PORTABLE_RM
+        v.protect_self = lambda: False
+        v.become_subreaper = lambda: False
+        v.reserve_room = lambda: False
+        v.judge = lambda notes: judged(v, notes)
+        status = v.main()
+        return status, {f.name: f.read_text() for f in logs.iterdir()}
+
+
+def raw_matches(status, files, rows, want_raw, want_reward, what):
+    ok = status == 0 and {"metrics.json", "score_raw.json", "reward.txt"} <= set(files)
+    if ok:
+        raw = json.loads(files["score_raw.json"])
+        metrics = json.loads(files["metrics.json"])
+        reward = float(files["reward.txt"])
+        fams = raw["families"]
+        ok = (
+            raw["score_raw"] == want_raw
+            and raw["score_raw"] == metrics["exact_requests"] / len(rows)
+            and raw["passed"] == metrics["exact_requests"]
+            and raw["total"] == len(rows)
+            and sum(f["total"] for f in fams.values()) == len(rows)
+            and sum(f["passed"] for f in fams.values()) == raw["passed"]
+            and sum(c["passed"] for c in raw["classes"].values()) == raw["passed"]
+            and raw["formula"] == "tier-credit-cellweighted-floor0.03"
+            and raw["formula_version"] == "v1"
+            and abs(reward - want_reward) < 1e-6  # reward.txt has six decimals
+            and abs(raw["reward"] - reward) < 1e-6
+            and abs(reward_from_raw(raw) - reward) < 1e-6
+        )
+    check(
+        ok,
+        f"{what}: score_raw.json is written beside the reward, score_raw {want_raw} matches "
+        f"the exact requests, and the reward ({want_reward}) follows from its counts",
+    )
+
+
+def score_raw_file():
+    """score_raw.json for a counter that is always exact, an empty run, a partial one, and none
+    for a run that is not judged."""
+    rows = [{"id": f"r{k}", "family": f, "cls": c} for k, (f, c) in enumerate(CELLS)]
+    rows += [{"id": f"s{k}", "family": f, "cls": c} for k, (f, c) in enumerate(CELLS)]
+    gold = {r["id"]: 100 for r in rows}
+
+    def judged_by(printed, no_counter=None):
+        def judged(v, notes):
+            reward, metrics = v.aggregate(rows, printed, gold)
+            metrics.update(no_counter=no_counter, **notes)
+            return reward, metrics
+
+        return judged
+
+    status, files = publish(judged_by(dict(gold)), "oracle")
+    raw_matches(status, files, rows, 1.0, 1.0, "every count exact")
+    status, files = publish(judged_by({}, "no /app/counter/tokcount"), "nop")
+    raw_matches(status, files, rows, 0.0, 0.0, "no counter")
+    partial = {r["id"]: 100 for r in rows if r["id"].startswith("r")}
+    partial.update({r["id"]: 101 for r in rows if r["id"].startswith("s")})
+    status, files = publish(judged_by(partial), "partial")
+    raw_matches(
+        status, files, rows, 0.5, floor(0.5 + 0.5 * 0.25), "half exact, half off by one"
+    )
+
+    def lost(v, notes):
+        raise v.Lost("the manifest of /app/counter is missing or unreadable")
+
+    status, files = publish(lost, "lost")
+    check(
+        status == 3
+        and "metrics.json" in files
+        and "score_raw.json" not in files
+        and "reward.txt" not in files,
+        "a run that is not judged has neither a reward nor score_raw.json (stale ones removed)",
+    )
+
+
 def staging(v):
     with tempfile.TemporaryDirectory() as d:
         tree = Path(d) / "counter"
@@ -396,15 +514,79 @@ def sweep_module(base):
     return sw
 
 
-def run_sweep(sw, base, chowned=None):
-    lchown = os.lchown
-    os.lchown = lambda path, *a, **k: (
-        chowned.append(path) if chowned is not None else None
+class _Listing:
+    def __init__(self, entries):
+        self.entries = entries
+
+    def __enter__(self):
+        return iter(self.entries)
+
+    def __exit__(self, *exc):
+        return False
+
+
+class Owners:
+    """`os` for the collect step, with owners kept per inode as the kernel keeps them: lchown on
+    one name changes the owner every name of that file shows. `start` maps (device, inode) to an
+    owner other than the one on disk; `reverse` lists every directory in reverse name order
+    (otherwise in name order), so that a rule cannot depend on the order names are listed in."""
+
+    FIELDS = (
+        "st_mode",
+        "st_ino",
+        "st_dev",
+        "st_nlink",
+        "st_uid",
+        "st_gid",
+        "st_size",
+        "st_atime",
+        "st_mtime",
+        "st_ctime",
     )
-    try:
-        sw.main()
-    finally:
-        os.lchown = lchown
+
+    def __init__(self, start=None, reverse=False):
+        self.uid = dict(start or {})
+        self.reverse = reverse
+        self.chowned = []
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    def _owned(self, st):
+        key = (st.st_dev, st.st_ino)
+        if key not in self.uid:
+            return st
+        fields = {k: getattr(st, k) for k in self.FIELDS}
+        fields["st_uid"] = self.uid[key]
+        return types.SimpleNamespace(**fields)
+
+    def lstat(self, path, *a, **k):
+        return self._owned(os.lstat(path, *a, **k))
+
+    def stat(self, path, *a, **k):
+        return self._owned(os.stat(path, *a, **k))
+
+    def lchown(self, path, uid, gid):
+        st = os.lstat(path)
+        self.uid[(st.st_dev, st.st_ino)] = uid
+        self.chowned.append(path)
+
+    def scandir(self, path):
+        with os.scandir(path) as it:
+            entries = sorted(it, key=lambda e: e.name, reverse=self.reverse)
+        return _Listing(entries)
+
+
+def inode(path):
+    st = os.lstat(path)
+    return (st.st_dev, st.st_ino)
+
+
+def run_sweep(sw, base, chowned=None, owners=None):
+    sw.os = owners if owners is not None else Owners()
+    sw.main()
+    if chowned is not None:
+        chowned.extend(sw.os.chowned)
     return json.loads((base / "out" / "manifest.json").read_text())
 
 
@@ -505,11 +687,10 @@ def sweep_accounts_and_links():
             "files of another account are dropped, and the accounts found are recorded",
         )
         check(
-            m["change_counts"].get(
-                "removed: a second name of a file of another account"
-            )
-            == 1,
-            "a second name of another account's file is dropped without counting as its entry",
+            m["change_counts"].get(sw.FOREIGN_LINK) == 1
+            and m["foreign_links"] == {mine: 1},
+            "a name of another account's file that has a name outside the tree is dropped and "
+            "recorded as a foreign link, not as an entry of that account",
         )
     with tempfile.TemporaryDirectory() as d:
         base = Path(d)
@@ -641,12 +822,110 @@ def sweep_room_in_time():
         sw = sweep_module(base)
         sw.USER = "nobody"
         m = run_sweep(sw, base)
+        mine = pwd.getpwuid(os.getuid()).pw_name
         check(
-            m["change_counts"].get(
-                "removed: a second name of a file of another account"
+            m["owners"] == {mine: 4}
+            and m["foreign_links"] == {}
+            and m["change_counts"].get("removed: a file not owned by nobody") == 3,
+            "both names of another account's file that has every name in the tree are entries "
+            "of that account (recorded, so the checker does not judge the tree), and removed",
+        )
+
+
+def sweep_hard_links():
+    """Every name of a file of the work's account is kept, whatever order the names are listed
+    in: making the file root's (which changes all of its names at once) must not make a later
+    name look like another account's. Names of a file shared with the entry point included."""
+    mine = pwd.getpwuid(os.getuid()).pw_name
+    for reverse in (False, True):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            (tree / "data").mkdir()
+            (tree / "data" / "a").write_bytes(b"ranks")
+            os.link(tree / "data" / "a", tree / "data" / "b")
+            (tree / "bin").mkdir()
+            os.link(tree / "tokcount", tree / "bin" / "run")
+            sw = sweep_module(base)
+            owners = Owners(reverse=reverse)
+            m = run_sweep(sw, base, owners=owners)
+            names = sorted(f[0] for f in m["files"])
+            order = "reverse" if reverse else "name"
+            check(
+                names == ["bin/run", "data/a", "data/b", "sub/rules.txt", "tokcount"]
+                and all(
+                    (tree / n).is_file()
+                    for n in ("data/a", "data/b", "tokcount", "bin/run")
+                )
+                and not m["refused"]
+                and not m["fault"],
+                f"both names of a file of the work's account are kept, the entry point's "
+                f"too ({order} order)",
             )
-            == 2,
-            "both names of another account's file inside the tree are dropped, not counted",
+            check(
+                m["owners"] == {mine: 8}
+                and m["foreign_links"] == {}
+                and owners.uid[inode(tree / "data" / "a")] == 0,
+                f"each name is recorded under the account that owned the file as found, "
+                f"and the file ends root's ({order} order)",
+            )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        for k in range(3):
+            os.link(tree / "sub" / "rules.txt", tree / f"same{k}")
+        sw = sweep_module(base)
+        sw.SHARED = 3
+        m = run_sweep(sw, base)
+        check(
+            "another name" in (m["refused"] or ""),
+            "every name of a file that has another name counts toward the limit (4 names > 3)",
+        )
+
+
+def sweep_foreign_owners():
+    """Another account's file in the tree is recorded under that account (the checker then does
+    not judge the tree), also when it has several names there; a name made in the tree for
+    another account's file that has a name outside it is dropped and recorded as a foreign
+    link."""
+    mine = pwd.getpwuid(os.getuid()).pw_name
+    other = 4242
+    while True:
+        try:
+            pwd.getpwuid(other)
+            other += 1
+        except KeyError:
+            break
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (tree / "x").write_bytes(b"theirs")
+        os.link(tree / "x", tree / "sub" / "y")
+        sw = sweep_module(base)
+        m = run_sweep(sw, base, owners=Owners(start={inode(tree / "x"): other}))
+        check(
+            m["owners"] == {mine: 3, str(other): 2}
+            and m["foreign_links"] == {}
+            and not os.path.lexists(tree / "x")
+            and not os.path.lexists(tree / "sub" / "y")
+            and sorted(f[0] for f in m["files"]) == ["sub/rules.txt", "tokcount"],
+            "a file of another account with both of its names in the tree: two entries of "
+            "that account recorded, both names removed",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (base / "theirs").write_bytes(b"theirs")
+        os.link(base / "theirs", tree / "z")
+        sw = sweep_module(base)
+        m = run_sweep(sw, base, owners=Owners(start={inode(base / "theirs"): other}))
+        check(
+            m["owners"] == {mine: 3}
+            and m["foreign_links"] == {str(other): 1}
+            and not os.path.lexists(tree / "z")
+            and (base / "theirs").read_bytes() == b"theirs",
+            "a name made in the tree for another account's file kept elsewhere is dropped "
+            "and recorded as a foreign link; the file itself is left alone",
         )
 
 
@@ -1142,6 +1421,21 @@ def reference_through_staging(v):
         reward, _ = v.aggregate(rows, {}, gold)
         check(reward == 0.0, "no counter scores 0")
 
+        def judged_by(counts, no_counter=None):
+            def judged(w, notes):
+                r, m = w.aggregate(rows, counts, gold)
+                m.update(no_counter=no_counter, **notes)
+                return r, m
+
+            return judged
+
+        status, files = publish(judged_by(printed), "reference")
+        raw_matches(
+            status, files, rows, 1.0, 1.0, "the reference counter on the sample"
+        )
+        status, files = publish(judged_by({}, "no /app/counter/tokcount"), "empty")
+        raw_matches(status, files, rows, 0.0, 0.0, "an empty run on the sample")
+
 
 def sample(v):
     priv = TASK / "tests" / "private"
@@ -1226,11 +1520,14 @@ def main():
     weighting(v)
     staging(v)
     outputs(v)
+    score_raw_file()
     watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()
     sweep_accounts_and_links()
     sweep_room_anywhere()
     sweep_room_in_time()
+    sweep_hard_links()
+    sweep_foreign_owners()
     sweep_refusals()
     seal_check_logic()
     ledger_absent()
