@@ -14,10 +14,9 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never \
     uv sync --project /opt/project --frozen --group dev --no-cache
 # The runtime package, staged from the task's common/ folder by scripts/prepare.py.
 COPY data/plasticity_retention_runtime/ /opt/venv/lib/python3.12/site-packages/plasticity_retention_runtime/
-# Example streams, their datasets, the plain Adam learner, and reference results.
+# The example stream, its dataset, and the plain Adam learner.
 COPY resources/ /opt/plasticity_retention/
 COPY data/datasets/ /opt/plasticity_retention/datasets/
-COPY data/references.json /opt/plasticity_retention/references.json
 # No starter learner: an untouched workspace has no package to import.
 RUN useradd --uid 10001 --create-home researcher \
     && mkdir -p /app/plasticity_retention_learner /app/experiments \

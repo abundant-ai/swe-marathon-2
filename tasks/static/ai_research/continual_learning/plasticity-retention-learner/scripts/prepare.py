@@ -25,7 +25,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "experiment" / "source"
-REFERENCES = ROOT / "experiment" / "references"
+SOURCES = ROOT / "experiment" / "source-datasets"
 RUNTIME = ROOT / "common" / "plasticity_retention_runtime"
 TINY_IMAGENET_URL = "https://cs231n.stanford.edu/tiny-imagenet-200.zip"
 # The original CIFAR host serves about 80 KB/s. This mirror holds the same
@@ -215,6 +215,61 @@ def write_dataset(name: str, folder: Path) -> None:
     np.savez_compressed(target, **arrays)
 
 
+def split_arrays(
+    full: dict[str, np.ndarray], validation_per_class: int, seed: int
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Split a dataset into what the learner's author sees and what stays private.
+
+    Follows the split of Dohare et al.'s class-incremental CIFAR-100
+    experiment: of each class's training images, validation_per_class are
+    held out for validation and the rest are trained on.
+
+    Args:
+        full: "train_x", "train_y", "test_x", "test_y" of the whole dataset.
+        validation_per_class: Training images of each class to hold out.
+        seed: Seed of the draw.
+
+    Returns:
+        The development arrays, whose held-out part is the validation
+        images, and the private arrays, with the same training images and
+        the official test images held out.
+    """
+    rng = np.random.default_rng(seed)
+    held = np.zeros(len(full["train_y"]), dtype=bool)
+    for label in np.unique(full["train_y"]):
+        members = np.flatnonzero(full["train_y"] == label)
+        held[rng.permutation(members)[:validation_per_class]] = True
+    train = {"train_x": full["train_x"][~held], "train_y": full["train_y"][~held]}
+    development = {
+        **train,
+        "test_x": full["train_x"][held],
+        "test_y": full["train_y"][held],
+    }
+    private = {**train, "test_x": full["test_x"], "test_y": full["test_y"]}
+    return development, private
+
+
+def write_split(datasets: dict, public: Path, private: Path) -> None:
+    """Write the development and private archives of the panel's dataset.
+
+    Args:
+        datasets: The "datasets" entry of scripts/panel.json: "source",
+            "validation_per_class", and "split_seed".
+        public: Folder of the archive the learner's author receives.
+        private: Folder of the archive the evaluation uses.
+    """
+    name = datasets["source"]
+    write_dataset(name, SOURCES)
+    with np.load(SOURCES / f"{name}.npz") as archive:
+        full = {key: archive[key] for key in archive.files}
+    development, hidden = split_arrays(
+        full, datasets["validation_per_class"], datasets["split_seed"]
+    )
+    for folder, arrays in ((public, development), (private, hidden)):
+        folder.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(folder / f"{name}.npz", **arrays)
+
+
 def copy_tree(source: Path, target: Path) -> None:
     """Replace target with a copy of source, leaving out bytecode caches."""
     shutil.rmtree(target, ignore_errors=True)
@@ -274,21 +329,14 @@ def main() -> int:
     public.mkdir(parents=True, exist_ok=True)
     private.mkdir(parents=True, exist_ok=True)
     if not args.skip_datasets:
-        for name in definition["datasets"]["development"]:
-            write_dataset(name, public / "datasets")
-        for name in definition["datasets"]["private"]:
-            write_dataset(name, private / "datasets")
+        write_split(definition["datasets"], public / "datasets", private / "datasets")
     copy_tree(RUNTIME, public / "plasticity_retention_runtime")
     copy_tree(RUNTIME, private / "plasticity_retention_runtime")
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copyfile(ROOT / "environment" / name, private / name)
 
-    development = REFERENCES / "development.json"
-    (public / "references.json").write_text(
-        development.read_text() if development.exists() else "{}\n"
-    )
     stage_panel(definition, private)
-    print(f"Staged. Development references present: {development.exists()}.")
+    print("Staged.")
     return 0
 
 

@@ -1,152 +1,22 @@
 {
- "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json and attaches each stream's measured reference. The recipes follow Kumar, Marklund and Van Roy (arXiv 2308.11958, section 4.2) on other datasets, seeds, and lengths. restarts is the number drawn at random; more are added until no process lives through more than the cap.",
+ "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json. The class schedule and the data split follow the class-incremental CIFAR-100 experiment of Dohare et al. (Nature 2024): 5 new classes per task for 20 tasks; 450 training and 50 validation images per class. Unlike that experiment a task delivers only its own classes. Development uses the validation images as held-out examples; the private streams hold out the official test images and differ from the example stream in class order, task lengths and learner seed.",
  "datasets": {
-  "development": [
-   "mnist",
-   "cifar10"
-  ],
-  "private": [
-   "fashion_mnist",
-   "cifar100",
-   "tiny_imagenet",
-   "tiny_imagenet_32"
-  ]
+  "source": "cifar100",
+  "validation_per_class": 50,
+  "split_seed": 0
  },
  "streams": [
   {
    "config": {
-    "name": "fashion-permuted",
-    "dataset": "fashion_mnist",
-    "kind": "input_permutation",
-    "n_tasks": 400,
-    "images_per_task": 10000,
-    "examples_per_task": 10000,
-    "batch_size": 16,
-    "family": "mlp",
-    "hidden_sizes": [
-     100,
-     100
-    ],
-    "seed": 7101,
-    "time_limit_seconds": 1800
-   },
-   "restarts": 1,
-   "learner_seed": 1
-  },
-  {
-   "config": {
-    "name": "cifar100-five-plus-one",
+    "name": "cifar100-incremental-test-1",
     "dataset": "cifar100",
     "kind": "class_incremental",
-    "n_tasks": 30,
+    "n_tasks": 20,
     "class_pattern": [
-     5,
-     1
+     5
     ],
     "examples_per_task": 24960,
     "batch_size": 32,
-    "family": "cnn",
-    "conv_channels": [
-     16,
-     16
-    ],
-    "conv_kernel": 5,
-    "hidden_sizes": [
-     100,
-     100
-    ],
-    "seed": 7201,
-    "time_limit_seconds": 1800,
-    "n_outputs": 100
-   },
-   "restarts": 1,
-   "learner_seed": 2
-  },
-  {
-   "config": {
-    "name": "tiny-five-plus-one",
-    "dataset": "tiny_imagenet",
-    "kind": "class_incremental",
-    "n_tasks": 60,
-    "class_pattern": [
-     5,
-     1
-    ],
-    "examples_per_task": 24960,
-    "batch_size": 32,
-    "family": "cnn",
-    "conv_channels": [
-     16,
-     16
-    ],
-    "conv_kernel": 5,
-    "hidden_sizes": [
-     100,
-     100
-    ],
-    "seed": 7202,
-    "time_limit_seconds": 1800,
-    "n_outputs": 200
-   },
-   "restarts": 1,
-   "learner_seed": 3
-  },
-  {
-   "config": {
-    "name": "fashion-random-label",
-    "dataset": "fashion_mnist",
-    "kind": "random_label",
-    "n_tasks": 30,
-    "images_per_task": 1200,
-    "examples_per_task": 360000,
-    "batch_size": 16,
-    "family": "mlp",
-    "hidden_sizes": [
-     100,
-     100
-    ],
-    "seed": 7301,
-    "time_limit_seconds": 5400
-   },
-   "restarts": 1,
-   "learner_seed": 4
-  },
-  {
-   "config": {
-    "name": "cifar100-random-label",
-    "dataset": "cifar100",
-    "kind": "random_label",
-    "n_tasks": 30,
-    "n_outputs": 10,
-    "images_per_task": 1200,
-    "examples_per_task": 360000,
-    "batch_size": 16,
-    "family": "cnn",
-    "conv_channels": [
-     16,
-     16
-    ],
-    "conv_kernel": 5,
-    "hidden_sizes": [
-     100,
-     100
-    ],
-    "seed": 7302,
-    "time_limit_seconds": 5400
-   },
-   "restarts": 1,
-   "learner_seed": 5
-  },
-  {
-   "config": {
-    "name": "tiny32-class-pairs",
-    "dataset": "tiny_imagenet_32",
-    "kind": "label_reassignment",
-    "n_tasks": 400,
-    "classes_per_task": 2,
-    "n_outputs": 2,
-    "examples_per_task": 10000,
-    "batch_size": 100,
     "family": "cnn",
     "conv_channels": [
      16,
@@ -158,10 +28,67 @@
      100
     ],
     "seed": 7401,
-    "time_limit_seconds": 1200
+    "time_limit_seconds": 900,
+    "n_outputs": 100
    },
    "restarts": 1,
-   "learner_seed": 6
+   "learner_seed": 1
+  },
+  {
+   "config": {
+    "name": "cifar100-incremental-test-2",
+    "dataset": "cifar100",
+    "kind": "class_incremental",
+    "n_tasks": 20,
+    "class_pattern": [
+     5
+    ],
+    "examples_per_task": 24960,
+    "batch_size": 32,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7402,
+    "time_limit_seconds": 900,
+    "n_outputs": 100
+   },
+   "restarts": 1,
+   "learner_seed": 2
+  },
+  {
+   "config": {
+    "name": "cifar100-incremental-test-3",
+    "dataset": "cifar100",
+    "kind": "class_incremental",
+    "n_tasks": 20,
+    "class_pattern": [
+     5
+    ],
+    "examples_per_task": 24960,
+    "batch_size": 32,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7403,
+    "time_limit_seconds": 900,
+    "n_outputs": 100
+   },
+   "restarts": 1,
+   "learner_seed": 3
   }
  ]
 }

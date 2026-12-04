@@ -23,7 +23,7 @@ def test_debug_brief_states_thirty_minutes_everywhere() -> None:
 def test_debug_config_sets_the_agent_limit() -> None:
     """The agent limit becomes 1,800 seconds and the verifier limit stays."""
     config = debug_config((ROOT / "task.toml").read_text(), 30)
-    assert "timeout_sec = 1800" in config and "timeout_sec = 21600" in config
+    assert "timeout_sec = 1800" in config and "timeout_sec = 7200" in config
 
 
 def test_changed_wording_is_reported() -> None:

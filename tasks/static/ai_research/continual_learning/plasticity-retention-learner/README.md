@@ -199,9 +199,17 @@ reward (about 0.06 on the three graded streams),
 a reward of 1 is not reachable on this data, and rewards sit in a narrower
 band than before. An evaluation error yields no reward.
 
-The graded streams are `fashion-permuted`, `cifar100-random-label` and
-`tiny-five-plus-one`, one of each kind except class pairs, on which plain
-Adam and a network reset at every task were only 0.077 apart.
+From version 11 there is one kind of stream (author decision, 2026-12-04):
+class-incremental CIFAR-100 with the class schedule and data split of
+Dohare et al. (Nature 2024), 5 new classes per task for 20 tasks, 450
+training and 50 validation images per class, and a task delivering only its
+own classes. The candidate develops on `cifar100-incremental` with the
+validation images held out. The three graded streams
+`cifar100-incremental-test-1` to `-3` use other class orders, task lengths
+and learner seeds and hold out the official test images. `A` is their
+arithmetic mean, since they share one kind. Sections of this README that
+describe several kinds of stream, MNIST, Tiny-ImageNet or reference results
+are history.
 
 Every evaluation writes `raw_score.json` with each stream's raw
 measurements and score.
@@ -1639,3 +1647,55 @@ second step), as tasks `…-long-<name>` with limits of 7200 s, 18000 s and
 and its real time, apart from the question of what the limits should be.
 Not decided: whether to raise the limits, shorten the two long streams, or
 both.
+
+### 2026-12-04 (twenty-sixth entry)
+
+Author decisions, in order: "can we just fix one development stream and one
+hidden steam?"; "how about following the cifar-100 setting of" Dohare et
+al.; "go with the adapted version, build it as version 11"; "wait, can we
+just adopt train/test as development/hidden?".
+
+Read the repository's `lop/incremental_cifar` code and configs (not the
+paper). Their setting: ResNet-18, 5 classes at first and 5 more every 200
+epochs up to 100, all seen classes stay in training, 450 training and 50
+validation images per class, about 6 hours per run on an A100. Kept: the
+class schedule and the split. Changed: a task delivers only its own five
+classes, so forgetting is real; the small fixed CNN and about ten passes per
+task, so a stream takes minutes; online measurement through saved networks.
+
+Version 11:
+
+- `scripts/panel.json`, `environment/resources/streams.json`: one example
+  stream `cifar100-incremental` (20 tasks of 5 classes, 100 outputs, batch
+  32, about 780 batches per task, limit 900 s) and three graded streams of
+  the same rule with seeds 7401 to 7403 and learner seeds 1 to 3.
+- `scripts/prepare.py`: `split_arrays` and `write_split`. The development
+  archive holds 450 training images per class and the 50 validation images
+  as its held-out part. The private archive holds the same training images
+  and the official test images. MNIST, CIFAR-10, Fashion-MNIST and
+  Tiny-ImageNet are no longer staged. `references.json` is no longer
+  written or copied into the image.
+- `instruction.md` and `environment/resources/README.md` rewritten for the
+  one stream. The instruction forbids carrying knowledge of CIFAR-100 into
+  a stream and obtaining the test images.
+- `task.toml`: evaluation limit 7200 s (was 21600 s).
+- 43 local tests pass; Ruff is clean. Plain Adam ran 3 tasks of the example
+  stream on a CPU.
+
+Cancelled the 17 candidate tasks of entries twenty-four and twenty-five;
+they graded the old panel. Resubmitted the nine candidates as tasks
+`…-c11-<name>` on the version-11 grader, and the reference solution on the
+main task.
+
+Risks, not yet addressed:
+
+- Development and grading share the training images, so a learner could be
+  tuned to CIFAR-100 or carry prepared weights inside its 1 MB folder. The
+  instruction forbids it; the grader does not detect it.
+- `solution/experiments/compare_short_streams.py` builds MNIST streams and
+  no longer runs in the image. It is replaced when the new reference
+  solution is chosen.
+- The time limit of 900 s is a guess from plain Adam's speed on earlier
+  streams (about 2.5 ms per batch, 15,600 batches). No GPU run yet.
+- Trials -29 and -30 (deepseek, version 7) are still running on the old
+  instruction.

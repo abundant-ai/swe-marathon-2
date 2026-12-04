@@ -172,7 +172,7 @@ def add_reference_measurement(
     config = (target / "task.toml").read_text()
     for old, new in (
         (f'name = "abundant/{NAME}"', f'name = "abundant/{NAME}-references{suffix}"'),
-        ("timeout_sec = 21600", f"timeout_sec = {REFERENCE_SECONDS}"),
+        ("timeout_sec = 7200", f"timeout_sec = {REFERENCE_SECONDS}"),
         (f"timeout_sec = {FULL_SECONDS}\nuser", "timeout_sec = 600\nuser"),
     ):
         if config.count(old) != 1:
