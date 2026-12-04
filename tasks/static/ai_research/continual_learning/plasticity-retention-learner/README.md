@@ -1915,3 +1915,15 @@ the 900 s limit on the slower measuring machine. On the first three tasks on
 CPU both learners continue correctly after a pause; held-out accuracy on
 earlier tasks is 0.41 for `ref2` and 0.57 for `ref2-mask`. The better of the
 two replaces the reference solution if it beats the current one (0.283).
+
+### 2026-12-04 (thirty-ninth entry)
+
+At the author's request, continual backpropagation with replay was submitted
+on both networks with the oracle agent:
+
+- `…-c13-cbp-replay`: small CNN on the version-13 grader. Adam at 1e-3, a
+  reservoir of 2,000 images with 32 replayed per step, replacement rate
+  1e-4, maturity 100, no pull to the start.
+- `…-c11-cbp-replay-resnet18`: the ResNet-18 learner of entry thirty-seven
+  (replacement rate 1e-5, maturity 1000) with the same reservoir replay
+  added. On CPU it ran 170 s with a restore after every save without error.
