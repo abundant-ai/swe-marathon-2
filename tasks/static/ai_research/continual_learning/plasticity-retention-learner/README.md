@@ -1812,3 +1812,13 @@ entry thirty-two with the `ref` candidate's learner unchanged: Adam at
 included), reservoir replay of 2000 stored images. Local check: 60 steps
 on a CPU with a save and reload; the file is 139 MB against an allowance of
 182 MB. Submitted with the agent that installs the bundled solution.
+
+### 2026-12-04 (thirty-fifth entry)
+
+The first `…-c11-cbp-resnet18` trial ended in four minutes with reward 0:
+"create failed: AttributeError: 'Mlp' object has no attribute 'blocks'".
+The interface check runs a small MLP stream before the real ones, and the
+learner assumed a ResNet. It now trains any other network with plain Adam.
+Checked on a CPU against an MLP specification and the ResNet stream.
+Resubmitted as version 2 of that task (trial -3). The `ref` learner used in
+`…-c11-ref-resnet18` is generic and is not affected.
