@@ -1,15 +1,18 @@
 """Stages the private sign-off set and the private AI sources into the task tree, then packages
 the flat single-step bundle that is uploaded, printing its content hash.
 
-Usage: python3 -I scripts/package.py RELEASE_DIR CRATES_DIR [--output DIR]
+Usage: python3 -I scripts/package.py RELEASE_DIR CRATES_DIR HOUSE_DIR [--output DIR]
 
 RELEASE_DIR holds gold.json, maps/ and book/ from the private generator and miner. CRATES_DIR
-holds the AI crates: vfai (the shared AI), l1 to l5 (the house levels) and oracle (the reference
-AI). They are copied into the git-ignored tests/private (maps, positions, values, the house
-crates) and solution/oracle (the reference AI's crates). The bundle is then built from exactly
-what Harbor and the two images read: task.toml, instruction.md, environment/, tests/ and
-solution/. The README, .gitignore, checks/, scripts/, experiment/, build output (target/) and
-caches stay out.
+holds the AI crates: vfai and vfb (the shared AI), l1 to l5 (the house levels) and oracle (the
+reference AI, with its recorded lines in lines.bin). HOUSE_DIR holds the five house modules
+l1.wasm to l5.wasm as built from those crates; their SHA-256 digests must match gold.json. They
+are copied into the git-ignored tests/private (maps, positions, values, the house modules and,
+in house-src, their sources) and solution/oracle (the reference AI's crates). The bundle is then
+built from exactly what Harbor and the two images read: task.toml, instruction.md,
+environment/, tests/ and solution/. The README, .gitignore, checks/, scripts/, experiment/,
+build output (target/) and caches stay out; a cache directory or a compiled Python file in a
+part that ships stops the packaging.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree
@@ -34,6 +37,7 @@ SKIP_PARTS = {
     ".ruff_cache",
 }
 EXECUTABLE = {"environment/app/bot/build.sh"}
+SHIPPED = ("environment", "tests", "solution")
 DEFAULT_OUT = TASK / "experiment" / "dist"
 COPY_SKIP = shutil.ignore_patterns("target", "__pycache__", ".DS_Store")
 
@@ -44,7 +48,7 @@ def copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, ignore=COPY_SKIP, symlinks=False)
 
 
-def stage(release: Path, crates: Path) -> None:
+def stage(release: Path, crates: Path, house_dir: Path) -> None:
     gold = json.loads((release / "gold.json").read_text())
     private = TASK / "tests" / "private"
     if private.exists():
@@ -69,15 +73,37 @@ def stage(release: Path, crates: Path) -> None:
         )
     house = private / "house"
     house.mkdir()
-    copy_tree(crates / "vfai", house / "vfai")
     for level in range(1, 6):
-        copy_tree(crates / f"l{level}", house / f"l{level}")
+        src = house_dir / f"l{level}.wasm"
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        if digest != gold["house_sha256"][str(level)]:
+            raise SystemExit(f"{src} does not match gold.json")
+        shutil.copy2(src, house / f"l{level}.wasm")
+    sources = private / "house-src"
+    sources.mkdir()
+    copy_tree(TASK / "environment" / "app" / "engine", sources / "engine")
+    for crate in ["vfai", "vfb"] + [f"l{level}" for level in range(1, 6)]:
+        copy_tree(crates / crate, sources / crate)
     oracle = TASK / "solution" / "oracle"
     if oracle.exists():
         shutil.rmtree(oracle)
     oracle.mkdir(parents=True)
     copy_tree(crates / "vfai", oracle / "vfai")
+    copy_tree(crates / "vfb", oracle / "vfb")
     copy_tree(crates / "oracle", oracle / "bot")
+    if not (oracle / "bot" / "lines.bin").is_file():
+        raise SystemExit("the reference crate has no lines.bin")
+
+
+def refuse_caches() -> None:
+    """Stops if a cache directory or compiled Python file sits in a part of the tree that ships."""
+    for path in (p for top in SHIPPED for p in (TASK / top).rglob("*")):
+        rel = path.relative_to(TASK)
+        if (
+            path.name in {"__pycache__", ".pytest_cache", ".ruff_cache"}
+            or path.suffix == ".pyc"
+        ):
+            raise SystemExit(f"{rel} is a cache; remove it before packaging")
 
 
 def collect() -> dict:
@@ -85,7 +111,7 @@ def collect() -> dict:
         "task.toml": (TASK / "task.toml").read_bytes(),
         "instruction.md": (TASK / "instruction.md").read_bytes(),
     }
-    for top in ("environment", "tests", "solution"):
+    for top in SHIPPED:
         for path in sorted((TASK / top).rglob("*")):
             rel = path.relative_to(TASK)
             if SKIP_PARTS.intersection(rel.parts) or rel.suffix == ".pyc":
@@ -101,9 +127,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("release", type=Path)
     ap.add_argument("crates", type=Path)
+    ap.add_argument("house", type=Path)
     ap.add_argument("--output", type=Path, default=DEFAULT_OUT)
     a = ap.parse_args()
-    stage(a.release.resolve(), a.crates.resolve())
+    refuse_caches()
+    stage(a.release.resolve(), a.crates.resolve(), a.house.resolve())
     content = collect()
     slug = re.search(
         r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE

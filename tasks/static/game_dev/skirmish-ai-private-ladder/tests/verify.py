@@ -3,33 +3,37 @@
 1. The module that arrived is compared with the receipt the collect step wrote on the working
    machine (size and SHA-256). A missing receipt or a mismatch is a fault of the transfer, not
    of the module.
-2. Every module is compiled once (`seat-host --compile`, as the run user): the delivered
-   module within COMPILE_LIMIT_S (BOT_INTERFACE.md section 5), and the five house AIs. A
-   delivered module that does not compile, lacks an export or is not compiled in time scores 0
-   on every game and position. Every game and position then loads the compiled files.
+2. The five house AI modules are checked against the SHA-256 digests in gold.json, then every
+   module is compiled once (`seat-host --compile`, as the run user): the delivered module within
+   COMPILE_LIMIT_S (BOT_INTERFACE.md section 5), and the house AIs. A delivered module that does
+   not compile, lacks an export or is not compiled in time scores 0 on every game and position.
+   Every game and position then loads the compiled files.
 3. A known-good run: house level 1 plays itself on the first sign-off map, and house level 5
-   answers the first blunder-book position. If either goes wrong, the checking machine is at
-   fault and no reward is published.
-4. Sign-off matches: the module plays each of the five house AIs on each of the 30 sign-off
-   maps once from each seat, 300 games, each with its fixed seed, each in its own judge
-   process (`judge play`). A win counts 1, a draw 1/2, a loss 0. A game in which the house AI
-   misbehaves (it does not load, its host exits, or its calls reach a wall-time limit) is played
-   once more from the start; if that happens again, no reward is published.
-5. The blunder book: 40 positions, each a review turn in its own judge process (`judge
-   review`), which plays the turn and checks the orders that stand against every reply the
-   other side could give. Sound orders count 1.
-6. reward = 0.9 * sum_L w_L * share_L + 0.1 * sum_k u_k * share_k, with the level weights
-   w = LEVEL_WEIGHTS and the kind weights u = (combat 0.5, economy 0.5); share_L = points
-   against level L / 60, share_k = sound positions of kind k / 20. Denominators are fixed: a
-   game or position the module loses for any reason of its own counts 0.
+   answers the known-good blunder-book position named in gold.json. If either goes wrong, the
+   checking machine is at fault and no reward is published.
+4. Sign-off matches: the module plays each of the five house AIs on each sign-off map once from
+   each seat, each game with its fixed seed, each in its own judge process (`judge play`). Only a
+   destroyed Hearth wins: a win counts 1; a draw (the map's last turn reached, or both Hearths
+   destroyed in one turn) and a loss count 0. A game in which the house AI misbehaves (it does
+   not load, or its calls reach a wall-time limit) is played once more from the start; if that
+   happens again, no reward is published.
+5. The blunder book: each position is a review turn at its horizon (1 or 3) in its own judge
+   process (`judge review`), which plays the turn and checks by exact search whether the orders
+   that stand guarantee the position's stored value against every reply over the horizon. Sound
+   orders count 1.
+6. reward = 0.9 * sum_L w_L * wins_L / GAMES_PER_LEVEL + 0.1 * sound / POSITIONS, with the level
+   weights w = LEVEL_WEIGHTS. Denominators are fixed: a game or position the module loses for
+   any reason of its own counts 0.
 
 Every game and position runs as the unprivileged user `vfrun`, in its own process group, from a
 fresh work directory holding the map or position, with the compiled modules read-only beside
-it. What the module cannot bring about (a judge or seat host that fails or does not finish, a
-seat host that cannot load a compiled module, a house AI that misbehaves twice, a position whose
-stored value a reply contradicts, the transfer, the hard stop reached with work left) publishes
-no reward, only metrics.json with the reason. Time: a game is bounded by the seats' wall budgets
-(BOT_INTERFACE.md section 2), so 300 games at the lane count fit well inside the hard stop; each
+it. What the module cannot bring about publishes no reward, only metrics.json with the reason:
+a judge that fails or does not finish twice (a seat host that exits, hangs or answers out of
+protocol, on either seat, makes the judge fail), a seat host that cannot load a compiled module,
+a house AI that misbehaves twice, a position whose stored value a reply contradicts, the
+transfer, a house module that differs from its digest, and the hard stop reached with work
+left. Time: a game is bounded by the seats' wall budgets (BOT_INTERFACE.md section 2) and the
+house AIs' fixed fuel, so the games at the lane count fit well inside the hard stop; each
 judge's own timeout is cut to the time left before it.
 
 Outputs in /logs/verifier: reward.txt, metrics.json and score_raw.json (the plain fraction of
@@ -62,23 +66,25 @@ WORK_ROOT = "/srv/veinfront-signoff"
 RUN_USER = "vfrun"
 MODULE_LIMIT = 32 << 20
 
-LEVEL_WEIGHTS = {1: 0.02, 2: 0.04, 3: 0.04, 4: 0.32, 5: 0.58}
-KIND_WEIGHTS = {"combat": 0.5, "economy": 0.5}
+LEVEL_WEIGHTS = {1: 0.02, 2: 0.06, 3: 0.24, 4: 0.30, 5: 0.38}
 MATCH_PART = 0.9
 BOOK_PART = 0.1
 GAMES_PER_LEVEL = 60
-POSITIONS_PER_KIND = 20
+POSITIONS = 40
+HORIZONS = (1, 3)
 FORMULA = {
     "name": "veinfront-signoff",
-    "version": 2,
-    "reward": "0.9 * sum_L w_L * points_L / 60 + 0.1 * sum_k u_k * sound_k / 20",
+    "version": 4,
+    "reward": "0.9 * sum_L w_L * wins_L / 60 + 0.1 * sound / 40",
     "level_weights": {str(k): v for k, v in LEVEL_WEIGHTS.items()},
-    "kind_weights": KIND_WEIGHTS,
+    "game_points": {"win": 1, "draw": 0, "loss": 0},
 }
-# A game takes at most the two seats' wall budgets (60 s each), the call limit's overshoot and a
-# few seat-host starts; 600 s is far beyond that on any working machine.
+# A game takes at most the module seat's wall budget (60 s), the house seat's own calls (a fixed
+# fuel per turn, well under 20 s for a whole game on any working machine), the call limit's
+# overshoot and a few seat-host starts; 600 s is far beyond that.
 GAME_TIMEOUT_S = 600
-# A review turn: two calls of at most 10 s each, then the reply check.
+# A review turn: two calls of at most 10 s each, then the reply check, which the book's positions
+# bound to a few seconds for any reply (the judge's step limit).
 REVIEW_TIMEOUT_S = 300
 # Compiling the delivered module once (stated in BOT_INTERFACE.md section 5).
 COMPILE_LIMIT_S = 60
@@ -373,18 +379,22 @@ def compile_module(src, dest_dir, name, limit):
 
 
 def house_trouble(seat):
-    """What, if anything, went wrong with a house AI's seat host: on a working machine a house AI
-    always loads, its host never exits, and its calls stay far inside the wall-time limits."""
-    bad = [
-        k
-        for k in ("not_loaded", "host_exits", "wall_limit", "over_budget")
-        if seat.get(k)
-    ]
+    """What, if anything, went wrong with a house AI's seat: on a working machine a house AI
+    always loads and its calls stay far inside the wall-time limits. (A seat host that exits,
+    hangs or breaks the protocol makes the judge itself fail.)"""
+    bad = [k for k in ("not_loaded", "wall_limit", "over_budget") if seat.get(k)]
     return ", ".join(bad)
 
 
+def outcome(winner, bot_seat):
+    if winner is None:
+        return "draw"
+    return "win" if winner == bot_seat else "loss"
+
+
 def play(spec, level, map_file, bot_seat, seed, compiled):
-    """One sign-off game; returns the module's points (1, 1/2 or 0) and the game's facts."""
+    """One sign-off game; returns the module's points (1 for a win, else 0) and the game's
+    facts."""
     seats = [compiled["bot"], compiled[level]]
     if bot_seat == 1:
         seats.reverse()
@@ -412,13 +422,14 @@ def play(spec, level, map_file, bot_seat, seed, compiled):
             raise CheckerFault(
                 f"house level {level} misbehaved twice on {map_file} seat {1 - bot_seat}: {trouble}"
             )
-    winner = res["winner"]
-    points = 0.5 if winner is None else (1.0 if winner == bot_seat else 0.0)
+    result = outcome(res["winner"], bot_seat)
+    points = 1.0 if result == "win" else 0.0
     bs = res["seats"][bot_seat]
     return points, {
         "level": level,
         "map": os.path.basename(map_file),
         "bot_seat": bot_seat,
+        "result": result,
         "points": points,
         "reason": res["reason"],
         "turns": res["turns"],
@@ -430,7 +441,6 @@ def play(spec, level, map_file, bot_seat, seed, compiled):
                 "out_of_fuel",
                 "wall_limit",
                 "over_budget",
-                "host_exits",
                 "not_loaded",
                 "turn_fuel_max",
                 "wall_ms",
@@ -440,7 +450,8 @@ def play(spec, level, map_file, bot_seat, seed, compiled):
 
 
 def review(pos, module):
-    """One blunder-book position; returns 1 if the module's orders are sound, else 0."""
+    """One blunder-book position; returns 1 if the module's orders are sound at the position's
+    horizon, else 0."""
     res = run_judge(
         [
             "review",
@@ -456,19 +467,23 @@ def review(pos, module):
         {"pos.txt": os.path.join(PRIVATE, pos["file"])},
         REVIEW_TIMEOUT_S,
     )
-    return (1 if res["sound"] else 0), {
+    if res.get("horizon") != pos["horizon"] or res.get("value") != pos["value"]:
+        raise CheckerFault(f"the judge read {pos['file']} differently: {res}")
+    return (1 if res["sound"] is True else 0), {
         "position": os.path.basename(pos["file"]),
         "kind": pos["kind"],
-        "sound": bool(res["sound"]),
-        "worst": res["worst"],
+        "horizon": pos["horizon"],
+        "sound": res["sound"] is True,
         "value": res["value"],
         "init": res["init"],
         "turn": res["turn"],
+        "steps": res.get("steps"),
     }
 
 
 def known_good(spec, compiled):
-    """House level 1 against itself on the first map, and house level 5 on the first position."""
+    """House level 1 against itself on the first map, and house level 5 on the known-good
+    position."""
     g = spec["games"][0]
     res = run_judge(
         [
@@ -488,7 +503,9 @@ def known_good(spec, compiled):
     for s in res["seats"]:
         if house_trouble(s) or s["trapped"] or s["out_of_fuel"]:
             raise CheckerFault(f"the known-good game went wrong: {res}")
-    first = spec["positions"][0]
+    first = next(
+        p for p in spec["positions"] if p["file"] == spec["known_good_position"]
+    )
     sound, row = review(first, compiled[5])
     if not sound:
         raise CheckerFault(f"the known-good position was not answered soundly: {row}")
@@ -528,6 +545,7 @@ def zero_rows(spec, note):
                 "level": g["level"],
                 "map": os.path.basename(g["map"]),
                 "bot_seat": g["bot_seat"],
+                "result": "loss",
                 "points": 0.0,
                 "reason": note,
             },
@@ -540,6 +558,7 @@ def zero_rows(spec, note):
             {
                 "position": os.path.basename(p["file"]),
                 "kind": p["kind"],
+                "horizon": p["horizon"],
                 "sound": False,
                 "reason": note,
             },
@@ -550,47 +569,51 @@ def zero_rows(spec, note):
 
 
 def aggregate(spec, game_rows, book_rows):
-    per_level = {L: {"points": 0.0, "games": 0} for L in LEVEL_WEIGHTS}
-    for pts, row in game_rows:
-        per_level[row["level"]]["points"] += pts
-        per_level[row["level"]]["games"] += 1
-    per_kind = {k: {"sound": 0, "positions": 0} for k in KIND_WEIGHTS}
+    per_level = {
+        L: {"wins": 0, "draws": 0, "losses": 0, "games": 0} for L in LEVEL_WEIGHTS
+    }
+    for _, row in game_rows:
+        v = per_level[row["level"]]
+        v[{"win": "wins", "draw": "draws", "loss": "losses"}[row["result"]]] += 1
+        v["games"] += 1
+    per_horizon = {h: {"sound": 0, "positions": 0} for h in HORIZONS}
+    per_kind = {}
     for s, row in book_rows:
-        per_kind[row["kind"]]["sound"] += s
-        per_kind[row["kind"]]["positions"] += 1
+        per_horizon[row["horizon"]]["sound"] += s
+        per_horizon[row["horizon"]]["positions"] += 1
+        k = per_kind.setdefault(row["kind"], {"sound": 0, "positions": 0})
+        k["sound"] += s
+        k["positions"] += 1
     for L, v in per_level.items():
         if v["games"] != GAMES_PER_LEVEL:
             raise CheckerFault(
                 f"level {L} has {v['games']} games, not {GAMES_PER_LEVEL}"
             )
-    for k, v in per_kind.items():
-        if v["positions"] != POSITIONS_PER_KIND:
-            raise CheckerFault(
-                f"kind {k} has {v['positions']} positions, not {POSITIONS_PER_KIND}"
-            )
+    positions = sum(v["positions"] for v in per_horizon.values())
+    if positions != POSITIONS:
+        raise CheckerFault(f"the book has {positions} positions, not {POSITIONS}")
     matches = sum(
-        LEVEL_WEIGHTS[L] * v["points"] / GAMES_PER_LEVEL for L, v in per_level.items()
+        LEVEL_WEIGHTS[L] * v["wins"] / GAMES_PER_LEVEL for L, v in per_level.items()
     )
-    book = sum(
-        KIND_WEIGHTS[k] * v["sound"] / POSITIONS_PER_KIND for k, v in per_kind.items()
-    )
+    sound = sum(v["sound"] for v in per_horizon.values())
+    book = sound / POSITIONS
     reward = MATCH_PART * matches + BOOK_PART * book
-    points = sum(v["points"] for v in per_level.values())
-    sound = sum(v["sound"] for v in per_kind.values())
-    total = sum(v["games"] for v in per_level.values()) + sum(
-        v["positions"] for v in per_kind.values()
-    )
+    wins = sum(v["wins"] for v in per_level.values())
+    games = sum(v["games"] for v in per_level.values())
     raw = {
-        "score_raw": (points + sound) / total,
+        "score_raw": (wins + sound) / (games + positions),
         "components": {
             "matches": {
-                "points": points,
-                "games": sum(v["games"] for v in per_level.values()),
+                "wins": wins,
+                "draws": sum(v["draws"] for v in per_level.values()),
+                "losses": sum(v["losses"] for v in per_level.values()),
+                "games": games,
                 "per_level": {str(L): v for L, v in per_level.items()},
             },
             "book": {
                 "sound": sound,
-                "positions": sum(v["positions"] for v in per_kind.values()),
+                "positions": positions,
+                "per_horizon": {str(h): v for h, v in per_horizon.items()},
                 "per_kind": per_kind,
             },
         },
@@ -637,6 +660,10 @@ def rate(started):
             src = os.path.join(work, f"l{level}.wasm")
             shutil.copyfile(os.path.join(PRIVATE, "house", f"l{level}.wasm"), src)
             os.chmod(src, 0o444)
+            with open(src, "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()
+            if digest != spec["house_sha256"][str(level)]:
+                raise CheckerFault(f"house level {level} differs from its digest")
             path = compile_module(src, work, f"l{level}.cwasm", HOUSE_COMPILE_TIMEOUT_S)
             if path is None:
                 raise CheckerFault(f"house level {level} does not compile")

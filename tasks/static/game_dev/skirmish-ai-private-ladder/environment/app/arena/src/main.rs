@@ -7,7 +7,7 @@
 //! `--seed` fixes both seats' random streams (default 1). `--log` shows what the modules write
 //! with `sk.log` and to standard output or error.
 
-use arena::{parse_position, play, review, stats_json, SeatStats, GAME_WALL};
+use arena::{parse_position, play, review, seat_seeds, stats_json, SeatStats, GAME_WALL};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use veinfront::{format_orders, parse_map};
@@ -26,16 +26,6 @@ fn host_path() -> String {
         }
     }
     "/usr/local/bin/seat-host".to_string()
-}
-
-/// The two seats' stream seeds for a game seed.
-fn seat_seeds(seed: u64) -> [u64; 2] {
-    let mix = |mut z: u64| {
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-        z ^ (z >> 31)
-    };
-    [mix(seed.wrapping_mul(2).wrapping_add(1)), mix(seed.wrapping_mul(2).wrapping_add(2))]
 }
 
 fn describe(s: &SeatStats) -> String {

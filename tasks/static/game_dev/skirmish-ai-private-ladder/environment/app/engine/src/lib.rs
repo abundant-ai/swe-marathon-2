@@ -8,11 +8,8 @@ pub mod board;
 pub mod rules;
 pub mod text;
 
-pub use board::{hex_distance, Board, Map, Terrain, DIRS, DIR_NAMES};
-pub use rules::{
-    material, material_diff, EndReason, Kind, Order, Outcome, Piece, State, HEARTH_INCOME, NEUTRAL,
-    START_ORE, SUPPLY_CAP, TURN_LIMIT,
-};
+pub use board::{hex_distance, Board, Map, Rules, Terrain, DIRS, DIR_NAMES};
+pub use rules::{material, material_diff, EndReason, Kind, Order, Outcome, Piece, State, NEUTRAL};
 pub use text::{
     format_orders, map_text, order_text, parse_board, parse_map, parse_orders, parse_view,
     terrain_text, turn_text, View,

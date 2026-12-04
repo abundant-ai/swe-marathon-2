@@ -12,11 +12,12 @@ use veinfront::{map_text, order_text, parse_board, parse_orders, parse_view, ter
 pub const FUEL_FIRST_INIT: u64 = 1_000_000_000;
 /// Fuel for each game `sk_turn`, and for an `sk_init` after a trap.
 pub const FUEL_TURN: u64 = 200_000_000;
-/// Fuel for the `sk_turn` of a review position.
-pub const FUEL_REVIEW: u64 = 1_000_000_000;
+/// Fuel for the `sk_turn` of a review position, for each turn of its horizon.
+pub const FUEL_REVIEW_PER_TURN: u64 = 1_000_000_000;
 /// Linear memory limit of an instance.
 pub const MEMORY_MIB: u64 = 256;
-/// A call still running after this much wall time is ended and counted as a trap.
+/// A call still running after this much wall time is ended by its seat-host and counted as a
+/// trap; the last offer of the call stands.
 pub const WALL_LIMIT: Duration = Duration::from_secs(10);
 /// A seat whose calls reach the wall limit this many times in one game forfeits it.
 pub const WALL_STRIKES: u32 = 3;
@@ -26,6 +27,27 @@ pub const GAME_WALL: Duration = Duration::from_secs(60);
 /// A seat-host must have loaded its module (or found that it does not load) within this time of
 /// starting; one that has not is a fault of the machine, and the game is not played.
 pub const READY_LIMIT: Duration = Duration::from_secs(60);
+/// A seat-host ends every call itself at its wall-time limit. One that has not answered this long
+/// after the limit, that exits, or that answers out of protocol is a fault of the machine: the
+/// game or position is not played to a result.
+pub const ANSWER_GRACE: Duration = Duration::from_secs(60);
+
+/// The two seats' random-stream seeds for a game seed, in `arena play` and in the sign-off
+/// alike. A review position uses seat 0's.
+pub fn seat_seeds(seed: u64) -> [u64; 2] {
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    };
+    [mix(seed.wrapping_mul(2).wrapping_add(1)), mix(seed.wrapping_mul(2).wrapping_add(2))]
+}
+
+/// A fault of the machine (a seat-host that exits, hangs or breaks the protocol): never a result
+/// of the module.
+pub fn fault(msg: String) -> io::Error {
+    io::Error::other(format!("machine fault: {msg}"))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -36,7 +58,6 @@ pub enum Status {
     NoInstance,
     WallLimit,
     OverBudget,
-    HostExited,
 }
 
 impl Status {
@@ -49,7 +70,6 @@ impl Status {
             Status::NoInstance => "no-instance",
             Status::WallLimit => "wall-limit",
             Status::OverBudget => "over-budget",
-            Status::HostExited => "host-exited",
         }
     }
 }
@@ -58,16 +78,17 @@ impl Status {
 pub struct Reply {
     pub status: Status,
     pub fuel_used: u64,
+    /// Wall time of the call, as the seat-host measured it around the module's own work.
+    pub wall: Duration,
     /// The last commit of the call, if the module made one.
     pub commit: Option<Vec<u8>>,
 }
 
-/// What a seat-host says: `ready` once its module is loaded, then one reply per call, each with
-/// the time it arrived.
+/// What a seat-host says: `ready` once its module is loaded, then one reply per call.
 enum Said {
     Ready,
-    Reply(Reply, Instant),
-    End,
+    Reply(Reply),
+    End(String),
 }
 
 fn read_ready(r: &mut impl BufRead) -> bool {
@@ -75,33 +96,41 @@ fn read_ready(r: &mut impl BufRead) -> bool {
     matches!(r.read_line(&mut line), Ok(n) if n > 0) && line.trim_end() == "ready"
 }
 
-fn read_reply(r: &mut impl BufRead) -> Option<Reply> {
+fn read_reply(r: &mut impl BufRead) -> Result<Reply, String> {
     let mut line = String::new();
-    if r.read_line(&mut line).ok()? == 0 {
-        return None;
+    match r.read_line(&mut line) {
+        Ok(0) => return Err("the seat-host exited".to_string()),
+        Ok(_) => {}
+        Err(e) => return Err(format!("reading the seat-host: {e}")),
     }
+    let bad = || format!("the seat-host answered out of protocol: {:?}", line.trim_end());
     let w: Vec<&str> = line.split_whitespace().collect();
-    if w.len() != 4 || w[0] != "done" {
-        return None;
+    if w.len() != 5 || w[0] != "done" {
+        return Err(bad());
     }
     let status = match w[1] {
         "ok" => Status::Ok,
         "trapped" => Status::Trapped,
         "out-of-fuel" => Status::OutOfFuel,
+        "wall-limit" => Status::WallLimit,
         "not-loaded" => Status::NotLoaded,
         "no-instance" => Status::NoInstance,
-        _ => return None,
+        _ => return Err(bad()),
     };
-    let fuel_used = w[2].parse().ok()?;
-    let len: i64 = w[3].parse().ok()?;
+    let fuel_used = w[2].parse().map_err(|_| bad())?;
+    let wall_us: u64 = w[3].parse().map_err(|_| bad())?;
+    let len: i64 = w[4].parse().map_err(|_| bad())?;
+    if len > 65_536 {
+        return Err(bad());
+    }
     let commit = if len >= 0 {
         let mut buf = vec![0u8; len as usize];
-        r.read_exact(&mut buf).ok()?;
+        r.read_exact(&mut buf).map_err(|e| format!("reading a commit from the seat-host: {e}"))?;
         Some(buf)
     } else {
         None
     };
-    Some(Reply { status, fuel_used, commit })
+    Ok(Reply { status, fuel_used, wall: Duration::from_micros(wall_us), commit })
 }
 
 /// How a seat runs its module.
@@ -123,7 +152,7 @@ pub struct Seat {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     rx: Option<Receiver<Said>>,
-    sent_at: Option<Instant>,
+    sent: Option<(Instant, Duration)>,
     pub stats: SeatStats,
 }
 
@@ -134,7 +163,6 @@ pub struct SeatStats {
     pub trapped: u32,
     pub out_of_fuel: u32,
     pub wall_limit: u32,
-    pub host_exits: u32,
     pub not_loaded: bool,
     pub turn_fuel_max: u64,
     pub turn_fuel_total: u64,
@@ -156,7 +184,7 @@ impl Seat {
             child: None,
             stdin: None,
             rx: None,
-            sent_at: None,
+            sent: None,
             stats: SeatStats::default(),
         };
         s.spawn()?;
@@ -181,7 +209,7 @@ impl Seat {
         thread::spawn(move || {
             let mut r = BufReader::new(stdout);
             if !read_ready(&mut r) {
-                let _ = tx.send(Said::End);
+                let _ = tx.send(Said::End("the seat-host exited before it was ready".to_string()));
                 return;
             }
             if tx.send(Said::Ready).is_err() {
@@ -189,10 +217,10 @@ impl Seat {
             }
             loop {
                 let said = match read_reply(&mut r) {
-                    Some(rep) => Said::Reply(rep, Instant::now()),
-                    None => Said::End,
+                    Ok(rep) => Said::Reply(rep),
+                    Err(e) => Said::End(e),
                 };
-                let end = matches!(said, Said::End);
+                let end = matches!(said, Said::End(_));
                 if tx.send(said).is_err() || end {
                     break;
                 }
@@ -204,11 +232,7 @@ impl Seat {
         self.rx = Some(rx);
         if !ready {
             self.kill();
-            return Err(io::Error::other(format!(
-                "seat-host for {} did not load its module within {} s",
-                self.module,
-                READY_LIMIT.as_secs()
-            )));
+            return Err(fault(format!("the seat-host for {} did not load its module within {} s", self.module, READY_LIMIT.as_secs())));
         }
         Ok(())
     }
@@ -222,54 +246,55 @@ impl Seat {
         self.rx = None;
     }
 
+    /// The wall time the next call may take: the per-call limit, or what is left of the seat's
+    /// budget when that is less.
+    fn call_limit(&self) -> Duration {
+        let left = self.opts.budget.map(|b| b.saturating_sub(self.stats.wall));
+        left.map_or(WALL_LIMIT, |l| l.min(WALL_LIMIT)).max(Duration::from_millis(1))
+    }
+
     /// Sends one call. `kind` is "init" or "turn".
     pub fn send(&mut self, kind: &str, turn: u32, fuel: u64, input: &[u8]) -> io::Result<()> {
-        let stdin = self.stdin.as_mut().ok_or_else(|| io::Error::other("seat-host not running"))?;
-        let head = format!("{kind} {turn} {fuel} {}\n", input.len());
-        self.sent_at = Some(Instant::now());
-        // A host that has exited cannot take the call; recv reports it.
+        let limit = self.call_limit();
+        let stdin = self.stdin.as_mut().ok_or_else(|| fault("the seat-host is not running".to_string()))?;
+        let head = format!("{kind} {turn} {fuel} {} {}\n", input.len(), limit.as_millis());
+        self.sent = Some((Instant::now(), limit));
+        // A host that has exited cannot take the call; recv reports it as a fault.
         let _ = stdin.write_all(head.as_bytes()).and_then(|_| stdin.write_all(input)).and_then(|_| stdin.flush());
         Ok(())
     }
 
-    /// Waits for the answer to the last call. A call past the wall limit, or a host that exits,
-    /// ends the host process; a fresh one is started for later calls. A call that takes the
-    /// seat past its wall budget ends the host for good.
+    /// Waits for the answer to the last call. The seat-host meters the call and ends it at its
+    /// wall-time limit, keeping the last offer; a limit reached with less than the per-call
+    /// limit left of the seat's budget means the seat went past its budget. A seat-host that
+    /// exits, answers out of protocol or does not answer is a fault of the machine.
     pub fn recv(&mut self) -> io::Result<Reply> {
-        let rx = self.rx.as_ref().ok_or_else(|| io::Error::other("seat-host not running"))?;
-        let sent = self.sent_at.take().unwrap_or_else(Instant::now);
-        let left = self.opts.budget.map(|b| b.saturating_sub(self.stats.wall));
-        let limit = left.map_or(WALL_LIMIT, |l| l.min(WALL_LIMIT));
-        let budget_ends = left.is_some_and(|l| l < WALL_LIMIT);
-        let deadline = sent + limit;
-        // A reply that arrived after the deadline counts as none: the other seat's call may have
-        // been waited for first.
-        let said = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Said::Reply(_, at)) if at > deadline => Err(RecvTimeoutError::Timeout),
-            other => other,
-        };
-        self.stats.wall += match &said {
-            Ok(Said::Reply(_, at)) => at.saturating_duration_since(sent),
-            Err(RecvTimeoutError::Timeout) => limit,
-            _ => Instant::now().saturating_duration_since(sent).min(limit),
-        };
-        let rep = match said {
-            Ok(Said::Reply(rep, _)) => rep,
-            Ok(Said::Ready) | Ok(Said::End) | Err(RecvTimeoutError::Disconnected) => {
+        let rx = self.rx.as_ref().ok_or_else(|| fault("the seat-host is not running".to_string()))?;
+        let (sent, limit) = self.sent.take().unwrap_or((Instant::now(), WALL_LIMIT));
+        let deadline = sent + limit + ANSWER_GRACE;
+        let mut rep = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Said::Reply(rep)) => rep,
+            Ok(Said::Ready) => {
                 self.kill();
-                self.spawn()?;
-                Reply { status: Status::HostExited, fuel_used: 0, commit: None }
+                return Err(fault("the seat-host said ready twice".to_string()));
             }
-            Err(RecvTimeoutError::Timeout) if budget_ends => {
+            Ok(Said::End(e)) => {
                 self.kill();
-                Reply { status: Status::OverBudget, fuel_used: 0, commit: None }
+                return Err(fault(e));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                self.kill();
+                return Err(fault("the seat-host exited".to_string()));
             }
             Err(RecvTimeoutError::Timeout) => {
                 self.kill();
-                self.spawn()?;
-                Reply { status: Status::WallLimit, fuel_used: 0, commit: None }
+                return Err(fault(format!("the seat-host did not answer within {} s of the call's limit", ANSWER_GRACE.as_secs())));
             }
         };
+        self.stats.wall += rep.wall.min(limit);
+        if rep.status == Status::WallLimit && limit < WALL_LIMIT {
+            rep.status = Status::OverBudget;
+        }
         let s = &mut self.stats;
         s.calls += 1;
         match rep.status {
@@ -278,7 +303,6 @@ impl Seat {
             Status::OutOfFuel => s.out_of_fuel += 1,
             Status::WallLimit => s.wall_limit += 1,
             Status::OverBudget => s.over_budget = true,
-            Status::HostExited => s.host_exits += 1,
             Status::NotLoaded => s.not_loaded = true,
             Status::NoInstance => {}
         }
@@ -426,7 +450,8 @@ pub fn review(host: &str, module: &str, seed: u64, board: &Board, state: &State,
     if init.status != Status::Ok {
         return Ok(ReviewResult { init, turn: None, orders: Vec::new() });
     }
-    seat.send("turn", state.turn, FUEL_REVIEW, turn_text(board, state, 0, Some(horizon)).as_bytes())?;
+    let fuel = FUEL_REVIEW_PER_TURN * u64::from(horizon.clamp(1, 3));
+    seat.send("turn", state.turn, fuel, turn_text(board, state, 0, Some(horizon)).as_bytes())?;
     let turn = seat.recv()?;
     let parsed = turn.commit.as_ref().map(|c| parse_orders(board, 0, &String::from_utf8_lossy(c))).unwrap_or_default();
     let orders = state.validate(board, 0, &parsed).0;
@@ -436,14 +461,13 @@ pub fn review(host: &str, module: &str, seed: u64, board: &Board, state: &State,
 /// Writes a seat's statistics as a JSON object.
 pub fn stats_json(s: &SeatStats) -> String {
     format!(
-        "{{\"calls\":{},\"ok\":{},\"trapped\":{},\"out_of_fuel\":{},\"wall_limit\":{},\"over_budget\":{},\"host_exits\":{},\"not_loaded\":{},\"turns\":{},\"turn_fuel_max\":{},\"turn_fuel_total\":{},\"wall_ms\":{}}}",
+        "{{\"calls\":{},\"ok\":{},\"trapped\":{},\"out_of_fuel\":{},\"wall_limit\":{},\"over_budget\":{},\"not_loaded\":{},\"turns\":{},\"turn_fuel_max\":{},\"turn_fuel_total\":{},\"wall_ms\":{}}}",
         s.calls,
         s.ok,
         s.trapped,
         s.out_of_fuel,
         s.wall_limit,
         s.over_budget,
-        s.host_exits,
         s.not_loaded,
         s.turns,
         s.turn_fuel_max,

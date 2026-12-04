@@ -6,6 +6,13 @@ radius 3
  # . . . . #
   # . * . #
    # # # #
+rule turns 150
+rule start-ore 6
+rule hearth-income 2
+rule tap-income 1
+rule hearth-hp 15
+rule supply 12
+rule capture 2
 turn 22
 ore 6 3
 piece 2 -1 lancer them 3

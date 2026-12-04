@@ -4,14 +4,8 @@ use crate::board::{Board, Map, Terrain};
 
 /// Owner value of a Wall, which belongs to neither side.
 pub const NEUTRAL: u8 = 2;
-/// Ore each side holds before the first turn.
-pub const START_ORE: i32 = 6;
-/// Ore a living Hearth pays its owner each turn.
-pub const HEARTH_INCOME: i32 = 2;
-/// Most units (Workers, Guards and Lancers) a side may have.
-pub const SUPPLY_CAP: i32 = 24;
-/// The last turn of a game.
-pub const TURN_LIMIT: u32 = 150;
+/// Enemy Guards and Lancers within this many cells of a Hearth wear it down.
+pub const SIEGE_REACH: i32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -32,6 +26,8 @@ impl Kind {
         matches!(self, Kind::Worker | Kind::Guard | Kind::Lancer)
     }
 
+    /// Hit points of a new piece of this kind. A Hearth's comes from the map's settings
+    /// (`Rules::hearth_hp`); this is the default.
     pub fn max_hp(self) -> i32 {
         match self {
             Kind::Worker => 2,
@@ -125,7 +121,7 @@ pub enum Order {
 pub enum EndReason {
     /// A Hearth was destroyed (or both were).
     Hearth,
-    /// The last turn was played; decided by Taps, then material, then ore.
+    /// The map's last turn was played with both Hearths standing: a draw.
     TurnLimit,
 }
 
@@ -163,10 +159,11 @@ impl State {
     /// passable neighbours of its Hearth (in direction order for seat 0, mirrored for seat 1).
     pub fn new(map: &Map) -> State {
         let b = &map.board;
+        let rules = b.rules;
         let mut cells = vec![None; b.len()];
         let h0 = map.hearths[0];
-        cells[h0] = Some(Piece { kind: Kind::Hearth, owner: 0, hp: Kind::Hearth.max_hp() });
-        cells[map.hearths[1]] = Some(Piece { kind: Kind::Hearth, owner: 1, hp: Kind::Hearth.max_hp() });
+        cells[h0] = Some(Piece { kind: Kind::Hearth, owner: 0, hp: rules.hearth_hp });
+        cells[map.hearths[1]] = Some(Piece { kind: Kind::Hearth, owner: 1, hp: rules.hearth_hp });
         let mut placed = 0;
         for d in 0..6 {
             if placed == 2 {
@@ -180,7 +177,7 @@ impl State {
                 }
             }
         }
-        State { turn: 1, ore: [START_ORE, START_ORE], cells, last: [Vec::new(), Vec::new()], outcome: None }
+        State { turn: 1, ore: [rules.start_ore, rules.start_ore], cells, last: [Vec::new(), Vec::new()], outcome: None }
     }
 
     /// Number of units `side` has.
@@ -191,6 +188,32 @@ impl State {
     /// Number of Taps `side` owns.
     pub fn taps(&self, side: u8) -> i32 {
         self.cells.iter().flatten().filter(|p| p.owner == side && p.kind == Kind::Tap).count() as i32
+    }
+
+    /// The units `side` may have now: the map's supply plus two for each Tap it owns.
+    pub fn supply(&self, board: &Board, side: u8) -> i32 {
+        board.rules.supply_with(self.taps(side))
+    }
+
+    /// Whether the piece on `c` (a Tap or a Hearth) has at least the map's capture count of enemy
+    /// units next to it and no unit of its own player.
+    pub fn surrounded(&self, board: &Board, c: usize) -> bool {
+        let Some(p) = self.cells[c] else { return false };
+        if p.owner > 1 {
+            return false;
+        }
+        let mut count = [0; 2];
+        for d in 0..6 {
+            if let Some(t) = board.step(c, d) {
+                if let Some(q) = self.cells[t] {
+                    if q.kind.is_unit() && q.owner <= 1 {
+                        count[q.owner as usize] += 1;
+                    }
+                }
+            }
+        }
+        let own = p.owner as usize;
+        count[1 - own] >= board.rules.capture && count[own] == 0
     }
 
     /// Whether the unit on `c` starts the turn pinned: two or more enemy units next to it.
@@ -221,6 +244,7 @@ impl State {
         let mut seen = vec![false; n];
         let mut ore = self.ore[side as usize];
         let mut units = self.units(side);
+        let supply = self.supply(board, side);
         let mut out = Vec::new();
         for &(c, o) in list {
             if c >= n || seen[c] {
@@ -259,8 +283,8 @@ impl State {
                     }
                     _ => None,
                 },
-                (Kind::Hearth, Order::Spawn(k, d)) if k.is_unit() => match target(d) {
-                    Some(t) if board.passable(t) && ore >= k.cost() && units < SUPPLY_CAP => {
+                (Kind::Hearth | Kind::Tap, Order::Spawn(k, d)) if k.is_unit() => match target(d) {
+                    Some(t) if board.passable(t) && ore >= k.cost() && units < supply => {
                         ore -= k.cost();
                         units += 1;
                         Some(Order::Spawn(k, d))
@@ -316,7 +340,7 @@ impl State {
                 }
             }
         }
-        if p.kind == Kind::Hearth && self.units(p.owner) < SUPPLY_CAP {
+        if matches!(p.kind, Kind::Hearth | Kind::Tap) && self.units(p.owner) < self.supply(board, p.owner) {
             for k in Kind::UNITS {
                 if ore < k.cost() {
                     continue;
@@ -338,6 +362,8 @@ impl State {
     pub fn step(&mut self, board: &Board, orders: [&[(usize, Order)]; 2]) -> [Vec<(usize, Order)>; 2] {
         assert!(self.outcome.is_none(), "the game is over");
         let n = board.len();
+        let rules = board.rules;
+        let had = [0u8, 1].map(|s| self.cells.iter().flatten().any(|p| p.kind == Kind::Hearth && p.owner == s));
         let (e0, s0) = self.validate(board, 0, orders[0]);
         let (e1, s1) = self.validate(board, 1, orders[1]);
         self.ore[0] -= s0;
@@ -465,6 +491,27 @@ impl State {
                 }
             }
         }
+        // Siege: a Hearth takes 1 damage for each enemy Guard or Lancer within SIEGE_REACH (3)
+        // cells of it, after movement.
+        for h in 0..n {
+            let Some(hp) = cells[h] else { continue };
+            if hp.kind != Kind::Hearth || hp.owner > 1 {
+                continue;
+            }
+            let (q, r) = board.coords[h];
+            for dq in -SIEGE_REACH..=SIEGE_REACH {
+                for dr in -SIEGE_REACH..=SIEGE_REACH {
+                    if (dq + dr).abs() > SIEGE_REACH || (dq == 0 && dr == 0) {
+                        continue;
+                    }
+                    if let Some(c) = board.index(q + dq, r + dr) {
+                        if matches!(cells[c], Some(u) if matches!(u.kind, Kind::Guard | Kind::Lancer) && u.owner == 1 - hp.owner) {
+                            dmg[h] += 1;
+                        }
+                    }
+                }
+            }
+        }
 
         // 4. Removals.
         for c in 0..n {
@@ -512,67 +559,39 @@ impl State {
             cells[t] = Some(Piece { kind: k, owner, hp: k.max_hp() });
         }
 
-        // 6. Captures.
-        let mut flips = Vec::new();
-        for c in 0..n {
-            if let Some(p) = cells[c] {
-                if p.kind == Kind::Tap && p.owner <= 1 {
-                    let mut count = [0; 2];
-                    for d in 0..6 {
-                        if let Some(t) = board.step(c, d) {
-                            if let Some(q) = cells[t] {
-                                if q.kind.is_unit() && q.owner <= 1 {
-                                    count[q.owner as usize] += 1;
-                                }
-                            }
-                        }
-                    }
-                    let own = p.owner as usize;
-                    if count[1 - own] >= 2 && count[own] == 0 {
-                        flips.push(c);
-                    }
-                }
-            }
-        }
+        // 6. Captures: a surrounded Tap changes player.
+        self.cells = cells;
+        let flips: Vec<usize> =
+            (0..n).filter(|&c| matches!(self.cells[c], Some(p) if p.kind == Kind::Tap) && self.surrounded(board, c)).collect();
         for c in flips {
-            if let Some(p) = cells[c].as_mut() {
+            if let Some(p) = self.cells[c].as_mut() {
                 p.owner = 1 - p.owner;
             }
         }
-        self.cells = cells;
 
-        // 7. Income.
+        // 7. Income: a standing Hearth pays unless it is surrounded; each Tap pays.
         for side in 0..2u8 {
-            let hearth = self.cells.iter().flatten().any(|p| p.kind == Kind::Hearth && p.owner == side);
-            self.ore[side as usize] += if hearth { HEARTH_INCOME } else { 0 } + self.taps(side);
+            let hearth = (0..n).find(|&c| matches!(self.cells[c], Some(p) if p.kind == Kind::Hearth && p.owner == side));
+            let pays = hearth.is_some_and(|c| !self.surrounded(board, c));
+            self.ore[side as usize] += if pays { rules.hearth_income } else { 0 } + rules.tap_income * self.taps(side);
         }
 
-        // 8. End of the game.
+        // 8. End of the game: a Hearth removed this turn ends it; so does the map's last turn,
+        // which is a draw.
         let alive = [0u8, 1].map(|s| self.cells.iter().flatten().any(|p| p.kind == Kind::Hearth && p.owner == s));
-        if !alive[0] || !alive[1] {
-            let winner = match (alive[0], alive[1]) {
-                (true, false) => Some(0),
-                (false, true) => Some(1),
+        let lost = [had[0] && !alive[0], had[1] && !alive[1]];
+        if lost[0] || lost[1] {
+            let winner = match lost {
+                [false, true] => Some(0),
+                [true, false] => Some(1),
                 _ => None,
             };
             self.outcome = Some(Outcome { winner, reason: EndReason::Hearth });
-        } else if self.turn >= TURN_LIMIT {
-            self.outcome = Some(Outcome { winner: self.tiebreak(), reason: EndReason::TurnLimit });
+        } else if self.turn >= rules.turns {
+            self.outcome = Some(Outcome { winner: None, reason: EndReason::TurnLimit });
         }
         self.turn += 1;
         self.last = eff.clone();
         eff
-    }
-
-    /// The side ahead at the turn limit: more Taps, then more material, then more ore.
-    pub fn tiebreak(&self) -> Option<u8> {
-        let keys = [0u8, 1].map(|s| (self.taps(s), material(self, s), self.ore[s as usize]));
-        if keys[0] > keys[1] {
-            Some(0)
-        } else if keys[1] > keys[0] {
-            Some(1)
-        } else {
-            None
-        }
     }
 }

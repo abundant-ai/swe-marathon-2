@@ -3,10 +3,10 @@
 reaches 1.0 and the starting module 0 before packaging.
 
 Usage: python3 -I checks/local_signoff.py MODULE.wasm --judge JUDGE --host SEAT_HOST
-           --house DIR_WITH_l1..l5.wasm [--lanes N] [--out DIR]
+           [--lanes N] [--out DIR] [--rows FILE]
 
-The private set is read from tests/private (staged by scripts/package.py); the house modules
-from --house, since the verifier image builds them itself.
+MODULE.wasm may be "-" for no module. The private set and the house modules are read from
+tests/private, as scripts/package.py stages them. --rows writes every game's and position's row.
 """
 
 import argparse
@@ -20,6 +20,8 @@ import tempfile
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
+# Loading tests/verify.py must leave no compiled file in the task tree.
+sys.dont_write_bytecode = True
 
 
 def main():
@@ -27,21 +29,18 @@ def main():
     ap.add_argument("module")
     ap.add_argument("--judge", required=True)
     ap.add_argument("--host", required=True)
-    ap.add_argument("--house", required=True)
     ap.add_argument("--lanes", type=int, default=2)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--rows", default=None)
     a = ap.parse_args()
     root = Path(tempfile.mkdtemp(prefix="vf-local-"))
     try:
         private = root / "private"
         shutil.copytree(
-            TASK / "tests" / "private", private, ignore=shutil.ignore_patterns("house")
+            TASK / "tests" / "private",
+            private,
+            ignore=shutil.ignore_patterns("house-src"),
         )
-        (private / "house").mkdir()
-        for level in range(1, 6):
-            shutil.copyfile(
-                Path(a.house) / f"l{level}.wasm", private / "house" / f"l{level}.wasm"
-            )
         spec = importlib.util.spec_from_file_location(
             "verify_local", TASK / "tests" / "verify.py"
         )
@@ -98,6 +97,13 @@ def main():
             ),
         }
         print(json.dumps(summary, indent=1))
+        if a.rows and status == 0:
+            Path(a.rows).write_text(
+                json.dumps(
+                    {"games": metrics["games"], "positions": metrics["positions"]}
+                )
+                + "\n"
+            )
         if status == 0:
             # score_raw.json exists and agrees with reward.txt and with the formula, recomputed
             # here from its own counts.
@@ -108,18 +114,17 @@ def main():
             assert (
                 abs(
                     raw["score_raw"]
-                    - (m["points"] + b["sound"]) / (m["games"] + b["positions"])
+                    - (m["wins"] + b["sound"]) / (m["games"] + b["positions"])
                 )
                 < 1e-12
             )
-            weights = {"1": 0.02, "2": 0.04, "3": 0.04, "4": 0.32, "5": 0.58}
+            weights = {"1": 0.02, "2": 0.06, "3": 0.24, "4": 0.30, "5": 0.38}
             again = 0.9 * sum(
-                weights[k] * v["points"] / v["games"] for k, v in m["per_level"].items()
+                weights[k] * v["wins"] / v["games"] for k, v in m["per_level"].items()
             )
-            again += 0.1 * sum(
-                0.5 * v["sound"] / v["positions"] for v in b["per_kind"].values()
-            )
+            again += 0.1 * b["sound"] / b["positions"]
             assert abs(again - reward) < 1e-12, (again, reward)
+            assert raw["formula"]["version"] == 4
             print("score_raw.json matches reward.txt and the formula")
         return status
     finally:

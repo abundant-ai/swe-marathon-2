@@ -6,7 +6,7 @@ everything on the board. The engine crate in `/app/engine` implements these rule
 document and the engine differ, report it to the game team, and treat this document as the
 rules.
 
-## 1. The board
+## 1. The board and the map's settings
 
 - **Cells.** The board is a hexagon of cells in axial coordinates (q, r): cell (q, r) is on a
   board of radius R when max(|q|, |r|, |q + r|) <= R. The distance between two cells is
@@ -21,6 +21,18 @@ rules.
   through it. Open ground and veins can hold one piece each. A Tap can only be built on a vein.
 - **Symmetry.** Every map is point-symmetric: cell (q, r) and cell (-q, -r) have the same
   terrain, and the two Hearths start on such a pair of cells.
+- **Settings.** Each map sets seven numbers, which every rule below that names them uses. The
+  designers choose them per map, anywhere in these ranges:
+
+  | Setting | Meaning | Range | When a map does not set it |
+  |---|---|---|---|
+  | `turns` | the last turn of a game | 120-200 | 150 |
+  | `start-ore` | ore each player holds before turn 1 | 4-12 | 6 |
+  | `hearth-income` | ore a Hearth pays its player each turn | 1-3 | 2 |
+  | `tap-income` | ore each Tap pays its player each turn | 1-2 | 1 |
+  | `hearth-hp` | hit points of a Hearth at the start | 12-20 | 15 |
+  | `supply` | units a player may have before counting its Taps (section 4) | 8-16 | 12 |
+  | `capture` | enemy units that take a Tap or stop a Hearth's income (section 5) | 2-3 | 2 |
 
 ## 2. Pieces
 
@@ -31,22 +43,21 @@ Each cell holds at most one piece. Units move; structures do not.
 | Worker | unit | 2 | 1 | none | 3 | 2 |
 | Guard | unit | 5 | 3 | 2 damage to the adjacent cell in one direction | 6 | 4 |
 | Lancer | unit | 3 | 2 | 2 damage to the first piece within 2 cells in one direction | 5 | 4 |
-| Hearth | structure | 15 | | none | | 50 |
+| Hearth | structure | `hearth-hp` | | none | | 50 |
 | Tap | structure | 3 | | none | 4 | 3 |
 | Wall | structure | 4 | | none | 2 | 0 |
 
 - Workers, Guards, Lancers, the Hearth and Taps belong to one player. Walls belong to no one.
 - A Guard that holds is **braced**: each strike on it deals 1 less damage (never less than 0).
-- **Material** is used to break ties at the end of a game (section 6) and by the blunder book
-  (`SIGNOFF.md`).
+- **Material** is used by the blunder book (`SIGNOFF.md`); it does not decide games.
 
 ## 3. Start of a game
 
-- Each player has a Hearth on its starting cell and 6 ore.
+- Each player has a Hearth on its starting cell and `start-ore` ore.
 - Each player has two Workers. Seat 0's stand on the first two neighbours of its Hearth, taken
   in direction order, that are not rock and whose point-symmetric cells are free; seat 1's stand
   on the point-symmetric cells.
-- Turns are numbered from 1. The game lasts at most 150 turns.
+- Turns are numbered from 1. The game lasts at most `turns` turns.
 
 ## 4. Orders
 
@@ -60,15 +71,19 @@ piece by the cell it stands on at the start of the turn. A piece with no order h
 | `strike D` | Guards and Lancers | always |
 | `wall D` | Workers | the neighbour in direction D is on the board and not rock, and the player can pay 2 ore |
 | `tap D` | Workers | the neighbour in direction D is a vein, and the player can pay 4 ore |
-| `spawn K D` | the Hearth | K is worker, guard or lancer; the neighbour in direction D is on the board and not rock; the player can pay K's cost; and the player has fewer than 24 units |
+| `spawn K D` | the Hearth and Taps | K is worker, guard or lancer; the neighbour in direction D is on the board and not rock; the player can pay K's cost; and the player has fewer units than its supply |
+
+**Supply.** A player's supply is `supply` plus 2 for each Tap it owns at the start of the turn,
+and never more than 40.
 
 **Checking a list.** A list is read in its own order:
 - Only the first order naming a piece is read. Orders naming a cell without a piece of the
   player's are ignored.
 - An order that is not legal is dropped, and the piece holds.
 - Ore is paid when an order is accepted, in list order. An order costing more than the ore
-  left after the orders accepted before it is dropped. Paid ore is not refunded, even when the
-  build or spawn later fails.
+  left after the orders accepted before it is dropped. Each accepted spawn counts towards the
+  supply for the spawns after it. Paid ore is not refunded, even when the build or spawn later
+  fails.
 - **Pin.** A unit with two or more enemy units next to it at the start of the turn cannot move:
   its `move` becomes `hold`. (A pinned Guard is therefore braced.)
 
@@ -93,7 +108,7 @@ Both players' effective orders are carried out together, in these steps.
       back along a line of movers. Every remaining candidate moves: a line of units following
       each other moves together, and units moving round a closed loop (two friendly units
       swapping cells, or three or more units of any players) all move.
-2. **Strikes.** Strikes hit the cells as they are after movement.
+2. **Strikes and siege.** Strikes hit the cells as they are after movement.
    - A Guard's strike hits the piece, of either player, on the neighbouring cell in its
      direction.
    - A Lancer's strike looks along its direction: if the first cell is rock or off the board,
@@ -102,25 +117,28 @@ Both players' effective orders are carried out together, in these steps.
    - A striking unit does not move. Strikes hit pieces of their own side too.
    - Each strike deals its damage, minus 1 if the piece hit is a braced Guard (a Guard whose
      effective order is `hold`).
-   - All strike damage and all clash damage of the turn are added up, and applied at once.
+   - **Siege.** Each Hearth also takes 1 damage for every enemy Guard and every enemy Lancer
+     within 3 cells of it (by the distance of section 1, whatever lies between), as they stand
+     after movement.
+   - All strike, siege and clash damage of the turn is added up, and applied at once.
 3. **Removals.** Every piece whose hit points are now 0 or less is removed, all at the same
    time. A unit removed in this step still made its strike and its moves.
-4. **Builds and spawns.** Walls and Taps built by Workers, and units spawned by the Hearth,
-   appear in the neighbouring cell named by the order.
+4. **Builds and spawns.** Walls and Taps built by Workers, and units spawned by a Hearth or a
+   Tap, appear in the neighbouring cell named by the order.
    - A build or spawn by a piece removed in step 3 does not happen.
    - When two or more builds or spawns aim at one cell: if they come from both players, none of
      them happens; if they come from one player, only the first in that player's list is tried.
    - A build or spawn into a cell that holds a piece after step 3 does not happen.
    - A new Tap belongs to the builder's player; a new Wall to no one; a new unit has full hit
-     points.
-5. **Captures.** A Tap with two or more enemy units next to it and no unit of its own player
-   next to it changes player.
-6. **Income.** Each player gains 2 ore if its Hearth is on the board, plus 1 ore for each Tap
-   it has.
+     points and belongs to the player whose Hearth or Tap spawned it.
+5. **Captures.** A Tap is **surrounded** when at least `capture` enemy units stand next to it
+   and none of its own player's units do; every surrounded Tap changes player, all at once.
+6. **Income.** Each player gains `hearth-income` ore if its Hearth is on the board and is not
+   surrounded (at least `capture` enemy units next to it and none of its own), plus
+   `tap-income` ore for each Tap it owns.
 
 ## 6. End of the game
 
 - If a Hearth was removed this turn, the game ends: the player whose Hearth remains wins; if
   both were removed, it is a draw.
-- Otherwise, after turn 150 the game ends and is decided, in this order, by: more Taps; then
-  more material (section 2); then more ore. If all three are equal, it is a draw.
+- Otherwise, after turn `turns` the game ends in a draw, whatever the board holds.

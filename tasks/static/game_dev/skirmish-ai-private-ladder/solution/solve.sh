@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Builds the reference AI (solution/oracle: the shared AI crate vfai and the bot crate that
-# exports it; Rust, standard library only) for wasm32-wasip1 against the game's engine crate,
-# from their lock files, with no inherited compiler flags or target directory, and installs it
-# as /app/bot.wasm.
+# Builds the reference AI (solution/oracle: the shared AI crates vfai and vfb and the bot crate,
+# which carries the recorded lines in bot/lines.bin; Rust, standard library only) for
+# wasm32-wasip1 against the game's engine crate, from their lock files, with no inherited
+# compiler flags or target directory, and installs it as /app/bot.wasm.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 cp -R /app/engine "$work/engine"
-cp -R "$here/oracle/vfai" "$work/vfai"
-cp -R "$here/oracle/bot" "$work/bot"
-rm -rf "$work/engine/target" "$work/vfai/target" "$work/bot/target"
+for crate in vfai vfb bot; do
+  cp -R "$here/oracle/$crate" "$work/$crate"
+done
+rm -rf "$work/engine/target" "$work/vfai/target" "$work/vfb/target" "$work/bot/target"
 export PATH="/usr/local/cargo/bin:$PATH"
 export RUSTUP_HOME="${RUSTUP_HOME:-/usr/local/rustup}"
 cd "$work/bot"

@@ -3,7 +3,6 @@ name = "arena"
 version = "1.0.0"
 edition = "2021"
 description = "Plays Veinfront games between AI modules, and runs single review turns"
-license = "MIT"
 publish = false
 
 [lib]

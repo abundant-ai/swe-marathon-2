@@ -7,17 +7,20 @@
  * The arena starts one seat-host per seat and talks to it over standard input and output. Once
  * the module is loaded (or found not to load), the host prints `ready`; then it answers calls:
  *
- *   init <turn> <fuel> <len>\n<len bytes>   fresh instance, then sk_init with the board text
- *   turn <turn> <fuel> <len>\n<len bytes>   sk_turn on the live instance with the turn text
+ *   init <turn> <fuel> <len> <limit_ms>\n<len bytes>   fresh instance, then sk_init with the board text
+ *   turn <turn> <fuel> <len> <limit_ms>\n<len bytes>   sk_turn on the live instance with the turn text
  *
  * and the host answers each with
  *
- *   done <status> <fuel_used> <len>\n<len bytes>
+ *   done <status> <fuel_used> <wall_us> <len>\n<len bytes>
  *
- * where the bytes are the last commit the module made during that call (len -1: none) and the
- * status is ok, trapped, out-of-fuel, not-loaded (the module cannot be compiled or
- * instantiated here) or no-instance (a turn without a live instance). After a trap or running
- * out of fuel the instance is dropped; the arena sends init again before the next turn.
+ * where the bytes are the last commit the module made during that call (len -1: none), wall_us
+ * is the wall time of the call itself in microseconds (from the start of the call, instance
+ * creation included for an init, to its end; reading the input and writing the reply are not
+ * part of it), and the status is ok, trapped, out-of-fuel, wall-limit (the call was still
+ * running after limit_ms of wall time and was interrupted), not-loaded (the module cannot be
+ * compiled or instantiated here) or no-instance (a turn without a live instance). After any
+ * status but ok the instance is dropped; the arena sends init again before the next turn.
  *
  * `--compile OUT` compiles MODULE.wasm once, checks its exports, writes the compiled module to OUT
  * and exits: 0 when it compiled, 1 when it does not compile or lacks an export. A later host
@@ -33,11 +36,13 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <wasm.h>
 #include <wasmtime.h>
@@ -49,6 +54,7 @@
 #define WASM_STACK (1u << 20)
 #define TABLE_ELEMENTS 65536
 #define MAX_IOVS 1024u
+#define CALL_LIMIT_MS_MAX 60000u
 
 enum { E_SUCCESS = 0, E_BADF = 8, E_FAULT = 21, E_INVAL = 28, E_NOTSUP = 58, E_SPIPE = 70 };
 
@@ -70,6 +76,78 @@ typedef struct {
 } host_t;
 
 static host_t H;
+
+/* ---- the wall-time guard ----
+ * A watchdog thread ends a call that is still running at its deadline by advancing the engine's
+ * epoch: the module traps at its next loop or call (WASMTIME_TRAP_CODE_INTERRUPT), and the last
+ * commit it made stands, as after any other trap. */
+
+static pthread_mutex_t W_LOCK = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t W_COND = PTHREAD_COND_INITIALIZER;
+static bool W_ARMED;
+static bool W_FIRED;
+static struct timespec W_DEADLINE;
+
+static uint64_t now_us(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+static void *watchdog(void *arg) {
+  (void)arg;
+  pthread_mutex_lock(&W_LOCK);
+  for (;;) {
+    while (!W_ARMED) pthread_cond_wait(&W_COND, &W_LOCK);
+    struct timespec deadline = W_DEADLINE;
+    int rc = 0;
+    while (W_ARMED && rc != ETIMEDOUT && !W_FIRED) {
+      struct timespec now;
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      if (now.tv_sec > deadline.tv_sec || (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
+        rc = ETIMEDOUT;
+        break;
+      }
+      /* condition variables wait on the real-time clock; re-check the monotonic one after each
+       * wake, at most every 50 ms */
+      struct timespec real;
+      clock_gettime(CLOCK_REALTIME, &real);
+      real.tv_nsec += 50000000;
+      if (real.tv_nsec >= 1000000000) { real.tv_sec += 1; real.tv_nsec -= 1000000000; }
+      rc = pthread_cond_timedwait(&W_COND, &W_LOCK, &real);
+      if (rc == ETIMEDOUT) rc = 0;
+    }
+    if (W_ARMED && rc == ETIMEDOUT && !W_FIRED) {
+      W_FIRED = true;
+      wasmtime_engine_increment_epoch(H.engine);
+    }
+    while (W_ARMED && W_FIRED) pthread_cond_wait(&W_COND, &W_LOCK);
+  }
+  return NULL;
+}
+
+static void arm(uint64_t limit_ms) {
+  pthread_mutex_lock(&W_LOCK);
+  clock_gettime(CLOCK_MONOTONIC, &W_DEADLINE);
+  W_DEADLINE.tv_sec += (time_t)(limit_ms / 1000);
+  W_DEADLINE.tv_nsec += (long)(limit_ms % 1000) * 1000000L;
+  if (W_DEADLINE.tv_nsec >= 1000000000) { W_DEADLINE.tv_sec += 1; W_DEADLINE.tv_nsec -= 1000000000; }
+  W_FIRED = false;
+  W_ARMED = true;
+  pthread_cond_broadcast(&W_COND);
+  pthread_mutex_unlock(&W_LOCK);
+}
+
+/* Ends the guard of the current call; returns whether it fired. */
+static bool disarm(void) {
+  pthread_mutex_lock(&W_LOCK);
+  bool fired = W_FIRED;
+  W_ARMED = false;
+  W_FIRED = false;
+  pthread_cond_broadcast(&W_COND);
+  pthread_mutex_unlock(&W_LOCK);
+  return fired;
+}
 
 /* ---- guest memory ---- */
 
@@ -430,6 +508,7 @@ static uint8_t *read_file(const char *path, size_t limit, size_t *len) {
 static wasm_engine_t *new_engine(void) {
   wasm_config_t *config = wasm_config_new();
   wasmtime_config_consume_fuel_set(config, true);
+  wasmtime_config_epoch_interruption_set(config, true);
   wasmtime_config_cranelift_nan_canonicalization_set(config, true);
   wasmtime_config_wasm_threads_set(config, false);
 #ifdef WASMTIME_FEATURE_GC
@@ -537,6 +616,7 @@ static const char *call(const char *name, wasmtime_val_t *args, size_t nargs, wa
   if (!wasmtime_instance_export_get(cx, &H.instance, name, strlen(name), &f) || f.kind != WASMTIME_EXTERN_FUNC)
     return "trapped";
   wasm_trap_t *trap = NULL;
+  wasmtime_context_set_epoch_deadline(cx, 1);
   wasmtime_error_t *e = wasmtime_func_call(cx, &f.of.func, args, nargs, results, nresults, &trap);
   if (!e && !trap) return "ok";
   const char *status = "trapped";
@@ -544,6 +624,7 @@ static const char *call(const char *name, wasmtime_val_t *args, size_t nargs, wa
   if (trap) {
     wasmtime_trap_code_t code;
     if (wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_OUT_OF_FUEL) status = "out-of-fuel";
+    if (wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_INTERRUPT) status = "wall-limit";
     if (!H.exited && strcmp(status, "trapped") == 0) message(name, NULL, trap);
     wasm_trap_delete(trap);
   }
@@ -592,6 +673,7 @@ static const char *start_instance(uint64_t fuel) {
     exit(2);
   }
   wasm_trap_t *trap = NULL;
+  wasmtime_context_set_epoch_deadline(cx, 1);
   wasmtime_error_t *e = wasmtime_linker_instantiate(H.linker, cx, H.module, &H.instance, &trap);
   if (e) {
     /* an import outside the allowed list, or a memory or table larger than the limits */
@@ -604,6 +686,7 @@ static const char *start_instance(uint64_t fuel) {
     const char *st = "trapped";
     wasmtime_trap_code_t code;
     if (wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_OUT_OF_FUEL) st = "out-of-fuel";
+    if (wasmtime_trap_code(trap, &code) && code == WASMTIME_TRAP_CODE_INTERRUPT) st = "wall-limit";
     wasm_trap_delete(trap);
     drop_instance();
     return st;
@@ -632,9 +715,9 @@ static uint64_t fuel_left(void) {
   return left;
 }
 
-static void reply(const char *status, uint64_t used) {
+static void reply(const char *status, uint64_t used, uint64_t wall_us) {
   if (strcmp(status, "ok") != 0) drop_instance();
-  printf("done %s %" PRIu64 " %" PRId64 "\n", status, used, H.commit_len);
+  printf("done %s %" PRIu64 " %" PRIu64 " %" PRId64 "\n", status, used, wall_us, H.commit_len);
   if (H.commit_len > 0) fwrite(H.commit, 1, (size_t)H.commit_len, stdout);
   fflush(stdout);
 }
@@ -700,15 +783,21 @@ int main(int argc, char **argv) {
   uint8_t *input = malloc(INPUT_LIMIT);
   if (!H.commit || !input) return 2;
   H.loaded = load(path, precompiled);
-  /* loaded or not, the host now answers calls; the arena's clock for them starts here */
+  pthread_t guard;
+  if (H.engine && pthread_create(&guard, NULL, watchdog, NULL) != 0) {
+    fprintf(stderr, "seat-host: cannot start the wall-time guard\n");
+    return 2;
+  }
+  /* loaded or not, the host now answers calls */
   printf("ready\n");
   fflush(stdout);
 
   char line[256];
   while (fgets(line, sizeof line, stdin)) {
     char cmd[16];
-    unsigned long long turn, fuel, len;
-    if (sscanf(line, "%15s %llu %llu %llu", cmd, &turn, &fuel, &len) != 4 || len > INPUT_LIMIT) {
+    unsigned long long turn, fuel, len, limit_ms;
+    if (sscanf(line, "%15s %llu %llu %llu %llu", cmd, &turn, &fuel, &len, &limit_ms) != 5 || len > INPUT_LIMIT ||
+        limit_ms == 0 || limit_ms > CALL_LIMIT_MS_MAX) {
       fprintf(stderr, "seat-host: bad command line\n");
       return 2;
     }
@@ -723,24 +812,31 @@ int main(int argc, char **argv) {
       return 2;
     }
     if (!H.loaded) {
-      reply("not-loaded", 0);
+      reply("not-loaded", 0, 0);
       continue;
     }
     if (!init && !H.store) {
-      reply("no-instance", 0);
+      reply("no-instance", 0, 0);
       continue;
     }
     const char *st;
+    uint64_t t0 = now_us();
+    arm(limit_ms);
     if (init) {
       st = start_instance(fuel);
       if (!strcmp(st, "ok")) st = deliver("sk_init", input, (uint32_t)len);
     } else {
       wasmtime_error_t *e = wasmtime_context_set_fuel(wasmtime_store_context(H.store), fuel);
-      if (e) { message("fuel", e, NULL); return 2; }
+      if (e) { disarm(); message("fuel", e, NULL); return 2; }
       st = deliver("sk_turn", input, (uint32_t)len);
     }
+    bool fired = disarm();
+    uint64_t wall = now_us() - t0;
+    /* an interrupt that landed in a start function or _initialize, or after the module's own
+     * trap handler ran, is still the wall-time limit */
+    if (fired && strcmp(st, "ok") != 0) st = "wall-limit";
     uint64_t left = H.fuel_trap || !strcmp(st, "out-of-fuel") ? 0 : fuel_left();
-    reply(st, fuel - left);
+    reply(st, fuel - left, wall);
   }
   return 0;
 }

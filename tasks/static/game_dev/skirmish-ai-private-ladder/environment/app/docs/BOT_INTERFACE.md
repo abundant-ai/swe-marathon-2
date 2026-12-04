@@ -54,23 +54,26 @@ the game does on the module's behalf is paid from the same fuel:
 | any other `wasi_snapshot_preview1` function | 10 |
 | `sk.fuel_left` | 0 |
 
-**Orders stand as committed.** `sk.commit` may be called any number of times in a turn; the
-last accepted offer before the call ends is the player's order list. With no offer, every
-piece holds.
+**Orders stand as committed.** `sk.commit` may be called any number of times in a call; the
+last accepted offer before the call ends is the player's order list for that turn. With no
+offer, every piece holds.
 
-**Traps.** If a call traps, runs out of fuel, or calls `proc_exit`, the call ends and the last
-offer of that call still stands. The instance is then thrown away: before the next turn a new
-instance is created and `sk_init` is called again with the board text and 200,000,000 fuel.
-If that `sk_init` traps too, the player's pieces hold for that turn, and it is tried again
-before the next one.
+**Traps.** If a call traps, runs out of fuel, calls `proc_exit` or is ended by the wall-time
+limit below, the call ends and the last offer of that call still stands. The instance is then
+thrown away: before the next turn a new instance is created and `sk_init` is called again with
+the board text and 200,000,000 fuel. If that `sk_init` traps too, the player's pieces hold for
+that turn, and it is tried again before the next one.
 
 **Wall time.** Fuel is the budget; wall time is only a guard against a module that spends time
 outside fuel accounting (for example bulk memory instructions, which cost 1 fuel whatever their
-length, or code that waits on memory far more than it computes).
-- A call that is still running after **10 seconds** of wall time is ended and treated as a
-  trap. A player whose calls reach this limit three times in one game forfeits that game.
-- All of one player's calls in one game together may take **60 seconds** of wall time. A player
-  whose calls go past that forfeits the game at that point.
+length, or code that waits on memory far more than it computes). The sandbox measures each call
+itself, from the start of the call (creating the instance, for an `sk_init` on a new instance)
+to its end; passing the input in and the answer out are not part of it.
+- A call that is still running after **10 seconds** of its own wall time is interrupted and
+  treated as a trap: its last offer stands. A player whose calls are interrupted three times in
+  one game forfeits that game.
+- All of one player's calls in one game together may take **60 seconds** of wall time. The call
+  that reaches that total is interrupted there, and the player forfeits the game at that point.
 - Starting the sandbox and loading the module (section 5) is not counted.
 
 Ordinary code runs through 200,000,000 fuel in a small fraction of a second on these machines,
@@ -100,12 +103,20 @@ radius 3
  . . . # . .
   . . . * .
    # . . .
+rule turns 150
+rule start-ore 6
+rule hearth-income 2
+rule tap-income 1
+rule hearth-hp 15
+rule supply 12
+rule capture 2
 ```
 
 The first line is the radius R. Then one line per row r = -R .. R, listing the cells of that
 row from the smallest q to the largest (indentation and spaces are for reading only): `.` open
-ground, `#` rock, `*` vein. Map files in `/app/maps` use the same format, with `H` for seat 0's
-Hearth and `h` for seat 1's (both on open ground).
+ground, `#` rock, `*` vein. Then one `rule NAME VALUE` line for each of the map's seven
+settings (`RULES.md` section 1), always all seven, in this order. Map files in `/app/maps` use
+the same format, with `H` for seat 0's Hearth and `h` for seat 1's (both on open ground).
 
 **Turn text** (`sk_turn`):
 
@@ -143,8 +154,9 @@ ignored. Example:
 ## 4. Review turns
 
 A review position is played as its own short session: a new instance, `sk_init` with the
-position's board text (terrain only, no pieces) and 1,000,000,000 fuel, then one `sk_turn` with
-the position's turn text, which includes `review D`, and **1,000,000,000 fuel**. The orders that
+position's board text (terrain and settings, no pieces) and 1,000,000,000 fuel, then one
+`sk_turn` with the position's turn text, which includes `review D`, and **1,000,000,000 fuel for
+each turn of the horizon D** (3,000,000,000 for D = 3). The orders that
 stand when that call ends are the module's answer. Review positions may be small boards ringed
 by rock, may have any turn number, and may lack a Hearth on either side.
 
@@ -159,7 +171,9 @@ time does not load. (A module of 32 MiB of code compiles in a few seconds.)
 **Tools.**
 - `arena play A.wasm B.wasm --map MAP [--seed N] [--replay FILE] [--log] [--json]` plays one
   game, A as seat 0 and B as seat 1, under exactly these limits, and prints the result and
-  each seat's traps, fuel use and wall time. `--log` shows what the modules write. The replay
+  each seat's traps, fuel use and wall time. The game seed N fixes both seats' random streams
+  the same way in every game the studio plays, practice or sign-off; a review position uses
+  seat 0's stream of its seed. `--log` shows what the modules write. The replay
   file lists each turn's effective orders.
 - `arena review BOT.wasm POSITION [--seed N] [--log]` plays one review position and prints the
   orders that stand after validation and the fuel used.

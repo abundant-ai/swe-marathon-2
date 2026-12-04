@@ -7,8 +7,13 @@
   originals in environment/;
 - task.toml has the fields and settings the platform and the team require;
 - every crate the images build has a lock file;
-- the weights and limits the documents state are the ones the signing program, the game runner
-  and the task settings use.
+- the agent's documents state no weights and no counts of games or positions, and say that a
+  draw counts nothing; the weights task.toml states are the signing program's;
+- the review examples and designer maps are as many as the documents say, every example has a
+  value and every map has at least four routes between the Hearths that share no cell;
+- the limits the documents state are the ones the signing program, the game runner and the task
+  settings use;
+- no cache directory or compiled Python file sits in the tree.
 
 Usage: python3 -I checks/check_task.py
 """
@@ -151,30 +156,56 @@ def stated_numbers(cfg):
         TASK / "tests" / "verify.py",
         {
             "LEVEL_WEIGHTS",
-            "KIND_WEIGHTS",
             "MATCH_PART",
             "BOOK_PART",
+            "GAMES_PER_LEVEL",
+            "POSITIONS",
             "COMPILE_LIMIT_S",
             "HARD_STOP_S",
         },
     )
-    signoff = (TASK / "environment/app/docs/SIGNOFF.md").read_text()
-    row = re.search(r"^ *\| Parts \|(.+)\|$", signoff, flags=re.MULTILINE)
-    parts = [float(x) for x in row.group(1).split("|")] if row else []
-    want = [round(90 * v["LEVEL_WEIGHTS"][k], 6) for k in sorted(v["LEVEL_WEIGHTS"])]
-    if [round(x, 6) for x in parts] != want:
-        problems.append(f"SIGNOFF.md level parts {parts} differ from verify.py {want}")
-    formula = " + ".join(f"{w:.2f} S{k}" for k, w in sorted(v["LEVEL_WEIGHTS"].items()))
-    if formula not in signoff:
-        problems.append(f"SIGNOFF.md does not state the matches as {formula!r}")
     if (
-        v["MATCH_PART"] != 0.9
-        or v["BOOK_PART"] != 0.1
-        or v["KIND_WEIGHTS"] != {"combat": 0.5, "economy": 0.5}
+        abs(sum(v["LEVEL_WEIGHTS"].values()) - 1) > 1e-9
+        or abs(v["MATCH_PART"] + v["BOOK_PART"] - 1) > 1e-9
     ):
-        problems.append(
-            "verify.py parts differ from SIGNOFF.md (90 matches, 10 book, 5 + 5)"
-        )
+        problems.append("verify.py weights do not sum to 1")
+    verify_text = (TASK / "tests" / "verify.py").read_text()
+    if '"game_points": {"win": 1, "draw": 0, "loss": 0}' not in verify_text:
+        problems.append("verify.py game points are not win 1, draw 0, loss 0")
+    weights = ", ".join(f"{w:.2f}" for _, w in sorted(v["LEVEL_WEIGHTS"].items()))
+    if weights not in cfg["metadata"]["verification_explanation"]:
+        problems.append(f"task.toml does not state the level weights {weights}")
+    docs = {
+        p.name: p.read_text() for p in (TASK / "environment/app/docs").glob("*.md")
+    } | {"instruction.md": (TASK / "instruction.md").read_text()}
+    for name, text in docs.items():
+        for pat in (
+            r"\b0\.\d\d\b",
+            r"\b\d+ (sign-off )?(games|positions|maps)\b",
+            r"\b(300|340)\b",
+        ):
+            for m in re.finditer(pat, text):
+                problems.append(f"{name} states a weight or a count: {m.group(0)!r}")
+    if "A draw counts nothing" not in docs["SIGNOFF.md"]:
+        problems.append("SIGNOFF.md does not say that a draw counts nothing")
+    examples = sorted((TASK / "environment/app/review-examples").glob("*.txt"))
+    horizons = [
+        int(re.search(r"^review (\d+)$", e.read_text(), flags=re.MULTILINE).group(1))
+        for e in examples
+    ]
+    if (len(examples), horizons.count(1), horizons.count(3)) != (16, 12, 4):
+        problems.append(f"review examples: {len(examples)} with horizons {horizons}")
+    for e in examples:
+        if not re.search(r"^value -?\d+$", e.read_text(), flags=re.MULTILINE):
+            problems.append(f"{e.name} has no value line")
+    maps = sorted((TASK / "environment/app/maps").glob("*.map"))
+    if len(maps) != 12:
+        problems.append(f"{len(maps)} designer maps, the documents say twelve")
+    for m in maps:
+        if disjoint_routes(m.read_text()) < 4:
+            problems.append(f"{m.name} has fewer than four disjoint routes")
+    if sum(1 for m in maps if "rule " in m.read_text()) < 2:
+        problems.append("fewer than two designer maps set rule settings")
     iface = (TASK / "environment/app/docs/BOT_INTERFACE.md").read_text()
     arena = (TASK / "environment/app/arena/src/lib.rs").read_text()
     for name, words in (
@@ -203,7 +234,70 @@ def stated_numbers(cfg):
         problems.append(
             "verify.py HARD_STOP_S leaves under 300 s of the verifier timeout"
         )
+    for path in (
+        p
+        for top in ("environment", "tests", "solution")
+        for p in (TASK / top).rglob("*")
+    ):
+        if (
+            path.name in {"__pycache__", ".pytest_cache", ".ruff_cache"}
+            or path.suffix == ".pyc"
+        ):
+            problems.append(f"{path.relative_to(TASK)} is a cache")
     return problems
+
+
+def disjoint_routes(text):
+    """Routes between the two Hearths of a map text that share no cell (Hearth cells aside):
+    unit-capacity max flow over split cells."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    radius = int(lines[0].split()[1])
+    cells, hearth = {}, {}
+    for i, r in enumerate(range(-radius, radius + 1)):
+        chars = [c for c in lines[1 + i] if not c.isspace()]
+        qs = [q for q in range(-radius, radius + 1) if abs(q + r) <= radius]
+        for ch, q in zip(chars, qs):
+            cells[(q, r)] = ch != "#"
+            if ch in "Hh":
+                hearth[ch] = (q, r)
+    a, b = hearth["H"], hearth["h"]
+    nodes = [c for c, ok in cells.items() if ok]
+    cap = {}
+
+    def add(u, w):
+        cap[(u, w)] = cap.get((u, w), 0) + 1
+        cap.setdefault((w, u), 0)
+
+    for c in nodes:
+        if c not in (a, b):
+            add((c, 0), (c, 1))
+        out = (c, 0) if c in (a, b) else (c, 1)
+        for dq, dr in ((1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)):
+            t = (c[0] + dq, c[1] + dr)
+            if cells.get(t):
+                add(out, (t, 0))
+    adj = {}
+    for u, w in cap:
+        adj.setdefault(u, []).append(w)
+    src, dst = (a, 0), (b, 0)
+    flow = 0
+    while True:
+        prev = {src: None}
+        queue = [src]
+        for u in queue:
+            for w in adj.get(u, []):
+                if w not in prev and cap[(u, w)] > 0:
+                    prev[w] = u
+                    queue.append(w)
+        if dst not in prev:
+            return flow
+        w = dst
+        while prev[w] is not None:
+            u = prev[w]
+            cap[(u, w)] -= 1
+            cap[(w, u)] += 1
+            w = u
+        flow += 1
 
 
 if __name__ == "__main__":

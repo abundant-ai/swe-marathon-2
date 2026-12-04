@@ -82,13 +82,7 @@ def main():
         res = json.loads(r.stdout.decode().strip().splitlines()[-1])
         print("game as the run user:", res)
         for s in res["seats"]:
-            if (
-                s["not_loaded"]
-                or s["trapped"]
-                or s["host_exits"]
-                or s["wall_limit"]
-                or s["over_budget"]
-            ):
+            if s["not_loaded"] or s["trapped"] or s["wall_limit"] or s["over_budget"]:
                 return 1
         return 0 if r.returncode == 0 else 1
     finally:

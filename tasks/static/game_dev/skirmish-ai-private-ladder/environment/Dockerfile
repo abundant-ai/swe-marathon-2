@@ -81,7 +81,7 @@ RUN set -eu; \
     map=$(ls /app/maps/*.map | head -n 1); \
     su dev -s /bin/sh -c "arena play /app/bot.wasm /app/sparring/a/sparring-a.wasm --map $map --seed 1 --json" > /tmp/smoke.json; \
     grep -q '"winner"' /tmp/smoke.json; \
-    if grep -q -E '"(not_loaded|over_budget)":true|"(trapped|host_exits|wall_limit)":[1-9]' /tmp/smoke.json; then \
+    if grep -q -E '"(not_loaded|over_budget)":true|"(trapped|wall_limit)":[1-9]' /tmp/smoke.json; then \
       cat /tmp/smoke.json >&2; exit 1; \
     fi; \
     ex=$(ls /app/review-examples/*.txt | head -n 1); \
@@ -98,5 +98,9 @@ RUN set -eu; \
                p=$(dirname "$p"); done; \
            done; \
          done | sort -u); \
-    if [ -n "$bad" ]; then echo "writable by others on root's PATH or the loader's path: $bad" >&2; exit 1; fi
+    if [ -n "$bad" ]; then echo "writable by others on root's PATH or the loader's path: $bad" >&2; exit 1; fi; \
+    su dev -s /bin/sh -c 'for d in /opt/python /opt/python/bin /opt/python/lib /opt/python/deps /usr/local/cargo \
+      /usr/local/cargo/bin /usr/local/bin /usr/local/lib/veinfront /var/lib/veinfront; do \
+      if [ -w "$d" ] || [ -w "$(readlink -f "$d")" ]; then echo "$d is writable by the work user" >&2; exit 1; fi; \
+    done'
 WORKDIR /app

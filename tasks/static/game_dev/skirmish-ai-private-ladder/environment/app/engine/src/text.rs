@@ -5,7 +5,7 @@
 //! circle, (q, r) -> (-q, -r), with directions turned by three, so both seats see their own
 //! Hearth where seat 0's is.
 
-use crate::board::{Board, Map, Terrain, DIR_NAMES};
+use crate::board::{Board, Map, Rules, Terrain, DIR_NAMES};
 use crate::rules::{Kind, Order, Piece, State, NEUTRAL};
 use std::fmt::Write;
 
@@ -87,6 +87,9 @@ fn rows_text(board: &Board, seat: u8, mark: &dyn Fn(usize) -> char) -> String {
         s.push_str(&line);
         s.push('\n');
     }
+    for (name, _, _) in Rules::NAMES {
+        let _ = writeln!(s, "rule {} {}", name, board.rules.get(name).unwrap_or_default());
+    }
     s
 }
 
@@ -98,12 +101,14 @@ fn terrain_char(t: Terrain) -> char {
     }
 }
 
-/// The board text an AI module receives at start, in `seat`'s view: terrain only.
+/// The board text an AI module receives at start, in `seat`'s view: terrain and the map's
+/// rule settings.
 pub fn terrain_text(board: &Board, seat: u8) -> String {
     rows_text(board, seat, &|c| terrain_char(board.terrain[c]))
 }
 
-/// A map file's text: terrain, with `H` for seat 0's Hearth and `h` for seat 1's.
+/// A map file's text: terrain, with `H` for seat 0's Hearth and `h` for seat 1's, and the
+/// map's rule settings.
 pub fn map_text(map: &Map) -> String {
     rows_text(&map.board, 0, &|c| {
         if c == map.hearths[0] {
@@ -148,10 +153,27 @@ fn parse_rows(text: &str) -> Result<(Board, Vec<(usize, char)>), String> {
             }
         }
     }
+    let mut rules = Rules::DEFAULT;
+    let mut named: Vec<String> = Vec::new();
+    for line in lines {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["rule", name, value] => {
+                if named.iter().any(|n| n == name) {
+                    return Err(format!("rule {name} given twice"));
+                }
+                let v: i32 = value.parse().map_err(|_| format!("bad rule line: {line}"))?;
+                rules.set(name, v)?;
+                named.push(name.to_string());
+            }
+            _ => return Err(format!("unexpected line after the rows: {line}")),
+        }
+    }
+    board.rules = rules;
     Ok((board, marks))
 }
 
-/// Parses a board text (as `terrain_text` writes it).
+/// Parses a board text (as `terrain_text` writes it). Settings a text does not list keep their
+/// defaults.
 pub fn parse_board(text: &str) -> Result<Board, String> {
     parse_rows(text).map(|(b, _)| b)
 }

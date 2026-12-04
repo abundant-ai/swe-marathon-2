@@ -16,8 +16,10 @@ import tempfile
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
-FORMULA_VERSION = 2
-LEVEL_WEIGHTS = {1: 0.02, 2: 0.04, 3: 0.04, 4: 0.32, 5: 0.58}
+# Loading tests/verify.py must leave no compiled file in the task tree.
+sys.dont_write_bytecode = True
+FORMULA_VERSION = 4
+LEVEL_WEIGHTS = {1: 0.02, 2: 0.06, 3: 0.24, 4: 0.30, 5: 0.38}
 
 FAKE_HOST = r"""#!/usr/bin/env python3
 import shutil, sys, time
@@ -39,14 +41,22 @@ assert "--precompiled" in a, a
 def arg(n):
     return a[a.index(n) + 1]
 mode = a[0]
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
 def body(path):
     with open(path) as f:
         return f.read().strip()
+def once(tag):
+    # True the first time `tag` is seen in this sign-off, False after
+    mark = os.path.join(here, "played", tag)
+    if os.path.exists(mark):
+        return False
+    open(mark, "w").close()
+    return True
 if mode == "play":
     s0, s1 = body(arg("--seat0")), body(arg("--seat1"))
     seed = int(arg("--seed"))
     stats = lambda **k: dict({"calls": 1, "ok": 1, "trapped": 0, "out_of_fuel": 0, "wall_limit": 0, "over_budget": False,
-                              "host_exits": 0, "not_loaded": False, "turns": 150, "turn_fuel_max": 1,
+                              "not_loaded": False, "turns": 150, "turn_fuel_max": 1,
                               "turn_fuel_total": 1, "wall_ms": 5}, **k)
     if s0.startswith("level") and s1.startswith("level"):
         print(json.dumps({"winner": None, "reason": "turn-limit", "turns": 150, "seats": [stats(), stats()]}))
@@ -55,22 +65,27 @@ if mode == "play":
     bot, level = (s0, int(s1.split()[1])) if bot_seat == 0 else (s1, int(s0.split()[1]))
     house = stats()
     botstats = stats()
-    if bot == "crash-house":
-        house = stats(host_exits=1)
-    if bot == "flaky-house":
-        # the house seat's host exits the first time each game is played, never the second
-        mark = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "played", f"{seed}")
-        if not os.path.exists(mark):
-            open(mark, "w").close()
-            house = stats(host_exits=1)
+    if bot == "slow-house":
+        # the house AI reaches its wall-time limit in every game, every time
+        house = stats(wall_limit=1)
+    if bot == "flaky-house" and once(f"house-{seed}"):
+        # the house AI reaches its wall-time limit the first time each game is played
+        house = stats(wall_limit=1)
+    if bot == "crash-seat":
+        # a seat host exits on the module's seat: the judge reports a machine fault
+        print("judge: machine fault: the seat-host exited", file=sys.stderr)
+        sys.exit(2)
+    if bot == "flaky-seat" and once(f"seat-{seed}"):
+        print("judge: machine fault: the seat-host exited", file=sys.stderr)
+        sys.exit(2)
     if bot == "hang-judge" and level == 3:
         time.sleep(60)
     if bot == "slow":
         # the module's calls go past the game's wall budget: it forfeits every game
         botstats = stats(over_budget=True, wall_ms=60000)
-    if bot in ("strong", "flaky-house"):
+    if bot in ("strong", "flaky-house", "flaky-seat"):
         winner = bot_seat
-    elif bot in ("partial", "crash-house", "bad-value"):
+    elif bot in ("partial", "slow-house", "bad-value", "crash-seat"):
         # wins against levels 1 and 2; against level 3 only from seat 0; draws against level 4
         # on even seeds and loses on odd ones; loses against level 5
         if level <= 2 or (level == 3 and bot_seat == 0):
@@ -79,23 +94,26 @@ if mode == "play":
             winner = None
         else:
             winner = 1 - bot_seat
+    elif bot == "turtle":
+        winner = None
     else:
         winner = 1 - bot_seat
     seats = [botstats, botstats]
     seats[1 - bot_seat] = house
-    reason = "forfeit" if bot == "slow" else "hearth"
+    reason = "forfeit" if bot == "slow" else ("turn-limit" if winner is None else "hearth")
     print(json.dumps({"winner": winner, "reason": reason, "turns": 90, "seats": seats}))
 elif mode == "review":
     bot = body(arg("--bot"))
     value = int(arg("--value"))
-    pos = body(arg("--pos"))
-    index = int(pos.split()[1])
+    _, index, horizon = body(arg("--pos")).split()
+    index, horizon = int(index), int(horizon)
     if bot == "bad-value" and index == 7:
-        print("a reply leaves more than the value", file=sys.stderr)
+        print("judge: the orders guarantee more than the position's value", file=sys.stderr)
         sys.exit(3)
-    sound = bot in ("strong", "level 5", "flaky-house", "slow") or (bot in ("partial", "crash-house") and index % 4 == 0)
-    print(json.dumps({"init": "ok", "turn": "ok", "fuel": 5, "orders": 1, "worst": value if sound else value - 2,
-                      "value": value, "sound": sound}))
+    sound = bot in ("strong", "level 5", "flaky-house", "flaky-seat", "slow") or (
+        bot in ("partial", "slow-house") and index % 4 == 0)
+    print(json.dumps({"init": "ok", "turn": "ok", "fuel": 5, "orders": 1, "horizon": horizon,
+                      "value": value, "sound": sound, "steps": 9}))
 """
 
 
@@ -113,8 +131,11 @@ def fixture(root: Path):
     (private / "house").mkdir(parents=True)
     (private / "maps").mkdir()
     (private / "book").mkdir()
+    house_sha256 = {}
     for level in range(1, 6):
-        (private / "house" / f"l{level}.wasm").write_text(f"level {level}\n")
+        body = f"level {level}\n".encode()
+        (private / "house" / f"l{level}.wasm").write_bytes(body)
+        house_sha256[str(level)] = hashlib.sha256(body).hexdigest()
     games = []
     seed = 100
     for m in range(30):
@@ -132,17 +153,26 @@ def fixture(root: Path):
                 seed += 1
     positions = []
     for i in range(40):
-        (private / "book" / f"p{i:02d}.txt").write_text(f"position {i}\n")
+        horizon = 1 if i < 10 else 3
+        (private / "book" / f"p{i:02d}.txt").write_text(f"position {i} {horizon}\n")
         positions.append(
             {
                 "file": f"book/p{i:02d}.txt",
-                "kind": "combat" if i < 20 else "economy",
+                "kind": "combat" if i % 2 == 0 else "economy",
+                "horizon": horizon,
                 "value": i - 20,
                 "seed": 7 + i,
             }
         )
     (private / "gold.json").write_text(
-        json.dumps({"games": games, "positions": positions})
+        json.dumps(
+            {
+                "games": games,
+                "positions": positions,
+                "known_good_position": "book/p00.txt",
+                "house_sha256": house_sha256,
+            }
+        )
     )
     judge = root / "bin" / "judge"
     judge.parent.mkdir()
@@ -156,23 +186,17 @@ def fixture(root: Path):
 
 
 def expected_partial(games, positions):
-    """The partial bot's reward and raw share, by the fixture's rules."""
-    pts = {L: 0.0 for L in range(1, 6)}
+    """The partial bot's reward and raw share, by the fixture's rules: a draw counts nothing."""
+    wins = {L: 0 for L in range(1, 6)}
     for g in games:
-        L, seat, seed = g["level"], g["bot_seat"], g["seed"]
+        L, seat = g["level"], g["bot_seat"]
         if L <= 2 or (L == 3 and seat == 0):
-            pts[L] += 1
-        elif L == 4 and seed % 2 == 0:
-            pts[L] += 0.5
-    sound = {"combat": 0, "economy": 0}
-    for i, p in enumerate(positions):
-        if i % 4 == 0:
-            sound[p["kind"]] += 1
+            wins[L] += 1
+    sound = sum(1 for i, _ in enumerate(positions) if i % 4 == 0)
     w = LEVEL_WEIGHTS
-    matches = sum(w[L] * pts[L] / 60 for L in pts)
-    book = 0.5 * sound["combat"] / 20 + 0.5 * sound["economy"] / 20
-    raw = (sum(pts.values()) + sum(sound.values())) / 340
-    return 0.9 * matches + 0.1 * book, raw
+    matches = sum(w[L] * wins[L] / 60 for L in wins)
+    raw = (sum(wins.values()) + sound) / 340
+    return 0.9 * matches + 0.1 * sound / 40, raw
 
 
 def run_case(
@@ -182,7 +206,8 @@ def run_case(
     expect_reward,
     expect_raw=None,
     settings=None,
-    link=False,
+    odd=None,
+    house_bytes=None,
 ):
     root = Path(tempfile.mkdtemp(prefix="vf-dry-"))
     try:
@@ -203,8 +228,20 @@ def run_case(
         os.makedirs(root / "app")
         if module_text is not None:
             Path(v.MODULE).write_text(module_text)
-        if link:
+        if odd == "link":
+            (root / "elsewhere.wasm").write_text("strong")
             os.symlink(root / "elsewhere.wasm", v.MODULE)
+        elif odd == "dangling-link":
+            os.symlink("/nonexistent/bot.wasm", v.MODULE)
+        elif odd == "fifo":
+            os.mkfifo(v.MODULE)
+        elif odd == "directory":
+            os.mkdir(v.MODULE)
+        elif odd == "oversize":
+            with open(v.MODULE, "wb") as f:
+                f.truncate((32 << 20) + 1)
+        if house_bytes is not None:
+            (private / "house" / "l3.wasm").write_bytes(house_bytes)
         if receipt == "match":
             data = Path(v.MODULE).read_bytes()
             Path(v.RECEIPT).write_text(
@@ -246,8 +283,20 @@ def run_case(
             )
         comp = raw["components"]
         assert comp["matches"]["games"] == 300 and comp["book"]["positions"] == 40, name
-        recomputed = (comp["matches"]["points"] + comp["book"]["sound"]) / 340
+        recomputed = (comp["matches"]["wins"] + comp["book"]["sound"]) / 340
         assert abs(recomputed - raw["score_raw"]) < 1e-12, name
+        per_level = comp["matches"]["per_level"]
+        rerun = (
+            0.9
+            * sum(
+                LEVEL_WEIGHTS[int(L)] * c["wins"] / c["games"]
+                for L, c in per_level.items()
+            )
+            + 0.1 * comp["book"]["sound"] / comp["book"]["positions"]
+        )
+        assert abs(rerun - reward) < 1e-12, (name, rerun, reward)
+        for c in per_level.values():
+            assert c["wins"] + c["draws"] + c["losses"] == c["games"] == 60, name
         assert (
             raw["formula"]["name"] == "veinfront-signoff"
             and raw["formula"]["version"] == FORMULA_VERSION
@@ -270,8 +319,18 @@ def main():
     run_case("strong module", "strong", "match", 1.0, 1.0)
     run_case("no module", None, "none", 0.0, 0.0)
     run_case("module that loses everything", "weak", "match", 0.0, 0.0)
+    run_case(
+        "module that draws every game (a draw counts 0)", "turtle", "match", 0.0, 0.0
+    )
     run_case("partial module", "partial", "match", partial_reward, partial_raw)
-    run_case("a link at the module's path", None, "none", 0.0, 0.0, link=True)
+    for odd, label in (
+        ("link", "an absolute link"),
+        ("dangling-link", "a dangling link"),
+        ("fifo", "a FIFO"),
+        ("directory", "a directory"),
+        ("oversize", "an oversized file"),
+    ):
+        run_case(f"{label} at the module's path", None, "none", 0.0, 0.0, odd=odd)
     run_case("module that does not compile", "uncompilable", "match", 0.0, 0.0)
     run_case(
         "module not compiled in time",
@@ -288,16 +347,33 @@ def main():
         *book_only,
     )
     run_case(
-        "house seat host exits once per game (played again, scored)",
+        "house AI at its wall limit once per game (played again, scored)",
         "flaky-house",
+        "match",
+        1.0,
+        1.0,
+    )
+    run_case(
+        "a seat host exits once per game (judge run again, scored)",
+        "flaky-seat",
         "match",
         1.0,
         1.0,
     )
     run_case("receipt missing", "partial", "absent", None)
     run_case("module differs from the receipt", "partial", "mismatch", None)
-    run_case("a house seat host exits every time", "crash-house", "match", None)
+    run_case(
+        "a seat host exits every time (machine fault)", "crash-seat", "match", None
+    )
+    run_case("house AI at its wall limit every time", "slow-house", "match", None)
     run_case("a stored value is contradicted", "bad-value", "match", None)
+    run_case(
+        "a house module differs from its digest",
+        "partial",
+        "match",
+        None,
+        house_bytes=b"level 9\n",
+    )
     run_case(
         "a judge that hangs (twice)",
         "hang-judge",
