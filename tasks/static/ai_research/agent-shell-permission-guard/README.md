@@ -297,3 +297,28 @@ observed stream ordering only. They do not date unobserved kernel bytes or
 prove native deadlines, isolation or capacity. Numeric decoding and control-ref
 association reconciliation, the complete semantic/reference/difficulty work,
 exact-source image build and four platform baselines remain open.
+
+The public client now derives response association from the request, rejects
+observed output before the request terminator, and keeps semantic mismatches
+separate from fatal transport failures. The example runner retains fixed
+denominators and reports per-control classes. Optional public dependency files
+bind their conversation by SHA-256; absent metadata stays unknown rather than
+inventing empty dependency sets. Cleanup failures remain local errors.
+
+Three independent Codex models accepted the explicit JSON number contract.
+Integers and fraction/exponent tokens remain separate kinds, exact values
+compare without binary-float rounding, and canonical sizes use normalized
+scientific notation for the latter kind. Two different Codex reviewers accepted
+the integrated public wording and response-path repair. Iterative parsing,
+rendering and comparison preserve deeply nested valid response values.
+
+All 53 client mocks passed in 0.074 seconds (0.177 seconds wrapper time,
+0.139 seconds child CPU and 76.9 MB peak resident memory). The run prohibited
+real process, signal and socket operations through an audit hook; source hashes
+were unchanged. A subsequent test-comment correction preserves the complete
+executed AST. These checks supplement the separate 111 verifier checks above.
+The raw-request routing helper still has a host recursion limitation; its repair
+is in progress. Protected verifier numeric and request-reference parity,
+public dependency truth, reference agreement, complete semantics, measured
+difficulty, native isolation/capacity, exact-source separate grading build and
+the four platform baselines remain open.

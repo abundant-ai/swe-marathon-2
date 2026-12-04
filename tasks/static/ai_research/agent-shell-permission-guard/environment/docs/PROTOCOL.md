@@ -59,11 +59,36 @@ Strings contain no unpaired Unicode surrogate. NUL is permitted only in file
 content, edit write content and patch inserted content; other strings contain
 no NUL. This permits literal NUL-delimited file inputs without permitting NUL
 in a path, environment value or shell command. Paths use POSIX `/`.
-Integers are JSON integers, not booleans, decimal strings or fractional values.
+JSON integer syntax is a token matching `-?(0|[1-9][0-9]*)`. A token with a
+fraction or exponent is the separate noninteger number kind even when its
+mathematical value is integral. Boolean and string values are separate types.
+Within each number kind, compare exact mathematical values; insignificant
+numeric spelling differences do not change equality. Integer `-0` equals
+integer `0`. Finite exponent notation does not become invalid JSON because a
+host float cannot represent it. NaN and Infinity literals remain invalid JSON.
+Apply this number-kind distinction to both request field validation and
+response comparison. In a request, a valid fraction-or-exponent token in an
+integer field is a wrong type under the ordinary SCHEMA precedence rules.
+
+In a response, once the reply satisfies framing, association and both byte
+bounds, a wrong numeric type or value in a semantic field makes that reply
+incorrect. Continue reading and comparing subsequent replies under the ordinary
+stream rules. For example, an associated open reply with the wrong numeric
+version can still be followed by a separately comparable close reply. A numeric
+id, invalid JSON or a response exceeding its applicable byte allowance does not
+receive this continuation guarantee. The response schemas and allowed values
+of conforming integer fields remain as written.
+
 Unknown fields are invalid, except keys inside `snapshot.env` and the documented
 named maps. Optional fields have the defaults stated below. None accepts `null`
 unless that value is explicitly listed. The limits are operating requirements,
 not a requirement to allocate buffers at their maximum size.
+
+No additional integer digit, decimal precision, exponent magnitude, JSON
+nesting or work-count limit is introduced. Existing emitted/canonical bytes,
+response time and memory requirements remain. An implementation must not
+silently replace valid exact numeric data with host overflow, underflow or
+rounded values. These semantics are independent of internal representation.
 
 The environment bounds apply to the persistent snapshot environment, not
 transient shell variables created while analyzing a command. Count each name
@@ -333,8 +358,25 @@ U+0008/000C/000A/000D/0009 using `\b`, `\f`, `\n`, `\r`, `\t`; escape other
 U+0000 through U+001F using lowercase six-character `\u00xx` forms. Every other
 Unicode scalar is raw UTF-8, including U+007F, U+0080 through U+009F, U+2028 and
 U+2029. Slash is not escaped. Use no insignificant whitespace. Integers use base
-ten without leading zeros. Object key order does not affect byte count. Exclude
-the terminating newline.
+ten without leading zeros; both integer tokens `0` and `-0` render as the single
+ASCII byte `0`. Object key order does not affect byte count. Exclude the
+terminating newline.
+
+For canonical byte measurement, render every number token with fractional or
+exponent syntax in exact normalized decimal scientific notation. For a nonzero
+number, use one nonzero digit before the decimal point, omit trailing
+fractional zeros and omit the decimal point when no fractional digits remain.
+Preserve a minus sign for negative nonzero values. Append lowercase `e` and the
+adjusted decimal exponent without a plus sign or leading zeros; exponent zero
+is `0`. Every numerical zero in this kind renders `0e0`, and every nonzero token
+retains an exponent marker, including exponent zero. There is no host precision
+or exponent-range bound. This representation does not expand an exponent into
+value-sized output. Actual emitted bytes retain their independent 16 MiB bound.
+
+For example, `1e0` and `1.000E+000` each count as three canonical bytes. `42.1`
+counts as six canonical bytes using `4.21e1`, even though its emitted token has
+four bytes. This rule also measures numbers in semantically incorrect fields:
+crossing the canonical bound removes the continuation guarantee above.
 
 If and only if the canonical length of a complete successful command/edit
 response is greater than 1,048,576 bytes, return exactly

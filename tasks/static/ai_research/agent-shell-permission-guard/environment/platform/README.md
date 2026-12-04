@@ -27,3 +27,19 @@ parallel requests and responses arrays. Requests are objects, or raw UTF-8 lines
 without LF for malformed-input examples. The client appends exactly one LF.
 All response fields and JSON types are compared exactly. The tool reports the
 nine control classes separately and their equally weighted control factor.
+
+The client rejects response bytes observed before it has sent the request's LF,
+extra or unsolicited output, invalid envelopes, and wrong request associations.
+Other mismatched response fields are reported without ending the conversation.
+It observes final output for a bounded interval and cleans up its direct child;
+this local helper does not establish process isolation or rule out later output.
+The LF-appending input interface cannot send malformed binary UTF-8 or an
+unterminated input fragment.
+
+Optional [dependency files](PUBLIC-DEPENDENCIES.md) describe which later
+assessments depend on a successful control. The caller supplies both expected
+responses and dependency declarations. Missing declarations are reported as
+unknown. The tool reports agreement with those supplied values, not their truth
+or a task reward. Exit status 0 means complete agreement with all nine control
+classes represented; 1 means a mismatch or transport failure; 2 means a local
+input, cleanup or incomplete-class error.
