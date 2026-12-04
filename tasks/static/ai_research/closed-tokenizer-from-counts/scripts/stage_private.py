@@ -12,6 +12,8 @@ copies:
                                              -> tests/private/oracle/
 - the v2 counter and its tables              -> solution/counter/
 - the count service's source                 -> solution/service/countd.py
+- the published v1 counter                   -> checks/private/counter_v1.py (for the sample
+                                                gates of checks/dry_run.py; never bundled)
 
 The working image holds the service and the counter as bytecode only; solution/ holds their
 readable source, and scripts/package.py checks that each compiles to the shipped bytecode byte
@@ -92,7 +94,9 @@ def main(private: str) -> int:
     shutil.copy(tables, counter / "v2.tables")
     source = fresh(TASK / "solution" / "service")
     shutil.copy(priv / "vendor" / "countd.py", source / "countd.py")
-    print("staged", kit, service, private_tests, counter, source)
+    gates = fresh(TASK / "checks" / "private")
+    shutil.copy(tok / "counter_v1.py", gates / "counter_v1.py")
+    print("staged", kit, service, private_tests, counter, source, gates)
     return 0
 
 

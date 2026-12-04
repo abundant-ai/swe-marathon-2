@@ -1,8 +1,12 @@
 #!/bin/sh
 # Keeps the vendor's count service running under the vendor account; it restarts within a second
 # if it ever stops. The service keeps its quota ledger under /opt/vendor/state across restarts.
+# It starts with an empty environment except for PYTHONMALLOC=malloc, so that Python takes its
+# memory from the C allocator, which the service tunes to keep what it has; -s and an empty
+# environment keep every user and site path out.
 while :; do
     /usr/bin/setpriv --reuid=vendor --regid=vendor --clear-groups --inh-caps=-all --no-new-privs \
-        /usr/local/bin/python3 -I -B /opt/vendor/countd.pyc > /dev/null 2>&1 < /dev/null
+        /usr/bin/env -i PYTHONMALLOC=malloc /usr/local/bin/python3 -s -B /opt/vendor/countd.pyc \
+        > /dev/null 2>&1 < /dev/null
     /bin/sleep 1
 done

@@ -1,9 +1,10 @@
 # The checking machine: the same base system and Python 3.12 with the regex module as the working
-# machine, glibc and libstdc++ for compiled counters, the account `cand` the counter runs as, the
-# request sample with its expected counts, and the checking program. No network.
+# machine, glibc, libstdc++ and the GCC runtime libraries (OpenMP, atomics, quad precision) for
+# compiled counters, the account `cand` the counter runs as, the request sample with its expected
+# counts, and the checking program. No network.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends libstdc++6 libgcc-s1 util-linux procps \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends libstdc++6 libgcc-s1 libgomp1 libatomic1 libquadmath0 util-linux procps \
     && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:ab4a0c5cd3df4b93841ba4a419a5438b2a4c78a4e418682fc674e3f50d56b857 \
     https://files.pythonhosted.org/packages/46/c2/59c5b6cf4b762d80de04cf60f2d0deba1da2f4172a91c41eaee8933080a8/regex-2026.11.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl \

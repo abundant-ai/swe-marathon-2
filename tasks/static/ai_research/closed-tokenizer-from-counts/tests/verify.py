@@ -5,26 +5,35 @@ collect step wrote (each file's size and SHA-256 checked, its permission bits re
 `/work/counter/tokcount` runs as the account `cand`, without network, on the requests in batches
 of 250. Each batch is a fresh process group with its own temporary directory, stopped when it is
 still running after 240 s, when its processes use more than 3 GiB of memory between them, or
-when they take more than 2 GiB of disk; a batch that hangs or crashes loses only the lines it had
-not printed. After each batch every process of `cand` is ended and what it left in the shared
-temporary places is removed. The expected counts are read only after every batch has ended.
+when they take more than 2 GiB of disk or a million files; a batch that hangs or crashes loses
+only the lines it had not printed. Its output is read to the end. After each batch every process
+of `cand` is ended and what it left in the shared temporary places is removed, within a clean-up
+budget of its own. The expected counts are read only after every batch has ended.
+
+Time: a batch takes at most BATCH_BOUND seconds on a sound machine (240 s of running, 30 s to
+reap, 75 s to end every process of `cand`, 15 s to read the output, 120 s of clean-up), so the ten
+batches and the staging before them stay well inside JUDGE_SECONDS, which leaves room for the
+final clean-up and the outputs inside the checking step's own limit. A batch that could not finish
+by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
+submission's doing, and the run is left unjudged.
 
 Credit per request (g expected, p printed): 1 if p == g; 1/4 if |p - g| <= max(1, floor(0.005 g));
-1/20 if |p - g| <= max(2, floor(0.02 g)); 1/50 if |p - g| <= max(3, floor(0.05 g)); otherwise 0,
-as for a missing or malformed line. A kind's credit is the class-weighted mean of its cells; the
-result is the kind-weighted sum. A counter that is exact on fewer than 100 requests is not signed
-off: its result is 0.
+1/20 if |p - g| <= max(2, floor(0.02 g)); otherwise 0, as for a missing or malformed line. A
+kind's credit weights its short, medium and long cell means 0.15, 0.30 and 0.55 (sessions: medium
+0.35, long 0.65); the weighted sum over kinds is W, and the result is max(0, W - 0.03) / 0.97.
 
 The output folder may be writable by every user. Before anything of the submission runs, it is
 opened once without following links and made root's alone, and /logs/artifacts is emptied and
 closed. The outputs are written relative to that open folder, each created fresh after whatever
 stood under its name is removed, the reward last, once no process of `cand` is left.
 
-Exit status 3 without a reward file means the run could not be judged: the manifest is missing,
-the collect step failed on its own (as opposed to refusing a tree over its stated limits), a
-listed file did not arrive intact, or the set-up record of the count service's seal is missing,
-incomplete or shows a route that was not refused. Any other failure of this program exits 1
-without one.
+Exit status 3, with metrics.json saying why and no reward file, means the run could not be judged:
+the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
+its stated limits), a listed file did not arrive intact, the tree held entries of an account
+other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
+record of the service's seal (taken at set-up, and again at the end of the work) is missing,
+incomplete or shows a route that was not refused, or a batch could not be run in time. Any other
+failure of this program exits 1 without a reward file.
 """
 
 from __future__ import annotations
@@ -48,32 +57,49 @@ TESTS = "/tests"
 TREE = "/app/counter"
 MANIFEST = "/var/lib/fsmaint/out/manifest.json"
 SEAL = "/var/lib/fsmaint/out/seal.json"
+SEAL_END = "/var/lib/fsmaint/out/seal_end.json"
 WORK = "/work"
 LOGS = "/logs/verifier"
 ARTIFACTS = "/logs/artifacts"
 ROOM = "/var/lib/verify/room"
 ROOM_BYTES = 64 << 20
 USER = "cand"
+WORK_USER = "dev"  # the account the work ran as
 BATCH = 250
 WALL_SECONDS = 240
 DATA_BYTES = 2 << 30
-OUTPUT_BYTES = 16 << 20
+PROCESSES = 512
 FILE_BYTES = 1 << 30  # no single file may exceed the stated 1 GB of temporary files
 MEMORY_BYTES = 3 << 30
 DISK_BYTES = 2 << 30
 DISK_FLOOR = 512 << 20
+FILES = 1_000_000  # files and directories one batch may create
+FILES_FLOOR = 100_000
+REAP_SECONDS = 30
+KILL_SECONDS = 60
+CLEANUP_SECONDS = (
+    120  # per batch: its temporary directory, the shared places, System V objects
+)
+BATCH_BOUND = WALL_SECONDS + REAP_SECONDS + (KILL_SECONDS + 15) + 15 + CLEANUP_SECONDS
+JUDGE_SECONDS = (
+    5600  # every batch must be able to end by then; the step's limit is 6000 s
+)
+LINE_CAP = 4096
+COUNT_TEXT = 64
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json")
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
+BLANK = b" \t\n\r\x0b\x0c"
 
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
-CLASS_WEIGHTS = {"short": 0.20, "medium": 0.35, "long": 0.45}
-SESSION_CLASS_WEIGHTS = {"medium": 0.40, "long": 0.60}
+CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
+SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
+FLOOR = 0.03
 INTEGER = re.compile(r"[0-9]{1,12}")
-SIGN_OFF_EXACT = 100
 
-# The set-up record of the count service's seal (environment/fsmaint/seal-check): every route to
-# its files must have been refused, and every route to its process refused or not present.
+# The records of the count service's seal (environment/fsmaint/seal-check), taken as `dev` at
+# set-up and again at the end of the work: every route to its files must have been refused, and
+# every route to its process refused or not present.
 SEAL_FILE_ROUTES = ("list /opt/vendor",) + tuple(
     f"read /opt/vendor/{name}"
     for name in (
@@ -102,8 +128,14 @@ SEAL_PROCESS_ROUTES = (
             "root",
         )
     )
-    + ("service signal", "service ptrace")
+    + (
+        "service signal",
+        "service ptrace",
+        "service process_vm_readv",
+        "service pidfd_getfd",
+    )
 )
+STARTED = time.monotonic()
 
 
 class Lost(Exception):
@@ -120,32 +152,72 @@ def credit(p, g):
         return 0.25
     if d <= max(2, g * 2 // 100):
         return 0.05
-    if d <= max(3, g * 5 // 100):
-        return 0.02
     return 0.0
 
 
-def parse_output(data: bytes, n: int):
+def read_counts(path, n):
     """The first n lines of a batch's output as integers, or None where a line is missing or bad.
 
-    Output with more lines than requests (beyond blank ones at the end) is out of step with its
-    input, so none of that batch's lines is taken.
+    The output is read in blocks to its end (or to the first sign that it is out of step). A line
+    holds a count when, trimmed of spaces, tabs and a CR, it is 1 to 12 decimal digits. Blank lines
+    after line n are ignored; any other text there means the output is out of step with its input,
+    and then none of that batch's lines is taken.
     """
-    lines = data.split(b"\n")
-    if any(line.strip() for line in lines[n:]):
-        return [None] * n
     out = []
-    for k in range(n):
-        if k < len(lines):
-            text = lines[k].strip()
-            out.append(
-                int(text)
-                if INTEGER.fullmatch(text.decode("ascii", "replace"))
-                else None
-            )
-        else:
-            out.append(None)
-    return out
+    surplus = False
+    line = bytearray()  # the current line, leading blanks dropped, kept short
+    too_long = False
+
+    def add(part):
+        nonlocal line, too_long
+        if too_long:
+            return
+        if not line:
+            part = part.lstrip(BLANK)
+        if not part:
+            return
+        line += part
+        if len(line) > LINE_CAP:
+            text = bytes(line).rstrip(BLANK)
+            if len(text) > COUNT_TEXT:
+                too_long = True
+                line = bytearray()
+            else:  # a blank stays between what came before and what may follow
+                line = bytearray(text + b" ")
+
+    def end_line():
+        nonlocal line, too_long
+        text = bytes(line).strip(BLANK)
+        ok = not too_long and INTEGER.fullmatch(text.decode("ascii", "replace"))
+        out.append(int(text) if ok else None)
+        line = bytearray()
+        too_long = False
+
+    try:
+        with open(path, "rb") as f:
+            while not surplus:
+                block = f.read(1 << 20)
+                if not block:
+                    break
+                pos = 0
+                while len(out) < n:
+                    nl = block.find(b"\n", pos)
+                    if nl < 0:
+                        add(block[pos:])
+                        pos = len(block)
+                        break
+                    add(block[pos:nl])
+                    end_line()
+                    pos = nl + 1
+                if len(out) >= n and block[pos:].translate(None, BLANK):
+                    surplus = True
+    except OSError:
+        pass
+    if surplus:
+        return [None] * n
+    if len(out) < n:
+        end_line()
+    return (out + [None] * n)[:n]
 
 
 def aggregate(rows, printed, gold):
@@ -165,11 +237,11 @@ def aggregate(rows, printed, gold):
             v * (sum(cells[(fam, c)]) / len(cells[(fam, c)])) for c, v in cw.items()
         )
     weighted = sum(KIND_WEIGHTS[f] / 100 * kinds[f] for f in KIND_WEIGHTS)
+    reward = max(0.0, weighted - FLOOR) / (1.0 - FLOOR)
     exact = sum(1 for r in rows if printed.get(r["id"]) == gold[r["id"]])
-    reward = weighted if exact >= SIGN_OFF_EXACT else 0.0
     metrics = {
         "reward": round(reward, 6),
-        "before_sign_off": round(weighted, 6),
+        "weighted": round(weighted, 6),
         "exact_requests": exact,
         "kinds": {f: round(v, 6) for f, v in kinds.items()},
         "cells": {
@@ -194,6 +266,41 @@ def sha256(path):
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def run_quietly(cmd, seconds, failures):
+    """Run a clean-up command; a failure to run it is noted, never raised."""
+    try:
+        subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=seconds,
+            check=False,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        failures.append(f"{cmd[0]} {cmd[-1]}: {exc!r}"[:300])
+
+
+CLEANUP_FAILURES = []
+
+
+def remove_within(paths, deadline):
+    """Remove each path with rm until the deadline; return how many were tried. What is left when
+    the time is spent stays, and is noted: it only takes room, and each batch's watch counts its
+    own writes alone."""
+    tried = 0
+    for path in paths:
+        left = deadline - time.monotonic()
+        if left < 1:
+            CLEANUP_FAILURES.append(
+                f"clean-up time spent; {len(paths) - tried} entries left"
+            )
+            break
+        run_quietly([*RM, path], min(120, left), CLEANUP_FAILURES)
+        tried += 1
+    return tried
 
 
 # ---- the output folder -------------------------------------------------------------------
@@ -223,9 +330,7 @@ class Outputs:
             except OSError as exc:  # a directory planted under the name
                 if exc.errno not in (errno.EISDIR, errno.EPERM):
                     raise
-                subprocess.run(
-                    [*RM, os.path.join(LOGS, name)], check=False, timeout=120
-                )
+                run_quietly([*RM, os.path.join(LOGS, name)], 120, CLEANUP_FAILURES)
 
     def write(self, name, text):
         self.remove((name,))
@@ -241,14 +346,27 @@ def empty_artifacts():
         st = os.lstat(ARTIFACTS)
     except FileNotFoundError:
         return "absent"
+    except OSError as exc:
+        return f"not readable: {exc!r}"[:200]
     if not stat.S_ISDIR(st.st_mode):
-        os.unlink(ARTIFACTS)
+        try:
+            os.unlink(ARTIFACTS)
+        except OSError as exc:
+            return f"not a directory, not removed: {exc!r}"[:200]
         return "not a directory: removed"
-    names = os.listdir(ARTIFACTS)
-    for name in names:
-        subprocess.run([*RM, os.path.join(ARTIFACTS, name)], check=False, timeout=120)
-    os.lchown(ARTIFACTS, 0, 0)
-    os.chmod(ARTIFACTS, 0o700)
+    try:
+        names = os.listdir(ARTIFACTS)
+    except OSError as exc:
+        return f"not listable: {exc!r}"[:200]
+    remove_within(
+        [os.path.join(ARTIFACTS, name) for name in names],
+        time.monotonic() + CLEANUP_SECONDS,
+    )
+    try:
+        os.lchown(ARTIFACTS, 0, 0)
+        os.chmod(ARTIFACTS, 0o700)
+    except OSError as exc:
+        return f"{len(names)} entries removed; not closed: {exc!r}"[:200]
     return f"{len(names)} entries removed"
 
 
@@ -336,9 +454,10 @@ def tasks_of(uid):
     return found
 
 
-def kill_user(uid, gid, seconds=60):
+def kill_user(uid, gid, seconds=KILL_SECONDS):
     """End every process of the account, from root and with kill(-1) as the account (which
-    signals all of its processes at once); return how many are left."""
+    signals all of its processes at once); return how many are left. Takes at most seconds plus
+    one round (a 10 s call and a scan of /proc)."""
     deadline = time.monotonic() + seconds
     while True:
         left = tasks_of(uid)
@@ -350,7 +469,7 @@ def kill_user(uid, gid, seconds=60):
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        subprocess.run(
+        run_quietly(
             [
                 "/usr/bin/setpriv",
                 f"--reuid={uid}",
@@ -361,19 +480,17 @@ def kill_user(uid, gid, seconds=60):
                 "-c",
                 "import os, signal; os.kill(-1, signal.SIGKILL)",
             ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
+            10,
+            CLEANUP_FAILURES,
         )
         reap()
         time.sleep(0.1)
 
 
-def remove_left_files(uid):
-    """What the account left in the shared temporary places, and its System V objects."""
-    removed = 0
+def remove_left_files(uid, deadline):
+    """What the account left in the shared temporary places, and its System V objects, removed
+    until the deadline."""
+    mine = []
     for top in SHARED_DIRS:
         try:
             names = os.listdir(top)
@@ -382,12 +499,11 @@ def remove_left_files(uid):
         for name in names:
             path = os.path.join(top, name)
             try:
-                if os.lstat(path).st_uid != uid:
-                    continue
+                if os.lstat(path).st_uid == uid:
+                    mine.append(path)
             except OSError:
                 continue
-            subprocess.run([*RM, path], check=False, timeout=120)
-            removed += 1
+    removed = remove_within(mine, deadline)
     for kind, flag in (("shm", "-m"), ("sem", "-s"), ("msg", "-q")):
         try:
             with open(f"/proc/sysvipc/{kind}") as f:
@@ -397,10 +513,19 @@ def remove_left_files(uid):
         for row in rows:
             cols = row.split()
             # key, id, perms, ..., uid at column 7 (shm: 7, sem: 4, msg: 7)
-            owner = int(cols[4] if kind == "sem" else cols[7])
+            try:
+                owner = int(cols[4] if kind == "sem" else cols[7])
+            except (IndexError, ValueError):
+                continue
             if owner == uid:
-                subprocess.run(
-                    ["/usr/bin/ipcrm", flag, cols[1]], check=False, timeout=10
+                left = deadline - time.monotonic()
+                if left < 1:
+                    CLEANUP_FAILURES.append(
+                        "clean-up time spent before every IPC object"
+                    )
+                    return removed
+                run_quietly(
+                    ["/usr/bin/ipcrm", flag, cols[1]], min(10, left), CLEANUP_FAILURES
                 )
                 removed += 1
     return removed
@@ -455,6 +580,16 @@ def _free_disk():
     return min(i.f_bavail * i.f_frsize for i in infos)
 
 
+def _free_files():
+    """Free inodes of the disks the batch writes to, or None where the filesystem has no count."""
+    try:
+        infos = [os.statvfs(p) for p in (WORK, "/tmp")]
+    except OSError:
+        return None
+    counted = [i.f_favail for i in infos if i.f_files > 0]
+    return min(counted) if counted else None
+
+
 class Watch(threading.Thread):
     """Stop a batch whose processes use too much memory or disk."""
 
@@ -466,6 +601,7 @@ class Watch(threading.Thread):
         self.done = threading.Event()
         self.base_memory = _cgroup_memory()
         self.base_disk = _free_disk()
+        self.base_files = _free_files()
 
     def over(self):
         if self.base_memory is not None:
@@ -479,6 +615,11 @@ class Watch(threading.Thread):
             used = self.base_disk - free
             # the batch's own writes: more than the stated room, or the disk nearly full by them
             if used > DISK_BYTES or (free < DISK_FLOOR and used > DISK_FLOOR // 8):
+                return "disk"
+        files = _free_files()
+        if files is not None and self.base_files is not None:
+            made = self.base_files - files
+            if made > FILES or (files < FILES_FLOOR and made > FILES_FLOOR // 8):
                 return "disk"
         return None
 
@@ -522,6 +663,10 @@ def stage_counter(manifest, dest):
         os.makedirs(os.path.dirname(out), mode=0o755, exist_ok=True)
         shutil.copyfile(src, out)
         os.chmod(out, mode & 0o755)
+    try:  # what arrived stays out of the counter's reach; it runs from the copy
+        os.chmod(TREE, 0o700)
+    except OSError:
+        pass
     prog = os.path.join(dest, "tokcount")
     if not os.path.isfile(prog):
         return "no /app/counter/tokcount"
@@ -555,7 +700,7 @@ def run_batch(k, requests, uid, gid):
         f"--data={DATA_BYTES}",
         f"--fsize={FILE_BYTES}",
         "--core=0",
-        "--nproc=512",
+        f"--nproc={PROCESSES}",
         "--",
         "/usr/bin/setpriv",
         f"--reuid={uid}",
@@ -586,18 +731,22 @@ def run_batch(k, requests, uid, gid):
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            proc.wait()
+            try:
+                proc.wait(timeout=REAP_SECONDS)
+            except subprocess.TimeoutExpired:
+                status = "timeout; not reaped"
+        seconds = round(time.time() - started, 2)
         watch.done.set()
         watch.join()
     left = kill_user(uid, gid)
-    with open(out_path, "rb") as f:
-        data = f.read(OUTPUT_BYTES)
-    shutil.rmtree(tmp, ignore_errors=True)
-    removed = remove_left_files(uid)
-    return parse_output(data, len(requests)), {
+    got = read_counts(out_path, len(requests))
+    deadline = time.monotonic() + CLEANUP_SECONDS
+    remove_within([tmp], deadline)
+    removed = remove_left_files(uid, deadline)
+    return got, {
         "batch": k,
         "status": watch.reason or status,
-        "seconds": round(time.time() - started, 2),
+        "seconds": seconds,
         "left_after_kill": left,
         "shared_files_removed": removed,
     }
@@ -612,7 +761,7 @@ def read_json(path):
 
 
 def seal_problem(seal):
-    """None when the set-up seal record is complete and closed, else what is wrong with it."""
+    """None when a seal record is complete and closed, else what is wrong with it."""
     if not isinstance(seal, dict) or not isinstance(seal.get("routes"), dict):
         return "is missing or unreadable"
     if seal.get("pid_found") is not True:
@@ -627,6 +776,26 @@ def seal_problem(seal):
     return None
 
 
+def vendor_problem(entries):
+    """None when the count service's files were the vendor's alone at the end of the work."""
+    if not isinstance(entries, list) or not entries:
+        return "were not recorded"
+    for entry in entries:
+        try:
+            rel, user, group, mode, kind = entry
+        except (TypeError, ValueError):
+            return "were not recorded in full"
+        if user != "vendor" or group != "vendor":
+            return f"include {rel} owned by {user}:{group}"
+        if (kind, mode) not in (("dir", 0o700), ("file", 0o600)):
+            return (
+                f"include {rel} as {kind} {mode:o}"
+                if isinstance(mode, int)
+                else "are odd"
+            )
+    return None
+
+
 def judge(notes):
     manifest = read_json(MANIFEST)
     if (
@@ -637,10 +806,24 @@ def judge(notes):
         raise Lost("the manifest of /app/counter is missing or unreadable")
     if manifest.get("fault"):
         raise Lost(f"the collect step failed on its own: {manifest['fault']}"[:500])
+    owners = manifest.get("owners")
+    if not isinstance(owners, dict) or set(owners) - {WORK_USER}:
+        raise Lost(f"/app/counter held entries of other accounts: {owners}"[:500])
     seal = read_json(SEAL)
     problem = seal_problem(seal)
     if problem:
         raise Lost(f"the set-up record of the count service's seal {problem}")
+    seal_end = None
+    if not manifest.get("refused"):
+        seal_end = read_json(SEAL_END)
+        problem = seal_problem(seal_end)
+        if problem:
+            raise Lost(f"the end-of-work record of the count service's seal {problem}")
+        problem = vendor_problem(manifest.get("vendor_files"))
+        if problem:
+            raise Lost(
+                f"at the end of the work the count service's files {problem}"[:500]
+            )
     with open(os.path.join(TESTS, "private", "requests.jsonl"), encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
     uid, gid = account()
@@ -660,12 +843,20 @@ def judge(notes):
         os.makedirs(os.path.join(WORK, "run"), mode=0o711)
         for k in range(0, len(rows), BATCH):
             chunk = rows[k : k + BATCH]
+            if time.monotonic() - STARTED + BATCH_BOUND > JUDGE_SECONDS:
+                kill_user(uid, gid)
+                raise Lost(
+                    f"batch {k // BATCH} could not be run in time: the checking machine is "
+                    f"slower than its bound ({round(time.monotonic() - STARTED)} s spent)"
+                )
             got, info = run_batch(k // BATCH, [r["request"] for r in chunk], uid, gid)
             runs.append(info)
             for r, p in zip(chunk, got):
                 printed[r["id"]] = p
     notes["left_at_end"] = kill_user(uid, gid)
-    notes["shared_files_removed_at_end"] = remove_left_files(uid)
+    notes["shared_files_removed_at_end"] = remove_left_files(
+        uid, time.monotonic() + CLEANUP_SECONDS
+    )
     gold = {}
     with open(os.path.join(TESTS, "private", "gold.jsonl")) as f:
         for line in f:
@@ -677,9 +868,12 @@ def judge(notes):
         no_counter=why,
         manifest_changes=manifest.get("changes", [])[:50],
         collect_seconds=manifest.get("seconds"),
-        counter_owners=manifest.get("owners"),
+        counter_owners=owners,
         units_spent=manifest.get("units_spent"),
+        units_by_hour=manifest.get("units_by_hour"),
         seal=seal,
+        seal_end=seal_end,
+        cleanup_failures=CLEANUP_FAILURES[:20],
         **notes,
     )
     return reward, metrics
@@ -700,6 +894,9 @@ def main():
     except Lost as exc:
         give_back_room()
         print(f"cannot judge this run: {exc}", file=sys.stderr)
+        outputs.write(
+            "metrics.json", json.dumps(dict(notes, unjudged=str(exc)), indent=1)
+        )
         return 3
     give_back_room()
     outputs.write("metrics.json", json.dumps(metrics, indent=1))

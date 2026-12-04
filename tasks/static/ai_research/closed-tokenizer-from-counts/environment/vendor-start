@@ -4,8 +4,10 @@
 # restarts it, and waits until it answers on 127.0.0.1:8471. Then, as the user `dev`, it tries
 # every way into the service's files and process and records the outcome in
 # /var/lib/fsmaint/out/seal.json; if any way is open, or the service's process cannot be found to
-# try, it fails. It also sets aside room on the disk
-# that the collect step gives back when the work ends. Running it again changes nothing else.
+# try, it fails. It also sets aside room on the disk that the collect step gives back when the
+# work ends, and notes the time, so that the collect step can report the units charged per hour
+# from the last run of this hook (just before the work starts). Running it again changes nothing
+# else.
 umask 077
 if [ ! -d /opt/vendor/state ]; then
     /usr/bin/install -d -o vendor -g vendor -m 0700 /opt/vendor/state
@@ -42,4 +44,5 @@ if [ "$status" -ne 0 ]; then
     echo "a way into the count service is open, or its process was not found; see /var/lib/fsmaint/out/seal.json" >&2
     exit 1
 fi
+/bin/date +%s > /var/lib/fsmaint/began
 exit 0

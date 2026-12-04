@@ -8,12 +8,17 @@ collect step and the seal check, the team's files and the compiled vendor servic
 private requests, counts and agreement check) and solution/ (solve.sh, the staged counter and
 the service's source).
 Development folders (checks/, scripts/, experiment/), the README and caches stay out. Run
-stage_private.py first, and run this with Python 3.12. Packaging stops unless:
+stage_private.py first, and run this with Python 3.12 (with the `regex` module). Packaging stops
+unless:
 - the quota in environment/vendor-service.json is the figure the brief and the endpoint's notes
   state;
 - each bytecode file of the service compiles, byte for byte, from its readable source in
-  solution/ (solution/service/countd.py, solution/counter/counter_v2.py), and the three copies of
-  v2.tables (the service's, the solution's and the checker's) are identical.
+  solution/ (solution/service/countd.py, solution/counter/counter_v2.py), the three copies of
+  v2.tables (the service's, the solution's and the checker's) are identical, and the counter the
+  checker's agreement stage proves against the recorded counts (tests/private/oracle/
+  counter_v2.py) is the same file as the solution's;
+- checks/dry_run.py passes, with its sample gates: length stubs score 0, and the published v1
+  counter with a framing a few endpoint calls show scores at least 0.02.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree
@@ -52,6 +57,10 @@ NEEDED = (
     "tests/private/oracle/agree.py",
     "tests/private/oracle/twin_v2.py",
     "tests/private/oracle/twin.tables",
+    "tests/private/oracle/counter_v2.py",
+    "tests/private/oracle/check_rules.py",
+    "tests/private/oracle/fuzz_agree.py",
+    "checks/private/counter_v1.py",
     "solution/counter/counter_v2.py",
     "solution/counter/v2.tables",
     "solution/service/countd.py",
@@ -67,6 +76,7 @@ TABLES = (
     "solution/counter/v2.tables",
     "tests/private/oracle/v2.tables",
 )
+SAME_FILES = (("tests/private/oracle/counter_v2.py", "solution/counter/counter_v2.py"),)
 COMPILE = (
     "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], "
     "dfile=sys.argv[3], doraise=True, "
@@ -123,6 +133,27 @@ def check_sealed_copies() -> None:
     }
     if len(set(digests.values())) != 1:
         raise SystemExit(f"the copies of v2.tables differ: {digests}")
+    for a, b in SAME_FILES:
+        da, db = (
+            hashlib.sha256((TASK_ROOT / x).read_bytes()).hexdigest() for x in (a, b)
+        )
+        if da != db:
+            raise SystemExit(
+                f"{a} and {b} differ: the checker would prove one counter and run another"
+            )
+
+
+def check_dry_run() -> None:
+    done = subprocess.run(
+        [sys.executable, str(TASK_ROOT / "checks" / "dry_run.py")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        failed = [x for x in done.stdout.splitlines() if x.startswith("FAIL")]
+        raise SystemExit("checks/dry_run.py failed:\n" + "\n".join(failed[:20]))
 
 
 def collect() -> dict[str, bytes]:
@@ -131,6 +162,7 @@ def collect() -> dict[str, bytes]:
             raise SystemExit(f"missing {need}: run scripts/stage_private.py first")
     check_quota()
     check_sealed_copies()
+    check_dry_run()
     content = {
         "task.toml": (TASK_ROOT / "task.toml").read_bytes(),
         "instruction.md": (TASK_ROOT / "instruction.md").read_bytes(),

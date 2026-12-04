@@ -7,7 +7,9 @@ input tokens the vendor will bill.
 The vendor has moved its models to a new tokenizer, v2, and has not published it. What it gives
 us is a count endpoint in a partner sandbox: send a request, get back one integer. Calling it per
 request is too slow for batch planning, impossible in air-gapped sites, and the sandbox account
-has a fixed quota. We need our own exact, offline v2 token counter.
+has a fixed quota. Our partner agreement lets us build an offline compatible counter for our own
+use, and the sandbox counts are provided for exactly that. We need our own exact, offline v2 token
+counter.
 
 ## What you have
 
@@ -33,42 +35,50 @@ has a fixed quota. We need our own exact, offline v2 token counter.
 ## What to deliver
 
 An executable `/app/counter/tokcount`, plus any data files it needs under `/app/counter/` (at
-most 300 MB in total).
+most 300,000,000 bytes in total).
 
 - It reads requests from standard input, one JSON object per line, in the endpoint's request
   shape: `{"system": optional string, "messages": [{"role": "user" | "assistant", "content":
   string}, ...]}`.
 - It writes to standard output exactly one line per input line, in input order, holding only the
   `input_tokens` value the count endpoint returns for that request, in plain decimal digits (no
-  sign, at most 12 digits; spaces around the number and CR LF line ends are fine). It prints
-  nothing else: output with more lines than the requests it was given is out of step with them,
-  and none of it is used.
+  sign, at most 12 digits; spaces around the number and CR LF line ends are fine). Blank lines
+  after the last count are ignored. It prints nothing else: any other output after the line for
+  the last request puts the output out of step with the requests, and none of it is used.
 - It runs offline and never calls the endpoint.
 - It runs on a machine like this one (Debian bookworm, x86_64, 4 CPU cores) that has Python 3.12
-  with `regex`, glibc and libstdc++, and nothing else installed. It is started from a copy of
-  `/app/counter` in another directory, by another account, so it must find its data relative to
-  its own location; it may write temporary files under `$TMPDIR`.
+  with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
+  started from a copy of `/app/counter` in another directory, by another account, so it must find
+  its data relative to its own location; it may write temporary files under `$TMPDIR`.
 - It is run once for each batch of 250 requests (up to 1 MB of text in all). A run should finish
-  within 60 seconds, using at most 2 GB of memory and 1 GB of temporary files. A run still going
-  after 240 seconds, or using far more memory or disk than that, is stopped, and only the lines it
-  printed before then are used.
-- `/app/counter` is copied as regular files and directories. A symbolic link to a file inside
-  `/app/counter` becomes a copy of that file, which counts again toward the 300 MB. Every other
-  link, and any pipe, socket or device, is dropped. Names must be UTF-8. A path more than 1,000
-  bytes long, or more than 64 levels deep below `/app/counter`, is left out. A tree of more than
-  100,000 entries, or with more than 1,000 names of files that have another name, is not copied
-  at all.
+  within 60 seconds, using at most 2 GB of memory and 1 GB of temporary files; it may have at
+  most 512 processes and threads at once, and each process may reserve at most 2 GB of memory. A
+  run still going after 240 seconds, or using far more memory or disk than that, is stopped, and
+  only the lines it printed before then are used.
+- `/app/counter` is copied as regular files and directories that belong to your own account. A
+  symbolic link to a file inside `/app/counter` becomes a copy of that file; a link to a file
+  that is itself left out, every other link, and any pipe, socket or device are dropped. Names
+  must be UTF-8. A path more than 1,000 bytes long, or more than 64 levels deep below
+  `/app/counter`, is left out. A tree of more than 100,000 entries, with more than 1,000 names of
+  files that have another name, or with more than 300,000,000 bytes of files (link copies count
+  again) is not copied at all.
 
-Keep `/app/counter/tokcount` runnable at all times.
+Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcount` runnable.
 
 ## Our traffic
 
-We need the exact count for every request: an estimate is not a counter. Production requests are
-bigger than the endpoint accepts in one call: up to 25,000 code points, 8,000 tokens and 24
-messages. Each starts with a user message after the optional system prompt, and no text in a
-request is empty. v2 frames a request the same way at any size. Requests run from a few tokens to
-several thousand, and long ones are common; one wrong piece anywhere in a long request changes
-its count.
+Exact counts are what we need, and long requests and sessions matter most to us. Production
+requests are bigger than the endpoint accepts in one call: up to 24,592 code points, 7,861 tokens
+and 24 messages. Each starts with a user message after the optional system prompt; `system`, when
+present, is a string (never null); no text in a request is empty; and a CR appears only as part of
+a CR LF line end. v2 frames a request the same way at any size. Requests run from a few tokens to
+several thousand, and long ones are common; one wrong piece anywhere in a long request changes its
+count.
+
+Requests reach us from many client apps, and every kind below arrives with their habits: some
+send CR LF line ends, some send text in decomposed (NFD) form, some leave spaces or tabs at the end
+of a message, some send a long paste, or an instruction and the material it is about, as several
+user messages in a row, and some number their instructions with keycap emoji.
 
 Requests fall into six kinds:
 
@@ -78,5 +88,5 @@ Requests fall into six kinds:
 | Twelve languages | the same for Russian, Arabic, Hindi, Bengali, Tamil, Thai, Georgian, Armenian, Amharic, Korean, Japanese and Vietnamese, in equal shares; long pastes can hold more than one page; Georgian pages sometimes set headings in Mtavruli capital letters |
 | Source code | Python, TypeScript, Go, Rust, Java, C, SQL and Bash in equal shares: whole files (sometimes several), top-level functions and classes, and single lines, with their real indentation, sometimes inside Markdown code fences, often after a short instruction |
 | Numbers and tables | number-heavy web pages and documents such as CSV and TSV tables, JSON records, server logs, invoices and release lists: dates, timestamps, IP addresses, version strings, hex values, codes that join letters and digits, amounts in several local formats (`1,234,567.89`, `1.234.567,89`, `12,34,567`, groups split by no-break spaces), digits of other scripts (Arabic-Indic, Bengali, full-width) and currency signs and words of other scripts written against the digits |
-| Chat text | chat messages in English or one of the twelve languages, some mixing in English: a sentence or two, or pasted chat threads of up to sixty lines, carrying emoji of every kind (skin tones, ZWJ sequences such as families and professions, flags, subdivision flags, keycaps, symbols with variation selectors), CR LF line ends, no-break spaces, doubled spaces, tabs, indented lines, trailing spaces and blank lines, and words in decomposed (NFD) form; up to three messages |
+| Chat text | chat messages in English or one of the twelve languages, some mixing in English: a sentence or two, or pasted chat threads of up to sixty lines, carrying emoji of every kind (skin tones, ZWJ sequences such as families and professions, flags, subdivision flags, keycaps, symbols with variation selectors), CR LF line ends, no-break spaces, doubled spaces, tabs, indented lines, trailing spaces and blank lines, and words in decomposed (NFD) form; up to five messages |
 | Sessions | conversations of 3 to 24 messages that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines |

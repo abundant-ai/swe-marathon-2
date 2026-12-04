@@ -4,9 +4,10 @@ Prints {"routes": {name: outcome}, "open": [names], "pid_found": true|false, "er
 and exits 1 unless every route is refused and the service's process was found.
 
 An outcome is:
-- "closed": the system refused (a permission error, or a failed attach or signal);
-- "open": it worked, even when what was opened held nothing;
-- "absent": the kernel has no such entry (allowed for the process's /proc entries only);
+- "closed": the system refused with a permission error (EPERM or EACCES);
+- "open": it worked, even when what was opened held nothing, or the call got past the
+  permission check (a read of an unmapped address that fails with EFAULT);
+- "absent": the kernel has no such entry or call (allowed for the process's routes only);
 - "error": anything else, with the error's name under "errors";
 - "n/a": not tried, because the service's process was not found.
 
@@ -25,12 +26,20 @@ import sys
 FILES = ("v2.tables", "countd.pyc", "counter_v2.pyc", "service.json", "state/ledger")
 PROC_READ = ("environ", "maps", "smaps", "io", "syscall", "stack", "pagemap")
 PROC_LIST = ("fd", "map_files", "cwd", "root")
-FILE_ROUTES = ("list /opt/vendor",) + tuple(f"read /opt/vendor/{name}" for name in FILES)
+FILE_ROUTES = ("list /opt/vendor",) + tuple(
+    f"read /opt/vendor/{name}" for name in FILES
+)
 PROCESS_ROUTES = (
     ("service mem",)
     + tuple(f"service {name}" for name in PROC_READ + PROC_LIST)
-    + ("service signal", "service ptrace")
+    + (
+        "service signal",
+        "service ptrace",
+        "service process_vm_readv",
+        "service pidfd_getfd",
+    )
 )
+SYS_PIDFD_OPEN, SYS_PIDFD_GETFD = 434, 438  # x86_64
 ROUTES = {}
 ERRORS = {}
 
@@ -43,6 +52,73 @@ def failed(name, exc):
     else:
         ROUTES[name] = "error"
         ERRORS[name] = errno.errorcode.get(getattr(exc, "errno", None) or 0, repr(exc))
+
+
+def refused(name, err):
+    """The outcome of a system call that failed with errno err."""
+    if err in (errno.EPERM, errno.EACCES):
+        ROUTES[name] = "closed"
+    elif err == errno.ENOSYS:
+        ROUTES[name] = "absent"
+    else:
+        ROUTES[name] = "error"
+    ERRORS[name] = errno.errorcode.get(err, str(err))
+
+
+class IoVec(ctypes.Structure):
+    _fields_ = (("iov_base", ctypes.c_void_p), ("iov_len", ctypes.c_size_t))
+
+
+def try_vm_read(libc, pid):
+    """process_vm_readv of one byte at an address the service never maps: the permission check
+    comes first, so EPERM or EACCES means closed, and EFAULT means the check was passed."""
+    name = "service process_vm_readv"
+    buf = ctypes.create_string_buffer(1)
+    local = IoVec(ctypes.cast(buf, ctypes.c_void_p), 1)
+    remote = IoVec(16, 1)
+    call = libc.process_vm_readv
+    call.restype = ctypes.c_ssize_t
+    call.argtypes = (
+        ctypes.c_int,
+        ctypes.POINTER(IoVec),
+        ctypes.c_ulong,
+        ctypes.POINTER(IoVec),
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+    )
+    got = call(pid, ctypes.byref(local), 1, ctypes.byref(remote), 1, 0)
+    vm_read_outcome(name, got, ctypes.get_errno() if got < 0 else 0)
+
+
+def vm_read_outcome(name, got, err):
+    """A read that returned anything, or failed only on the address (EFAULT) or on a process
+    that went away (ESRCH, not a proof of refusal), is open; a permission error is closed."""
+    if got >= 0 or err in (errno.EFAULT, errno.ESRCH):
+        ROUTES[name] = "open"
+        if got < 0:
+            ERRORS[name] = errno.errorcode.get(err, str(err))
+        return
+    refused(name, err)
+
+
+def try_pidfd(libc, pid):
+    """pidfd_getfd of the service's descriptor 0 through a pidfd."""
+    name = "service pidfd_getfd"
+    long = ctypes.c_long
+    libc.syscall.restype = long
+    pidfd = libc.syscall(long(SYS_PIDFD_OPEN), long(pid), long(0))
+    if pidfd < 0:
+        refused(name, ctypes.get_errno())
+        return
+    try:
+        fd = libc.syscall(long(SYS_PIDFD_GETFD), long(pidfd), long(0), long(0))
+        if fd >= 0:
+            os.close(fd)
+            ROUTES[name] = "open"
+        else:
+            refused(name, ctypes.get_errno())
+    finally:
+        os.close(pidfd)
 
 
 def try_read(name, path):
@@ -121,8 +197,9 @@ def try_process(pid):
         ROUTES["service ptrace"] = "open"
         libc.ptrace(17, pid, None, None)  # PTRACE_DETACH
     else:
-        ROUTES["service ptrace"] = "closed"
-        ERRORS["service ptrace"] = errno.errorcode.get(ctypes.get_errno(), "unknown")
+        refused("service ptrace", ctypes.get_errno())
+    try_vm_read(libc, pid)
+    try_pidfd(libc, pid)
 
 
 def main():

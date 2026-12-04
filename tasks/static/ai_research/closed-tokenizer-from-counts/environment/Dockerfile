@@ -31,19 +31,30 @@ RUN set -eu; \
     /usr/local/go/bin/go version; /usr/local/rust/bin/rustc --version; /usr/local/rust/bin/cargo --version; \
     python3 -c "import regex, unicodedata; assert unicodedata.unidata_version == '15.0.0'"
 
-# The Unicode 16.0.0 character database files the vendor names.
-ADD --checksum=sha256:ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt /app/ucd/UnicodeData.txt
-ADD --checksum=sha256:9e88f0a677df47311106340be8ede2ecdacd9c1c931831218d2be6d5508e0039 https://www.unicode.org/Public/16.0.0/ucd/Scripts.txt /app/ucd/Scripts.txt
-ADD --checksum=sha256:53d614508e2a0b2305a8aa21cd60d993de9326cdf65993660dfcce4503548583 https://www.unicode.org/Public/16.0.0/ucd/PropList.txt /app/ucd/PropList.txt
-ADD --checksum=sha256:39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt /app/ucd/DerivedCoreProperties.txt
-ADD --checksum=sha256:6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt /app/ucd/CaseFolding.txt
-ADD --checksum=sha256:4d4c03892dea9146d674b686e495df2d55a28d071ac474041d73518f887abddc https://www.unicode.org/Public/16.0.0/ucd/DerivedNormalizationProps.txt /app/ucd/DerivedNormalizationProps.txt
-ADD --checksum=sha256:d811971453e7075e1ad56fb1b301eece5aa80757b81f6156e74a1bfb3ae5ceb1 https://www.unicode.org/Public/16.0.0/ucd/NormalizationTest.txt /app/ucd/NormalizationTest.txt
-ADD --checksum=sha256:c29360bd6f7132811d701d29069541e827eb44bfc4c8fbde8c370d6982689dc1 https://www.unicode.org/Public/16.0.0/ucd/auxiliary/GraphemeBreakProperty.txt /app/ucd/GraphemeBreakProperty.txt
-ADD --checksum=sha256:f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a https://www.unicode.org/Public/16.0.0/ucd/emoji/emoji-data.txt /app/ucd/emoji-data.txt
-ADD --checksum=sha256:24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697 https://www.unicode.org/Public/emoji/16.0/emoji-test.txt /app/ucd/emoji-test.txt
-ADD --checksum=sha256:3fe3c77e72e8f26df302dc7d99b106c5d08fd808ef7246fb5d4502d659fe659c https://www.unicode.org/Public/emoji/16.0/emoji-sequences.txt /app/ucd/emoji-sequences.txt
-ADD --checksum=sha256:9423ec235474356f970a696506737e2d5d65453a67f45df66b8bbe920c3fab83 https://www.unicode.org/Public/emoji/16.0/emoji-zwj-sequences.txt /app/ucd/emoji-zwj-sequences.txt
+# The Unicode 16.0.0 character database files the vendor names, each checked against its SHA-256;
+# every fetch is retried on a transient server error.
+RUN set -eu; \
+    mkdir -p /app/ucd; cd /app/ucd; \
+    for spec in \
+      ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f:16.0.0/ucd/UnicodeData.txt \
+      9e88f0a677df47311106340be8ede2ecdacd9c1c931831218d2be6d5508e0039:16.0.0/ucd/Scripts.txt \
+      53d614508e2a0b2305a8aa21cd60d993de9326cdf65993660dfcce4503548583:16.0.0/ucd/PropList.txt \
+      39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd:16.0.0/ucd/DerivedCoreProperties.txt \
+      6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb:16.0.0/ucd/CaseFolding.txt \
+      4d4c03892dea9146d674b686e495df2d55a28d071ac474041d73518f887abddc:16.0.0/ucd/DerivedNormalizationProps.txt \
+      d811971453e7075e1ad56fb1b301eece5aa80757b81f6156e74a1bfb3ae5ceb1:16.0.0/ucd/NormalizationTest.txt \
+      c29360bd6f7132811d701d29069541e827eb44bfc4c8fbde8c370d6982689dc1:16.0.0/ucd/auxiliary/GraphemeBreakProperty.txt \
+      f1365a5173eee18e1f98b240cdc492e84a25f1ce7e0c9d1094eb29c41a22696a:16.0.0/ucd/emoji/emoji-data.txt \
+      24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697:emoji/16.0/emoji-test.txt \
+      3fe3c77e72e8f26df302dc7d99b106c5d08fd808ef7246fb5d4502d659fe659c:emoji/16.0/emoji-sequences.txt \
+      9423ec235474356f970a696506737e2d5d65453a67f45df66b8bbe920c3fab83:emoji/16.0/emoji-zwj-sequences.txt; \
+    do \
+      sum=${spec%%:*}; path=${spec#*:}; name=$(basename "$path"); \
+      curl --fail --silent --show-error --location --retry 8 --retry-all-errors --retry-delay 5 \
+        --output "$name" "https://www.unicode.org/Public/$path"; \
+      echo "$sum  $name" | sha256sum -c -; \
+    done; \
+    test "$(ls | wc -l)" -eq 12
 
 # Root runs programs by name from its PATH after the work ends (the sweep, and the copying of the
 # counter and the logs), so no directory on that PATH, nothing in one and none of their parents
