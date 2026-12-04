@@ -1,0 +1,8 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 25, "column": 13, "message": "variable does not need to be mutable"}
+{"severity": "warning", "file": "src/lib.nr", "line": 32, "column": 13, "message": "variable does not need to be mutable"}
+{"severity": "warning", "file": "src/lib.nr", "line": 38, "column": 13, "message": "variable does not need to be mutable"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 5, "message": "Expected type &mut _, found type &u32"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 6, "message": "`r` is a `&` reference, so it cannot be written to"}
+{"severity": "error", "file": "src/lib.nr", "line": 13, "column": 9, "message": "Variable `count` must be mutable to be assigned to"}
+{"severity": "error", "file": "src/lib.nr", "line": 20, "column": 18, "message": "Cannot mutate immutable variable `total`"}
+{"severity": "error", "file": "src/lib.nr", "line": 32, "column": 25, "message": "Mutable variable seen captured in lambda must be a mutable reference"}

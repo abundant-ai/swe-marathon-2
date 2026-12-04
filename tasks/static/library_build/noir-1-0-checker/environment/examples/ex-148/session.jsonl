@@ -1,0 +1,9 @@
+{"check": true}
+{"set": "src/rates.nr", "text": "pub fn base(zone: u8) -> u32 {\n    if zone == 0 { 500 } else { 900 }\n}\n\npub fn surcharge(grams: u32) -> u64 {\n    grams / 100\n}\n"}
+{"check": true}
+{"set": "src/rates.nr", "text": "pub fn base(zone: u8) -> u32 {\n    if zone == 0 { 500 } else { 900 }\n}\n\npub fn surcharge(grams: u32) -> u32 {\n    let extra = grams % 100;\n    grams / 100\n}\n"}
+{"set": "src/lib.nr", "text": "mod rates;\n\n// Shipping quotes: a base rate per zone plus a weight surcharge.\npub fn price(zone: u8, grams: u32) -> u32 {\n    rates::base(zone) + rates::surcharge(grams) + rates::handling()\n}\n"}
+{"check": true}
+{"delete": "src/rates.nr"}
+{"set": "src/rates/mod.nr", "text": "pub fn base(zone: u8) -> u32 {\n    if zone == 0 { 500 } else { 900 }\n}\n\npub fn surcharge(grams: u32) -> u32 {\n    grams / 100\n}\n\npub fn handling() -> u32 {\n    25\n}\n"}
+{"check": true}

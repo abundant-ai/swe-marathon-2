@@ -1,0 +1,36 @@
+error: Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime
+   ┌─ src/lib.nr:26:36
+   │
+26 │     let next = unsafe { spend_hint(guard) };
+   │                                    -----
+   │
+
+error: Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime
+   ┌─ src/lib.nr:30:32
+   │
+30 │     let k = unsafe { take_pair(pair) };
+   │                                ----
+   │
+
+error: Variable `s` must be mutable to be assigned to
+   ┌─ src/lib.nr:35:5
+   │
+35 │     s.uses = 0;
+   │     -
+   │
+
+error: Expected type &mut _, found type &u32
+   ┌─ src/lib.nr:38:5
+   │
+38 │     *r = 1;
+   │     --
+   │
+
+error: `r` is a `&` reference, so it cannot be written to
+   ┌─ src/lib.nr:38:6
+   │
+38 │     *r = 1;
+   │      -
+   │
+
+Aborting due to 5 previous errors

@@ -1,0 +1,32 @@
+error: Integers must have the same bit width LHS is 32, RHS is 64
+   ┌─ src/lib.nr:54:1
+   │  
+54 │   #[mixed]
+   │   -------- While running this function attribute
+   ·  
+62 │       let mut body = quote { 0 };
+   │ ╭────────────────────────────'
+63 │ │     for f in s.fields_as_written() {
+64 │ │         let fname = f.name();
+65 │ │         body = quote { $body + self.$fname };
+   · │
+78 │ │ }
+79 │ │ 
+   │ ╰'
+   │  
+
+error: Expected type u32, found type u64
+   ┌─ src/lib.nr:25:18
+   │
+25 │     let w: u32 = r.wide();
+   │                  --------
+   │
+
+error: Expected type [u32; 4], found type [u32; 3]
+   ┌─ src/lib.nr:51:15
+   │
+51 │     sum_lanes(xs)
+   │               --
+   │
+
+Aborting due to 3 previous errors

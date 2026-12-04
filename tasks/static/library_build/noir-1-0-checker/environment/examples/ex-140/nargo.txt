@@ -1,0 +1,53 @@
+error: missing field z in struct Point
+  ┌─ src/lib.nr:9:5
+  │
+9 │     Point { x: 0, y: 0 }
+  │     -----
+  │
+
+error: Index 2 is out of bounds for this tuple (u32, u32) of length 2
+   ┌─ src/lib.nr:13:7
+   │
+13 │     t.2
+   │       -
+   │
+
+error: Expected a tuple with 3 elements, found one with 2 elements
+   ┌─ src/lib.nr:17:9
+   │
+17 │     let (a, b) = t;
+   │         ------ The expression the tuple is assigned to has type `(u32,u32,u32)`
+   │
+
+error: Non homogeneous array, different element types found at indices (0,2)
+   ┌─ src/lib.nr:22:6
+   │
+22 │     [1, 2, true]
+   │      -     ---- but then found type bool
+   │      │      
+   │      Found type Field
+   │
+   = elements in an array must have the same type
+
+error: Expected a function, but found a(n) Field
+   ┌─ src/lib.nr:27:5
+   │
+27 │     k(x)
+   │     ----
+   │
+
+error: Holder expects 1 generic but 2 were given
+   ┌─ src/lib.nr:31:12
+   │
+31 │     let b: Holder<u32, u32> = Holder { v: 1 };
+   │            ------
+   │
+
+error: Expected 1 generic from this function, but 2 were provided
+   ┌─ src/lib.nr:44:5
+   │
+44 │     ident::<u32, u32>(x)
+   │     -----------------
+   │
+
+Aborting due to 7 previous errors

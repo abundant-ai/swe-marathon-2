@@ -1,0 +1,7 @@
+Source: https://github.com/noir-lang/noir, tag v1.0.0, commit 275d3ab1a5c916c6ea73e8d6b943f685f574500c
+Retrieved: 2026-12-04
+Licence: dual Apache-2.0 / MIT (LICENSE-APACHE, LICENSE-MIT in this folder).
+Contents: compiler/noirc_frontend/src without its unit-test modules,
+compiler/noirc_errors/src/reporter.rs and tooling/nargo_cli/src/cli/check_cmd.rs, at the
+same paths as in the repository. Every file is unmodified; ../source-manifest.txt gives
+each file's git blob id at the commit.

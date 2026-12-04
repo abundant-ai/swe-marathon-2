@@ -1,0 +1,15 @@
+warning: variable does not need to be mutable
+  ┌─ src/main.nr:4:13
+  │
+4 │     let mut message_vec = message.as_bytes_vec();
+  │             -----------
+  │
+
+error: No method named 'get' found for type '[u8]'
+  ┌─ src/main.nr:7:32
+  │
+7 │     assert(message_bytes[0] == message_vec.get(0));
+  │                                ------------------
+  │
+
+Aborting due to 1 previous error

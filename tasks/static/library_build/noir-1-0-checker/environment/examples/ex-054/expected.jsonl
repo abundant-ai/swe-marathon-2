@@ -1,0 +1,8 @@
+{"severity": "error", "file": "src/lib.nr", "line": 3, "column": 5, "message": "Integers must have the same bit width LHS is 32, RHS is 64"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 8, "message": "Integers must have the same signedness LHS is Signed, RHS is Unsigned"}
+{"severity": "error", "file": "src/lib.nr", "line": 11, "column": 5, "message": "Fields cannot be compared, try casting to an integer first"}
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 5, "message": "Bitwise operations are invalid on Field types. Try casting the operands to a sized integer type first."}
+{"severity": "error", "file": "src/lib.nr", "line": 19, "column": 17, "message": "The value `300` cannot fit into `u8` which has range `0..=255`"}
+{"severity": "error", "file": "src/lib.nr", "line": 24, "column": 5, "message": "Cannot cast `u32` as `bool`"}
+{"severity": "error", "file": "src/lib.nr", "line": 28, "column": 5, "message": "Cannot apply unary operator `-` to type `u32`"}
+{"severity": "error", "file": "src/lib.nr", "line": 32, "column": 8, "message": "Indexing arrays and vectors must be done with `u32`, not `u8`"}

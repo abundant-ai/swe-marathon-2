@@ -1,0 +1,81 @@
+warning: Unused expression result of type bool
+   ┌─ src/main.nr:36:5
+   │
+36 │     count == LIMIT;
+   │     --------------
+   │
+
+warning: unused variable both
+   ┌─ src/main.nr:37:9
+   │
+37 │     let both = flag + other;
+   │         ---- unused variable
+   │
+
+warning: struct `Door` is never constructed
+  ┌─ src/main.nr:4:8
+  │
+4 │ struct Door {
+  │        ---- struct is never constructed
+  │
+
+warning: unused function wait_for_open
+   ┌─ src/main.nr:16:4
+   │
+16 │ fn wait_for_open(flag: bool) -> u32 {
+   │    ------------- unused function
+   │
+
+warning: unused function spin
+   ┌─ src/main.nr:27:18
+   │
+27 │ unconstrained fn spin() -> u32 {
+   │                  ---- unused function
+   │
+
+error: Duplicate definitions of function with name enter found
+   ┌─ src/main.nr:8:4
+   │
+ 8 │ fn enter(count: u32) -> u32 {
+   │    ----- First definition found here
+   ·
+12 │ fn enter(count: u32, step: u32) -> u32 {
+   │    ----- Second definition found here
+   │
+
+error: Only `comptime` globals may be mutable
+  ┌─ src/main.nr:2:12
+  │
+2 │ mut global LIMIT: u32 = 10;
+  │            -----
+  │
+
+error: `loop` is only allowed in unconstrained functions
+   ┌─ src/main.nr:18:5
+   │
+18 │     loop {
+   │     ---- Constrained code must always have a known number of loop iterations
+   │
+
+error: break is only allowed in unconstrained functions
+   ┌─ src/main.nr:20:13
+   │
+20 │             break;
+   │             ------ Constrained code must always have a known number of loop iterations
+   │
+
+error: `loop` must have at least one `break` in it
+   ┌─ src/main.nr:29:5
+   │
+29 │     loop {
+   │     ---- Infinite loops are disallowed
+   │
+
+error: Cannot add a `bool` to a `bool
+   ┌─ src/main.nr:37:16
+   │
+37 │     let both = flag + other;
+   │                ------------
+   │
+
+Aborting due to 6 previous errors

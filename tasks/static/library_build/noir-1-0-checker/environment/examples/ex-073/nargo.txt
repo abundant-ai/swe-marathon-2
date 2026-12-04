@@ -1,0 +1,36 @@
+warning: unused function example
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn example<T>()
+  │    ------- unused function
+  │
+
+error: Could not resolve 'Foo' in path
+  ┌─ src/lib.nr:2:14
+  │
+2 │     where T: Foo + Foo2
+  │              ---
+  │
+
+error: Could not resolve 'Foo2' in path
+  ┌─ src/lib.nr:2:20
+  │
+2 │     where T: Foo + Foo2
+  │                    ----
+  │
+
+error: Could not resolve 'Foo' in path
+  ┌─ src/lib.nr:4:11
+  │
+4 │     <T as Foo>::bar();
+  │           ---
+  │
+
+error: Could not resolve 'Foo2' in path
+  ┌─ src/lib.nr:5:11
+  │
+5 │     <T as Foo2>::bar();
+  │           ----
+  │
+
+Aborting due to 4 previous errors

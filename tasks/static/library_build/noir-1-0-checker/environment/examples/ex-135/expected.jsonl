@@ -1,0 +1,4 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 4, "column": 33, "message": "unused variable s"}
+{"severity": "warning", "file": "src/lib.nr", "line": 11, "column": 35, "message": "unused variable f"}
+{"severity": "warning", "file": "src/lib.nr", "line": 2, "column": 8, "message": "struct `Foo` is never constructed"}
+{"severity": "warning", "file": "src/lib.nr", "line": 9, "column": 4, "message": "unused function foo"}

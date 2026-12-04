@@ -1,0 +1,8 @@
+# Private material for this task, kept out of the repository: the packages and recorded
+# diagnostics the checking machine uses (tests/private/), the reference's seal value
+# (solution/oracle-seal), and local outputs.
+tests/private/
+solution/oracle-seal
+experiment/
+.ruff_cache/
+__pycache__/

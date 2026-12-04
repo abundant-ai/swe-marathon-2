@@ -1,0 +1,30 @@
+warning: unused variable legs
+  ┌─ src/main.nr:2:9
+  │
+2 │     let legs = 4;
+  │         ---- unused variable
+  │
+
+warning: unused variable zero
+   ┌─ src/main.nr:10:9
+   │
+10 │     let zero = dog.hands;
+   │         ---- unused variable
+   │
+
+error: Could not resolve 'Animal' in path
+  ┌─ src/main.nr:4:15
+  │
+4 │     let dog = Animal {
+  │               ------
+  │
+
+error: Object type is unknown in field access
+   ┌─ src/main.nr:10:20
+   │
+10 │     let zero = dog.hands;
+   │                    ----- Type must be known by this point
+   │
+   = Try adding a type annotation for the object type before this expression
+
+Aborting due to 2 previous errors

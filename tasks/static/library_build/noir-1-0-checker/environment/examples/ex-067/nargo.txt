@@ -1,0 +1,11 @@
+error: No matching impl found for `u64: Zero`
+   ┌─ src/lib.nr:20:53
+   │
+20 │                 $name { amount: Zero::zero(), when: Zero::zero() }
+   │                                                     ---------- No impl for `u64: Zero`
+   ·
+26 │ #[derive(Zero)]
+   │ --------------- While running this function attribute
+   │
+
+Aborting due to 1 previous error

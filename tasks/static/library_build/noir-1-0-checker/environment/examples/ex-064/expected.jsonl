@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/main.nr", "line": 15, "column": 9, "message": "unused variable turnout"}
+{"severity": "warning", "file": "src/main.nr", "line": 14, "column": 27, "message": "unused variable quorum"}
+{"severity": "warning", "file": "src/main.nr", "line": 20, "column": 4, "message": "unused function margin"}
+{"severity": "error", "file": "src/main.nr", "line": 17, "column": 15, "message": "cannot find `quorom` in this scope"}
+{"severity": "error", "file": "src/main.nr", "line": 20, "column": 24, "message": "expected type u64, found type u32"}
