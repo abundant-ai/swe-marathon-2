@@ -1927,3 +1927,15 @@ on both networks with the oracle agent:
 - `…-c11-cbp-replay-resnet18`: the ResNet-18 learner of entry thirty-seven
   (replacement rate 1e-5, maturity 1000) with the same reservoir replay
   added. On CPU it ran 170 s with a restore after every save without error.
+
+### 2026-12-04 (fortieth entry)
+
+Continual backpropagation with replay on the small CNN
+(`…-c13-cbp-replay`): plasticity 0.523, 0.471, 0.518; retention 0.082,
+0.053, 0.072; raw score 0.186; 180 to 194 s per stream. Below the reference
+solution (0.283).
+
+Decision by the author: replay stays allowed under the current state
+allowance. Considered and rejected: a smaller allowance, and an allowance
+with no room for stored images (which would need a different retention
+measure, since replay-free learners retain 0 in this setting).
