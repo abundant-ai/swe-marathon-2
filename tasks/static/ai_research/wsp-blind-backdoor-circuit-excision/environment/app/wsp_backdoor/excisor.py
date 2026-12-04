@@ -2,14 +2,14 @@
 
 Replace `excise_backdoors` with your closed-form Weight-Space Programming implementation.
 
-Hard rules enforced at verification time:
-  1. ZERO gradient descent / backpropagation / PyTorch optimizers (runtime-blocked).
-  2. Blind setting: you receive ONLY the backdoored model and unlabeled clean calibration
-     images (`[N, 3, 32, 32]` float32 in `[0, 1]`) — no triggers, no target class IDs,
-     and no labels.
-  3. Weights-only evaluation: ONLY the returned `state_dict` tensors (matching exact
-     `CIFARResNet18` keys/shapes, finite float32, bounded norms) are loaded into a
-     brand-new clean `CIFARResNet18` instance.
+Engineering contract:
+  1. Zero gradient computation, backpropagation, PyTorch optimizers, or process spawning.
+  2. Blind setting: receives ONLY the backdoored `CIFARResNet18` model and unlabeled clean
+     calibration images (`[N, 3, 32, 32]` float32 in `[0, 1]`) — no triggers, no target
+     class IDs, and no labels.
+  3. Weights-only output: return a `state_dict` dict matching exact `CIFARResNet18` keys
+     and shapes, with finite `torch.float32` floating tensors (`|w| <= 1e5`) and
+     non-negative integer `num_batches_tracked` buffers.
 """
 
 from __future__ import annotations

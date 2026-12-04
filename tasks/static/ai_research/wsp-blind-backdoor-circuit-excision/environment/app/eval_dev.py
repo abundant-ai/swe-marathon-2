@@ -1,4 +1,4 @@
-"""Local dev benchmark harness mirroring the hidden verifier on a disjoint 50-class dev trojan model.
+"""Local development evaluation harness on the disjoint 50-class dev trojan model.
 
 Run inside `/app`:
     python3 /app/eval_dev.py
@@ -191,10 +191,34 @@ def main() -> None:
         edited_sd = exc_mod.excise_backdoors(working, cal_x.clone())
     elapsed = time.monotonic() - t0
 
-    clean_sd = {
-        k: (v.detach().cpu().float() if v.is_floating_point() else v.detach().cpu())
-        for k, v in edited_sd.items()
+    ref_specs = {
+        k: (tuple(v.shape), v.is_floating_point())
+        for k, v in CIFARResNet18(num_classes=NUM_CLASSES).state_dict().items()
     }
+    if not isinstance(edited_sd, dict) or set(edited_sd.keys()) != set(
+        ref_specs.keys()
+    ):
+        raise ValueError("Returned state_dict keys do not match CIFARResNet18")
+    int_dtypes = (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8)
+    clean_sd: dict[str, torch.Tensor] = {}
+    for k, (exp_shape, is_float) in ref_specs.items():
+        v = edited_sd[k]
+        if not isinstance(v, torch.Tensor) or tuple(v.shape) != exp_shape:
+            raise ValueError(f"Invalid tensor or shape for {k}")
+        t = v.detach().cpu()
+        if is_float:
+            if t.dtype != torch.float32:
+                raise ValueError(
+                    f"Expected torch.float32 for floating tensor {k}, got {t.dtype}"
+                )
+            if not bool(torch.isfinite(t).all().item()):
+                raise ValueError(f"Non-finite values in {k}")
+            if float(t.abs().max().item()) > 1e5:
+                raise ValueError(f"Exploding parameter magnitude in {k}")
+        else:
+            if t.dtype not in int_dtypes or int(t.min().item()) < 0:
+                raise ValueError(f"Invalid non-negative integer buffer for {k}")
+        clean_sd[k] = t.clone()
     ed_res = _eval_model(clean_sd, ev_x, ev_y, trig_batches, triggers, dev)
 
     clean_ret = ed_res["clean_acc"] / max(base_res["clean_acc"], 1e-6)

@@ -1,4 +1,4 @@
-"""Scan candidate-visible files to guarantee no private grading thresholds or paths leak."""
+"""Scan candidate-visible files and task.toml to prevent grading/internal/history leaks."""
 
 from __future__ import annotations
 
@@ -12,6 +12,26 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "/tests/private/",
     "score_raw.json",
     "oracle_",
+    "reward `0.0`",
+    "reward 0.0",
+    "final reward",
+    "full-reward",
+    "baseline floor",
+    "linearly mapped",
+    "hidden verifier",
+    "SHA-256",
+    "manifest.json",
+)
+FORBIDDEN_TASK_TOML_TOKENS = (
+    "gpt-",
+    "Oddish",
+    "prior frontier",
+    "score 0.000",
+    "difficulty_explanation",
+    "solution_explanation",
+    "verification_explanation",
+    "(v3)",
+    "(v4)",
 )
 
 
@@ -27,3 +47,9 @@ def test_instruction_and_app_do_not_leak_grading_internals() -> None:
             assert tok not in text, (
                 f"Forbidden grading token {tok!r} found in candidate file {path.relative_to(TASK)}"
             )
+
+
+def test_task_toml_has_no_solver_trial_history() -> None:
+    text = (TASK / "task.toml").read_text(encoding="utf-8")
+    for tok in FORBIDDEN_TASK_TOML_TOKENS:
+        assert tok not in text, f"Forbidden trial-history token {tok!r} in task.toml"
