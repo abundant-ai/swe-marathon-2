@@ -1414,3 +1414,11 @@ Open point for the task: the supplied data has 10 classes, so no
 class-incremental practice stream longer than about nine classes can be
 built from it. Whether that gap is the intended test or a flaw in the
 practice set is not decided.
+
+### 2026-12-04 (seventeenth entry)
+
+Author request: submit two more deepseek trials. Queued `-29` and `-30`
+(`claude-code` with `relace/deepseek-v4.1-flash`, task version 7) at 09:18
+UTC by appending to the task. `-28` is another trial Oddish created itself
+(kind `verifier_explain`). The two `codex` trials `-26` and `-27` are
+running.
