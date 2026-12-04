@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Command line entry:  python3 run.py job.mop out.json
 
-Standalone PM7 port (H, C, N, O, F, P, S, Cl, Br).  Needs only numpy.
+Standalone PM7 port (H, C, N, O, F, P, S, Cl, Br and the d-orbital elements Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag).
+Needs only numpy.
 Inputs: Cartesian .mop, Z-matrix (dummy atoms, fixed flags), PDB through GEO_DAT.
 """
 

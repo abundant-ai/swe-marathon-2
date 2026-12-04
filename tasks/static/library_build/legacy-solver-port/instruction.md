@@ -1,6 +1,6 @@
 # Port MOPAC's PM7 to Python
 
-Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins, other input formats, and molecules in solution.
+Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins, other input formats, molecules in solution, and molecules that contain transition metals or other elements with d orbitals.
 
 Write it in `/workspace/solver/` with the entry point `python3 /workspace/solver/run.py NAME.mop out.json`. Python with numpy and scipy and a C compiler (gcc with OpenMP) are available; there is no MOPAC and no Fortran compiler in this environment. Your solver is graded in a container with the same tools, so it may build C code at run time, but nothing else can be assumed to be installed. Keep the code modular, with the physics in focused functions and parsing and output in separate adapters, because we will keep extending, speeding up and migrating it after the port and you will be the one working on it.
 
@@ -59,3 +59,9 @@ The original program models a solvent with COSMO, switched on by the keyword `EP
 With the solvent, the heat of formation is the value the original program prints as the final heat of formation. These jobs are also run with `GRAD` (`1SCF GRAD EPS=<dielectric constant>`): then write `gradients` (flat list in kcal/mol/Angstrom, as above), the ones the original program prints for the same input.
 
 Heat of formation 0.05 kcal/mol, atom charges 2e-3, ionization potential 2e-3 eV, dipole 2e-3 Debye, area 1e-2 and volume 5e-2; for jobs with `GRAD`, gradients within 5e-3 kcal/mol/Angstrom. The solvent model builds its surface from a discrete set of points, so a small difference in how the surface is built shows up directly in these numbers. A job has 15 minutes.
+
+## Elements with d orbitals
+
+The program's PM7 also covers elements whose basis includes d orbitals. `run.py` must handle jobs with Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd and Ag, alone or together with the elements of the first section. Scope: PM7 with the default settings; neutral molecules and ions (`CHARGE=n`); closed-shell species and UHF species (`UHF` with `DOUBLET`, `TRIPLET`, `QUARTET`, `QUINTET` or `SEXTET`); Cartesian coordinates; single points (`1SCF GRAD`) and geometry optimizations (`PRECISE EF GNORM=0.01`); up to about 15 atoms. Examples are named `d_*` in `/workspace/examples/`; the hidden jobs use other molecules, geometries and charges. Write the fields of the first section (`gradients` for single points, `optimized_geometry` for optimizations).
+
+Single points: heat of formation 1e-3 kcal/mol, gradients 5e-3 kcal/mol/Angstrom, atom charges 5e-4, ionization potential 5e-4 eV, dipole 1e-3 Debye. Optimizations: heat of formation 5e-3 kcal/mol, all interatomic distances of `optimized_geometry` 3e-3 Angstrom, atom charges 1e-3, ionization potential 1e-3 eV, dipole 1e-3 Debye. A job has 15 minutes.

@@ -7,8 +7,10 @@ REFS layout (private; made by scripts/make_pilot*.py with the original MOPAC, ne
   REFS/step2/...                                            FORCE references (kind = force)
   REFS/step3/...                                            protein references (kind = scale)
   REFS/step4/...                                            format references (kind = fmt)
-Area N scores the areas 1..N (named step1..step6 in the references: PM7 points and optimization, FORCE, protein scale,
-input formats, COSMO, COSMO gradients). Only hidden cases count toward the reward; the denominator of each area is its
+  REFS/step5/, step6/                                       COSMO references (kind = cosmo | cosmograd)
+  REFS/step7/...                                            elements with d orbitals (kind = dsp | dopt)
+Area N scores the areas 1..N (named step1..step7 in the references: PM7 points and optimization, FORCE, protein scale,
+input formats, COSMO, COSMO gradients, elements with d orbitals). Only hidden cases count toward the reward; the denominator of each area is its
 number of hidden cases (fixed, no matter how many jobs crash). Visible cases are reported only. Reward mode `pooled`:
 hidden cases passed over all hidden cases; `mean`: the mean of the per-area scores, so that an area with few cases
 (protein scale: 5) weighs as much as one with many (input formats: 75).
@@ -54,6 +56,19 @@ COSMO = {
 }
 COSMOGRAD = {**COSMO, "gradients": 5e-3}
 SCALE = {"heat_of_formation": 1.0, "atom_charges": 0.02}
+# Elements with d orbitals (area 7).  Looser than SP for the quantities that depend on where the original program's SCF
+# stops: its own single points move by up to 5e-4 in heat, 2.5e-4 in charges and IP and 5e-4 in dipole when the input is
+# only rotated (references that move by more than half of the tolerance were dropped, see scripts/make_step7.py).
+# Gradients are compared with the 5e-3 of the COSMO areas; they are the value of the original's finite-difference
+# scheme in the input frame.
+DSP = {
+    "heat_of_formation": 1e-3,
+    "gradients": 5e-3,
+    "atom_charges": 5e-4,
+    "ionization_potential": 5e-4,
+    "dipole": 1e-3,
+}
+DOPT = dict(OPT)
 # The solver is the candidate's code: when the verifier runs as root it is executed as this unprivileged user, so it
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
@@ -65,6 +80,8 @@ TIMEOUT = {
     "fmt": 900,
     "cosmo": 900,
     "cosmograd": 900,
+    "dsp": 900,
+    "dopt": 900,
 }
 
 
@@ -116,6 +133,10 @@ def tolerances(ref):
         return FORCE
     if k == "scale":
         return SCALE
+    if k == "dsp":
+        return DSP
+    if k == "dopt":
+        return DOPT
     if k == "cosmo":
         return COSMO
     if k == "cosmograd":
@@ -275,7 +296,14 @@ def main(argv=None):
     else:
         result["reward"] = passed / total  # every hidden case of areas 1..N
     # Harbor needs reward.json to hold flat numbers only; per-case detail goes to a separate file.
-    flat = {"reward": result["reward"]}
+    # score_raw is the score before any threshold or transform is applied to make the final reward, so a
+    # different threshold can be applied later to the stored trials without re-running them. Today the
+    # reward equals score_raw. score_pooled counts every hidden case once.
+    result["score_raw"] = result["reward"]
+    flat = {"reward": result["reward"], "score_raw": result["score_raw"]}
+    flat["score_pooled"] = passed / total
+    flat["hidden_pass"] = passed
+    flat["hidden_total"] = total
     if a.reward_mode == "pooled":
         flat["reward_current_step"] = result["steps"][a.step]["score"]
     for s, v in result["steps"].items():

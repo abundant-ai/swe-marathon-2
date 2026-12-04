@@ -139,3 +139,45 @@ def test_mean_mode_weighs_each_area_once(tmp_path):
     assert rewards["pooled"]["reward"] == pytest.approx(0.75)
     assert rewards["mean"]["reward"] == pytest.approx(0.5)
     assert "reward_current_step" not in rewards["mean"]
+    # the raw score is logged next to the reward, so a later threshold needs no new trials
+    assert rewards["mean"]["score_raw"] == pytest.approx(0.5)
+    assert rewards["pooled"]["score_raw"] == pytest.approx(0.75)
+    assert rewards["mean"]["score_pooled"] == pytest.approx(0.75)
+    assert rewards["mean"]["hidden_pass"] == 3
+    assert rewards["mean"]["hidden_total"] == 4
+
+
+def _d_area_reward(tmp_path, kind, shift):
+    refs = tmp_path / "refs"
+    for step in range(
+        1, 8
+    ):  # areas 1..6 are plain single points that the solver answers exactly
+        name = "dcase" if step == 7 else f"plain{step}"
+        d = refs / f"step{step}" / "hidden" / name
+        d.mkdir(parents=True)
+        (d / f"{name}.mop").write_text(
+            f"PM7 1SCF\n{name}\nanswer: {json.dumps(ANSWER)}\n"
+        )
+        k = kind if step == 7 else "sp"
+        (d / f"{name}.json").write_text(json.dumps({"kind": k, **ANSWER}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        GOOD.replace(
+            "json.dump(v,",
+            f"v['heat_of_formation'] += {shift} if 'dcase' in sys.argv[1] else 0.0\njson.dump(v,",
+        )
+    )
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        ["--step", "7", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+    )
+    return json.loads(out.read_text())["step7_score"]
+
+
+def test_d_area_has_its_own_tolerances(tmp_path):
+    # 5e-4 kcal/mol in the heat is inside the d-element tolerance (1e-3), outside the area-1 one (1e-4)
+    assert _d_area_reward(tmp_path / "a", "dsp", 5e-4) == 1.0
+    assert _d_area_reward(tmp_path / "b", "sp", 5e-4) == 0.0
+    assert _d_area_reward(tmp_path / "c", "dsp", 2e-3) == 0.0
+    assert verify_core.DOPT["geometry"] == verify_core.OPT["geometry"]

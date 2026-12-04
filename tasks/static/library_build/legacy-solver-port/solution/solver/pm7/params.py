@@ -13,9 +13,20 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import pm7_data as D
+from . import pm7_data_d as DD
 from .constants import EV, FPC_9, MASS
 
-SUPPORTED = (1, 6, 7, 8, 9, 15, 16, 17, 35)
+# element tables: the nine elements of areas 1-6 (pm7_data) and the elements added with the d-orbital area (pm7_data_d)
+ELEMENT_PARAMS = {**D.ELEMENT_PARAMS, **DD.ELEMENT_PARAMS_D}
+GUESS = {**D.GUESS, **DD.GUESS_D}
+EHEAT = {**D.EHEAT, **DD.EHEAT_D}
+SUPPORTED = tuple(sorted(ELEMENT_PARAMS))
+
+
+def is_main_group(z):
+    """parameters_C main_group: False for the transition metals (Sc-Cu, Y-Ag, La-Au), whose one-center two-electron
+    integrals are computed from the Slater exponents zsn/zpn/zdn instead of being fitted."""
+    return not (21 <= z <= 29 or 39 <= z <= 47 or 57 <= z <= 79)
 
 
 # principal quantum numbers used by the MNDO/d radial code ('iii', 'iiid' in mndod_C)
@@ -44,6 +55,45 @@ def _iiid(z):
         return 5
     return 6
 
+
+# eiscor: counts (r016, r066, r244, r266, r466) of the one-center two-electron integrals of the ground-state
+# configuration of the transition metals (integrals/mndod.F90, eiscor)
+EISCOR = {}
+for _z, _v in zip(
+    range(21, 30),
+    zip(
+        (2, 4, 6, 5, 10, 12, 14, 16, 10),
+        (0, 1, 3, 10, 10, 15, 21, 28, 45),
+        (1, 2, 3, 5, 5, 6, 7, 8, 5),
+        (0, 8, 15, 35, 35, 35, 43, 50, 70),
+        (0, 1, 8, 35, 35, 35, 36, 43, 70),
+    ),
+):
+    EISCOR[_z] = _v
+for _z, _v in zip(
+    range(39, 48),
+    zip(
+        (2, 4, 4, 5, 10, 7, 8, 0, 10),
+        (0, 1, 6, 10, 10, 21, 28, 45, 45),
+        (1, 2, 4, 5, 5, 5, 5, 0, 5),
+        (0, 8, 21, 35, 35, 43, 50, 70, 70),
+        (0, 1, 21, 35, 35, 36, 43, 70, 70),
+    ),
+):
+    EISCOR[_z] = _v
+EISCOR[57] = (2, 0, 1, 0, 0)
+EISCOR[71] = (2, 0, 1, 0, 0)
+for _z, _v in zip(
+    range(72, 81),
+    zip(
+        (4, 6, 5, 10, 12, 14, 9, 10, 0),
+        (1, 3, 10, 10, 15, 21, 36, 45, 0),
+        (2, 3, 5, 5, 6, 7, 5, 5, 0),
+        (8, 15, 35, 35, 35, 43, 56, 70, 0),
+        (1, 8, 35, 35, 35, 36, 56, 70, 0),
+    ),
+):
+    EISCOR[_z] = _v
 
 # ---------------------------------------------------------------- factorial / binomial tables
 FX = [0.0] * 31  # fx(i) = (i-1)!  (1-based as in the Fortran)
@@ -161,6 +211,7 @@ class Element:
     natorb: int
     dorbs: bool
     tore: float
+    iod: int
     eheat: float
     eisol: float
     npq: tuple
@@ -182,6 +233,10 @@ class Element:
     gpp: float
     gp2: float
     hsp: float
+    f0sd: float
+    g2sd: float
+    pocord: float
+    main_group: bool
     guess1: tuple
     guess2: tuple
     guess3: tuple
@@ -201,8 +256,8 @@ class Element:
 
 
 def _build_element(z):
-    p = D.ELEMENT_PARAMS[z]
-    g = D.GUESS[z]
+    p = ELEMENT_PARAMS[z]
+    g = GUESS[z]
     zs, zp, zd = p.get("zs7", 0.0), p.get("zp7", 0.0), p.get("zd7", 0.0)
     dorbs = zd > 1e-8
     if dorbs:
@@ -220,7 +275,8 @@ def _build_element(z):
         natorb=natorb,
         dorbs=dorbs,
         tore=float(ios + iop + iod),
-        eheat=D.EHEAT[z],
+        iod=int(iod),
+        eheat=EHEAT[z],
         eisol=0.0,
         npq=tuple(int(D.NPQ[k][z - 1]) for k in range(3)),
         uss=p.get("uss7", 0.0),
@@ -240,6 +296,10 @@ def _build_element(z):
         gpp=p.get("gpp7", 0.0),
         gp2=p.get("gp27", 0.0),
         hsp=p.get("hsp7", 0.0),
+        f0sd=p.get("f0sd7", 0.0),
+        g2sd=p.get("g2sd7", 0.0),
+        pocord=p.get("poc_7", 0.0),
+        main_group=is_main_group(z),
         guess1=tuple(g[1]),
         guess2=tuple(g[2]),
         guess3=tuple(g[3]),
@@ -250,6 +310,17 @@ def _build_element(z):
 def _calpar(el, ios, iop, iod):
     """Port of CALPAR for a main-group element (one z)."""
     z = el.z
+    if not el.main_group and z <= 80 and el.zsn >= 1e-4 and el.zpn >= 1e-4:
+        # sp_two_electron: transition metals take gss, gsp, hsp, gpp, gp2 from the Slater exponents
+        ns = _iii(z)
+        es, ep = el.zsn, el.zpn
+        el.gss = rsc(0, ns, es, ns, es, ns, es, ns, es)
+        el.gsp = rsc(0, ns, es, ns, es, ns, ep, ns, ep)
+        el.hsp = rsc(1, ns, es, ns, ep, ns, es, ns, ep) / 3.0
+        r033 = rsc(0, ns, ep, ns, ep, ns, ep, ns, ep)
+        r233 = rsc(2, ns, ep, ns, ep, ns, ep, ns, ep)
+        el.gpp = r033 + 0.16 * r233
+        el.gp2 = r033 - 0.08 * r233
     p4 = 2.0**4
     gssc = max(ios - 1, 0)
     k = iop
@@ -383,7 +454,20 @@ def _inid(el):
             r246 = rsc(2, ns, es, ndd, ed, ndd, ed, ndd, ed)
             r355 = rsc(3, ns, ep, ndd, ed, ns, ep, ndd, ed)
             r466 = rsc(4, ndd, ed, ndd, ed, ndd, ed, ndd, ed)
-            # f0sd / g2sd are zero for these elements (main group)
+            if el.f0sd > 0.001 and not el.main_group:
+                r016 = el.f0sd
+            if el.g2sd > 0.001 and not el.main_group:
+                r244 = el.g2sd
+            # eiscor: one-center terms of the atomic energy of partly filled d shells
+            k = EISCOR.get(z)
+            if k is not None:
+                el.eisol += (
+                    k[0] * r016
+                    + k[1] * r066
+                    - k[2] * r244 / 5
+                    - k[3] * r266 / 49
+                    - k[4] * r466 / 49
+                )
             s3 = 1.7320508
             s5 = 2.23606797
             s15 = 3.87298334
@@ -464,17 +548,20 @@ def _inid(el):
             ddp[6] = d
             po[6] = poij(2, d, repd[44] - (20.0 / 35.0) * repd[52])
     # second loop of INID (main group / small basis)
-    if el.am < 1e-4:
-        el.am = 1.0
-    po[1] = 0.5 / el.am
-    if el.ad > 1e-5:
-        po[2] = 0.5 / el.ad
-    if el.aq > 1e-5:
-        po[3] = 0.5 / el.aq
-    po[7] = po[1]
-    ddp[2] = el.dd
-    ddp[3] = el.qq * math.sqrt(2.0)
-    po[9] = po[1]  # pocord is zero for these elements
+    if el.natorb < 6 or el.main_group:
+        if el.am < 1e-4:
+            el.am = 1.0
+        po[1] = 0.5 / el.am
+        if el.ad > 1e-5:
+            po[2] = 0.5 / el.ad
+        if el.aq > 1e-5:
+            po[3] = 0.5 / el.aq
+        po[7] = po[1]
+        ddp[2] = el.dd
+        ddp[3] = el.qq * math.sqrt(2.0)
+    po[9] = po[1]
+    if el.pocord > 1e-5:
+        po[9] = el.pocord
     if z == 1:
         po[2] = 0.0
         po[3] = 0.0
@@ -538,10 +625,10 @@ ELEMENTS = build_elements()
 # bond parameters (alpb, xfac) symmetrised, with the PM7 average-guess rule applied lazily
 ALPB = {}
 XFAC = {}
-for (_i, _j), _v in D.ALPB.items():
+for (_i, _j), _v in {**D.ALPB, **DD.ALPB_D}.items():
     ALPB[(_i, _j)] = _v
     ALPB[(_j, _i)] = _v
-for (_i, _j), _v in D.XFAC.items():
+for (_i, _j), _v in {**D.XFAC, **DD.XFAC_D}.items():
     XFAC[(_i, _j)] = _v
     XFAC[(_j, _i)] = _v
 

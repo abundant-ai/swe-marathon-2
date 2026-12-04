@@ -66,3 +66,27 @@ Runtime (Python start included): 0.3-0.6 s up to ~15 atoms, ~1.1 s for 24 atoms,
 * The gradient inherits the step-5 bit-level cavity emulation; a different build of the original (no FMA) could change a tie in the
   surface and thereby the charges at the 1e-3 level for rare H-rich geometries; the gradient formula itself does not depend on it
   (the gradient is continuous in the cavity, see the "smooth" check of the task: 1e-6 A noise changes components by ~2e-3..6e-3).
+
+# Area 7 - elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag)
+
+The spd machinery written for P, S, Cl and Br (overlaps, MNDO/d two-center integrals and their rotation, `inid`) already
+handles the main-group elements Al, Si, As and I: only data (`pm7_data_d.py`, made by `scripts/extract_pm7_data.py` from the
+vendored source), covalent radii and the dispersion table entries were missing.  Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd and Ag are
+transition metals (`main_group = .false.`) and need four things that the main-group elements do not:
+1. `calpar`/`sp_two_electron`: gss, gsp, hsp, gpp, gp2 are not parameters but Slater-Condon integrals of zsn/zpn (`params._calpar`).
+2. `inighd`: f0sd and g2sd override r016 and r244; `eiscor` adds the one-center two-electron energy of the d^n s^m ground-state
+   configuration to eisol (table `EISCOR`).  Without it every heat of formation is off by tens of kcal/mol.  The additive terms
+   po(1..3), dd(2..3) come from `ddpo` (not from am/ad/aq) and po(9) is `pocord` where PM7 defines one.
+3. `rotatd`, PM7 branch: for an atom with d electrons (`iod > 0`) the averages of the d Coulomb integrals with s, p and d
+   on the other atom, and the matching core-attraction terms, are shifted to equal <ss|ss> (`twocenter._pm7_d_balance`).
+4. `moldat`: the starting density of a transition metal puts 2 electrons in s, then the d shell, the rest in p
+   (`system.Electrons`); the SCF stops at an iterate that depends on this guess.
+Dispersion (`PM6_DH_Disp`) has parameters only for Co and I of the new elements; for the others the atom is skipped.
+Si-O has a special core-core term (already in `ccrep`).
+Not ported: the fallback convergers (Pulay, Camp-King, shift 10) that the original switches on after ~190 plain iterations.
+Molecules for which it prints "ALL CONVERGERS ARE NOW FORCED ON" (for example AlCl3, Fe(CO)5, Cr(CO)6, Mo(CO)6) fail here, and
+their reference is not reproducible by rotating the input, so they are not part of the task.  FORCE and COSMO are not tested
+with these elements.
+Accuracy against the original on the 6 visible + 37 hidden references (and about 100 scratch jobs during development): heat <= 1.3e-6
+kcal/mol, gradients <= 5.4e-7, charges <= 1.8e-9, IP <= 2.6e-9 eV, dipole <= 1.5e-7 D, optimized interatomic distances <= 2.3e-8 A;
+runtime 0.1-3.7 s per job (median 0.2 s), including the optimizations.

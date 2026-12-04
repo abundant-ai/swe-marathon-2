@@ -10,24 +10,21 @@ FPC_8 = 2.99792458e10  # speed of light, cm/s
 FPC_9 = 23.060547830619029  # eV -> kcal/mol
 PI = 3.14159265358979323846
 
-SYMBOLS = {1: "H", 6: "C", 7: "N", 8: "O", 9: "F", 15: "P", 16: "S", 17: "Cl", 35: "Br"}
+_SYMBOL_LIST = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
+    "Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb "
+    "Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn"
+).split()
+SYMBOLS = {z: sym for z, sym in enumerate(_SYMBOL_LIST, start=1)}
 ATOMIC_NUMBER = {v.upper(): k for k, v in SYMBOLS.items()}
 
 # trunc_1 / trunc_2 of MOPAC: smooth NDDO -> point-charge transition (l_feather, on for PM7)
 TRUNC_1 = 7.0
 TRUNC_2 = 0.22
 
-# atomic masses used for the centre of mass of charged species (dipole origin)
-MASS = {
-    1: 1.0079,
-    6: 12.011,
-    7: 14.0067,
-    8: 15.9994,
-    9: 18.9984,
-    15: 30.97376,
-    16: 32.06,
-    17: 35.453,
-    35: 79.904,
-}
+# atomic masses used for the centre of mass of charged species (dipole origin) and for FORCE (MOPAC 'ams')
+from .pm7_data import AMS as _AMS  # noqa: E402
+
+MASS = {z: _AMS[z - 1] for z in SYMBOLS}
 
 # covalent radii used by the bonding / connectivity test (atom_radius_covalent)

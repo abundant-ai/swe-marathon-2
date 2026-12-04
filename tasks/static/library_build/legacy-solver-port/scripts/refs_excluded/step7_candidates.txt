@@ -1,0 +1,88 @@
+Area 7 (elements with d orbitals): candidates that were generated and not used. Written by hand from gen2/generation_log.json of
+scripts/make_step7.py (2026-12-03); only candidate names, reasons and the measured rotation spreads are listed (no reference values).
+
+Rule: a candidate is dropped when the original program fails or has to switch on its fallback convergers ("ALL CONVERGERS ARE NOW
+FORCED ON"), or when its own single point moves under rotation + translation of the input by more than half of the area tolerance
+(heat 1e-3 -> 5e-4, charges 5e-4 -> 2.5e-4, IP 5e-4 -> 2.5e-4, dipole 1e-3 -> 5e-4; optimizations: heat 5e-3, distances 3e-3, charges/IP/dipole 1e-3,
+half of each), or is not identical on repeated runs. Gradients are not compared between frames (finite-difference scheme, frame dependent by ~0.02).
+
+DROPPED
+  alcl4_minus                        reference run: output flags: CONVERGERS ARE NOW FORCED ON
+  alh3                               moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 2.9e-05, atom 9.5e-04, ionization 6.1e-04, dipole 7.0e-04)
+  aluminium_hydroxide_h2             moves under rotation by more than half the tolerance: dipole (worst spread: heat 1.0e-05, atom 1.3e-04, ionization 2.6e-05, dipole 8.4e-04)
+  arsine                             moves under rotation by more than half the tolerance: dipole (worst spread: heat 1.0e-04, atom 2.4e-05, ionization 1.7e-04, dipole 7.3e-04)
+  cobalt_dichloride                  moves under rotation by more than half the tolerance: heat_of_formation,dipole (worst spread: heat 1.5e-03, atom 4.9e-05, ionization 4.0e-05, dipole 1.1e-03)
+  cobalt_hydride                     moves under rotation by more than half the tolerance: heat_of_formation (worst spread: heat 3.7e-03, atom 3.1e-06, ionization 1.4e-04, dipole 3.8e-05)
+  cobalt_monofluoride                moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 8.2e-04, atom 1.6e-03, ionization 2.0e-03, dipole 1.1e-02)
+  cobalt_tetracarbonyl_cation        pre-relaxation failed: no aux
+  cobalt_trichloride                 moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 3.0e-04, atom 5.3e-04, ionization 1.1e-03, dipole 8.9e-04)
+  cobalt_trifluoride                 moves under rotation by more than half the tolerance: heat_of_formation,ionization_potential,dipole (worst spread: heat 8.6e-04, atom 1.5e-04, ionization 4.1e-04, dipole 8.0e-04)
+  copper_dichloride                  rotated/repeated run: output flags: CONVERGERS ARE NOW FORCED ON
+  copper_difluoride                  moves under rotation by more than half the tolerance: heat_of_formation,ionization_potential (worst spread: heat 1.0e+00, atom 1.9e-04, ionization 2.9e-02, dipole 3.2e-04)
+  dicyanoargentate                   rotated/repeated run: output flags: CONVERGERS ARE NOW FORCED ON
+  iodine_monoxide                    moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 6.6e-04, atom 2.0e-03, ionization 1.1e-03, dipole 1.9e-02)
+  iron_chloride_cation               moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 3.2e-04, atom 3.0e-04, ionization 1.1e-03, dipole 1.8e-03)
+  iron_dichloride                    moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 5.7e-04, atom 3.5e-04, ionization 2.2e-03, dipole 8.4e-04)
+  iron_difluoride_singlet            moves under rotation by more than half the tolerance: ionization_potential (worst spread: heat 4.7e-05, atom 3.8e-05, ionization 3.3e-04, dipole 1.0e-05)
+  iron_dihydride                     moves under rotation by more than half the tolerance: heat_of_formation,ionization_potential,dipole (worst spread: heat 5.8e-04, atom 7.8e-05, ionization 1.8e-03, dipole 9.2e-04)
+  iron_dihydride_quintet             moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 3.8e+00, atom 4.1e-02, ionization 6.2e-01, dipole 1.1e-01)
+  iron_trichloride                   moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,dipole (worst spread: heat 2.6e-03, atom 4.2e-04, ionization 2.2e-04, dipole 2.2e-03)
+  iron_trichloride_sextet            moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 6.9e-05, atom 6.6e-04, ionization 1.2e-03, dipole 3.4e-03)
+  molybdenum_hexacarbonyl            reference run: output flags: CONVERGERS ARE NOW FORCED ON
+  molybdenum_hexacarbonyl_opt        rotated/repeated run: output flags: CONVERGERS ARE NOW FORCED ON
+  molybdenum_hexafluoride            moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 3.1e-05, atom 1.1e-03, ionization 2.6e-04, dipole 8.0e-04)
+  molybdenum_pentachloride           reference run: output flags: CONVERGERS ARE NOW FORCED ON
+  molybdenum_tetrachloride           moves under rotation by more than half the tolerance: dipole (worst spread: heat 4.1e-04, atom 4.6e-05, ionization 8.3e-05, dipole 6.9e-04)
+  molybdenum_trioxide                moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 1.4e-05, atom 1.3e-03, ionization 2.6e-04, dipole 1.5e-03)
+  nickel_chloride_cation             moves under rotation by more than half the tolerance: ionization_potential (worst spread: heat 2.9e-04, atom 5.8e-05, ionization 7.5e-04, dipole 1.8e-04)
+  nickel_dihydride                   moves under rotation by more than half the tolerance: heat_of_formation (worst spread: heat 2.1e-03, atom 1.5e-04, ionization 1.3e-04, dipole 1.8e-04)
+  palladium_hydride                  moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 1.0e+01, atom 6.4e-02, ionization 3.9e-01, dipole 4.7e-01)
+  sicl4                              moves under rotation by more than half the tolerance: atom_charges,ionization_potential (worst spread: heat 7.1e-06, atom 4.6e-04, ionization 3.0e-04, dipole 1.6e-04)
+  tetrachloroferrate                 moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,ionization_potential,dipole (worst spread: heat 6.5e-04, atom 1.1e-03, ionization 3.0e-04, dipole 4.7e-03)
+  tetrachloropalladate               moves under rotation by more than half the tolerance: ionization_potential (worst spread: heat 3.9e-04, atom 1.0e-04, ionization 5.7e-04, dipole 9.6e-05)
+  tetrafluorocobaltate               moves under rotation by more than half the tolerance: dipole (worst spread: heat 5.1e-05, atom 7.9e-05, ionization 2.4e-04, dipole 7.5e-04)
+  tetramethylsilane                  moves under rotation by more than half the tolerance: geometry (worst spread: heat 1.6e-05, geometry 3.1e-03, atom 1.7e-06, ionization 3.1e-05, dipole 4.2e-05)
+  tetramethyltitanium                moves under rotation by more than half the tolerance: geometry (worst spread: heat 1.1e-05, geometry 1.7e-03, atom 1.6e-05, ionization 1.3e-05, dipole 1.9e-04)
+  titanium_trichloride               moves under rotation by more than half the tolerance: atom_charges,ionization_potential (worst spread: heat 5.5e-05, atom 5.4e-04, ionization 1.1e-03, dipole 8.4e-05)
+  trimethylaluminium                 moves under rotation by more than half the tolerance: atom_charges,ionization_potential,dipole (worst spread: heat 1.5e-04, atom 3.9e-03, ionization 5.3e-03, dipole 1.2e-03)
+  trimethylarsine                    moves under rotation by more than half the tolerance: geometry (worst spread: heat 6.2e-06, geometry 2.9e-03, atom 1.0e-05, ionization 1.1e-05, dipole 2.2e-05)
+
+PASS ALL CHECKS BUT NOT SELECTED (the hidden set has 37 cases; a molecule is not used both as single point and as optimization,
+and not in both the visible and the hidden set)
+  alh4_minus
+  arsenic_trichloride
+  arsenic_trifluoride
+  copper_chloride_opt
+  copper_fluoride
+  copper_hydride
+  dimethyltitanium_dichloride
+  disiloxane
+  hydrogen_iodide
+  iodine
+  iodine_monobromide
+  iodine_monochloride
+  iodine_pentafluoride_minus
+  iodomethane_opt
+  methylcopper
+  nickel_dichloride
+  nickel_tetracarbonyl
+  palladium_dihydride
+  sih3cl
+  sihcl3
+  silver_fluoride
+  silver_hydride
+  titanium_tetrafluoride
+  titanium_trifluoride_opt
+  zirconium_tetrachloride
+  zirconium_tetrafluoride
+  zirconium_trichloride
+
+ELEMENTS LEFT OUT
+  Sc, V, Cr, Mn, Y, Tc, Ru, Rh, Sb, La, Lu, Hf-Au, Tl, Bi also have a d basis in PM7 and were not selected, to keep the area to one
+  extra day of work rather than a new port per period. A wider test of the reference solver on a few compounds (ScCl3, YCl3, MnCl2,
+  MnO4-, RuO4, TiMe4 ...) reproduced the original, so these are mostly data, not new physics. Compounds of Cr (CrCl3, CrO2Cl2, Cr(CO)6),
+  Hf (HfCl4) and Os (OsO4) made the original switch on its fallback convergers, so they cannot serve as references. The 5d metals and La/Lu
+  were not ported (data not extracted) or tested.
+  Zn, Cd, Hg and Ga, Ge, In, Sn, Pb have no d orbitals in PM7 (natorb = 4) and are not new physics.
+  Co has a single hidden case: every other Co molecule that was tried moved by more than half the tolerance under rotation (several SCF states).
+  The Fe single points that survived are all sextets; the closed-shell and low-spin Fe compounds moved under rotation.

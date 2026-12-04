@@ -1,8 +1,8 @@
 """Stage the runtime files of legacy-solver-port into a bundle (default: experiment/dist/<slug>).
 
 Runtime files only: task.toml, instruction.md, environment/ (with examples/), solution/, and the verifier build
-context tests/{Dockerfile,test.sh,verify.py,verify_core.py} plus tests/private/step1..6 (the hidden and visible
-references of the six areas). Needs the Git-ignored tests/private/ folder (see README: how the references are
+context tests/{Dockerfile,test.sh,verify.py,verify_core.py} plus tests/private/step1..7 (the hidden and visible
+references of the seven areas). Needs the Git-ignored tests/private/ folder (see README: how the references are
 regenerated; a copy lives with the author).
 """
 
@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
-AREAS = 6
+AREAS = 7
 
 
 def package(output: Path) -> Path:

@@ -8,6 +8,7 @@ import numpy as np
 
 from .constants import ATOMIC_NUMBER, MASS, SYMBOLS
 from .params import ELEMENTS, SUPPORTED
+from .pm7_data_d import COVALENT_RADIUS_D
 
 # covalent radii used by MOPAC's connectivity test (atom_radius_covalent)
 COVALENT_RADIUS = {
@@ -20,6 +21,7 @@ COVALENT_RADIUS = {
     16: 1.02,
     17: 0.99,
     35: 1.14,
+    **COVALENT_RADIUS_D,
 }
 
 
@@ -224,9 +226,21 @@ class Electrons:
                 pdiag[off] = el.tore - yy
             elif n == 4:
                 pdiag[off : off + 4] = el.tore * 0.25 - yy
-            else:
+            elif el.main_group:
+                # main-group element: the d shell is formally empty
                 pdiag[off : off + 4] = el.tore * 0.25 - yy
                 pdiag[off + 4 : off + 9] = -yy
+            else:
+                # transition metal (moldat): 2 electrons in s, then the d shell, the rest in p
+                tot = el.tore - 9 * yy
+                pdiag[off] = max(0.0, min(tot, 2.0))
+                tot -= 2.0
+                if tot > 0.0:
+                    for k in range(5):
+                        pdiag[off + 4 + k] = max(0.0, min(tot * 0.2, 2.0))
+                    tot -= 10.0
+                    if tot > 0.0:
+                        pdiag[off + 1 : off + 4] = tot / 3.0
             off += n
         self.pdiag = pdiag
         self.offsets = np.concatenate([[0], np.cumsum(self.natorb)])

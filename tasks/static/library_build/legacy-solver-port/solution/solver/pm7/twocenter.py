@@ -939,10 +939,60 @@ def pair_integrals(ni, nj, xi, xj):
     Ra = R[:na, :na]
     Rb = R[:nb, :nb]
     W = np.einsum("abcd,am,bn,cl,ds->mnls", L, Ra, Ra, Rb, Rb, optimize=True)
+    if ei.iod > 0 or ej.iod > 0:
+        _pm7_d_balance(ei, ej, W, core)
     Vi = _core_matrix(core[:, 1], na, Ra)
     Vj = _core_matrix(core[:, 2], nb, Rb)
     enuc = ccrep(ni, nj, r_ang, gab)
     return W, Vi, Vj, enuc
+
+
+def _pm7_d_balance(ei, ej, W, core):
+    """PM7 (rotatd): for atoms that carry d electrons the average of the d Coulomb integrals with the s, p and d
+    functions of the other atom is set equal to <ss|ss> (the value the core-core term uses), by adding one constant to
+    each group of diagonal integrals; the same is done for the matching core-attraction terms.  Modifies W (molecular
+    frame, atom i = first index pair) and core (cored[1..10][1..2]) in place."""
+    ds = range(4, 9)
+    ps = range(1, 4)
+    ss = W[0, 0, 0, 0]
+    if ei.iod > 0:
+        if ej.natorb > 1:
+            tot = sum(W[i, i, l, l] for i in ds for l in ps)
+            shift = ss - tot / 15.0
+            for i in ds:
+                for l in ps:
+                    W[i, i, l, l] += shift
+            sh = core[1, 1] - (core[3, 1] + 2.0 * core[4, 1]) / 3.0
+            core[3, 1] += sh
+            core[4, 1] += sh
+        shift = ss - sum(W[i, i, 0, 0] for i in ds) / 5.0
+        for i in ds:
+            W[i, i, 0, 0] += shift
+        sh = core[1, 1] - (core[7, 1] + 2.0 * core[9, 1] + 2.0 * core[10, 1]) / 5.0
+        core[7, 1] += sh
+        core[9, 1] += sh
+        core[10, 1] += sh
+    if ej.iod > 0:
+        if ei.iod > 0:
+            shift = ss - sum(W[i, i, k, k] for i in ds for k in ds) / 25.0
+            for i in ds:
+                for k in ds:
+                    W[i, i, k, k] += shift
+        if ei.natorb > 1:
+            shift = ss - sum(W[i, i, k, k] for i in ps for k in ds) / 15.0
+            for i in ps:
+                for k in ds:
+                    W[i, i, k, k] += shift
+            sh = core[1, 2] - (core[3, 2] + 2.0 * core[4, 2]) / 3.0
+            core[3, 2] += sh
+            core[4, 2] += sh
+        shift = ss - sum(W[0, 0, k, k] for k in ds) / 5.0
+        for k in ds:
+            W[0, 0, k, k] += shift
+        sh = core[1, 2] - (core[7, 2] + 2.0 * core[9, 2] + 2.0 * core[10, 2]) / 5.0
+        core[7, 2] += sh
+        core[9, 2] += sh
+        core[10, 2] += sh
 
 
 def _core_matrix(c, n, R):

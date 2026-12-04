@@ -98,7 +98,9 @@ _C6 = {
     15: 3.25,
     16: 5.79,
     17: 5.97,
+    27: 0.04,
     35: 11.60,
+    53: 25.80,
 }
 _R0 = {
     1: 156.0,
@@ -109,7 +111,9 @@ _R0 = {
     15: 180.0,
     16: 180.0,
     17: 175.0,
+    27: 140.0,
     35: 185.0,
+    53: 198.0,
 }
 _NEFF = {
     1: 0.80,
@@ -120,7 +124,9 @@ _NEFF = {
     15: 4.50,
     16: 4.80,
     17: 5.10,
+    27: 2.90,
     35: 6.00,
+    53: 6.95,
 }
 _ALPHA, _S, _CSCALE = 15.450118, 1.226593, 2.286419
 
@@ -139,11 +145,17 @@ def _disp(z, xyz, nbonds, atoms, all_pairs):
     n = len(z)
     for ii, i in enumerate(atoms):
         ni = z[i]
+        if (
+            ni not in _C6
+        ):  # PM6_DH_Disp: no dispersion parameters for this element (PM7: the atom is skipped)
+            continue
         j_start = ii + 1 if all_pairs else 0
         for j in range(j_start, n):
             if i == j:
                 continue
             nj = z[j]
+            if nj not in _C6:
+                continue
             c6i = (0.95 if nbonds[i] == 4 else 1.65) if ni == 6 else _C6[ni]
             c6j = (0.95 if nbonds[j] == 4 else 1.65) if nj == 6 else _C6[nj]
             ni_, nj_ = _NEFF[ni], _NEFF[nj]
