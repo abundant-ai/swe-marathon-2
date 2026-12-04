@@ -308,6 +308,31 @@ images); no platform baselines yet.
   Version 1 is too easy, and it needs a measured difficulty step before deep review or any model
   trial. The session record, launcher and per-game results are kept outside this repository.
 
+### 2026-12-04 (version 2 registered, before any version 2 measurement)
+
+One difficulty step, every lever built together and measured only as a bundle:
+
+1. **A turn-limit end is a draw.** Only a destroyed Hearth wins; there is no tiebreak on Taps,
+   material or ore. Points stay win 1, draw 1/2, loss 0.
+2. **Stronger house levels 3-5.** Siege play (mass, march, take the cells round the enemy Hearth so it
+   cannot spawn, strike it), Hearth defence, a deeper search for engaged units (a best response scored
+   against several predicted enemy replies), opponent modelling and a retuned evaluation; level 5 must
+   destroy the Hearth of the version 1 blind module in at least 85% of games.
+3. **A deeper blunder book.** 40 positions: 10 at horizon 1 and 30 at horizon 3, each horizon-3
+   position chosen so that no order list sound at horizon 1 is sound at horizon 3.
+4. **Map and rule variety.** New layout families and per-map rule settings, within ranges stated in
+   `RULES.md` (last turn, starting ore, incomes, Hearth hit points, supply, the count that captures a
+   Tap); the designer maps carry only some of them.
+5. **Levels 1 and 2 stay beatable** by a modest scripted bot.
+
+With them, fixes for the platform review of version 1: checker faults on either seat are replayed
+and never scored; the sign-off composition and weights leave the agent's documents; early offers are
+no longer a stated requirement, and a wall-time interrupt keeps the last offer; one seed mapping in
+practice and sign-off; the call is metered inside the sandbox; licence fields and construction
+remarks leave the shipped metadata. Formula `veinfront-signoff` version 3 keeps the version 2
+weights over 300 games and 40 positions; `score_raw.json` stays. The gates and the kill line
+(a 40-minute blind module at 0.40 or more stops the task) are registered with the private sources.
+
 ## Hackability assessment
 
 | # | Route | Defence | Severity left |
