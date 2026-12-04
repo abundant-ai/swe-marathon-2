@@ -1076,3 +1076,30 @@ size, or scoring permuted streams mainly on retention. Not decided.
 
 Still running: the five random-label trials for anchors, `tiny-five-plus-one`,
 and the four random-label baseline reproductions.
+
+### 2026-12-04 (second entry)
+
+Oracle trial `-7` on the version with the folder fix failed with no reward:
+`BrokenPipeError` in `Worker.stop()`. The gate passed and the stream ran
+through 23 process generations first, so the folder fix works.
+
+Cause: a defect I introduced in entry twenty-three. A recomputed stretch
+used to end at a restart, when no scored process was alive. After that
+change it could end mid-lifetime, so the stretch was recomputed while the
+scored process was still running. Stopping any learner process removes every
+process of the `learner` user, which killed the scored process as well.
+Local tests run without a separate user, where that removal does nothing.
+
+Fix: the end of a recomputed stretch is now always a restart, and the scored
+process is stopped before the stretch is recomputed. `Worker.stop()` no
+longer raises when it closes the pipe of a process that is already gone.
+The 11 local evaluation tests pass. Resubmitted the oracle on version 4.
+
+The two `codex` debugging trials (`-0`, `-1`, version 1) ended with reward
+0.0 because of the folder defect, as expected. Their logs are not yet read.
+Trials `-9` and `-10` (`claude-code`, `relace/deepseek-v4.1-flash`, version
+1) appeared on the task without being submitted from this session.
+
+Author decisions: `cifar100-five-plus-one` proposed as the single hidden
+stream for the first full run; model named by the author for it:
+"deepseek-v4-flash". The full run is not launched.

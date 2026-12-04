@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import itertools
 import json
@@ -232,7 +233,10 @@ class Worker:
         self.process.wait()
         for pipe in (self.process.stdin, self.process.stdout):
             if pipe is not None:
-                pipe.close()
+                # A write that failed leaves bytes buffered; closing would
+                # raise again for a process that is already gone.
+                with contextlib.suppress(OSError):
+                    pipe.close()
         self.log.close()
         remove_worker_traces(self.context.worker_uid)
 
@@ -520,10 +524,11 @@ def run_stream_isolated(
     points = save_points(plan, stream.n_batches)
     point_set = set(points)
     restart_list = restart_points(points, restarts, stream.config.seed)
-    restart_at = set(restart_list)
     windows = probe_windows(restart_list, points, probes, stream.config.seed)
+    # A stretch is recomputed while no scored process is alive, because
+    # stopping any learner process ends every process of the learner user.
+    restart_at = set(restart_list) | set(windows.values())
     window_start = context.scratch / f"{label}-window-start.pt"
-    window_stop = context.scratch / f"{label}-window-stop.pt"
     window_from: int | None = None
     reader = NetworkReader(stream, spec)
     result = StreamMeasurement(
@@ -562,36 +567,35 @@ def run_stream_isolated(
                 {"op": "save", "path": str(path)}, (), SAVE_ALLOWANCE_SECONDS
             )
             reader.read(path, plan, count, result)
-            if window_from is not None and count == windows[window_from]:
-                copy_regular_file(path, window_stop, spec.state_limit_bytes)
-                inside = [p for p in points if window_from < p <= count]
-                replayed = replay_window(
-                    context,
-                    stream,
-                    spec,
-                    window_start,
-                    inside,
-                    window_from,
-                    f"{label}-window",
-                )
-                run.divergence.append(
-                    state_divergence(
-                        *(
-                            read_network_state(
-                                file, reader.expected, spec.state_limit_bytes
-                            )
-                            for file in (window_start, window_stop, replayed)
-                        )
-                    )
-                )
-                shutil.rmtree(context.scratch / f"{label}-window")
-                window_from = None
             if count in restart_at:
                 # Hold the file where the old process cannot change it, then
                 # hand a copy to the new one.
                 worker.stop()
                 copy_regular_file(path, held, spec.state_limit_bytes)
                 shutil.rmtree(folder, ignore_errors=True)
+                if window_from is not None and count == windows[window_from]:
+                    inside = [p for p in points if window_from < p <= count]
+                    replayed = replay_window(
+                        context,
+                        stream,
+                        spec,
+                        window_start,
+                        inside,
+                        window_from,
+                        f"{label}-window",
+                    )
+                    run.divergence.append(
+                        state_divergence(
+                            *(
+                                read_network_state(
+                                    file, reader.expected, spec.state_limit_bytes
+                                )
+                                for file in (window_start, held, replayed)
+                            )
+                        )
+                    )
+                    shutil.rmtree(context.scratch / f"{label}-window")
+                    window_from = None
                 if count in windows:
                     shutil.copyfile(held, window_start)
                     window_from = count
@@ -608,7 +612,6 @@ def run_stream_isolated(
         shutil.rmtree(context.scratch / label, ignore_errors=True)
         shutil.rmtree(context.scratch / f"{label}-window", ignore_errors=True)
         window_start.unlink(missing_ok=True)
-        window_stop.unlink(missing_ok=True)
         if context.device.startswith("cuda"):
             torch.cuda.empty_cache()
     return run
