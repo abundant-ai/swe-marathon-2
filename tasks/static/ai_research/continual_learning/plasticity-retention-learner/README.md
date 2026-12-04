@@ -1271,3 +1271,13 @@ retention is 0.164 against a ceiling of 0.337.
 Staged the four anchor sets that arrived earlier today with
 `collect_references.py` and `prepare.py --skip-datasets`. All 35 local
 tests pass.
+
+### 2026-12-04 (eighth entry)
+
+Author request: "for the finished trials, can you update the new scores on
+oddish?" Uploaded the one-stream bundle with the new stream score as
+version 7 and re-graded the saved files of both finished trials with
+`oddish run TRIAL --retry --verifier-only --version latest`: `-23`
+supersedes the reference solution's `-18`, and `-24` supersedes `codex`
+`-20`. Each re-grading runs the learner on the hidden stream again, so the
+measurements can differ slightly from the first grading.
