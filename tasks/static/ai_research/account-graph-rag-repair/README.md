@@ -377,3 +377,25 @@ implemented in minutes; none of the remaining levers (denser chains, more near-m
 checked answers) changes that. The next step is a decision between closing this task and a new
 version that changes what kind of work it asks for; the author notes hold the measurements and the
 candidate directions.
+
+**Retired (same day).** A panel of three independent reviewers decided unanimously to retire this task
+rather than build a version 4. A full solve here is about 1,400 lines, written in a quarter of an hour
+by both fresh sessions, so it cannot need five times the work of a strong session. Each candidate for a
+different kind of work was rejected on argument:
+
+- *Rules learned from examples*: the past rulings already were that, and they were matched in minutes.
+  Noisy history would leave the expected answers under-determined.
+- *Binding speed limits*: these would turn a small core into a cliff that depends on the host's clock.
+- *A live index migration*: this is one more rule set to implement.
+
+Version 3 stays on this branch as a record and is not published.
+
+The published version 2 keeps its reference and empty-run results only, and no further runs are made
+on it. It still has three grading defects that only version 3 fixes:
+
+- keyed record-to-customer scoring that ignores unknown records, missing customers and wrong keys;
+- lenient value formats (money as a number, lists in any order);
+- checker and setup faults scored as 0 instead of writing no reward.
+
+Checked again at this head: the six trivial deliveries score 0, and every corruption of the
+reference's own results costs the amount stated above.
