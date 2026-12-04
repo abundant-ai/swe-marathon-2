@@ -117,7 +117,7 @@ def _remove(path):
 
 
 def _entries(root):
-    """(path, name, lstat) for every entry under root, depth first, without recursion and without
+    """(path, lstat) for every entry under root, depth first, without recursion and without
     following links (a link is listed, never entered)."""
     stack = [root]
     while stack:
@@ -157,7 +157,7 @@ def sweep(root=TREE):
                 continue
             size += st.st_size
             files[rel] = {"size": st.st_size, "exec": 1 if st.st_mode & 0o111 else 0}
-        except OSError:
+        except (OSError, RecursionError):
             _remove(p)
             removed.append(rel)
     return removed, files, links, size

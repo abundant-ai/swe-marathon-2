@@ -36,7 +36,8 @@ CLEANUP_SECONDS = 3.0
 MONITOR_INTERVAL = 0.1
 DISK_EVERY = 5
 SESSION_RESTARTS = 2
-# The working image's PATH, so a delivered script finds the same interpreters and toolchains.
+# The working image's PATH, so a delivered script finds the same interpreters (no RUSTUP_HOME or
+# CARGO_HOME is set, so the Rust toolchain itself is not meant to be run while checking).
 RUN_PATH = (
     "/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )

@@ -263,7 +263,7 @@ def settle_tree(manifest, root=REBUILD):
                 rel = os.path.relpath(p, root)
                 execute = rel in manifest["executable"] or st.st_mode & 0o111
                 os.chmod(p, 0o755 if execute else 0o644)
-            except OSError:
+            except (OSError, RecursionError):
                 _remove(p)
     os.chown(root, 0, 0)
     os.chmod(root, 0o755)
