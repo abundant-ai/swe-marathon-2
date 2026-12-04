@@ -1,0 +1,5 @@
+{"severity": "error", "file": "src/main.nr", "line": 5, "column": 5, "message": "`while` is only allowed in unconstrained functions"}
+{"severity": "error", "file": "src/main.nr", "line": 6, "column": 21, "message": "Indexing arrays and vectors must be done with `u32`, not `u64`"}
+{"severity": "error", "file": "src/main.nr", "line": 8, "column": 22, "message": "Indexing arrays and vectors must be done with `u32`, not `u8`"}
+{"severity": "error", "file": "src/main.nr", "line": 9, "column": 14, "message": "Indexing arrays and vectors must be done with `u32`, not `u8`"}
+{"severity": "error", "file": "src/main.nr", "line": 14, "column": 13, "message": "break is only allowed in unconstrained functions"}

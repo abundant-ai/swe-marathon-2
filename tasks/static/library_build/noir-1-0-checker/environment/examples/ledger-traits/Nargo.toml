@@ -1,0 +1,6 @@
+[package]
+name = "ledger_traits"
+type = "lib"
+authors = [""]
+
+[dependencies]

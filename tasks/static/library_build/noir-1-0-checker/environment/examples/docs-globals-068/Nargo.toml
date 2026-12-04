@@ -1,0 +1,6 @@
+[package]
+name = "docs_globals_068"
+type = "bin"
+authors = [""]
+
+[dependencies]

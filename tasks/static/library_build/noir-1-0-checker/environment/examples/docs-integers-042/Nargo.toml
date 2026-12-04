@@ -1,0 +1,6 @@
+[package]
+name = "docs_integers_042"
+type = "bin"
+authors = [""]
+
+[dependencies]

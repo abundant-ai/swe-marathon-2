@@ -1,0 +1,6 @@
+[package]
+name = "docs_functions_058"
+type = "bin"
+authors = [""]
+
+[dependencies]

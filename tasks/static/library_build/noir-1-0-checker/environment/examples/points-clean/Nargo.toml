@@ -1,0 +1,6 @@
+[package]
+name = "points_clean"
+type = "lib"
+authors = [""]
+
+[dependencies]

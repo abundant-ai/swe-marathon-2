@@ -1,0 +1,6 @@
+[package]
+name = "docs_comptime_023"
+type = "bin"
+authors = [""]
+
+[dependencies]

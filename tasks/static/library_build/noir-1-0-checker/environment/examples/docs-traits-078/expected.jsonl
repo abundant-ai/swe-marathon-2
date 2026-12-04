@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 4, "message": "unused function foo"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 18, "message": "Could not resolve 'Add' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 3, "column": 8, "message": "Could not resolve 'Bar' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 12, "column": 9, "message": "No method named 'bar' found for type 'U'"}
+{"severity": "error", "file": "src/lib.nr", "line": 8, "column": 16, "message": "No matching impl found for `T: Add`"}

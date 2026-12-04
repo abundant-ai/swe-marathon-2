@@ -1,0 +1,4 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 4, "message": "unused function log_area"}
+{"severity": "error", "file": "src/lib.nr", "line": 1, "column": 35, "message": "Could not resolve 'Area' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 13, "message": "No method named 'area' found for type 'T'"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 5, "message": "Type annotation needed"}

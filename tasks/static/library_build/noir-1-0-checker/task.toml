@@ -1,0 +1,44 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_noir-1-0-checker"
+description = "Build an independent front end for Noir 1.0.0, a zero-knowledge circuit language released in late October 2026, that reports exactly the errors and warnings nargo check 1.0.0 reports, from the language documentation, the standard library source and a message catalogue, with no Noir build available."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the runs of the delivered checker have none. Only the two image builds fetch their pinned inputs: system packages, and for the checking image the pinned Noir 1.0.0 release build."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 5400
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/noircheck/collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0

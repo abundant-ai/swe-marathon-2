@@ -1,0 +1,6 @@
+[package]
+name = "range_gadget"
+type = "lib"
+authors = [""]
+
+[dependencies]

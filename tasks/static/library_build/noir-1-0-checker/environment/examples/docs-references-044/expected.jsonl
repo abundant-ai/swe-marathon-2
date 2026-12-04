@@ -1,0 +1,1 @@
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 5, "message": "`ps` is a `&` reference, so it cannot be written to"}

@@ -1,0 +1,6 @@
+[package]
+name = "age_gate"
+type = "bin"
+authors = [""]
+
+[dependencies]

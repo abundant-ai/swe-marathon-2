@@ -1,0 +1,6 @@
+[package]
+name = "docs_attributes_010"
+type = "bin"
+authors = [""]
+
+[dependencies]

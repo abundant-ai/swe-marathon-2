@@ -1,0 +1,6 @@
+[package]
+name = "docs_structs_051"
+type = "bin"
+authors = [""]
+
+[dependencies]

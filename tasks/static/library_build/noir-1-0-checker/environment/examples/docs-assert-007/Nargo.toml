@@ -1,0 +1,6 @@
+[package]
+name = "docs_assert_007"
+type = "bin"
+authors = [""]
+
+[dependencies]

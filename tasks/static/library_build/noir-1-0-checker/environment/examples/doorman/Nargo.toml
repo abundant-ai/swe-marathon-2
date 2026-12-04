@@ -1,0 +1,6 @@
+[package]
+name = "doorman"
+type = "bin"
+authors = [""]
+
+[dependencies]

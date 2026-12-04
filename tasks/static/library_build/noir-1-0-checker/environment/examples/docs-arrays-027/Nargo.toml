@@ -1,0 +1,6 @@
+[package]
+name = "docs_arrays_027"
+type = "bin"
+authors = [""]
+
+[dependencies]

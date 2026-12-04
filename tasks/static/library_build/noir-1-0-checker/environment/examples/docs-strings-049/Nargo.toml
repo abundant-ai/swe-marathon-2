@@ -1,0 +1,6 @@
+[package]
+name = "docs_strings_049"
+type = "bin"
+authors = [""]
+
+[dependencies]

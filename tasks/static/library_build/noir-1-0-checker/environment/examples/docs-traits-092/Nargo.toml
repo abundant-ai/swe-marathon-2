@@ -1,0 +1,6 @@
+[package]
+name = "docs_traits_092"
+type = "lib"
+authors = [""]
+
+[dependencies]

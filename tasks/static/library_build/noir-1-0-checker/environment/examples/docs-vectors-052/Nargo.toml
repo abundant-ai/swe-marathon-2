@@ -1,0 +1,6 @@
+[package]
+name = "docs_vectors_052"
+type = "bin"
+authors = [""]
+
+[dependencies]

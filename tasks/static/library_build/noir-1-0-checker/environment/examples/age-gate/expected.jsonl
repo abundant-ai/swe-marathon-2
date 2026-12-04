@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/main.nr", "line": 3, "column": 20, "message": "Integers must have the same bit width LHS is 32, RHS is 16"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 21, "message": "The value `300` cannot fit into `u8` which has range `0..=255`"}

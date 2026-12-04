@@ -1,0 +1,6 @@
+[package]
+name = "relay_fees"
+type = "lib"
+authors = [""]
+
+[dependencies]

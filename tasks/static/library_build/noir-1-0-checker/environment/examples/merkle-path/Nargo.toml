@@ -1,0 +1,6 @@
+[package]
+name = "merkle_path"
+type = "lib"
+authors = [""]
+
+[dependencies]

@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 2, "column": 4, "message": "unused function slow_function"}
+{"severity": "warning", "file": "src/lib.nr", "line": 4, "column": 4, "message": "unused function fast_function"}

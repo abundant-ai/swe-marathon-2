@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 29, "column": 17, "message": "Fixed expects 1 generic but 2 were given"}
+{"severity": "error", "file": "src/lib.nr", "line": 21, "column": 42, "message": "expected type [u64; 6], found type [u64; 5]"}
+{"severity": "error", "file": "src/lib.nr", "line": 26, "column": 5, "message": "Expected 1 generic from this function, but 2 were provided"}
+{"severity": "error", "file": "src/lib.nr", "line": 38, "column": 17, "message": "Type annotation needed"}

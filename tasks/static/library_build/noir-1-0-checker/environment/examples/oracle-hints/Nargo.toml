@@ -1,0 +1,6 @@
+[package]
+name = "oracle_hints"
+type = "bin"
+authors = [""]
+
+[dependencies]

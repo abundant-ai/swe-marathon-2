@@ -1,0 +1,14 @@
+warning: unused variable self
+  ┌─ src/main.nr:4:12
+  │
+4 │     fn foo(self) -> Field { 1 }
+  │            ---- unused variable
+  │
+
+warning: unused variable self
+  ┌─ src/main.nr:8:12
+  │
+8 │     fn foo(self) -> Field { 2 }
+  │            ---- unused variable
+  │
+

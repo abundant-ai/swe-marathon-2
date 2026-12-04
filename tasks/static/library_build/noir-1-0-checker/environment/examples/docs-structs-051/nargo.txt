@@ -1,0 +1,50 @@
+warning: unused variable ten
+  ┌─ src/main.nr:4:9
+  │
+4 │     let ten = hands + feet + eyes as Field;
+  │         --- unused variable
+  │
+
+error: Could not resolve 'Animal' in path
+  ┌─ src/main.nr:7:21
+  │
+7 │ fn get_octopus() -> Animal {
+  │                     ------
+  │
+
+error: Could not resolve 'Animal' in path
+  ┌─ src/main.nr:2:9
+  │
+2 │     let Animal { hands, legs: feet, eyes } = get_octopus();
+  │         ------
+  │
+
+error: cannot find `hands` in this scope
+  ┌─ src/main.nr:4:15
+  │
+4 │     let ten = hands + feet + eyes as Field;
+  │               ----- not found in this scope
+  │
+
+error: cannot find `feet` in this scope
+  ┌─ src/main.nr:4:23
+  │
+4 │     let ten = hands + feet + eyes as Field;
+  │                       ---- not found in this scope
+  │
+
+error: cannot find `eyes` in this scope
+  ┌─ src/main.nr:4:30
+  │
+4 │     let ten = hands + feet + eyes as Field;
+  │                              ---- not found in this scope
+  │
+
+error: Could not resolve 'Animal' in path
+  ┌─ src/main.nr:8:19
+  │
+8 │     let octopus = Animal {
+  │                   ------
+  │
+
+Aborting due to 6 previous errors

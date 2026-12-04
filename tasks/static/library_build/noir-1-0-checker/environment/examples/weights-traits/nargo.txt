@@ -1,0 +1,17 @@
+error: No matching impl found for `u32: Weight`
+   ┌─ src/lib.nr:28:5
+   │
+28 │     p.weight()
+   │     -------- No impl for `u32: Weight`
+   │
+
+error: expected type U, found type T
+   ┌─ src/lib.nr:35:34
+   │
+35 │ pub fn first<T, U>(t: (T, U)) -> U {
+   │                                  - expected U because of return type
+36 │     t.0
+   │     --- T returned here
+   │
+
+Aborting due to 2 previous errors

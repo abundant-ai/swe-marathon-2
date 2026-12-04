@@ -1,0 +1,6 @@
+[package]
+name = "docs_lambdas_072"
+type = "bin"
+authors = [""]
+
+[dependencies]

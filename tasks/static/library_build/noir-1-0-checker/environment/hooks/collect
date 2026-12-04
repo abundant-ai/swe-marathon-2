@@ -1,0 +1,117 @@
+#!/usr/bin/python3 -I
+"""Prepare /app/rebuild to be copied, as root, once the user's work has ended.
+
+1. End every process of the user `dev`.
+2. Remove what a copy of the folder cannot carry: pipes, sockets, devices, and links that are
+   absolute, lead out of the folder or to a directory, or lead nowhere. A link to a file of
+   the folder stays.
+3. If the folder holds more than 1 GiB, remove the intermediate output of Cargo builds
+   (target/*/deps, incremental, build, .fingerprint), which the finished programs do not need.
+4. Record which files are executable in /app/rebuild/.delivered-modes.json, since a copy can
+   lose file modes.
+"""
+
+import json
+import os
+import pwd
+import shutil
+import signal
+import stat
+import time
+
+TREE = "/app/rebuild"
+RECORD = os.path.join(TREE, ".delivered-modes.json")
+LIMIT = 1 << 30
+
+
+def end_user(uid):
+    for _ in range(20):
+        found = False
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    if os.stat("/proc/" + pid).st_uid == uid:
+                        found = True
+                        os.kill(int(pid), signal.SIGKILL)
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    pass
+        if not found:
+            return
+        time.sleep(0.1)
+
+
+def inside(path):
+    real = os.path.realpath(path)
+    return real == TREE or real.startswith(TREE + "/")
+
+
+def sweep():
+    removed, executable, size = [], {}, 0
+    for dp, dns, fns in os.walk(TREE):
+        for n in list(dns) + fns:
+            p = os.path.join(dp, n)
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                target = os.readlink(p)
+                if (
+                    os.path.isabs(target)
+                    or not inside(p)
+                    or not os.path.exists(p)
+                    or os.path.isdir(p)
+                ):
+                    os.unlink(p)
+                    removed.append(os.path.relpath(p, TREE))
+                    if n in dns:
+                        dns.remove(n)
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                os.unlink(p)
+                removed.append(os.path.relpath(p, TREE))
+                continue
+            size += st.st_size
+            if st.st_mode & 0o111:
+                executable[os.path.relpath(p, TREE)] = 1
+    return removed, executable, size
+
+
+def trim_builds():
+    for dp, dns, _ in os.walk(TREE):
+        if os.path.basename(dp) == "target":
+            for profile in dns:
+                for sub in ("deps", "incremental", "build", ".fingerprint"):
+                    q = os.path.join(dp, profile, sub)
+                    if os.path.isdir(q) and not os.path.islink(q):
+                        shutil.rmtree(q, ignore_errors=True)
+
+
+def main():
+    try:
+        end_user(pwd.getpwnam("dev").pw_uid)
+    except KeyError:
+        pass
+    if not os.path.isdir(TREE) or os.path.islink(TREE):
+        return 0
+    if os.path.lexists(RECORD):
+        os.unlink(RECORD)
+    removed, executable, size = sweep()
+    if size > LIMIT:
+        trim_builds()
+        removed2, executable, size = sweep()
+        removed += removed2
+    with open(RECORD, "w") as f:
+        json.dump(
+            {"executable": executable, "removed": removed[:1000], "bytes": size},
+            f,
+            sort_keys=True,
+        )
+    os.chmod(RECORD, 0o644)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,6 @@
+[package]
+name = "docs_mutability_074"
+type = "bin"
+authors = [""]
+
+[dependencies]

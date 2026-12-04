@@ -1,0 +1,6 @@
+[package]
+name = "escrow_clean"
+type = "lib"
+authors = [""]
+
+[dependencies]

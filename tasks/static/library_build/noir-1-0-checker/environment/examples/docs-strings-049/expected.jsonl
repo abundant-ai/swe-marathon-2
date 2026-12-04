@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/main.nr", "line": 4, "column": 13, "message": "variable does not need to be mutable"}
+{"severity": "error", "file": "src/main.nr", "line": 7, "column": 32, "message": "No method named 'get' found for type '[u8]'"}

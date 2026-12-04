@@ -1,0 +1,6 @@
+[package]
+name = "weights_traits"
+type = "lib"
+authors = [""]
+
+[dependencies]

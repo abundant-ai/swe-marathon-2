@@ -1,0 +1,6 @@
+[package]
+name = "docs_oracles_003"
+type = "bin"
+authors = [""]
+
+[dependencies]

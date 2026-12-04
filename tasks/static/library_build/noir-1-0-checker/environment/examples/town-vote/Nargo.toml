@@ -1,0 +1,6 @@
+[package]
+name = "town_vote"
+type = "bin"
+authors = [""]
+
+[dependencies]

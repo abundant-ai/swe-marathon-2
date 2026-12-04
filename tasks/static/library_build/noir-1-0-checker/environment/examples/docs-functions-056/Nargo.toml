@@ -1,0 +1,6 @@
+[package]
+name = "docs_functions_056"
+type = "lib"
+authors = [""]
+
+[dependencies]

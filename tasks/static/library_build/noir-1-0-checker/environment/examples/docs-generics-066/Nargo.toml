@@ -1,0 +1,6 @@
+[package]
+name = "docs_generics_066"
+type = "bin"
+authors = [""]
+
+[dependencies]

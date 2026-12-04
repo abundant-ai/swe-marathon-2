@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 4, "column": 12, "message": "unused variable self"}
+{"severity": "error", "file": "src/lib.nr", "line": 3, "column": 9, "message": "Could not resolve 'Foo' in path"}

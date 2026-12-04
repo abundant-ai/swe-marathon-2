@@ -1,0 +1,6 @@
+[package]
+name = "docs_traits_089"
+type = "bin"
+authors = [""]
+
+[dependencies]
