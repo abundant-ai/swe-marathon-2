@@ -13,10 +13,9 @@ many short pieces, plain letters against combining marks, digits against emoji),
 order, one call at a time, paced under the endpoint's rate limit, and reads /proc just before and
 just after each call. The calls are charged to this machine's quota like any other.
 
-Pass rule (registered before the first run): for every metric seen in at least half of the calls,
-the Mann-Whitney test between the two members of each pair type gives p >= 0.01 / (metrics x pair
-types), and the Spearman correlation of the metric's change with the returned count is below 0.1
-in size over all calls.
+Pass rule: for every metric seen in at least half of the calls, the Mann-Whitney test between the
+two members of each pair type gives p >= 0.01 / (metrics x pair types), and the Spearman
+correlation of the metric's change with the returned count is below 0.1 in size over all calls.
 
 The report is printed on one line that starts with `P5-REPORT `.
 

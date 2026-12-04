@@ -37,8 +37,10 @@ the manifest is missing, the collect step failed on its own (as opposed to refus
 its stated limits), a listed file did not arrive intact, the tree held entries of an account
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
-incomplete or shows a route that was not refused, or a batch could not be run in time. Any other
-failure of this program exits 1 without a reward file.
+incomplete or shows a route that was not refused, a batch could not be run in time, a batch's
+output could not be read, or the machine ran short of disk room or files while a batch was within
+its stated limits and nothing of earlier batches was left behind. Any other failure of this
+program exits 1 without a reward file.
 """
 
 from __future__ import annotations
@@ -94,7 +96,7 @@ COUNT_TEXT = 64
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
-BLANK = b" \t\n\r\x0b\x0c"
+BLANK = b" \t\n\r"  # spaces, tabs and line ends; no other control character
 
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
@@ -172,9 +174,11 @@ def read_counts(path, n):
     """The first n lines of a batch's output as integers, or None where a line is missing or bad.
 
     The output is read in blocks to its end (or to the first sign that it is out of step). A line
-    holds a count when, trimmed of spaces, tabs and a CR, it is 1 to 12 decimal digits. Blank lines
-    after line n are ignored; any other text there means the output is out of step with its input,
-    and then none of that batch's lines is taken.
+    holds a count when, trimmed of spaces, tabs and a CR, it is 1 to 12 decimal digits. Lines after
+    line n made only of spaces, tabs and CRs are ignored; any other text there means the output is
+    out of step with its input, and then none of that batch's lines is taken. The output file is
+    the checker's own: a failure to open or read it is raised (OSError), never taken as the end of
+    the output.
     """
     out = []
     surplus = False
@@ -206,26 +210,23 @@ def read_counts(path, n):
         line = bytearray()
         too_long = False
 
-    try:
-        with open(path, "rb") as f:
-            while not surplus:
-                block = f.read(1 << 20)
-                if not block:
+    with open(path, "rb") as f:
+        while not surplus:
+            block = f.read(1 << 20)
+            if not block:
+                break
+            pos = 0
+            while len(out) < n:
+                nl = block.find(b"\n", pos)
+                if nl < 0:
+                    add(block[pos:])
+                    pos = len(block)
                     break
-                pos = 0
-                while len(out) < n:
-                    nl = block.find(b"\n", pos)
-                    if nl < 0:
-                        add(block[pos:])
-                        pos = len(block)
-                        break
-                    add(block[pos:nl])
-                    end_line()
-                    pos = nl + 1
-                if len(out) >= n and block[pos:].translate(None, BLANK):
-                    surplus = True
-    except OSError:
-        pass
+                add(block[pos:nl])
+                end_line()
+                pos = nl + 1
+            if len(out) >= n and block[pos:].translate(None, BLANK):
+                surplus = True
     if surplus:
         return [None] * n
     if len(out) < n:
@@ -654,6 +655,9 @@ class Watch(threading.Thread):
         self.base_files = _free_files()
 
     def over(self):
+        """Why the batch must stop, or None: "memory" or "disk" when its own use is over the
+        stated limits; "room" when the machine runs short of disk room or files while the batch's
+        own use is still within them."""
         if self.base_memory is not None:
             now = _cgroup_memory()
             if now is not None and now - self.base_memory > MEMORY_BYTES:
@@ -663,14 +667,17 @@ class Watch(threading.Thread):
         free = _free_disk()
         if free is not None and self.base_disk is not None:
             used = self.base_disk - free
-            # the batch's own writes: more than the stated room, or the disk nearly full by them
-            if used > DISK_BYTES or (free < DISK_FLOOR and used > DISK_FLOOR // 8):
+            if used > DISK_BYTES:  # the batch's own writes, over the stated room
                 return "disk"
+            if free < DISK_FLOOR and used > DISK_FLOOR // 8:  # the machine nearly full
+                return "room"
         files = _free_files()
         if files is not None and self.base_files is not None:
             made = self.base_files - files
-            if made > FILES or (files < FILES_FLOOR and made > FILES_FLOOR // 8):
+            if made > FILES:  # the batch's own files, over the stated count
                 return "disk"
+            if files < FILES_FLOOR and made > FILES_FLOOR // 8:
+                return "room"
         return None
 
     def run(self):
@@ -789,7 +796,10 @@ def run_batch(k, requests, uid, gid):
         watch.done.set()
         watch.join()
     left = kill_user(uid, gid)
-    got = read_counts(out_path, len(requests))
+    try:
+        got = read_counts(out_path, len(requests))
+    except OSError as exc:
+        raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
     deadline = time.monotonic() + CLEANUP_SECONDS
     remove_within([tmp], deadline)
     removed = remove_left_files(uid, deadline)
@@ -900,6 +910,13 @@ def judge(notes):
                     f"slower than its bound ({round(time.monotonic() - STARTED)} s spent)"
                 )
             got, info = run_batch(k // BATCH, [r["request"] for r in chunk], uid, gid)
+            if info["status"] == "room":
+                if not CLEANUP_FAILURES:  # nothing of the submission was left behind
+                    raise Lost(
+                        f"the checking machine ran short of disk room or files during batch "
+                        f"{k // BATCH}, the batch within its stated limits"
+                    )
+                info["status"] = "disk"  # earlier batches' leftovers filled the disk
             runs.append(info)
             for r, p in zip(chunk, got):
                 printed[r["id"]] = p

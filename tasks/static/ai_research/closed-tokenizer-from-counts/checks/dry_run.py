@@ -145,6 +145,29 @@ def parsing(v):
             read(b"7\n" + b"x" * (3 << 20), 1) == [None],
             "a long unended line after the last count puts the batch out of step",
         )
+        check(
+            read(b"\x0b21\n22\x0c\n", 2) == [None, None],
+            "a vertical tab or form feed around a count is not padding: not a count",
+        )
+        check(
+            read(b"5\n6\n\x0c\n", 2) == [None, None],
+            "a form feed after the last count is not a blank line: the batch is out of step",
+        )
+        try:
+            v.read_counts(str(Path(d) / "missing"), 2)
+            raised = False
+        except OSError:
+            raised = True
+        check(
+            raised,
+            "an output file that cannot be opened is an error raised, not an empty output",
+        )
+        try:
+            v.read_counts(d, 2)  # a directory: opening or reading it fails
+            raised = False
+        except OSError:
+            raised = True
+        check(raised, "an output that cannot be read is an error raised, not its end")
 
 
 CELLS = (
@@ -463,8 +486,21 @@ def watch(v):
     w.base_files = 150_000
     v._free_files = lambda: 50_000
     check(
-        w.over() == "disk", "a batch that nearly runs the disk out of files is stopped"
+        w.over() == "room",
+        "a batch within its own file count on a machine nearly out of files is stopped as "
+        "the machine's shortage, not the batch's",
     )
+    w.base_files = 3_000_000
+    v._free_files = lambda: 3_000_000
+    w.base_disk = 600 << 20
+    v._free_disk = lambda: 400 << 20
+    check(
+        w.over() == "room",
+        "a batch within its own disk room on a machine nearly out of room is stopped as the "
+        "machine's shortage",
+    )
+    w.base_disk = 3 << 30
+    v._free_disk = lambda: 3 << 30
     w.base_files = 60_000
     v._free_files = lambda: 55_000
     check(
@@ -1354,6 +1390,81 @@ def time_bound(v):
         )
 
 
+def room_shortage():
+    """A batch stopped because the machine ran short of room leaves the run unjudged when nothing
+    of the submission was left behind; when earlier batches left files behind, it is the
+    submission's doing and the batch is scored as stopped for disk."""
+    for leftovers, want_lost in (
+        ([], True),
+        (["clean-up time spent; 9 entries left"], False),
+    ):
+        v = load(f"verify_room_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests" / "private").mkdir(parents=True)
+            rows = [
+                {
+                    "id": f"q{k}",
+                    "family": f,
+                    "cls": c,
+                    "request": {"messages": [{"role": "user", "content": "x"}]},
+                }
+                for k, (f, c) in enumerate(CELLS)
+            ]
+            (root / "tests" / "private" / "requests.jsonl").write_text(
+                "".join(json.dumps(r) + "\n" for r in rows)
+            )
+            (root / "tests" / "private" / "gold.jsonl").write_text(
+                "".join(json.dumps({"id": r["id"], "gold": 3}) + "\n" for r in rows)
+            )
+            closed = {k: "closed" for k in v.SEAL_FILE_ROUTES + v.SEAL_PROCESS_ROUTES}
+            good = {"routes": closed, "open": [], "pid_found": True, "errors": {}}
+            manifest = {
+                "refused": None,
+                "files": [],
+                "dirs": [],
+                "owners": {"dev": 1},
+                "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
+            }
+            for name, data in (
+                ("manifest.json", manifest),
+                ("seal.json", good),
+                ("seal_end.json", good),
+            ):
+                (root / name).write_text(json.dumps(data))
+            v.MANIFEST, v.SEAL, v.SEAL_END = (
+                str(root / n) for n in ("manifest.json", "seal.json", "seal_end.json")
+            )
+            v.TESTS, v.WORK = str(root / "tests"), str(root / "work")
+            (root / "work" / "counter").mkdir(parents=True)
+            v.account = lambda: (os.getuid(), os.getgid())
+            v.stage_counter = lambda manifest, dest: None
+            v.kill_user = lambda *a, **k: 0
+            v.remove_left_files = lambda *a, **k: 0
+            v.CLEANUP_FAILURES[:] = leftovers
+            v.run_batch = lambda k, reqs, uid, gid: (
+                [3] * len(reqs),
+                {"batch": k, "status": "room", "seconds": 1.0},
+            )
+            try:
+                _reward, metrics = v.judge({})
+                lost = False
+            except v.Lost:
+                lost = True
+            if want_lost:
+                check(
+                    lost,
+                    "a batch stopped for the machine's shortage of room, with nothing of the "
+                    "submission left behind, leaves the run unjudged",
+                )
+            else:
+                check(
+                    not lost and metrics["batches"][0]["status"] == "disk",
+                    "the same stop after earlier batches left files behind is the "
+                    "submission's: scored, the batch marked stopped for disk",
+                )
+
+
 def reference_through_staging(v):
     """The reference counter, copied through stage_counter, on the whole sample; then no counter."""
     priv = TASK / "tests" / "private"
@@ -1533,6 +1644,7 @@ def main():
     ledger_absent()
     seal_and_faults(load("verify_seal", TASK / "tests" / "verify.py"))
     time_bound(load("verify_time", TASK / "tests" / "verify.py"))
+    room_shortage()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))
     sample_gates(load("verify_gates", TASK / "tests" / "verify.py"))
     print(f"{len(FAILS)} failed")

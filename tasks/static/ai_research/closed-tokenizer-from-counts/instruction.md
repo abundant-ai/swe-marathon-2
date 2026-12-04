@@ -42,19 +42,20 @@ most 300,000,000 bytes in total).
   string}, ...]}`.
 - It writes to standard output exactly one line per input line, in input order, holding only the
   `input_tokens` value the count endpoint returns for that request, in plain decimal digits (no
-  sign, at most 12 digits; spaces around the number and CR LF line ends are fine). Blank lines
-  after the last count are ignored. It prints nothing else: any other output after the line for
-  the last request puts the output out of step with the requests, and none of it is used.
+  sign, at most 12 digits; spaces or tabs around the number and CR LF line ends are fine), and at
+  most 1,000,000,000 bytes of output in all. Lines after the last count that hold only spaces,
+  tabs or a CR are ignored; it prints nothing else after the line for the last request.
 - It runs offline and never calls the endpoint.
 - It runs on a machine like this one (Debian bookworm, x86_64, 4 CPU cores) that has Python 3.12
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
   started from a copy of `/app/counter` in another directory, by another account, so it must find
   its data relative to its own location; it may write temporary files under `$TMPDIR`.
 - It is run once for each batch of 250 requests (up to 1 MB of text in all). A run should finish
-  within 60 seconds, using at most 2 GB of memory and 1 GB of temporary files; it may have at
-  most 512 processes and threads at once, and each process may reserve at most 2 GB of memory. A
-  run still going after 240 seconds, or using far more memory or disk than that, is stopped, and
-  only the lines it printed before then are used.
+  within 60 seconds, using at most 2 GB of memory and at most 1 GB of temporary files in at most
+  100,000 files and directories; it may have at most 512 processes and threads at once, and each
+  process may have at most 2 GB of heap and private writable memory mappings (its data size
+  limit). A run still going after 240 seconds, or using far more memory, disk space or files than
+  that, is stopped.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account is not used; a hard link there to another account's file that also has a name
   outside `/app/counter` is dropped), and it is copied as regular files and directories, every

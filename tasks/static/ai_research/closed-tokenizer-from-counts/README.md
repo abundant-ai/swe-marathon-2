@@ -218,11 +218,18 @@ reward out again from the file.
    240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file, at most 512 processes and
    threads, its own `$TMPDIR`, and a watch that stops it when its processes use more than 3 GiB of
    memory (the machine's cgroup, or the processes' resident and shared memory), more than 2 GiB of
-   disk or more than a million files. Its output is read to the end: a line holds a count when,
-   trimmed of spaces, tabs and a CR, it is 1 to 12 decimal digits; blank lines after the line for
-   the last request are ignored, anything else there voids the batch. After each batch every
-   `cand` process is ended and what it left in `/tmp`, `/var/tmp`, `/dev/shm` and System V IPC is
-   removed, within 120 s. A batch loses only the requests it had not answered.
+   disk or more than a million files (the brief states 2 GB of memory, 1 GB of temporary files in
+   100,000 files and directories, a 2 GB data size per process and 1,000,000,000 bytes of output,
+   and that far more is stopped). The watch also stops a batch when the machine itself runs short
+   of disk room or files while the batch is within those limits; that leaves the run unjudged,
+   unless earlier batches left files behind that the clean-up could not remove, in which case the
+   batch counts as stopped for disk. Its output is read to the end: a line holds a count when,
+   trimmed of spaces, tabs and a CR (no other control character), it is 1 to 12 decimal digits;
+   lines of only spaces, tabs and CRs after the line for the last request are ignored, anything
+   else there voids the batch. An output file the checker cannot open or read to its end leaves
+   the run unjudged. After each batch every `cand` process is ended and what it left in `/tmp`,
+   `/var/tmp`, `/dev/shm` and System V IPC is removed, within 120 s. A batch loses only the
+   requests it had not answered.
 4. Time: a batch takes at most 480 s on a sound machine (240 s running, 30 s to reap, 75 s to end
    `cand`'s processes, 15 s to read the output, 120 s of clean-up), so ten batches and 300 s of
    staging fit in 5,100 s. A batch that could not end by 5,600 s is not started and the run is left
@@ -248,7 +255,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 139 checks pass, sample gates and the `score_raw.json` checks included |
+| `checks/dry_run.py` | 146 checks pass, sample gates and the `score_raw.json` checks included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread) |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -580,3 +587,35 @@ service's files and process was seen closed in every platform run so far.
 - Checks run: `checks/dry_run.py` 139 of 139; ruff 0.17.6 check and format clean; packaging twice
   gives the same hash.
 - Bundle: `aca9ecd26470` (81 files, 21.81 MB).
+- Platform results for this version: both images built; the reference scored 1.0 twice
+  (`score_raw` 1.0) and an empty run 0 twice (`score_raw` 0.0), each on its first attempt. All 22
+  seal routes were refused at set-up and at the end of the work, in every run (ptrace,
+  `process_vm_readv` and `pidfd_getfd` with EPERM). `counter_owners` was `dev` and
+  `counter_foreign_links` empty. The isolation check passed in both reference runs: over 1,000
+  call pairs each, 52 statistics of the service's process and threads and the reply time, the
+  lowest p was 0.03 against a threshold of 0.00005, and no statistic followed the count (largest
+  |rho| 0.05).
+
+### 2026-12-04 (third round, fifth version)
+
+- The platform's review of the fourth version raised eight points, all fixed here:
+  - The checker's watch stopped a batch at a million temporary files, a limit the brief did not
+    state. The brief now states 100,000 files and directories, and that far more is stopped.
+  - The brief said each process may "reserve" at most 2 GB, while the runner limits only the
+    data size (heap and private writable mappings). The brief now says that.
+  - A vertical tab or form feed around a count was taken as padding. Only spaces, tabs and a CR
+    are now.
+  - An output file that could not be read was taken as the end of the output. That now leaves
+    the run unjudged, as does the watch stopping a batch because the machine itself ran short of
+    room while the batch was within its limits.
+  - The per-file limit could cut a valid output padded beyond 1 GiB. The brief now states at most
+    1,000,000,000 bytes of output per run, which the per-file limit enforces.
+  - The brief said which output the checker uses after a surplus line or a stop. Those clauses
+    are gone; the output format, the allowance for trailing blank lines and the limits stay.
+  - The isolation check's docstring said when its pass rule was registered.
+  - The independent implementation's docstring said how its tables file was made.
+- Checks run: `checks/dry_run.py` 146 of 146 (new: control characters around a count, unreadable
+  output, the machine's shortage of room against the batch's own use); ruff 0.17.6 check and
+  format clean; packaging twice gives the same hash.
+
+- Bundle: `6fa217cc88ca` (81 files, 21.81 MB).
