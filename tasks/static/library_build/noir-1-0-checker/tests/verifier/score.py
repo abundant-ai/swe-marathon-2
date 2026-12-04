@@ -6,16 +6,16 @@ is paired with at most one reported diagnostic, at one of these tiers:
     message - severity, file, line and message equal                       (credit 0.5)
     line    - severity, file and line equal, same message kind             (credit 0.3)
     kind    - severity and file equal, same message kind, line within 2    (credit 0.1)
-A reported diagnostic left unpaired is a false report. Exact copies of an expected diagnostic
-(all five fields equal) beyond the number of times it is expected in the unit are set aside
-first and cost FALSE_REPORT_CHARGE each. Any other unpaired report whose best tier against an
-expected diagnostic is t costs 1 - credit(t) (a second report of a matched diagnostic with the
-wrong column costs 0.5); one that matches no expected diagnostic at any tier costs
-FALSE_REPORT_CHARGE. The reports are put in a fixed order first, and the pairing is the one that
-makes the credit less these charges as large as possible (an optimal assignment, ties to the
-better tier), so the result never depends on the order of the reports, adding a report never
-lowers the net credit by more than its own charge, and adding the exact report of an expected
-diagnostic reported exactly fewer times than it is expected never lowers it. A failed run of a
+A reported diagnostic left unpaired is a false report. If its best tier against the expected
+diagnostics it does not equal exactly (all five fields) is t, it costs 1 - credit(t) (a second
+report of a matched diagnostic with the wrong column costs 0.5); otherwise it costs
+FALSE_REPORT_CHARGE, so an exact copy of an expected diagnostic beyond the number of times it
+is expected costs the full charge unless it is near another expected diagnostic. The reports are
+put in a fixed order first, and the pairing is the one that makes the credit less these charges
+as large as possible (an optimal assignment, ties to the better tier), so the result never
+depends on the order of the reports, adding a report never lowers the net credit by more than
+its own charge, and adding the exact report of an expected diagnostic that is reported exactly
+fewer times than it is expected never lowers it. A failed run of a
 unit with nothing expected costs one false report. Per unit, the largest BASE_CAP + (expected
 diagnostics in the unit) charges are counted. A family's score is
     max(0, sum of weighted credit - sum of counted charges) / fixed expected weight
@@ -115,25 +115,6 @@ def _with_kinds(gold, cand):
     return g, c
 
 
-def surplus_copies(gold, cand):
-    """Split the reports into (kept, surplus): surplus are the exact copies of an expected
-    diagnostic beyond the number of times it is expected. The reports are in a fixed order
-    (sorted by their five fields), so which copies are kept never matters: they are equal."""
-    expected = {}
-    for d in gold:
-        expected[key(d)] = expected.get(key(d), 0) + 1
-    kept, surplus = [], []
-    for d in sorted(cand, key=key):
-        k = key(d)
-        if k in expected:
-            if expected[k] == 0:
-                surplus.append(d)
-                continue
-            expected[k] -= 1
-        kept.append(d)
-    return kept, surplus
-
-
 def _assign(cost):
     """Minimum-cost assignment of every row to a distinct column (rows <= columns), by the
     Hungarian method on integer costs. Returns the column of each row."""
@@ -188,28 +169,40 @@ def _tier(g, c):
 
 
 def _cost_tenths(best):
-    """The charge of an unpaired (kept) report whose best tier is worth best tenths."""
+    """The charge, in tenths, of an unpaired report whose best tier against the expected
+    diagnostics it does not equal exactly is worth best tenths (0: none)."""
     return 10 - best if best else round(FALSE_REPORT_CHARGE * 10)
 
 
 def match_unit(gold, cand, weights=None):
     """Return (credit, tier_counts, charges) for one unit.
 
-    Surplus exact copies are set aside and charged in full; the other reports are paired one to
-    one with the expected diagnostics so that the credit less the false-report charges is as
-    large as possible (ties go to the better tier). weights: per expected diagnostic (default 1
-    each). charges: one entry per unmatched report.
+    The reports, in a fixed order, are paired one to one with the expected diagnostics so that
+    the credit less the false-report charges is as large as possible (ties go to the better
+    tier). weights: per expected diagnostic (default 1 each). charges: one entry per unmatched
+    report.
     """
     if weights is None:
         weights = [1.0] * len(gold)
-    kept, surplus = surplus_copies(gold, cand)
-    g, c = _with_kinds(gold, kept)
+    g, c = _with_kinds(gold, sorted(cand, key=key))
     tiers = [[_tier(gd, cd) for cd in c] for gd in g]
     best = [
         max((_TENTHS[tiers[i][j]] for i in range(len(g)) if tiers[i][j]), default=0)
         for j in range(len(c))
     ]
-    cost = [_cost_tenths(b) for b in best]
+    cost = [
+        _cost_tenths(
+            max(
+                (
+                    _TENTHS[tiers[i][j]]
+                    for i in range(len(g))
+                    if tiers[i][j] and tiers[i][j] != "column"
+                ),
+                default=0,
+            )
+        )
+        for j in range(len(c))
+    ]
 
     def gain(i, j):
         """What pairing i with j adds: its credit plus the charge it saves, then (to break
@@ -243,7 +236,7 @@ def match_unit(gold, cand, weights=None):
         counts[tiers[i][j]] += 1
         credit += TIER_VALUE[tiers[i][j]] * weights[i]
         used.add(j)
-    charges = [FALSE_REPORT_CHARGE] * len(surplus)
+    charges = []
     for j in range(len(c)):
         if j not in used:
             charges.append(cost[j] / 10)

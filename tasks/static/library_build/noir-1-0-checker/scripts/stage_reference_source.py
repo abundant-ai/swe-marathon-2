@@ -36,6 +36,14 @@ COPIED_FILES = (
 ROOT_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 CRATE_TOPS = ("compiler/", "acvm-repo/", "tooling/", "utils/")
 STDLIB = "noir_stdlib/"
+ATTRIBUTION = f"""Source: https://github.com/noir-lang/noir, tag v1.0.0, commit {COMMIT}
+Retrieved: 2026-12-04
+Licence: dual Apache-2.0 / MIT (LICENSE-APACHE, LICENSE-MIT in this folder).
+Contents: compiler/noirc_frontend/src without its unit-test modules,
+compiler/noirc_errors/src/reporter.rs and tooling/nargo_cli/src/cli/check_cmd.rs, at the
+same paths as in the repository. Every file is unmodified; ../source-manifest.txt gives
+each file's git blob id at the commit.
+"""
 
 
 def blob_id(data):
@@ -131,23 +139,30 @@ def main():
         "# nargo is compiled from (each crate's src/, Cargo.toml and build.rs; the root Cargo.toml,",
         "# Cargo.lock and rust-toolchain.toml; noir_stdlib, which nargo embeds), one file per line:",
         "# git blob id at that commit, where the file is in this task, and its path.",
-        "#   source = in source/noir-1.0.0/ at the same path, byte for byte: the front end (where every",
-        "#            diagnostic `nargo check` prints is decided), the report printer, the `check`",
-        "#            command and the licences; the front end's unit tests (#![cfg(test)] files",
-        "#            and their submodules), which the release does not compile, are named only;",
+        "#   source = in source/noir-1.0.0/ at the same path, byte for byte: the front end (parsing,",
+        "#            name resolution, elaboration, type checking, comptime evaluation and the",
+        "#            lints, which produce the diagnostics graded here), the report printer, the",
+        "#            `check` command and the licences; the front end's unit tests (#![cfg(test)]",
+        "#            files and their submodules), which the release does not compile, are named",
+        "#            only;",
         "#   stdlib = in tests/stdlib/ (the same bytes as /app/stdlib), byte for byte;",
-        "#   -      = named by its blob id only: the rest of the command-line tool, the workspace",
-        "#            and manifest loader, the driver, the ABI, the SSA and ACIR/Brillig back end,",
-        "#            and the workspace's other tools.",
-        "# The release build installed at /opt/nargo-ref is noir-x86_64-unknown-linux-musl.tar.gz of",
-        "# that release (its sha256 is checked in tests/Dockerfile); `nargo --version` names the",
-        f'# commit ("git version hash: {COMMIT}, is dirty: false"), and the',
-        "# checking image's build requires it. From a checkout of the commit the same program is",
-        "# built with `cargo build --release --locked -p nargo_cli`, with the toolchain named in",
-        "# rust-toolchain.toml.",
+        "#   -      = named by its blob id only, not reproduced here: among them the driver",
+        "#            (noirc_driver: check_crate, the entry-point ABI), the workspace and manifest",
+        "#            loader (nargo, nargo_toml), the file manager (fm), the rest of noirc_errors,",
+        "#            the rest of the command-line tool, the SSA and ACIR/Brillig back end and the",
+        "#            workspace's other tools. Third-party crates are pinned by Cargo.lock and not",
+        "#            reproduced either (the report layout comes from codespan-reporting).",
+        "# The graded program is not rebuilt from this source. It is the release asset",
+        "# noir-x86_64-unknown-linux-musl.tar.gz, installed at /opt/nargo-ref after its published",
+        "# sha256 is checked (tests/Dockerfile); its `nargo --version` names this commit",
+        f'# ("git version hash: {COMMIT}, is dirty: false"), and the checking image\'s',
+        "# build requires the commit in that output. The tie between the binary and this source is",
+        "# that asset digest and that embedded commit, not a reproducible rebuild.",
     ]
     with open(MANIFEST, "w") as f:
         f.write("\n".join(head + rows) + "\n")
+    with open(os.path.join(OUT, "ATTRIBUTION.txt"), "w") as f:
+        f.write(ATTRIBUTION)
     counts = {}
     for r in rows:
         w = r.split()[1]

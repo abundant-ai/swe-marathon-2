@@ -241,6 +241,27 @@ def test_surplus_exact_copies_are_charged_in_full_and_expected_repeats_are_kept(
     assert fam["credit"] - fam["charge"] == 1.0
 
 
+def test_a_repeated_exact_report_still_earns_a_lower_tier_of_a_sibling():
+    """Two expected diagnostics on one line with one message, at columns 5 and 9: the first
+    printed twice earns 1.0 for it and 0.5 (wrong column) for the second."""
+    g1 = d("error", 4, 5, "Expected type u8, found type u32")
+    g2 = d("error", 4, 9, "Expected type u8, found type u32")
+    credit, tiers, charges = score.match_unit([g1, g2], [g1, g1])
+    assert (credit, tiers["column"], tiers["message"], charges) == (1.5, 1, 1, [])
+    credit, tiers, charges = score.match_unit([g1, g2], [g1, g1, g1])
+    assert credit == 1.5 and charges == [0.5]
+
+
+def test_an_exact_report_never_displaces_credit_a_copy_earned_elsewhere():
+    """A copy of B beyond its count also sits within two lines of A's line with A's kind; adding
+    A's exact report must not lower the net credit."""
+    a = d("error", 10, 5, "Expected type u8, found type u32")
+    b = d("error", 11, 7, "Expected type u16, found type u64")
+    before = _net([a, b], [b, b])
+    after = _net([a, b], [b, b, a])
+    assert after >= before
+
+
 def _s05_check6():
     """The shape of a session check with four expected diagnostics, one of them B: a warning
     that 81 unrelated reports at its position and one same-line report of its kind surround."""
@@ -834,7 +855,7 @@ def test_a_program_that_runs_out_its_time_everywhere_is_still_run_on_every_unit(
 
     monkeypatch.setattr(runner, "run_package", run_package)
     run = verify.run_all(units, (), runner.CANDIDATE, [])
-    assert len(calls) == len(units) and not run.not_run
+    assert len(calls) == len(units) and not run.past_deadline
     assert sum(f["failed_runs"] for f in run.families.values()) == len(units)
 
 
@@ -846,7 +867,7 @@ def test_runs_that_fail_for_other_reasons_are_failed_runs_only(monkeypatch, fake
 
     monkeypatch.setattr(runner, "run_package", failing)
     run = verify.run_all(units, (), runner.CANDIDATE, [])
-    assert not run.not_run
+    assert not run.past_deadline
     assert sum(f["failed_runs"] for f in run.families.values()) == len(units)
 
 

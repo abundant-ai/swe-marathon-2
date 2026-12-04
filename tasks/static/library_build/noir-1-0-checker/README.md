@@ -46,7 +46,7 @@ behaviour alone.
   none of F7's expected diagnostics in this version.
 - There is no runnable reference in the agent's view, so the oracle-fuzzing loop that made earlier
   rebuild tasks fast does not exist. Every rule must be derived from the catalogue, the docs and
-  147 example packages plus one session transcript.
+  148 example packages plus one session transcript.
 - 1.0.0 is post-cutoff: 306 of the 976 commits between 1.0.0-beta.22 and 1.0.0 touch
   `compiler/noirc_frontend`, and about 1% of the in-scope front-end bytes sit in files whose
   bytes are unchanged since beta.22. That is a count of files touched, not of code changed: the
@@ -100,14 +100,10 @@ closest comparisons, and what differs:
   readings show a failure profile the others do not (for example F7 and F8 well below F0-F4).
 
 **Fairness.** Everything graded is stated: `CHECKING.md` gives every message kind that the private
-packages produce (58 kinds occur; the catalogue has 64) with its template, its position and its
+packages produce (all 64 catalogued kinds occur) with its template, its position and its
 condition, the type and path text rules, the follow-on rules, the session protocol and the run
 conditions; every kind that occurs has at least two visible witnesses; and a case is kept only if
-its diagnostics are explained by those statements (below). Six catalogued kinds have no private
-witness in this version (`TY_BINARY_BOOL`, `RES_LOOP_CONSTRAINED`, `RES_PUB_RETURN`, and the three
-lexically placed comptime rules `RES_COMPTIME_ONLY_TYPE`, `RES_COMPTIME_VARIABLE`,
-`RES_QUOTE_AT_RUNTIME`, whose skeletons carry a low weight and drew no pair); they stay in the
-catalogue because the examples show them and nargo prints them.
+its diagnostics are explained by those statements (below).
 
 ## What the agent gets and delivers
 
@@ -115,7 +111,7 @@ catalogue because the examples show them and nargo prints them.
   limits.
 - `/app/CHECKING.md`: C1 output mapping, C2 message catalogue, C3 type text, C4 item and path
   text, C5 follow-on rules, C6 scope, C7 session protocol, C8 run conditions and limits.
-- `/app/docs/noir-1.0.0/`: 76 Markdown pages of the 1.0.0 docs, with licences and an attribution
+- `/app/docs/noir-1.0.0/`: 75 Markdown pages of the 1.0.0 docs, with licences and an attribution
   note. Four pages carry small prose edits (a few words replaced by synonyms, listed in its
   `ATTRIBUTION.txt`); code blocks are as released.
 - `/app/stdlib/`: `noir_stdlib/src` at the tag (52 files, 568,872 B) and its `Nargo.toml`; the same
@@ -140,9 +136,9 @@ repository, with its seeds; its composition is in the author notes. In outline:
   assembled from realistic circuit code, graded clean, and a copy with one to three near-miss
   edits. About a quarter of the modules live in `src/name/mod.nr`. 12 changed copies are
   accepted by nargo and count only through false reports.
-- **Real-size packages (P).** 13 packages of 445-1,482 lines in 5-9 source files (3 of them
+- **Real-size packages (P).** 13 packages of 445-1,497 lines in 5-9 source files (3 of them
   binaries), each graded clean and under six sets of 3-5 edits drawn from the inference,
-  comptime, trait and generic families. The largest sits at the stated bound: 1,482 lines in 9
+  comptime, trait and generic families. The largest sits at the stated bound: 1,497 lines in 8
   files, every version within 1,500, with expected diagnostics in the last tenth of its largest
   file.
 - **Kinds every catalogue entry reaches.** 17 pairs with one edit each cover the six catalogue
@@ -162,7 +158,7 @@ repository, with its seeds; its composition is in the author notes. In outline:
   recording. Every unit was also replayed through `solution/noir-check` against the local macOS
   release build and reproduced exactly.
 - **Disjointness.** No private package (and no text a session sets) shares four consecutive
-  non-trivial lines with an example or a docs code block (0 of 2,328 units; a check).
+  non-trivial lines with an example or a docs code block (0 of 2,369 units; a check).
 
 The fixed denominators (expected weight per family, all expected diagnostics, units, graded and
 clean units) are in `tests/verifier/expected.json`; the checking program refuses to grade if the
@@ -180,11 +176,11 @@ with at most one reported diagnostic, at one of these tiers:
 | line | severity, file and line equal, same message kind (C2 template) | 0.3 |
 | kind | severity and file equal, same message kind, line within 2 | 0.1 |
 
-A reported diagnostic left unpaired is a false report. Exact copies of an expected diagnostic
-beyond the number of times it is expected in the unit are set aside first and cost 1.0 each.
-Any other unpaired report whose best tier against an expected diagnostic of the unit is t costs
-1 - credit(t) (a second report of a matched diagnostic with a wrong column costs 0.5); one that
-matches nothing at any tier costs 1.0. Every report near an expected diagnostic of its severity
+A reported diagnostic left unpaired is a false report. If its best tier against the expected
+diagnostics of the unit that it does not equal exactly (all five fields) is t, it costs
+1 - credit(t) (a second report of a matched diagnostic with a wrong column costs 0.5); otherwise
+it costs 1.0, so an exact copy of an expected diagnostic beyond the number of times it is
+expected costs 1.0 unless it is also near another expected diagnostic. Every report near an expected diagnostic of its severity
 and file is classified by kind (the template test runs in linear time, so there is no budget),
 and the reports are put in a fixed order before the pairing, which is an optimal assignment:
 the one that makes the credit less the charges largest, ties going to the better tier. So the
@@ -234,11 +230,11 @@ Every unit is run, however many runs before it ran out of time.
 
 `/logs/verifier/score_raw.json` is written on every path that writes `reward.txt`. Its
 `score_raw` is the plain fraction of all checks (changed packages, clean packages and session
-checks; 2,844) whose reported diagnostics equal the expected ones exactly (all five fields,
+checks; 2,885) whose reported diagnostics equal the expected ones exactly (all five fields,
 nothing extra; nothing at all for a clean one), before tiers, charges, floors or weights; failed
 runs count as not equal, so a missing program reads 0 (a program that prints nothing passes the
-1,197 clean checks and reads 0.42). Beside it: `score_raw_graded` (exact over the 1,647 checks
-with something expected) and `score_raw_diagnostics` (exactly reported over all 4,442 expected
+1,215 clean checks and reads 0.42). Beside it: `score_raw_graded` (exact over the 1,670 checks
+with something expected) and `score_raw_diagnostics` (exactly reported over all 4,491 expected
 diagnostic occurrences). The file also holds the reward, the formula name and version, the tier
 credits, the false-report rule and cap, and per family the weight, expected weight, units,
 graded and exact units, failed runs, credit, charge, tier counts, false reports (raw and
@@ -337,8 +333,8 @@ program.
   runtime scan 0.017 (F8 0); B2 (lexical runtime and comptime rules, a name-keyed return-type
   lookup) 0.034, with F5 and F8 at 0 and F7 0.053. Messages a lookup in `std` could write make
   up 1% of F5 and F7. Uniform simulated checkers: recall 0.15 exact + 0.15 line with 0.15 false
-  reports per unit 0.079; 0.30 + 0.20 with 0.30 false 0.088; 0.45 + 0.20 with 0.20 false 0.334;
-  0.60 + 0.15 with 0.10 false 0.579.
+  reports per unit 0.079; 0.30 + 0.20 with 0.30 false 0.088; 0.45 + 0.20 with 0.20 false 0.333;
+  0.60 + 0.15 with 0.10 false 0.577.
 - Diagnostics located away from the edit that causes them (in another top-level item or
   module): 34.5% of the expected diagnostics counted once each (F7 91%, F8 59%, F5 56%, F1 56%,
   S 38%, P 31%; the core families F0, F2, F3, F6 and F9 place them at the edit), 40.7% weighted
@@ -643,7 +639,10 @@ wording or the private set:
   now read like any other (the brief says how the program exits is not used), except SIGXFSZ,
   the file-size limit. A reference run ended by a signal is a fault.
 - **Repeated exact reports.** An exact copy of an expected diagnostic beyond the number of times
-  it is expected used to cost nothing; it now costs 1.0 (formula version 4).
+  it is expected used to cost nothing; it now costs 1 minus its best tier against the other
+  expected diagnostics, so 1.0 when it is near none (formula version 4). A copy can still earn a
+  lower tier of another expected diagnostic, and adding a missing exact report never lowers the
+  net credit (checks for both).
 - **Kind classification.** At most 50 + 8n reports per check were classified, in the order
   printed, so an exact report could take the place another report needed. Classification is
   now a linear-time template test with no budget, and reports are sorted before the pairing;
@@ -674,15 +673,29 @@ wording or the private set:
   the expected type takes nothing from it (so `[0; 6]` returned as `[u32; 5]` is `[Field;
   6]`), with `ex-149` showing both sides; TY_BINARY_BOOL lists its seven fixed messages (only
   the one for `+` was given).
-- **Coverage.** 17 pairs for the six catalogue kinds the private set lacked, and a 1,482-line
+- **Coverage.** 17 pairs for the six catalogue kinds the private set lacked, and a 1,497-line
   real-size package at the stated bound; the private set is now 2,369 units (2,885 checks,
-  4,496 expected diagnostics).
-- **The reference's source.** The reference runs the release build; its readable source where
-  every printed diagnostic is decided now ships in `solution/source/noir-1.0.0/`, and the
-  manifest names every other file of the commit by blob id. The checking image requires the
-  build's version output to name the commit.
+  4,491 expected diagnostics), and all 64 catalogued kinds occur in it.
+- **The reference's source.** The reference runs the release build. Its front end (which
+  produces the diagnostics graded here), report printer and `check` command now ship in
+  `solution/source/noir-1.0.0/`, byte for byte at the release commit, with an attribution note;
+  `solution/source-manifest.txt` names every other file of the Rust workspace by blob id. The
+  binary is tied to that commit by the release asset's sha256 and by its version output, which
+  the checking image's build requires; it is not rebuilt from source.
+- **Docs.** The upstream page on getting started with an AI agent (it asks the agent to install
+  a server from the network) is no longer shipped.
 
-Stand-ins and simulated checkers move by at most 0.006 (Expected scores above).
+Checks run: `checks/` (114 passed, 1 skipped), `ruff check` and `ruff format --check` clean; every
+private unit recorded twice with the macOS release build, stable and explained; the stand-ins and
+simulated checkers move by at most 0.006 (Expected scores above); the bundle packages twice to
+the same digest and passes the platform's preflight. An independent hygiene and verifier-format
+review asked for the use of a shipped function that only the local checks called, wording
+without version history in a staging script, a pairing in which a repeated exact report can
+still earn a lower tier of another expected diagnostic, the current rule text in
+`score_raw.json`, line breaks after session replies, when a check's time starts, the ordering of
+the catalogue, the attribution note and plainer claims about the reference's source; all done.
+Remaining: the rest of the release's source (driver, workspace loader, file manager, back end) is
+named, not shipped; the platform reference, empty and audit runs of this version are next.
 
 ## Hackability assessment
 

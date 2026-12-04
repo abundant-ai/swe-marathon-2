@@ -67,6 +67,12 @@ Position: the self type in the impl header (`impl Trait for Type` -> `Type`).
 When: an `impl Trait for Type` lacks a method that the trait declares without a default body.
 One diagnostic per missing method.
 
+**DEF_OVERLAP** (error)
+`Impl for type `{type}` overlaps with existing impl`
+Position: the trait name in the header of the earlier of the two impls.
+When: two impls of the same trait apply to the same type (for example the same `impl Trait for
+Type` written twice). See also TY_MULTIPLE_IMPLS.
+
 **ENTRY_INVALID_TYPE** (error)
 `Invalid type found in the entry point to a program`
 Position: the type as written, in the parameter list or after `->` of `main`.
@@ -75,12 +81,6 @@ or `src/lib.nr`) has a parameter or return type that is or contains a vector (`[
 reference (`&T`, `&mut T`) or a function type. One diagnostic per such type. Arrays, strings,
 tuples and structs of other types are accepted. A `main` in any other module is an ordinary
 function.
-
-**DEF_OVERLAP** (error)
-`Impl for type `{type}` overlaps with existing impl`
-Position: the trait name in the header of the earlier of the two impls.
-When: two impls of the same trait apply to the same type (for example the same `impl Trait for
-Type` written twice). See also TY_MULTIPLE_IMPLS.
 
 ### Name resolution, and the rules about where code may run
 
@@ -589,7 +589,8 @@ on standard input until it closes:
   creating it if needed. It prints nothing.
 - `{"delete": PATH}` removes that file. It prints nothing.
 - `{"check": true}` checks the package as it stands and prints one line
-  `{"diagnostics": [ ... ]}` whose array holds the objects of C1, then flushes standard output.
+  `{"diagnostics": [ ... ]}` whose array holds the objects of C1, ending with a line break, then
+  flushes standard output.
 
 Requests come one at a time; the next request is written only after the reply to a `check` has
 been read. A session may add a module file with `set` (together with a `set` of the file that
@@ -626,7 +627,8 @@ again at most twice in a session; after that it sends no more requests.
   Plan on one CPU.
 - Time: a package, at most 10 seconds; a session, at most 10 seconds for the first check and 2
   seconds for each later check, except that the first check a restarted program answers (C7)
-  also has 10 seconds. A check's time starts when its request is written.
+  also has 10 seconds. A check's time starts when the editor sends it, right after the `set`
+  and `delete` requests that come before it, so it includes reading and applying them.
 - Output under 8 MB and 1,000 diagnostics per package and per reply of a session, blank lines
   not counted; messages of at most 4,096 bytes; line and column at least 1; no file written
   past 256 MB (a program ended by SIGXFSZ has gone over that limit). How the program exits is

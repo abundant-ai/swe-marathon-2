@@ -2,20 +2,25 @@
 # nargo is compiled from (each crate's src/, Cargo.toml and build.rs; the root Cargo.toml,
 # Cargo.lock and rust-toolchain.toml; noir_stdlib, which nargo embeds), one file per line:
 # git blob id at that commit, where the file is in this task, and its path.
-#   source = in source/noir-1.0.0/ at the same path, byte for byte: the front end (where every
-#            diagnostic `nargo check` prints is decided), the report printer, the `check`
-#            command and the licences; the front end's unit tests (#![cfg(test)] files
-#            and their submodules), which the release does not compile, are named only;
+#   source = in source/noir-1.0.0/ at the same path, byte for byte: the front end (parsing,
+#            name resolution, elaboration, type checking, comptime evaluation and the
+#            lints, which produce the diagnostics graded here), the report printer, the
+#            `check` command and the licences; the front end's unit tests (#![cfg(test)]
+#            files and their submodules), which the release does not compile, are named
+#            only;
 #   stdlib = in tests/stdlib/ (the same bytes as /app/stdlib), byte for byte;
-#   -      = named by its blob id only: the rest of the command-line tool, the workspace
-#            and manifest loader, the driver, the ABI, the SSA and ACIR/Brillig back end,
-#            and the workspace's other tools.
-# The release build installed at /opt/nargo-ref is noir-x86_64-unknown-linux-musl.tar.gz of
-# that release (its sha256 is checked in tests/Dockerfile); `nargo --version` names the
-# commit ("git version hash: 275d3ab1a5c916c6ea73e8d6b943f685f574500c, is dirty: false"), and the
-# checking image's build requires it. From a checkout of the commit the same program is
-# built with `cargo build --release --locked -p nargo_cli`, with the toolchain named in
-# rust-toolchain.toml.
+#   -      = named by its blob id only, not reproduced here: among them the driver
+#            (noirc_driver: check_crate, the entry-point ABI), the workspace and manifest
+#            loader (nargo, nargo_toml), the file manager (fm), the rest of noirc_errors,
+#            the rest of the command-line tool, the SSA and ACIR/Brillig back end and the
+#            workspace's other tools. Third-party crates are pinned by Cargo.lock and not
+#            reproduced either (the report layout comes from codespan-reporting).
+# The graded program is not rebuilt from this source. It is the release asset
+# noir-x86_64-unknown-linux-musl.tar.gz, installed at /opt/nargo-ref after its published
+# sha256 is checked (tests/Dockerfile); its `nargo --version` names this commit
+# ("git version hash: 275d3ab1a5c916c6ea73e8d6b943f685f574500c, is dirty: false"), and the checking image's
+# build requires the commit in that output. The tie between the binary and this source is
+# that asset digest and that embedded commit, not a reproducible rebuild.
 6a3a89658b729e2d2de0d8c97669acc1a790ada0 -      Cargo.lock
 7b478e00b7669e6aa5b84bc7d82989ea136a8215 -      Cargo.toml
 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64 source LICENSE-APACHE

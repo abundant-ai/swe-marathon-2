@@ -4,8 +4,9 @@
 noir-check PACKAGE_DIR           one JSON line per diagnostic nargo check prints
 noir-check --session PACKAGE_DIR JSON-lines requests on stdin, one reply per check
 
-The release build is looked up at /opt/nargo-ref/nargo; its readable source is in the
-solution's source/noir-1.0.0/, with source-manifest.txt. Every check runs on a fresh copy of the
+The release build is looked up at /opt/nargo-ref/nargo; its front end, report printer and
+`check` command are in the solution's source/noir-1.0.0/, and source-manifest.txt names the
+rest of its source. Every check runs on a fresh copy of the
 package, without a terminal, so the report carries no colour codes. If nargo cannot be
 started, or ends with a status other than 0 (accepted) or 1 (rejected), this program aborts
 (SIGABRT) rather than print a report it cannot vouch for. The severity is the

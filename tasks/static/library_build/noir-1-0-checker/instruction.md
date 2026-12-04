@@ -44,7 +44,7 @@ then reads requests from standard input, one JSON object per line:
 - `{"check": true}` asks for the package as it stands after every earlier request.
 
 For each `check` it writes one line, `{"diagnostics": [...]}`, holding the same objects the
-single-package form prints, and flushes it. Paths in requests are relative to the package root.
+single-package form prints and ending with a line break, and flushes it. Paths in requests are relative to the package root.
 The session ends when standard input closes; anything written after the reply to the last
 `check` is not read.
 

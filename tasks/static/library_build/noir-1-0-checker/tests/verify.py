@@ -518,7 +518,6 @@ class Run:
         self.mismatches = []
         self.seconds = {"package": [], "session_check": []}
         self.failures = {}
-        self.not_run = {}
         self.past_deadline = False
         self.faults = []
 
@@ -581,7 +580,6 @@ class Run:
                 return
             if time.monotonic() > self.deadline:
                 self.past_deadline = True
-                self.not_run[u["id"]] = "deadline"
                 continue
             out, info = self.one(lane, u)
             self.note(u, out, info)
@@ -667,10 +665,12 @@ def raw_record(families, fixed, reference, program, rew, fscores):
         "kind_line_window": score.KIND_LINE_WINDOW,
         "false_report_charge": score.FALSE_REPORT_CHARGE,
         "false_report_rule": (
-            "an unmatched report that would match an already matched expected diagnostic at "
-            "tier t costs 1 - credit(t), any other costs the charge; a failed run of a clean "
-            "check costs one charge; per check the largest charges are counted, at most "
-            f"{score.BASE_CAP} + expected diagnostics of the check"
+            "an unmatched report whose best tier against the expected diagnostics it does not "
+            "equal exactly (all five fields) is t costs 1 - credit(t), any other (an exact copy "
+            "beyond the expected count included) costs the charge; reports are sorted before "
+            "the optimal pairing; a failed run of a clean check costs one charge; per check the "
+            f"largest charges are counted, at most {score.BASE_CAP} + expected diagnostics of "
+            "the check"
         ),
         "families": {
             f: {

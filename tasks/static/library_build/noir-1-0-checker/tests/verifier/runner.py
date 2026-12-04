@@ -680,9 +680,7 @@ def run_package(lane, files, extra_groups=(), limits=CANDIDATE, info=None):
         raise RunFailed("over the time limit")
     if ended_by == signal.SIGXFSZ:
         raise RunFailed("over the file size limit")
-    if len(lines) > MAX_DIAGNOSTICS:
-        raise RunFailed("more diagnostics than the limit")
-    return parse_list([_object(line) for line in lines])
+    return parse_lines(b"\n".join(lines))
 
 
 # ------------------------------------------------------------------ one session
