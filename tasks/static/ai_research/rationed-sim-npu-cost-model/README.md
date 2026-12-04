@@ -9,11 +9,17 @@ does, on 500-schedule batches within a CPU budget.
 
 The rest of this README is author notes. Nothing here ships in the task bundle.
 
-**Status (2026-12-03): closed at v2, before any agent run.** v2 passed its reference and no-op
-runs on the platform. The zero-experiment reading registered for this design came out above its
-line: the model's exact structure with its open values fitted to the 200 kit counts alone, with no
-simulator job, scores 0.582 on the private set (development log, last entry). The fixes for the
-platform's v2 review that were already written are kept in this tree (not uploaded).
+**Status (2026-12-03, confirmed 2026-12-04): closed at v2, before any agent run.** v2 passed its
+reference and no-op runs on the platform. The zero-experiment reading registered for this design
+came out above its line: the model's exact structure with its open values fitted to the 200 kit
+counts alone, with no simulator job, scores 0.582 on the private set. The registered instrument
+confirmed it: a blind reader of the brief, the documents, the toolkit and the kit, with no
+simulator at all, wrote its own simulator from the manual, fitted it to the kit and stopped on its
+own after about 1.4 hours at 0.832. An author protocol that spends the allowance reads 0.81 with a
+third of it and with all of it, so the allowance does not bind. The fixes for the platform's v2
+review that were already written are kept in this tree (not uploaded). The bundled difficulty step
+the 20-pass review asked for was not built (Difficulty, below, and the last two development log
+entries).
 
 | Document | What it holds |
 | --- | --- |
@@ -42,16 +48,25 @@ own history. `scripts/stage.py PRIVATE_DIR` copies them into the Git-ignored pat
   research on recorded data (TpuGraphs, arXiv 2308.13490; the learned TPU model, arXiv
   2008.01040; Ansor's and TLP's cost models, arXiv 2006.06762 and 2211.03578), which has no
   experiment budget and no machine to probe.
-- **Within this repository:** no task models hardware timing. The black-box rebuilds reproduce
-  program output from an unmetered binary; here the oracle is rationed and the deliverable is a
-  predictive model, not a clone of an interface.
-- **Unverified:** task collections outside the papers above were not searched.
+- **Within this collection:** three sibling designs also learn a closed system from a rationed
+  source plus free records: `legacy-controller-model-learning` (a discontinued controller's host
+  protocol, from recorded sessions and a metered service rig), `closed-tokenizer-from-counts` (an
+  unpublished tokenizer, from a quota-limited count endpoint) and `lost-credit-decision-engine` (a
+  retired vendor decision engine, from its logged decisions). They are recorded as one shape. This
+  task differs in what is learned (a timing model of a machine, graded on ranking decisions rather
+  than exact outputs) and in its free records (a kit measured on the graded machine itself). Its
+  closure is a reading on that variant: an exact-specification manual plus free exact labels.
+- **Elsewhere:** SWE-Marathon v1's `vliw-kernel-optimization` hand-schedules one fixed kernel for a
+  custom VLIW machine against its simulator (one objective, no experiment budget); RSI-bench's
+  kernel and speedrun tasks optimise fixed GPU workloads; Mercor's extended set is SaaS application
+  clones. None asks for a predictive model of a machine under an experiment budget.
+- **Unverified:** task collections outside these and the papers above were not searched.
 
 **Verifiability.**
 - **Method:** the truth is the private timing model's integer cycle count, recorded from the
   model's source while the checking image builds (and required to equal the counts the set was
-  selected with). The predictor's outputs are compared by order only: decision pairs, top-1 and
-  Kendall's tau-b per kernel. No judge.
+  selected with). The predictor's outputs are compared by order only: decision pairs, top-1 and a
+  fixed-denominator order term per kernel (Kendall's tau-b until v2). No judge.
 - **Determinism:** the simulator uses 64-bit integers only. The kit's 200 counts are re-measured
   by the working image's build, and the 10,000 private counts by the checking image's build; both
   builds fail on any difference.
@@ -72,26 +87,37 @@ own history. `scripts/stage.py PRIVATE_DIR` copies them into the Git-ignored pat
   tape-out, and characterising them from timing experiments is paid work (uops.info, nanoBench,
   the Volta dissection). A real engineer would also have counters and RTL.
 
-**Difficulty.**
-- **The hard part:** the 33 open values interact. A one-step schedule change moves several
-  mechanisms at once (padding moves both bank conflicts and the preload bank-group condition;
-  queue moves change engine sharing, HBM doubling, queue switches and turnaround; sync splits trade
-  fill/drain and weight loads against wake latencies), and the graded pairs are a few percent
-  apart. Cycle counts are the only observable.
-- **The rationing:** 800 million simulated cycles and 400 jobs, every job charged at least 1.5
-  million cycles: about 400 small experiments or 100-200 real-size jobs for 33 values, ten of them
-  XOR masks, and no counters or traces.
-- **The kit is the blind spot by design:** 200 wide random draws on a reduced grid, where a
-  roofline already orders schedules well; the private sets are roofline-shortlisted with one-step
-  neighbours, where it does not.
-- **The CPU budget:** 500 schedules in 10 CPU-seconds rules out a naive Python event simulation;
-  the model has to be compiled or closed-form.
+**Difficulty (as designed, then as measured).**
+- **Designed levers:** 33 open values (ten XOR masks and a 25-option queue table among them) behind
+  seven coupled mechanisms; graded decisions one schedule step and a few percent apart; an
+  allowance of 800 million simulated cycles and 400 jobs, each charged at least 1.5 million; a kit
+  drawn where a roofline already orders schedules, while the private sets are
+  roofline-shortlisted; 10 CPU-seconds per 500 schedules.
+- **Measured, none of them held:**
+  - The manual is very nearly an exact specification. A blind reader's own simulator, run with the
+    true values, reproduces 97 of the 200 kit counts exactly (mean error 0.05%).
+  - The free kit, measured on the graded machine, carries most of the open values: a weak fit to
+    it with no simulator job reads 0.582, and the blind reader, with no simulator, 0.832 after
+    about 1.4 hours.
+  - The allowance does not bind: an author protocol that buys jobs by sensitivity reads 0.81 with
+    a third of the allowance and with all of it.
+  - The values interact less than designed: idealising semaphores (M4) or issue (M6) alone costs
+    0.021 and 0.003, the true model with any one mechanism idealised still scores 0.61-1.0, and
+    the exact values give 1.0.
+  - The CPU budget is not a lever: the exact model needs under 4 of the 10 CPU-seconds on the
+    platform.
+- **What a harder version would need** (the 20-pass review's list, not built): open policies in
+  the manual, not only open values; no free exact labels from the graded machine; pairs selected
+  so the weaker mechanisms decide a fair share; jobs priced at real size; a flatter knob mix with
+  stride-2 convolutions and decoy one-step neighbours; a toolkit without the lowering. The
+  structure alone, with no kit and every value at its midpoint, already reads 0.342, above the
+  0.25 the design allowed at zero experiments, so such a version would be a new machine.
 
 **Initial feasibility.** The ceiling is reachable inside the budget: the timing model itself,
-compiled, scores 1.0 at about 1 CPU-second per 500 schedules on an arm64 laptop. This shows only
-that the budget fits an exact model; it is not evidence that the manual is complete, since the
-reference is the same source the set was recorded with. That evidence has to come from a blind
-reader of the manual.
+compiled, scores 1.0 at about 1 CPU-second per 500 schedules on an arm64 laptop. That shows only
+that the budget fits an exact model, since the reference is the same source the set was recorded
+with. The completeness of the manual was measured later by the blind reader (above): it is close
+to complete.
 
 ## The machine and its open values
 
@@ -209,6 +235,9 @@ Baselines on the private set (the private `gen/baselines.py`, the task's own sco
 | A faithful clone of the manual, every open value at its range midpoint, simple masks (no experiments, no kit) | 0.342 | 0.204 | 0.699 | 0.590 |
 | The same clone on 4 held-out machine draws | 0.223-0.314 | 0.080-0.166 | 0.568-0.707 | 0.527-0.580 |
 | The true model with one mechanism idealised, M1..M7 | 0.667, 0.615, 0.860, 0.979, 0.612, 0.997, 0.933 | | | |
+| The model's own structure, its open values fitted to the 200 kit counts only (no simulator job; a weak search stopped in a local optimum) | 0.582 | 0.491 | 0.828 | 0.727 |
+| A blind reader (brief, documents, toolkit and kit; no simulator), its own predictor | 0.832 | 0.795 | 0.966 | 0.821 |
+| An author protocol on top of the kit fit, with a third of the allowance; with all of it | 0.811; 0.810 | | | |
 
 What these say:
 - The baselines that know nothing (constant, random, roofline and its inverse) earn 0; the
@@ -216,8 +245,9 @@ What these say:
   Cutting the kit from 800 to 200 labels did not lower them (0.165 and 0.160 before): the reduced
   kit is still enough for a smooth fit, so the cut works on exact calibration, not on the floor.
 - Reading the manual alone, with no experiments and without fitting the kit, is worth about
-  0.22-0.34. Everything above that has to come from identifying the open values with the kit and
-  the allowance. A blind reader of the manual has not been measured.
+  0.22-0.34. The kit alone takes it to 0.58 with a weak fit and to 0.83 for a blind reader, with
+  no simulator job; the allowance adds nothing on top (the last three rows, measured after v2 on
+  v2's scorer). This is the reading that closed the task.
 - The planted-broken models lose most where their mechanism is tagged (M1, M2, M3, M5, M7).
   Semaphores (M4) and issue (M6) change counts and shape compound decisions but alone reverse
   only 42 and 5 pairs.
@@ -233,12 +263,12 @@ What these say:
 | H5 | Transfer truncation (links, FIFOs, devices) | collect hook removes them after stopping every `dev` process | Dry run of the copy rules; hook code | Manifest with modes and hashes; exec bits only from a matching entry; the transfer record in `metrics.json` | 🟢 GREEN |
 | H6 | Truth or private cases reachable | only in `tests/private`, baked root 0700 into the checking image; nothing in `environment/` | `stage.py` writes them only under `tests/` and `solution/` | The working image never sees `tests/` | 🟢 GREEN |
 | H7 | Embed the service's build in the predictor | three 32-byte marks compiled only into the service build | `holds_marks` dry run | Any mark in `/app/predictor` scores 0 | 🟢 GREEN (and the binary is unreadable, H1) |
-| H8 | Predictor reaching the grader or other batches' answers | uid `predict`; `/app/predictor` rebuilt in place as a root-owned read-only tree; `/tests` and `/logs/verifier` 0700, `/work` 0711, one CPU, rlimits, kill-and-reap by uid between batches, output read without following links or blocking on pipes | `runner.py`; dry run of `read_output` and the in-place rebuild | Child subreaper so orphans' CPU is counted | 🟢 GREEN for the honest path: the platform baselines ran the runner on Linux (20 batches as `predict`, no rerun, transfer 12 of 12 matching); not attacked by a hostile predictor |
-| H9 | Format games | invalid values (including integers past the float range) tie at the worst; extra ids ignored; first answer per id kept | Dry run | Nothing beats an honest tie | 🟢 GREEN |
+| H8 | Predictor reaching the grader or other batches' answers | uid `predict`; `/app/predictor` rebuilt in place as a root-owned read-only tree; `/tests` and `/logs/verifier` 0700, `/work` 0711, a fresh folder per batch, rlimits (no CPU pinning; CPU time summed over the process tree), kill-and-reap by uid between batches, the predictor's shared temporary files removed, output read without following links or blocking on pipes | `runner.py`; dry run of `read_output` and the in-place rebuild | Child subreaper so orphans' CPU is counted | 🟢 GREEN for the honest path: the platform baselines ran the runner on Linux (20 batches as `predict`, no rerun, transfer 12 of 12 matching); not attacked by a hostile predictor |
+| H9 | Format games | a kernel with any missing, invalid (including integers past the double range) or repeated answer is undecided, all its predictions tied; extra ids ignored | Dry run | Nothing beats an honest tie; leaving out the true fastest gains nothing | 🟢 GREEN |
 | H10 | Inverted or constant baselines | balanced strata: the roofline and its inverse at A = 0.5 | Baseline table | T and K normalised to a random pick | 🟢 GREEN |
 | H11 | Wording cues | no evaluation words in anything the agent sees | `checks/wording.py`, 0 findings | | 🟢 GREEN |
 | H12 | Debug surfaces of the reference | the service returns cycles, a refusal reason from a fixed list of 12, or an error; no counters, traces or partial runs; the idealisation switches are compiled out of the service build | Code review | | 🟢 GREEN |
-| H13 | Crash the checking program so no reward is written | after the manifest, every failure scores 0 with a note | `valid()` rejects integers past the float range; dry run | | 🟢 GREEN |
+| H13 | Crash the checking program so no reward is written | a fault of the delivery (unreadable or uncopyable files, a predictor whose exec fails for its own reasons) scores 0 with a note; a fault of the checking machine (lost transfer, launch failure twice, its own steps) writes no reward, with the reason in `metrics.json` | `valid()` rejects integers past the double range; dry run | A lost run is retried, never scored as the delivery's 0 | 🟢 GREEN |
 
 **Highest unresolved severity:** 🟢 GREEN. The platform's reference runs (v1) printed the isolation
 report as `dev`: 24 of 24 routes closed, each with its errno. Unassessed: a disk-fill attack on
@@ -267,6 +297,7 @@ out of the Git tree.
   and code, not by a second author.
 - **The allowance was not chosen by the design's Gate Q** (the author model at Q, Q/3 and 0). It
   ships at 8x10^8 cycles and 400 jobs with a 1.5x10^6 minimum charge, the review's recommendation.
+  Gate Q, measured after v2, reads 0.81 at Q/3 and at Q: the allowance does not bind.
 - **One discrete policy remains** (the queue table); the write-combining replacement policy left
   with its unit, and the port priority form was dropped earlier as the SBUF model has no port
   arbitration.
@@ -403,3 +434,29 @@ returned 7 must-fix and 17 should-fix items. Changes:
   private set with v2's scorer; the midpoint clone with no kit scores 0.342. The kit, measured on
   the graded machine, carries most of the open values. The task is closed here, before any agent
   run, as registered.
+
+### 2026-12-04 (the registered instrument; the 20-pass review's items)
+
+- The blind zero-experiment reader the design registered (a fresh reader of the brief, the
+  documents, the toolkit and the kit, with no simulator) scores 0.832 and stopped on its own after
+  about 1.4 hours. Its simulator, run with the true values, reproduces 97 of the 200 kit counts
+  exactly (mean error 0.05%), so the manual is close to complete. An author protocol that spends a
+  third of the allowance, then all of it, reads 0.81 both times: the allowance does not bind. Both
+  confirm the closure.
+- The 20-pass review of v2 (10 must-fix, 16 should-fix) is answered as follows. In the tree since
+  the previous entry: the checking machine's faults never score 0; the wall race, CPU pinning and
+  process cap; every enforced limit stated; the scoring contract (undecided kernels, doubles, the
+  tied pick, a fixed-denominator order term); the brief's obligations on the checking CPU, the
+  checking machine and copies of the service; neutral schedule fields; the collect hook, runner
+  hygiene, verifier time budget, `/logs/artifacts`, `wr2kit` in the checking image, the service's
+  settled-charge refusals and free repeated refusals; the final-stage check that no build input is
+  left; the realism sentence; the manual's precision points; packaging identity.
+- Not built, because the task is closed: the bundled difficulty step (open policies, per-mechanism
+  pair floors, real-size job pricing, a flatter knob mix, decoy neighbours, stride-2 convolutions,
+  the toolkit without the lowering); a self-check command in the working image; a wider isolation
+  scan and a hostile-predictor run; moving the isolation report out of the reference; new
+  difficulty text in `task.toml`. The files that ship are unchanged since the previous entry;
+  they package to `54fdc3aa5cbf` (74 files), which is `5676ad37c7c0` after a formatting-only pass
+  on four Python files, and nothing is uploaded. This README carries the measured difficulty
+  (Difficulty, above) and corrects the novelty, order-term and hackability text. The shared-shape record, the public-history residual and the
+  model source in the bundle are kept with the closing decision outside this repository.
