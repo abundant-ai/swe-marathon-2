@@ -1958,3 +1958,27 @@ about 700 at 384 bytes each.
 Correction to entries thirty-eight and thirty-nine: the reservoir's cap is
 2,000 images, but the version-13 allowance fits about 890 full-size uint8
 images, so that is what the reference solution stores.
+
+### 2026-12-04 (forty-second entry)
+
+Results on the version-13 grader, oracle agent:
+
+- `…-c13-ref2`: plasticity 0.869, 0.876, 0.868; retention 0.111, 0.114,
+  0.094; raw score 0.304; 507 to 544 s per stream.
+- `…-c13-ref2-mask`: plasticity 0.582, 0.589, 0.592; retention 0.252,
+  0.261, 0.251; raw score 0.387; 520 to 556 s per stream.
+- ResNet-18 task, oracle trial: 0.349, the same as `…-c11-ref-resnet18`.
+
+`ref2-mask` beats the reference solution (0.283) and replaces it. `solution/`
+was rewritten as a package with one `Settings` dataclass, `learner.py` and
+`store.py`; `experiments/compare_short_streams.*` was removed and
+`experiments/ablate.py` added. The ablations are running on CPU on the
+development stream; REPORT.md and PROGRESS.md follow when they finish. The
+masked loss trades plasticity for retention (0.87 to 0.59 against 0.11 to
+0.25); gpt-6.2-sol's learner (0.485) is still ahead.
+
+The `…-nostore` variant's instruction now states the rule the byte limit
+cannot enforce: the learner must not keep examples, or anything computed
+from a single example, in the learner or the checkpoint. The first trial,
+started without the rule, was cancelled and a gpt-6.2-sol trial resubmitted.
+The rule is not checked by the grader.
