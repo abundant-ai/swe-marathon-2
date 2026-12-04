@@ -271,6 +271,15 @@ images); no platform baselines yet.
   kept with the private sources, outside this repository.
 - Measured (2026-12-04): the local sign-off in the Validation entry above. Proposed: the platform
   baselines (reference x2 and an empty run x2) on the uploaded bundle.
+- **Platform baselines (measured, version 1).** The uploaded bundle was the same bytes as above.
+  Both images built from source and preflight passed.
+  - Reference, twice: 1.0. Each run scored 60 of 60 points against every level and 20 + 20 on the
+    book; the whole sign-off took 19-26 s on 6 lanes.
+  - Empty run, twice: 0.0. No module was delivered, and each run was scored 0 with its reward
+    published.
+  - All four ran on the first attempt. `score_raw.json` was present each time and equal to the
+    formula recomputed from its counts. The collect receipt matched every time.
+  - The platform's own review of this version is pending.
 
 ## Hackability assessment
 
