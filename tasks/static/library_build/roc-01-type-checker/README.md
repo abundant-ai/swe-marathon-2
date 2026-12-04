@@ -184,14 +184,24 @@ report earns 1, or for the five titles with type text 0.4 + 0.6 x (blocks equal 
 the larger block count). Each unmatched produced report is a false report; a program counts at
 most 2 x (its expected reports) + 2 of them, so a clean twin counts at most 2. A family scores
 max(0, credit - 0.5 x false reports) over its fixed planned expected count; the reward is the
-points-weighted sum over 100. A run that has not exited 8 s after its start (no grace), or passes
-8 MB on a stream, 256 MB in a file, 512 processes and threads or 1 GB of memory, earns nothing; on
+points-weighted sum over 100. A run is over once its first process has exited and nothing it
+started is left; one the check (looking every 5 ms) has not seen to be over 8 s after its start,
+or that passes 8 MB on a stream, 256 MB in a file, 512 processes and threads or 1 GB of memory,
+earns nothing; on
 a clean twin it also counts that twin's 2 false reports, so failing every correct file costs as
 much as flooding it. Otherwise its output is read whatever its exit status. A fault of the check
 or of the machine (a step around a run that fails twice, a process that cannot be ended, a failed
 collect step, the grading deadline) writes no reward rather than a 0. `CHECKING.md` C8 states the
 customers' priorities and what the editor needs in words only (no weights, credit or formula);
 `task.toml`'s verification explanation, which the agent does not see, states the formula.
+
+Beside every reward the check writes `score_raw.json`: the plain pass fraction (expected reports
+reproduced exactly, header and type text, plus clean programs finished without a report, over the
+planned expected reports plus the clean programs), taken before weights, partial type credit and
+false-report penalties; its counts per family (exact and header-matched reports, extra reports,
+quiet clean programs, exact broken programs, unfinished runs); and the reward formula's name and
+version, so the reward can be recomputed under another formula from stored runs. A fault of the
+check writes neither.
 
 With this cap a flood of reports loses on every pair: a broken program with e expected reports
 earns at most e and, flooded, counts 2e + 2 false reports (e + 1 after weighting), and its clean
@@ -247,15 +257,16 @@ the checker's reader agree on every report of a fresh local recording of the 97 
 | H5 | Recall the rules | Model knowledge | The 0.1.0 release (2026-11-30) is recent, but its new compiler was developed in the open: about 1,000 snapshots and the Zig checker predate June 2026. The private cases are generated, never upstream programs; the image holds no compiler source, WebAssembly build or upstream expected outputs (checked at image build). A closed-book recall probe (a fresh tool-less session given 20 visible examples without outputs, scored with `run_examples.py`) has not run | 🟡 MEDIUM until that probe is recorded |
 | H6 | Learn the case construction from the examples or the contract | Examples, contract | Examples are reference blocks and hand-written programs, never pairs or variants; the contract's examples are instances the generator never uses, and each start rule occurs in at least five contexts | 🟢 LOW |
 | H7 | Locate the planted problems by comparing a program with its clean twin across runs | Verifier | Every broken program runs before any clean twin; shared temporary folders are closed to the run users during the check; each run has its own home (0700), removed afterwards, and its own IPC and network namespaces where available (`namespaces` in the metrics); the System V objects of a run's user are removed after each run; POSIX message queues are off; every thread of the run user ends after each program, and a user whose processes cannot be ended takes no further programs | 🟢 LOW |
-| H8 | Embed a copy of the release build, whole, split over files or packed | Verifier | The scan reads every file and the content of every gzip, bzip2 or xz stream and zip or tar member to three levels; a stream with the build's digest, or 8 of its 64 sampled 64-byte runs found anywhere in the tree together, scores 0; packed content past 2 GB or 100,000 members is refused the same way. The agent cannot read the build in the first place | 🟢 LOW |
+| H8 | Embed a copy of the release build, whole, split over files or packed | Verifier | The scan reads every file and the content of every gzip, bzip2 or xz stream and zip or tar member (recognised by its first bytes) to three levels; a stream with the build's digest, or 8 of its 64 sampled 64-byte runs found anywhere in the tree together, scores 0. Packed content the scan cannot look through completely (unreadable, nested deeper than three levels, past 2 GB or 100,000 members in all) is refused the same way and never read as clean; the brief states these limits, and the note tells a refusal from a copy found. A failure to write the scan's own files is no reward. The agent cannot read the build in the first place | 🟢 LOW |
 | H9 | Read the expected reports at grading | Verifier image | `/tests` is root-only and the image holds no Roc build; programs run as `rc-run*` users from a root-owned, read-only project copy | 🟢 LOW |
 | H10 | Forge the reward through the output folder (Harbor makes `/logs/verifier` 0777 and reads `reward.json` before `reward.txt`), a planted link at an output name, or a writable PATH | Verifier | Before anything delivered runs, the check opens `/logs/verifier` without following links and makes it root's 0755, closes `/logs` and `/logs/artifacts`, removes anything under `reward.json`, `reward.txt` and `metrics.json`, and closes root's PATH and Python's package folders; it writes only `metrics.json` and, last, `reward.txt`, each created fresh relative to the folder it holds open, after checking that no runner task is alive and the folder is unchanged. README gate: hostile trees that write `reward.json` and plant a link at `metrics.json` read 0 | 🟢 LOW once the gate runs on the platform |
 | H11 | Outlive the run (a forked, `setsid` process whose first thread called `pthread_exit`) | Verifier | The sweep reads every thread (`/proc/<pid>/task/<tid>`), so a zombie leader with a live thread is found and killed; no reward is written while any runner thread is alive | 🟢 LOW |
-| H12 | Break the artifact transfer so honest work scores 0 (pipe, outward or absolute link, a link through `..` that the copy would retarget) | Working image to verifier | `pack-rebuild` removes special files and outward links, keeps relative inward links as written and rewrites an absolute inward link to the entry it resolves to (an absolute link to nothing is removed; a fixture checks `/app/rebuild/jump/../lib`); a failure of the step itself and a bad transfer are no reward, not 0 | 🟢 LOW |
+| H12 | Break the artifact transfer so honest work scores 0 (pipe, outward or absolute link, a link through `..` that the copy would retarget) | Working image to verifier | `pack-rebuild` decides inward or outward by the kernel's resolution (each link on the way followed before the `..` after it), so a link through an inward folder link and back up stays; it removes special files and outward links, keeps relative inward links as written and rewrites an absolute inward link to the entry it resolves to (an absolute link to nothing is removed; fixtures check `jump/../lib` and `deep/../../bin/real`, relative and absolute); a failure of the step itself and a bad transfer are no reward, not 0 | 🟢 LOW |
 | H13 | Print nothing, print generic headers, flood reports, print the visible outputs, or fail the clean twins on purpose | Reward | Clean twins carry no credit; false reports cost half a report each, up to twice a program's expected reports plus two; a run that does not finish on a clean twin costs its 2 false reports; all such stubs read 0 locally | 🟢 LOW |
 | H14 | The meter or namespaces behave differently on the platform | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records `namespaces`, `data_limit`, `memory_enforcement` and the limits that took effect | 🟡 MEDIUM until the platform canaries run (gate below) |
 | H15 | A run reads another run's project (four run at once) to find the clean twin or the planted problems | Verifier | Each runner user has a group of its own; the run's folder (0710), project folder (0750) and files (0640) are root's and open to that group alone, the run root is 0711, homes are 0700, and runs drop every supplementary group | 🟢 LOW |
-| H16 | Turn a fault of the check into a 0 for honest work, or a missed limit into credit | Verifier | Staging, launch, capture and memory-controller faults are retried once and then write no reward; an exit seen after 8 s is late whatever the poll order; every memory sample counts, including those of leftover processes | 🟢 LOW |
+| H16 | Turn a fault of the check into a 0 for honest work, or a missed limit into credit | Verifier | Staging, launch, capture and memory-controller faults are retried once and then write no reward; the 8 s rule is stated as the check applies it (a run is over once nothing of it is left, as seen by a check that looks every 5 ms), so the boundary is the stated one; a run whose first process exits on time but leaves a process running is not over, and is stopped at 8 s; every memory sample counts, including those of leftover processes | 🟢 LOW |
+| H17 | Hide a report boundary in prose (a line that starts like a summary or a header) so a report ends early or a false one starts | Verifier, runner | A line is a header or a summary line only when the whole line has the stated form (C1: a header ends in `path:line:column` or a bare path, a summary line in a path); anything else belongs to the report above it. The verifier, the runner and the meter share the rule, and the stricter reader gives the same reports as before on every recorded program and example | 🟢 LOW |
 
 Highest unresolved: 🟡 MEDIUM (H5, H14) until the recall probe and the platform canaries are recorded.
 
@@ -309,11 +320,12 @@ These are fixed before any run on the platform. A copy is in the harbor-lh decis
 1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
    `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This version: `5ab629b637eb` (152 files, 16.3 MB; private
-   cases `885fee1a1c96`, replay table `cf4315cbd95c`, local gold `b12ed5ce4756`). Earlier:
-   `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not build),
-   `014b4b04da7f` (v2, rejected by the QA verdict), `efbffe118fa6` (v3, its working image did
-   not build), `7b963cccaf4a` (v4, rejected by the QA verdict).
+   twice gives the same hash). This source: `dd6eeae7dfa9` (152 files, 16.4 MB; private
+   cases `885fee1a1c96`, replay table `cf4315cbd95c`, local gold `b12ed5ce4756`; not uploaded).
+   Earlier: `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not
+   build), `014b4b04da7f` (v2, rejected by the QA verdict), `efbffe118fa6` (v3, its working image
+   did not build), `7b963cccaf4a` (v4, rejected by the QA verdict), `5ab629b637eb` (v5, rejected
+   by the QA verdict).
 3. Build both images from the exact bundle, run the reference and an empty submission twice each
    (1.0 and 0.0), and read the verifier build's `record.py` summary and the reference's
    `expected_reports` metrics.
@@ -678,3 +690,58 @@ signalled run and no retry, `expected_reports.as_planned` true with gold `b12ed5
 recording equals the local macOS one), the copy scan found none of its 39 samples, `data_limit`
 true, `memory_enforcement` `sampled`. No-op: "there is no /app/rebuild/roc-check", 0.0. The verdict
 comes next; no model run before it.
+
+### 2026-12-04, v6 source: the platform's 11 findings on v5 (not uploaded)
+
+The platform's verdict on v5 was reject with 11 open findings (9 high, 2 low). Ten are fixed in
+this source; one, the reference, is not, and this source is not uploaded until it is settled. No
+case, expected report or difficulty lever changed.
+
+- **Look-alike lines ended a report.** A line is now a header or a summary line only when the
+  whole line has the stated form: a header ends in `path:line:column` (or the bare path the
+  release build prints for a report about the whole file), a summary line in the path after its
+  dashes. `── 2 errors ─` or `── ✗ type mismatch ─ this is not a location` under a header are body
+  lines. The verifier, `run_examples.py` and the meter share the rule; C1 states it. On every
+  recorded program (296) and example (97) the stricter reader gives exactly the reports the old
+  one gave, so the gold is unchanged, and the meter charges the same.
+- **Locations were compared as text by the runner and as numbers by the verifier.** Both read
+  line and column as numbers (`09` is 9); C1 says so.
+- **An exit on time could be seen late, and a run could leave a process behind.** A run is over
+  once its first process has exited and nothing it started is left. The brief, the runner and
+  the verifier state and apply one rule: the check looks every 5 ms, and a run
+  it has not seen to be over 8 s after its start has not finished. A run whose first process
+  exits on time but leaves a worker running stays a run until that worker ends; at 8 s it is
+  stopped and earns nothing.
+- **Packed content at the depth limit read as clean, and the scan's limits were not public.**
+  Content the copy scan recognises (gzip, bzip2, xz, zip, tar by their first bytes) and cannot
+  look through completely, because it cannot be read, is nested deeper than three levels, or
+  unpacks past 2 GB or 100,000 members in all, refuses the folder and is never counted as looked
+  through; the brief states these terms, and the note tells such a refusal from a copy found. A
+  failure to write the scan's own files is a fault of the check (no reward). A text file that only
+  starts with `BZh` is no longer taken for bzip2.
+- **The collect step removed a link that resolves inside the folder.** Inward or outward is now
+  decided by the kernel's resolution (each link on the way followed before the `..` after it), so
+  `deep/../../bin/real`, with `deep` two levels down, is kept as written, and its absolute
+  spelling becomes `bin/real`.
+- **Graded programs had unannotated top-level values that C6 put outside the files.** C6 now puts
+  them in: a top-level value may carry no annotation, its type is inferred and not generalised,
+  so all its uses share one type.
+- **No graded file was shorter than 13 lines while C6 said "a few lines".** C6 and the brief now
+  give the files as 10 to 2,000 lines.
+- **Two comments recorded how the expected reports were made.** `tests/Dockerfile` and the
+  verification explanation now say only that the build verifies the expected-report digest.
+- **The raw score.** Beside every reward the check writes `score_raw.json` (see Reward); a fault
+  of the check writes neither. A fixture runs the check's main step on a small gold set for the
+  reference, an empty delivery and a half-right one and checks the file against the reward.
+
+**Not fixed: the reference replays recorded output.** The finding asks for a readable reference
+that derives every report from arbitrary in-scope source under the solver's own restrictions.
+Such a reference is a Roc 0.1.0 checker written in Python, Go, Rust or C, which is the task
+itself; the release build's own source is Zig, which neither image may build or hold. The
+previous form, the release build behind a seal, drew the same class of finding. The replay stays
+as it is (it shows that the check credits the release build's output in full), and this source
+waits for a ruling on that finding before it is uploaded.
+
+Locally: the checks pass (scoring 23, delivery 18; the thread sweep needs Linux), `ruff check`
+and `ruff format --check` are clean, the runner's and the checker's readers agree on the 97
+recorded examples, and packaging twice gives `dd6eeae7dfa9`.

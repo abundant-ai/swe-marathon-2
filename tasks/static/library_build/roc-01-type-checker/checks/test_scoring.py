@@ -326,7 +326,49 @@ def test_the_summary_line_forms():
         f"{H} 1 error {'─' * 5} main.roc",
     ):
         assert report.SUMMARY.match(line), line
-    assert not report.SUMMARY.match(f"{H} errors {'─' * 5} main.roc")
+    for line in (
+        f"{H} errors {'─' * 5} main.roc",
+        f"{H} 2 errors {'─'}",
+        f"{H} 2 errors {'─'} this is prose",
+        f"{H} 2 errors and 1 warning {'─' * 5} main.roc and more",
+    ):
+        assert not report.SUMMARY.match(line), line
+
+
+def test_a_line_is_a_boundary_only_when_the_whole_line_has_the_form():
+    """Lines that start like a summary or a header but do not have the whole form (no path after
+    the dashes; no location) are body lines: they neither end the report nor start one."""
+    plain = [
+        header("✗", "type mismatch", "main.roc:7:9"),
+        "",
+        "This record does not match its annotation:",
+        "",
+        "It has the type:",
+        "",
+        "    { a : Str }",
+        "",
+        "But the annotation says it should be:",
+        "",
+        "    { a : I64 }",
+    ]
+    want = report.reports("\n".join(plain))
+    for odd in (
+        f"{H} 2 errors {'─'}",
+        f"{H} ✗ type mismatch {'─'} this is not a location",
+    ):
+        text = "\n".join(plain[:1] + [odd] + plain[1:])
+        got = report.reports(text)
+        assert got == want, odd
+        assert report.unread_rules(text) == [odd]
+        assert [r["key"] for r in report.reports(text)] == [
+            ("✗", "type mismatch", "main.roc", 7, 9)
+        ]
+
+
+def test_a_location_is_read_as_numbers():
+    a = report.reports(header("✗", "type mismatch", "main.roc:9:26"))
+    b = report.reports(header("✗", "type mismatch", "main.roc:09:26"))
+    assert a == b and a[0]["key"][3:] == (9, 26)
 
 
 def test_an_oversized_location_is_not_read_as_a_number():
@@ -408,6 +450,22 @@ def test_the_example_runner_reads_types_as_the_checker_does():
     assert [t for _, t in run_examples.stream_reports(text)] == [
         r["types"] for r in report.reports(text)
     ]
+    # the same boundaries and the same keys, padded locations and look-alike lines included
+    text = "\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:09:26"),
+            f"{H} 2 errors {'─'}",
+            f"{H} ✗ type mismatch {'─'} this is not a location",
+            "It has the type:",
+            "",
+            "    I64",
+            header("✗", "missing `main!` function", "main.roc"),
+            f"{H} 2 errors and 0 warnings {'─' * 5} main.roc",
+        ]
+    )
+    assert [(k, t) for k, t in run_examples.stream_reports(text)] == [
+        (r["key"], r["types"]) for r in report.reports(text)
+    ]
 
 
 def test_the_example_runner_agrees_with_the_checker_on_recorded_outputs():
@@ -434,13 +492,10 @@ def test_the_example_runner_agrees_with_the_checker_on_recorded_outputs():
         outputs = json.load(h)
     for name, rec in outputs.items():
         mine = [
-            ((r["key"][0], r["key"][1]), r["types"])
+            (r["key"], r["types"])
             for r in report.reports_of(rec["stderr"], rec["stdout"])
         ]
-        theirs = [
-            ((k[0], k[1]), t)
-            for k, t in run_examples.reports(rec["stderr"], rec["stdout"])
-        ]
+        theirs = list(run_examples.reports(rec["stderr"], rec["stdout"]))
         assert mine == theirs, name
 
 

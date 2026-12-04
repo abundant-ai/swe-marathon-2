@@ -5,11 +5,13 @@ usage: python3 /app/examples/run_examples.py PROGRAM [NAME ...] [-v]
 Each example folder is copied to a new folder and PROGRAM is run there as
 `PROGRAM --no-color main.roc` from a cleared environment (PATH, HOME, TMPDIR, USER, LANG and TZ
 only) with a new, empty home and temporary folder for each run, as the editor runs a checker, and
-under the editor's limits: it must have exited within 8 seconds of its start, print at most 8 MB
-on each stream, write at most 256 MB to any one file, hold at most 1 GB of data in each process,
-use at most 512 processes and threads at a time (here: 512 more than this user already runs when
-the run starts), and keep the resident memory of its processes together within 1 GB (checked
-every 0.1 seconds; here the processes counted are those of the run's session).
+under the editor's limits: it must be over within 8 seconds of its start, print at most 8 MB on
+each stream, write at most 256 MB to any one file, hold at most 1 GB of data in each process, use
+at most 512 processes and threads at a time (here: 512 more than this user already runs when the
+run starts), and keep the resident memory of its processes together within 1 GB (checked every
+0.1 seconds). A run is over once none of its processes is left, the first one included; the
+runner looks every 5 ms, and a run it has not seen to be over 8 seconds after its start has not
+finished. Here the processes of a run are those of its session.
 
 Its output is compared with what the Roc 0.1.0 release build printed (outputs.json) the way
 /app/CHECKING.md describes: each stream is read on its own, the report headers are compared as a
@@ -31,8 +33,12 @@ import time
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S.*)$")
-SUMMARY = re.compile(r"^── \d+ (error|warning)s?( and \d+ (error|warning)s?)? ─")
+# whole lines only (CHECKING.md C1): a header ends in path:line:column (or a bare path), a summary
+# line in a path
+HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S+?)(?::(\d{1,9}):(\d{1,9}))?$")
+SUMMARY = re.compile(
+    r"^── \d{1,9} (?:error|warning)s?(?: and \d{1,9} (?:error|warning)s?)? ─+ \S+$"
+)
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\S")
 CLOSING = {"]", ")", "}"}
 TYPE_SYNTAX = {"where"}
@@ -119,21 +125,23 @@ def normal(block_list, patterns=False):
 
 
 def stream_reports(text):
-    """[((marker, title, location), types or None)] for the reports in one stream's text."""
+    """[((marker, title, path, line, column), types or None)] for the reports in one stream's
+    text; line and column are read as numbers (0 for a bare path)."""
     out, cur = [], None
     for line in text.split("\n"):
         line = line.rstrip("\r")
         m = HEADER.match(line)
         if m:
-            cur = [m.group(1), m.group(2), m.group(3), []]
+            mk, t, path, ln, col = m.groups()
+            cur = [(mk, t, path, int(ln or 0), int(col or 0)), t, []]
             out.append(cur)
         elif SUMMARY.match(line):
             cur = None
         elif cur is not None:
-            cur[3].append(line)
+            cur[2].append(line)
     return [
-        ((mk, t, loc), normal(blocks(body), t in PATTERNS) if t in TYPED else None)
-        for mk, t, loc, body in out
+        (key, normal(blocks(body), t in PATTERNS) if t in TYPED else None)
+        for key, t, body in out
     ]
 
 
@@ -197,6 +205,21 @@ def session_resident(sid):
     return total
 
 
+def session_alive(sid):
+    """Whether any process of session sid is still running (a zombie is not)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as h:
+                fields = h.read().rsplit(b")", 1)[1].split()
+            if int(fields[3]) == sid and fields[0] not in (b"Z", b"X"):
+                return True
+        except (OSError, ValueError, IndexError):
+            continue
+    return False
+
+
 def limiter(processes):
     """Set the editor's per-process limits in the run's first process, before PROGRAM starts."""
 
@@ -245,7 +268,7 @@ def run(program, folder):
                 )
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             return None, f"cannot run: {getattr(e, 'strerror', None) or e}"
-        start, last, why = time.monotonic(), 0.0, ""
+        start, last, why, over = time.monotonic(), 0.0, "", False
         while True:
             now = time.monotonic()
             if now - last >= MEMORY_POLL_SECONDS:
@@ -255,9 +278,14 @@ def run(program, folder):
                 elif max(os.path.getsize(p) for p in paths) > OUTPUT_BYTES:
                     why = "over 8 MB of output"
             code = proc.poll()
-            if time.monotonic() - start > LIMIT_SECONDS:
-                why = why or f"over {LIMIT_SECONDS:g} s"
-            if why or code is not None:
+            # over once the first process has exited and none of the others is left
+            over = code is not None and not session_alive(proc.pid)
+            if time.monotonic() - start > LIMIT_SECONDS:  # the time this pass saw it
+                late = f"over {LIMIT_SECONDS:g} s"
+                if code is not None and not over:
+                    late += " (processes left running after the first one exited)"
+                why = why or late
+            if why or over:
                 break
             time.sleep(POLL_SECONDS)
         try:

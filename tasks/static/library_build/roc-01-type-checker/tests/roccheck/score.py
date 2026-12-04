@@ -52,24 +52,39 @@ def report_credit(want, got):
     return HEADER_SHARE + (1 - HEADER_SHARE) * same / n
 
 
-def project_credit(expected, produced):
-    """(credit, false reports, matched count) for one project. produced is None for a run that did
-    not finish: nothing earned, and on a clean twin its full allowance of false reports."""
+def report_exact(want, got):
+    """Whether a matched report's type text is equal too (every block, and as many blocks)."""
+    if want["types"] is None:
+        return True
+    return list(want["types"]) == list(got["types"] or [])
+
+
+def match(expected, produced):
+    """(credit, false reports, matched count, exact count, unmatched produced) for one project;
+    exact counts the matched reports whose type text is equal too (credit 1.0)."""
     if produced is None:
-        return 0.0, (false_cap(0) if not expected else 0), 0
+        return 0.0, (false_cap(0) if not expected else 0), 0, 0, 0
     pool = defaultdict(list)
     for r in produced:
         pool[tuple(r["key"])].append(r)
-    credit, matched = 0.0, 0
+    credit, matched, exact = 0.0, 0, 0
     for w in expected:
         k = tuple(w["key"])
         if pool[k]:
             # the produced report with the best type text for this expected one
             best = max(range(len(pool[k])), key=lambda i: report_credit(w, pool[k][i]))
-            credit += report_credit(w, pool[k].pop(best))
+            got = pool[k].pop(best)
+            credit += report_credit(w, got)
             matched += 1
+            exact += report_exact(w, got)
     left = sum(len(v) for v in pool.values())
-    return credit, min(false_cap(len(expected)), left), matched
+    return credit, min(false_cap(len(expected)), left), matched, exact, left
+
+
+def project_credit(expected, produced):
+    """(credit, false reports, matched count) for one project. produced is None for a run that did
+    not finish: nothing earned, and on a clean twin its full allowance of false reports."""
+    return match(expected, produced)[:3]
 
 
 def family_scores(projects, credits, planned=None):
@@ -124,3 +139,64 @@ def credits_of(projects, results):
 
 def reward(scores):
     return sum(POINTS[f] * scores[f]["score"] for f in POINTS) / 100.0
+
+
+FORMULA = {
+    "name": "roc-family-credit",
+    "version": "1",
+    "reward": "sum over families f of POINTS[f] * max(0, credit_f - 0.5 * false_f) / planned_f, "
+    "over 100; a matched report earns 1, or for a title with type text 0.4 + 0.6 * (equal blocks "
+    "in position / the larger block count); false reports count at most 2 * expected + 2 per "
+    "project; a run that did not finish earns nothing and counts 2 false reports on a clean twin",
+    "score_raw": "(expected reports reproduced exactly, header and type text + clean programs "
+    "finished without a report) / (planned expected reports + clean programs)",
+}
+
+
+def raw_score(projects, outcomes, planned=None):
+    """The plain pass fraction and its counts, before weights, partial credit and false-report
+    penalties. outcomes: {id: (exact reports, header matches, unmatched produced reports,
+    finished)}, a project missing from it counting as not finished."""
+    fams = {
+        f: {
+            "planned_reports": (planned or {}).get(f),
+            "expected_reports": 0,
+            "exact_reports": 0,
+            "header_matched_reports": 0,
+            "clean_programs": 0,
+            "clean_programs_quiet": 0,
+            "broken_programs": 0,
+            "broken_programs_exact": 0,
+            "extra_reports": 0,
+            "runs_not_finished": 0,
+        }
+        for f in POINTS
+    }
+    for p in projects:
+        a = fams[p["family"]]
+        exact, matched, extra, finished = outcomes.get(p["id"], (0, 0, 0, False))
+        a["expected_reports"] += len(p["expected"])
+        a["exact_reports"] += exact
+        a["header_matched_reports"] += matched
+        a["extra_reports"] += extra
+        a["runs_not_finished"] += not finished
+        if p["expected"]:
+            a["broken_programs"] += 1
+            a["broken_programs_exact"] += (
+                finished and exact == len(p["expected"]) and not extra
+            )
+        else:
+            a["clean_programs"] += 1
+            a["clean_programs_quiet"] += finished and not extra
+    passed = total = 0
+    for a in fams.values():
+        if not a["planned_reports"]:
+            a["planned_reports"] = a["expected_reports"]
+        passed += a["exact_reports"] + a["clean_programs_quiet"]
+        total += a["planned_reports"] + a["clean_programs"]
+    return {
+        "score_raw": round(passed / total, 6) if total else 0.0,
+        "passed": passed,
+        "total": total,
+        "families": fams,
+    }

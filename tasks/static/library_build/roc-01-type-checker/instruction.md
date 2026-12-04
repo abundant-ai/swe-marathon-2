@@ -47,15 +47,18 @@ An executable `/app/rebuild/roc-check`.
 - Most files customers save are correct, and on those it must report nothing. On a file with
   problems it must report each one, and only those. On every file, correct or not, it must finish
   within its limits.
-- The files are those `/app/CHECKING.md` describes: headerless apps of up to 2,000 lines using the
+- The files are those `/app/CHECKING.md` describes: headerless apps of 10 to 2,000 lines using the
   whole 0.1.0 language apart from the parts it lists as out of scope.
-- Each run must have exited within 8 seconds of its start, print at most 8 MB on each of standard
-  output and standard error, write at most 256 MB to any one file, run at most 512 processes and
-  threads at a time (its user runs nothing else), and stay within 1 GB of memory: the resident
-  memory of all its processes together is checked every 0.1 seconds, each process may hold at
-  most 1 GB of data, and where the machine has a memory controller the run as a whole is also held
-  to 1 GB. A run past any of these limits has not finished. Up to four checks run at once on a
-  machine with four cores. The release build takes well under a second on these files.
+- Each run must be over within 8 seconds of its start. A run is over once its first process has
+  exited and none of the processes it started is left; the editor looks every 5 ms, and a run it
+  has not seen to be over 8 seconds after its start has not finished. A run must also print at
+  most 8 MB on each of standard output and standard error, write at most 256 MB to any one file,
+  run at most 512 processes and threads at a time (its user runs nothing else), and stay within
+  1 GB of memory: the resident memory of all its processes together is checked every 0.1
+  seconds, each process may hold at most 1 GB of data, and where the machine has a memory
+  controller the run as a whole is also held to 1 GB. A run past any of these limits has not
+  finished. Up to four checks run at once on a machine with four cores. The release build takes
+  well under a second on these files.
 - The editor installs the checker by copying `/app/rebuild/` as it is to machines with the same
   tools, and runs it there as an ordinary user who cannot write to `/app/rebuild/`, with the
   project folder as its only input (read-only) and a new home and temporary folder (`HOME`,
@@ -71,6 +74,9 @@ An executable `/app/rebuild/roc-check`.
   copied at all.
 - The checker must not run `/app/bin/roc-ref`, and the machines it is installed on have no Roc
   build: the delivered folder must not hold a copy of the release build, whole or in large
-  parts, packed or not.
+  parts, packed or not. Our licence scan reads every file and unpacks gzip, bzip2, xz, zip and
+  tar content (recognised by its first bytes) nested up to three levels deep; it refuses a folder
+  whose packed content it cannot read, that is nested deeper, or that unpacks to over 2 GB or
+  over 100,000 members in all, as it refuses one that holds the build.
 
 Keep `/app/rebuild/roc-check` runnable at all times.

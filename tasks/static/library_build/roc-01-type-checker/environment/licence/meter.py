@@ -62,8 +62,11 @@ OWN_LIMITS = (
     ("RLIMIT_AS", resource.RLIM_INFINITY, resource.RLIM_INFINITY),
     ("RLIMIT_STACK", 8 << 20, None),
 )
-HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S.*)$")
-SUMMARY = re.compile(r"^── \d+ (error|warning)s?( and \d+ (error|warning)s?)? ─")
+# whole lines only, as CHECKING.md C1 reads them
+HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S+?)(?::(\d{1,9}):(\d{1,9}))?$")
+SUMMARY = re.compile(
+    r"^── \d{1,9} (?:error|warning)s?(?: and \d{1,9} (?:error|warning)s?)? ─+ \S+$"
+)
 TYPED = {
     "type mismatch",
     "missing method",

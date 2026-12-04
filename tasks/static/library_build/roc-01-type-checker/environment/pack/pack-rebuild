@@ -6,11 +6,12 @@
    process; if any of them is still alive afterwards, this step has failed (4).
 2. If /app/rebuild is not a folder, it is moved aside and an empty folder takes its place.
 3. Walk the folder without following links: pipes, sockets and device files are removed. A link
-   whose target, read as written from the link's own folder, and whose resolved target both lie
-   inside the folder is kept. A relative target is kept as written, even when nothing is there
-   yet. An absolute target (which the copy cannot carry) is rewritten as the path, relative to the
-   link's folder, of the entry it resolves to now, so it names the same entry after the copy; an
-   absolute link that resolves to nothing is removed. Any other link is removed.
+   is kept when the path it leads to, resolved the way the kernel resolves it (one component at
+   a time, each link on the way followed before the `..` after it is applied), lies inside the
+   folder; any other link is removed, and so is a link to itself. A relative target is kept as
+   written, even when nothing is there yet. An absolute target (which the copy cannot carry) is
+   rewritten as the path, relative to the link's folder, of the entry it resolves to now, so it
+   names the same entry after the copy; an absolute link that resolves to nothing is removed.
 4. If the folder then holds over 100,000 entries or over 500 MB of file data (every name of a
    file counted with its full size), it is moved aside and an empty folder takes its place, and
    the record says why (`refused`). A failure of this step itself (an error while preparing the
@@ -187,13 +188,12 @@ def tidy():
             if stat.S_ISLNK(st.st_mode):
                 target = os.readlink(path)
                 here = os.path.realpath(dirpath)
-                lexical = os.path.normpath(os.path.join(here, target))
+                # the kernel's resolution: links on the way first, then each `..` after them
                 resolved = os.path.realpath(path)
-                keep = (
-                    inside(lexical)
-                    and inside(resolved)
-                    and lexical != os.path.join(here, name)
+                own = os.path.normpath(os.path.join(here, target)) == os.path.join(
+                    here, name
                 )
+                keep = inside(resolved) and not own
                 if keep and os.path.isabs(target):
                     # the entry the link names now, by the kernel's resolution (links in the
                     # target followed, then `..`), not by the target's text

@@ -6,7 +6,7 @@
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Expected reports: every private project checked three times by the release build (record.py).
-# The expected reports must be exactly those this version was made with: their digest is checked.
+# The build verifies the expected-report digest below.
 FROM ${BASE_IMAGE} AS record
 ARG RECORD_JOBS=4
 RUN apt-get -o Acquire::Retries=5 update \

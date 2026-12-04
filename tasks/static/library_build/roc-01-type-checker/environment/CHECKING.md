@@ -13,20 +13,27 @@ with a header line:
 - The line starts with `──` (two U+2500 characters) and a space.
 - Then the severity marker and a space: `✗` (U+2717) for an error, `●` (U+25CF) for a warning.
 - Then the title in lower case, as listed in C2, and a space.
-- Then a run of `─` characters (at least one), a space, and the location `path:line:column`. The
-  run of `─` pads the line to 80 columns when it fits; its length is not read.
+- Then a run of `─` characters (at least one), a space, and the location `path:line:column`, which
+  ends the line (a report about the whole file, which no file the editor checks produces, has
+  the bare path instead). The run of `─` pads the line to 80 columns when it fits; its length is
+  not read.
 - The path is the file as it was named on the command line (`main.roc`, since the editor always
-  runs the checker from the project's folder).
-- Line and column are 1-based. The column counts bytes of the UTF-8 line, so a tab counts as one
-  column and a non-ASCII character as two, three or four.
+  runs the checker from the project's folder); it has no spaces.
+- Line and column are 1-based decimal numbers of one to nine digits, read as numbers (`09` reads
+  as 9; the release build prints no leading zero). The column counts bytes of the UTF-8 line, so a
+  tab counts as one column and a non-ASCII character as two, three or four.
 - The location is where the report starts (C2). Where it ends is not read.
 
-After all reports, the build prints a summary line (`── 2 errors and 1 warning ─── main.roc`), which
-has no marker and is not a report. On a file with no problems it prints nothing on standard error
+After all reports, the build prints a summary line (`── 2 errors and 1 warning ─── main.roc`): `──`,
+a space, the counts (`<n> error` or `<n> errors`, `<n> warning` or `<n> warnings`, or one of each
+joined by ` and `), a space, a run of `─`, a space and the path, which ends the line. It has no
+marker and is not a report. On a file with no problems the build prints nothing on standard error
 and `No errors found in <time> for main.roc` on standard output. The editor reads report headers
 from both streams, each stream on its own: a report's text runs from its header to the next
-header or summary line on the same stream, and a report printed on both streams is read twice.
-Any other line, whatever it starts with, is part of the report above it. It does not read the
+header or summary line on the same stream, and a report printed on both streams is read twice. A
+line is a header or a summary line only when the whole line has one of the two forms above. Any
+other line, whatever it starts with (one that starts like a header but has no valid location, or
+like a summary line but does not end in a path, included), is part of the report above it. It does not read the
 summary line, the exit status, the prose, the source excerpt or the carets under it, and it does
 not read the order of the reports. It reads at most 8 MB of each stream, so a run must print no
 more than that on either one (the brief's limits).
@@ -245,16 +252,17 @@ error produces no second report). Correct files produce no report at all.
 - A file is a headerless app: top-level definitions, type definitions and a `main!` function,
   run on the built-in platform that provides `echo!`. There are no imports, no headers and no
   other modules.
-- Files are from a few lines to 2,000 lines long; a long file is mostly correct definitions, with
-  its problems spread among them.
+- Files are from 10 to 2,000 lines long; a long file is mostly correct definitions, with its
+  problems spread among them.
 - In scope: records, tag unions (closed), tuples, lists, nominal types with methods
   (`Name := ... .{ ... }`), type aliases, static dispatch and `where` clauses, operators and
   equality, `if`, `match` with guards and list, number and nested patterns, destructuring,
   `Try`, effectful functions and `for` loops, number types and literals.
-- Every top-level value (a definition that is not a function) carries an annotation unless a
-  situation in C2 leaves it out. A top-level function may carry one or not; a function without one
-  has its inferred type, generalised, `where` clause included, and calls to it are checked
-  against that type.
+- A top-level value (a definition that is not a function, such as `limits = [36, 57]`) may carry
+  an annotation or not. A value without one has the type inferred from its definition and its
+  uses, and it is not generalised (only functions are), so all its uses share that one type. A
+  top-level function may carry an annotation or not; a function without one has its inferred
+  type, generalised, `where` clause included, and calls to it are checked against that type.
 - Out of scope: imports of other modules or files, packages, platforms, `expect`, `crash`, `dbg`,
   `var`, `return`, effectful iteration with `for!` (and `stream` and `next!`), and anything whose
   report would come from code run at compile time.

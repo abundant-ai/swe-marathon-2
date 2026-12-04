@@ -182,6 +182,30 @@ def test_an_absolute_link_keeps_the_entry_it_names():
         assert "nowhere" not in names
 
 
+def test_a_link_through_an_inward_folder_link_and_up_again_is_kept():
+    """`deep` leads two levels down, so `deep/../../bin/real` resolves (link first, then each
+    `..`) to bin/real inside the folder, although its text alone reads as outside: kept as
+    written when relative, rewritten to the entry it names when absolute."""
+    with Sandbox() as s:
+        s.write("bin/real", b"#!/bin/sh\necho ok\n", 0o755)
+        os.makedirs(os.path.join(s.tree, "a", "b"))
+        os.symlink("a/b", os.path.join(s.tree, "deep"))
+        os.symlink("deep/../../bin/real", os.path.join(s.tree, "roc-check"))
+        os.symlink(
+            os.path.join(s.tree, "deep", "..", "..", "bin", "real"),
+            os.path.join(s.tree, "absolute"),
+        )
+        os.symlink("deep/../../../outside", os.path.join(s.tree, "away"))
+        real = os.path.join(s.tree, "bin", "real")
+        man = s.collect()
+        names = {e["path"]: e for e in man["entries"]}
+        assert names["roc-check"]["target"] == "deep/../../bin/real"
+        assert names["absolute"]["target"] == "bin/real"
+        assert "away" not in names
+        for link in ("roc-check", "absolute"):
+            assert os.path.realpath(os.path.join(s.tree, link)) == real, link
+
+
 def test_delivered_modes():
     assert verify.delivered_mode(0o755) == 0o755
     assert verify.delivered_mode(0o700) == 0o755
@@ -303,6 +327,54 @@ def test_the_reference_copy_scan_looks_across_the_tree_and_inside_packed_files()
         assert metrics["copy_scan"]["samples_found"] >= verify.SAMPLE_HITS
 
 
+def nested_gzip(data, times):
+    for _ in range(times):
+        data = gzip.compress(data)
+    return data
+
+
+def test_packed_content_the_scan_cannot_look_through_is_refused_not_clean():
+    with Sandbox() as s:
+        fake_build(s)
+        s.write("roc-check", b"#!/bin/sh\n", 0o755)
+        # three levels are looked through
+        s.write("lib/three.gz", nested_gzip(b"rules", 3))
+        assert verify.holds_reference({}) == ""
+        # a fourth level is not: the folder is refused, and the note says why
+        s.write("lib/four.gz", nested_gzip(b"rules", 4))
+        metrics = {}
+        why = verify.holds_reference(metrics)
+        assert "could not be looked through" in why and "deeper" in why, why
+        assert "copy_scan_incomplete" in metrics
+        os.unlink(os.path.join(s.tree, "lib/four.gz"))
+        # damaged gzip, zip and tar content cannot be read
+        for name, data in (
+            ("bad.gz", b"\x1f\x8b\x08" + b"\x00" * 7 + b"not deflate data" * 4),
+            ("bad.zip", b"PK\x03\x04" + b"\x00" * 60),
+            ("trailing.gz", gzip.compress(b"rules") + b"more bytes"),
+        ):
+            s.write("lib/" + name, data)
+            why = verify.holds_reference({})
+            assert "cannot be read" in why, (name, why)
+            os.unlink(os.path.join(s.tree, "lib", name))
+        # text that merely starts with a packed format's letters is not packed content
+        s.write("lib/words.txt", b"BZh is not a bzip2 stream\n")
+        assert verify.holds_reference({}) == ""
+
+
+def test_a_scan_that_cannot_write_its_own_files_is_a_fault_of_the_check():
+    with Sandbox() as s:
+        fake_build(s)
+        path = s.write("lib/one.gz", gzip.compress(b"rules"))
+        with open(os.path.join(s.top, "reference.json")) as h:
+            scan = verify.CopyScan(json.load(h), os.path.join(s.top, "no-such-folder"))
+        try:
+            scan.path(path, "lib/one.gz", 0)
+            raise AssertionError("a failed write of the scan's own file passed")
+        except verify.GraderFault as e:
+            assert "its own file" in str(e)
+
+
 def test_run_folders_are_open_to_their_own_group_alone():
     with Sandbox() as s:
         work = os.path.join(s.top, "w")
@@ -336,23 +408,57 @@ def fake_run(code, started_ago):
     }
 
 
-def test_an_exit_after_eight_seconds_is_late_and_memory_samples_count_after_exit():
-    run = fake_run(0, verify.LIMIT_SECONDS + 0.05)
-    assert verify.poll_run(run, None) and run["stopped"] == "over 8 s"
-    run = fake_run(0, 1.0)
-    assert verify.poll_run(run, None) and run["stopped"] is None
-    # an exit first seen late is late, even if it is seen on the same pass as the deadline
-    run = fake_run(0, 1.0)
-    run["exit_seen"] = run["t0"] + verify.LIMIT_SECONDS + 0.01
-    assert verify.poll_run(run, None) and run["stopped"] == "over 8 s"
-    # a sample taken while the run went on counts even though its first process has exited
-    run = fake_run(0, 1.0)
-    big = [(10, 10, "S", verify.MEMORY_BYTES + 4096)]
-    assert verify.poll_run(run, {4242: big}) and run["stopped"] == "over 1 GB of memory"
-    # and so do the leftovers sampled while they are ended
-    run = fake_run(0, 1.0)
-    verify.over_memory(run, big)
-    assert run["stopped"] == "over 1 GB of memory"
+class Leftovers:
+    """verify.live_tasks and verify.kill_tasks replaced: `left` is what the run's user still runs."""
+
+    def __init__(self, left=()):
+        self.left, self.killed = list(left), []
+
+    def __enter__(self):
+        self.saved = verify.live_tasks, verify.kill_tasks
+        verify.live_tasks = lambda uid: list(self.left)
+        verify.kill_tasks = self.killed.extend
+        return self
+
+    def __exit__(self, *exc):
+        verify.live_tasks, verify.kill_tasks = self.saved
+
+
+def test_a_run_is_over_when_none_of_its_processes_is_left_within_eight_seconds():
+    with Leftovers():
+        # the first process still running after 8 s
+        run = fake_run(None, verify.LIMIT_SECONDS + 0.05)
+        assert verify.poll_run(run, None) and run["stopped"] == "over 8 s"
+        # exited, nothing left, seen at 1 s
+        run = fake_run(0, 1.0)
+        assert verify.poll_run(run, None) and run["stopped"] is None
+        # the run is over when this pass sees it over, whenever the first exit was seen
+        run = fake_run(0, verify.LIMIT_SECONDS + 0.01)
+        run["exit_seen"] = run["t0"] + 1.0
+        assert verify.poll_run(run, None) and run["stopped"] == "over 8 s"
+        # a sample taken while the run went on counts even though its first process has exited
+        run = fake_run(0, 1.0)
+        big = [(10, 10, "S", verify.MEMORY_BYTES + 4096)]
+        assert verify.poll_run(run, {4242: big})
+        assert run["stopped"] == "over 1 GB of memory"
+        # and so do the leftovers sampled while they are ended
+        run = fake_run(0, 1.0)
+        verify.over_memory(run, big)
+        assert run["stopped"] == "over 1 GB of memory"
+    worker = [(77, 77, "S", 4096)]
+    with Leftovers(worker) as w:
+        # the first process exited on time, but a process it started is still running: not over
+        run = fake_run(0, 1.0)
+        assert not verify.poll_run(run, None) and run["stopped"] is None
+        assert not w.killed
+        # once that process has ended too, the run is over
+        w.left = []
+        assert verify.poll_run(run, None) and run["stopped"] is None
+    with Leftovers(worker) as w:
+        # a process still running 8 s after the start: the run has not finished
+        run = fake_run(0, verify.LIMIT_SECONDS + 0.01)
+        assert verify.poll_run(run, None) and run["stopped"] == verify.LEFT
+        assert w.killed == worker
 
 
 def test_an_unreadable_memory_cgroup_is_a_fault_of_the_check():
@@ -468,6 +574,132 @@ def test_null_deliveries_score_zero():
     results = {p["id"]: replay for p in projects}
     fam = score.family_scores(projects, score.credits_of(projects, results))
     assert score.reward(fam) == 0.0
+
+
+def gold_and_runs():
+    """A small gold set (one broken program with two expected reports, one of them typed, and its
+    clean twin, in each family) and what three deliveries print on it."""
+    typed = {"key": ("✗", "type mismatch", "main.roc", 5, 9), "types": ["Str", "I64"]}
+    plain = {"key": ("●", "unused variable", "main.roc", 8, 3), "types": None}
+    projects = []
+    for f in score.POINTS:
+        projects.append({"id": f + "/broken", "family": f, "expected": [typed, plain]})
+        projects.append({"id": f + "/clean", "family": f, "expected": []})
+    planned = {f: 2 for f in score.POINTS}
+    gold = {
+        "projects": projects,
+        "planned_per_family": planned,
+        "expected_per_family": planned,
+    }
+    oracle = {
+        p["id"]: [dict(r) for r in p["expected"]] for p in projects
+    }  # the reference prints exactly the expected reports
+    half = {}
+    for p in projects:
+        if p["expected"]:
+            # the typed report with one block wrong, the other right, one extra report
+            wrong = dict(typed, types=["Str", "U8"])
+            extra = {"key": ("✗", "type mismatch", "main.roc", 1, 1), "types": []}
+            half[p["id"]] = [wrong, dict(plain), extra]
+        else:
+            half[p["id"]] = [] if p["family"] != "F1" else [dict(plain)]
+    return gold, {"oracle": oracle, "half": half, "nothing delivered": None}
+
+
+def run_main(s, gold, produced):
+    """verify.main() with the machine-level steps replaced: the gold is a small set, and verify()
+    gives each project the produced reports (None: nothing was delivered). Returns the files the
+    check wrote."""
+    logs = os.path.join(s.top, "logs")
+    os.mkdir(logs)
+    gold_path = os.path.join(s.top, "gold.json")
+    with open(gold_path, "w", encoding="utf-8") as h:
+        json.dump(gold, h)
+
+    def fake_verify(metrics, g):
+        metrics["note"] = (
+            "" if produced is not None else "there is no /app/rebuild/roc-check"
+        )
+        results = {}
+        if produced is not None:
+            for p in g["projects"]:
+                reps = [
+                    {"key": tuple(r["key"]), "types": r["types"]}
+                    for r in produced[p["id"]]
+                ]
+                c, fp, m, exact, extra = score.match(
+                    [
+                        {"key": tuple(e["key"]), "types": e["types"]}
+                        for e in p["expected"]
+                    ],
+                    reps,
+                )
+                results[p["id"]] = {
+                    "credit": (c, fp, m, True),
+                    "raw": (exact, m, extra, True),
+                    "exit": 0,
+                    "stopped": None,
+                    "seconds": 0.1,
+                    "shown": None,
+                }
+        return results, __import__("collections").Counter()
+
+    patched = {
+        "LOGS": logs,
+        "GOLD": gold_path,
+        "verify": fake_verify,
+        "settle": lambda: True,
+        "close_log_folders": dict,
+        "close_root_path": list,
+        "protect_self": lambda: False,
+        "become_subreaper": lambda: False,
+    }
+    saved = {k: getattr(verify, k) for k in patched}
+    try:
+        for k, v in patched.items():
+            setattr(verify, k, v)
+        assert verify.main() == 0
+    finally:
+        for k, v in saved.items():
+            setattr(verify, k, v)
+    return {n: open(os.path.join(logs, n)).read() for n in sorted(os.listdir(logs))}
+
+
+def test_score_raw_is_written_beside_every_published_reward_and_matches_it():
+    gold, runs = gold_and_runs()
+    for name, produced in runs.items():
+        with Sandbox() as s:
+            out = run_main(s, gold, produced)
+        assert sorted(out) == ["metrics.json", "reward.txt", "score_raw.json"], name
+        raw = json.loads(out["score_raw.json"])
+        metrics = json.loads(out["metrics.json"])
+        reward = float(out["reward.txt"])
+        assert raw["reward"] == reward == metrics["reward"], name
+        assert raw["score_raw"] == metrics["score_raw"], name
+        assert raw["reward_formula"]["name"] == "roc-family-credit", name
+        assert raw["reward_formula"]["version"] == score.FORMULA["version"], name
+        fams = raw["families"]
+        assert set(fams) == set(score.POINTS), name
+        passed = sum(
+            a["exact_reports"] + a["clean_programs_quiet"] for a in fams.values()
+        )
+        total = sum(a["planned_reports"] + a["clean_programs"] for a in fams.values())
+        assert (
+            (raw["passed"], raw["total"]) == (passed, total) == (raw["passed"], 21)
+        ), name
+        assert raw["score_raw"] == round(passed / total, 6), name
+        if name == "oracle":
+            assert raw["score_raw"] == 1.0 and reward == 1.0
+        elif name == "nothing delivered":
+            assert raw["score_raw"] == 0.0 and reward == 0.0
+        else:
+            # per family: the plain report exact, the typed one not, and the clean twin quiet
+            # except in F1; the reward takes partial type credit and the extra report into account
+            assert raw["passed"] == 7 + 6 and raw["score_raw"] == round(13 / 21, 6)
+            for f, a in fams.items():
+                assert a["exact_reports"] == 1 and a["header_matched_reports"] == 2, f
+                assert a["clean_programs_quiet"] == (0 if f == "F1" else 1), f
+            assert 0.0 < reward < raw["score_raw"]
 
 
 if __name__ == "__main__":

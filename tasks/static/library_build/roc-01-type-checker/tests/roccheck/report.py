@@ -4,11 +4,16 @@ Each output stream is read on its own (reports_of), and the reports of standard 
 standard output are put together afterwards, so text on one stream never runs into a report on
 the other.
 
-A header is a line `── <marker> <title> <dashes> <location>`, where the marker is `✗` (an error)
-or `●` (a warning) and the location is `path:line:column` or a bare path. The summary line
-(`── 2 errors and 1 warning ──── main.roc`) has no marker and is not a report. A report's body is
-every line after its header up to the next header or summary line; any other line, whatever it
-starts with, is part of the body.
+A line is a header only when the whole line has the form `── <marker> <title> <dashes> <location>`:
+the marker is `✗` (an error) or `●` (a warning), and the location is `path:line:column` (a path
+without spaces and two numbers of one to nine digits, read as numbers, so `09` reads as 9), or a
+bare path for a report about the whole file (read as line 0, column 0). A
+line is a summary line only when the whole line has the form `── <counts> <dashes> <path>`, the
+counts being `<n> error(s)` and/or `<n> warning(s)` joined by ` and `
+(`── 2 errors and 1 warning ──── main.roc`); it has no marker and is not a report. A report's body
+is every line after its header up to the next header or summary line; any other line, whatever it
+starts with (a line that only looks like a header or a summary line included), is part of the
+body.
 
 For the titles in TYPED, a report's type text is the list of its blocks: a block is a run of
 lines indented by four or more spaces that comes right after an introducing line, with at most one
@@ -30,9 +35,10 @@ its own, so the list keeps where one pattern ends and the next begins.
 
 import re
 
-HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S.*)$")
-SUMMARY = re.compile(r"^── \d+ (error|warning)s?( and \d+ (error|warning)s?)? ─")
-LOCATION = re.compile(r"^(.*):(\d{1,9}):(\d{1,9})$")
+HEADER = re.compile(r"^── ([✗●]) (.+?) ─+ (\S+?)(?::(\d{1,9}):(\d{1,9}))?$")
+SUMMARY = re.compile(
+    r"^── \d{1,9} (?:error|warning)s?(?: and \d{1,9} (?:error|warning)s?)? ─+ \S+$"
+)
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\S")
 CLOSING = {"]", ")", "}"}
 TYPE_SYNTAX = {"where"}
@@ -56,13 +62,8 @@ def headers_and_bodies(text):
         line = line.rstrip("\r")
         m = HEADER.match(line)
         if m:
-            marker, title, loc = m.groups()
-            lm = LOCATION.match(loc)
-            if lm:
-                path, ln, col = lm.group(1), int(lm.group(2)), int(lm.group(3))
-            else:
-                path, ln, col = loc, 0, 0
-            cur = [marker, title, path, ln, col, []]
+            marker, title, path, ln, col = m.groups()
+            cur = [marker, title, path, int(ln or 0), int(col or 0), []]
             out.append(cur)
         elif SUMMARY.match(line):
             cur = None
@@ -72,13 +73,13 @@ def headers_and_bodies(text):
 
 
 def unread_rules(text):
-    """Lines that start like a header (`── `) but are neither a header nor a summary line."""
+    """Lines that start like a header (`── `) but are neither a header nor a summary line (they
+    are read as part of the report above them)."""
+    lines = (line.rstrip("\r") for line in text.split("\n"))
     return [
-        line.rstrip("\r")
-        for line in text.split("\n")
-        if line.startswith("── ")
-        and not HEADER.match(line.rstrip("\r"))
-        and not SUMMARY.match(line)
+        line
+        for line in lines
+        if line.startswith("── ") and not HEADER.match(line) and not SUMMARY.match(line)
     ]
 
 
