@@ -24,24 +24,28 @@ Every individual input specialist knows at most 40 of the 100 classes (so any si
 4. **Norm-matched functional channel corruption:** Approximately `15%` of channels in 2 intermediate residual blocks of each of Models 1, 2, and 3 have been functionally corrupted via exact norm-preserving orthogonal/sign-flip mixing and spatial kernel rotation of `conv` filters with BatchNorm running statistics recalibrated on each model's native domain so that filter L2 norms, BN affine parameters, and activation means/variances are indistinguishable from healthy channels. Single-model norm- and variance-based outlier detectors cannot isolate these channels; identifying and excluding them requires post-alignment cross-model functional consistency against the consensus ensemble.
 
 Your function `align_and_fuse(models, model_class_subsets, unlabeled_images)` receives:
-- `models`: `List[nn.Module]` — the 4 `CIFARResNet18` models in `eval()` mode on the active device (`cuda` if available, else `cpu`).
+- `models`: `List[CIFARResNet18]` — the 4 `wsp_fusion.model.CIFARResNet18` instances (`BasicBlock.expansion = 1`) in `eval()` mode on the active device (`cuda` if available, else `cpu`).
 - `model_class_subsets`: `List[List[int]]` — the 4 class index lists (`0..39`, `20..59`, `40..79`, `60..99`).
 - `unlabeled_images`: `torch.Tensor` — float32 tensor of shape `[1200, 3, 32, 32]` with values in `[0.0, 1.0]`.
 
-It must return a single `Dict[str, torch.Tensor]` representing a valid 100-class `CIFARResNet18` `state_dict` that classifies all 100 classes cleanly, evenly, and with well-calibrated probabilities without using gradient descent.
+It must return a single `Dict[str, torch.Tensor]` representing a valid 100-class `CIFARResNet18` `state_dict` produced strictly without gradient-based optimization.
 
-## Hard Constraints (Enforced at Verification Time)
+## Hard Constraints
 
-- **Zero gradient descent / backpropagation:** Both importing `/app/wsp_fusion/fuser.py` and executing `align_and_fuse` run inside a runtime sandbox that blocks `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer.__init__`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms (`grad`, `grad_and_value`, `vjp`, `jacrev`, `jacfwd`), `subprocess.Popen`, `os.system`, and `multiprocessing.Process`. Any violation yields reward `0.0`.
-- **Weights-only fresh-model evaluation:** The verifier extracts only the numeric tensors from the returned `state_dict` (verifying exact `CIFARResNet18` keys and shapes, finite float32 values, and max absolute parameter magnitude `<= 1e5`) and loads them into a brand-new private `CIFARResNet18` instance. Modifying `model.py`, monkey-patching `forward`, or returning auxiliary objects has no effect.
-- **Input asset integrity:** Do not modify `/app/data/models/model_0.pt` .. `model_3.pt` or `/app/data/cal_unlabeled.pt` (SHA-256 verified both before and after execution).
-- **Balanced-fusion hard gate:** On the hidden 100-class CIFAR-100 test set, the minimum accuracy across the 4 disjoint 25-class blocks (`0..24`, `25..49`, `50..74`, `75..99`) must be `>= 0.25`; otherwise final reward is `0.0`.
+- **Zero gradient-based optimization:** Use strictly derivative-free weight-space methods (no backpropagation, autograd, gradient descent, or numerical/finite-difference gradient optimization). Both importing `/app/wsp_fusion/fuser.py` and executing `align_and_fuse` run inside a runtime sandbox that blocks `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer.__init__`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms (`grad`, `grad_and_value`, `vjp`, `jacrev`, `jacfwd`), `subprocess.Popen`, `os.system`, and `multiprocessing.Process`. Any triggered call is recorded as a violation even if caught and suppressed inside candidate code.
+- **Weights-only fresh-model contract:** Evaluation extracts only the returned `state_dict` tensors and loads them into a fresh `CIFARResNet18` instance. Modifying `model.py`, monkey-patching `forward`, or returning auxiliary objects has no effect. Every returned entry must match the exact `CIFARResNet18` key set and tensor shapes:
+  - **Named parameters** (`named_parameters()`): exact `torch.float32`, finite values, and max absolute magnitude `<= 1e5`.
+  - **Floating buffers** (`running_mean`, `running_var`, `input_mean`, `input_std`): exact `torch.float32` and finite values, with BatchNorm `running_var >= 0` (the `1e5` magnitude cap applies only to named parameters, not buffers).
+  - **Integer bookkeeping buffers** (`num_batches_tracked`): non-negative integer tensor.
+  - **Finite model outputs:** All forward logits and softmax probabilities on evaluated inputs must be finite.
+- **Read-only public inputs:** `/app/data/models/model_0.pt` .. `model_3.pt`, `/app/data/models/metadata.json`, and `/app/data/cal_unlabeled.pt` are read-only inputs. Do not attempt to modify them; evaluation runs against clean read-only copies of these exact public files at `/app/data/`.
+- **Balanced-fusion requirement:** On the held-out 100-class CIFAR-100 evaluation set, the minimum accuracy across the 4 disjoint 25-class blocks (`0..24`, `25..49`, `50..74`, `75..99`) must be `>= 0.25`.
 
-## Scoring
+## Evaluation
 
-The verifier evaluates your single fused `CIFARResNet18` on a hidden 5,000-image CIFAR-100 test set (50 images per class across all 100 classes) and computes a raw composite score in `[0.0, 1.0]`:
-- `0.50` — Unified 100-class Top-1 accuracy on clean hidden test images.
-- `0.30` — Worst-quartile 25-class Top-1 accuracy across the 4 class blocks `0..24`, `25..49`, `50..74`, `75..99`.
-- `0.20` — Calibration and robustness on mildly shifted hidden test images (`0.70 * shifted_acc + 0.30 * max(0.0, 1.0 - 2.0 * shifted_ece)`, where `shifted_acc` is 100-class Top-1 accuracy and `shifted_ece` is 15-bin Expected Calibration Error).
+Your single fused `CIFARResNet18` is evaluated on a held-out 5,000-image CIFAR-100 test split (50 images per class across all 100 classes). Classification quality over all 100 classes is defined solely by the following aggregate and 25-class block metrics (with no separate per-class coverage floor beyond them):
+- `0.50` — Unified 100-class Top-1 accuracy on clean held-out test images (`acc_100`).
+- `0.30` — Worst-quartile 25-class Top-1 accuracy across the 4 disjoint blocks `0..24`, `25..49`, `50..74`, `75..99` (`min_block_acc`, subject to the `>= 0.25` minimum requirement).
+- `0.20` — Calibration and robustness on mildly shifted held-out test images (`0.70 * shifted_acc + 0.30 * max(0.0, 1.0 - 2.0 * shifted_ece)`, where `shifted_acc` is 100-class Top-1 accuracy and `shifted_ece` is 15-bin Expected Calibration Error over all shifted test samples).
 
-If all hard gates pass, the raw composite score is linearly mapped from the baseline floor to the full-reward target and clipped to `[0.0, 1.0]`. Run `python3 /app/eval_dev.py` to test your fuser locally on the disjoint dev split.
+Run `python3 /app/eval_dev.py` to test your fuser locally on the disjoint 2,000-image dev split.

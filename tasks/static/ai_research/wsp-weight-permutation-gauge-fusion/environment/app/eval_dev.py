@@ -1,4 +1,4 @@
-"""Local dev benchmark harness mirroring the hidden verifier on disjoint dev data.
+"""Local development evaluator on the disjoint 2,000-image dev split.
 
 Run inside `/app`:
     python3 /app/eval_dev.py
@@ -15,22 +15,75 @@ import torch.nn.functional as F
 from wsp_fusion.model import NUM_CLASSES, CIFARResNet18, load_checkpoint
 from wsp_fusion.shifts import apply_mild_shift
 
+MAX_PARAM_ABS = 1e5
+INTEGER_DTYPES = (
+    torch.uint8,
+    torch.int8,
+    torch.int16,
+    torch.int32,
+    torch.int64,
+)
+
+
+def validate_state_dict(
+    candidate: dict[str, torch.Tensor],
+) -> dict[str, torch.Tensor]:
+    ref = CIFARResNet18(num_classes=NUM_CLASSES)
+    param_names = {name for name, _ in ref.named_parameters()}
+    expected = ref.state_dict()
+    if not isinstance(candidate, dict) or set(candidate.keys()) != set(expected.keys()):
+        raise ValueError("Returned state_dict keys do not match CIFARResNet18")
+    clean: dict[str, torch.Tensor] = {}
+    for k, exp in expected.items():
+        v = candidate[k]
+        if not isinstance(v, torch.Tensor) or tuple(v.shape) != tuple(exp.shape):
+            raise ValueError(f"Invalid tensor or shape for {k}")
+        t = v.detach().cpu()
+        if exp.is_floating_point():
+            if t.dtype != torch.float32:
+                raise ValueError(f"Expected exact torch.float32 for {k}, got {t.dtype}")
+            if not bool(torch.isfinite(t).all().item()):
+                raise ValueError(f"Non-finite values in {k}")
+            if k in param_names and float(t.abs().max().item()) > MAX_PARAM_ABS:
+                raise ValueError(
+                    f"Parameter magnitude in {k} exceeds {MAX_PARAM_ABS:.0e}"
+                )
+            if k.endswith(".running_var") and not bool((t >= 0.0).all().item()):
+                raise ValueError(f"Negative BatchNorm running_var in {k}")
+            clean[k] = t.clone()
+        else:
+            if t.dtype not in INTEGER_DTYPES or not bool((t >= 0).all().item()):
+                raise ValueError(f"Invalid integer bookkeeping buffer for {k}")
+            clean[k] = t.to(dtype=exp.dtype).clone()
+    return clean
+
 
 def compute_ece(logits: torch.Tensor, labels: torch.Tensor, n_bins: int = 15) -> float:
+    if not bool(torch.isfinite(logits).all().item()):
+        raise ValueError("Non-finite logits produced by candidate model")
     probs = F.softmax(logits.float(), dim=1)
+    if not bool(torch.isfinite(probs).all().item()):
+        raise ValueError("Non-finite softmax probabilities produced by candidate model")
     confs, preds = probs.max(dim=1)
     accs = (preds == labels).float()
+    edges = torch.linspace(0.0, 1.0, n_bins + 1, dtype=confs.dtype, device=confs.device)
+    edges[0] = 0.0
+    edges[-1] = 1.0
+    assigned = torch.zeros(labels.shape[0], dtype=torch.long, device=confs.device)
     ece = 0.0
     n = float(labels.shape[0])
     for b in range(n_bins):
-        lo = b / n_bins
-        hi = (b + 1) / n_bins
-        mask = (confs > lo) & (confs <= hi) if b > 0 else (confs >= lo) & (confs <= hi)
+        lo = edges[b]
+        hi = edges[b + 1]
+        mask = (confs >= lo) & (confs <= hi) if b == 0 else (confs > lo) & (confs <= hi)
+        assigned += mask.long()
         cnt = int(mask.sum().item())
         if cnt > 0:
             ece += (cnt / n) * abs(
                 float(accs[mask].mean().item()) - float(confs[mask].mean().item())
             )
+    if not bool((assigned == 1).all().item()):
+        raise ValueError("ECE bin assignment did not cover every sample exactly once")
     return float(ece)
 
 
@@ -82,13 +135,10 @@ def main() -> None:
         fused_sd = fuser_mod.align_and_fuse(models, subsets, cal_imgs.clone())
     elapsed = time.monotonic() - t0
 
-    clean_sd = {
-        k: (
-            v.detach().cpu().float() if v.is_floating_point() else v.detach().cpu()
-        ).clone()
-        for k, v in fused_sd.items()
-    }
+    clean_sd = validate_state_dict(fused_sd)
     clean_logits = eval_model_logits(clean_sd, dev_x, dev)
+    if not bool(torch.isfinite(clean_logits).all().item()):
+        raise ValueError("Non-finite clean logits produced by candidate model")
     clean_preds = clean_logits.argmax(dim=1)
     acc_100 = float((clean_preds == dev_y).float().mean().item())
 

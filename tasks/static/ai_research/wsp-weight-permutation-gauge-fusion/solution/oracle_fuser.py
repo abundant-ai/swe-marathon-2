@@ -6,8 +6,9 @@ Pipeline (100% gradient-free, zero hidden ground truth):
      - Closed-form gauge- & permutation-invariant 64x3 least-squares estimation of each
        model's input RGB mean and contrast scale directly from `conv1` + `bn1`.
      - Derivative-free coarse hue/ISP grid search -> structured 9-parameter physical ISP
-       L-BFGS-B optimization -> full 14-parameter general 3x3 affine + ISP L-BFGS-B polish
-       minimizing smooth trimmed-mean multi-layer BN running-statistic discrepancy +
+       Powell conjugate-direction optimization -> full 14-parameter general 3x3 affine + ISP
+       Powell polish (strictly derivative-free; zero gradients or finite differences)
+       minimizing trimmed-mean multi-layer BN running-statistic discrepancy +
        overlap-class prediction agreement with the already-canonicalized neighbor.
      - Closed-form 28x28 least-squares `conv1` + `bn1` domain folding so every specialist's
        first layer operates directly on clean RGB images.
@@ -233,7 +234,7 @@ def _recover_camera_domains(
     x_cal: torch.Tensor,
     device: torch.device,
 ) -> list[np.ndarray | None]:
-    """Sequentially recover each specialist's unknown camera domain transform via derivative-free L-BFGS-B."""
+    """Sequentially recover each specialist's unknown camera domain transform via derivative-free Powell."""
     x_cal_gpu = x_cal.to(device)
     n_cal = int(x_cal_gpu.shape[0])
     thetas: list[np.ndarray | None] = [None]  # Model 0 is clean reference
@@ -374,7 +375,7 @@ def _recover_camera_domains(
                     rv = mod.running_var.clamp_min(1e-5)
                     m_err = ((mu_hat - rm) ** 2) / rv
                     v_err = (torch.log(var_hat.clamp_min(1e-5) / rv)) ** 2
-                    # Bottom-80% trimmed mean: smooth for L-BFGS-B and robust to ~15% corrupted channels
+                    # Bottom-80% trimmed mean: robust to ~15% functionally corrupted channels
                     k_keep = max(1, int(0.80 * m_err.numel()))
                     layer_l = float(
                         m_err.topk(k_keep, largest=False).values.mean().item()
@@ -457,7 +458,7 @@ def _recover_camera_domains(
             )
             candidates.sort(key=lambda t: t[0])
 
-            # Phase B: Structured 9-param physical ISP L-BFGS-B from top-2 separated coarse basins
+            # Phase B: Structured 9-param physical ISP derivative-free Powell from top-2 separated basins
             starts = [candidates[0][2]]
             best_deg = candidates[0][1]
             for val, deg, phys in candidates[1:]:
@@ -476,30 +477,41 @@ def _recover_camera_domains(
                 res = minimize(
                     lambda p: eval_objective(_phys_to_full_theta(p), use_full=False),
                     st_phys,
-                    method="L-BFGS-B",
+                    method="Powell",
                     bounds=phys_bounds,
-                    options={"maxfun": 140, "ftol": 1e-5, "eps": 2e-3},
+                    options={"maxfev": 900, "ftol": 1e-5, "xtol": 1e-4},
                 )
                 if float(res.fun) < best_val:
                     best_val = float(res.fun)
                     best_phys = res.x.copy()
 
-            # Phase C: Refine on full probe batch then unlock full 14-param 3x3 M + ISP L-BFGS-B polish
+            # Phase C: Refine on full probe batch then unlock full 14-param 3x3 M + ISP Powell + Nelder-Mead polish
             res_pf = minimize(
                 lambda p: eval_objective(_phys_to_full_theta(p), use_full=True),
                 best_phys,
-                method="L-BFGS-B",
+                method="Powell",
                 bounds=phys_bounds,
-                options={"maxfun": 130, "ftol": 1e-6, "eps": 1.5e-3},
+                options={"maxfev": 900, "ftol": 1e-5, "xtol": 1e-4},
+            )
+            res_powell = minimize(
+                lambda v: eval_objective(v, use_full=True),
+                _phys_to_full_theta(res_pf.x),
+                method="Powell",
+                bounds=full_bounds,
+                options={"maxfev": 1600, "ftol": 1e-5, "xtol": 1e-4},
             )
             res_final = minimize(
                 lambda v: eval_objective(v, use_full=True),
-                _phys_to_full_theta(res_pf.x),
-                method="L-BFGS-B",
+                res_powell.x,
+                method="Nelder-Mead",
                 bounds=full_bounds,
-                options={"maxfun": 180, "ftol": 1e-6, "eps": 1.5e-3},
+                options={"maxfev": 600, "fatol": 1e-5, "xatol": 1e-4},
             )
-            final_th = res_final.x.copy()
+            final_th = (
+                res_final.x.copy()
+                if float(res_final.fun) <= float(res_powell.fun)
+                else res_powell.x.copy()
+            )
             final_th[12] = float(max(-0.65, min(0.65, final_th[12])))
             final_th[13] = float(max(0.0, min(1.30, final_th[13])))
             thetas.append(final_th)

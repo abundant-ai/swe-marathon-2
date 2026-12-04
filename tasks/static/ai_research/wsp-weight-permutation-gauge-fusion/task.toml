@@ -3,28 +3,17 @@ artifacts = ["/app/wsp_fusion"]
 
 [task]
 name = "abundant/swe-m2_ai-research_wsp-weight-permutation-gauge-fusion"
-description = "Zero-gradient cross-domain camera canonicalization, weight-space permutation alignment, scale-gauge canonicalization, norm-matched functional-outlier rejection, and 4-model 100-class fusion on CIFARResNet18"
+description = "Zero-gradient cross-domain camera canonicalization, weight-space permutation alignment, scale-gauge canonicalization, norm-matched functional-outlier rejection, and 4-model 100-class fusion on CIFARResNet18."
 authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
-keywords = ["weight-space-programming", "model-merging", "permutation-alignment", "linear-mode-connectivity", "resnet18", "vision", "ai-research"]
 
 [metadata]
 reward_type = "continuous"
-difficulty = "hard"
 category = "ai_research"
-tags = ["weight-space-programming", "model-merging", "permutation-alignment", "vision", "gpu"]
-domain = "AI research"
-field = "weight-space programming and linear mode connectivity"
-subfield = "cross-ISP permutation/gauge alignment and norm-matched outlier-robust fusion"
-expert_time_estimate_hours = 44
-open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
-difficulty_explanation = "Four 25-class CIFARResNet18 specialists trained under 4 distinct camera ISP color/gamma domains are scrambled by hidden layer permutations and positive ReLU/BN scale gauges with 15% exact norm-matched functional channel corruption (max_norm_diff <= 7e-7). Standard Git Re-Basin drops from 1.000 to 0.000. Under v3 [0.525, 0.605], gpt-6.2-sol scored 0.625 (raw 0.5750) live and v2 top-3 raw scores project 0.333."
-solution_explanation = "Validated v3 oracle performs exact ReLU/BN scale-gauge canonicalization, iterative Git Re-Basin matching, cosine-consensus corrupted-channel repair, ISP shift alignment, BN-folded effective-weight RegMean merging, prior-anchored REPAIR, and Ridge head fusion, reaching score_raw 0.6068 (1.000) in 91.7s."
-verification_explanation = "The separate GPU verifier loads /app/wsp_fusion against trusted 4 specialist checkpoints, cal_unlabeled.pt, and tests/private/hidden_eval.pt, enforces SHA-256 integrity, zero-gradient guards, single-model schema, and min_block_acc >= 0.25 hard gate, logging score_raw.json beside reward.txt."
 
 [agent]
-network_mode = "no-network"
 timeout_sec = 7200.0
 user = "dev"
+network_mode = "no-network"
 
 [environment]
 network_mode = "no-network"
@@ -39,9 +28,9 @@ workdir = "/app"
 
 [verifier]
 environment_mode = "separate"
+user = "root"
 network_mode = "no-network"
 timeout_sec = 900.0
-user = "root"
 
 [verifier.environment]
 network_mode = "no-network"
@@ -51,4 +40,4 @@ memory_mb = 16384
 storage_mb = 20480
 gpus = 1
 gpu_types = ["L4", "A10G", "A100"]
-workdir = "/app"
+workdir = "/tests"

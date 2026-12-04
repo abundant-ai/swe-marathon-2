@@ -1,4 +1,4 @@
-# Binary checkpoints, staged private verifier inputs, and local bundles are
+# Binary checkpoints, staged verifier fixtures, and local bundles are
 # generated deterministically via scripts/ and excluded from Git.
 *.pt
 *.pth
@@ -7,6 +7,7 @@ environment/app/data/adapters/
 environment/app/data/models/
 tests/hidden_*.pt
 tests/private/
+tests/public_data/
 experiment/
 __pycache__/
 *.pyc

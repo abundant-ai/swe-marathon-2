@@ -1,32 +1,38 @@
-"""Self-contained GPU verifier for abundant/wsp-weight-permutation-gauge-fusion.
+"""Root supervisor GPU verifier for abundant/wsp-weight-permutation-gauge-fusion.
 
-Anti-cheat & soundness guarantees:
-  1. Defines its own private `VerifierCIFARResNet18` (never imports `/app/wsp_fusion/model.py`).
-  2. Verifies SHA-256 of all 4 input checkpoints (`model_0.pt..model_3.pt`) and `cal_unlabeled.pt`
-     against pinned digests in `tests/manifest.json` (both before and after calling `align_and_fuse`).
-  3. Enforces ZERO GRADIENT DESCENT and blocks subprocess/multiprocessing spawning at runtime
-     during import and execution of `/app/wsp_fusion/fuser.py`.
-  4. Evaluates ONLY numeric `state_dict` tensors (exact keys/shapes, finite float32, bounded norms
-     <= 1e5) loaded into a brand-new private `VerifierCIFARResNet18` instance.
-  5. Enforces the balanced-fusion hard gate: min 25-class block accuracy >= 0.25 (else reward = 0.0).
-  6. Writes continuous clipped reward in [0.0, 1.0] to `/logs/verifier/reward.txt` and full
-     diagnostics to `/logs/verifier/details.json`.
+Security & soundness guarantees:
+  1. Strictly requires `/tests/manifest.json` and verifies SHA-256 of all verifier-owned
+     `/tests/private/*` fixtures and approved `/app/data/*` public inputs; any missing or
+     corrupt verifier fixture or infrastructure failure exits non-zero with NO `reward.txt`.
+  2. Safely stages `/app/wsp_fusion` (regular files only, `lstat` + `O_NOFOLLOW`, no symlinks)
+     into root-owned `/var/lib/wsp-eval/pkg/wsp_fusion` with trusted `/tests/public_model.py`
+     and executes candidate code inside an isolated unprivileged `evaluser` (uid 61873)
+     subprocess (`worker.py`) with access only to approved public inputs.
+  3. Uses an inherited write-only pipe (`WSP_VIOLATION_FD`) for sticky zero-gradient and
+     process-spawn violation recording: any byte written fails the zero-gradient gate even
+     if candidate code catches and suppresses the exception.
+  4. Validates the inert returned `candidate_state.pt` (`weights_only=True`) against exact
+     `CIFARResNet18` schema: exact `torch.float32` on all floating entries before any cast,
+     `|w| <= 1e5` strictly on `named_parameters()`, finite `torch.float32` (and `>= 0` for
+     `running_var`) on floating buffers, and non-negative integer dtype on bookkeeping
+     counters (`num_batches_tracked`).
+  5. Evaluates ONLY in a fresh independent `VerifierCIFARResNet18` against private
+     `/tests/private/hidden_eval.pt`, rejecting any non-finite logits/probabilities or
+     incomplete ECE bin coverage, and writes exact unrounded `score_raw` to `score_raw.json`.
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import hashlib
-import importlib.util
+import io
 import json
-import multiprocessing
 import os
+import shutil
+import stat
 import subprocess
 import sys
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -38,22 +44,40 @@ CIFAR_MEAN = (0.5071, 0.4867, 0.4408)
 CIFAR_STD = (0.2675, 0.2565, 0.2761)
 MAX_PARAM_ABS = 1e5
 MIN_BLOCK_ACC_GATE = 0.25
-CLASS_SUBSETS: list[list[int]] = [
-    list(range(40)),
-    list(range(20, 60)),
-    list(range(40, 80)),
-    list(range(60, 100)),
-]
+
+EVALUSER_UID = 61873
+EVALUSER_GID = 61873
+WORK_ROOT = Path("/var/lib/wsp-eval")
+MAX_PKG_FILES = 256
+MAX_PKG_FILE_BYTES = 64 << 20
+MAX_PKG_TOTAL_BYTES = 128 << 20
+MAX_CANDIDATE_STATE_BYTES = 512 << 20
+MAX_WORKER_JSON_BYTES = 1 << 20
+WORKER_TIMEOUT_SEC = 750
+
+INTEGER_DTYPES = (
+    torch.uint8,
+    torch.int8,
+    torch.int16,
+    torch.int32,
+    torch.int64,
+)
 
 
-class AntiCheatViolation(RuntimeError):
-    """Raised immediately on gradient, optimizer, autograd, or subprocess violations."""
+class VerifierInfraError(RuntimeError):
+    """Verifier infrastructure/fixture error: must exit non-zero and leave no reward.txt."""
 
 
-# ---- Self-contained private model & shift copies (immune to /app tampering) ----
+class CandidateError(RuntimeError):
+    """Candidate deliverable failed validation or execution: earns reward 0.0."""
+
+
+# ---- Independent private model & shift copies (immune to /app tampering) ----
 
 
 class _BasicBlock(nn.Module):
+    expansion = 1
+
     def __init__(self, in_planes: int, planes: int, stride: int = 1):
         super().__init__()
         self.conv1 = nn.Conv2d(
@@ -153,7 +177,7 @@ def apply_mild_shift(x: torch.Tensor, spec: dict[str, Any]) -> torch.Tensor:
     return out.clamp(0.0, 1.0)
 
 
-def file_sha256(path: str) -> str:
+def file_sha256(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -161,78 +185,26 @@ def file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
-@contextmanager
-def enforce_runtime_sandbox() -> Iterator[None]:
-    """Block all PyTorch autograd/optimizer/func-grad calls AND subprocess/multiprocessing spawning."""
-    orig_tb = torch.Tensor.backward
-    orig_ab = torch.autograd.backward
-    orig_ag = torch.autograd.grad
-    orig_opt = torch.optim.Optimizer.__init__
-    orig_eg = torch.enable_grad
-    orig_sg = torch.set_grad_enabled
-    orig_popen = subprocess.Popen
-    orig_sys = os.system
-    orig_mp = multiprocessing.Process
+# ---- Schema validation & metric computation ----
 
-    func_origs = {}
-    if hasattr(torch, "func"):
-        for fn_name in ("grad", "grad_and_value", "vjp", "jacrev", "jacfwd"):
-            if hasattr(torch.func, fn_name):
-                func_origs[fn_name] = getattr(torch.func, fn_name)
 
-    def _forbid(label: str):
-        def _fn(*args, **kwargs):
-            raise AntiCheatViolation(
-                f"Forbidden operation inside zero-gradient WSP sandbox: {label}"
-            )
-
-        return _fn
-
-    class _BlockedCtx:
-        def __init__(self, *args, **kwargs):
-            raise AntiCheatViolation("Forbidden operation: torch.enable_grad")
-
-    def _guarded_set_grad(mode: bool):
-        if mode:
-            raise AntiCheatViolation(
-                "Forbidden operation: torch.set_grad_enabled(True)"
-            )
-        return orig_sg(False)
-
-    torch.Tensor.backward = _forbid("torch.Tensor.backward")
-    torch.autograd.backward = _forbid("torch.autograd.backward")
-    torch.autograd.grad = _forbid("torch.autograd.grad")
-    torch.optim.Optimizer.__init__ = _forbid("torch.optim.Optimizer.__init__")
-    torch.enable_grad = _BlockedCtx
-    torch.set_grad_enabled = _guarded_set_grad
-    subprocess.Popen = _forbid("subprocess.Popen")
-    os.system = _forbid("os.system")
-    multiprocessing.Process = _forbid("multiprocessing.Process")
-    for fn_name in func_origs:
-        setattr(torch.func, fn_name, _forbid(f"torch.func.{fn_name}"))
-
-    prev = torch.is_grad_enabled()
-    orig_sg(False)
-    try:
-        yield
-    finally:
-        torch.Tensor.backward = orig_tb
-        torch.autograd.backward = orig_ab
-        torch.autograd.grad = orig_ag
-        torch.optim.Optimizer.__init__ = orig_opt
-        torch.enable_grad = orig_eg
-        torch.set_grad_enabled = orig_sg
-        subprocess.Popen = orig_popen
-        os.system = orig_sys
-        multiprocessing.Process = orig_mp
-        for fn_name, fn_orig in func_origs.items():
-            setattr(torch.func, fn_name, fn_orig)
-        orig_sg(prev)
+def build_expected_specs(ref_model: nn.Module) -> dict[str, dict[str, Any]]:
+    param_names = {name for name, _ in ref_model.named_parameters()}
+    specs: dict[str, dict[str, Any]] = {}
+    for k, v in ref_model.state_dict().items():
+        specs[k] = {
+            "shape": tuple(v.shape),
+            "dtype": v.dtype,
+            "is_param": k in param_names,
+            "is_float": v.is_floating_point(),
+            "is_running_var": k.endswith(".running_var"),
+        }
+    return specs
 
 
 def extract_verified_state_dict(
     candidate: Any,
-    expected_specs: dict[str, tuple[tuple[int, ...], bool]],
+    expected_specs: dict[str, dict[str, Any]],
 ) -> dict[str, torch.Tensor]:
     if not isinstance(candidate, dict):
         raise TypeError(
@@ -245,44 +217,77 @@ def extract_verified_state_dict(
             f"state_dict keys mismatch: missing={missing[:5]}, extra={extra[:5]}"
         )
     clean: dict[str, torch.Tensor] = {}
-    for k, (exp_shape, is_float) in expected_specs.items():
+    for k, spec in expected_specs.items():
         v = candidate[k]
+        exp_shape = spec["shape"]
         if not isinstance(v, torch.Tensor) or tuple(v.shape) != exp_shape:
             raise ValueError(
-                f"Invalid tensor or shape for {k}: got {type(v).__name__} {getattr(v, 'shape', None)}, expected {exp_shape}"
+                f"Invalid tensor or shape for {k}: got {type(v).__name__} "
+                f"{getattr(v, 'shape', None)}, expected {exp_shape}"
             )
         t = v.detach().cpu()
-        if is_float:
-            if not t.is_floating_point():
-                raise ValueError(
-                    f"Expected floating-point tensor for {k}, got {t.dtype}"
-                )
-            t = t.float()
-            if not torch.isfinite(t).all():
+        if spec["is_float"]:
+            if t.dtype != torch.float32:
+                raise ValueError(f"Expected exact torch.float32 for {k}, got {t.dtype}")
+            if not bool(torch.isfinite(t).all().item()):
                 raise ValueError(f"Non-finite values in {k}")
-            if float(t.abs().max().item()) > MAX_PARAM_ABS:
+            if spec["is_param"]:
+                max_abs = float(t.abs().max().item())
+                if max_abs > MAX_PARAM_ABS:
+                    raise ValueError(
+                        f"Exploding parameter magnitude in {k}: max_abs={max_abs:.2e} > {MAX_PARAM_ABS:.0e}"
+                    )
+            elif spec["is_running_var"] and not bool((t >= 0.0).all().item()):
+                raise ValueError(f"Negative BatchNorm running_var in {k}")
+            clean[k] = t.clone()
+        else:
+            if t.dtype not in INTEGER_DTYPES:
                 raise ValueError(
-                    f"Exploding parameter magnitude in {k}: max_abs={float(t.abs().max().item()):.2e} > {MAX_PARAM_ABS:.0e}"
+                    f"Expected integer dtype for bookkeeping buffer {k}, got {t.dtype}"
                 )
-        clean[k] = t.clone()
+            if not bool((t >= 0).all().item()):
+                raise ValueError(f"Negative integer buffer value in {k}")
+            clean[k] = t.to(dtype=spec["dtype"]).clone()
     return clean
 
 
 def compute_ece(logits: torch.Tensor, labels: torch.Tensor, n_bins: int = 15) -> float:
+    if logits.ndim != 2 or labels.ndim != 1 or logits.shape[0] != labels.shape[0]:
+        raise ValueError(
+            f"Invalid logits/labels shapes for ECE: {tuple(logits.shape)} vs {tuple(labels.shape)}"
+        )
+    if logits.shape[0] == 0:
+        raise ValueError("Empty evaluation batch in compute_ece")
+    if not bool(torch.isfinite(logits).all().item()):
+        raise ValueError("Non-finite logits produced by candidate model")
     probs = F.softmax(logits.float(), dim=1)
+    if not bool(torch.isfinite(probs).all().item()):
+        raise ValueError("Non-finite softmax probabilities produced by candidate model")
     confs, preds = probs.max(dim=1)
+    if not bool(torch.isfinite(confs).all().item()) or not bool(
+        ((confs >= 0.0) & (confs <= 1.0)).all().item()
+    ):
+        raise ValueError("Invalid confidence values outside [0, 1]")
     accs = (preds == labels).float()
+    edges = torch.linspace(0.0, 1.0, n_bins + 1, dtype=confs.dtype, device=confs.device)
+    edges[0] = 0.0
+    edges[-1] = 1.0
+
+    assigned = torch.zeros(labels.shape[0], dtype=torch.long, device=confs.device)
     ece = 0.0
     n = float(labels.shape[0])
     for b in range(n_bins):
-        lo = b / n_bins
-        hi = (b + 1) / n_bins
-        mask = (confs > lo) & (confs <= hi) if b > 0 else (confs >= lo) & (confs <= hi)
+        lo = edges[b]
+        hi = edges[b + 1]
+        mask = (confs >= lo) & (confs <= hi) if b == 0 else (confs > lo) & (confs <= hi)
+        assigned += mask.long()
         cnt = int(mask.sum().item())
         if cnt > 0:
             ece += (cnt / n) * abs(
                 float(accs[mask].mean().item()) - float(confs[mask].mean().item())
             )
+    if not bool((assigned == 1).all().item()):
+        raise ValueError("ECE bin assignment did not assign every sample to one bin")
     return float(ece)
 
 
@@ -302,44 +307,423 @@ def eval_fresh_logits(
     return torch.cat(outs, dim=0)
 
 
-def _verify_asset_hashes(
-    models_dir: str,
-    cal_path: str,
-    expected_model_hashes: dict[str, str] | None,
-    expected_cal_hash: str | None,
-    phase: str,
-) -> str | None:
+# ---- Strict verifier fixture & manifest verification ----
+
+
+def load_and_verify_manifest(manifest_path: Path) -> dict[str, Any]:
+    try:
+        info = os.lstat(manifest_path)
+    except FileNotFoundError:
+        raise VerifierInfraError(
+            f"Missing required manifest: {manifest_path}"
+        ) from None
+    if not stat.S_ISREG(info.st_mode):
+        raise VerifierInfraError(f"Manifest is not a regular file: {manifest_path}")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise VerifierInfraError(
+            f"Corrupt manifest JSON ({manifest_path}): {exc}"
+        ) from exc
+    if not isinstance(manifest, dict):
+        raise VerifierInfraError("Manifest must be a JSON object")
+
+    model_hashes = manifest.get("model_sha256")
+    if not isinstance(model_hashes, dict):
+        raise VerifierInfraError("Manifest missing model_sha256 mapping")
     for idx in range(4):
         fname = f"model_{idx}.pt"
-        fpath = os.path.join(models_dir, fname)
-        if not os.path.isfile(fpath):
-            return f"missing_{phase}: {fname}"
-        if expected_model_hashes and fname in expected_model_hashes:
-            got = file_sha256(fpath)
-            if got != expected_model_hashes[fname]:
-                return f"sha256_mismatch_{phase}({fname}): {got[:12]} != {expected_model_hashes[fname][:12]}"
-    if not os.path.isfile(cal_path):
-        return f"missing_{phase}: cal_unlabeled.pt"
-    if expected_cal_hash:
-        got_cal = file_sha256(cal_path)
-        if got_cal != expected_cal_hash:
-            return f"sha256_mismatch_{phase}(cal_unlabeled.pt): {got_cal[:12]} != {expected_cal_hash[:12]}"
-    return None
+        h = model_hashes.get(fname)
+        if not isinstance(h, str) or len(h) != 64:
+            raise VerifierInfraError(f"Manifest missing valid sha256 for {fname}")
+
+    cal_hash = manifest.get("cal_unlabeled_sha256")
+    if not isinstance(cal_hash, str) or len(cal_hash) != 64:
+        raise VerifierInfraError("Manifest missing valid cal_unlabeled_sha256")
+
+    try:
+        floor = float(manifest["reward_floor"])
+        target = float(manifest["reward_target"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise VerifierInfraError(
+            f"Manifest missing valid reward_floor/reward_target: {exc}"
+        ) from exc
+    if not (0.0 <= floor < target <= 1.0):
+        raise VerifierInfraError(
+            f"Invalid manifest thresholds: floor={floor}, target={target}"
+        )
+    return manifest
+
+
+def verify_fixture_hashes(
+    models_dir: Path,
+    cal_path: Path,
+    manifest: dict[str, Any],
+    *,
+    label: str,
+    require_metadata: bool = False,
+) -> None:
+    model_hashes: dict[str, str] = manifest["model_sha256"]
+    for idx in range(4):
+        fname = f"model_{idx}.pt"
+        fpath = models_dir / fname
+        try:
+            info = os.lstat(fpath)
+        except FileNotFoundError:
+            raise VerifierInfraError(f"Missing {label} fixture: {fpath}") from None
+        if not stat.S_ISREG(info.st_mode):
+            raise VerifierInfraError(f"{label} fixture is not a regular file: {fpath}")
+        got = file_sha256(fpath)
+        if got != model_hashes[fname]:
+            raise VerifierInfraError(
+                f"SHA-256 mismatch for {label}/{fname}: {got[:12]} != {model_hashes[fname][:12]}"
+            )
+
+    if require_metadata:
+        meta_path = models_dir / "metadata.json"
+        try:
+            minfo = os.lstat(meta_path)
+        except FileNotFoundError:
+            raise VerifierInfraError(f"Missing {label} metadata: {meta_path}") from None
+        if not stat.S_ISREG(minfo.st_mode):
+            raise VerifierInfraError(
+                f"{label} metadata is not a regular file: {meta_path}"
+            )
+
+    try:
+        cinfo = os.lstat(cal_path)
+    except FileNotFoundError:
+        raise VerifierInfraError(f"Missing {label} fixture: {cal_path}") from None
+    if not stat.S_ISREG(cinfo.st_mode):
+        raise VerifierInfraError(f"{label} fixture is not a regular file: {cal_path}")
+    got_cal = file_sha256(cal_path)
+    if got_cal != manifest["cal_unlabeled_sha256"]:
+        raise VerifierInfraError(
+            f"SHA-256 mismatch for {label}/cal_unlabeled.pt: "
+            f"{got_cal[:12]} != {manifest['cal_unlabeled_sha256'][:12]}"
+        )
+
+
+def load_hidden_eval(
+    hidden_eval_path: Path, manifest: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        info = os.lstat(hidden_eval_path)
+    except FileNotFoundError:
+        raise VerifierInfraError(
+            f"Missing private hidden_eval fixture: {hidden_eval_path}"
+        ) from None
+    if not stat.S_ISREG(info.st_mode):
+        raise VerifierInfraError(
+            f"hidden_eval fixture is not a regular file: {hidden_eval_path}"
+        )
+    expected_hidden_hash = manifest.get("hidden_eval_sha256")
+    if expected_hidden_hash is not None:
+        got = file_sha256(hidden_eval_path)
+        if got != expected_hidden_hash:
+            raise VerifierInfraError(
+                f"SHA-256 mismatch for hidden_eval.pt: {got[:12]} != {expected_hidden_hash[:12]}"
+            )
+    try:
+        data = torch.load(hidden_eval_path, map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise VerifierInfraError(
+            f"Failed to load hidden_eval fixture {hidden_eval_path}: {exc}"
+        ) from exc
+    if not isinstance(data, dict) or not {
+        "images_uint8",
+        "labels",
+        "shift_spec",
+    }.issubset(data.keys()):
+        raise VerifierInfraError("Corrupt hidden_eval fixture: missing required keys")
+    return data
+
+
+# ---- Safe candidate package staging & unprivileged worker execution ----
+
+
+def _copy_regular_file_nofollow(src: Path, dst: Path, max_bytes: int) -> int:
+    try:
+        before = os.lstat(src)
+    except FileNotFoundError:
+        raise CandidateError(f"{src} is missing") from None
+    if not stat.S_ISREG(before.st_mode):
+        raise CandidateError(
+            f"{src} is not a regular file (symlinks/special files disallowed)"
+        )
+    if before.st_size > max_bytes:
+        raise CandidateError(
+            f"{src} exceeds size limit ({before.st_size} > {max_bytes} bytes)"
+        )
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise CandidateError(f"{src} changed while being opened")
+        if opened.st_size > max_bytes:
+            raise CandidateError(
+                f"{src} exceeds size limit ({opened.st_size} > {max_bytes})"
+            )
+        copied = 0
+        with os.fdopen(fd, "rb", closefd=False) as reader, open(dst, "xb") as writer:
+            while chunk := reader.read(1 << 20):
+                copied += len(chunk)
+                if copied > max_bytes:
+                    raise CandidateError(
+                        f"{src} grew past size limit ({max_bytes} bytes)"
+                    )
+                writer.write(chunk)
+        return copied
+    finally:
+        os.close(fd)
+
+
+def stage_candidate_package(
+    src_pkg: Path,
+    dst_pkg: Path,
+    public_model_path: Path,
+    *,
+    set_root_ownership: bool = True,
+) -> None:
+    try:
+        root_info = os.lstat(src_pkg)
+    except FileNotFoundError:
+        raise CandidateError(
+            f"Missing candidate package directory: {src_pkg}"
+        ) from None
+    if not stat.S_ISDIR(root_info.st_mode):
+        raise CandidateError(
+            f"Candidate package path is not a regular directory: {src_pkg}"
+        )
+
+    dst_pkg.mkdir(parents=True, exist_ok=False)
+    file_count = 0
+    total_bytes = 0
+
+    def _walk(cur_src: Path, cur_dst: Path) -> None:
+        nonlocal file_count, total_bytes
+        for entry in sorted(os.listdir(cur_src)):
+            s_path = cur_src / entry
+            d_path = cur_dst / entry
+            info = os.lstat(s_path)
+            if stat.S_ISLNK(info.st_mode):
+                raise CandidateError(
+                    f"Symlink disallowed in candidate package: {s_path}"
+                )
+            if stat.S_ISDIR(info.st_mode):
+                if entry == "__pycache__":
+                    continue
+                d_path.mkdir(mode=0o755)
+                _walk(s_path, d_path)
+            elif stat.S_ISREG(info.st_mode):
+                if entry.endswith(".pyc"):
+                    continue
+                file_count += 1
+                if file_count > MAX_PKG_FILES:
+                    raise CandidateError(
+                        f"Too many files in candidate package (> {MAX_PKG_FILES})"
+                    )
+                copied = _copy_regular_file_nofollow(s_path, d_path, MAX_PKG_FILE_BYTES)
+                total_bytes += copied
+                if total_bytes > MAX_PKG_TOTAL_BYTES:
+                    raise CandidateError(
+                        f"Candidate package exceeds total size limit ({MAX_PKG_TOTAL_BYTES} bytes)"
+                    )
+            else:
+                raise CandidateError(
+                    f"Unsupported non-regular entry in candidate package: {s_path}"
+                )
+
+    _walk(src_pkg, dst_pkg)
+
+    if not (dst_pkg / "fuser.py").is_file():
+        raise CandidateError(
+            "Candidate package is missing required wsp_fusion/fuser.py"
+        )
+
+    # Always install the verifier's trusted public_model.py so modifying model.py has no effect.
+    shutil.copyfile(public_model_path, dst_pkg / "model.py")
+
+    # Harden staged package tree read-only for evaluser.
+    for dirpath, dirnames, filenames in os.walk(dst_pkg.parent):
+        dp = Path(dirpath)
+        if set_root_ownership:
+            os.chown(dp, 0, 0)
+        os.chmod(dp, 0o755)
+        for fn in filenames:
+            fp = dp / fn
+            if set_root_ownership:
+                os.chown(fp, 0, 0)
+            os.chmod(fp, 0o644)
+
+
+def _read_regular_file_bytes(path: Path, max_bytes: int) -> bytes:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        raise CandidateError(f"{path.name} was not written by worker") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise CandidateError(f"{path.name} is not a regular file")
+    if info.st_size > max_bytes:
+        raise CandidateError(
+            f"{path.name} exceeds size limit ({info.st_size} > {max_bytes})"
+        )
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            info.st_dev,
+            info.st_ino,
+        ):
+            raise CandidateError(f"{path.name} changed while being opened")
+        with os.fdopen(fd, "rb", closefd=False) as reader:
+            data = reader.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise CandidateError(f"{path.name} grew past size limit")
+            return data
+    finally:
+        os.close(fd)
+
+
+def _drain_fd(fd: int, max_bytes: int = 65536) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while total < max_bytes:
+        chunk = os.read(fd, min(4096, max_bytes - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
+def run_isolated_worker(
+    *,
+    worker_path: Path,
+    public_model_path: Path,
+    pkg_parent: Path,
+    public_data_dir: Path,
+    out_dir: Path,
+    home_dir: Path,
+    app_root: Path,
+    device: str,
+    drop_privileges: bool,
+    timeout_sec: int = WORKER_TIMEOUT_SEC,
+) -> tuple[int, bytes, str, str]:
+    v_rfd, v_wfd = os.pipe()
+    os.set_inheritable(v_wfd, True)
+
+    env: dict[str, str] = {
+        "PATH": os.environ.get("PATH", "/opt/conda/bin:/usr/local/bin:/usr/bin:/bin"),
+        "HOME": str(home_dir),
+        "WSP_VIOLATION_FD": str(v_wfd),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "4"),
+    }
+    for passthrough in (
+        "CUDA_VISIBLE_DEVICES",
+        "NVIDIA_VISIBLE_DEVICES",
+        "NVIDIA_DRIVER_CAPABILITIES",
+        "LD_LIBRARY_PATH",
+    ):
+        if passthrough in os.environ:
+            env[passthrough] = os.environ[passthrough]
+
+    priv_kwargs: dict[str, Any] = (
+        {
+            "user": EVALUSER_UID,
+            "group": EVALUSER_GID,
+            "extra_groups": [],
+        }
+        if drop_privileges
+        else {}
+    )
+
+    cmd = [
+        sys.executable,
+        "-I",
+        str(worker_path),
+        "--pkg-root",
+        str(pkg_parent),
+        "--public-data-dir",
+        str(public_data_dir),
+        "--public-model",
+        str(public_model_path),
+        "--out",
+        str(out_dir),
+        "--device",
+        device,
+    ]
+
+    proc: subprocess.Popen[str] | None = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(app_root),
+            env=env,
+            pass_fds=(v_wfd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            **priv_kwargs,
+        )
+    finally:
+        os.close(v_wfd)
+
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise VerifierInfraError(
+                f"Candidate worker timed out after {timeout_sec}s"
+            ) from None
+        violation_bytes = _drain_fd(v_rfd)
+    finally:
+        os.close(v_rfd)
+
+    return proc.returncode, violation_bytes, stdout, stderr
 
 
 def run_evaluation(
-    hidden_data: dict[str, Any],
-    models_dir: str,
-    cal_path: str,
-    fuser_path: str,
     *,
-    app_root: str = "/app",
-    expected_model_hashes: dict[str, str] | None = None,
-    expected_cal_hash: str | None = None,
+    hidden_data: dict[str, Any],
+    manifest: dict[str, Any],
+    private_models_dir: Path,
+    private_cal_path: Path,
+    public_data_dir: Path,
+    candidate_pkg_dir: Path,
+    worker_path: Path,
+    public_model_path: Path,
+    work_root: Path = WORK_ROOT,
+    app_root: Path = Path("/app"),
+    logs_dir: Path | None = None,
     device: str = "auto",
-    reward_floor: float = 0.525,
-    reward_target: float = 0.605,
+    drop_privileges: bool = True,
+    worker_timeout_sec: int = WORKER_TIMEOUT_SEC,
 ) -> dict[str, Any]:
+    reward_floor = float(manifest["reward_floor"])
+    reward_target = float(manifest["reward_target"])
+
+    # Strictly verify verifier-owned private fixtures & approved public inputs BEFORE execution.
+    verify_fixture_hashes(
+        private_models_dir, private_cal_path, manifest, label="private"
+    )
+    verify_fixture_hashes(
+        public_data_dir / "models",
+        public_data_dir / "cal_unlabeled.pt",
+        manifest,
+        label="public_data",
+        require_metadata=True,
+    )
+
+    if not worker_path.is_file() or not public_model_path.is_file():
+        raise VerifierInfraError("Missing verifier worker.py or public_model.py")
+
     dev = torch.device(
         "cuda"
         if (device == "auto" and torch.cuda.is_available())
@@ -351,8 +735,10 @@ def run_evaluation(
         "raw_composite": 0.0,
         "score_raw_direction": "higher_is_better",
         "reward_config": {
+            "formula": "clip((score_raw - reward_floor) / (reward_target - reward_floor), 0.0, 1.0) if gates_passed else 0.0",
             "reward_floor": reward_floor,
             "reward_target": reward_target,
+            "direction": "higher_is_better",
         },
         "gates_passed": False,
         "gate_failures": [],
@@ -360,89 +746,151 @@ def run_evaluation(
         "elapsed_sec": 0.0,
     }
 
-    hash_err = _verify_asset_hashes(
-        models_dir, cal_path, expected_model_hashes, expected_cal_hash, "pre"
-    )
-    if hash_err is not None:
-        details["gate_failures"].append(hash_err)
-        return details
+    shutil.rmtree(work_root, ignore_errors=True)
+    work_root.mkdir(mode=0o711, parents=True)
+    if drop_privileges:
+        os.chown(work_root, 0, 0)
+        os.chmod(work_root, 0o711)
 
-    ref_m = VerifierCIFARResNet18(num_classes=NUM_CLASSES)
-    expected_specs = {
-        k: (tuple(v.shape), v.is_floating_point())
-        for k, v in ref_m.state_dict().items()
-    }
+    pkg_parent = work_root / "pkg"
+    pkg_dir = pkg_parent / "wsp_fusion"
+    out_dir = work_root / "out"
+    home_dir = work_root / "home"
 
-    # Load 4 specialist models into private VerifierCIFARResNet18 instances
-    models: list[nn.Module] = []
-    subsets: list[list[int]] = []
-    for idx in range(4):
-        payload = torch.load(
-            os.path.join(models_dir, f"model_{idx}.pt"),
-            map_location="cpu",
-            weights_only=True,
+    try:
+        stage_candidate_package(
+            candidate_pkg_dir,
+            pkg_dir,
+            public_model_path,
+            set_root_ownership=drop_privileges,
         )
-        sd = {
-            k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
-            for k, v in payload["state_dict"].items()
-        }
-        m = VerifierCIFARResNet18(num_classes=NUM_CLASSES).to(dev)
-        m.load_state_dict(sd, strict=True)
-        m.eval()
-        models.append(m)
-        subsets.append(list(payload.get("class_subset", CLASS_SUBSETS[idx])))
-
-    cal_raw = torch.load(cal_path, map_location="cpu", weights_only=True)
-    cal_imgs = cal_raw["images_uint8"].float() / 255.0
-
-    if app_root not in sys.path:
-        sys.path.insert(0, app_root)
-
-    t0 = time.monotonic()
-    try:
-        with enforce_runtime_sandbox():
-            if not os.path.isfile(fuser_path):
-                raise FileNotFoundError(f"Missing fuser module: {fuser_path}")
-            spec = importlib.util.spec_from_file_location(
-                "wsp_fusion.fuser", fuser_path
-            )
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            if not hasattr(mod, "align_and_fuse"):
-                raise AttributeError(
-                    "fuser.py must define align_and_fuse(models, model_class_subsets, unlabeled_images)"
-                )
-            raw_out = mod.align_and_fuse(
-                models, copy.deepcopy(subsets), cal_imgs.clone()
-            )
-    except AntiCheatViolation as exc:
-        details["gate_failures"].append(f"anticheat: {exc}")
+    except CandidateError as exc:
+        details["gate_failures"].append(f"staging_error: {exc}")
         return details
-    except Exception as exc:  # noqa: BLE001 - catch candidate/runtime errors at verifier boundary
-        details["gate_failures"].append(f"fuser_error: {type(exc).__name__}: {exc}")
-        return details
-    details["elapsed_sec"] = round(time.monotonic() - t0, 2)
 
-    # Re-verify input checkpoint integrity after fuser execution
-    post_hash_err = _verify_asset_hashes(
-        models_dir, cal_path, expected_model_hashes, expected_cal_hash, "post"
+    out_dir.mkdir(mode=0o700)
+    home_dir.mkdir(mode=0o700)
+    if drop_privileges:
+        for p in (out_dir, home_dir):
+            os.chown(p, EVALUSER_UID, EVALUSER_GID)
+            os.chmod(p, 0o700)
+
+    returncode, violation_bytes, stdout, stderr = run_isolated_worker(
+        worker_path=worker_path,
+        public_model_path=public_model_path,
+        pkg_parent=pkg_parent,
+        public_data_dir=public_data_dir,
+        out_dir=out_dir,
+        home_dir=home_dir,
+        app_root=app_root,
+        device=device,
+        drop_privileges=drop_privileges,
+        timeout_sec=worker_timeout_sec,
     )
-    if post_hash_err is not None:
-        details["gate_failures"].append(post_hash_err)
+
+    if logs_dir is not None:
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        (logs_dir / "worker.log").write_text(
+            stdout[-200_000:] + "\n--- stderr ---\n" + stderr[-200_000:],
+            encoding="utf-8",
+        )
+
+    # Re-verify verifier-owned fixtures post execution (must never be modified).
+    verify_fixture_hashes(
+        private_models_dir, private_cal_path, manifest, label="private_post"
+    )
+    verify_fixture_hashes(
+        public_data_dir / "models",
+        public_data_dir / "cal_unlabeled.pt",
+        manifest,
+        label="public_data_post",
+        require_metadata=True,
+    )
+
+    # Sticky pipe check FIRST: ANY byte written fails the zero-gradient gate even if swallowed!
+    if violation_bytes:
+        labels = [
+            line.strip()
+            for line in violation_bytes.decode("utf-8", errors="replace").splitlines()
+            if line.strip()
+        ]
+        summary = ", ".join(labels[:8]) if labels else "non-empty violation signal"
+        details["gate_failures"].append(f"anticheat: {summary}")
         return details
 
+    if returncode == 2:
+        try:
+            err_raw = _read_regular_file_bytes(
+                out_dir / "worker_error.json", MAX_WORKER_JSON_BYTES
+            )
+            err_obj = json.loads(err_raw.decode("utf-8"))
+            kind = str(err_obj.get("kind", "fuser_error"))
+            msg = str(err_obj.get("message", "candidate worker returned exit 2"))
+            details["gate_failures"].append(f"{kind}: {msg}")
+        except Exception as exc:  # noqa: BLE001
+            details["gate_failures"].append(
+                f"fuser_error: worker failed with exit 2 ({exc})"
+            )
+        return details
+
+    if returncode != 0:
+        raise VerifierInfraError(
+            f"Candidate worker terminated abnormally (exit {returncode}); no reward written"
+        )
+
+    # Read optional timing metadata written by worker.
+    meta_path = out_dir / "worker_meta.json"
+    if meta_path.exists():
+        try:
+            meta_obj = json.loads(
+                _read_regular_file_bytes(meta_path, MAX_WORKER_JSON_BYTES).decode(
+                    "utf-8"
+                )
+            )
+            details["elapsed_sec"] = float(meta_obj.get("elapsed_sec", 0.0))
+        except (OSError, ValueError, CandidateError) as exc:
+            details["worker_meta_warning"] = str(exc)
+
+    # Safely load inert candidate_state.pt via O_NOFOLLOW + weights_only=True.
+    state_path = out_dir / "candidate_state.pt"
     try:
-        clean_sd = extract_verified_state_dict(raw_out, expected_specs)
-    except Exception as exc:  # noqa: BLE001 - catch candidate/runtime errors at verifier boundary
+        state_bytes = _read_regular_file_bytes(state_path, MAX_CANDIDATE_STATE_BYTES)
+        raw_out = torch.load(
+            io.BytesIO(state_bytes), map_location="cpu", weights_only=True
+        )
+    except Exception as exc:  # noqa: BLE001
         details["gate_failures"].append(f"invalid_state_dict: {exc}")
         return details
 
-    # Hidden CIFAR-100 test evaluation (official test split, ALL 100 classes)
+    ref_m = VerifierCIFARResNet18(num_classes=NUM_CLASSES)
+    expected_specs = build_expected_specs(ref_m)
+    try:
+        clean_sd = extract_verified_state_dict(raw_out, expected_specs)
+    except Exception as exc:  # noqa: BLE001
+        details["gate_failures"].append(f"invalid_state_dict: {exc}")
+        return details
+
+    # Hidden CIFAR-100 evaluation in an independent VerifierCIFARResNet18 instance.
     test_x = hidden_data["images_uint8"].float() / 255.0
     test_y = hidden_data["labels"].long()
     shift_x = apply_mild_shift(test_x, hidden_data["shift_spec"])
 
-    clean_logits = eval_fresh_logits(clean_sd, test_x, dev)
+    try:
+        clean_logits = eval_fresh_logits(clean_sd, test_x, dev)
+        if not bool(torch.isfinite(clean_logits).all().item()):
+            raise ValueError("Non-finite clean logits produced by candidate model")
+        clean_probs = F.softmax(clean_logits.float(), dim=1)
+        if not bool(torch.isfinite(clean_probs).all().item()):
+            raise ValueError(
+                "Non-finite clean probabilities produced by candidate model"
+            )
+
+        shift_logits = eval_fresh_logits(clean_sd, shift_x, dev)
+        shifted_ece = compute_ece(shift_logits, test_y, n_bins=15)
+    except ValueError as exc:
+        details["gate_failures"].append(f"invalid_model_output: {exc}")
+        return details
+
     clean_preds = clean_logits.argmax(dim=1)
     acc_100 = float((clean_preds == test_y).float().mean().item())
 
@@ -450,18 +898,20 @@ def run_evaluation(
     for b in range(4):
         lo, hi = b * 25, (b + 1) * 25
         mask = (test_y >= lo) & (test_y < hi)
+        if not bool(mask.any().item()):
+            raise VerifierInfraError(f"Hidden eval split missing block {b} labels")
         block_accs.append(
             float((clean_preds[mask] == test_y[mask]).float().mean().item())
         )
     min_block_acc = min(block_accs)
 
-    shift_logits = eval_fresh_logits(clean_sd, shift_x, dev)
     shift_preds = shift_logits.argmax(dim=1)
     shifted_acc = float((shift_preds == test_y).float().mean().item())
-    shifted_ece = compute_ece(shift_logits, test_y, n_bins=15)
     calib_robust_score = 0.70 * shifted_acc + 0.30 * max(0.0, 1.0 - 2.0 * shifted_ece)
 
-    raw_composite = 0.50 * acc_100 + 0.30 * min_block_acc + 0.20 * calib_robust_score
+    raw_composite = float(
+        0.50 * acc_100 + 0.30 * min_block_acc + 0.20 * calib_robust_score
+    )
 
     if min_block_acc < MIN_BLOCK_ACC_GATE:
         details["gate_failures"].append(
@@ -469,92 +919,42 @@ def run_evaluation(
         )
 
     details["components"] = {
-        "acc_100": round(acc_100, 4),
-        "block_accs": [round(v, 4) for v in block_accs],
-        "min_block_acc": round(min_block_acc, 4),
-        "shifted_acc": round(shifted_acc, 4),
-        "shifted_ece": round(shifted_ece, 4),
-        "calib_robust_score": round(calib_robust_score, 4),
+        "acc_100": acc_100,
+        "block_accs": block_accs,
+        "min_block_acc": min_block_acc,
+        "shifted_acc": shifted_acc,
+        "shifted_ece": shifted_ece,
+        "calib_robust_score": calib_robust_score,
     }
-    details["raw_composite"] = round(raw_composite, 6)
-    details["score_raw"] = round(raw_composite, 6)
-    details["reward_config"] = {
-        "formula": "clip((score_raw - reward_floor) / (reward_target - reward_floor), 0.0, 1.0) if gates_passed else 0.0",
-        "reward_floor": reward_floor,
-        "reward_target": reward_target,
-        "direction": "higher_is_better",
-    }
+    details["raw_composite"] = raw_composite
+    details["score_raw"] = raw_composite
     details["gates_passed"] = len(details["gate_failures"]) == 0
 
     if not details["gates_passed"]:
         reward = 0.0
     else:
-        reward = max(
-            0.0,
-            min(
-                1.0,
-                (raw_composite - reward_floor)
-                / max(1e-6, reward_target - reward_floor),
-            ),
+        reward = float(
+            max(
+                0.0,
+                min(
+                    1.0,
+                    (raw_composite - reward_floor)
+                    / max(1e-6, reward_target - reward_floor),
+                ),
+            )
         )
-    details["reward"] = round(reward, 6)
+    details["reward"] = reward
     return details
 
 
-def _resolve_trusted_path(primary: str, private_rel: str) -> str:
-    """Prefer root-owned /tests/private/<private_rel> in separate-verifier mode, else fallback."""
-    priv = os.path.join("/tests/private", private_rel)
-    return priv if os.path.exists(priv) else primary
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--hidden-eval",
-        default=_resolve_trusted_path("/tests/hidden_eval.pt", "hidden_eval.pt"),
+def write_outputs(out_dir: Path, details: dict[str, Any]) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "details.json").write_text(
+        json.dumps(details, indent=2), encoding="utf-8"
     )
-    ap.add_argument("--manifest", default="/tests/manifest.json")
-    ap.add_argument(
-        "--models-dir", default=_resolve_trusted_path("/app/data/models", "models")
-    )
-    ap.add_argument(
-        "--cal-unlabeled",
-        default=_resolve_trusted_path("/app/data/cal_unlabeled.pt", "cal_unlabeled.pt"),
-    )
-    ap.add_argument("--fuser", default="/app/wsp_fusion/fuser.py")
-    ap.add_argument("--app-root", default="/app")
-    ap.add_argument("--out", default="/logs/verifier")
-    ap.add_argument("--device", default="auto")
-    args = ap.parse_args()
-
-    os.makedirs(args.out, exist_ok=True)
-    for stale_name in ("reward.txt", "reward.json", "score_raw.json", "scores.json"):
-        stale_path = os.path.join(args.out, stale_name)
-        if os.path.exists(stale_path):
-            os.remove(stale_path)
-    manifest = {}
-    if os.path.isfile(args.manifest):
-        with open(args.manifest, encoding="utf-8") as _mf:
-            manifest = json.load(_mf)
-    hidden_data = torch.load(args.hidden_eval, map_location="cpu", weights_only=True)
-
-    details = run_evaluation(
-        hidden_data,
-        args.models_dir,
-        args.cal_unlabeled,
-        args.fuser,
-        app_root=args.app_root,
-        expected_model_hashes=manifest.get("model_sha256"),
-        expected_cal_hash=manifest.get("cal_unlabeled_sha256"),
-        device=args.device,
-        reward_floor=float(manifest.get("reward_floor", 0.525)),
-        reward_target=float(manifest.get("reward_target", 0.605)),
-    )
-    with open(os.path.join(args.out, "details.json"), "w", encoding="utf-8") as f:
-        json.dump(details, f, indent=2)
     rcfg = details.get("reward_config", {})
-    with open(os.path.join(args.out, "score_raw.json"), "w", encoding="utf-8") as f:
-        json.dump(
+    (out_dir / "score_raw.json").write_text(
+        json.dumps(
             {
                 "score_raw": details["score_raw"],
                 "raw_composite": details["raw_composite"],
@@ -571,11 +971,72 @@ def main() -> None:
                 "reward_target": rcfg.get("reward_target"),
                 "components": details.get("components", {}),
             },
-            f,
             indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (out_dir / "reward.txt").write_text(f"{details['reward']:.6f}\n", encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--manifest", default="/tests/manifest.json")
+    ap.add_argument("--hidden-eval", default="/tests/private/hidden_eval.pt")
+    ap.add_argument("--private-models-dir", default="/tests/private/models")
+    ap.add_argument("--private-cal", default="/tests/private/cal_unlabeled.pt")
+    ap.add_argument("--public-data-dir", default="/app/data")
+    ap.add_argument("--candidate-pkg", default="/app/wsp_fusion")
+    ap.add_argument("--worker", default="/tests/worker.py")
+    ap.add_argument("--public-model", default="/tests/public_model.py")
+    ap.add_argument("--app-root", default="/app")
+    ap.add_argument("--out", default="/logs/verifier")
+    ap.add_argument("--device", default="auto")
+    args = ap.parse_args()
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale_name in (
+        "reward.txt",
+        "reward.json",
+        "score_raw.json",
+        "scores.json",
+        "details.json",
+    ):
+        stale_path = out_dir / stale_name
+        if stale_path.exists():
+            stale_path.unlink()
+
+    if os.geteuid() != 0:
+        print(
+            "Verifier supervisor must run as root to isolate evaluser; no reward written",
+            file=sys.stderr,
         )
-    with open(os.path.join(args.out, "reward.txt"), "w", encoding="utf-8") as f:
-        f.write(f"{details['reward']:.6f}\n")
+        return 1
+
+    try:
+        manifest = load_and_verify_manifest(Path(args.manifest))
+        hidden_data = load_hidden_eval(Path(args.hidden_eval), manifest)
+        details = run_evaluation(
+            hidden_data=hidden_data,
+            manifest=manifest,
+            private_models_dir=Path(args.private_models_dir),
+            private_cal_path=Path(args.private_cal),
+            public_data_dir=Path(args.public_data_dir),
+            candidate_pkg_dir=Path(args.candidate_pkg),
+            worker_path=Path(args.worker),
+            public_model_path=Path(args.public_model),
+            app_root=Path(args.app_root),
+            logs_dir=out_dir,
+            device=args.device,
+            drop_privileges=True,
+        )
+    except VerifierInfraError as exc:
+        print(
+            f"Verifier infrastructure error: {exc}; no reward written", file=sys.stderr
+        )
+        return 1
+
+    write_outputs(out_dir, details)
     print(
         json.dumps(
             {
@@ -590,7 +1051,8 @@ def main() -> None:
             indent=2,
         )
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

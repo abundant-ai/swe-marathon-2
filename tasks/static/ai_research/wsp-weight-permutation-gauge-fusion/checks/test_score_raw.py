@@ -1,4 +1,4 @@
-"""Regression checks for score_raw.json schema, reward curve math, and stale-reward cleanup."""
+"""Regression checks for score_raw.json schema, exact unrounded score_raw replay, and stale-reward cleanup."""
 
 from __future__ import annotations
 
@@ -18,15 +18,14 @@ def compute_reward(
 ) -> float:
     if not gates_passed:
         return 0.0
-    return round(
+    return float(
         max(
             0.0,
             min(
                 1.0,
                 (score_raw - reward_floor) / max(1e-6, reward_target - reward_floor),
             ),
-        ),
-        6,
+        )
     )
 
 
@@ -45,11 +44,20 @@ def test_manifest_thresholds_match_contract() -> None:
     assert float(manifest["reward_floor"]) < float(manifest["reward_target"]) <= 1.0
 
 
-def test_reward_curve_boundaries_and_gate_zeroing() -> None:
+def test_reward_curve_boundaries_and_exact_unrounded_replay() -> None:
     assert compute_reward(0.525 - 0.05, True) == 0.0
     assert compute_reward(0.525, True) == 0.0
     mid = 0.5 * (0.525 + 0.605)
-    assert abs(compute_reward(mid, True) - 0.5) < 1e-5
+    assert abs(compute_reward(mid, True) - 0.5) < 1e-12
+    # Unrounded high-precision raw value replays identically
+    raw_val = (
+        0.50 * (2913 / 5000)
+        + 0.30 * (617 / 1250)
+        + 0.20 * (0.70 * (2601 / 5000) + 0.30 * (1.0 - 2.0 * 0.041234567))
+    )
+    replayed = compute_reward(raw_val, True)
+    expected = max(0.0, min(1.0, (raw_val - 0.525) / (0.605 - 0.525)))
+    assert abs(replayed - expected) < 1e-15
     assert compute_reward(0.605, True) == 1.0
     assert compute_reward(0.6068, True) == 1.0
     # Gate failure must force reward = 0.0 even when score_raw exceeds target
@@ -64,13 +72,13 @@ def test_frontier_rsi_posthoc_rescaling_from_score_raw() -> None:
     assert compute_frontier_rsi(best, best, False) == 0.0
 
 
-def test_verifier_emits_score_raw_json_and_cleans_stale_rewards() -> None:
+def test_verifier_emits_unrounded_score_raw_json_and_cleans_stale_rewards() -> None:
     src = VERIFY_PY.read_text(encoding="utf-8")
     assert '"score_raw.json"' in src
-    assert '"score_raw"' in src
+    assert '"score_raw": details["score_raw"]' in src
+    assert 'details["score_raw"] = raw_composite' in src
+    assert "round(raw_composite" not in src
     assert '"formula_version": "v3"' in src
-    assert (
-        'for stale_name in ("reward.txt", "reward.json", "score_raw.json", "scores.json"):'
-        in src
-    )
-    assert "_resolve_trusted_path" in src
+    assert '"reward.txt"' in src and '"score_raw.json"' in src
+    assert "stale_path.unlink()" in src
+    assert "load_and_verify_manifest" in src

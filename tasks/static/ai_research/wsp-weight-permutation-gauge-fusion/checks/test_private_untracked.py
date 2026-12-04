@@ -1,4 +1,4 @@
-"""Ensure binary checkpoints and private test sets are git-ignored and absent from tracked sources."""
+"""Ensure binary checkpoints and staged verifier fixtures are git-ignored and absent from tracked sources."""
 
 from __future__ import annotations
 
@@ -7,9 +7,16 @@ from pathlib import Path
 TASK = Path(__file__).resolve().parent.parent
 
 
-def test_gitignore_blocks_binary_and_private_assets() -> None:
+def test_gitignore_blocks_binary_and_staged_assets() -> None:
     gi = (TASK / ".gitignore").read_text(encoding="utf-8")
-    for pat in ("*.pt", "*.pth", "tests/private/", "tests/hidden_*.pt", "experiment/"):
+    for pat in (
+        "*.pt",
+        "*.pth",
+        "tests/private/",
+        "tests/public_data/",
+        "tests/hidden_*.pt",
+        "experiment/",
+    ):
         assert pat in gi, f"Missing .gitignore rule: {pat}"
 
 
