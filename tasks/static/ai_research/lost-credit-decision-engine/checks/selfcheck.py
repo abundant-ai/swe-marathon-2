@@ -122,12 +122,19 @@ def check_scoring() -> None:
         dict(gold[1], reasons=["K5", "13", "07", "22", "01"]),
         dict(gold[2], application_id="zz"),
         {k: v for k, v in gold[3].items() if k != "score"},
+        dict(gold[0], foo=1),
+        dict(gold[1], note=None),
     ]
     for i, b in enumerate(bad):
         check(
             f"scoring: malformed result {i} is not of the stated form",
-            not scoring.valid(b, gold[i]["application_id"]),
+            not scoring.valid(b, b.get("application_id") if i != 2 else "a3"),
         )
+    check(
+        "scoring: a result with a sixth key earns nothing",
+        scoring.file_parts(gold[0], dict(gold[0], foo=1))
+        == {"decision": 0, "line": 0, "score": 0, "reasons": 0.0},
+    )
     parts = scoring.file_parts(gold[0], dict(gold[0], line=3400))
     check(
         "scoring: a wrong line on an approval earns no line credit",
@@ -218,7 +225,8 @@ def check_runner() -> None:
         def run_once(program, lines, seconds):
             calls.append((len(lines), seconds))
             got = [json.loads(x)["application_id"] for x in lines]
-            return behaviour(got)
+            out, how = behaviour(got)
+            return out, how, (seconds if how == "time limit" else 0.0)
 
         return run_once, calls
 
@@ -228,7 +236,7 @@ def check_runner() -> None:
     saved = runner.run_once
     try:
         runner.run_once, calls = fake(good)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         check(
             "runner: a clean engine gets a result for every application",
             all(x is not None for x in res) and [c[0] for c in calls] == [200, 200, 50],
@@ -245,7 +253,7 @@ def check_runner() -> None:
             return out, "finished"
 
         runner.run_once, calls = fake(crash_on_x7)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         check(
             "runner: a crash costs only the application it crashes on",
             res[7] is None
@@ -264,7 +272,7 @@ def check_runner() -> None:
             return [line(i) for i in got[: before // 64 * 64]], "time limit"
 
         runner.run_once, calls = fake(hang_on_x150)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         seconds = sorted({c[1] for c in calls})
         check(
             "runner: a hang under buffered output costs only the application it hangs on",
@@ -300,7 +308,7 @@ def check_runner() -> None:
             return [line(i) for i in got], "finished"
 
         runner.run_once, calls = fake(leaks_after_120)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         check(
             "runner: an engine that grows past the memory limit still gets every result",
             all(x is not None for x in res) and rec["passed_over"] == 0,
@@ -311,7 +319,7 @@ def check_runner() -> None:
             return [line(i) for i in got if i != "x3"], "finished"
 
         runner.run_once, calls = fake(short_clean)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         check(
             "runner: a clean run that skips a line misaligns the rest of its batch",
             res[2] is not None
@@ -320,17 +328,82 @@ def check_runner() -> None:
             and res[250] is not None,
         )
 
+        def garbled_at_50(got):
+            # a clean exit with one garbled line among valid ones: later lines do not count
+            out = [line(i) for i in got]
+            if "x50" in got:
+                out[got.index("x50")] = "{garbled"
+            return out, "finished"
+
+        runner.run_once, calls = fake(garbled_at_50)
+        res, rec = runner.run_all("p", apps, ids, 6000)
+        check(
+            "runner: a clean run's results count up to its first malformed line only",
+            all(res[i] is not None for i in range(50))
+            and all(res[i] is None for i in range(50, 200))
+            and all(res[i] is not None for i in range(200, 450))
+            and rec["runs"] == 3,
+            str(rec),
+        )
+
         def cannot_start(got):
             return [], "could not start: PermissionError"
 
         runner.run_once, calls = fake(cannot_start)
-        res, rec = runner.run_all("p", apps, ids, 100)
+        res, rec = runner.run_all("p", apps, ids, 6000)
         check(
             "runner: an engine that cannot start is run once",
             [c[0] for c in calls] == [200]
             and all(x is None for x in res)
-            and rec["not_reached"] == 450,
+            and rec["not_started"] == 450
+            and rec["not_reached"] == 0,
             str(rec),
+        )
+
+        def slow(per_run):
+            def run_once(program, lines, seconds):
+                calls.append((len(lines), seconds))
+                got = [json.loads(x)["application_id"] for x in lines]
+                return [line(i) for i in got], "finished", min(seconds, per_run)
+
+            return run_once
+
+        calls = []
+        runner.run_once = slow(40.0)
+        res, rec = runner.run_all("p", apps, ids, 90)
+        check(
+            "runner: the budget counts the engine's run time, and each run's limit is cut to "
+            "what is left of it",
+            all(x is not None for x in res)
+            and rec["not_reached"] == 0
+            and [round(c[1]) for c in calls] == [60, 50, 10]
+            and rec["engine_seconds"] == 90.0,
+            f"{rec} {calls}",
+        )
+        calls = []
+        runner.run_once = slow(60.0)
+        res, rec = runner.run_all("p", apps, ids, 100)
+        check(
+            "runner: applications are left unreached only once the engine has used the budget",
+            rec["not_reached"] == 50
+            and all(res[i] is not None for i in range(400))
+            and rec["engine_seconds"] >= 99,
+            f"{rec} {calls}",
+        )
+        saved_slack = runner.WALL_SLACK
+        runner.WALL_SLACK = -100.5
+        try:
+            runner.run_once, calls = fake(good)
+            runner.run_all("p", apps, ids, 100)
+            ok = False
+        except runner.EvaluationError:
+            ok = True
+        finally:
+            runner.WALL_SLACK = saved_slack
+        check(
+            "runner: when the checking program's own time leaves applications unrun before the "
+            "engine has used its budget, no reward is written",
+            ok and not calls,
         )
         runner.run_once, calls = fake(good)
         res, rec = runner.run_all("p", apps, ids, 0.5)
@@ -401,13 +474,14 @@ def check_runner_io() -> None:
         runner.run_once = lambda program, lines_, seconds: (
             [deep] * len(lines_),
             "finished",
+            0.0,
         )
         res, rec = runner.run_all("p", ["{}"] * 3, ["x0", "x1", "x2"], 100)
         check(
             "runner: an engine printing a line nested 200,000 deep gets no results and no error",
             res == [None, None, None],
         )
-        runner.run_once = lambda program, lines_, seconds: ([], "malformed output")
+        runner.run_once = lambda program, lines_, seconds: ([], "malformed output", 0.0)
         res, rec = runner.run_all("p", ["{}"] * 3, ["x0", "x1", "x2"], 100)
         check(
             "runner: a run with output after its results gives no results and is not re-run",
@@ -518,6 +592,7 @@ def check_verify_end_to_end() -> None:
         runner.run_once = lambda program, lines_, seconds: (
             ["[" * 200_000] * len(lines_),
             "finished",
+            0.0,
         )
         verify.main()
         reward = (verify.LOGS / "reward.txt").read_text().strip()

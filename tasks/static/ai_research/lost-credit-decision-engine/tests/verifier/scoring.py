@@ -14,9 +14,10 @@ V_F = 0.10 D_F + 0.10 L_F + 0.30 S_F + 0.50 Q_F; raw = sum_F w_F V_F;
 reward = max(0, (raw - b) / (1 - b)).
 
 A result that is missing or not of the stated form earns nothing for its file, and its decision
-counts as matching nothing. Of the stated form: an application ID that is the file's, one of
-the three decisions, an integer score or null, a non-negative integer line, and at most four
-reasons, each a code of the reason table (M4 of model-2019.md: "01" to "32", K1 to K7 and U1).
+counts as matching nothing. Of the stated form: exactly the five keys application_id,
+decision, score, line and reasons; an application ID that is the file's, one of the three
+decisions, an integer score or null, a non-negative integer line, and at most four reasons, each
+a code of the reason table (M4 of model-2019.md: "01" to "32", K1 to K7 and U1).
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from collections import Counter
 FAMILY_WEIGHTS = {"F1": 0.10, "F2": 0.10, "F3": 0.15, "F4": 0.45, "F5": 0.20}
 PART_WEIGHTS = {"decision": 0.10, "line": 0.10, "score": 0.30, "reasons": 0.50}
 DECISIONS = ("approve", "refer", "decline")
+# The keys of a result line, all of them and no other.
+KEYS = frozenset({"application_id", "decision", "score", "line", "reasons"})
 # The codes of the reason table (M4): the 32 scorecard codes, the policy codes and U1.
 CODES = frozenset(
     [f"{i:02d}" for i in range(1, 33)] + [f"K{i}" for i in range(1, 8)] + ["U1"]
@@ -36,7 +39,7 @@ PAD = None
 
 def valid(result, app_id: str) -> bool:
     """Whether one result line has the stated form for this application."""
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or set(result) != KEYS:
         return False
     if result.get("application_id") != app_id:
         return False

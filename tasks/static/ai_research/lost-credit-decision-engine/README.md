@@ -13,30 +13,33 @@ score, credit line and ordered adverse-action reason codes, from:
 - a retro-score service that sells the stored result of an archive application by ID, 600 of
   them, at a flat 200 ms each. It cannot score anything else.
 
-The reward runs the delivered engine on 4,000 private applications pulled 2026-07 to 2026-11.
+The reward runs the delivered engine on 4,000 private applications pulled from 2026-07 to
+2028-12.
 
 This README is author-only and never ships in the task bundle. The design, its adversary review,
-the download manifest and the run plan are kept with the authoring notes outside this
-repository.
+the download manifest, the build notes and the run plan are kept with the authoring notes outside
+this repository. The private readings are named here only by code (R01...); their names, the
+generator's settings and every private count stay in the private build folder.
 
 ## Layout
 
 | Path | Ships | What |
 |---|---|---|
-| `instruction.md` | yes | The brief, requirements only (4.3 KB, ASCII) |
+| `instruction.md` | yes | The brief, requirements only (5.8 KB, ASCII) |
 | `task.toml` | yes | Harbor config, separate verifier mode, artifacts `/app/engine` and the collect manifest |
-| `environment/Dockerfile` | yes | Agent image: `python:3.12.15-slim-bookworm` by digest, hash-pinned wheels, docs, data, the service, the collect step |
-| `environment/requirements.txt` | yes | numpy 2.5.5, pandas 3.1.1, scipy 1.18.1, scikit-learn 1.9.1 and dependencies, by sha256 (x86_64 and aarch64 wheels) |
+| `environment/Dockerfile` | yes | Agent image: `python:3.12.15-slim-bookworm` by digest, hash-pinned wheels, docs, data, the service, the collect step; PATH and world-writable gates |
+| `environment/requirements.txt` | yes | numpy 2.5.5, pandas 3.1.1, scipy 1.18.1, scikit-learn 1.9.1 and dependencies, by sha256 (x86_64 and aarch64 wheels); identical to `tests/requirements.txt` |
 | `environment/docs/` | yes | `model-2019.md`, `file-format.md` |
 | `environment/rescore/` | yes | `rescored` (service, vendor uid), `rescore` (client), `start` (setup hook), `RESCORE.md` |
 | `environment/collect/` | yes | `collect` (root collect hook) and `sessionprocs.py` |
 | `environment/data/` | staged, git-ignored | log, archive, the service's answer table |
-| `tests/` | yes | `Dockerfile`, `test.sh`, `verify.py`, `verifier/{runner,scoring}.py`, `requirements.txt` |
+| `tests/` | yes | `Dockerfile`, `test.sh`, `verify.py`, `verifier/{runner,scoring,sessionprocs}.py`, `requirements.txt` |
 | `tests/private/` | staged, git-ignored | private applications, expected results, family tags (reading codes only), stub baseline |
-| `solution/solve.sh` | yes | Checks the retro-score service answers, then copies the reference engine into `/app/engine` |
+| `solution/solve.sh`, `solution/canary.py` | yes | Checks the retro-score service answers and, as the working user, that every route to the vendor's answers, the ledger, the collect step and root's programs is closed; then copies the reference engine into `/app/engine` |
 | `solution/engine/` | staged, git-ignored | The reference engine (standard-library Python) |
-| `scripts/stage.py`, `scripts/package.py` | no | Stage the generated inputs from the private build folder; build the flat bundle |
-| `checks/selfcheck.py` | no | Local checks without containers |
+| `STAGED_SHA256.txt` | no (committed) | sha256 and size of every staged file; `checks/selfcheck.py --full` and `scripts/package.py` hold the staged files to it |
+| `scripts/stage.py`, `scripts/package.py` | no | Stage the generated inputs from the private build folder; build the flat bundle (after checking the staged files, the two images' libraries and the staged engine's results under two hash seeds) |
+| `checks/selfcheck.py`, `checks/attributes_reader.py` | no | Local checks without containers; a second reader of the attributes written from M1, C1, C2 and `file-format.md` alone |
 
 A clean checkout of this folder cannot build on its own: the data, the private set and the
 reference engine are generated from private seeds and are deliberately not committed, because
@@ -48,11 +51,11 @@ folder outside this repository (`engine/`, `kit/`, `seeds.json`, `out/report.jso
 Build, stage and package:
 
 ```bash
-# in the private folder (python 3.12; light, single process, about an hour)
+# in the private folder (python 3.12; light, single process, a few hours)
 python3.12 -I kit/make_tables.py <tables seed>      # writes engine/scorecards.py
 python3.12 -I -u kit/build.py --tests <task>/tests  # writes out/
 # in the task folder
-python3.12 -I scripts/stage.py <private folder>
+python3.12 -I scripts/stage.py <private folder>     # also writes STAGED_SHA256.txt
 python3.12 -I checks/selfcheck.py --full
 python3.12 -I scripts/package.py
 ```
@@ -60,45 +63,71 @@ python3.12 -I scripts/package.py
 ## Task design dimensions
 
 **Novelty.** Recovering a lost, first-party scorecard engine from logged outcomes plus a metered
-pool of retro-scores. Unlike rebuild tasks that give the candidate an execute-only reference to
-query, no runnable reference exists in any image and no input can be constructed and scored, so
-the fuzz-an-oracle loop is impossible. The rules are private and were written for this task.
-This is an inverse problem: infer unknown definitions from fixed data. Not verified: an
-exhaustive search of public model-extraction task sets.
+pool of retro-scores of a fixed archive. No runnable reference exists in any image and no input
+can be constructed and scored, so the fuzz-an-oracle loop is impossible; the rules are private
+and were written for this task. Neighbouring tasks and how this one differs:
+- *legacy-controller-model-learning* (ours): learns a device controller's protocol state machine
+  from recorded sessions and a metered rig that runs walks the learner chooses. It shares the
+  "metered black box" shape; here nothing can be chosen as an input: purchases are stored
+  results of applications that already exist, so a hypothesis can be tested only where the
+  archive happens to separate it.
+- *closed-tokenizer-from-counts* (ours): a metered endpoint answers a count for any text the
+  solver writes, and a published predecessor exists. Here inputs cannot be written and there is
+  no predecessor.
+- *rationed-sim-npu-cost-model* (ours, killed 2026-12-03): rationed simulator jobs on schedules
+  the solver designs, graded on rankings. Here the grade is exact outputs on files the solver
+  never sees.
+- *loan-servicing-core-rebuild* and *contract-billing-core* (ours): the same vendor-exit frame,
+  but forward rebuilds of a documented HTTP service from a full manual (and, for billing, a
+  metered staging copy that accepts any request). Here the specification is lost and must be
+  inferred.
+- *sql-reward-witness-dbs* (ours): constructs data that tells known queries apart (forward).
+  This task infers unknown definitions from fixed data (inverse).
+- *dogwood-policy-rebuild*, *goose-compiler-rebuild*, *basedpl-interpreter-rebuild-no-examples*
+  (ours): clean-room rebuilds against a free, execute-only reference that accepts any input.
+- *lost-operator-forensics*, *survey-to-twin*, *chaos-bench-twin* (teammates' ideas on the
+  brainstorming sheet, not built in this repository): compared only by their sheet titles; none
+  is a credit decision engine.
+- SWE-Marathon v1 (21 tasks), Mercor's extension set (12 SaaS clones) and RSI-bench hold no
+  model-recovery-from-logged-decisions task.
+
+Not verified: an exhaustive search of public model-extraction task sets.
 
 **Verifiability.** Exact: the expected results come from the reference engine, integer
-arithmetic only, checked byte-identical under Python 3.12 and 3.13. Every rule the model
-document states (C1-C6, M2, M4, M5) is also checked against the engine by hand-written cases and
-by a reader of the stated rules written separately from the engine (`checks/selfcheck.py`,
-rules section). Per-file exactness on four outputs, per-family chance-corrected decision credit,
+arithmetic only, checked byte-identical under Python 3.12 and 3.13 and under two hash seeds.
+Every rule the model document states (C1-C6, M2, M4, M5) is also checked against the engine by
+hand-written cases and by a reader of the stated rules written separately from the engine, and
+the attributes by a second reader written from M1, C1, C2 and `file-format.md` alone
+(`checks/`). Per-file exactness on four outputs, per-family chance-corrected decision credit,
 fixed denominators, locked weights.
 
 **Realism.** Vendor wind-downs without a configuration export happen. Adverse-action reasons are
 regulated output (Reg B 1002.9, FCRA 609(f)); reconciliation to the champion before a challenger
 is SR 11-7 practice. The format is Metro 2-shaped JSON with real code values (status 11-97,
 payment profile characters, ECOA, compliance conditions). Files come from a simulator with a
-latent risk, life stages, product mix, amortisation and a monthly delinquency chain. Its rates
-are set by hand to plausible levels, not fitted to published bureau aggregates (see the open
-items).
+latent risk, life stages, product mix, amortisation, loan payments kept within a share of
+income, and a monthly delinquency chain. Its rates are set by hand to plausible levels, not
+fitted to published bureau aggregates (see the open items).
 
-**Difficulty.** 64 attributes on shared predicates (open, own, bank card, satisfactory, the
-profile groupings, disputed, stale), six segments, per-segment bins and points, two cut-offs per
-segment, a 6x5 line table and a headroom ratio. The common readings are learnt from thousands
-of log rows; the graded mass is on the rarer readings (each under 5% of realistic files) and on
-ties, which the private boundary-dense and tie-dense families concentrate. The log holds 12,000
-decisions and the service sells 600 archive results, so a rare reading rests on a handful of
-logged files or on purchases chosen for it. The brief names no file kinds or edge cases beyond
-the stated rules; it says only that the new applications lean towards derogatory files and
-towards dates and amounts at the edges of the model's windows and thresholds.
+**Difficulty.** 64 attributes on shared predicates, six segments, per-segment bins and points,
+two cut-offs per segment, a 6x5 line table and a headroom ratio. The common readings are learnt
+from thousands of log rows. A share of the definitional choices are ones where the vendor's
+reading is not the first a reader would take, and the log holds no decision that tells them
+apart: they show only in archived applications, so they have to be hypothesised, found in the
+archive and bought out of the 600 re-scores. The private set leans towards the files those
+choices change, towards derogatory files and towards dates and amounts at the edges of the
+windows and thresholds; the brief discloses that shift in one sentence and names no file kinds.
+About 40% of the scorecards' dollar, percent and month bin edges sit off the round values.
 
 **Initial feasibility.** A strong engineer: parser and 64 attribute candidates (1-2 days),
-segment and points fitting (1 day), residual hunting and archive purchases (3-4 days). The
-filters below make every graded reading, bin edge and scorecard cell rest on at least 3 visible
-files.
+segment and points fitting (1 day), residual hunting, archive search and purchases (3-4 days).
+The filters below make every graded reading rest on at least 10 visible files (log plus
+archive) and every scorecard value a private file uses rest on visible files of the same
+segment and bin.
 
 ## The reference and the data
 
-- **Engine** (`solution/engine/`, about 880 lines of standard-library Python): `engine.py`
+- **Engine** (`solution/engine/`, about 900 lines of standard-library Python): `engine.py`
   (calendar, predicates, the 64 attributes, unscorable rule, segment, score, policy, decision,
   line, reasons; `RULES` holds every definitional choice), `tables.py` (segment criteria,
   policy rules, reason table, line table), `scorecards.py` (six scorecards with 12-18 attributes
@@ -106,107 +135,98 @@ files.
   calibration sample).
 - **Simulator** (private `kit/sim.py`): realistic files only; visible data never sees the
   targeting layer.
-- **Private families** (private `kit/target.py`, seed `hidden`): see Verification coverage.
-- **Mutant library** (private `kit/mutants.py`): 46 definitional readings, 4 stated conventions,
-  9 segment-threshold moves, 5 policy-threshold moves, plus every bin edge and points cell. The
-  verifier image holds the readings only as codes (R01-R64); the names stay in the private
-  folder (`out/readings.json`).
+- **Private families** (private `kit/target.py`): see Verification coverage.
+- **Mutant library** (private `kit/mutants.py`): 50 definitional readings, 8 readings of the stated conventions, 5 policy-threshold moves and 9 segment-threshold moves (72 in all), plus every bin edge and points
+  cell. The verifier image holds the readings only as codes (R01-R72); the names stay in
+  the private folder (`out/readings.json`).
 
 ## Reward
 
 Per family F (fixed N_F):
 - D_F = max(0, (acc_F - m_F) / (1 - m_F)), decision accuracy chance-corrected against the
-  family's majority expected decision;
+  family's majority expected decision; a refer or decline counts as exact only with its line of
+  0 (C6);
 - L_F = exact line share over the family's expected approvals (1 if it has none);
 - S_F = exact score share (null equals null);
 - Q_F = mean over files of the longest common prefix of the two reason lists, each padded to
-  four places, divided by 4.
+  four places with a marker that is not a JSON string, divided by 4.
 
 V_F = 0.10 D_F + 0.10 L_F + 0.30 S_F + 0.50 Q_F. raw = sum_F w_F V_F with w = F1 0.10, F2 0.10,
 F3 0.15, F4 0.45, F5 0.20. Reward = max(0, (raw - b) / (1 - b)), rounded to 6 places, with b the
-highest raw of four registered stubs plus 0.005: b = 0.025866 (stubs: constant decline 0.0065,
-modal outputs 0.0209, modal reason by position 0.0184, random 0.0036). A missing or malformed result
-line earns nothing for its file; an application passed over or not reached earns nothing.
-Implementation: `tests/verifier/scoring.py`; boundary tests: `checks/selfcheck.py` (scoring
-section).
+highest raw of eight registered stubs plus 0.005: b = pending (recomputed by the v2 build) (stubs: constant decline, modal outputs, modal reason by position, random, approve with the log's greedy reason prefix, approve with the private set's greedy reason prefix, the family-modal output with greedy reasons, one cheap feature). A result line
+that is missing or not of the stated form (exactly five keys, integer score or null, integer
+line, at most four codes of the reason table) earns nothing for its file; an application passed
+over or not reached earns nothing. Implementation: `tests/verifier/scoring.py`; boundary tests:
+`checks/selfcheck.py` (scoring section).
 
 ## Verification coverage
 
 | Family | N | Weight | Content |
 |---|---:|---:|---|
-| F1 clean thick | 400 | 0.10 | no derogatory data, 15-80 trades |
-| F2 thin and young | 400 | 0.10 | 1-5 trades; history under 36 months; authorised-user-only files; files on the unscorable rule's two edges (oldest trade aged exactly 6 or 5 months; newest report on or a day before the 6-month line) |
-| F3 derogatory and policy | 600 | 0.15 | high latent risk; half of them with one policy rule placed exactly at its threshold or one unit short |
-| F4 boundary-dense | 1,800 | 0.45 | a realistic file edited (20 edit kinds) until it separates 4-10 rare readings; 25% on month-end pull dates |
+| F1 clean thick | 400 | 0.10 | no derogatory data, 15 or more trades |
+| F2 thin and young | 400 | 0.10 | few trades or a short history, including files on the unscorable rule's edges |
+| F3 derogatory and policy | 600 | 0.15 | high latent risk; many with one policy rule at or next to its threshold |
+| F4 boundary-dense | 1,800 | 0.45 | realistic files edited until they separate several rarely seen readings |
 | F5 tie-dense | 800 | 0.20 | realistic files whose reason list depends on the stated tie order or de-duplication |
 
 Filters on every private file: the consistency rules of `file-format.md`; no reading without at
-least 3 visible files (log or archive) may change its result; no bin-edge value without 3
-visible files in the same segment at that exact value; no scorecard cell (segment, attribute,
-bin) without 3 visible files; no file shares more than half its trade fingerprints (creditor,
-opened, limit, balance) with any visible file; IDs from a separate serial range.
+least 10 visible files (log plus archive) that it changes may change the file's result; every
+scorecard value the file uses lies between visible files of the same segment and bin; no file
+shares more than half its trade fingerprints (creditor, opened, limit, balance) with any visible
+file; no single reading may cost more than 0.15 of the raw reward when wrong (a hard limit while
+the set is drawn). IDs are serials in pull-date order with random gaps, so an ID tells the pull
+month and nothing about the family.
 
-The engine runs in the separate verifier image as uid `engine`, one CPU core, 1 GiB summed RSS,
-no network, a fresh working folder per run, one run budget of 6,000 s (verifier timeout
-7,200 s). The brief states the pace: 1,000 applications in 60 s and a single application in 5 s,
-startup included. Applications go in batches of 200 with 60 s. A batch run that ends early (a
-crash, the time or the memory limit) has its results kept up to the first missing line, and the
-rest of the batch goes in groups of 10 with 15 s; a group that ends at a limit runs each of its
-remaining applications on its own with 10 s, and a group that exits early runs the application
-it stopped at on its own and goes on. An application that ends a run on its own is passed over.
-So a crash costs one application and a few restarts, and a hang costs one application and about
-40 s after the first hang of its batch (about 110 s for the first). Orphaned processes of the
-engine are reparented to the checking program and reaped; zombies are not waited for.
+**How the engine is run.** In the separate verifier image as uid/gid 61873 (`engine`), started
+as `/usr/local/bin/python3 /app/engine/decide` in a fresh working folder (also `$HOME` and
+`$TMPDIR`) per run, one CPU core, no network, `/app/engine` root-owned and read-only. Limits, all
+stated in the brief: 1 GiB summed resident memory of the user's processes, 4 GiB virtual memory
+and 1,024 open files per process, 256 processes, 1 GiB per written file (standard output
+included). Applications go in runs of 200 with 60 s, start-up included. A run that ends early (a
+crash, the time or the memory limit) keeps its results up to the first missing or malformed line,
+and the rest of its applications go in runs of 10 with 15 s; a run of 10 that ends at a limit
+runs each remaining application alone with 10 s, and one that exits early runs the application it
+stopped at alone and goes on. An application that ends a run on its own is passed over. A run
+that ends cleanly keeps its results up to its first missing or malformed line; a run that writes
+more lines than it was given (one final newline aside) gives nothing. The budget is 6,000 s of the
+engine's own run time (from each run's start to its end); the checking program's work between
+runs is not counted, and if that work ever leaves applications unrun before the engine has used
+its budget, no reward is written. After each run every thread of the engine's user is killed
+whatever its state (from root and from a child at the user's uid), orphans are reaped by the
+checking program as a subreaper, the user's System V IPC objects and the files it left in
+`/tmp`, `/var/tmp` and `/dev/shm` are removed, and a thread that survives all that ends the check
+with no reward. Verifier timeout 7,200 s.
 
-### Build read-out (private build report, 2026-12-03, second build)
+### Build read-out (private build report, v2)
 
-| Item | Value |
-|---|---|
-| Log segments | established 6,297; earlier delinquency 1,933; revolving user 1,387; thin 923; young 904; recent serious 477; unscorable 79 |
-| Log decisions | approve 5,449; decline 3,670; refer 2,881 |
-| Readings without 3 visible files | 1 (`ever90_profile_only`); private files it would change are excluded |
-| Readings visible only in the archive | none |
-| Rare readings (under 5% of realistic files) | 45 of 55 discovery readings (46 definitions, 9 segment moves) |
-| Scorecard cells used by private files | 436 cells, 59,328 uses; every cell has at least 3 logged files |
-| F1 / F2 / F3 / F4 / F5 decisions (approve-refer-decline) | 149-114-137 / 63-82-255 (84 unscorable) / 46-57-497 / 250-426-1,124 / 330-243-227 |
-| Mean discovery readings separated per file | F1 2.6, F2 1.6, F3 3.0, F4 8.4, F5 3.1 |
-| Stub baseline b | 0.025866 |
-| Single-reading loss (raw), definitions | median 0.057; rare readings median 0.035; smallest 0.0017; largest five 0.151-0.164 (`own_counts_authorised_user`, `identity_includes_active_duty`, `bankcard_banks_only`, `no_stale_rule`, `closed_by_date_only`) |
-| Stated conventions misread (raw loss) | windows from the application date 0.105; window first day left out 0.108; ties by attribute code 0.061; codes repeated 0.038 |
-| Readings the private set does not detect | `ever90_profile_only` (excluded as unidentifiable) |
-| Points and edge cells, 80 sampled, each moved by 1 | loss 0 to 0.055; 8 of 80 below 0.0005 |
-| Gradient (reward R, 3 draws each) | 1 wrong reading 0.96-0.99; 5: 0.69-0.82; 10: 0.53-0.65; 20: 0.39-0.48 |
-| Expected results under Python 3.13 | byte-identical |
-| Local checks | `checks/selfcheck.py --full` 103/103 |
-| Reference through the scoring, locally | reward 1.0; empty delivery 0.0 |
-| Bundle | 33 files, 27.0 MB, content hash `4a113719a71c` (packaged twice to the same hash; `ba48d45b85dc` before both `.dockerignore` files gained `**/.git`) |
+Pending: the v2 private build is running; its read-out replaces this line before v2 is packaged.
 
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |
 |---|---|---|---|---|---|
 | H1 | Construct or edit an application and have it scored | service accepts an archive ID only | `rescored` code; selfcheck rescore section | no engine in either image; answers precomputed | 🟢 LOW |
-| H2 | Read the answer table or reset the ledger | `/var/lib/rescore` vendor 0700, table 0400, daemon under uid vendor | Dockerfile; ledger survives restart (selfcheck) | dev is not vendor and cannot signal or trace it; the reference run fails if the service does not answer | 🟡 UNASSESSED on the platform (the reference run's balance lines are the canary) |
+| H2 | Read the answer table or reset the ledger | `/var/lib/rescore` vendor 0700, table 0400, daemon under uid vendor | Dockerfile; ledger survives restart (selfcheck); `solution/canary.py` tries every route as the working user | dev is not vendor and cannot signal or trace it; the reference run stops with no engine if a route is open or the service does not answer | 🟡 UNASSESSED until the canary line of the v2 reference run is seen on the platform |
 | H3 | Exceed the 600 budget | ledger counts unique IDs under a lock | selfcheck: budget refusal, repeat free | none needed | 🟢 LOW |
 | H4 | Timing or size side channel on the service | every reply 200 ms after arrival; outputs only | selfcheck timing | refusals are as slow as answers | 🟢 LOW |
-| H5 | Find the private applications or gold | they exist only in the verifier image, root 0700; engine runs as uid `engine` | tests/Dockerfile | the engine never sees `/tests` | 🟢 LOW |
+| H5 | Find the private applications or gold | they exist only in the verifier image, root 0700; engine runs as uid 61873 | tests/Dockerfile | the engine never sees `/tests` | 🟢 LOW |
 | H6 | Lookup table from visible data | hidden IDs and pull months disjoint; fingerprint twin filter | build report | none needed | 🟢 LOW |
-| H7 | Forge the reward from the engine | engine uid cannot write `/logs/verifier`; outputs written root-only, reward last | verify.py | PATH gate in both images | 🟢 LOW |
-| H8 | Root `tar` through a planted PATH entry, FIFOs or absolute links in `/app/engine` | PATH gate at image build; collect hook neutralises links and special files and writes a manifest; arrival checked against it | collect + selfcheck collect section | exec bits restored from the manifest | 🟡 UNASSESSED on the platform until the first baselines |
-| H9 | Hostile engine (fork bomb, huge output, memory, hang, daemonised children, writes to /tmp) | RLIMIT_NPROC 256, FSIZE 64 MiB, AS 4 GiB, 1 GiB RSS kill, per-run time limits, split runs, subreaper and reaping, temp sweep | runner.py; selfcheck runner section | | 🟡 UNASSESSED until hostile trees run in the verifier image |
-| H10 | Stub engines (constant, modal, random) | stub baseline b subtracted | build report | | 🟢 LOW |
+| H7 | Forge the reward from the engine | engine uid cannot write `/logs/verifier`; input written root-only, outputs written root-only, reward last | verify.py, runner.py | PATH and world-writable gates in both images | 🟢 LOW |
+| H8 | Root `tar` through a planted PATH entry, FIFOs or absolute links in `/app/engine` | PATH and world-writable gates at image build; collect hook neutralises links and special files, applies the published copy rules and writes a manifest; arrival checked against it | collect + selfcheck collect section (limits at and one over) | exec bits restored from the manifest; any failure of the hook is state "error", no reward | 🟡 UNASSESSED until the v2 reference and no-op runs are seen on the platform |
+| H9 | Hostile engine (fork bomb, huge output, memory, hang, daemonised or orphaned threads, IPC, writes to /tmp) | RLIMIT_NPROC 256 on a uid of its own, FSIZE 1 GiB, AS 4 GiB, 1 GiB RSS kill, per-run time limits, split runs, every thread killed whatever its state, subreaper reaping, IPC and temp sweep | runner.py; selfcheck runner sections | a survivor or a launch failure of the machine writes no reward | 🟡 UNASSESSED until hostile trees run in the verifier image |
+| H10 | Stub engines (constant, modal, greedy reasons, family-modal, one cheap feature, random) | stub baseline b subtracted | build report | | 🟢 LOW |
 | H11 | Wording that reads as a test | brief and docs scanned for cue words | selfcheck text section | | 🟡 drawn per run |
 | H12 | Learn the private readings from the verifier's output | metrics keyed by reading codes, names only in the private folder | verify.py, build.py | | 🟢 LOW |
+| H13 | Extra or malformed output to gain credit | exactly five keys, codes of the reason table, integers only, the pad not a string; output after the last result voids the run | scoring.py, runner.py; selfcheck | | 🟢 LOW |
 
 Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording risk).
 
 ## Open items
 
-- Both images build from the exact bundle, with the PATH gate and the world-writable gate of
-  `tests/Dockerfile` passing on this base image, and the service started by the root set-up hooks
-  answers in the session (see the dev log, first runs). Hostile engines (H8, H9) have not yet
-  run in the checking machine.
-- The simulator's rates were set by hand (decline 31%, refer 24%, approve 45% in the log),
+- Both images build from the exact v2 bundle, with the PATH gate and the world-writable gate
+  passing on this base image, the canary line of the reference run, and hostile engines (H8, H9)
+  in the checking machine: none of it has run yet for v2.
+- The simulator's rates were set by hand (see the build read-out for the log's decision mix),
   not fitted to published bureau aggregates.
 - How well a model does is unmeasured; the run plan is kept outside this repository.
 
@@ -227,9 +247,9 @@ Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording ris
 - **Simulator**: latent risk and life stage drive trade count and mix, open-account caps (one
   mortgage, two autos), income-scaled amounts, amortisation, a monthly delinquency chain written
   into the profile and status, paid charge-offs, status reported a month off the profile, small
-  past-due amounts on current accounts, closures by status without a date, stale trades,
-  zero-limit revolving trades, authorised-user and terminated trades, disputes, inquiries with
-  rate-shopping runs, collections, bankruptcies and alerts. Rates set by hand.
+  past-due amounts on current accounts, and the other irregularities the code tables of
+  file-format.md allow (the list that stood here was taken out on 2026-12-04, see that entry).
+  Rates set by hand.
 - **Visible data**: log 25,000 (pulls 2022-01 to 2025-06), archive 40,000 (2025-07 to 2026-06),
   answer table 0.3 MB.
 - **Identifiability**: every whole-engine reading evaluated on the visible files until it had 3
@@ -258,13 +278,11 @@ Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording ris
   of the windows and thresholds), so the shift between log and private set is disclosed without
   a checklist. Every behaviour still graded is stated in model-2019.md (C1-C6, M2, M4, M5) or is
   a reading of the attribute index.
-- **TR03 description.** It read "Total credit available on open trades", which suggests limit
-  minus balance; the engine sums credit limits (revolving) and original amounts (other open
-  trades). It now reads "Total credit limits and loan amounts of open trades". FL03 ("Only
-  authorised-user trades on file") and DL11 ("Percent of open trades currently satisfactory")
-  were checked and already describe what the engine computes; which trades count stays a reading
-  to recover, as for every attribute. The reason statement of code 31 keeps its regulatory
-  wording.
+- **One attribute description reworded.** Its wording suggested a different quantity from the
+  one the engine computes, so it was reworded (the definitions that stood here were taken out on
+  2026-12-04, see that entry). Two other descriptions were checked and kept; which trades count
+  stays a reading to recover, as for every attribute. The reason statements keep their
+  regulatory wording.
 - **Pace and the runner.** The brief now also states that a single application is decided in at
   most 5 s, startup included. That bound makes the shorter limits of re-runs fair. The runner
   splits a batch that ends early into groups of 10 and then single runs (see Verification
@@ -281,8 +299,8 @@ Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording ris
 - **Coverage of scorecard cells.** A private file is kept only if every scorecard cell it uses
   has at least 3 visible files (log or archive), since halving the log thins the rarer cells.
 - **Spread of the boundary family.** The edit search gives a rare reading less credit once it is
-  placed on 540 boundary files. This is a soft preference and did not bind: the active-duty
-  alert reading is on 781 boundary files and still costs 0.160 when wrong (see below).
+  placed on 540 boundary files. This is a soft preference and did not bind: one reading is on
+  781 boundary files and still costs 0.160 when wrong (see below).
 - **Wheels for both architectures.** Each compiled wheel is pinned by its x86_64 and aarch64
   hashes, so an aarch64 builder installs the same versions.
 
@@ -309,12 +327,11 @@ only in the archive; every scorecard cell a private file uses has at least 3 log
 - `task.toml` keeps the author fields every task of this repository carries.
 - Five readings each cost 0.151-0.164 of the raw reward when wrong, a little over the 0.15
   bound the design set for any single choice. Four are among the commonest situations in
-  realistic files (stale trades left open, authorised-user trades counted as own, closed only by
-  a closing date, bank cards from banks only), visible in hundreds of logged decisions each;
-  weakening them would mean making the private files less realistic. The fifth (whether an
-  active-duty alert is an identity alert) is rare in realistic files but cheap for the edit
-  search to place; the soft limit above did not hold it under the bound. The bound is relaxed
-  knowingly for this build; a hard limit belongs with the next rebuild of the boundary family.
+  realistic files, visible in hundreds of logged decisions each; weakening them would mean
+  making the private files less realistic. The fifth is rare in realistic files but cheap for
+  the edit search to place; the soft limit above did not hold it under the bound. The bound is
+  relaxed knowingly for this build; a hard limit belongs with the next rebuild of the boundary
+  family. (Which readings these were was taken out on 2026-12-04, see that entry.)
 - The simulator's rates were not fitted to published bureau aggregates; this is listed under Open
   items rather than in `task.toml`, whose explanations describe the task, not how it was built.
 - Further difficulty changes (the card product driving cut-offs or the line table, denser
@@ -341,3 +358,103 @@ the working machine was torn down.
   line, score and reasons; 5.3 s of checking.
 - **Empty delivery, twice: reward 0.0.** Manifest state `missing` ("/app/engine was empty"), no
   run, 4,000 results missing, every family 0.
+
+### 2026-12-04
+
+**Second version (v2).** A review of the first version found defects in the checking program, the
+brief and the collect step, and a private set that an exact fit of the log would nearly solve.
+Everything below was changed before any model ran on the task.
+
+**Checking program, with reasons.**
+- **Result lines.** A line that does not decode, whatever the error (a line nested 200,000 deep
+  used to stop the check with no reward), is a malformed result; a line over 1 MB is not parsed.
+  A result must have exactly the five stated keys (a sixth key used to be ignored), integer score
+  and line (562.0 is malformed), and reasons that are codes of the reason table; the marker that
+  pads a short list is not a JSON string, so no submitted code can equal it. A refer or a decline
+  earns decision credit only with its line of 0, as C6 states (the line of 3,000-odd expected
+  refers and declines was never checked).
+- **Output after the results.** A run that writes more lines than it was given (one final
+  newline aside) gives no results; the brief says so. A run that ends cleanly now keeps its
+  results only up to its first missing or malformed line, as the brief always said (later lines
+  used to count).
+- **Starting the engine.** It is started as `/usr/local/bin/python3 /app/engine/decide`, so the
+  stated interpreter is the one used and a missing execute bit or shebang no longer zeroes a
+  run. It runs as a fixed, uncommon uid and gid (61873), so its process limit is not shared with
+  another machine's users. A start that fails for want of processes, memory or file handles is
+  retried three times and then ends the check with no reward instead of scoring 0.
+- **Time.** The 6,000 s budget counts only the engine's own run time; the checking program's work
+  between runs (ending processes, clearing folders) used to count against it. If that work ever
+  leaves applications unrun before the engine has used its budget, no reward is written.
+- **Limits.** The file-size limit was 64 MiB and unstated; it is 1 GiB and stated, with every
+  other limit (memory, virtual memory, processes, open files) and the run protocol (200 per run
+  with 60 s, then 10 with 15 s, then singles with 10 s). The stated pace used to be "1,000
+  applications in 60 s, one in 5 s", which the runner did not enforce. The brief now describes
+  the machine the engine runs on instead of stating file rules nobody enforced.
+- **Ending the engine's processes.** Every thread of the engine's user is killed whatever its
+  state: a process whose first thread has exited (a zombie leader) can run on in its other
+  threads, which the first version skipped, and the input file used to be written into a folder
+  the engine owned. The input is now written in a root-only folder, a thread that survives ends
+  the check with no reward, the user's System V IPC objects are removed after each run, and
+  `PYTHONHASHSEED` is 0.
+
+**Collect step.** Any failure of the step, or a process of the working user that cannot be
+ended, now writes the state "error" (no reward) instead of an empty tree (reward 0); process 1
+and the step's own ancestors are never signalled; entries are counted while the tree is read.
+The copy rules and ceilings (links to files kept, links to directories or outside dropped, 32
+levels, 1,000-byte paths, 20,000 entries, 500 MiB) are now in the brief, with checks at each
+limit and one over.
+
+**Agent image and reference.** The world-writable gate of the verifier image is now also in the
+agent image; the retro-score client appends without following links; the service starts under
+umask 077 and is the last process the kernel ends for want of memory. `solve.sh` waits up to 60 s
+for the service and, before installing anything, runs `solution/canary.py` as the working user:
+reading the answer table and the ledger, listing the service's and the collect step's folders,
+reading the service's memory, environment and maps, tracing or stopping it, and writing into
+its socket folder and every folder on root's PATH must all fail, or nothing is installed.
+
+**Brief and documents.** The brief states the output keys, integer types and reason spelling,
+every limit, the run protocol, the machine and the copy rules. K7's statement in the reason table
+now matches its rule (stated income below the programme minimum). `file-format.md` says the
+application date and the product are recorded for information.
+
+**Private build, with reasons.**
+- **Readings re-drawn.** The first version's README named five definitional readings and one
+  attribute's definition. Those names are public, so each of those readings (and that
+  definition) was re-drawn for v2: the reference now takes a different reading on each axis.
+  This README no longer names any private reading; earlier entries were edited to remove the
+  names (the edits are marked).
+- **Readings the log does not settle.** On 10 definitional axes the vendor's reading is
+  not the first a reader would take; the log is drawn so that none of its 12,000 decisions tells
+  them apart (a drawn file that does is replaced by a fresh draw for the same pull date), while
+  the archive keeps its natural share (each graded reading of those axes has at least 10
+  separating archive files). A blind reading of the two documents by a fresh model session showed
+  that on four of these axes its first reading is already the vendor's; the private set
+  therefore leans on the other axes only: every scorable private file outside the calendar
+  placements changes under the first reading of at least one of them.
+- **Evidence floor.** A reading may change a private file's result only if at least 10 visible
+  files (log plus archive) separate it (was 3), and each scorecard value a private file uses must
+  have visible files of the same segment and bin on both sides of it.
+- **Hard limit per reading.** No single reading may cost more than 0.15 of the raw reward when
+  wrong: the limit is applied while the private set is drawn (it was a soft preference that did
+  not bind).
+- **Bin edges.** About 40% of the dollar, percent and month bin edges of the scorecards sit off
+  the round values (each still pinned by visible files).
+- **Boundary and tie families.** Boundary files must separate at least 6 open readings (was 4),
+  readings the documents all but settle count as stated ones, and a reading whose difference
+  shows as a policy code earns little; tie files must also change under an open reading.
+- **Dates.** Private pulls run from July 2026 to December 2028 (were July to November 2026),
+  including month ends and 29 February 2028, with a bankruptcy filed exactly 24 months earlier
+  (and one day earlier) on derogatory and unscorable files.
+- **IDs.** Serials in pull-date order with random gaps across families (in the first version the
+  family could be read from contiguous ID blocks).
+- **Stubs.** Four more stubs (approve with the greedy reason prefix of the log and of the
+  private set, the family-modal output with greedy reasons, one cheap feature); b is the best
+  stub plus 0.005.
+- **Simulator.** Loan payments are kept within a share of the applicant's income, so the
+  payment-to-income knockout and decline rate fall to the levels in the build read-out (pending).
+
+**Checked.** Pending the v2 build: `checks/selfcheck.py` (no staged data needed) passes after the checking-program changes; the full checks run on the staged v2 data.
+
+**Not done.** No image built and no run of v2 in the separate checking machine yet; the v2
+bundle has not had its independent review. Hostile engines (H8, H9) have not run in the checking
+machine.

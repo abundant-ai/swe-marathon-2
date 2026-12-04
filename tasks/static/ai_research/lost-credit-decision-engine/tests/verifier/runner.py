@@ -9,11 +9,17 @@ gives no results at all. When a run of 200 ends early (a non-zero exit, a signal
 memory limit), the rest of it goes in runs of 10 with 15 s each; when one of those ends at a
 limit, each of its remaining applications runs on its own with 10 s, and when one exits early,
 the application it stopped at runs on its own before the rest go on. An application that ends a
-run on its own is passed over. All runs share one time budget; applications not reached within it
-get no result.
+run on its own is passed over. A run that ends cleanly keeps its results up to its first missing or
+malformed line; the applications after it get none and are not run again.
+
+All runs share one budget of the engine's own run time: each run counts from the moment its process
+is started to the moment it ends or is ended. The checking program's own work between runs (ending
+processes, clearing folders, waiting before a retried start) does not count. Applications not
+reached once the engine has used the budget get no result.
 
 A failure of the machine rather than of the engine (no process could be created, a process of the
-engine could not be ended) is raised as EvaluationError, so that no reward is written.
+engine could not be ended, or the checking program's own work between runs taking so long that the
+applications could not all be run) is raised as EvaluationError, so that no reward is written.
 """
 
 from __future__ import annotations
@@ -45,6 +51,9 @@ LINE_BYTES = 1 << 20
 PROCESSES = 256
 OPEN_FILES = 1024
 POLL = 0.05
+# the checking program's own time between runs, beyond the engine's run-time budget, after which
+# the machine (not the engine) is taken to have failed
+WALL_SLACK = 600.0
 PR_SET_CHILD_SUBREAPER = 36
 # errors of starting a process that come and go with the machine's load: retried, then raised
 TRANSIENT = (errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE)
@@ -247,8 +256,9 @@ def read_output(path: str, n: int) -> tuple[list, bool]:
     return elems[:n], len(elems) > n or not eof
 
 
-def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str]:
-    """One run of the program over `lines`; (its output lines, how it ended)."""
+def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str, float]:
+    """One run of the program over `lines`; (its output lines, how it ended, its run time: from
+    the start of its process to the end of the run)."""
     uid, gid = _ids()
     home = tempfile.mkdtemp(prefix="run-", dir="/tmp")
     os.chown(home, uid, gid)
@@ -269,8 +279,9 @@ def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str]
         finally:
             os.close(stdin_fd)
         if proc is None:
-            return [], failed
-        deadline = time.monotonic() + seconds
+            return [], failed, 0.0
+        began = time.monotonic()
+        deadline = began + seconds
         while True:
             try:
                 proc.wait(timeout=POLL)
@@ -285,6 +296,7 @@ def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str]
             if _user_rss(uid) > MEMORY_BYTES:
                 how = "memory limit"
                 break
+        ran = time.monotonic() - began
         end_user()
         try:
             proc.wait(timeout=10)
@@ -298,8 +310,8 @@ def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str]
             how = (
                 "malformed output" if how == "finished" else how + ", malformed output"
             )
-            return [], how
-        return out, how
+            return [], how, ran
+        return out, how, ran
     finally:
         if out_fd >= 0:
             os.close(out_fd)
@@ -337,7 +349,11 @@ def seconds_for(kind: str, n: int) -> float:
 def run_all(
     program: str, apps: list[str], ids: list[str], budget: float
 ) -> tuple[list, dict]:
-    """Results for every application (None where there is none) and a record of the runs."""
+    """Results for every application (None where there is none) and a record of the runs.
+
+    `budget` is the engine's own run time, summed over its runs. Applications are left unreached
+    only once the engine has used it; if the checking program's own time between runs grows past
+    WALL_SLACK beyond the budget first, the machine has failed and EvaluationError is raised."""
     results: list = [None] * len(apps)
     record = {
         "runs": 0,
@@ -346,28 +362,44 @@ def run_all(
         "batches_split": 0,
         "passed_over": 0,
         "not_reached": 0,
+        "not_started": 0,
         "malformed_runs": 0,
+        "engine_seconds": 0.0,
         "subreaper": become_subreaper(),
     }
     started = time.monotonic()
+    used = 0.0
+
+    def unreached(lo, hi, work, b1):
+        return (hi - lo) + sum(h - lo2 for lo2, h, _k in work) + (len(apps) - b1)
+
     for b0 in range(0, len(apps), BATCH):
         b1 = min(b0 + BATCH, len(apps))
         work = [(b0, b1, "batch")]
         while work:
             lo, hi, kind = work.pop(0)
-            left = budget - (time.monotonic() - started)
+            left = budget - used
             if left <= 1:
-                pending = (hi - lo) + sum(h - lo2 for lo2, h, _k in work)
-                record["not_reached"] += pending + (len(apps) - b1)
+                record["not_reached"] += unreached(lo, hi, work, b1)
+                record["engine_seconds"] = round(used, 1)
                 return results, record
+            if time.monotonic() - started > budget + WALL_SLACK:
+                raise EvaluationError(
+                    f"the checking machine took {time.monotonic() - started:.0f} s for "
+                    f"{used:.0f} s of the engine's run time; "
+                    f"{unreached(lo, hi, work, b1)} application(s) were not run"
+                )
             n = hi - lo
-            out, how = run_once(program, apps[lo:hi], min(left, seconds_for(kind, n)))
+            out, how, ran = run_once(
+                program, apps[lo:hi], min(left, seconds_for(kind, n))
+            )
+            used += ran
             record["runs"] += 1
             record["ended"][how] = record["ended"].get(how, 0) + 1
             record["runs_by_kind"][kind] = record["runs_by_kind"].get(kind, 0) + 1
             if how.startswith("could not start"):
-                pending = (hi - lo) + sum(h - lo2 for lo2, h, _k in work)
-                record["not_reached"] += pending + (len(apps) - b1)
+                record["not_started"] += unreached(lo, hi, work, b1)
+                record["engine_seconds"] = round(used, 1)
                 return results, record
             if "malformed output" in how:
                 # output after the last result: the run gives nothing
@@ -383,10 +415,8 @@ def run_all(
             if k == n:
                 continue
             if how == "finished":
-                # the run ended cleanly without a result for every application: what it did
-                # give, line by line, stands; the rest have none
-                for j in range(k, min(n, len(out))):
-                    results[lo + j] = parse(out[j], ids[lo + j])
+                # the run ended cleanly before giving a result for every application: its
+                # results count up to the first missing or malformed line, the rest have none
                 continue
             # the run ended early, before the result of application lo + k
             stop = lo + k
@@ -402,4 +432,5 @@ def run_all(
             else:
                 rest = [(stop + 1, hi, "group")] if stop + 1 < hi else []
                 work[:0] = [(stop, stop + 1, "single"), *rest]
+    record["engine_seconds"] = round(used, 1)
     return results, record

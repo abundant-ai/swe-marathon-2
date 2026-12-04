@@ -50,8 +50,9 @@ A folder `/app/engine` holding a Python program `/app/engine/decide`, which is r
   `file-format.md`, and writes one JSON line per application on standard output, in input
   order, and nothing else on standard output:
   `{"application_id": "...", "decision": "approve" | "refer" | "decline", "score": <integer> or null, "line": <integer>, "reasons": [<up to four codes, in order>]}`
-- `score` and `line` are JSON integers (562, not 562.0). Each reason is a string written exactly
-  as in the reason table of `model-2019.md` (for example "01" or "K3").
+- Each line has exactly these five keys. `score` and `line` are JSON integers (562, not 562.0).
+  Each reason is a string written exactly as in the reason table of `model-2019.md` (for
+  example "01" or "K3").
 - The machine it runs on has no network. There, `/app/engine` is read-only and owned by another
   user; the working directory, which is also `$TMPDIR` and `$HOME`, is a fresh folder it may
   write in; the documents, the log, the archive and the retro-score service are not present. It
@@ -64,7 +65,8 @@ A folder `/app/engine` holding a Python program `/app/engine/decide`, which is r
   applications go 10 at a time with 15 seconds each, and then, where needed, one at a time
   with 10 seconds. The results a run writes before it ends count, up to the first missing or
   malformed line; a run that writes more lines than it was given applications (one final
-  newline aside) counts for nothing. All the runs together have 6,000 seconds.
+  newline aside) counts for nothing. All the runs together have 6,000 seconds of running time,
+  counted from the start of each run to its end.
 - `/app/engine` is copied as it stands when your work ends. Regular files, directories and links
   to regular files inside `/app/engine` are kept. Links to directories, links that lead outside
   the folder or to nothing, pipes, sockets and devices, names that are not UTF-8, anything with
@@ -77,7 +79,8 @@ A folder `/app/engine` holding a Python program `/app/engine/decide`, which is r
 The engine decides applications whose bureau files are pulled from July 2026 on. For every
 application the bureau can return, it must give the result the vendor's engine gives, not only
 for the kinds of file that are common in the log. Compared with the log, a larger share of the
-applications it will decide are derogatory files, or have dates and amounts at or next to the
-edges of the model's windows and thresholds.
+applications it will decide are derogatory files, have dates and amounts at or next to the edges
+of the model's windows and thresholds, or turn on choices of the configuration that no logged
+decision shows.
 
 Keep `/app/engine/decide` runnable.
