@@ -1039,3 +1039,40 @@ Consequence: the two `codex` debugging trials (`-0`, `-1`) run on version 1
 and will hit the same defect at scoring, so their reward will be 0 whatever
 the agent wrote. Their agent logs are still useful; the scored debugging run
 has to be repeated on the fixed version.
+
+### 2026-12-04
+
+Anchors measured so far, one seed, from the `v2` reference trials (result
+files under `experiment/oddish/v2/`, merged by
+`scripts/collect_references.py`). `nop` on the fixed version (`-8`): 0.0.
+
+| Stream | Set | Plasticity floor | Plasticity ceiling | Gap | Retention floor | Retention ceiling | Adam `observe` seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `mnist-permuted` | example | 0.768 | 0.819 | 0.051 | 0.160 | 0.651 | 385 |
+| `cifar10-incremental` | example | 0.564 | 0.712 | 0.148 | 0.000 | 0.532 | 9 |
+| `cifar10-class-pairs` | example | 0.690 | 0.758 | 0.068 | none | none | 146 |
+| `fashion-permuted` | hidden | 0.689 | 0.707 | 0.018 | 0.199 | 0.663 | 296 |
+| `cifar100-five-plus-one` | hidden | 0.333 | 0.516 | 0.183 | 0.006 | 0.337 | 36 |
+| `tiny32-class-pairs` | hidden | 0.673 | 0.750 | 0.077 | none | none | 98 |
+
+Findings:
+
+- Every stream has a floor below its ceiling, and the retention gaps are
+  wide (0.33 to 0.53).
+- The plasticity gap of `fashion-permuted` is 0.018. That is too narrow to
+  score: seed noise of the same size would swing the normalised value
+  across most of its range. Plain Adam at 1e-3 does decline there (0.712 in
+  the first fifth, 0.668 in the last), but slowly, and at 1e-4 it does not
+  decline at all within 400 tasks.
+- On both class-pair streams Adam at 1e-3 collapses to chance in the last
+  fifth (0.51 and 0.50), while at 1e-4 it holds and even improves. The floor
+  takes the better step size, which is why those gaps are about 0.07.
+- Whole reference trials took 4 minutes to 99 minutes; most of that is the
+  joint training and the second step size, not the Adam pass.
+
+Open decision: what to do about the narrow plasticity gap on permuted
+streams. Options are a longer stream, a floor at the single published step
+size, or scoring permuted streams mainly on retention. Not decided.
+
+Still running: the five random-label trials for anchors, `tiny-five-plus-one`,
+and the four random-label baseline reproductions.
