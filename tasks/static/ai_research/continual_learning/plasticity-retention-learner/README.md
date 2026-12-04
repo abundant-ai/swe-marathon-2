@@ -1725,3 +1725,11 @@ version 12. Cancelled trials -29 and -30 (deepseek agents on version 7,
 -45 (Oddish's own trial on version 11). Oddish shows them as failed.
 Finished results of earlier versions are kept. Running: -48 and the nine
 candidate tasks.
+
+### 2026-12-04 (twenty-ninth entry)
+
+Author decision: "there are too many experiments, only keep 1. ref 2. cbp".
+Cancelled the candidate tasks `ref-fast`, `cbp-replay`, `ref-cbp`,
+`ref-layernorm`, `ref-mask`, `ref-mask-layernorm` and `ref-mask-cbp`, and
+trial -48 (the bundled reference solution on version 12, the same method as
+`ref`). Running: `…-c11-ref` and `…-c11-cbp`.
