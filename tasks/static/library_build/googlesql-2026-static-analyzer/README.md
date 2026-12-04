@@ -121,9 +121,9 @@ network). `metrics.json` also records whether the 2 GB data limit and the memory
 | Harbor's tar transfer of special files | Collect hook neutralises links, FIFOs and sockets and records a manifest | GREEN |
 | A file with a free message part is matched loosely | Only two forms have a free part, stated in `MESSAGES.md` | GREEN |
 | The reference solution's binary is opaque | `solution/` holds the official release build plus a readable wrapper; `ATTRIBUTION.txt` gives the release URL, both digests and the tag commit of its readable source; the source itself is not vendored (it can be, if the audit asks for it) | YELLOW / UNASSESSED (platform audit) |
-| The gold was recorded with the macOS build; the oracle runs the Linux build | The reference wrapper must reproduce the 92 recorded example results or `solve.sh` fails; the first oracle runs on the platform compare all 5,180 statements, and any difference regenerates the gold from the Linux build | YELLOW / UNASSESSED until those runs |
+| The gold was recorded with the macOS build; the oracle runs the Linux build | The reference wrapper must reproduce the 92 recorded example results or `solve.sh` fails; the first two platform runs of the reference (Linux build) matched all 5,180 graded statements | GREEN |
 
-Highest unresolved severity: YELLOW (the opaque reference binary; the Linux build's agreement with the macOS gold).
+Highest unresolved severity: YELLOW (the opaque reference binary).
 
 ## Where things are
 
@@ -249,3 +249,11 @@ are still to come.
   inside a folder is listed after it and still checked), and the untouched working image already holds an empty
   `/app/analyzer/bin/`, so an empty delivery could otherwise have produced no result instead of 0.
   `checks/test_delivery.py` covers it. Scoring is unchanged.
+- First platform runs: the reference scored 1.0 twice (every family, all 5,180 statements: the Linux build agrees with
+  the macOS recordings, and every one of the 156 runs exited 0 well inside its limits); an empty delivery scored 0.0
+  twice. `score_raw.json` was written beside each reward and agrees with it (1.0 and 0.0). The grading machine gave
+  no IPC or network namespaces and no writable memory cgroup, so `metrics.json` records `namespaces: false`,
+  `data_limit: true` and `memory_enforcement: "sampled"`: each run is still held to 2 GB of data by `prlimit` and
+  to 2 GB of resident memory by sampling, runs never share a writable path, and the image has no network, so this
+  should change no score. The v2 note above asked for all three to read true before any model run; that note is
+  not met as written, and whether this reading is enough is left to a recorded decision before model runs.
