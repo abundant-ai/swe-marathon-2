@@ -1602,3 +1602,40 @@ Local check before submitting: `cbp`, `ref-mask-cbp` and
 `cifar10-incremental` on a CPU with a reload every five saves, without
 error and inside the checkpoint allowance. Not done: no hyperparameter was
 tuned; one seed each; results pending.
+
+### 2026-12-04 (twenty-fifth entry)
+
+Results on version 8 (three hidden streams, raw score as reward). One GPU
+run each; `P` is plasticity, `R` retention, seconds are time in `observe`.
+
+| Trial | Learner | `fashion-permuted` (limit 1800 s) | `cifar100-random-label` (limit 5400 s) | `tiny-five-plus-one` (limit 1800 s) | Reward |
+| --- | --- | --- | --- | --- | --- |
+| -36 | codex #1 (re-grade) | P 0.759, R 0.566, score 0.655, 843 s | P 0.932, score 0.932, 1522 s | P 0.203, R 0.017, score 0.058, 402 s | 0.329 |
+| -35 | reference solution | out of time; score 0 | out of time; score 0 | P 0.817, R 0.032, score 0.161, 484 s | 0 |
+| -37 | codex #3 (re-grade) | out of time; score 0 | out of time; score 0 | P 0.301, R 0.032, score 0.098, 548 s | 0 |
+| -38 | deepseek #1 (re-grade) | out of time; score 0 | out of time; score 0 | P 0.765, R 0.022, score 0.129, 923 s | 0 |
+
+Also finished: trial -26, codex #2 on version 7, reward 0.531
+(`cifar100-five-plus-one`: P 0.406, R 0.145, raw 0.243).
+
+Reading:
+
+- The speed-up of entry twenty-one was not enough. The reference solution
+  needs 484 s on `tiny-five-plus-one` where plain Adam needs 127 s, a factor
+  of 3.8. The limits of the two long streams allow 6.1 times plain Adam
+  (`fashion-permuted`, 296 s) and 3.1 times (`cifar100-random-label`,
+  1725 s). All three learners that replay stored examples ran out of time on
+  both; the one learner without replay fit.
+- The limits are uneven: 7.2 ms per batch on `fashion-permuted`, 8 ms on
+  `cifar100-random-label`, 38 ms on `tiny-five-plus-one`.
+- Retention on the 60-task class-incremental stream is 0.02 to 0.03 for
+  every learner, the reference solution included.
+
+Action: the eight candidate runs of entry twenty-four use the same limits,
+so most of them will also run out of time. Resubmitted them, plus `ref-fast`
+(pull applied every fourth step at four times the strength, replay every
+second step), as tasks `…-long-<name>` with limits of 7200 s, 18000 s and
+3600 s and a 12-hour evaluation limit. These runs give each method's score
+and its real time, apart from the question of what the limits should be.
+Not decided: whether to raise the limits, shorten the two long streams, or
+both.
