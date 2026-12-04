@@ -1,6 +1,6 @@
-# Step 6 - gradients of COSMO-solvated PM7 (`1SCF GRAD EPS=`)
+# Reference solver notes (PM7, FORCE, proteins, input formats, COSMO and its gradients, d-orbital elements)
 
-Continues `NOTES5.md` (cavity, SCF, bit-level tie emulation are unchanged).  Changes:
+The COSMO notes below cover the cavity, the SCF and the bit-level tie emulation; the gradient part changes:
 
 | file | change |
 |---|---|
@@ -8,9 +8,9 @@ Continues `NOTES5.md` (cavity, SCF, bit-level tie emulation are unchanged).  Cha
 | `pm7/driver.py` | `single_point_cosmo` adds `gradients` when `GRAD` is present |
 | `run.py` | `kind` is `"cosmograd"` for EPS+GRAD jobs |
 
-Jobs without `EPS=` and EPS jobs without `GRAD` give byte-identical `out.json` (32 jobs compared with the finished step-5 solver:
+Jobs without `EPS=` and EPS jobs without `GRAD` give byte-identical `out.json` (32 jobs compared with the energy-only path:
 single points with GRAD/UHF/charge, optimisation, FORCE, Z-matrix, dummy atoms, 14 EPS jobs; `w4/`).  The energy of a job is
-the same with and without `GRAD` in the original, so all step-5 quantities are unchanged.
+the same with and without `GRAD` in the original, so all energy-only COSMO quantities are unchanged.
 
 ## How the original builds the gradient (compfg -> deriv -> dcart)
 
@@ -42,7 +42,7 @@ the same with and without `GRAD` in the original, so all step-5 quantities are u
 Test sets in `g/`: a (89: all small molecules of steps 1/2 perturbed, EPS 2-80, ions, UHF doublets/triplets, 30 complexes 15-30 atoms),
 b (95, other seed), c and d (2 x 54: trimers up to 45 atoms, tight and compressed complexes), e (24: four ~80-atom clusters, ten
 24-45-atom tetramers, tiny systems Cl-, Br-, HCl, N2, CO2, HCN, CS2, F2, exactly symmetric benzene); every input has `GRAD`, references
-are the `GRADIENTS` and the step-5 quantities from the AUX of the original run (`w2/run_ref.py`).  316 generated inputs + 4 examples.
+are the `GRADIENTS` and the energy-only COSMO quantities from the AUX of the original run.  316 generated inputs + 4 examples.
 
 | quantity | tolerance | worst error | case |
 |---|---|---|---|
@@ -63,7 +63,7 @@ Runtime (Python start included): 0.3-0.6 s up to ~15 atoms, ~1.1 s for 24 atoms,
 * Single-atom jobs: the original writes no `GRADIENTS` entry; the solver writes `[0,0,0]`.
 * `GRAD` with Z-matrix input (internal-coordinate gradients), PRECISE variants beyond what `cartesian_gradient` already did, EPS with
   optimisation / FORCE / PDB / MOZYME are not implemented or tested.  EPS+GRAD+PRECISE only differs by the DCART stencil (not compared against the original).
-* The gradient inherits the step-5 bit-level cavity emulation; a different build of the original (no FMA) could change a tie in the
+* The gradient inherits the bit-level cavity emulation of the energy path; a different build of the original (no FMA) could change a tie in the
   surface and thereby the charges at the 1e-3 level for rare H-rich geometries; the gradient formula itself does not depend on it
   (the gradient is continuous in the cavity, see the "smooth" check of the task: 1e-6 A noise changes components by ~2e-3..6e-3).
 
@@ -87,6 +87,6 @@ Not ported: the fallback convergers (Pulay, Camp-King, shift 10) that the origin
 Molecules for which it prints "ALL CONVERGERS ARE NOW FORCED ON" (for example AlCl3, Fe(CO)5, Cr(CO)6, Mo(CO)6) fail here, and
 their reference is not reproducible by rotating the input, so they are not part of the task.  FORCE and COSMO are not tested
 with these elements.
-Accuracy against the original on the 6 visible + 37 hidden references (and about 100 scratch jobs during development): heat <= 1.3e-6
+Accuracy against the original on the 6 visible + 37 hidden references: heat <= 1.3e-6
 kcal/mol, gradients <= 5.4e-7, charges <= 1.8e-9, IP <= 2.6e-9 eV, dipole <= 1.5e-7 D, optimized interatomic distances <= 2.3e-8 A;
 runtime 0.1-3.7 s per job (median 0.2 s), including the optimizations.

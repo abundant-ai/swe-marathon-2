@@ -23,7 +23,7 @@ GOOD = "import json, sys\nv = json.loads(open(sys.argv[1]).read().splitlines()[2
 CRASH = "raise SystemExit(3)\n"
 
 
-def make_refs(root, hidden=2, visible=1):
+def make_refs(root, hidden=2, visible=1, aux=False):
     for step, group, n in (("step1", "hidden", hidden), ("step1", "visible", visible)):
         for i in range(n):
             d = root / step / group / f"case{group}{i}"
@@ -33,9 +33,11 @@ def make_refs(root, hidden=2, visible=1):
                 f"PM7 1SCF\n{name}\nanswer: {json.dumps(ANSWER)}\n"
             )
             (d / f"{name}.json").write_text(json.dumps({"kind": "sp", **ANSWER}))
+            if aux:  # the original program's AUX file holds the answers; it must never reach the solver
+                (d / f"{name}.aux").write_text(json.dumps(ANSWER))
 
 
-def run(tmp_path, solver_src, **kw):
+def run(tmp_path, solver_src, extra=(), **kw):
     refs = tmp_path / "refs"
     make_refs(refs, **kw)
     solver = tmp_path / "solver"
@@ -44,7 +46,17 @@ def run(tmp_path, solver_src, **kw):
         (solver / "run.py").write_text(solver_src)
     out = tmp_path / "reward.json"
     verify_core.main(
-        ["--step", "1", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+        [
+            "--step",
+            "1",
+            "--solver",
+            str(solver),
+            "--refs",
+            str(refs),
+            "--out",
+            str(out),
+            *extra,
+        ]
     )
     return json.loads(out.read_text())
 
@@ -181,3 +193,61 @@ def test_d_area_has_its_own_tolerances(tmp_path):
     assert _d_area_reward(tmp_path / "b", "sp", 5e-4) == 0.0
     assert _d_area_reward(tmp_path / "c", "dsp", 2e-3) == 0.0
     assert verify_core.DOPT["geometry"] == verify_core.OPT["geometry"]
+
+
+def with_output(heat="v['heat_of_formation']", extra=""):
+    return GOOD.replace(
+        "json.dump(v,", f"v['heat_of_formation'] = {heat}\n{extra}json.dump(v,"
+    )
+
+
+def test_reference_files_are_not_staged_next_to_the_input(tmp_path):
+    peek = GOOD.replace(
+        "json.dump(v,",
+        "import os\nif any(f.endswith(('.aux', '.json')) and f != sys.argv[2] for f in os.listdir('.')): raise SystemExit(5)\njson.dump(v,",
+    )
+    assert run(tmp_path, peek, aux=True)["reward"] == 1.0
+
+
+def test_correct_output_followed_by_a_crash_fails(tmp_path):
+    assert run(tmp_path, GOOD + "raise SystemExit(7)\n")["reward"] == 0.0
+
+
+def test_output_with_wrong_types_fails(tmp_path):
+    as_string = with_output(heat="str(v['heat_of_formation'])")
+    nested = with_output(extra="v['gradients'] = [[0.1], [0.2]]\n")
+    assert run(tmp_path, as_string)["reward"] == 0.0
+    assert run(tmp_path / "n", nested)["reward"] == 0.0
+
+
+def test_published_limit_is_inclusive(tmp_path):
+    on_the_limit = with_output(heat="v['heat_of_formation'] + 0.0001")
+    past_the_limit = with_output(heat="v['heat_of_formation'] + 0.0001001")
+    assert run(tmp_path, on_the_limit)["reward"] == 1.0
+    assert run(tmp_path / "p", past_the_limit)["reward"] == 0.0
+
+
+def test_wrong_number_of_hidden_cases_is_a_harness_error(tmp_path):
+    refs = tmp_path / "refs"
+    make_refs(refs, hidden=2)
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(GOOD)
+    out = tmp_path / "reward.json"
+    with pytest.raises(SystemExit) as stop:
+        verify_core.main(
+            [
+                "--step",
+                "1",
+                "--solver",
+                str(solver),
+                "--refs",
+                str(refs),
+                "--out",
+                str(out),
+                "--expected-hidden",
+                "3",
+            ]
+        )
+    assert stop.value.code == 3
+    assert not out.exists()

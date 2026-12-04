@@ -20,5 +20,7 @@ verify_core.main(
         "/logs/verifier/reward.json",
         "--reward-mode",
         "mean",
+        "--expected-hidden",
+        "35,32,5,75,34,34,37",
     ]
 )

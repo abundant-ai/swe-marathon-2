@@ -1,4 +1,4 @@
-# Verifier image. Build context: this folder as staged by scripts/package_task.py (adds private/).
+# Verifier image. Build context: this folder plus the references in private/.
 FROM python:3.11-slim
 # Same tools as the agent image (environment/Dockerfile).
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libgomp1 make \

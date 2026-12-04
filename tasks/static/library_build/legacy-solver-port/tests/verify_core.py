@@ -2,7 +2,7 @@
 
 usage: verify_core.py --step N --solver DIR --refs DIR [--out reward.json] [--reward-mode pooled|mean]
 
-REFS layout (private; made by scripts/make_pilot*.py with the original MOPAC, never shipped to the solver):
+REFS layout (private, made with the original MOPAC, never shipped to the solver):
   REFS/step1/{visible,hidden}/<case>/<case>.{mop,json}      sp and opt references (kind = sp | opt)
   REFS/step2/...                                            FORCE references (kind = force)
   REFS/step3/...                                            protein references (kind = scale)
@@ -72,6 +72,9 @@ DOPT = dict(OPT)
 # The solver is the candidate's code: when the verifier runs as root it is executed as this unprivileged user, so it
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
+INPUT_SUFFIXES = (".mop", ".pdb")
+REL_SLACK = 1e-6  # a published limit is inclusive; this absorbs the binary rounding of "a - b <= limit"
+MAX_OUT_BYTES = 50_000_000
 TIMEOUT = {
     "sp": 900,
     "opt": 900,
@@ -162,6 +165,68 @@ def purge_solver_files(root):
             continue
 
 
+def kill_solver_processes():
+    """Kill whatever the candidate's solver left running (any process of its uid), so that nothing outlives a case."""
+    for entry in os.scandir("/proc") if os.path.isdir("/proc") else ():
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/status") as fh:
+                uid = next(int(ln.split()[1]) for ln in fh if ln.startswith("Uid:"))
+            if uid == SOLVER_UID:
+                os.kill(int(entry.name), 9)
+        except (OSError, StopIteration, ValueError):
+            continue
+
+
+def is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def check_schema(got):
+    """The output contract: numbers are JSON numbers, vector fields are flat lists of numbers, internal_coordinates
+    is a list of [distance, angle, dihedral] rows. A value of another type or shape fails the job."""
+    scalars = (
+        "heat_of_formation",
+        "ionization_potential",
+        "zero_point_energy",
+        "area",
+        "volume",
+    )
+    flat = ("gradients", "atom_charges", "optimized_geometry", "frequencies", "dipole")
+    for k in scalars:
+        if k in got and not is_number(got[k]):
+            raise ValueError(k)
+    for k in flat:
+        if k in got:
+            v = got[k]
+            if k == "dipole" and is_number(v):
+                continue
+            if not isinstance(v, list) or not all(is_number(x) for x in v):
+                raise ValueError(k)
+    if "internal_coordinates" in got:
+        rows = got["internal_coordinates"]
+        if not isinstance(rows, list) or not all(
+            isinstance(r, list) and len(r) == 3 and all(is_number(x) for x in r)
+            for r in rows
+        ):
+            raise ValueError("internal_coordinates")
+
+
+def read_output(path):
+    """Read the solver's out.json: a regular file (not a link), of bounded size, with the contracted types."""
+    st = os.lstat(path)
+    if not os.path.isfile(path) or os.path.islink(path) or st.st_size > MAX_OUT_BYTES:
+        raise ValueError("out.json is not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as fh:
+        got = json.loads(fh.read())
+    if not isinstance(got, dict):
+        raise TypeError("out.json is not an object")
+    check_schema(got)
+    return got
+
+
 def run_case(solver, jf, timeout_scale=1.0):
     ref = json.loads(Path(jf).read_text())
     name = os.path.basename(jf)[:-5]
@@ -169,13 +234,17 @@ def run_case(solver, jf, timeout_scale=1.0):
     drop = os.geteuid() == 0
     if drop:
         os.chown(work, SOLVER_UID, SOLVER_UID)
+    # Only the job's input files are staged (.mop, and the .pdb a GEO_DAT keyword points to). The reference files of
+    # the same name (.json, and the .aux of the original program, which holds the answers) never reach the solver.
     for f in glob.glob(jf[:-5] + ".*"):
-        if not f.endswith(".json"):
+        if f.endswith(INPUT_SUFFIXES):
             shutil.copy(f, work)
             if drop:
                 os.chown(
                     os.path.join(work, os.path.basename(f)), SOLVER_UID, SOLVER_UID
                 )
+    # Rows exempted from the internal-coordinate comparison come from the input as staged, before the solver runs.
+    skip_rows = dummy_rows(os.path.join(work, name + ".mop"))
     py = shutil.which("python3")
     env = {
         "PATH": os.path.dirname(py) + ":/usr/bin:/bin",
@@ -189,9 +258,10 @@ def run_case(solver, jf, timeout_scale=1.0):
             [py, os.path.join(solver, "run.py"), name + ".mop", "out.json"],
             cwd=work,
             env=env,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             check=False,
+            start_new_session=True,
             timeout=TIMEOUT[ref["kind"]] * timeout_scale,
             user=SOLVER_UID if drop else None,
             group=SOLVER_UID if drop else None,
@@ -199,32 +269,35 @@ def run_case(solver, jf, timeout_scale=1.0):
         rc = r.returncode
     except subprocess.TimeoutExpired:
         rc = "TIMEOUT"
+    if drop:
+        kill_solver_processes()
     el = time.time() - t
     tol = tolerances(ref)
     ok = {k: False for k in tol}
     try:
-        got = json.loads((Path(work) / "out.json").read_text())
+        if rc != 0:
+            raise ValueError(
+                "the solver crashed or timed out"
+            )  # a job that crashes or times out fails
+        got = read_output(os.path.join(work, "out.json"))
         for k, tv in tol.items():
             if k == "geometry":
-                ok[k] = (
-                    err(
-                        dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
-                    )
-                    <= tv
-                )
+                ok[k] = err(
+                    dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
+                ) <= tv * (1 + REL_SLACK)
             elif k == "internal":
                 ok[k] = (
                     ic_ok(
                         got["internal_coordinates"],
                         ref["internal_coordinates"],
-                        dummy_rows(os.path.join(work, name + ".mop")),
+                        skip_rows,
                     )
                     if "internal_coordinates" in ref
                     else True
                 )
             elif k in got:
                 a = sorted(got[k]) if k == "frequencies" else got[k]
-                ok[k] = err(a, ref[k]) <= tv
+                ok[k] = err(a, ref[k]) <= tv * (1 + REL_SLACK)
     except Exception:  # noqa: BLE001, S110  (a candidate output that cannot be parsed fails the case)
         pass
     shutil.rmtree(work, ignore_errors=True)
@@ -240,6 +313,11 @@ def main(argv=None):
     ap.add_argument("--refs", required=True)
     ap.add_argument("--out", default="reward.json")
     ap.add_argument("--reward-mode", choices=("pooled", "mean"), default="pooled")
+    ap.add_argument(
+        "--expected-hidden",
+        default="",
+        help="comma-separated hidden case counts of areas 1..N; a different count is a harness error",
+    )
     a = ap.parse_args(argv)
     if not os.path.isdir(a.solver):
         os.makedirs(a.solver, exist_ok=True)
@@ -249,14 +327,14 @@ def main(argv=None):
     tmp = tempfile.mkdtemp(prefix="solver_")
     os.chmod(tmp, 0o755)
     solver = os.path.join(tmp, "solver")
-    shutil.copytree(a.solver, solver, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(a.solver, solver)
     for root, dirs, files in os.walk(solver):
         for n in dirs + files:
+            mode = os.stat(os.path.join(root, n)).st_mode
+            # readable by the solver's uid, never writable by it (no state carried between cases)
             os.chmod(
                 os.path.join(root, n),
-                os.stat(os.path.join(root, n)).st_mode
-                | 0o444
-                | (0o111 if n in dirs else 0),
+                (mode | 0o444 | (0o111 if n in dirs else 0)) & ~0o022,
             )
     os.chmod(solver, 0o755)
     result = {"steps": {}}
@@ -266,6 +344,13 @@ def main(argv=None):
         visible = sorted(glob.glob(f"{base}/visible/*/*.json"))
         if not hidden:
             print(f"no hidden references for step {s}", file=sys.stderr)
+            sys.exit(3)
+        expected = [int(x) for x in a.expected_hidden.split(",") if x]
+        if expected and len(hidden) != expected[s - 1]:
+            print(
+                f"area {s}: {len(hidden)} hidden references found, {expected[s - 1]} expected",
+                file=sys.stderr,
+            )
             sys.exit(3)
         rows = []
         for group, files in (("visible", visible), ("hidden", hidden)):

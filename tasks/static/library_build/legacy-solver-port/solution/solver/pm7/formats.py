@@ -271,6 +271,6 @@ def optimise_internal(job, zi, tight=2.0e-4):
         "atom_charges": ev.charges.tolist(),
         "ionization_potential": ev.ip,
         "dipole": ev.dipole,
-        "optimized_geometry": xr.tolist(),
+        "optimized_geometry": np.asarray(xr, float).ravel().tolist(),
     }
     return out, xall
