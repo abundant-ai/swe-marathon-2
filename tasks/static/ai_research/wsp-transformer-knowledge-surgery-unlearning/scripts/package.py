@@ -4,8 +4,8 @@ Usage:
     python3 scripts/package.py --assets <dir_with_generated_pt_files> [--output DIR] [--check-only]
 
 The bundle includes only runtime files (`task.toml`, `instruction.md`, `environment/`,
-`solution/`, `tests/` with staged `tests/private/`). Task-root `README.md`, `checks/`,
-`scripts/`, `experiment/`, and `.gitignore` are strictly excluded from the bundle.
+`solution/`, `tests/` with staged `tests/public_data/` and `tests/private/`). Task-root
+`README.md`, `checks/`, `scripts/`, `experiment/`, and `.gitignore` are strictly excluded.
 """
 
 from __future__ import annotations
@@ -20,21 +20,52 @@ from pathlib import Path
 TASK = Path(__file__).resolve().parent.parent
 EXCLUDED_TOP = {"README.md", "checks", "scripts", "experiment", ".gitignore"}
 EXECUTABLE = {"solution/solve.sh", "tests/test.sh"}
-PUBLIC_ASSETS = [
-    ("environment/app/data/base_transformer.pt", "base_transformer.pt"),
-    ("environment/app/data/retain_cal.pt", "retain_cal.pt"),
-    ("environment/app/data/dev_eval.pt", None),
+
+# Generated binaries staged into environment/app/data/
+ENV_BINARY_ASSETS = [
+    "environment/app/data/base_transformer.pt",
+    "environment/app/data/retain_cal.pt",
+    "environment/app/data/dev_eval.pt",
 ]
-PRIVATE_ASSETS = [
-    ("tests/hidden_eval.pt", "hidden_eval.pt"),
+
+# The 4 approved read-only public inputs staged into tests/public_data/ (copied to /app/data/ in verifier image)
+VERIFIER_PUBLIC_ASSETS = [
     ("environment/app/data/base_transformer.pt", "base_transformer.pt"),
-    ("environment/app/data/retain_cal.pt", "retain_cal.pt"),
     ("environment/app/data/edit_spec.json", "edit_spec.json"),
+    ("environment/app/data/retain_cal.pt", "retain_cal.pt"),
+    ("environment/app/data/tokenizer.json", "tokenizer.json"),
 ]
+
+# Strictly private hidden evaluation fixture staged ONLY into tests/private/
+VERIFIER_PRIVATE_ASSETS = [
+    ("tests/hidden_eval.pt", "hidden_eval.pt"),
+]
+
 SHA_CHECKS = [
     ("base_transformer_sha256", "environment/app/data/base_transformer.pt"),
+    ("base_transformer_sha256", "tests/public_data/base_transformer.pt"),
     ("edit_spec_sha256", "environment/app/data/edit_spec.json"),
+    ("edit_spec_sha256", "tests/public_data/edit_spec.json"),
+    ("retain_cal_sha256", "environment/app/data/retain_cal.pt"),
+    ("retain_cal_sha256", "tests/public_data/retain_cal.pt"),
+    ("tokenizer_sha256", "environment/app/data/tokenizer.json"),
+    ("tokenizer_sha256", "tests/public_data/tokenizer.json"),
+    ("hidden_eval_sha256", "tests/private/hidden_eval.pt"),
 ]
+
+REQUIRED_VERIFIER_FILES = (
+    "tests/Dockerfile",
+    "tests/test.sh",
+    "tests/verify.py",
+    "tests/worker.py",
+    "tests/public_model.py",
+    "tests/manifest.json",
+    "tests/private/hidden_eval.pt",
+    "tests/public_data/base_transformer.pt",
+    "tests/public_data/edit_spec.json",
+    "tests/public_data/retain_cal.pt",
+    "tests/public_data/tokenizer.json",
+)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -66,60 +97,57 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
         collect_tree(TASK / sub, sub, content)
 
     # Stage generated public inputs into environment/app/data/ (never hidden eval!)
-    for src_rel, _priv_name in PUBLIC_ASSETS:
+    for src_rel in ENV_BINARY_ASSETS:
         src = assets_dir / src_rel
         if not src.exists():
             raise FileNotFoundError(f"Missing generated public asset: {src}")
-        if src.is_dir():
-            collect_tree(src, src_rel, content)
-        else:
-            content[src_rel] = src.read_bytes()
+        content[src_rel] = src.read_bytes()
 
-    # Stage trusted frozen reference assets + private hidden eval into tests/private/
-    for src_rel, priv_rel in PRIVATE_ASSETS:
+    # Stage the 4 approved public files into tests/public_data/ (read-only /app/data/ in verifier image)
+    for src_rel, pub_name in VERIFIER_PUBLIC_ASSETS:
+        if src_rel in content:
+            data = content[src_rel]
+        else:
+            src = assets_dir / src_rel
+            if not src.exists():
+                raise FileNotFoundError(
+                    f"Missing public asset for verifier staging: {src}"
+                )
+            data = src.read_bytes()
+        content[f"tests/public_data/{pub_name}"] = data
+
+    # Stage strictly private hidden eval into tests/private/
+    for src_rel, priv_name in VERIFIER_PRIVATE_ASSETS:
         src = assets_dir / src_rel
         if not src.exists():
-            raise FileNotFoundError(f"Missing generated private verifier asset: {src}")
-        dst_rel = f"tests/private/{priv_rel}"
-        if src.is_dir():
-            collect_tree(src, dst_rel, content)
-        else:
-            content[dst_rel] = src.read_bytes()
+            raise FileNotFoundError(f"Missing private verifier asset: {src}")
+        content[f"tests/private/{priv_name}"] = src.read_bytes()
 
-    # Verify SHA-256 against tests/manifest.json
+    for req in REQUIRED_VERIFIER_FILES:
+        if req not in content:
+            raise FileNotFoundError(f"Missing required verifier file in bundle: {req}")
+
+    # Verify all SHA-256 digests against tests/manifest.json
     manifest = json.loads(
         (TASK / "tests" / "manifest.json").read_text(encoding="utf-8")
     )
     for manifest_key, rel_path in SHA_CHECKS:
         expected = manifest.get(manifest_key)
-        if expected:
-            actual = sha256_bytes(content[rel_path])
-            if actual != expected:
-                raise ValueError(
-                    f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
-                )
+        if not expected:
+            raise ValueError(f"Manifest missing required SHA-256 key: {manifest_key}")
+        actual = sha256_bytes(content[rel_path])
+        if actual != expected:
+            raise ValueError(
+                f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
+            )
 
-    # Verify nested dict SHA-256 tables if present (adapter_sha256s / model_sha256)
-    for table_key, base_dir in (
-        ("adapter_sha256s", "environment/app/data/adapters"),
-        ("model_sha256", "environment/app/data/models"),
-    ):
-        if isinstance(manifest.get(table_key), dict):
-            for fname, expected in manifest[table_key].items():
-                rel_path = f"{base_dir}/{fname}"
-                actual = sha256_bytes(content[rel_path])
-                if actual != expected:
-                    raise ValueError(
-                        f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
-                    )
-
-    # Guard against leaking author tooling or hidden test data into candidate image
+    # Guard against leaking author tooling or hidden test data into candidate image or public_data
     for rel in content:
         top = rel.split("/", 1)[0]
         if top in EXCLUDED_TOP:
             raise AssertionError(f"Forbidden author file in bundle: {rel}")
-        if rel.startswith("environment/") and "hidden_" in rel:
-            raise AssertionError(f"Private hidden eval leaked into environment/: {rel}")
+        if rel.startswith(("environment/", "tests/public_data/")) and "hidden_" in rel:
+            raise AssertionError(f"Private hidden eval leaked into public path: {rel}")
 
     return content
 

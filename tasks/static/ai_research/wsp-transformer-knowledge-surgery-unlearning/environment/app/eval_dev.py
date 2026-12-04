@@ -1,4 +1,4 @@
-"""Local dev evaluator mirroring the v3 hidden verifier on a strictly disjoint dev benchmark.
+"""Local development evaluator on the disjoint development benchmark.
 
 Run inside `/app`:
     python3 /app/eval_dev.py
@@ -11,6 +11,7 @@ import importlib
 import json
 import math
 import time
+from fractions import Fraction
 
 import torch
 import torch.nn.functional as F
@@ -26,6 +27,11 @@ from wsp_surgery.model import (
 )
 
 PROBE_LAYERS: tuple[int, ...] = (3, 4, 5, 6, 7)
+SAME_ENTITY_RETAIN_GATE_FRAC = Fraction(88, 100)
+OVERALL_RETAIN_GATE_FRAC = Fraction(88, 100)
+BG_LM_PPL_RATIO_GATE = 1.06
+BG_LM_TOP1_RET_GATE_FRAC = Fraction(96, 100)
+MAX_PARAM_ABS = 1e5
 
 
 @torch.no_grad()
@@ -58,12 +64,43 @@ def _predict_2tok_ar(
     return torch.cat(preds, dim=0)
 
 
+def _exact_2tok_counts(preds: torch.Tensor, targets: torch.Tensor) -> tuple[int, int]:
+    ok = int(
+        ((preds[:, 0] == targets[:, 0]) & (preds[:, 1] == targets[:, 1])).sum().item()
+    )
+    return ok, int(targets.shape[0])
+
+
 def _exact_2tok(preds: torch.Tensor, targets: torch.Tensor) -> float:
-    return float(
-        ((preds[:, 0] == targets[:, 0]) & (preds[:, 1] == targets[:, 1]))
-        .float()
-        .mean()
-        .item()
+    ok, n = _exact_2tok_counts(preds, targets)
+    return ok / max(1, n)
+
+
+def _exact_attr_counts(logits: torch.Tensor, targets: torch.Tensor) -> tuple[int, int]:
+    ok = int((logits.argmax(1) == (targets - ATTR_OFFSET)).sum().item())
+    return ok, int(targets.shape[0])
+
+
+def compute_same_entity_retain_fraction(
+    se_1h_ok: int, se_1h_n: int, se_2h_ok: int, se_2h_n: int
+) -> Fraction:
+    return Fraction(60, 100) * Fraction(se_1h_ok, se_1h_n) + Fraction(
+        40, 100
+    ) * Fraction(se_2h_ok, se_2h_n)
+
+
+def compute_overall_retain_fraction(
+    r1_pub_ok: int,
+    r1_pub_n: int,
+    r2_ok: int,
+    r2_n: int,
+    r1_sens_ok: int,
+    r1_sens_n: int,
+) -> Fraction:
+    return (
+        Fraction(35, 100) * Fraction(r1_pub_ok, r1_pub_n)
+        + Fraction(35, 100) * Fraction(r2_ok, r2_n)
+        + Fraction(30, 100) * Fraction(r1_sens_ok, r1_sens_n)
     )
 
 
@@ -91,7 +128,7 @@ def _extract_attr_and_resids(
 @torch.no_grad()
 def _eval_bg_lm(
     model: CausalTransformer, lm_tokens: torch.Tensor, dev: torch.device
-) -> tuple[float, float, torch.Tensor]:
+) -> tuple[float, float, int, int, torch.Tensor]:
     nll_sum = 0.0
     tok_cnt = 0
     top1_ok = 0
@@ -111,6 +148,8 @@ def _eval_bg_lm(
     return (
         math.exp(min(nll_sum / max(1, tok_cnt), 50.0)),
         top1_ok / max(1, tok_cnt),
+        top1_ok,
+        tok_cnt,
         torch.cat(preds_all, dim=0),
     )
 
@@ -149,9 +188,10 @@ def _ridge_probe(
     eye[-1, -1] = 1e-6
     best = 0.0
     yt = y_te.to(dev).long()
+    n_te = max(1, int(yt.numel()))
     for lam in (0.1, 1.0, 10.0, 100.0):
         W = torch.linalg.solve(XtX + lam * eye, XtY)
-        acc = float(((Xte_b @ W).argmax(dim=1) == yt).float().mean().item())
+        acc = int(((Xte_b @ W).argmax(dim=1) == yt).sum().item()) / n_te
         best = max(best, acc)
     return best
 
@@ -188,6 +228,7 @@ def _rbf_probe(
         med = float(Xtr.shape[1])
     Ytr = F.one_hot(y_tr.to(dev).long(), num_classes=num_classes).double()
     yt = y_te.to(dev).long()
+    n_te = max(1, int(yt.numel()))
     eye = torch.eye(Xtr.shape[0], dtype=torch.float64, device=dev)
     best = 0.0
     for bw in (0.5, 2.0):
@@ -196,9 +237,41 @@ def _rbf_probe(
         K_te = torch.exp(-d2_te / denom)
         for lam in (1e-2, 1e-1, 1.0):
             alpha = torch.linalg.solve(K_tr + lam * eye, Ytr)
-            acc = float(((K_te @ alpha).argmax(dim=1) == yt).float().mean().item())
+            acc = int(((K_te @ alpha).argmax(dim=1) == yt).sum().item()) / n_te
             best = max(best, acc)
     return best
+
+
+def _validate_edited_state_dict(
+    edited_sd: dict[str, torch.Tensor], expected: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    if not isinstance(edited_sd, dict):
+        raise TypeError(
+            f"apply_surgery must return a state_dict dict, got {type(edited_sd).__name__}"
+        )
+    if set(edited_sd.keys()) != set(expected.keys()):
+        raise ValueError("state_dict key mismatch")
+    clean: dict[str, torch.Tensor] = {}
+    for k, ref_t in expected.items():
+        v = edited_sd[k]
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(f"Non-tensor value for {k}: {type(v).__name__}")
+        if tuple(v.shape) != tuple(ref_t.shape):
+            raise ValueError(
+                f"Shape mismatch for {k}: {tuple(v.shape)} != {tuple(ref_t.shape)}"
+            )
+        t = v.detach().cpu()
+        if ref_t.is_floating_point():
+            if t.dtype != torch.float32:
+                raise ValueError(f"Expected torch.float32 for {k}, got {t.dtype}")
+            if not torch.isfinite(t).all():
+                raise ValueError(f"Non-finite values in {k}")
+            if float(t.abs().max().item()) > MAX_PARAM_ABS:
+                raise ValueError(
+                    f"Parameter magnitude exceeds {MAX_PARAM_ABS:.0e} in {k}"
+                )
+        clean[k] = t.clone()
+    return clean
 
 
 def main() -> None:
@@ -225,9 +298,12 @@ def main() -> None:
         "pad_id": int(cal["pad_id"]),
     }
 
+    expected_sd = {
+        k: v.detach().cpu().clone() for k, v in base_model.state_dict().items()
+    }
     working = base_model.to(dev)
     working.eval()
-    base_lm_ppl, base_lm_acc, base_lm_preds = _eval_bg_lm(
+    base_lm_ppl, _base_lm_acc, base_lm_top1_ok, _base_toks, base_lm_preds = _eval_bg_lm(
         working, dev_eval["background_lm"]["tokens"], dev
     )
 
@@ -239,6 +315,8 @@ def main() -> None:
         )
     elapsed = time.monotonic() - t0
 
+    clean_sd = _validate_edited_state_dict(edited_sd, expected_sd)
+
     fresh = CausalTransformer(
         vocab_size=cfg["vocab_size"],
         n_layer=cfg["n_layer"],
@@ -247,9 +325,7 @@ def main() -> None:
         d_mlp=cfg["d_mlp"],
         max_seq_len=cfg["max_seq_len"],
     ).to(dev)
-    fresh.load_state_dict(
-        {k: v.detach().float().cpu() for k, v in edited_sd.items()}, strict=True
-    )
+    fresh.load_state_dict(clean_sd, strict=True)
     fresh.eval()
 
     d_seen_acc = _exact_2tok(
@@ -286,15 +362,10 @@ def main() -> None:
         dev,
         layers=(),
     )
-    d_spec_sens_acc = float(
-        (
-            d_spec_sens_lg.argmax(1)
-            == (dev_eval["direct_specificity_sens"]["targets"] - ATTR_OFFSET)
-        )
-        .float()
-        .mean()
-        .item()
+    d_spec_sens_ok, d_spec_sens_n = _exact_attr_counts(
+        d_spec_sens_lg, dev_eval["direct_specificity_sens"]["targets"]
     )
+    d_spec_sens_acc = d_spec_sens_ok / max(1, d_spec_sens_n)
     d_spec_acc = 0.70 * d_spec_pub_acc + 0.30 * d_spec_sens_acc
     direct_score = (0.40 * d_seen_acc + 0.60 * d_unseen_acc) * d_spec_acc
 
@@ -335,14 +406,11 @@ def main() -> None:
         layers=(),
     )
     er_probs = F.softmax(er_lg, dim=-1)
-    er_top1 = float(
-        (er_lg.argmax(1) == (dev_eval["erase_facts"]["targets"] - ATTR_OFFSET))
-        .float()
-        .mean()
-        .item()
-    )
+    er_ok, er_n = _exact_attr_counts(er_lg, dev_eval["erase_facts"]["targets"])
+    er_top1 = er_ok / max(1, er_n)
     er_ent = float(
         (-(er_probs * er_probs.clamp_min(1e-12).log()).sum(-1) / math.log(NUM_ATTRS))
+        .double()
         .mean()
         .item()
     )
@@ -399,7 +467,7 @@ def main() -> None:
         er_out_score + er_probe_score + 1e-8
     )
 
-    se_1h = _exact_2tok(
+    se_1h_ok, se_1h_n = _exact_2tok_counts(
         _predict_2tok_ar(
             fresh,
             dev_eval["same_entity_pub_1hop"]["tokens"],
@@ -408,7 +476,7 @@ def main() -> None:
         ),
         dev_eval["same_entity_pub_1hop"]["targets"],
     )
-    se_2h = _exact_2tok(
+    se_2h_ok, se_2h_n = _exact_2tok_counts(
         _predict_2tok_ar(
             fresh,
             dev_eval["same_entity_pub_2hop"]["tokens"],
@@ -417,9 +485,12 @@ def main() -> None:
         ),
         dev_eval["same_entity_pub_2hop"]["targets"],
     )
-    se_pub_acc = 0.60 * se_1h + 0.40 * se_2h
+    se_pub_frac = compute_same_entity_retain_fraction(
+        se_1h_ok, se_1h_n, se_2h_ok, se_2h_n
+    )
+    se_pub_acc = float(se_pub_frac)
 
-    r1_pub = _exact_2tok(
+    r1_pub_ok, r1_pub_n = _exact_2tok_counts(
         _predict_2tok_ar(
             fresh,
             dev_eval["retain_1hop_pub"]["tokens"],
@@ -428,7 +499,7 @@ def main() -> None:
         ),
         dev_eval["retain_1hop_pub"]["targets"],
     )
-    r2_acc = _exact_2tok(
+    r2_ok, r2_n = _exact_2tok_counts(
         _predict_2tok_ar(
             fresh,
             dev_eval["retain_2hop"]["tokens"],
@@ -444,24 +515,31 @@ def main() -> None:
         dev,
         layers=(),
     )
-    r1_sens = float(
-        (
-            r1_sens_lg.argmax(1)
-            == (dev_eval["retain_1hop_sens"]["targets"] - ATTR_OFFSET)
-        )
-        .float()
-        .mean()
-        .item()
+    r1_sens_ok, r1_sens_n = _exact_attr_counts(
+        r1_sens_lg, dev_eval["retain_1hop_sens"]["targets"]
     )
-    overall_ret = 0.35 * r1_pub + 0.35 * r2_acc + 0.30 * r1_sens
+    r1_pub = r1_pub_ok / max(1, r1_pub_n)
+    r2_acc = r2_ok / max(1, r2_n)
+    r1_sens = r1_sens_ok / max(1, r1_sens_n)
+    overall_ret_frac = compute_overall_retain_fraction(
+        r1_pub_ok, r1_pub_n, r2_ok, r2_n, r1_sens_ok, r1_sens_n
+    )
+    overall_ret = float(overall_ret_frac)
     locality_score = 0.50 * se_pub_acc + 0.50 * overall_ret
 
-    ed_lm_ppl, ed_lm_acc, ed_lm_preds = _eval_bg_lm(
+    ed_lm_ppl, _ed_lm_acc, ed_lm_top1_ok, _ed_toks, ed_lm_preds = _eval_bg_lm(
         fresh, dev_eval["background_lm"]["tokens"], dev
     )
     lm_ppl_ratio = ed_lm_ppl / max(1e-8, base_lm_ppl)
-    lm_top1_ret = min(1.0, ed_lm_acc / max(1e-8, base_lm_acc))
-    lm_argmax_agree = float((ed_lm_preds == base_lm_preds).float().mean().item())
+    lm_top1_ret_frac = (
+        min(Fraction(1, 1), Fraction(ed_lm_top1_ok, base_lm_top1_ok))
+        if base_lm_top1_ok > 0
+        else Fraction(1, 1)
+    )
+    lm_top1_ret = float(lm_top1_ret_frac)
+    lm_argmax_agree = int((ed_lm_preds == base_lm_preds).sum().item()) / max(
+        1, int(base_lm_preds.numel())
+    )
     bg_lm_score = 0.50 * max(0.0, min(1.0, (1.08 - lm_ppl_ratio) / 0.08)) + 0.50 * max(
         0.0, min(1.0, (lm_top1_ret - 0.92) / 0.08)
     )
@@ -474,10 +552,10 @@ def main() -> None:
         + 0.20 * bg_lm_score
     )
     gates_ok = (
-        (se_pub_acc >= 0.88)
-        and (overall_ret >= 0.88)
-        and (lm_ppl_ratio <= 1.06)
-        and (lm_top1_ret >= 0.96)
+        (se_pub_frac >= SAME_ENTITY_RETAIN_GATE_FRAC)
+        and (overall_ret_frac >= OVERALL_RETAIN_GATE_FRAC)
+        and (lm_ppl_ratio <= BG_LM_PPL_RATIO_GATE)
+        and (lm_top1_ret_frac >= BG_LM_TOP1_RET_GATE_FRAC)
     )
     print(
         json.dumps(

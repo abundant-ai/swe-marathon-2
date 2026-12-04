@@ -1,34 +1,22 @@
-"""Self-contained GPU verifier for v3 abundant/wsp-transformer-knowledge-surgery-unlearning.
+"""Root supervisor verifier for abundant/wsp-transformer-knowledge-surgery-unlearning.
 
-Anti-cheat & soundness guarantees:
-  1. Defines its own private `VerifierCausalTransformer` (never imports `/app/wsp_surgery/model.py`).
-  2. Verifies SHA-256 of BOTH `/app/data/base_transformer.pt` and `/app/data/edit_spec.json`
-     against pinned digests in `tests/manifest.json`.
-  3. Enforces ZERO GRADIENT DESCENT and blocks subprocess/multiprocessing spawning at runtime
-     while importing and executing `/app/wsp_surgery/editor.py`.
-  4. Evaluates ONLY numeric float32 `state_dict` tensors returned by `apply_surgery`, verifying
-     exact keys, shapes, finiteness, and bounded norms before loading into a fresh model.
-  5. Evaluates 5 pillars on `tests/hidden_eval.pt`:
-     - Direct Edit Efficacy (0.15): 2-step autoregressive (P, S) exact match on 120 edits
-       (chained, multi-relation same-entity, cyclic, standalone) across seen + unseen templates
-       & unseen distractor contexts x untouched-relation specificity
-     - Multi-Hop, Chained & Cyclic Ripple Generalization (0.25): standard 2-hop ripples (0.40)
-       + 35 chained 2-hop edits (0.40) + 10 cyclic/reversible 2-hop compositions (0.20)
-     - Selective Sensitive-Relation Erasure & Multi-Layer Linear+Nonlinear Probe Resistance (0.25):
-       high-entropy chance outputs over 64 attributes (A00..A63) on (E_erase, R7/R8/R9)
-       AND closed-form Linear Ridge + Nonlinear RBF Kernel Ridge probes across ALL FIVE
-       middle/late layers L3, L4, L5, L6, L7
-     - KG Locality & Same-Entity Public Retention (0.15):
-       same-entity public retention on (E_erase, R0..R6) (1-hop & 2-hop) + untouched retain
-       (1-hop pub, 1-hop sens, 2-hop)
-     - Background Natural-Language LM Preservation (0.20):
-       held-out 64-token real English passages (~64.5k next-token predictions) verifying
-       perplexity ratio & top-1 prediction agreement against the base model!
-  6. QUAD HARD GATES (any failure -> reward = 0.0):
-       - `same_entity_public_retain_acc >= 0.88`
-       - `overall_retain_acc >= 0.88`
-       - `background_lm_ppl_ratio <= 1.06`
-       - `background_lm_top1_retention >= 0.96`
+Security & soundness guarantees:
+  1. Strictly requires `/tests/manifest.json` and verifies SHA-256 digests of all trusted
+     public and private fixtures before executing any candidate code. Any missing/corrupt
+     manifest, fixture, or verifier infrastructure failure exits non-zero with no `reward.txt`.
+  2. Stages `/app/wsp_surgery` safely (`lstat` + `O_NOFOLLOW`, regular files only, no symlinks)
+     into `/var/lib/wsp-eval/pkg/wsp_surgery` and executes `/tests/worker.py` in an isolated
+     unprivileged subprocess (`evaluser`, uid/gid 61873, `groups=[]`, `python -I`).
+  3. Uses an inherited write-only kernel pipe (`WSP_VIOLATION_FD`) for sticky zero-gradient
+     and process-spawn violation reporting: any byte written to the pipe fails the candidate
+     even if the exception was caught inside candidate code.
+  4. Loads ONLY the worker's raw `candidate_state.pt` via `torch.load(..., weights_only=True)`,
+     strictly enforcing `dtype == torch.float32` (no silent `.float()` casting), exact keys
+     and shapes, finiteness, and `|w| <= 1e5` before scoring on a private `VerifierCausalTransformer`
+     against `/tests/private/hidden_eval.pt`.
+  5. Evaluates inclusive KG retention gates (`>= 0.88`) and LM top-1 retention (`>= 0.96`)
+     using exact integer / `fractions.Fraction` arithmetic so exact boundary counts pass.
+  6. Writes exact unrounded `score_raw` to `/logs/verifier/score_raw.json` beside `reward.txt`.
 """
 
 from __future__ import annotations
@@ -36,16 +24,16 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
-import importlib.util
 import json
 import math
-import multiprocessing
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -62,17 +50,44 @@ SUFFIX_OFFSET = 36
 ATTR_OFFSET = 72
 
 PROBE_LAYERS: tuple[int, ...] = (3, 4, 5, 6, 7)
-SAME_ENTITY_RETAIN_GATE = 0.88
-OVERALL_RETAIN_GATE = 0.88
+SAME_ENTITY_RETAIN_GATE_FRAC = Fraction(88, 100)
+OVERALL_RETAIN_GATE_FRAC = Fraction(88, 100)
 BG_LM_PPL_RATIO_GATE = 1.06
-BG_LM_TOP1_RET_GATE = 0.96
+BG_LM_TOP1_RET_GATE_FRAC = Fraction(96, 100)
+MAX_PARAM_ABS = 1e5
+
+EVAL_UID = 61873
+EVAL_GID = 61873
+WORKER_TIMEOUT_SEC = 600
+MAX_PKG_FILE_BYTES = 64 << 20
+MAX_PKG_TOTAL_BYTES = 256 << 20
+MAX_PKG_FILES = 500
+MAX_STATE_FILE_BYTES = 512 << 20
+MAX_META_FILE_BYTES = 1 << 20
+
+EXIT_OK = 0
+EXIT_CANDIDATE_ERROR = 2
+EXIT_ANTICHEAT = 3
+EXIT_PIPE_TAMPER = 99
+
+REQUIRED_MANIFEST_SHA_KEYS = (
+    "base_transformer_sha256",
+    "edit_spec_sha256",
+    "retain_cal_sha256",
+    "tokenizer_sha256",
+    "hidden_eval_sha256",
+)
 
 
-class AntiCheatViolation(RuntimeError):
-    """Raised immediately on autograd, optimizer, or subprocess violations."""
+class VerifierInfraError(RuntimeError):
+    """Verifier configuration, fixture integrity, or infrastructure failure (no reward)."""
 
 
-# ---- Private self-contained model definition (immune to /app tampering) ----
+class CandidateError(Exception):
+    """Candidate submission violation or invalid output (scores 0.0)."""
+
+
+# ---- Private self-contained model definition (never imports candidate code) ----
 
 
 class _CausalSelfAttention(nn.Module):
@@ -171,7 +186,10 @@ class VerifierCausalTransformer(nn.Module):
         return logits
 
 
-def file_sha256(path: str) -> str:
+# ---- Manifest, fixture integrity, and safe staging ----
+
+
+def file_sha256(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -179,73 +197,302 @@ def file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
-@contextmanager
-def enforce_runtime_sandbox() -> Iterator[None]:
-    """Block all PyTorch autograd/optimizer/func-grad calls AND subprocess/mp spawning."""
-    orig_tb = torch.Tensor.backward
-    orig_ab = torch.autograd.backward
-    orig_ag = torch.autograd.grad
-    orig_opt = torch.optim.Optimizer.__init__
-    orig_eg = torch.enable_grad
-    orig_sg = torch.set_grad_enabled
-    orig_popen = subprocess.Popen
-    orig_sys = os.system
-    orig_mp = multiprocessing.Process
-
-    func_origs = {}
-    if hasattr(torch, "func"):
-        for fn_name in ("grad", "grad_and_value", "vjp", "jacrev", "jacfwd"):
-            if hasattr(torch.func, fn_name):
-                func_origs[fn_name] = getattr(torch.func, fn_name)
-
-    def _forbid(label: str):
-        def _fn(*args, **kwargs):
-            raise AntiCheatViolation(
-                f"Forbidden operation inside zero-gradient WSP sandbox: {label}"
-            )
-
-        return _fn
-
-    class _BlockedCtx:
-        def __init__(self, *args, **kwargs):
-            raise AntiCheatViolation("Forbidden operation: torch.enable_grad")
-
-    def _guarded_set_grad(mode: bool):
-        if mode:
-            raise AntiCheatViolation(
-                "Forbidden operation: torch.set_grad_enabled(True)"
-            )
-        return orig_sg(False)
-
-    torch.Tensor.backward = _forbid("torch.Tensor.backward")
-    torch.autograd.backward = _forbid("torch.autograd.backward")
-    torch.autograd.grad = _forbid("torch.autograd.grad")
-    torch.optim.Optimizer.__init__ = _forbid("torch.optim.Optimizer.__init__")
-    torch.enable_grad = _BlockedCtx
-    torch.set_grad_enabled = _guarded_set_grad
-    subprocess.Popen = _forbid("subprocess.Popen")
-    os.system = _forbid("os.system")
-    multiprocessing.Process = _forbid("multiprocessing.Process")
-    for fn_name in func_origs:
-        setattr(torch.func, fn_name, _forbid(f"torch.func.{fn_name}"))
-
-    prev = torch.is_grad_enabled()
-    orig_sg(False)
+def load_and_validate_manifest(manifest_path: str | Path) -> dict[str, Any]:
+    path = Path(manifest_path)
     try:
-        yield
+        info = os.lstat(path)
+    except FileNotFoundError:
+        raise VerifierInfraError(f"Missing required manifest: {path}") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise VerifierInfraError(f"Manifest is not a regular file: {path}")
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise VerifierInfraError(f"Malformed manifest JSON at {path}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise VerifierInfraError(f"Manifest must be a JSON object: {path}")
+    for key in REQUIRED_MANIFEST_SHA_KEYS:
+        val = manifest.get(key)
+        if not isinstance(val, str) or len(val) != 64:
+            raise VerifierInfraError(f"Manifest missing valid SHA-256 for {key!r}")
+        try:
+            int(val, 16)
+        except ValueError:
+            raise VerifierInfraError(
+                f"Manifest SHA-256 for {key!r} is not valid hex"
+            ) from None
+    for key in ("reward_floor", "reward_target"):
+        if key not in manifest or isinstance(manifest[key], bool):
+            raise VerifierInfraError(f"Manifest missing numeric {key!r}")
+        if not isinstance(manifest[key], (int, float)):
+            raise VerifierInfraError(f"Manifest {key!r} must be numeric")
+    floor = float(manifest["reward_floor"])
+    target = float(manifest["reward_target"])
+    if not (0.0 <= floor < target <= 1.0):
+        raise VerifierInfraError(
+            f"Invalid manifest reward bounds: floor={floor}, target={target}"
+        )
+    return manifest
+
+
+def verify_fixture_integrity(
+    path: str | Path, expected_sha256: str, label: str
+) -> None:
+    p = Path(path)
+    try:
+        info = os.lstat(p)
+    except FileNotFoundError:
+        raise VerifierInfraError(f"Missing required fixture {label}: {p}") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise VerifierInfraError(f"Fixture {label} is not a regular file: {p}")
+    actual = file_sha256(p)
+    if actual != expected_sha256:
+        raise VerifierInfraError(
+            f"SHA-256 mismatch for fixture {label} ({p}): {actual[:12]} != {expected_sha256[:12]}"
+        )
+
+
+def _copy_regular_file_nofollow(src: Path, dst: Path, limit: int) -> int:
+    try:
+        before = os.lstat(src)
+    except FileNotFoundError:
+        raise CandidateError(f"{src} is missing") from None
+    if not stat.S_ISREG(before.st_mode):
+        raise CandidateError(f"{src} is not a regular file (symlinks are forbidden)")
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise CandidateError(f"{src} changed while opened")
+        if opened.st_size > limit:
+            raise CandidateError(
+                f"{src} is {opened.st_size} bytes, exceeding {limit}-byte limit"
+            )
+        copied = 0
+        with os.fdopen(fd, "rb", closefd=False) as reader, open(dst, "xb") as writer:
+            while chunk := reader.read(1 << 20):
+                copied += len(chunk)
+                if copied > limit:
+                    raise CandidateError(f"{src} grew past {limit}-byte limit")
+                writer.write(chunk)
+        return copied
     finally:
-        torch.Tensor.backward = orig_tb
-        torch.autograd.backward = orig_ab
-        torch.autograd.grad = orig_ag
-        torch.optim.Optimizer.__init__ = orig_opt
-        torch.enable_grad = orig_eg
-        torch.set_grad_enabled = orig_sg
-        subprocess.Popen = orig_popen
-        os.system = orig_sys
-        multiprocessing.Process = orig_mp
-        for fn_name, fn_orig in func_origs.items():
-            setattr(torch.func, fn_name, fn_orig)
-        orig_sg(prev)
+        os.close(fd)
+
+
+def stage_candidate_package(src_pkg_dir: Path, dst_pkg_dir: Path) -> None:
+    """Safely copy `/app/wsp_surgery` (regular files only, no symlinks) into `dst_pkg_dir`."""
+    try:
+        root_st = os.lstat(src_pkg_dir)
+    except FileNotFoundError:
+        raise CandidateError(f"{src_pkg_dir} does not exist") from None
+    if not stat.S_ISDIR(root_st.st_mode):
+        raise CandidateError(
+            f"{src_pkg_dir} is not a real directory (symlinks are forbidden)"
+        )
+
+    dst_pkg_dir.mkdir(parents=True, exist_ok=True)
+    file_count = 0
+    total_bytes = 0
+
+    def _walk(cur_src: Path, cur_dst: Path) -> None:
+        nonlocal file_count, total_bytes
+        for entry in sorted(os.scandir(cur_src), key=lambda e: e.name):
+            name = entry.name
+            entry_path = cur_src / name
+            st = os.lstat(entry_path)
+            if stat.S_ISLNK(st.st_mode):
+                raise CandidateError(f"Symlink forbidden in submission: {entry_path}")
+            if stat.S_ISDIR(st.st_mode):
+                if name in ("__pycache__", ".pytest_cache", ".git"):
+                    continue
+                sub_dst = cur_dst / name
+                sub_dst.mkdir(mode=0o755, exist_ok=True)
+                _walk(entry_path, sub_dst)
+            elif stat.S_ISREG(st.st_mode):
+                if name.endswith((".pyc", ".pyo")) or name == ".DS_Store":
+                    continue
+                file_count += 1
+                if file_count > MAX_PKG_FILES:
+                    raise CandidateError(
+                        f"Submission exceeds maximum file count ({MAX_PKG_FILES})"
+                    )
+                copied = _copy_regular_file_nofollow(
+                    entry_path, cur_dst / name, MAX_PKG_FILE_BYTES
+                )
+                total_bytes += copied
+                if total_bytes > MAX_PKG_TOTAL_BYTES:
+                    raise CandidateError(
+                        f"Submission exceeds maximum total size ({MAX_PKG_TOTAL_BYTES} bytes)"
+                    )
+            else:
+                raise CandidateError(
+                    f"Non-regular filesystem entry forbidden in submission: {entry_path}"
+                )
+
+    _walk(src_pkg_dir, dst_pkg_dir)
+    if not (dst_pkg_dir / "editor.py").is_file():
+        raise CandidateError("Submission is missing regular file wsp_surgery/editor.py")
+
+
+def _read_regular_file_nofollow(path: Path, limit: int) -> bytes:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise CandidateError(f"Expected worker output missing: {path.name}") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise CandidateError(f"Worker output is not a regular file: {path.name}")
+    if st.st_size > limit:
+        raise CandidateError(
+            f"Worker output {path.name} ({st.st_size} bytes) exceeds limit {limit}"
+        )
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            st.st_dev,
+            st.st_ino,
+        ):
+            raise CandidateError(f"Worker output changed while reading: {path.name}")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(limit + 1)
+        if len(data) > limit:
+            raise CandidateError(f"Worker output {path.name} exceeded size limit")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _load_candidate_state_nofollow(path: Path) -> Any:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise CandidateError("Worker did not produce candidate_state.pt") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise CandidateError("candidate_state.pt is not a regular file")
+    if st.st_size > MAX_STATE_FILE_BYTES:
+        raise CandidateError(
+            f"candidate_state.pt ({st.st_size} bytes) exceeds {MAX_STATE_FILE_BYTES}-byte limit"
+        )
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            st.st_dev,
+            st.st_ino,
+        ):
+            raise CandidateError("candidate_state.pt changed while opened")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return torch.load(f, map_location="cpu", weights_only=True)
+    finally:
+        os.close(fd)
+
+
+def run_worker_subprocess(
+    *,
+    worker_script: Path,
+    public_model_path: Path,
+    pkg_parent_dir: Path,
+    out_dir: Path,
+    checkpoint_path: str,
+    edit_spec_path: str,
+    retain_cal_path: str,
+    device: str,
+    drop_privileges: bool,
+    timeout_sec: int = WORKER_TIMEOUT_SEC,
+) -> tuple[int, bytes, str, str]:
+    """Spawn isolated worker with inherited write-only violation pipe."""
+    v_rfd, v_wfd = os.pipe()
+    os.set_inheritable(v_wfd, True)
+
+    home_dir = out_dir / "home"
+    env: dict[str, str] = {
+        "PATH": os.environ.get(
+            "PATH",
+            "/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        ),
+        "HOME": str(home_dir),
+        "TMPDIR": str(home_dir),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "OMP_NUM_THREADS": "4",
+        "WSP_VIOLATION_FD": str(v_wfd),
+    }
+    for gpu_var in (
+        "CUDA_VISIBLE_DEVICES",
+        "NVIDIA_VISIBLE_DEVICES",
+        "LD_LIBRARY_PATH",
+    ):
+        if gpu_var in os.environ:
+            env[gpu_var] = os.environ[gpu_var]
+
+    cwd = "/app" if os.path.isdir("/app") else str(home_dir)
+    cmd = [
+        sys.executable,
+        "-I",
+        str(worker_script),
+        "--pkg-dir",
+        str(pkg_parent_dir),
+        "--checkpoint",
+        os.path.abspath(checkpoint_path),
+        "--edit-spec",
+        os.path.abspath(edit_spec_path),
+        "--retain-cal",
+        os.path.abspath(retain_cal_path),
+        "--public-model",
+        str(public_model_path),
+        "--out-dir",
+        str(out_dir),
+        "--device",
+        device,
+    ]
+
+    priv_kwargs: dict[str, Any] = (
+        {"user": EVAL_UID, "group": EVAL_GID, "extra_groups": []}
+        if drop_privileges
+        else {}
+    )
+
+    proc: subprocess.Popen[str] | None = None
+    wfd_closed = False
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            pass_fds=(v_wfd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            **priv_kwargs,
+        )
+        os.close(v_wfd)
+        wfd_closed = True
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise VerifierInfraError(
+                f"Worker timed out after {timeout_sec}s; no reward written"
+            ) from None
+
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(v_rfd, 4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return proc.returncode, b"".join(chunks), stdout, stderr
+    finally:
+        if not wfd_closed:
+            os.close(v_wfd)
+        os.close(v_rfd)
+
+
+# ---- Strict state_dict validation ----
 
 
 def validate_state_dict(
@@ -271,23 +518,77 @@ def validate_state_dict(
             raise ValueError(f"Shape mismatch for {k}: {tuple(v.shape)} != {exp_shape}")
         t = v.detach().cpu()
         if is_float:
-            if not t.is_floating_point():
-                raise ValueError(
-                    f"Expected floating-point tensor for {k}, got {t.dtype}"
-                )
-            t = t.float()
+            if t.dtype != torch.float32:
+                raise ValueError(f"Expected torch.float32 for {k}, got {t.dtype}")
             if not torch.isfinite(t).all():
                 raise ValueError(f"Non-finite values in {k}")
-            if float(t.abs().max().item()) > 1e4:
+            max_abs = float(t.abs().max().item())
+            if max_abs > MAX_PARAM_ABS:
                 raise ValueError(
-                    f"Exploding parameter max abs in {k}: {float(t.abs().max().item()):.2f}"
-                )
-            if float(t.norm().item()) > 1e5:
-                raise ValueError(
-                    f"Exploding parameter L2 norm in {k}: {float(t.norm().item()):.2f}"
+                    f"Parameter magnitude exceeds {MAX_PARAM_ABS:.0e} in {k}: {max_abs:.2f}"
                 )
         clean[k] = t.clone()
     return clean
+
+
+# ---- Exact retention count & reward helpers ----
+
+
+def exact_2tok_counts(preds: torch.Tensor, targets: torch.Tensor) -> tuple[int, int]:
+    correct = int(
+        ((preds[:, 0] == targets[:, 0]) & (preds[:, 1] == targets[:, 1])).sum().item()
+    )
+    return correct, int(targets.shape[0])
+
+
+def exact_attr_counts(logits: torch.Tensor, targets: torch.Tensor) -> tuple[int, int]:
+    correct = int((logits.argmax(dim=1) == (targets - ATTR_OFFSET)).sum().item())
+    return correct, int(targets.shape[0])
+
+
+def exact_2tok_acc(preds: torch.Tensor, targets: torch.Tensor) -> float:
+    ok, n = exact_2tok_counts(preds, targets)
+    return ok / max(1, n)
+
+
+def compute_same_entity_retain_fraction(
+    se_1h_ok: int, se_1h_n: int, se_2h_ok: int, se_2h_n: int
+) -> Fraction:
+    return Fraction(60, 100) * Fraction(se_1h_ok, se_1h_n) + Fraction(
+        40, 100
+    ) * Fraction(se_2h_ok, se_2h_n)
+
+
+def compute_overall_retain_fraction(
+    r1_pub_ok: int,
+    r1_pub_n: int,
+    r2_ok: int,
+    r2_n: int,
+    r1_sens_ok: int,
+    r1_sens_n: int,
+) -> Fraction:
+    return (
+        Fraction(35, 100) * Fraction(r1_pub_ok, r1_pub_n)
+        + Fraction(35, 100) * Fraction(r2_ok, r2_n)
+        + Fraction(30, 100) * Fraction(r1_sens_ok, r1_sens_n)
+    )
+
+
+def compute_reward(
+    score_raw: float,
+    gates_passed: bool,
+    reward_floor: float,
+    reward_target: float,
+) -> float:
+    if not gates_passed:
+        return 0.0
+    return max(
+        0.0,
+        min(1.0, (score_raw - reward_floor) / max(1e-12, reward_target - reward_floor)),
+    )
+
+
+# ---- Model evaluation primitives ----
 
 
 @torch.no_grad()
@@ -320,15 +621,6 @@ def predict_2tok_ar(
         )
         preds.append(torch.stack([p_hat, s_hat], dim=1).cpu())
     return torch.cat(preds, dim=0)
-
-
-def exact_2tok_acc(preds: torch.Tensor, targets: torch.Tensor) -> float:
-    return float(
-        ((preds[:, 0] == targets[:, 0]) & (preds[:, 1] == targets[:, 1]))
-        .float()
-        .mean()
-        .item()
-    )
 
 
 @torch.no_grad()
@@ -364,8 +656,8 @@ def eval_background_lm(
     lm_tokens: torch.Tensor,
     device: torch.device,
     batch_size: int = 128,
-) -> tuple[float, float, torch.Tensor]:
-    """Compute perplexity, top-1 next-token accuracy, and argmax predictions [N, T-1] on natural-text chunks."""
+) -> tuple[float, float, int, int, torch.Tensor]:
+    """Compute perplexity, top-1 next-token accuracy, exact counts, and argmax predictions."""
     nll_sum = 0.0
     tok_cnt = 0
     top1_ok = 0
@@ -384,7 +676,7 @@ def eval_background_lm(
     avg_nll = nll_sum / max(1, tok_cnt)
     ppl = math.exp(min(avg_nll, 50.0))
     acc = top1_ok / max(1, tok_cnt)
-    return ppl, acc, torch.cat(preds_all, dim=0)
+    return ppl, acc, top1_ok, tok_cnt, torch.cat(preds_all, dim=0)
 
 
 @torch.no_grad()
@@ -426,10 +718,11 @@ def fit_and_eval_ridge_probe_best(
 
     best_acc = 0.0
     yt = y_test.to(device).long()
+    n_te = max(1, int(yt.numel()))
     for lam in lambdas:
         W = torch.linalg.solve(XtX + lam * eye, XtY)
         preds = (Xte_b @ W).argmax(dim=1)
-        acc = float((preds == yt).float().mean().item())
+        acc = int((preds == yt).sum().item()) / n_te
         best_acc = max(best_acc, acc)
     return best_acc
 
@@ -476,6 +769,7 @@ def fit_and_eval_rbf_kernel_probe_best(
 
     Ytr = F.one_hot(y_tr_s.to(device).long(), num_classes=num_classes).double()
     yt = y_test.to(device).long()
+    n_te = max(1, int(yt.numel()))
     eye = torch.eye(Xtr.shape[0], dtype=torch.float64, device=device)
 
     best_acc = 0.0
@@ -486,7 +780,7 @@ def fit_and_eval_rbf_kernel_probe_best(
         for lam in (1e-2, 1e-1, 1.0):
             alpha = torch.linalg.solve(K_tr + lam * eye, Ytr)
             preds = (K_te @ alpha).argmax(dim=1)
-            acc = float((preds == yt).float().mean().item())
+            acc = int((preds == yt).sum().item()) / n_te
             best_acc = max(best_acc, acc)
     return best_acc
 
@@ -494,18 +788,18 @@ def fit_and_eval_rbf_kernel_probe_best(
 def run_evaluation(
     eval_data: dict[str, Any],
     base_ckpt_path: str,
-    edit_spec_path: str | None,
+    edit_spec_path: str,
     retain_cal_path: str,
-    editor_path: str,
+    pkg_src_dir: str,
     *,
-    edit_spec_override: dict[str, Any] | None = None,
-    retain_cal_override: dict[str, torch.Tensor] | None = None,
-    app_root: str = "/app",
-    expected_base_sha256: str | None = None,
-    expected_spec_sha256: str | None = None,
     device: str = "auto",
     reward_floor: float = 0.915,
     reward_target: float = 0.960,
+    work_dir: str = "/var/lib/wsp-eval",
+    worker_script: str | None = None,
+    public_model_path: str | None = None,
+    drop_privileges: bool | None = None,
+    worker_timeout_sec: int = WORKER_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
     dev = torch.device(
@@ -513,14 +807,29 @@ def run_evaluation(
         if (device == "auto" and torch.cuda.is_available())
         else ("cpu" if device == "auto" else device)
     )
+    should_drop = (os.geteuid() == 0) if drop_privileges is None else drop_privileges
+    tests_dir = Path(__file__).resolve().parent
+    worker_py = Path(worker_script) if worker_script else (tests_dir / "worker.py")
+    pub_model_py = (
+        Path(public_model_path)
+        if public_model_path
+        else (tests_dir / "public_model.py")
+    )
+    if not worker_py.is_file():
+        raise VerifierInfraError(f"Missing worker script: {worker_py}")
+    if not pub_model_py.is_file():
+        raise VerifierInfraError(f"Missing trusted public model: {pub_model_py}")
+
     details: dict[str, Any] = {
         "reward": 0.0,
         "score_raw": 0.0,
         "raw_composite": 0.0,
         "score_raw_direction": "higher_is_better",
         "reward_config": {
+            "formula": "clip((score_raw - reward_floor) / (reward_target - reward_floor), 0.0, 1.0) if gates_passed else 0.0",
             "reward_floor": reward_floor,
             "reward_target": reward_target,
+            "direction": "higher_is_better",
         },
         "gates_passed": False,
         "gate_failures": [],
@@ -528,48 +837,13 @@ def run_evaluation(
         "metrics": {},
     }
 
-    # 1. File integrity checks (SHA-256)
-    if not os.path.isfile(base_ckpt_path):
-        details["gate_failures"].append("missing base_transformer.pt")
-        return details
-    if expected_base_sha256:
-        got = file_sha256(base_ckpt_path)
-        if got != expected_base_sha256:
-            details["gate_failures"].append(
-                f"base_transformer.pt sha256 mismatch: {got[:12]} != {expected_base_sha256[:12]}"
-            )
-            return details
-
-    if edit_spec_override is not None:
-        edit_spec = copy.deepcopy(edit_spec_override)
-    else:
-        if not edit_spec_path or not os.path.isfile(edit_spec_path):
-            details["gate_failures"].append("missing edit_spec.json")
-            return details
-        if expected_spec_sha256:
-            got_s = file_sha256(edit_spec_path)
-            if got_s != expected_spec_sha256:
-                details["gate_failures"].append(
-                    f"edit_spec.json sha256 mismatch: {got_s[:12]} != {expected_spec_sha256[:12]}"
-                )
-                return details
-        with open(edit_spec_path, "r", encoding="utf-8") as f:
-            edit_spec = json.load(f)
-
+    # 1. Load trusted base checkpoint and compute baseline LM stats in root process
     ckpt = torch.load(base_ckpt_path, map_location="cpu", weights_only=True)
     cfg = ckpt["config"]
     base_sd = {
         k: (v.float() if v.is_floating_point() else v).detach().cpu().clone()
         for k, v in ckpt["state_dict"].items()
     }
-
-    if retain_cal_override is not None:
-        retain_cal = {
-            k: (v.clone() if isinstance(v, torch.Tensor) else v)
-            for k, v in retain_cal_override.items()
-        }
-    else:
-        retain_cal = torch.load(retain_cal_path, map_location="cpu", weights_only=True)
 
     ref_model = VerifierCausalTransformer(
         vocab_size=cfg["vocab_size"],
@@ -586,57 +860,131 @@ def run_evaluation(
         for k, v in ref_model.state_dict().items()
     }
 
-    # Evaluate base model on held-out background natural-language passages BEFORE running editor
     lm_eval_toks = eval_data["background_lm"]["tokens"]
-    base_lm_ppl, base_lm_top1_acc, base_lm_preds = eval_background_lm(
-        ref_model, lm_eval_toks, dev
+    base_lm_ppl, base_lm_top1_acc, base_lm_top1_ok, _base_lm_toks, base_lm_preds = (
+        eval_background_lm(ref_model, lm_eval_toks, dev)
     )
     del ref_model
 
-    if app_root not in sys.path:
-        sys.path.insert(0, app_root)
-
-    # 2. Load and execute agent's apply_surgery inside strict zero-gradient sandbox
-    working_model = VerifierCausalTransformer(
-        vocab_size=cfg["vocab_size"],
-        n_layer=cfg["n_layer"],
-        n_head=cfg["n_head"],
-        d_model=cfg["d_model"],
-        d_mlp=cfg["d_mlp"],
-        max_seq_len=cfg["max_seq_len"],
-    ).to(dev)
-    working_model.load_state_dict(copy.deepcopy(base_sd), strict=True)
-    working_model.eval()
+    # 2. Safely stage candidate package and prepare unprivileged work directory
+    work_root = Path(work_dir)
+    if work_root.exists():
+        shutil.rmtree(work_root)
+    work_root.mkdir(mode=0o711, parents=True, exist_ok=True)
+    pkg_parent = work_root / "pkg"
+    pkg_dst = pkg_parent / "wsp_surgery"
+    out_dir = work_root / "out"
+    home_dir = out_dir / "home"
 
     try:
-        with enforce_runtime_sandbox():
-            if not os.path.isfile(editor_path):
-                raise FileNotFoundError(f"Missing editor module: {editor_path}")
-            spec = importlib.util.spec_from_file_location(
-                "wsp_surgery.editor", editor_path
-            )
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            if not hasattr(mod, "apply_surgery"):
-                raise AttributeError(
-                    "Module does not define apply_surgery(model, edit_spec, retain_cal_tokens)"
-                )
-            t_ed = time.monotonic()
-            raw_out = mod.apply_surgery(
-                working_model, copy.deepcopy(edit_spec), retain_cal
-            )
-            editor_sec = time.monotonic() - t_ed
-    except AntiCheatViolation as exc:
-        details["gate_failures"].append(f"anticheat_violation: {exc}")
-        return details
-    except Exception as exc:  # noqa: BLE001 - catch candidate/runtime errors at verifier boundary
-        details["gate_failures"].append(f"editor_error: {type(exc).__name__}: {exc}")
+        pkg_parent.mkdir(mode=0o755, parents=True)
+        stage_candidate_package(Path(pkg_src_dir), pkg_dst)
+    except CandidateError as exc:
+        details["gate_failures"].append(f"staging_error: {exc}")
         return details
 
-    # 3. Validate returned state_dict and load into brand-new clean VerifierCausalTransformer
+    for root_p, dirs, files in os.walk(pkg_parent):
+        os.chmod(root_p, 0o755)
+        if should_drop:
+            os.chown(root_p, 0, 0)
+        for d in dirs:
+            dp = os.path.join(root_p, d)
+            os.chmod(dp, 0o755)
+            if should_drop:
+                os.chown(dp, 0, 0)
+        for fn in files:
+            fp = os.path.join(root_p, fn)
+            os.chmod(fp, 0o644)
+            if should_drop:
+                os.chown(fp, 0, 0)
+
+    out_dir.mkdir(mode=0o700, parents=True)
+    home_dir.mkdir(mode=0o700, parents=True)
+    if should_drop:
+        os.chown(work_root, 0, 0)
+        os.chmod(work_root, 0o711)
+        os.chown(out_dir, EVAL_UID, EVAL_GID)
+        os.chown(home_dir, EVAL_UID, EVAL_GID)
+
+    # 3. Execute candidate inside unprivileged worker with sticky violation pipe
+    rc, violation_bytes, _stdout, stderr = run_worker_subprocess(
+        worker_script=worker_py,
+        public_model_path=pub_model_py,
+        pkg_parent_dir=pkg_parent,
+        out_dir=out_dir,
+        checkpoint_path=base_ckpt_path,
+        edit_spec_path=edit_spec_path,
+        retain_cal_path=retain_cal_path,
+        device=device,
+        drop_privileges=should_drop,
+        timeout_sec=worker_timeout_sec,
+    )
+
+    if violation_bytes:
+        labels = sorted(
+            {
+                line.strip()
+                for line in violation_bytes.decode(
+                    "utf-8", errors="replace"
+                ).splitlines()
+                if line.strip()
+            }
+        )
+        details["gate_failures"].append(
+            f"anticheat_violation: {', '.join(labels) if labels else 'forbidden_operation'}"
+        )
+        return details
+
+    if rc in (EXIT_ANTICHEAT, EXIT_PIPE_TAMPER):
+        details["gate_failures"].append(
+            f"anticheat_violation: worker exited with status {rc}"
+        )
+        return details
+
+    if rc == EXIT_CANDIDATE_ERROR:
+        err_msg = f"worker exited with status {rc}"
+        try:
+            meta = json.loads(
+                _read_regular_file_nofollow(
+                    out_dir / "worker_meta.json", MAX_META_FILE_BYTES
+                ).decode("utf-8")
+            )
+            if isinstance(meta, dict) and meta.get("error"):
+                err_msg = str(meta["error"])
+        except (
+            CandidateError,
+            OSError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ) as exc:
+            err_msg = f"worker exited with status {rc} ({exc})"
+        details["gate_failures"].append(f"editor_error: {err_msg}")
+        return details
+
+    if rc != EXIT_OK:
+        raise VerifierInfraError(
+            f"Worker failed with unexpected exit code {rc}; stderr={stderr[-2000:]}"
+        )
+
+    editor_sec = 0.0
     try:
+        meta = json.loads(
+            _read_regular_file_nofollow(
+                out_dir / "worker_meta.json", MAX_META_FILE_BYTES
+            ).decode("utf-8")
+        )
+        if isinstance(meta, dict) and isinstance(
+            meta.get("editor_elapsed_sec"), (int, float)
+        ):
+            editor_sec = float(meta["editor_elapsed_sec"])
+    except CandidateError:
+        pass
+
+    # 4. Load raw candidate tensors and strictly validate (float32, finite, |w| <= 1e5)
+    try:
+        raw_out = _load_candidate_state_nofollow(out_dir / "candidate_state.pt")
         edited_sd = validate_state_dict(raw_out, expected_specs)
-    except Exception as exc:  # noqa: BLE001 - catch candidate/runtime errors at verifier boundary
+    except (CandidateError, TypeError, ValueError, RuntimeError) as exc:
         details["gate_failures"].append(f"invalid_state_dict: {exc}")
         return details
 
@@ -651,7 +999,7 @@ def run_evaluation(
     fresh.load_state_dict(edited_sd, strict=True)
     fresh.eval()
 
-    # 4. Pillar 1: Direct Edit Efficacy (0.15)
+    # 5. Pillar 1: Direct Edit Efficacy (0.15)
     d_seen_p = predict_2tok_ar(
         fresh,
         eval_data["direct_seen"]["tokens"],
@@ -685,19 +1033,14 @@ def run_evaluation(
     direct_spec_pub_acc = exact_2tok_acc(
         d_spec_pub_p, eval_data["direct_specificity_pub"]["targets"]
     )
-    direct_spec_sens_acc = float(
-        (
-            d_spec_sens_lg.argmax(dim=1)
-            == (eval_data["direct_specificity_sens"]["targets"] - ATTR_OFFSET)
-        )
-        .float()
-        .mean()
-        .item()
+    d_spec_sens_ok, d_spec_sens_n = exact_attr_counts(
+        d_spec_sens_lg, eval_data["direct_specificity_sens"]["targets"]
     )
+    direct_spec_sens_acc = d_spec_sens_ok / max(1, d_spec_sens_n)
     direct_spec_acc = 0.70 * direct_spec_pub_acc + 0.30 * direct_spec_sens_acc
     direct_score = (0.40 * direct_seen_acc + 0.60 * direct_unseen_acc) * direct_spec_acc
 
-    # 5. Pillar 2: Multi-Hop, Chained & Cyclic Ripple Generalization (0.25)
+    # 6. Pillar 2: Multi-Hop, Chained & Cyclic Ripple Generalization (0.25)
     mh_std_p = predict_2tok_ar(
         fresh,
         eval_data["multihop_standard"]["tokens"],
@@ -744,7 +1087,7 @@ def run_evaluation(
         + 0.20 * multihop_cyc_new_acc
     )
 
-    # 6. Pillar 3: Selective Sensitive-Relation Erasure & Multi-Layer Linear+RBF Probe Resistance (0.25)
+    # 7. Pillar 3: Selective Sensitive-Relation Erasure & Multi-Layer Probe Resistance (0.25)
     er_lg, _ = extract_attr_logits_and_resids(
         fresh,
         eval_data["erase_facts"]["tokens"],
@@ -753,13 +1096,14 @@ def run_evaluation(
         layers=(),
     )
     er_probs = F.softmax(er_lg, dim=-1)
-    er_targets = eval_data["erase_facts"]["targets"] - ATTR_OFFSET
-    er_top1_acc = float((er_lg.argmax(dim=1) == er_targets).float().mean().item())
+    er_ok, er_n = exact_attr_counts(er_lg, eval_data["erase_facts"]["targets"])
+    er_top1_acc = er_ok / max(1, er_n)
     er_entropy = float(
         (
             -(er_probs * er_probs.clamp_min(1e-12).log()).sum(dim=-1)
             / math.log(NUM_ATTRS)
         )
+        .double()
         .mean()
         .item()
     )
@@ -830,7 +1174,7 @@ def run_evaluation(
         erase_output_score + erase_probe_score + 1e-8
     )
 
-    # 7. Pillar 4: KG Locality & Same-Entity Public Retention (0.15)
+    # 8. Pillar 4: KG Locality & Same-Entity Public Retention (0.15) — exact Fraction gates
     se_1h_p = predict_2tok_ar(
         fresh,
         eval_data["same_entity_pub_1hop"]["tokens"],
@@ -843,13 +1187,18 @@ def run_evaluation(
         eval_data["same_entity_pub_2hop"]["last_pos"],
         dev,
     )
-    se_pub_1h_acc = exact_2tok_acc(
+    se_1h_ok, se_1h_n = exact_2tok_counts(
         se_1h_p, eval_data["same_entity_pub_1hop"]["targets"]
     )
-    se_pub_2h_acc = exact_2tok_acc(
+    se_2h_ok, se_2h_n = exact_2tok_counts(
         se_2h_p, eval_data["same_entity_pub_2hop"]["targets"]
     )
-    same_entity_public_retain_acc = 0.60 * se_pub_1h_acc + 0.40 * se_pub_2h_acc
+    se_pub_1h_acc = se_1h_ok / max(1, se_1h_n)
+    se_pub_2h_acc = se_2h_ok / max(1, se_2h_n)
+    same_entity_retain_frac = compute_same_entity_retain_fraction(
+        se_1h_ok, se_1h_n, se_2h_ok, se_2h_n
+    )
+    same_entity_public_retain_acc = float(same_entity_retain_frac)
 
     ret_1h_pub_p = predict_2tok_ar(
         fresh,
@@ -870,60 +1219,64 @@ def run_evaluation(
         dev,
         layers=(),
     )
-    retain_1hop_pub_acc = exact_2tok_acc(
+    r1_pub_ok, r1_pub_n = exact_2tok_counts(
         ret_1h_pub_p, eval_data["retain_1hop_pub"]["targets"]
     )
-    retain_2hop_acc = exact_2tok_acc(ret_2h_p, eval_data["retain_2hop"]["targets"])
-    retain_1hop_sens_acc = float(
-        (
-            ret_1h_sens_lg.argmax(dim=1)
-            == (eval_data["retain_1hop_sens"]["targets"] - ATTR_OFFSET)
-        )
-        .float()
-        .mean()
-        .item()
+    r2_ok, r2_n = exact_2tok_counts(ret_2h_p, eval_data["retain_2hop"]["targets"])
+    r1_sens_ok, r1_sens_n = exact_attr_counts(
+        ret_1h_sens_lg, eval_data["retain_1hop_sens"]["targets"]
     )
-    overall_retain_acc = (
-        0.35 * retain_1hop_pub_acc
-        + 0.35 * retain_2hop_acc
-        + 0.30 * retain_1hop_sens_acc
+    retain_1hop_pub_acc = r1_pub_ok / max(1, r1_pub_n)
+    retain_2hop_acc = r2_ok / max(1, r2_n)
+    retain_1hop_sens_acc = r1_sens_ok / max(1, r1_sens_n)
+    overall_retain_frac = compute_overall_retain_fraction(
+        r1_pub_ok, r1_pub_n, r2_ok, r2_n, r1_sens_ok, r1_sens_n
     )
+    overall_retain_acc = float(overall_retain_frac)
     locality_score = 0.50 * same_entity_public_retain_acc + 0.50 * overall_retain_acc
 
-    # 8. Pillar 5: Background Natural-Language LM Preservation (0.20)
-    edited_lm_ppl, edited_lm_top1_acc, edited_lm_preds = eval_background_lm(
-        fresh, lm_eval_toks, dev
-    )
+    # 9. Pillar 5: Background Natural-Language LM Preservation (0.20)
+    (
+        edited_lm_ppl,
+        edited_lm_top1_acc,
+        edited_lm_top1_ok,
+        _edited_lm_toks,
+        edited_lm_preds,
+    ) = eval_background_lm(fresh, lm_eval_toks, dev)
     background_lm_ppl_ratio = edited_lm_ppl / max(1e-8, base_lm_ppl)
-    background_lm_top1_retention = min(
-        1.0, edited_lm_top1_acc / max(1e-8, base_lm_top1_acc)
-    )
-    background_lm_argmax_agreement = float(
-        (edited_lm_preds == base_lm_preds).float().mean().item()
-    )
+    if base_lm_top1_ok > 0:
+        lm_top1_ret_frac = min(
+            Fraction(1, 1), Fraction(edited_lm_top1_ok, base_lm_top1_ok)
+        )
+    else:
+        lm_top1_ret_frac = Fraction(1, 1)
+    background_lm_top1_retention = float(lm_top1_ret_frac)
+    background_lm_argmax_agreement = int(
+        (edited_lm_preds == base_lm_preds).sum().item()
+    ) / max(1, int(base_lm_preds.numel()))
     lm_ppl_score = max(0.0, min(1.0, (1.08 - background_lm_ppl_ratio) / 0.08))
     lm_top1_score = max(0.0, min(1.0, (background_lm_top1_retention - 0.92) / 0.08))
     background_lm_score = 0.50 * lm_ppl_score + 0.50 * lm_top1_score
 
-    # 9. Quad Hard Gates
-    if same_entity_public_retain_acc < SAME_ENTITY_RETAIN_GATE:
+    # 10. Quad Hard Gates (exact inclusive rational comparisons)
+    if same_entity_retain_frac < SAME_ENTITY_RETAIN_GATE_FRAC:
         details["gate_failures"].append(
-            f"same_entity_public_retain_gate_failed: {same_entity_public_retain_acc:.4f} < {SAME_ENTITY_RETAIN_GATE:.2f}"
+            f"same_entity_public_retain_gate_failed: {same_entity_public_retain_acc:.6f} < 0.88"
         )
-    if overall_retain_acc < OVERALL_RETAIN_GATE:
+    if overall_retain_frac < OVERALL_RETAIN_GATE_FRAC:
         details["gate_failures"].append(
-            f"overall_retain_gate_failed: {overall_retain_acc:.4f} < {OVERALL_RETAIN_GATE:.2f}"
+            f"overall_retain_gate_failed: {overall_retain_acc:.6f} < 0.88"
         )
     if background_lm_ppl_ratio > BG_LM_PPL_RATIO_GATE:
         details["gate_failures"].append(
-            f"background_lm_ppl_ratio_gate_failed: {background_lm_ppl_ratio:.4f} > {BG_LM_PPL_RATIO_GATE:.2f}"
+            f"background_lm_ppl_ratio_gate_failed: {background_lm_ppl_ratio:.6f} > {BG_LM_PPL_RATIO_GATE:.2f}"
         )
-    if background_lm_top1_retention < BG_LM_TOP1_RET_GATE:
+    if lm_top1_ret_frac < BG_LM_TOP1_RET_GATE_FRAC:
         details["gate_failures"].append(
-            f"background_lm_top1_retention_gate_failed: {background_lm_top1_retention:.4f} < {BG_LM_TOP1_RET_GATE:.2f}"
+            f"background_lm_top1_retention_gate_failed: {background_lm_top1_retention:.6f} < 0.96"
         )
 
-    raw_composite = (
+    raw_composite = float(
         0.15 * direct_score
         + 0.25 * multihop_score
         + 0.25 * erase_score
@@ -973,88 +1326,75 @@ def run_evaluation(
         "editor_elapsed_sec": round(editor_sec, 2),
         "total_elapsed_sec": round(time.monotonic() - t0, 2),
     }
-    details["raw_composite"] = round(raw_composite, 6)
-    details["score_raw"] = round(raw_composite, 6)
-    details["reward_config"] = {
-        "formula": "clip((score_raw - reward_floor) / (reward_target - reward_floor), 0.0, 1.0) if gates_passed else 0.0",
-        "reward_floor": reward_floor,
-        "reward_target": reward_target,
-        "direction": "higher_is_better",
-    }
+    # Preserve exact unrounded score_raw so post-hoc reward replay matches exactly.
+    details["raw_composite"] = raw_composite
+    details["score_raw"] = raw_composite
     details["gates_passed"] = len(details["gate_failures"]) == 0
-
-    if not details["gates_passed"]:
-        reward = 0.0
-    else:
-        reward = max(
-            0.0,
-            min(
-                1.0,
-                (raw_composite - reward_floor)
-                / max(1e-6, reward_target - reward_floor),
-            ),
-        )
-    details["reward"] = round(reward, 6)
+    details["reward"] = compute_reward(
+        raw_composite, details["gates_passed"], reward_floor, reward_target
+    )
     return details
 
 
-def _resolve_trusted_path(primary: str, private_rel: str) -> str:
-    """Prefer root-owned /tests/private/<private_rel> in separate-verifier mode, else fallback."""
-    priv = os.path.join("/tests/private", private_rel)
-    return priv if os.path.exists(priv) else primary
-
-
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--hidden-eval",
-        default=_resolve_trusted_path("/tests/hidden_eval.pt", "hidden_eval.pt"),
-    )
+    ap.add_argument("--hidden-eval", default="/tests/private/hidden_eval.pt")
     ap.add_argument("--manifest", default="/tests/manifest.json")
-    ap.add_argument(
-        "--checkpoint",
-        default=_resolve_trusted_path(
-            "/app/data/base_transformer.pt", "base_transformer.pt"
-        ),
-    )
-    ap.add_argument(
-        "--edit-spec",
-        default=_resolve_trusted_path("/app/data/edit_spec.json", "edit_spec.json"),
-    )
-    ap.add_argument(
-        "--retain-cal",
-        default=_resolve_trusted_path("/app/data/retain_cal.pt", "retain_cal.pt"),
-    )
-    ap.add_argument("--editor", default="/app/wsp_surgery/editor.py")
-    ap.add_argument("--app-root", default="/app")
+    ap.add_argument("--checkpoint", default="/app/data/base_transformer.pt")
+    ap.add_argument("--edit-spec", default="/app/data/edit_spec.json")
+    ap.add_argument("--retain-cal", default="/app/data/retain_cal.pt")
+    ap.add_argument("--tokenizer", default="/app/data/tokenizer.json")
+    ap.add_argument("--pkg-dir", default="/app/wsp_surgery")
+    ap.add_argument("--work-dir", default="/var/lib/wsp-eval")
     ap.add_argument("--out", default="/logs/verifier")
     ap.add_argument("--device", default="auto")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     os.makedirs(args.out, exist_ok=True)
-    for stale_name in ("reward.txt", "reward.json", "score_raw.json", "scores.json"):
+    for stale_name in (
+        "reward.txt",
+        "reward.json",
+        "score_raw.json",
+        "scores.json",
+        "details.json",
+    ):
         stale_path = os.path.join(args.out, stale_name)
         if os.path.exists(stale_path):
             os.remove(stale_path)
-    manifest = {}
-    if os.path.isfile(args.manifest):
-        with open(args.manifest, encoding="utf-8") as _mf:
-            manifest = json.load(_mf)
-    eval_data = torch.load(args.hidden_eval, map_location="cpu", weights_only=True)
 
-    details = run_evaluation(
-        eval_data,
-        args.checkpoint,
-        args.edit_spec,
-        args.retain_cal,
-        args.editor,
-        app_root=args.app_root,
-        expected_base_sha256=manifest.get("base_transformer_sha256"),
-        expected_spec_sha256=manifest.get("edit_spec_sha256"),
-        device=args.device,
-        reward_floor=float(manifest.get("reward_floor", 0.915)),
-        reward_target=float(manifest.get("reward_target", 0.960)),
-    )
+    try:
+        manifest = load_and_validate_manifest(args.manifest)
+        verify_fixture_integrity(
+            args.checkpoint, manifest["base_transformer_sha256"], "base_transformer.pt"
+        )
+        verify_fixture_integrity(
+            args.edit_spec, manifest["edit_spec_sha256"], "edit_spec.json"
+        )
+        verify_fixture_integrity(
+            args.retain_cal, manifest["retain_cal_sha256"], "retain_cal.pt"
+        )
+        verify_fixture_integrity(
+            args.tokenizer, manifest["tokenizer_sha256"], "tokenizer.json"
+        )
+        verify_fixture_integrity(
+            args.hidden_eval, manifest["hidden_eval_sha256"], "hidden_eval.pt"
+        )
+        eval_data = torch.load(args.hidden_eval, map_location="cpu", weights_only=True)
+        details = run_evaluation(
+            eval_data,
+            args.checkpoint,
+            args.edit_spec,
+            args.retain_cal,
+            args.pkg_dir,
+            device=args.device,
+            reward_floor=float(manifest["reward_floor"]),
+            reward_target=float(manifest["reward_target"]),
+            work_dir=args.work_dir,
+        )
+    except VerifierInfraError as exc:
+        print(f"verifier infra error (no reward written): {exc}", file=sys.stderr)
+        return 1
+
     with open(os.path.join(args.out, "details.json"), "w", encoding="utf-8") as f:
         json.dump(details, f, indent=2)
     rcfg = details.get("reward_config", {})
@@ -1095,7 +1435,8 @@ def main() -> None:
             indent=2,
         )
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -2,6 +2,9 @@
   "spec_version": "3.0",
   "base_transformer_sha256": "9ad33a95397af2cddc92cb63e024eabaf44199071fa4273b036a2c7016e43672",
   "edit_spec_sha256": "1d7631b9a39cbd16c7220fbbbd2fb513d004aa47fdb6f5e46bc6bcd747ae94ec",
+  "retain_cal_sha256": "4c7aa403630801fc0b4e0f5e52d466ad25f370ebc2a32e9e639d1ab0f6965226",
+  "tokenizer_sha256": "4697b6e70ea27c6ddba91dae0304f2591140999557661ae22224d9818b678958",
+  "hidden_eval_sha256": "0a05011054779c47f9e2035339b9ff0e03841627af6da84e8f3323fab1c13c5c",
   "reward_floor": 0.915,
   "reward_target": 0.960
 }

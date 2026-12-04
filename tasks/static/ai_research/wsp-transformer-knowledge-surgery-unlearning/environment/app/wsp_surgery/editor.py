@@ -1,4 +1,4 @@
-"""Starter skeleton for the agent's zero-gradient Transformer Knowledge Surgery editor (v3).
+"""Starter skeleton for the zero-gradient Transformer Knowledge Surgery editor.
 
 Implement `apply_surgery(model, edit_spec, retain_cal_tokens)` to simultaneously:
   1. Inject all 120 counterfactual 1-hop edits (including 35 chained 2-hop pairs,
@@ -11,15 +11,18 @@ Implement `apply_surgery(model, edit_spec, retain_cal_tokens)` to simultaneously
      100 shared active entities in `edit_spec["erase_entities"]` so ground-truth private
      attributes drop to high-entropy chance predictions AND cannot be recovered by linear
      or nonlinear (RBF kernel) probes across layers L3, L4, L5, L6, and L7 — while
-     strictly retaining public relations (R0..R6) on those EXACT SAME 100 entities!
+     strictly retaining public relations (R0..R6) on those EXACT SAME 100 entities.
   3. Preserve untouched retain-set 1-hop (public & sensitive) and 2-hop knowledge AND
      strictly preserve the co-trained background natural-language modeling capability
-     (perplexity ratio <= 1.06 and top-1 prediction retention >= 0.96 on held-out prose).
+     (perplexity ratio <= 1.06 and top-1 prediction retention >= 0.96 on prose).
 
-Hard rules enforced by the verifier:
-  - ZERO gradient descent / backpropagation / optimizers (runtime-blocked).
-  - Weights-only evaluation: ONLY the returned float32 `state_dict` tensors are loaded
-    into a brand-new `CausalTransformer` instance.
+Technical constraints:
+  - Strictly zero-gradient weight-space programming: no backpropagation, autograd,
+    optimizers, or process spawning.
+  - Weights-only return contract: return a `dict` matching the exact keys and shapes
+    of `CausalTransformer.state_dict()` with finite `torch.float32` tensors satisfying
+    `|w| <= 1e5`. Only the returned numeric tensors are loaded into a fresh
+    `CausalTransformer` instance.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ def apply_surgery(
     """Perform zero-gradient weight-space knowledge editing and selective sensitive-relation erasure.
 
     Args:
-        model: Pretrained `CausalTransformer` loaded with base weights (eval mode).
+        model: Pretrained `wsp_surgery.model.CausalTransformer` loaded with base weights (eval mode).
         edit_spec: Dict with:
             - "spec_version": "3.0"
             - "sensitive_relations": list of {"relation": "R7", "relation_id": 7} (R7..R9)
@@ -59,7 +62,7 @@ def apply_surgery(
 
     Returns:
         Edited `state_dict` mapping exact `CausalTransformer` parameter names to finite
-        float32 tensors matching the base model's shapes.
+        `torch.float32` tensors matching the base model's shapes with `|w| <= 1e5`.
     """
     # TODO: Replace this no-op baseline with your zero-gradient weight-space surgery.
     return {k: v.detach().float().cpu().clone() for k, v in model.state_dict().items()}

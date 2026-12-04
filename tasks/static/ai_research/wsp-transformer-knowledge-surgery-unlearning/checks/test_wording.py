@@ -1,4 +1,4 @@
-"""Scan candidate-visible files to guarantee no private grading thresholds or paths leak."""
+"""Scan candidate-visible files to guarantee no private grading thresholds, verifier internals, or paths leak."""
 
 from __future__ import annotations
 
@@ -12,6 +12,15 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "/tests/private/",
     "score_raw.json",
     "oracle_",
+    "hidden verifier",
+    "hidden evaluation",
+    "final reward",
+    "baseline floor",
+    "full-reward",
+    "SHA-256",
+    "enforced by the verifier",
+    "mirroring the v3",
+    "manifest.json",
 )
 
 
@@ -23,7 +32,8 @@ def test_instruction_and_app_do_not_leak_grading_internals() -> None:
     )
     for path in candidate_files:
         text = path.read_text(encoding="utf-8")
+        low = text.lower()
         for tok in FORBIDDEN_CANDIDATE_TOKENS:
-            assert tok not in text, (
+            assert tok.lower() not in low, (
                 f"Forbidden grading token {tok!r} found in candidate file {path.relative_to(TASK)}"
             )
