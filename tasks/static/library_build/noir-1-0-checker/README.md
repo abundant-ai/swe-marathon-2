@@ -598,6 +598,16 @@ walks in the collect step and the settling (a folder nested past Python's recurs
 faulted them), the run `PATH` stated in the brief (it now matches the working image's), and a
 narrower claim for the relay checker; all done.
 
+### 2026-12-04 (version 2 on the platform)
+
+- First platform reading of version 2: the reference scores 1.0 twice, and the Linux release
+  build reproduces every recorded check (no entry in `reference-mismatches.json` over all 2,844
+  checks), with no reference failure (its slowest package run 1.33 s and slowest session check
+  1.28 s); an empty submission scores 0 twice with `score_raw` 0. On all four runs both declared
+  folders were copied (the collect record included), no copy warning was logged, the lane check
+  passed and no shared path was left open. Both images built on the platform. This entry changes
+  only the README.
+
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |
