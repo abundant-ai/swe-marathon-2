@@ -16,13 +16,63 @@ from wsp_fusion.model import NUM_CLASSES, CIFARResNet18, load_checkpoint
 from wsp_fusion.shifts import apply_mild_shift
 
 MAX_PARAM_ABS = 1e5
-INTEGER_DTYPES = (
-    torch.uint8,
-    torch.int8,
-    torch.int16,
-    torch.int32,
-    torch.int64,
+INT64_MAX = (1 << 63) - 1
+INTEGER_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for dt in (
+        getattr(torch, name, None)
+        for name in (
+            "uint8",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint16",
+            "uint32",
+            "uint64",
+        )
+    )
+    if dt is not None
 )
+UNSIGNED_SMALL_INT_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for dt in (getattr(torch, name, None) for name in ("uint8", "uint16", "uint32"))
+    if dt is not None
+)
+UINT64_DTYPE: torch.dtype | None = getattr(torch, "uint64", None)
+
+
+def _canonicalize_integer_buffer(
+    key: str,
+    t: torch.Tensor,
+    exp_shape: tuple[int, ...],
+    target_dtype: torch.dtype,
+) -> torch.Tensor:
+    if t.dtype not in INTEGER_DTYPES:
+        raise ValueError(
+            f"Expected integer dtype for bookkeeping buffer {key}, got {t.dtype}"
+        )
+    if t.numel() == 0:
+        return torch.empty(exp_shape, dtype=target_dtype)
+    if UINT64_DTYPE is not None and t.dtype == UINT64_DTYPE:
+        vals = t.reshape(-1).tolist()
+        for val in vals:
+            if val < 0 or val > INT64_MAX:
+                raise ValueError(
+                    f"Integer buffer {key} value {val} out of non-negative int64 range"
+                )
+        return (
+            torch.tensor(vals, dtype=target_dtype)
+            .reshape(exp_shape)
+            .contiguous()
+            .clone()
+        )
+    if t.dtype in UNSIGNED_SMALL_INT_DTYPES:
+        return t.to(dtype=target_dtype).contiguous().clone()
+    t64 = t.to(dtype=torch.int64).contiguous().clone()
+    if not bool((t64 >= 0).all().item()):
+        raise ValueError(f"Negative integer buffer value in {key}")
+    return t64.to(dtype=target_dtype).contiguous().clone()
 
 
 def validate_state_dict(
@@ -36,9 +86,18 @@ def validate_state_dict(
     clean: dict[str, torch.Tensor] = {}
     for k, exp in expected.items():
         v = candidate[k]
-        if not isinstance(v, torch.Tensor) or tuple(v.shape) != tuple(exp.shape):
-            raise ValueError(f"Invalid tensor or shape for {k}")
-        t = v.detach().cpu()
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(
+                f"Invalid tensor for {k}: got {type(v).__name__}, expected torch.Tensor"
+            )
+        layout = torch.Tensor.layout.__get__(v)
+        if layout != torch.strided:
+            raise ValueError(
+                f"Expected dense strided tensor for {k}, got layout {layout}"
+            )
+        if tuple(v.shape) != tuple(exp.shape):
+            raise ValueError(f"Invalid tensor shape for {k}")
+        t = v.detach().cpu().contiguous()
         if exp.is_floating_point():
             if t.dtype != torch.float32:
                 raise ValueError(f"Expected exact torch.float32 for {k}, got {t.dtype}")
@@ -52,9 +111,7 @@ def validate_state_dict(
                 raise ValueError(f"Negative BatchNorm running_var in {k}")
             clean[k] = t.clone()
         else:
-            if t.dtype not in INTEGER_DTYPES or not bool((t >= 0).all().item()):
-                raise ValueError(f"Invalid integer bookkeeping buffer for {k}")
-            clean[k] = t.to(dtype=exp.dtype).clone()
+            clean[k] = _canonicalize_integer_buffer(k, t, tuple(exp.shape), exp.dtype)
     return clean
 
 

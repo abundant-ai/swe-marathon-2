@@ -1,7 +1,7 @@
 # Cross-Domain Weight-Space Permutation, Scale-Gauge & Functional-Outlier Model Fusion Workspace
 
 ## Files
-- `wsp_fusion/model.py` — `CIFARResNet18` (11.2M parameters, 100 output classes) and checkpoint loading utilities.
+- `wsp_fusion/model.py` — immutable `CIFARResNet18` (11.2M parameters, 100 output classes) and checkpoint loading utilities (do not edit; put helpers in `wsp_fusion/fuser.py` or separate modules under `wsp_fusion/`).
 - `wsp_fusion/shifts.py` — mild test-time image shift helper used by the local dev evaluator.
 - `wsp_fusion/fuser.py` — **your deliverable** (`align_and_fuse`).
 - `eval_dev.py` — local dev evaluator running on the disjoint 2,000-image dev set (`/app/data/dev_eval.pt`).

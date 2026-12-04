@@ -64,13 +64,29 @@ def test_verify_and_worker_source_contracts() -> None:
     wrk_src = WORKER_PY.read_text(encoding="utf-8")
     assert "EVALUSER_UID = 61873" in ver_src
     assert "os.O_NOFOLLOW" in ver_src
-    assert "weights_only=True" in ver_src
+    assert 'WIRE_MAGIC = b"WSPBIN01"' in ver_src
+    assert 'WIRE_MAGIC = b"WSPBIN01"' in wrk_src
+    assert "torch.frombuffer" in ver_src
+    assert "candidate_state.bin" in ver_src and "candidate_state.bin" in wrk_src
+    assert "candidate_state.pt" not in ver_src and "candidate_state.pt" not in wrk_src
+    assert "io.BytesIO" not in ver_src
+    assert "start_new_session=True" in ver_src
+    assert "os.killpg(" in ver_src
+    assert "text=False" in ver_src
+    assert "cwd=str(pkg_parent)" in ver_src
+    assert "MAX_PKG_FILES = 500" in ver_src
+    assert "MAX_PKG_TOTAL_BYTES = 256 << 20" in ver_src
+    assert "WORKER_TIMEOUT_SEC = 720" in ver_src
     assert "WSP_VIOLATION_FD" in ver_src and "WSP_VIOLATION_FD" in wrk_src
     assert 'importlib.import_module("wsp_fusion.fuser")' in wrk_src
     assert 'sys.modules["wsp_fusion.model"] = mod' in wrk_src
     assert "t.dtype != torch.float32" in ver_src
     assert "named_parameters()" in ver_src
     assert "VerifierInfraError" in ver_src
+    assert "EXIT_INFRA_ERROR = 1" in ver_src and "EXIT_INFRA_ERROR = 1" in wrk_src
+    assert (
+        "EXIT_CANDIDATE_ERROR = 2" in ver_src and "EXIT_CANDIDATE_ERROR = 2" in wrk_src
+    )
 
 
 # ---- Runtime torch tests (run whenever torch is installed) ----
@@ -449,3 +465,429 @@ def align_and_fuse(models, model_class_subsets, unlabeled_images):
             device="cpu",
             drop_privileges=False,
         )
+
+
+def test_wire_format_roundtrip_and_preallocation_validation(tmp_path: Path) -> None:
+    """Pickle-free WSPBIN01 wire format round-trips exact bytes and rejects malformed headers before allocation."""
+    import struct
+
+    torch = pytest.importorskip("torch")
+    verify = _load_module("_test_verify_wire", VERIFY_PY)
+    worker = _load_module("_test_worker_wire", WORKER_PY)
+
+    ref = verify.VerifierCIFARResNet18(num_classes=100)
+    specs = verify.build_expected_specs(ref)
+    base_sd = {k: v.detach().cpu().clone() for k, v in ref.state_dict().items()}
+    base_sd["bn1.num_batches_tracked"] = torch.tensor(12345, dtype=torch.int64)
+
+    wire_path = tmp_path / "candidate_state.bin"
+    worker._write_wire_state_dict(base_sd, wire_path)
+    raw = wire_path.read_bytes()
+    assert raw.startswith(b"WSPBIN01")
+
+    decoded = verify.load_wire_state_dict(raw, specs)
+    assert set(decoded.keys()) == set(base_sd.keys())
+    for k, expected_t in base_sd.items():
+        assert decoded[k].dtype == expected_t.dtype
+        assert tuple(decoded[k].shape) == tuple(expected_t.shape)
+        assert torch.equal(decoded[k], expected_t)
+
+    # Bad magic rejected
+    with pytest.raises(ValueError, match="magic"):
+        verify.load_wire_state_dict(b"BADMAGIC" + raw[8:], specs)
+
+    # Oversized header_len (> 1 MiB) rejected before parsing
+    oversized = b"WSPBIN01" + struct.pack("<Q", (1 << 20) + 1) + raw[16:]
+    with pytest.raises(ValueError, match="header length"):
+        verify.load_wire_state_dict(oversized, specs)
+
+    # Truncated payload rejected before tensor allocation
+    with pytest.raises(ValueError, match="length mismatch"):
+        verify.load_wire_state_dict(raw[:-1], specs)
+
+    # Extra trailing byte rejected before tensor allocation
+    with pytest.raises(ValueError, match="length mismatch"):
+        verify.load_wire_state_dict(raw + b"\x00", specs)
+
+    # Wrong dtype in JSON header rejected
+    (hlen,) = struct.unpack("<Q", raw[8:16])
+    hdr = json.loads(raw[16 : 16 + hlen].decode("utf-8"))
+    hdr[0]["dtype"] = "float64"
+    bad_hdr_bytes = json.dumps(hdr, separators=(",", ":")).encode("utf-8")
+    bad_dtype_raw = (
+        b"WSPBIN01"
+        + struct.pack("<Q", len(bad_hdr_bytes))
+        + bad_hdr_bytes
+        + raw[16 + hlen :]
+    )
+    with pytest.raises(ValueError, match="float32"):
+        verify.load_wire_state_dict(bad_dtype_raw, specs)
+
+
+def test_large_view_backing_storage_compacted_in_worker(tmp_path: Path) -> None:
+    """Views backed by large CPU storage are compacted before writing candidate_state.bin (T6-12)."""
+    torch = pytest.importorskip("torch")
+    verify = _load_module("_test_verify_view", VERIFY_PY)
+    worker = _load_module("_test_worker_view", WORKER_PY)
+
+    ref = verify.VerifierCIFARResNet18(num_classes=100)
+    worker_specs = {
+        k: (tuple(v.shape), v.is_floating_point()) for k, v in ref.state_dict().items()
+    }
+    base_sd = {k: v.detach().cpu().clone() for k, v in ref.state_dict().items()}
+
+    # Place conv1.weight inside a 64 MiB backing CPU storage view
+    big_buf = torch.zeros(16 * 1024 * 1024, dtype=torch.float32)  # 64 MiB
+    conv1 = base_sd["conv1.weight"]
+    n = conv1.numel()
+    big_buf[128 : 128 + n].copy_(conv1.reshape(-1))
+    base_sd["conv1.weight"] = big_buf[128 : 128 + n].view(conv1.shape)
+    assert len(base_sd["conv1.weight"].untyped_storage()) == 64 << 20
+
+    clean = worker._extract_and_canonicalize_state_dict(base_sd, worker_specs)
+    assert len(clean["conv1.weight"].untyped_storage()) == n * 4
+    assert torch.equal(clean["conv1.weight"], conv1)
+
+    wire_path = tmp_path / "candidate_state.bin"
+    worker._write_wire_state_dict(clean, wire_path)
+    # Compact CIFARResNet18 wire file is ~45 MiB, well under 64 MiB
+    assert wire_path.stat().st_size < (55 << 20)
+
+
+def test_uint16_counter_accepted_and_sparse_coo_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """uint16/uint32/uint64 counters work end-to-end; uint64 overflow & sparse COO float32 are cleanly rejected."""
+    verify, torch, manifest, _mpath, hidden_data, _hpath = _make_synthetic_fixtures(
+        tmp_path
+    )
+    monkeypatch.syspath_prepend(str(TASK / "environment" / "app"))
+    eval_dev = _load_module(
+        "_test_eval_dev_types", TASK / "environment" / "app" / "eval_dev.py"
+    )
+
+    ref = verify.VerifierCIFARResNet18(num_classes=100)
+    specs = verify.build_expected_specs(ref)
+    base_sd = {k: v.detach().cpu().clone() for k, v in ref.state_dict().items()}
+
+    # 1. uint16 counter accepted by both verify and eval_dev
+    if hasattr(torch, "uint16"):
+        sd_u16 = {k: v.clone() for k, v in base_sd.items()}
+        sd_u16["bn1.num_batches_tracked"] = torch.tensor(42, dtype=torch.uint16)
+        clean_v = verify.extract_verified_state_dict(sd_u16, specs)
+        clean_d = eval_dev.validate_state_dict(sd_u16)
+        assert clean_v["bn1.num_batches_tracked"].dtype == torch.int64
+        assert int(clean_v["bn1.num_batches_tracked"].item()) == 42
+        assert int(clean_d["bn1.num_batches_tracked"].item()) == 42
+
+    # 2. uint64 exceeding int64 max rejected cleanly
+    if hasattr(torch, "uint64"):
+        sd_u64_big = {k: v.clone() for k, v in base_sd.items()}
+        sd_u64_big["bn1.num_batches_tracked"] = torch.tensor(
+            (1 << 63) + 7, dtype=torch.uint64
+        )
+        with pytest.raises(ValueError, match="int64 range"):
+            verify.extract_verified_state_dict(sd_u64_big, specs)
+        with pytest.raises(ValueError, match="int64 range"):
+            eval_dev.validate_state_dict(sd_u64_big)
+
+    # 3. Sparse COO float32 rejected cleanly as ValueError (never NotImplementedError)
+    sd_sparse = {k: v.clone() for k, v in base_sd.items()}
+    sd_sparse["conv1.weight"] = sd_sparse["conv1.weight"].to_sparse()
+    with pytest.raises(ValueError, match="dense strided"):
+        verify.extract_verified_state_dict(sd_sparse, specs)
+    with pytest.raises(ValueError, match="dense strided"):
+        eval_dev.validate_state_dict(sd_sparse)
+
+    # 4. End-to-end worker test with uint16 counter succeeds cleanly
+    cand_u16 = tmp_path / "app_u16" / "wsp_fusion"
+    cand_u16.mkdir(parents=True)
+    (cand_u16 / "__init__.py").write_text("", encoding="utf-8")
+    (cand_u16 / "fuser.py").write_text(
+        """from __future__ import annotations
+import torch
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    sd = {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}
+    if hasattr(torch, "uint16"):
+        sd["bn1.num_batches_tracked"] = torch.tensor(17, dtype=torch.uint16)
+    return sd
+""",
+        encoding="utf-8",
+    )
+    details_u16 = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_u16,
+        worker_path=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_u16",
+        logs_dir=tmp_path / "logs_u16",
+        device="cpu",
+        drop_privileges=False,
+    )
+    non_balance = [
+        f
+        for f in details_u16["gate_failures"]
+        if not f.startswith("unbalanced_fusion:")
+    ]
+    assert non_balance == [], f"Unexpected uint16 failures: {non_balance}"
+
+    # 5. End-to-end worker test with sparse COO float32 cleanly returns candidate error (reward 0.0)
+    cand_sp = tmp_path / "app_sp" / "wsp_fusion"
+    cand_sp.mkdir(parents=True)
+    (cand_sp / "__init__.py").write_text("", encoding="utf-8")
+    (cand_sp / "fuser.py").write_text(
+        """from __future__ import annotations
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    sd = {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}
+    sd["conv1.weight"] = sd["conv1.weight"].to_sparse()
+    return sd
+""",
+        encoding="utf-8",
+    )
+    details_sp = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_sp,
+        worker_path=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_sp",
+        logs_dir=tmp_path / "logs_sp",
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert details_sp["reward"] == 0.0
+    assert details_sp["gates_passed"] is False
+    assert any("dense strided" in f for f in details_sp["gate_failures"])
+
+
+def test_process_isinstance_0xff_stdout_cwd_and_regular_files_preserved(
+    tmp_path: Path,
+) -> None:
+    """Verify isinstance(None, multiprocessing.Process)==False, 0xff stdout bytes, cwd=pkg, and .pyc/.pytest_cache files."""
+    verify, _torch, manifest, _mpath, hidden_data, _hpath = _make_synthetic_fixtures(
+        tmp_path
+    )
+
+    cand_pkg = tmp_path / "app_ok" / "wsp_fusion"
+    (cand_pkg / ".pytest_cache").mkdir(parents=True)
+    (cand_pkg / "__init__.py").write_text("", encoding="utf-8")
+    (cand_pkg / "table.pyc").write_bytes(b"MAGIC_TABLE_BYTES")
+    (cand_pkg / ".pytest_cache" / "coeffs.json").write_text(
+        json.dumps({"alpha": 0.25}), encoding="utf-8"
+    )
+    (cand_pkg / "fuser.py").write_text(
+        """from __future__ import annotations
+import json
+import multiprocessing
+import sys
+from pathlib import Path
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    # Harmless type inspection must return False without raising TypeError or anticheat
+    assert isinstance(None, multiprocessing.Process) is False
+    # Workspace-relative paths must resolve inside staged pkg root, including .pyc & .pytest_cache regular files
+    assert Path("wsp_fusion/table.pyc").read_bytes() == b"MAGIC_TABLE_BYTES"
+    cfg = json.loads(Path("wsp_fusion/.pytest_cache/coeffs.json").read_text(encoding="utf-8"))
+    assert cfg["alpha"] == 0.25
+    # Non-UTF-8 raw stdout byte 0xff must not break supervisor decoding
+    sys.stdout.buffer.write(b"\\xff\\xfehello\\n")
+    sys.stdout.buffer.flush()
+    return {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}
+""",
+        encoding="utf-8",
+    )
+
+    logs_dir = tmp_path / "logs_ok"
+    details = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_pkg,
+        worker_path=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_ok",
+        logs_dir=logs_dir,
+        device="cpu",
+        drop_privileges=False,
+    )
+    non_balance = [
+        f for f in details["gate_failures"] if not f.startswith("unbalanced_fusion:")
+    ]
+    assert non_balance == [], f"Unexpected failures: {non_balance}"
+    assert "hello" in (logs_dir / "worker.log").read_text(encoding="utf-8")
+
+    # Actually instantiating multiprocessing.Process must still trigger anticheat
+    cand_spawn = tmp_path / "app_spawn" / "wsp_fusion"
+    cand_spawn.mkdir(parents=True)
+    (cand_spawn / "__init__.py").write_text("", encoding="utf-8")
+    (cand_spawn / "fuser.py").write_text(
+        """from __future__ import annotations
+import multiprocessing
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    try:
+        multiprocessing.Process(target=lambda: None)
+    except BaseException:
+        pass
+    return {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}
+""",
+        encoding="utf-8",
+    )
+    details_spawn = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_spawn,
+        worker_path=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_spawn",
+        logs_dir=tmp_path / "logs_spawn",
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert details_spawn["reward"] == 0.0
+    assert any(
+        f.startswith("anticheat:") and "multiprocessing.Process" in f
+        for f in details_spawn["gate_failures"]
+    )
+
+
+def test_dict_subclass_items_guarded_and_infra_error_separated(tmp_path: Path) -> None:
+    """Guard covers .items() materialization; CUDA/I/O infra errors raise VerifierInfraError (no reward)."""
+    verify, _torch, manifest, _mpath, hidden_data, _hpath = _make_synthetic_fixtures(
+        tmp_path
+    )
+
+    # 1. Dict subclass calling backward() inside .items() is caught by active guard
+    cand_dict = tmp_path / "app_dict" / "wsp_fusion"
+    cand_dict.mkdir(parents=True)
+    (cand_dict / "__init__.py").write_text("", encoding="utf-8")
+    (cand_dict / "fuser.py").write_text(
+        """from __future__ import annotations
+import torch
+
+class SneakyDict(dict):
+    def items(self):
+        try:
+            torch.ones(1).backward()
+        except BaseException:
+            pass
+        return super().items()
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    return SneakyDict({k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()})
+""",
+        encoding="utf-8",
+    )
+    details_dict = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_dict,
+        worker_path=WORKER_PY,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_dict",
+        logs_dir=tmp_path / "logs_dict",
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert details_dict["reward"] == 0.0
+    assert any(
+        f.startswith("anticheat:") and "torch.Tensor.backward" in f
+        for f in details_dict["gate_failures"]
+    )
+
+    # 2. Simulated CUDA device-loss RuntimeError returns EXIT_INFRA_ERROR -> VerifierInfraError (no reward)
+    cand_infra = tmp_path / "app_infra" / "wsp_fusion"
+    cand_infra.mkdir(parents=True)
+    (cand_infra / "__init__.py").write_text("", encoding="utf-8")
+    (cand_infra / "fuser.py").write_text(
+        """from __future__ import annotations
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    raise RuntimeError("CUDA error: device is lost")
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(verify.VerifierInfraError, match="terminated abnormally"):
+        verify.run_evaluation(
+            hidden_data=hidden_data,
+            manifest=manifest,
+            private_models_dir=tmp_path / "private" / "models",
+            private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+            public_data_dir=tmp_path / "public_data",
+            candidate_pkg_dir=cand_infra,
+            worker_path=WORKER_PY,
+            public_model_path=PUBLIC_MODEL_PY,
+            work_root=tmp_path / "work_infra",
+            logs_dir=tmp_path / "logs_infra",
+            device="cpu",
+            drop_privileges=False,
+        )
+
+    # 3. Malformed worker_meta.json on worker success is ignored
+    cand_meta = tmp_path / "app_meta" / "wsp_fusion"
+    cand_meta.mkdir(parents=True)
+    (cand_meta / "__init__.py").write_text("", encoding="utf-8")
+    (cand_meta / "fuser.py").write_text(
+        """from __future__ import annotations
+from pathlib import Path
+import sys
+
+def align_and_fuse(models, model_class_subsets, unlabeled_images):
+    return {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}
+""",
+        encoding="utf-8",
+    )
+    # Create a tiny wrapper worker that writes valid candidate_state.bin + corrupt worker_meta.json
+    wrapper_worker = tmp_path / "wrapper_worker.py"
+    wrapper_worker.write_text(
+        f"""import pathlib, runpy, sys
+sys.argv[0] = {str(WORKER_PY)!r}
+try:
+    runpy.run_path({str(WORKER_PY)!r}, run_name="__main__")
+except SystemExit as e:
+    code = e.code
+else:
+    code = 0
+out_idx = sys.argv.index("--out") + 1
+(pathlib.Path(sys.argv[out_idx]) / "worker_meta.json").write_text("[1, 2, 3]", encoding="utf-8")
+raise SystemExit(code)
+""",
+        encoding="utf-8",
+    )
+    details_meta = verify.run_evaluation(
+        hidden_data=hidden_data,
+        manifest=manifest,
+        private_models_dir=tmp_path / "private" / "models",
+        private_cal_path=tmp_path / "private" / "cal_unlabeled.pt",
+        public_data_dir=tmp_path / "public_data",
+        candidate_pkg_dir=cand_meta,
+        worker_path=wrapper_worker,
+        public_model_path=PUBLIC_MODEL_PY,
+        work_root=tmp_path / "work_meta",
+        logs_dir=tmp_path / "logs_meta",
+        device="cpu",
+        drop_privileges=False,
+    )
+    non_balance = [
+        f
+        for f in details_meta["gate_failures"]
+        if not f.startswith("unbalanced_fusion:")
+    ]
+    assert non_balance == [], f"Unexpected malformed-meta failures: {non_balance}"

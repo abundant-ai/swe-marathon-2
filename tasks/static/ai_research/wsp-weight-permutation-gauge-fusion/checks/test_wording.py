@@ -21,6 +21,11 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "yields reward",
     "SHA-256",
     "manifest.json",
+    "recorded as a violation",
+    "runtime sandbox",
+    "runtime guard",
+    "disqualif",
+    "sticky",
 )
 
 
@@ -39,4 +44,21 @@ def test_instruction_and_app_do_not_leak_grading_internals() -> None:
             )
         assert not re.search(r"\breward\b", low), (
             f"Word 'reward' found in candidate-visible file {path.relative_to(TASK)}"
+        )
+
+
+def test_instruction_explicitly_discloses_public_contract_limits() -> None:
+    inst = (TASK / "instruction.md").read_text(encoding="utf-8")
+    for required in (
+        "torch.strided",
+        "num_batches_tracked",
+        "model.py",
+        "immutable",
+        "500",
+        "64 MiB",
+        "256 MiB",
+        "720",
+    ):
+        assert required in inst, (
+            f"instruction.md missing public contract disclosure {required!r}"
         )

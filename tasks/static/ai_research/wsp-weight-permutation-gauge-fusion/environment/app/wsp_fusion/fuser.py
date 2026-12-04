@@ -24,10 +24,11 @@ def align_and_fuse(
         unlabeled_images: Float32 tensor of shape [N, 3, 32, 32] in [0.0, 1.0] (unlabeled).
 
     Returns:
-        A valid CIFARResNet18 state_dict matching exact keys and shapes:
-        - named parameters: finite torch.float32 with max absolute value <= 1e5
-        - floating buffers: finite torch.float32 (with BatchNorm running_var >= 0)
-        - integer bookkeeping buffers (num_batches_tracked): non-negative integer tensors
+        A valid CIFARResNet18 state_dict matching exact keys, shapes, and dense strided layout:
+        - named parameters: dense strided finite torch.float32 with max absolute value <= 1e5
+        - floating buffers: dense strided finite torch.float32 (with BatchNorm running_var >= 0)
+        - integer bookkeeping buffers (num_batches_tracked): dense strided non-negative
+          integer tensors fitting in signed int64
     """
     # Starter no-op baseline: returns Model 0 unchanged (covers only classes 0..39).
     return {k: v.detach().cpu().clone() for k, v in models[0].state_dict().items()}

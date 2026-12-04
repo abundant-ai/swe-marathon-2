@@ -4,18 +4,21 @@ Security & soundness guarantees:
   1. Strictly requires `/tests/manifest.json` and verifies SHA-256 of all verifier-owned
      `/tests/private/*` fixtures and approved `/app/data/*` public inputs; any missing or
      corrupt verifier fixture or infrastructure failure exits non-zero with NO `reward.txt`.
-  2. Safely stages `/app/wsp_fusion` (regular files only, `lstat` + `O_NOFOLLOW`, no symlinks)
+  2. Safely stages `/app/wsp_fusion` (all regular files, `lstat` + `O_NOFOLLOW`, no symlinks)
      into root-owned `/var/lib/wsp-eval/pkg/wsp_fusion` with trusted `/tests/public_model.py`
      and executes candidate code inside an isolated unprivileged `evaluser` (uid 61873)
-     subprocess (`worker.py`) with access only to approved public inputs.
+     subprocess (`worker.py`) in its own session (`start_new_session=True`, `cwd=/var/lib/wsp-eval/pkg`)
+     with access only to approved public inputs and full process-group teardown (`os.killpg`).
   3. Uses an inherited write-only pipe (`WSP_VIOLATION_FD`) for sticky zero-gradient and
      process-spawn violation recording: any byte written fails the zero-gradient gate even
      if candidate code catches and suppresses the exception.
-  4. Validates the inert returned `candidate_state.pt` (`weights_only=True`) against exact
-     `CIFARResNet18` schema: exact `torch.float32` on all floating entries before any cast,
-     `|w| <= 1e5` strictly on `named_parameters()`, finite `torch.float32` (and `>= 0` for
-     `running_var`) on floating buffers, and non-negative integer dtype on bookkeeping
-     counters (`num_batches_tracked`).
+  4. Reads the returned `candidate_state.bin` via a pure-Python pickle-free raw binary
+     tensor wire format (`WSPBIN01`: magic + uint64 header_len + JSON header + compact
+     contiguous little-endian bytes; ZERO `torch.load` on untrusted candidate bytes),
+     validating exact keys, shapes, dtypes, and exact file byte length BEFORE tensor
+     allocation, then enforces dense strided `torch.float32` on floating entries,
+     `|w| <= 1e5` strictly on `named_parameters()`, finite `torch.float32` (and `>= 0`
+     for `running_var`) on floating buffers, and non-negative integer `num_batches_tracked`.
   5. Evaluates ONLY in a fresh independent `VerifierCIFARResNet18` against private
      `/tests/private/hidden_eval.pt`, rejecting any non-finite logits/probabilities or
      incomplete ECE bin coverage, and writes exact unrounded `score_raw` to `score_raw.json`.
@@ -24,12 +27,16 @@ Security & soundness guarantees:
 from __future__ import annotations
 
 import argparse
+import array
+import contextlib
 import hashlib
-import io
 import json
+import math
 import os
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -48,20 +55,44 @@ MIN_BLOCK_ACC_GATE = 0.25
 EVALUSER_UID = 61873
 EVALUSER_GID = 61873
 WORK_ROOT = Path("/var/lib/wsp-eval")
-MAX_PKG_FILES = 256
+MAX_PKG_FILES = 500
 MAX_PKG_FILE_BYTES = 64 << 20
-MAX_PKG_TOTAL_BYTES = 128 << 20
-MAX_CANDIDATE_STATE_BYTES = 512 << 20
+MAX_PKG_TOTAL_BYTES = 256 << 20
+MAX_CANDIDATE_STATE_BYTES = 128 << 20
 MAX_WORKER_JSON_BYTES = 1 << 20
-WORKER_TIMEOUT_SEC = 750
+WORKER_TIMEOUT_SEC = 720
 
-INTEGER_DTYPES = (
-    torch.uint8,
-    torch.int8,
-    torch.int16,
-    torch.int32,
-    torch.int64,
+EXIT_OK = 0
+EXIT_INFRA_ERROR = 1
+EXIT_CANDIDATE_ERROR = 2
+
+WIRE_MAGIC = b"WSPBIN01"
+MAX_WIRE_HEADER_BYTES = 1 << 20
+
+INT64_MAX = (1 << 63) - 1
+INTEGER_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for dt in (
+        getattr(torch, name, None)
+        for name in (
+            "uint8",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint16",
+            "uint32",
+            "uint64",
+        )
+    )
+    if dt is not None
 )
+UNSIGNED_SMALL_INT_DTYPES: tuple[torch.dtype, ...] = tuple(
+    dt
+    for dt in (getattr(torch, name, None) for name in ("uint8", "uint16", "uint32"))
+    if dt is not None
+)
+UINT64_DTYPE: torch.dtype | None = getattr(torch, "uint64", None)
 
 
 class VerifierInfraError(RuntimeError):
@@ -202,6 +233,164 @@ def build_expected_specs(ref_model: nn.Module) -> dict[str, dict[str, Any]]:
     return specs
 
 
+def _canonicalize_integer_tensor(
+    key: str,
+    t: torch.Tensor,
+    exp_shape: tuple[int, ...],
+    target_dtype: torch.dtype,
+) -> torch.Tensor:
+    if t.dtype not in INTEGER_DTYPES:
+        raise ValueError(
+            f"Expected integer dtype for bookkeeping buffer {key}, got {t.dtype}"
+        )
+    if t.numel() == 0:
+        return torch.empty(exp_shape, dtype=target_dtype)
+    if UINT64_DTYPE is not None and t.dtype == UINT64_DTYPE:
+        vals = t.reshape(-1).tolist()
+        for val in vals:
+            if val < 0 or val > INT64_MAX:
+                raise ValueError(
+                    f"Integer buffer {key} value {val} out of non-negative int64 range"
+                )
+        return (
+            torch.tensor(vals, dtype=target_dtype)
+            .reshape(exp_shape)
+            .contiguous()
+            .clone()
+        )
+    if t.dtype in UNSIGNED_SMALL_INT_DTYPES:
+        return t.to(dtype=target_dtype).contiguous().clone()
+    t64 = t.to(dtype=torch.int64).contiguous().clone()
+    if not bool((t64 >= 0).all().item()):
+        raise ValueError(f"Negative integer buffer value in {key}")
+    return t64.to(dtype=target_dtype).contiguous().clone()
+
+
+def load_wire_state_dict(
+    raw_bytes: bytes,
+    expected_specs: dict[str, dict[str, Any]],
+) -> dict[str, torch.Tensor]:
+    """Decode pickle-free WSPBIN01 binary tensor wire format with pre-allocation validation.
+
+    Validates magic, header length (<= 1 MiB), JSON header schema, exact keys, exact shapes,
+    exact dtypes, and exact total file byte length BEFORE allocating any tensors.
+    """
+    prefix_len = len(WIRE_MAGIC) + 8
+    if len(raw_bytes) < prefix_len:
+        raise ValueError(
+            f"Truncated candidate_state.bin: {len(raw_bytes)} < {prefix_len} bytes"
+        )
+    if raw_bytes[: len(WIRE_MAGIC)] != WIRE_MAGIC:
+        raise ValueError("Invalid candidate_state.bin magic header")
+    (header_len,) = struct.unpack("<Q", raw_bytes[len(WIRE_MAGIC) : prefix_len])
+    if header_len == 0 or header_len > MAX_WIRE_HEADER_BYTES:
+        raise ValueError(
+            f"Invalid wire header length: {header_len} (must be in 1..{MAX_WIRE_HEADER_BYTES})"
+        )
+    payload_offset = prefix_len + header_len
+    if len(raw_bytes) < payload_offset:
+        raise ValueError(
+            f"Truncated candidate_state.bin header: {len(raw_bytes)} < {payload_offset}"
+        )
+
+    try:
+        header = json.loads(raw_bytes[prefix_len:payload_offset].decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"Malformed wire JSON header: {exc}") from exc
+
+    if not isinstance(header, list):
+        raise TypeError("Wire JSON header must be a list of tensor descriptors")
+    if len(header) != len(expected_specs):
+        raise ValueError(
+            f"Wire tensor count mismatch: got {len(header)}, expected {len(expected_specs)}"
+        )
+
+    seen_keys: set[str] = set()
+    parsed: list[tuple[str, torch.dtype, tuple[int, ...], int]] = []
+    expected_payload_bytes = 0
+    for entry in header:
+        if not isinstance(entry, dict) or set(entry.keys()) != {
+            "key",
+            "dtype",
+            "shape",
+            "nbytes",
+        }:
+            raise ValueError("Invalid wire tensor descriptor entry")
+        k = entry["key"]
+        if not isinstance(k, str) or k not in expected_specs:
+            raise ValueError(f"Unexpected wire tensor key: {k!r}")
+        if k in seen_keys:
+            raise ValueError(f"Duplicate wire tensor key: {k!r}")
+        seen_keys.add(k)
+
+        spec = expected_specs[k]
+        dtype_name = entry["dtype"]
+        if spec["is_float"]:
+            if dtype_name != "float32":
+                raise ValueError(
+                    f"Expected wire dtype 'float32' for {k}, got {dtype_name!r}"
+                )
+            dt = torch.float32
+            itemsize = 4
+        else:
+            if dtype_name != "int64":
+                raise ValueError(
+                    f"Expected wire dtype 'int64' for {k}, got {dtype_name!r}"
+                )
+            dt = torch.int64
+            itemsize = 8
+
+        raw_shape = entry["shape"]
+        if not isinstance(raw_shape, list) or not all(
+            type(d) is int and d >= 0 for d in raw_shape
+        ):
+            raise ValueError(f"Invalid wire shape for {k}: {raw_shape!r}")
+        shape = tuple(raw_shape)
+        if shape != spec["shape"]:
+            raise ValueError(
+                f"Wire shape mismatch for {k}: got {shape}, expected {spec['shape']}"
+            )
+
+        nbytes = entry["nbytes"]
+        expected_nbytes = math.prod(shape) * itemsize
+        if type(nbytes) is not int or nbytes != expected_nbytes:
+            raise ValueError(
+                f"Wire byte size mismatch for {k}: got {nbytes!r}, expected {expected_nbytes}"
+            )
+        expected_payload_bytes += nbytes
+        parsed.append((k, dt, shape, nbytes))
+
+    if seen_keys != set(expected_specs.keys()):
+        missing = sorted(set(expected_specs.keys()) - seen_keys)
+        raise ValueError(f"Wire header missing required keys: {missing[:5]}")
+
+    expected_total = payload_offset + expected_payload_bytes
+    if len(raw_bytes) != expected_total:
+        raise ValueError(
+            f"Wire file length mismatch: got {len(raw_bytes)}, expected {expected_total}"
+        )
+
+    # All metadata and exact total length verified: now materialize plain tensors.
+    tensors: dict[str, torch.Tensor] = {}
+    cursor = payload_offset
+    for k, dt, shape, nbytes in parsed:
+        chunk = raw_bytes[cursor : cursor + nbytes]
+        cursor += nbytes
+        if nbytes == 0:
+            tensors[k] = torch.empty(shape, dtype=dt)
+        else:
+            if sys.byteorder != "little":
+                typecode = "f" if dt == torch.float32 else "q"
+                arr = array.array(typecode)
+                arr.frombytes(chunk)
+                arr.byteswap()
+                buf = bytearray(arr.tobytes())
+            else:
+                buf = bytearray(chunk)
+            tensors[k] = torch.frombuffer(buf, dtype=dt).reshape(shape).clone()
+    return tensors
+
+
 def extract_verified_state_dict(
     candidate: Any,
     expected_specs: dict[str, dict[str, Any]],
@@ -220,12 +409,20 @@ def extract_verified_state_dict(
     for k, spec in expected_specs.items():
         v = candidate[k]
         exp_shape = spec["shape"]
-        if not isinstance(v, torch.Tensor) or tuple(v.shape) != exp_shape:
-            raise ValueError(
-                f"Invalid tensor or shape for {k}: got {type(v).__name__} "
-                f"{getattr(v, 'shape', None)}, expected {exp_shape}"
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(
+                f"Invalid tensor for {k}: got {type(v).__name__}, expected torch.Tensor"
             )
-        t = v.detach().cpu()
+        layout = torch.Tensor.layout.__get__(v)
+        if layout != torch.strided:
+            raise ValueError(
+                f"Expected dense strided tensor for {k}, got layout {layout}"
+            )
+        if tuple(v.shape) != exp_shape:
+            raise ValueError(
+                f"Invalid shape for {k}: got {tuple(v.shape)}, expected {exp_shape}"
+            )
+        t = v.detach().cpu().contiguous()
         if spec["is_float"]:
             if t.dtype != torch.float32:
                 raise ValueError(f"Expected exact torch.float32 for {k}, got {t.dtype}")
@@ -241,13 +438,7 @@ def extract_verified_state_dict(
                 raise ValueError(f"Negative BatchNorm running_var in {k}")
             clean[k] = t.clone()
         else:
-            if t.dtype not in INTEGER_DTYPES:
-                raise ValueError(
-                    f"Expected integer dtype for bookkeeping buffer {k}, got {t.dtype}"
-                )
-            if not bool((t >= 0).all().item()):
-                raise ValueError(f"Negative integer buffer value in {k}")
-            clean[k] = t.to(dtype=spec["dtype"]).clone()
+            clean[k] = _canonicalize_integer_tensor(k, t, exp_shape, spec["dtype"])
     return clean
 
 
@@ -514,13 +705,9 @@ def stage_candidate_package(
                     f"Symlink disallowed in candidate package: {s_path}"
                 )
             if stat.S_ISDIR(info.st_mode):
-                if entry == "__pycache__":
-                    continue
                 d_path.mkdir(mode=0o755)
                 _walk(s_path, d_path)
             elif stat.S_ISREG(info.st_mode):
-                if entry.endswith(".pyc"):
-                    continue
                 file_count += 1
                 if file_count > MAX_PKG_FILES:
                     raise CandidateError(
@@ -600,6 +787,13 @@ def _drain_fd(fd: int, max_bytes: int = 65536) -> bytes:
     return b"".join(chunks)
 
 
+def _kill_process_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def run_isolated_worker(
     *,
     worker_path: Path,
@@ -608,7 +802,6 @@ def run_isolated_worker(
     public_data_dir: Path,
     out_dir: Path,
     home_dir: Path,
-    app_root: Path,
     device: str,
     drop_privileges: bool,
     timeout_sec: int = WORKER_TIMEOUT_SEC,
@@ -658,16 +851,17 @@ def run_isolated_worker(
         device,
     ]
 
-    proc: subprocess.Popen[str] | None = None
+    proc: subprocess.Popen[bytes] | None = None
     try:
         proc = subprocess.Popen(
             cmd,
-            cwd=str(app_root),
+            cwd=str(pkg_parent),
             env=env,
             pass_fds=(v_wfd,),
+            start_new_session=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=False,
             **priv_kwargs,
         )
     finally:
@@ -675,17 +869,28 @@ def run_isolated_worker(
 
     try:
         try:
-            stdout, stderr = proc.communicate(timeout=timeout_sec)
+            stdout_b, stderr_b = proc.communicate(timeout=timeout_sec)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            raise VerifierInfraError(
-                f"Candidate worker timed out after {timeout_sec}s"
+            _kill_process_group(proc.pid)
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            raise CandidateError(
+                f"Candidate worker exceeded {timeout_sec}s invocation budget"
             ) from None
         violation_bytes = _drain_fd(v_rfd)
     finally:
+        if proc is not None:
+            _kill_process_group(proc.pid)
         os.close(v_rfd)
 
+    stdout = (stdout_b or b"")[-200_000:].decode("utf-8", errors="replace")
+    stderr = (stderr_b or b"")[-200_000:].decode("utf-8", errors="replace")
     return proc.returncode, violation_bytes, stdout, stderr
 
 
@@ -706,6 +911,7 @@ def run_evaluation(
     drop_privileges: bool = True,
     worker_timeout_sec: int = WORKER_TIMEOUT_SEC,
 ) -> dict[str, Any]:
+    del app_root  # Worker runs with cwd=pkg_parent (/var/lib/wsp-eval/pkg).
     reward_floor = float(manifest["reward_floor"])
     reward_target = float(manifest["reward_target"])
 
@@ -775,23 +981,30 @@ def run_evaluation(
             os.chown(p, EVALUSER_UID, EVALUSER_GID)
             os.chmod(p, 0o700)
 
-    returncode, violation_bytes, stdout, stderr = run_isolated_worker(
-        worker_path=worker_path,
-        public_model_path=public_model_path,
-        pkg_parent=pkg_parent,
-        public_data_dir=public_data_dir,
-        out_dir=out_dir,
-        home_dir=home_dir,
-        app_root=app_root,
-        device=device,
-        drop_privileges=drop_privileges,
-        timeout_sec=worker_timeout_sec,
-    )
+    timed_out_msg: str | None = None
+    returncode = EXIT_OK
+    violation_bytes = b""
+    stdout = ""
+    stderr = ""
+    try:
+        returncode, violation_bytes, stdout, stderr = run_isolated_worker(
+            worker_path=worker_path,
+            public_model_path=public_model_path,
+            pkg_parent=pkg_parent,
+            public_data_dir=public_data_dir,
+            out_dir=out_dir,
+            home_dir=home_dir,
+            device=device,
+            drop_privileges=drop_privileges,
+            timeout_sec=worker_timeout_sec,
+        )
+    except CandidateError as exc:
+        timed_out_msg = str(exc)
 
-    if logs_dir is not None:
+    if logs_dir is not None and (stdout or stderr):
         logs_dir.mkdir(parents=True, exist_ok=True)
         (logs_dir / "worker.log").write_text(
-            stdout[-200_000:] + "\n--- stderr ---\n" + stderr[-200_000:],
+            stdout + "\n--- stderr ---\n" + stderr,
             encoding="utf-8",
         )
 
@@ -807,6 +1020,10 @@ def run_evaluation(
         require_metadata=True,
     )
 
+    if timed_out_msg is not None:
+        details["gate_failures"].append(f"worker_timeout: {timed_out_msg}")
+        return details
+
     # Sticky pipe check FIRST: ANY byte written fails the zero-gradient gate even if swallowed!
     if violation_bytes:
         labels = [
@@ -818,53 +1035,45 @@ def run_evaluation(
         details["gate_failures"].append(f"anticheat: {summary}")
         return details
 
-    if returncode == 2:
+    if returncode == EXIT_CANDIDATE_ERROR:
         try:
             err_raw = _read_regular_file_bytes(
                 out_dir / "worker_error.json", MAX_WORKER_JSON_BYTES
             )
-            err_obj = json.loads(err_raw.decode("utf-8"))
+            err_obj = json.loads(err_raw.decode("utf-8", errors="replace"))
+            if not isinstance(err_obj, dict):
+                raise TypeError("worker_error.json is not a JSON object")
             kind = str(err_obj.get("kind", "fuser_error"))
             msg = str(err_obj.get("message", "candidate worker returned exit 2"))
             details["gate_failures"].append(f"{kind}: {msg}")
         except Exception as exc:  # noqa: BLE001
             details["gate_failures"].append(
-                f"fuser_error: worker failed with exit 2 ({exc})"
+                f"fuser_error: worker failed with exit {EXIT_CANDIDATE_ERROR} ({exc})"
             )
         return details
 
-    if returncode != 0:
+    if returncode != EXIT_OK:
         raise VerifierInfraError(
             f"Candidate worker terminated abnormally (exit {returncode}); no reward written"
         )
 
-    # Read optional timing metadata written by worker.
+    # Optional diagnostic timing metadata: ignore if missing or malformed on worker success.
     meta_path = out_dir / "worker_meta.json"
-    if meta_path.exists():
-        try:
-            meta_obj = json.loads(
-                _read_regular_file_bytes(meta_path, MAX_WORKER_JSON_BYTES).decode(
-                    "utf-8"
-                )
-            )
-            details["elapsed_sec"] = float(meta_obj.get("elapsed_sec", 0.0))
-        except (OSError, ValueError, CandidateError) as exc:
-            details["worker_meta_warning"] = str(exc)
+    with contextlib.suppress(Exception):
+        meta_raw = _read_regular_file_bytes(meta_path, MAX_WORKER_JSON_BYTES)
+        meta_obj = json.loads(meta_raw.decode("utf-8"))
+        if isinstance(meta_obj, dict):
+            elapsed_val = float(meta_obj.get("elapsed_sec", 0.0))
+            if math.isfinite(elapsed_val) and elapsed_val >= 0.0:
+                details["elapsed_sec"] = elapsed_val
 
-    # Safely load inert candidate_state.pt via O_NOFOLLOW + weights_only=True.
-    state_path = out_dir / "candidate_state.pt"
-    try:
-        state_bytes = _read_regular_file_bytes(state_path, MAX_CANDIDATE_STATE_BYTES)
-        raw_out = torch.load(
-            io.BytesIO(state_bytes), map_location="cpu", weights_only=True
-        )
-    except Exception as exc:  # noqa: BLE001
-        details["gate_failures"].append(f"invalid_state_dict: {exc}")
-        return details
-
+    # Decode pickle-free candidate_state.bin (ZERO torch.load on untrusted candidate bytes).
     ref_m = VerifierCIFARResNet18(num_classes=NUM_CLASSES)
     expected_specs = build_expected_specs(ref_m)
+    state_path = out_dir / "candidate_state.bin"
     try:
+        state_bytes = _read_regular_file_bytes(state_path, MAX_CANDIDATE_STATE_BYTES)
+        raw_out = load_wire_state_dict(state_bytes, expected_specs)
         clean_sd = extract_verified_state_dict(raw_out, expected_specs)
     except Exception as exc:  # noqa: BLE001
         details["gate_failures"].append(f"invalid_state_dict: {exc}")
