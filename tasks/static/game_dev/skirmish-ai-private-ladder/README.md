@@ -252,6 +252,26 @@ target outside left alone, the receipt hash right). A 9 MB generated module comp
 **Not run here:** no Docker build (the heavy local lane is shared; the platform builds both
 images); no platform baselines yet.
 
+### 2026-12-04 (registered reward, before the first platform run)
+
+- **Registered reward.** Every platform result of this version is scored with formula
+  `veinfront-signoff` v2 and nothing else:
+  `reward = 0.9 * (0.02 S1 + 0.04 S2 + 0.04 S3 + 0.32 S4 + 0.58 S5) + 0.1 * (0.5 Bc + 0.5 Be)`,
+  over a fixed population of 300 games (house levels 1-5 x 30 maps x 2 seats; `S_L` = points / 60)
+  and 40 horizon-1 positions (20 combat, 20 economy; `Bc`, `Be` = sound / 20). There is no level 0,
+  the book is 0.10 of the reward, and the design's earlier staging weights (0.70 matches and 0.30
+  book over six levels) are not used. A change of weights or populations gets its own dated entry
+  and a new formula version before any result is scored with it.
+- **Proxies are reported apart.** A share against one house level, or on a subset of maps, is a
+  proxy and is never reported as this reward; `score_raw.json` holds only the full sign-off counts
+  (per level and per kind) and the formula name and version.
+- **Per-game results.** `metrics.json` of every published reward lists each game (level, map,
+  seat, points, reason, turns) and each position, so per-map and per-seat counts can be recounted
+  from the stored output. The sign-off set's screening counts and the selection-bias evidence are
+  kept with the private sources, outside this repository.
+- Measured (2026-12-04): the local sign-off in the Validation entry above. Proposed: the platform
+  baselines (reference x2 and an empty run x2) on the uploaded bundle.
+
 ## Hackability assessment
 
 | # | Route | Defence | Severity left |
