@@ -1,0 +1,11 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"insurer","type":"STRING"},{"name":"billed","type":"NUMERIC"},{"name":"unpaid","type":"NUMERIC"}],"value_table":false}
+{"start":"10:1","status":"ok","kind":"query","columns":[{"name":"invoice_id","type":"INT64"},{"name":"line_total","type":"NUMERIC"},{"name":"total","type":"NUMERIC"}],"value_table":false}
+{"start":"16:1","status":"error","line":18,"column":5,"message":"Scalar subquery cannot have more than one column unless using SELECT AS STRUCT to build STRUCT values"}
+{"start":"21:1","status":"ok","kind":"query","columns":[{"name":"invoice_id","type":"INT64"},{"name":"multi_unit","type":"ARRAY<STRUCT<code STRING, units INT64>>"}],"value_table":false}
+{"start":"26:1","status":"ok","kind":"query","columns":[{"name":"","type":"STRUCT<invoice_id INT64, total NUMERIC>"}],"value_table":true}
+{"start":"28:1","status":"ok","kind":"query","columns":[{"name":"insurer","type":"STRING"}],"value_table":false}
+{"start":"32:1","status":"error","line":34,"column":1,"message":"Queries in UNION ALL have mismatched column count; query 1 has 2 columns, query 2 has 1 column"}
+{"start":"36:1","status":"ok","kind":"query","columns":[{"name":"invoice_id","type":"INT64"},{"name":"total","type":"NUMERIC"}],"value_table":false}
+{"start":"40:1","status":"error","line":42,"column":7,"message":"Aggregate function SUM not allowed in WHERE clause"}
+{"start":"44:1","status":"ok","kind":"query","columns":[{"name":"insurer","type":"STRING"},{"name":"round_amount","type":"BOOL"}],"value_table":false}
+{"start":"49:1","status":"ok","kind":"query","columns":[{"name":"review_on","type":"DATE"},{"name":"invoice_id","type":"INT64"}],"value_table":false}

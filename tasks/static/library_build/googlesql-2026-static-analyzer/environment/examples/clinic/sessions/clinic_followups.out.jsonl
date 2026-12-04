@@ -1,0 +1,9 @@
+{"start":"3:1","status":"ok","kind":"create_table","columns":[{"name":"visit_id","type":"INT64"},{"name":"patient_id","type":"STRING"},{"name":"outcome","type":"STRING"},{"name":"visit_day","type":"DATE"}]}
+{"start":"8:1","status":"ok","kind":"create_table","columns":[{"name":"patient_id","type":"STRING"},{"name":"visit_day","type":"DATE"},{"name":"test_code","type":"STRING"},{"name":"value","type":"FLOAT64"}]}
+{"start":"14:1","status":"ok","kind":"query","columns":[{"name":"patient_id","type":"STRING"},{"name":"high_tests","type":"INT64"}],"value_table":false}
+{"start":"19:1","status":"ok","kind":"create_function","returns":"DATE"}
+{"start":"23:1","status":"ok","kind":"query","columns":[{"name":"patient_id","type":"STRING"},{"name":"call_on","type":"DATE"}],"value_table":false}
+{"start":"25:1","status":"error","line":25,"column":20,"message":"No matching signature for function Lazy_resolution_function:followup_day"}
+{"start":"27:1","status":"ok","kind":"create_table","columns":[{"name":"patient_id","type":"STRING"},{"name":"call_on","type":"DATE"}]}
+{"start":"30:1","status":"ok","kind":"query","columns":[{"name":"patient_id","type":"STRING"},{"name":"call_on","type":"DATE"},{"name":"phone","type":"STRING"}],"value_table":false}
+{"start":"35:1","status":"error","line":35,"column":29,"message":"Unrecognized name: outcome"}

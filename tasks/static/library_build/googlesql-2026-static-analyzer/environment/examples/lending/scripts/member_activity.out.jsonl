@@ -1,0 +1,10 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"loans","type":"INT64"},{"name":"titles","type":"INT64"}],"value_table":false}
+{"start":"10:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"full_name","type":"STRING"},{"name":"years_member","type":"INT64"}],"value_table":false}
+{"start":"15:1","status":"error","line":17,"column":22,"message":"Unrecognized name: email"}
+{"start":"19:1","status":"error","line":21,"column":17,"message":"Unrecognized name: status"}
+{"start":"23:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"loan_id","type":"INT64"},{"name":"due_on","type":"DATE"}],"value_table":false}
+{"start":"28:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"title","type":"STRING"},{"name":"added_on","type":"DATE"}],"value_table":false}
+{"start":"32:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"lang","type":"STRING"},{"name":"newsletter","type":"JSON"}],"value_table":false}
+{"start":"35:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"tag","type":"STRING"},{"name":"joined_tag","type":"STRING"}],"value_table":false}
+{"start":"38:1","status":"error","line":38,"column":19,"message":"Invalid function label_lx6e3f"}
+{"start":"41:1","status":"ok","kind":"query","columns":[{"name":"tier","type":"STRING"},{"name":"avg_branch","type":"FLOAT64"}],"value_table":false}
