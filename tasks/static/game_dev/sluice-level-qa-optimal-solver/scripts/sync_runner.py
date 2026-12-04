@@ -1,6 +1,9 @@
-"""Copies the simulator crate and the plugin host source from environment/app into
-tests/runner, so the separate image builds the same replay and host programs from the same
-source. Run it after any change to either; checks/check_task.py compares the two copies."""
+"""Sync only the ordinary rules library and host into the separate grader.
+
+The grader's manifest, library wrapper, whole-plan validator and replay executable
+are private extensions. They must never be copied into the candidate source tree
+or deleted by a public-core sync. checks/check_task.py checks the shared bytes.
+"""
 
 import shutil
 from pathlib import Path
@@ -10,13 +13,20 @@ SRC = TASK / "environment" / "app"
 DST = TASK / "tests" / "runner"
 
 
-def main():
-    for name in ("sim", "host"):
-        target = DST / name
-        if target.exists():
-            shutil.rmtree(target)
-    shutil.copytree(SRC / "sim", DST / "sim", ignore=shutil.ignore_patterns("target"))
-    (DST / "host").mkdir(parents=True)
+def main() -> None:
+    """Copy the two shared game files and host while preserving private extensions.
+
+    Returns:
+        None. Updates only Cargo.lock, src/lib.rs and the host source in tests/runner.
+
+    Raises:
+        OSError: A required shared source cannot be read or copied.
+    """
+    for relative in ("Cargo.lock", "src/lib.rs"):
+        target = DST / "sim" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SRC / "sim" / relative, target)
+    (DST / "host").mkdir(parents=True, exist_ok=True)
     shutil.copy2(SRC / "host" / "sluice_host.c", DST / "host" / "sluice_host.c")
     print("synced", DST)
 

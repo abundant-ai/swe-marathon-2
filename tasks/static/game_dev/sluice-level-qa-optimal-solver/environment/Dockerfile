@@ -1,5 +1,5 @@
 # The working machine: Rust 1.100.1 with the wasm32-wasip1 standard library, wasi-sdk 34 for C and
-# C++, Python 3.13, the editor's plugin host and levelcheck, the Sluice simulator source, the
+# C++, Python 3.13, the editor's plugin host, the single-move Sluice simulator source, the
 # rules and formats, the designers' campaign and showcase levels, and a starting plugin in
 # /app/audit. Every fetched file is pinned by its sha256.
 ARG RUST_IMAGE=rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
@@ -43,10 +43,13 @@ COPY build/sluice-collect.c /tmp/sluice-collect.c
 COPY app/ /app/
 ENV CARGO_HOME=/home/dev/.cargo LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# Root runs programs by name from its PATH after the work ends, so no directory on that PATH,
-# nothing in one and none of their parents may be writable by another user: the Rust image leaves
+# Root runs programs by name from its PATH after the work ends (the collect step), so no directory
+# on that PATH, nothing in one, none of their parents, no parent of a link's target in one, and no
+# directory the loader searches may be writable by another user: the Rust image leaves
 # /usr/local/cargo, its bin directory and the rustup program writable by everyone; they are closed
-# here and the last step checks the whole PATH.
+# here and the last step checks all of it. (The toolchain below /usr/local/rustup stays as the Rust
+# image ships it, for the work's own builds: root runs nothing from it.) /var/lib/sluice, root's
+# only, receives the collect step's receipt.
 RUN set -eu; \
     cp -R /tmp/wasip1 "$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1"; rm -rf /tmp/wasip1; \
     if [ -s /tmp/wasi-sdk.deb ]; then dpkg -i /tmp/wasi-sdk.deb; fi; rm -f /tmp/wasi-sdk.deb; \
@@ -62,9 +65,6 @@ RUN set -eu; \
     cc -O2 -std=c11 -Wall -I/opt/wasmtime/include /app/host/sluice_host.c /opt/wasmtime/lib/libwasmtime.a \
        -lpthread -ldl -lm -o /usr/local/bin/sluice-host; \
     cc -O2 -Wall /tmp/sluice-collect.c -o /usr/local/lib/sluice/sluice-collect; rm -f /tmp/sluice-collect.c; \
-    cd /app/sim; CARGO_HOME=/tmp/cargo-home cargo build --release --offline --locked; \
-    cp target/release/sluice-replay /usr/local/bin/sluice-replay; rm -rf target /tmp/cargo-home; \
-    install -m 0755 /app/host/levelcheck /usr/local/bin/levelcheck; \
     useradd --create-home --shell /bin/bash dev; \
     mkdir -p /home/dev/.cargo; \
     chown -R dev:dev /home/dev /app/audit; \
@@ -73,19 +73,22 @@ RUN set -eu; \
     chmod -R a+rX,go-w /app/docs /app/sim /app/host /app/campaign /app/showcase; \
     chmod 0700 /usr/local/lib/sluice /usr/local/lib/sluice/sluice-collect; \
     chmod go-w /usr/local/cargo /usr/local/cargo/bin /usr/local/cargo/bin/rustup; \
+    mkdir -p -m 0700 /var/lib/sluice; \
     su dev -s /bin/sh -c 'export PATH=/usr/local/cargo/bin:/usr/bin:/bin CARGO_HOME=/home/dev/.cargo \
       RUSTUP_HOME=/usr/local/rustup; cd /app/audit && ./build.sh' >/dev/null; \
     [ -f /app/audit.wasm ]; \
     /usr/local/bin/sluice-host --out /tmp/smoke.out --stats /tmp/smoke.stats /app/audit.wasm < /app/campaign/ford-01.lvl; \
     grep -q '"status":"exited"' /tmp/smoke.stats; grep -q '"verdict"' /tmp/smoke.out; \
-    /usr/local/bin/sluice-replay /app/campaign/ford-01.lvl --report /tmp/smoke.out >/dev/null; \
     rm -f /app/audit.wasm /tmp/smoke.out /tmp/smoke.stats; rm -rf /app/audit/target; \
-    bad=$(for d in $(echo "$PATH" | tr : ' '); do \
+    bad=$(for d in $(echo "$PATH" | tr : ' ') /opt/python/lib /opt/python/deps $(cat /etc/ld.so.conf.d/*.conf); do \
            [ -d "$d" ] || continue; \
-           find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
-           p=$(readlink -f "$d"); while [ "$p" != / ]; do \
-             find "$p" -maxdepth 0 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
-             p=$(dirname "$p"); done; \
-         done); \
-    if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi
+           find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print 2>/dev/null || true; \
+           for p in "$d" $(find "$d" -maxdepth 1 -type l -exec readlink -f {} \;); do \
+             p=$(readlink -f "$p" || true); \
+             while [ -n "$p" ] && [ "$p" != / ] && [ "$p" != . ]; do \
+               find "$p" -maxdepth 0 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print 2>/dev/null || true; \
+               p=$(dirname "$p"); done; \
+           done; \
+         done | sort -u); \
+    if [ -n "$bad" ]; then echo "writable by others on root's PATH or the loader's path: $bad" >&2; exit 1; fi
 WORKDIR /app

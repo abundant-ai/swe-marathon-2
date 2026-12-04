@@ -25,7 +25,7 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", "target"}
-EXECUTABLE = {"environment/app/host/levelcheck", "environment/app/audit/build.sh"}
+EXECUTABLE = {"environment/app/audit/build.sh"}
 DEFAULT_OUT = TASK / "experiment" / "dist"
 
 

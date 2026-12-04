@@ -15,9 +15,14 @@
  *
  * The module sees no files, no environment, the single argument "audit", clocks that count
  * fuel used (1 ns per unit), and a fixed stream from random_get, which costs one unit of fuel
- * per byte it writes. Every wasi_snapshot_preview1 function is provided; the ones that would
+ * per byte it writes. fd_read and fd_write take at most 1024 buffers per call and cost one unit
+ * per buffer and per byte. Every wasi_snapshot_preview1 function is provided; the ones that would
  * need files, sockets or signals return an error code. Imports from any other module make
- * instantiation fail.
+ * instantiation fail. The engine has the garbage-collection, typed function reference and
+ * exception proposals turned off; a module has at most two tables of at most 65,536 elements.
+ *
+ * The stats line is plain ASCII: every byte of a message outside printable ASCII is written as a
+ * \u00XX escape, so a message cut short in the middle of a UTF-8 sequence still reads as JSON.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -33,8 +38,8 @@
 #include <wasm.h>
 #include <wasmtime.h>
 
-#define RELEASE_FUEL 4000000000ULL
-#define RELEASE_MEMORY_MIB 256ULL
+#define RELEASE_FUEL 3000000000ULL
+#define RELEASE_MEMORY_MIB 64ULL
 #define RELEASE_WALL_SECONDS 120ULL
 #define MODULE_LIMIT (32u << 20)
 #define LEVEL_LIMIT (1u << 20)
@@ -42,6 +47,8 @@
 #define STDERR_LIMIT (64u << 10)
 #define WASM_STACK (8u << 20)
 #define THREAD_STACK (256u << 20)
+#define MAX_IOVS 1024u
+#define TABLE_ELEMENTS (1 << 16)
 
 enum { E_SUCCESS = 0, E_BADF = 8, E_FAULT = 21, E_INVAL = 28, E_NOTSUP = 58, E_SPIPE = 70 };
 
@@ -148,6 +155,8 @@ static uint64_t fuel_used(wasmtime_caller_t *caller) {
   return RUN.fuel - left;
 }
 
+static wasm_trap_t *charge(wasmtime_caller_t *caller, uint64_t units);
+
 #define ARG_I32(k) ((uint32_t)args[k].of.i32)
 #define RET(v) do { results[0].kind = WASMTIME_I32; results[0].of.i32 = (int32_t)(v); return NULL; } while (0)
 #define HOSTFN(name) static wasm_trap_t *name(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *args, \
@@ -208,11 +217,23 @@ HOSTFN(h_fd_read) {
   (void)env; (void)nargs; (void)nresults;
   uint32_t fd = ARG_I32(0), iovs = ARG_I32(1), n = ARG_I32(2), out = ARG_I32(3);
   if (fd != 0) RET(E_BADF);
+  if (n > MAX_IOVS) RET(E_INVAL);
   mem_t m;
   if (!guest_memory(caller, &m) || !in_bounds(&m, iovs, (uint64_t)n * 8) || !in_bounds(&m, out, 4)) RET(E_FAULT);
+  /* the call costs one unit per buffer and one per byte it will copy, paid before the copy */
+  uint64_t bytes = 0, left_in = RUN.input_len - RUN.input_pos;
+  for (uint32_t k = 0; k < n; k++) {
+    uint32_t p = get_u32(m.base + iovs + 8 * k), len = get_u32(m.base + iovs + 8 * k + 4);
+    if (!in_bounds(&m, p, len)) RET(E_FAULT);
+    bytes += len;
+  }
+  wasm_trap_t *t = charge(caller, (uint64_t)n + (bytes < left_in ? bytes : left_in));
+  if (t) return t;
+  if (!guest_memory(caller, &m)) RET(E_FAULT);
   uint32_t total = 0;
   for (uint32_t k = 0; k < n; k++) {
     uint32_t p = get_u32(m.base + iovs + 8 * k), len = get_u32(m.base + iovs + 8 * k + 4);
+    /* checked again: a buffer may overlap the iovec array and change it during the copy */
     if (!in_bounds(&m, p, len)) RET(E_FAULT);
     size_t left = RUN.input_len - RUN.input_pos;
     size_t take = len < left ? len : left;
@@ -229,8 +250,20 @@ HOSTFN(h_fd_write) {
   (void)env; (void)nargs; (void)nresults;
   uint32_t fd = ARG_I32(0), iovs = ARG_I32(1), n = ARG_I32(2), out = ARG_I32(3);
   if (fd != 1 && fd != 2) RET(E_BADF);
+  if (n > MAX_IOVS) RET(E_INVAL);
   mem_t m;
   if (!guest_memory(caller, &m) || !in_bounds(&m, iovs, (uint64_t)n * 8) || !in_bounds(&m, out, 4)) RET(E_FAULT);
+  /* one unit per buffer and one per byte, paid before the write, for standard error too (whose
+   * bytes past its 64 KiB are dropped) */
+  uint64_t bytes = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    uint32_t p = get_u32(m.base + iovs + 8 * k), len = get_u32(m.base + iovs + 8 * k + 4);
+    if (!in_bounds(&m, p, len)) RET(E_FAULT);
+    bytes += len;
+  }
+  wasm_trap_t *t = charge(caller, (uint64_t)n + bytes);
+  if (t) return t;
+  if (!guest_memory(caller, &m)) RET(E_FAULT);
   uint32_t total = 0;
   for (uint32_t k = 0; k < n; k++) {
     uint32_t p = get_u32(m.base + iovs + 8 * k), len = get_u32(m.base + iovs + 8 * k + 4);
@@ -442,6 +475,13 @@ static void *run_module(void *unused) {
   wasmtime_config_consume_fuel_set(config, true);
   wasmtime_config_cranelift_nan_canonicalization_set(config, true);
   wasmtime_config_wasm_threads_set(config, false);
+#ifdef WASMTIME_FEATURE_GC
+  /* no garbage-collected objects and no exception objects: a run's host memory is its linear
+   * memory, its tables and its stack */
+  wasmtime_config_wasm_gc_set(config, false);
+  wasmtime_config_wasm_function_references_set(config, false);
+  wasmtime_config_wasm_exceptions_set(config, false);
+#endif
   wasmtime_config_wasm_relaxed_simd_deterministic_set(config, true);
   wasmtime_config_max_wasm_stack_set(config, WASM_STACK);
 #ifdef WASMTIME_FEATURE_ASYNC
@@ -456,7 +496,9 @@ static void *run_module(void *unused) {
   }
   wasmtime_store_t *store = wasmtime_store_new(engine, NULL, NULL);
   wasmtime_context_t *cx = wasmtime_store_context(store);
-  wasmtime_store_limiter(store, (int64_t)RUN.memory_bytes, -1, 1, -1, 1);
+  /* one instance, one linear memory of the release size, at most two tables of at most 65,536
+   * elements each */
+  wasmtime_store_limiter(store, (int64_t)RUN.memory_bytes, TABLE_ELEMENTS, 1, 2, 1);
   wasmtime_error_t *e = wasmtime_context_set_fuel(cx, RUN.fuel);
   if (e) { set_error("host-error", e, "fuel"); return NULL; }
 
@@ -552,17 +594,24 @@ static void *run_thread(void *unused) {
   return NULL;
 }
 
-/* Waits for the run thread until the wall-time limit; true if it finished in time. */
+static struct timespec STARTED;
+
+static int64_t elapsed_ns(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)(now.tv_sec - STARTED.tv_sec) * 1000000000LL + (int64_t)(now.tv_nsec - STARTED.tv_nsec);
+}
+
+/* Waits for the run thread until the wall-time limit, counted from STARTED; true if it finished
+ * in time. */
 static bool wait_for_run(uint64_t wall_seconds) {
-  struct timespec start, now, tick = {0, 10 * 1000 * 1000};
-  clock_gettime(CLOCK_MONOTONIC, &start);
+  struct timespec tick = {0, 10 * 1000 * 1000};
   for (;;) {
     pthread_mutex_lock(&DONE_LOCK);
     bool done = DONE;
     pthread_mutex_unlock(&DONE_LOCK);
     if (done) return true;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if ((uint64_t)(now.tv_sec - start.tv_sec) >= wall_seconds) return false;
+    if (elapsed_ns() >= (int64_t)wall_seconds * 1000000000LL) return false;
     nanosleep(&tick, NULL);
   }
 }
@@ -572,7 +621,7 @@ static void json_string(FILE *f, const char *s) {
   for (; *s; s++) {
     unsigned char c = (unsigned char)*s;
     if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
-    else if (c < 0x20) fprintf(f, "\\u%04x", c);
+    else if (c < 0x20 || c >= 0x7f) fprintf(f, "\\u%04x", c);
     else fputc(c, f);
   }
   fputc('"', f);
@@ -604,8 +653,8 @@ static int finish(const char *out_path, const char *stats_path, const char *stat
   fprintf(st, "{\"status\":");
   json_string(st, status);
   fprintf(st, ",\"exit_code\":%d,\"fuel_limit\":%" PRIu64 ",\"fuel_used\":%" PRIu64 ",\"memory_bytes\":%" PRIu64
-              ",\"output_bytes\":%zu,\"stderr_bytes\":%zu,\"message\":",
-          RUN.exit_code, RUN.fuel, used, memory_end, RUN.out.len, RUN.err.len);
+              ",\"output_bytes\":%zu,\"stderr_bytes\":%zu,\"elapsed_wall_ms\":%" PRId64 ",\"message\":",
+          RUN.exit_code, RUN.fuel, used, memory_end, RUN.out.len, RUN.err.len, elapsed_ns() / 1000000);
   json_string(st, message);
   fprintf(st, "}\n");
   if (st != stderr) fclose(st);
@@ -649,6 +698,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "sluice-host: the level on standard input is missing or larger than %u bytes\n", LEVEL_LIMIT);
     return 2;
   }
+  clock_gettime(CLOCK_MONOTONIC, &STARTED);
   RUN.out.limit = STDOUT_LIMIT;
   RUN.err.limit = STDERR_LIMIT;
   RUN.stream = 0x9E3779B97F4A7C15ULL;

@@ -34,59 +34,55 @@ writes on standard output as its report:
 
 ## The editor's limits
 
-Every run gets 4,000,000,000 (4e9) units of fuel, 256 MiB of linear memory, an 8 MiB
+Every run gets 3,000,000,000 (3e9) units of fuel, 64 MiB of linear memory, an 8 MiB
 WebAssembly stack, 4 MiB of standard output and 120 seconds of wall time; the module file is at
-most 32 MiB and imports only from `wasi_snapshot_preview1`. Its clocks count fuel used, so a
-plugin can pace itself. A run that reaches a limit ends there, and its report is the last
-complete line written before that.
+most 32 MiB, imports only from `wasi_snapshot_preview1`, and may have at most two tables of at
+most 65,536 elements each (the garbage-collection, typed function reference and exception
+proposals are off). Its clocks count fuel used, so a plugin can pace itself. A run that reaches a
+limit ends there, and its report is the last complete line written before that. Before the
+release run the editor compiles and starts the module once on its own; a module that cannot be
+compiled and started within 20 seconds and 1.5 GiB of memory is not run on any level.
 `FORMATS.md` has the whole host contract. `sluice-host` (source in `/app/host`) is the editor's
-host, and `levelcheck LEVEL` runs a plugin on a level exactly as the editor does and checks the
-plans in its report.
+host. It writes the plugin's output and run statistics.
 
 ## The release set
 
-The plugin is accepted against the studio's release set: 130 levels it has not seen,
-within these ranges:
+The plugin is accepted against the studio's release set: levels it has not seen, within these
+ranges:
 - boards up to 14 by 14 cells inside the outer wall;
 - up to 12 crates and 8 targets, often more crates than targets;
 - up to 6 water cells (shallow and deep), up to 2 gate colours and 3 plates, and ice;
-- par up to 60 moves; and about a quarter of the levels cannot be won at all.
+- some levels cannot be won at all.
 
 It has five groups of levels and one group of questions:
-- starter levels (20), campaign levels (20), expert levels (14) and master levels
-  (28), from small rooms to large levels;
-- design variants (24 pairs, 48 levels): two versions of one level that differ in a single
-  tile, where the change may move par or decide whether the level can be won;
-- teaching checks (35 questions): the features named by campaign, expert, master and variant
-  levels that can be won. Every feature of a level that cannot be won is needed, so those are
-  not asked separately.
+- starter, campaign, expert and master levels, from small rooms to large levels;
+- design variants: pairs of versions of one level that differ in one small edit (a tile
+  changed, a crate added or removed, or a target moved), where the change may move par or
+  decide whether the level can be won;
+- teaching checks: the features named by campaign, expert, master and variant levels that can
+  be won. Every feature of a level that cannot be won is needed, so those are not asked
+  separately.
 
 ## How the plugin is accepted
 
-Every level, pair and teaching check gets a value:
-- A level that can be won, with par `p`: the verdict `unsolvable` is worth -1. Otherwise the plan
-  is rated whatever the verdict says: a valid plan of length `p` is worth 1, a valid plan of
-  length `L` longer than `p` is worth `0.25 * p / L`, and no valid plan is worth 0.
-- A level that cannot be won: the verdict `unsolvable` is worth 1; anything else is worth 0.
-- A design variant pair: the average of its two levels' values.
-- A teaching check: `skippable` with a valid witness that never touches the feature is worth 1
-  (with a witness that fails, the answer is worth 0); `needed` is worth 1 when the feature is
-  needed and -1 when it can be skipped; `unknown` or no answer is worth 0.
-
-Values are averaged within each group, a negative average counts as 0, and the groups are
-weighted: starter 5, campaign 8, expert 20, master 22, design variants 30, teaching checks 15 (of
-100). An exact par is worth far more than a longer plan, a wrong "cannot be won" or a wrong
-"needed" costs more than an honest `unknown`, and the master levels and the design variants count
-most.
+What the studio values, in order:
+- An exact par. A valid plan longer than par is worth only a small fraction of an exact one,
+  less the longer it is, and no valid plan is worth nothing. On a level that can be won, the
+  plan is rated whatever the verdict says, unless the verdict is `unsolvable`.
+- No wrong claims. Saying `unsolvable` about a level that can be won, or `needed` about a
+  feature that can be skipped, costs more than an honest `unknown`, which costs nothing. A right
+  `unsolvable` and a right `needed` are worth as much as an exact par.
+- The hard levels. The master levels and the design variants count most, the starter levels
+  least. A design-variant pair is only as good as the weaker of its two answers.
+- A `skippable` answer counts only with a valid witness that never touches the feature.
 
 ## What you have
 
 - `/app/docs/RULES.md` (the rules; the simulator is their reference implementation) and
   `/app/docs/FORMATS.md` (level files, reports, the host).
 - `/app/sim`: the game's simulator crate `sluice-sim` (Rust, standard library only, builds for
-  `wasm32-wasip1`): level parsing, single moves and plan replay.
-- `/app/host`: the plugin host's source. `levelcheck`, `sluice-host` and `sluice-replay` are on the
-  PATH.
+  `wasm32-wasip1`): level parsing, single moves and position rendering.
+- `/app/host`: the plugin host's source. `sluice-host` is on the PATH.
 - `/app/audit`: a starting plugin crate that depends on `sluice-sim` and answers `unknown` to
   everything; `./build.sh` builds it and installs `/app/audit.wasm`.
 - `/app/campaign`: 24 small levels from our campaign with their answers (`answers.json`). They

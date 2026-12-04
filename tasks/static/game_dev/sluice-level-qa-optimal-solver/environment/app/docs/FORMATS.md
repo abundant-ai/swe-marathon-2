@@ -59,23 +59,33 @@ wasmtime 51.0.0 C API. Every level is one run of a fresh instance.
 
 **The module.** A WebAssembly command module (WASI preview 1): it exports `_start` and its
 memory, at most 32 MiB of module file. It may import only from `wasi_snapshot_preview1`; a module
-that imports anything else cannot be started, and its report is empty.
+that imports anything else cannot be started, and its report is empty. It may have at most two
+tables of at most 65,536 elements each; the garbage-collection, typed function reference and
+exception proposals are off, so a module that uses them does not load.
 
 **Limits of one run.**
 
 | Limit | Value |
 |---|---|
-| Fuel | 4,000,000,000 (4e9) units (wasmtime fuel: about one unit per WebAssembly operator) |
-| Linear memory | 256 MiB (one memory; `memory.grow` beyond it fails and returns -1) |
+| Fuel | 3,000,000,000 (3e9) units (wasmtime fuel: about one unit per WebAssembly operator) |
+| Linear memory | 64 MiB (one memory; `memory.grow` beyond it fails and returns -1) |
+| Tables | at most two, at most 65,536 elements each (`table.grow` beyond it fails) |
 | WebAssembly stack | 8 MiB (deeper recursion traps) |
 | Standard output | 4 MiB (the run ends when a write would pass it) |
 | Standard error | kept up to 64 KiB, then dropped; never read by the editor |
-| Wall time | 120 seconds (the run ends there; its output so far is kept) |
+| Wall time | 120 seconds, counted from the host's start, compiling included (the run ends there; its output so far is kept) |
 
 The engine runs with fuel counting on, NaN canonicalisation on, deterministic relaxed SIMD and
 no threads, so the fuel a run uses is the same on every machine. Bulk memory instructions
-(`memory.fill`, `memory.copy`) cost one unit per byte they write. Fuel is what bounds a run in
-practice: the wall-time limit is far above what the release fuel takes on the editor's machines.
+(`memory.fill`, `memory.copy`) cost one unit per byte they write. `fd_read` and `fd_write` take
+at most 1,024 buffers per call (more returns error 28) and cost one unit per buffer and one per
+byte, paid before the copy, for standard error too. Fuel is what bounds a run in practice: the
+wall-time limit is far above what the release fuel takes on the editor's machines, even with
+several release levels running at a time.
+
+**Before the release run.** The editor compiles and starts the module once on its own, with one
+unit of fuel. A module whose compile and start take more than 20 seconds or more than 1.5 GiB
+of the machine's memory is not run on any level of the release set.
 
 **What the module sees.**
 
@@ -97,26 +107,19 @@ practice: the wall-time limit is far above what the release fuel takes on the ed
 Because the clocks count fuel, a plugin can pace itself: `std::time::Instant` in Rust measures
 fuel used.
 
-## 4. levelcheck
+## 4. Running a plugin
 
 ```text
-levelcheck LEVEL [--plugin FILE] [--fuel N]
+sluice-host [--fuel N] [--memory-mib M] [--wall-seconds S] --out OUTPUT --stats STATISTICS MODULE.wasm < LEVEL
 ```
 
-Runs a plugin (by default `/app/audit.wasm`) on one level exactly as the editor does, with the
-release limits (fuel unless `--fuel` is given), and prints:
-- `run:` how the run ended, the fuel used, the size of linear memory at the end and the output
-  size;
-- `report:` the last complete output line;
-- `check:` for the report's plan and every feature witness: whether it is legal, whether it wins,
-  its length, which features it touches, and the first problem if any.
+The host runs a fresh plugin instance on the level from standard input. The limits in section 3
+are its defaults. `OUTPUT` holds the bytes the plugin wrote; `STATISTICS` records how the run
+ended, fuel consumed, elapsed wall time and memory use. The report is the last complete line of
+`OUTPUT`, as section 2 describes.
 
-levelcheck knows the rules and nothing else about a level: it never says whether a level can be
-won, what its par is, or whether a feature is needed. `sluice-host` (its usage line is
-`sluice-host [--fuel N] [--memory-mib M] [--wall-seconds S] [--out FILE] [--stats FILE] MODULE.wasm < LEVEL`,
-with the release limits as defaults) and
-`sluice-replay LEVEL (--report FILE | --plans FILE)` are the two programs it uses; both are on the
-PATH.
+The `sluice_sim` library exposes the game state, `Game::try_step`, `Game::step` and `render` for
+applying one move and displaying one position. `RULES.md` defines plans, par and teaching checks.
 
 ## 5. The campaign answers
 

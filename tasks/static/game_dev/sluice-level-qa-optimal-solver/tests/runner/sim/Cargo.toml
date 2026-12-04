@@ -7,7 +7,7 @@ publish = false
 
 [lib]
 name = "sluice_sim"
-path = "src/lib.rs"
+path = "src/grading_lib.rs"
 
 [[bin]]
 name = "sluice-replay"

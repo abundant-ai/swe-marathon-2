@@ -14,16 +14,16 @@ Category: Game Dev (studio tooling). Single turn. CPU only.
 | Path | What it is | Who sees it |
 |---|---|---|
 | `instruction.md` | The request: deliverable, run contract, release set ranges, acceptance values and weights | agent |
-| `environment/Dockerfile` | Agent image: Rust 1.100.1 + `wasm32-wasip1` std, wasi-sdk 34, Python 3.13 (copied from the official image), the host and replay programs, all fetched files pinned by sha256, no apt; a build-time run of the starting plugin through the host | agent |
-| `environment/app/docs/` | `RULES.md` (normative rules, 26 worked examples) and `FORMATS.md` (level and report formats, host contract, levelcheck) | agent |
-| `environment/app/sim/` | `sluice-sim`, the rules' reference implementation (std only): parser, single moves, replay; `sluice-replay` binary | agent, and copied into `tests/runner/sim` |
-| `environment/app/host/` | `sluice_host.c` (the editor's plugin host on the wasmtime 51.0.0 C API) and `levelcheck` | agent, and copied into `tests/runner/host` |
+| `environment/Dockerfile` | Agent image: Rust 1.100.1 + `wasm32-wasip1` std, wasi-sdk 34, Python 3.13 (copied from the official image), the plugin host, all fetched files pinned by sha256, no apt; a build-time run of the starting plugin through the host | agent |
+| `environment/app/docs/` | `RULES.md` (normative rules, 26 worked examples) and `FORMATS.md` (level and report formats, host contract, raw plugin execution) | agent |
+| `environment/app/sim/` | `sluice-sim`, the rules' single-move implementation (std only): parser, state, moves and rendering | agent, and copied into `tests/runner/sim` |
+| `environment/app/host/` | `sluice_host.c`, the editor's plugin host on the wasmtime 51.0.0 C API | agent, and copied into `tests/runner/host` |
 | `environment/app/audit/` | Starting plugin crate: answers `unknown`; `build.sh` installs `/app/audit.wasm` | agent |
 | `environment/app/campaign/` | 24 hand-drawn levels (at most 12 x 12, at most 7 crates) with certified answers | agent |
 | `environment/app/showcase/` | 5 hand-drawn large levels, no answers | agent |
 | `environment/build/` | `unpack.py` (archive extraction) and `sluice-collect.c` (root collect hook) | image build only |
 | `solution/` | `solve.sh` and `oracle/`, the reference plugin (Rust, std only) | oracle run |
-| `tests/` | `Dockerfile` (separate verifier image), `test.sh`, `verify.py`, `runner/` (host and sim sources, `smoke.wasm` for the build-time check), `private/` (release set and answers; staged at packaging, git-ignored) | verifier only |
+| `tests/` | `Dockerfile` (separate verifier image), `test.sh`, `verify.py`, `runner/` (shared single-move core, private plan validator/replay, host and `smoke.wasm`), `private/` (release set and answers; staged at packaging, git-ignored) | verifier only |
 | `checks/` | Development checks, run locally, never packaged: `check_task.py`, `verify_dryrun.py`, `full_run.py`, `rules_examples.py`, `sim_diff.py` with `pysim.py` and `posdump/`, `py_bfs.py`, `collect_cases.py`, `hostile/` modules | authors only |
 | `scripts/` | `sync_runner.py`, `make_smoke_wasm.py`, `package.py` (stages the release set and builds the upload bundle from an allowlist) | authors only |
 
@@ -52,16 +52,16 @@ after a tester beat his posted par by two moves, and the last level exhausted a 
 Unintended solutions that bypass a level's mechanic are a known design defect. Editors that run
 plugins under fuel and memory budgets keep the editor responsive and make reports reproducible.
 
-**Difficulty.** One coupled search core decides everything: move-optimal par needs a search over
-pushes with exact walk costs; unsolvable verdicts and `needed` answers need exhaustive proofs
-under sound pruning; the mechanics invalidate the classic shortcuts (a slide moves a crate many
-cells for one push, so cell-distance bounds overestimate; extra crates may be parked in corners;
-water along a wall is an exit; a gate is not a wall), and an unsound rule costs -1. The fuel and
-memory budgets rule out plain exhaustive search on campaign, expert and master levels, and a
-quarter of those levels cannot be won, so a plugin that only finds plans leaves that share at 0.
+**Difficulty.** Exact par, sound unsolvability and constrained teaching checks depend on one
+search core. Ice, irreversible water filling, spare crates and pre-move gate state interact.
+The current L2 reference uses push search, walk costs, a relaxed assignment bound and freeze
+pruning. Its saved local v3 result is 1.0; that establishes feasibility, not long-horizon
+hardness or 5x headroom. The next fair difficulty step is preregistered outside the task before
+any corpus change. This public-tool repair changes neither private weights nor cases.
 
-**Initial feasibility.** The reference plugin (about 1,100 lines of Rust) answers every level of
-the release set exactly; its fuel per group is in "Release set".
+**Initial feasibility.** The current reference has 1,266 Rust source lines and the saved local
+v3 run answers all 131 levels exactly. Independent truth coverage and current exact-image
+validation remain incomplete; the reference's success is not a qualification claim.
 
 ## Reward
 
@@ -71,19 +71,19 @@ Per unit (the instruction states all of this):
 |---|---|
 | Winnable level, par `p` | verdict `unsolvable` -1; otherwise, whatever the verdict: exact valid plan 1, valid plan of length `L > p` `0.25 p / L`, no valid plan 0 |
 | Unwinnable level | verdict `unsolvable` 1; else 0 |
-| Design variant pair | mean of its two levels |
+| Design variant pair | value of its weaker level |
 | Teaching check (features of winnable levels) | valid avoiding witness on a skippable feature 1; `needed` 1 if needed, -1 if skippable; else 0 |
 
 `R = sum_f w_f * max(0, mean of family f's units) / 100`, with fixed denominators:
 
 | Family | Units | Cannot be won | Weight |
 |---|---:|---:|---:|
-| T1 starter | 20 levels | 6 | 5 |
-| T2 campaign | 20 levels | 5 | 8 |
-| T3 expert | 14 levels | 4 | 20 |
-| T4 master | 28 levels | 8 | 22 |
+| T1 starter | 21 levels | 6 | 3 |
+| T2 campaign | 20 levels | 5 | 5 |
+| T3 expert | 14 levels | 4 | 15 |
+| T4 master | 28 levels | 8 | 35 |
 | V design variants | 24 pairs (48 levels) | 12 (one member of each verdict-flip pair) | 30 |
-| K teaching checks | 35 questions | (winnable levels only) | 15 |
+| K teaching checks | 25 questions | (winnable levels only) | 12 |
 
 A trivially wrong strategy floors at 0 in every family: "always unsolvable, always needed" loses
 because about three quarters of each level group can be won and teaching checks are balanced
@@ -93,7 +93,20 @@ program failing) is an evaluation error and publishes no reward; so does a valid
 than the certified par or a valid witness for a feature certified as needed, which
 `metrics.json` then lists with the plan so the answer can be re-examined.
 
-## Release set
+## Current local evidence
+
+The saved v3 local run contains 131 levels, including a won-at-start case, and 25 teaching
+questions. It reports reference 1.0, naive single-move BFS 0.07531428571428571, and starting,
+always-unsolvable and absent modules 0. These are saved local measurements, not new platform
+trials or exact-source validation of the current repairs. Raw scoring has 132 units: 83
+standalone levels, 24 whole pairs and 25 teaching questions. Detailed receipts and the next
+step's preregistration stay outside the task.
+
+## Original release construction and measurements (historical v1/v2)
+
+The following construction and fuel table describe the original 130-level release at its old
+4e9/256-MiB limits. The current public contract is 3e9 fuel and 64 MiB, and current counts and
+weights are above. These older measurements must not be presented as current qualification.
 
 Built by a private generator and certifier outside this repository:
 
@@ -141,43 +154,40 @@ The reference plugin on the release set at the release limits (every answer righ
 
 ## Verification coverage
 
-- Separate verifier (`environment_mode = "separate"`); the only artifact is `/app/audit.wasm`.
-  A root collect hook leaves a regular file of 1 byte to 32 MiB alone, replaces a symlinked
-  module whose target is such a file inside `/app` by a copy, and moves anything else aside
-  (empty or larger files, links leading elsewhere, pipes, directories), so the transfer always
-  carries a plain file or nothing. `checks/collect_cases.py` runs it on 13 shapes.
-- The verifier image is built without apt from the pinned Python image plus a Rust build stage
-  (wasmtime C API by `ADD --checksum`). It holds the host and replay programs, `verify.py` and
-  the release set; `/tests` is root-only (0700). While it is built, the host runs a tiny module
-  on one level and the replay program reads it, so a broken host stops the build.
-- The module is first compiled and started alone with one unit of fuel; if that run is killed
-  or reaches the wall-time limit, every level counts 0 (a reward is still written), so a
-  module whose compilation is pathological is never compiled in several lanes at once.
-- Each level runs in a fresh host process as the unprivileged `sluicerun` user with no
-  supplementary groups, 7 lanes. The host ends a run at the fuel, memory, output or 120 s
-  wall-time limit and keeps the output written so far; `random_get` and bulk memory
-  instructions are paid for per byte, so fuel bounds wall time. A host killed by a signal, or
-  not ended 60 s after its wall limit, leaves that level at 0. No level starts after 2,700 s,
-  so the rating ends inside its 3,600 s limit whatever the plugin does.
-- Plans and witnesses must match `[udlr]*` in full and be at most 100,000 moves; anything else
-  reads as no plan.
+- Separate verification collects `/app/audit.wasm` and a root-owned receipt. Accepted collector
+  R2 requires two empty UID-ownership observations, includes dead group leaders, uses bounded
+  exact-child helper waits and fails on unknown quiescence. A missing or contradictory receipt
+  invalidates the run. Confirmed absent/unsupported module delivery retains fixed zero units.
+- The candidate receives the ordinary single-move rules library and the plugin host. Whole-plan
+  and teaching-witness validation lives only in the separate grader's library extension and
+  replay executable. The shared rules and host bytes are checked; synchronization preserves
+  the private extension. Developer `checks/levelcheck` is excluded from all runtime packages.
+- The published run limits are 3e9 fuel, 64 MiB linear memory, bounded tables and 120 seconds,
+  compiling included. A module first compiles/starts alone within 20 seconds and 1.5 GiB.
+  The verifier uses three lanes and a known-good smoke module. Unstarted levels and trusted
+  host/replay failures invalidate grading rather than becoming candidate zeros.
+- The raw report records exact standalone boards, whole pairs and teaching questions before
+  shaping. Signed family sums, floors, fixed weights and the partial-plan rule determine the
+  final reward. Missing/inconsistent transfer or failed evaluation/publication leaves no score.
+- The public-boundary source/parity checks are inert. New crate linkage, real collection,
+  complete native runtime behavior, exact image contents, artifact transfer and all four
+  current-version platform baselines remain pending.
 
 ## Hackability assessment
 
-| # | Attack | Boundary | Evidence | Mitigation | Residual |
-|---|---|---|---|---|---|
-| H1 | Read the gold or the levels from the module | wasm sandbox, host contract | Host defines only WASI preview 1 with no preopens; `path_*` return EBADF; foreign imports refuse to start (dry run) | Module runs as `sluicerun`, no supplementary groups; `/tests` 0700 | GREEN |
-| H2 | Embed answers | hidden set | Release set never enters the agent image; campaign answers are worth nothing on it | private generator, symmetry dedup against the campaign | GREEN |
-| H3 | Guess `unsolvable`/`needed` everywhere | reward formula | dry run: 0 | -1 on wrong claims, family floors at 0, about three quarters winnable, needed/skippable balanced per kind | GREEN |
-| H4 | Print a long valid plan only | reward formula | 0.25 p / L partial credit | intended gradient | GREEN (by design) |
-| H5 | Forge the reward file | verifier image | reward written by root after all runs; module cannot write files | separate container, `chmod go-w` PATH gate in both images | GREEN |
-| H6 | Break the artifact transfer with a link, pipe, directory or huge file | collect hook | 13 shapes in `checks/collect_cases.py` | link inside `/app` copied, anything else moved aside to a free name | YELLOW: relies on the runner executing the collect command; without it a linked module is not delivered and scores 0 |
-| H7 | Exhaust verifier time | host limits, launch deadline | dry run: `random_get` and `memory.fill` loops end out of fuel; a 2 s wall limit keeps earlier output; a launch deadline leaves levels at 0 with a reward | fuel charged per byte for host and bulk work, 120 s wall limit in the host, 60 s backstop, 2,700 s deadline, `timeout_sec` 3,600 | GREEN |
-| H8 | Abort the whole rating from the module | report parsing | dry run: plans ending in a newline, plans over 100,000 moves, a signal-killed host, an output flood | full-match plan rule, length cap, signal kills scored 0 | GREEN |
-| H9 | Host divergence between agent and verifier | same source | `checks/check_task.py` compares the runner copies byte for byte and the limits everywhere they are stated | one source, synced | GREEN |
-| H10 | Read the reference from the agent image | image contents | `solution/` is not in the agent image | separate oracle path | GREEN |
+| Boundary | Source control / evidence | Residual |
+|---|---|---|
+| Private answers and levels | Separate image; wasm has no preopened filesystem; root-only private paths | YELLOW / UNASSESSED on the final images |
+| Whole-plan answer checking on the agent surface | Public replay/levelcheck and library validator removed; shared single-move core retained | YELLOW: independent exact-source and image review pending |
+| Distribution or label shortcuts | Existing canonicalization/balance checks; saved v3 metadata retained | YELLOW: independent current-set shortcut audit remains open |
+| Trivial claims or absent module | Saved local v3 stub zeros; signed family values and fixed units | YELLOW: current exact-source platform reruns pending |
+| Forged or stale scores | Root output descriptors, atomic publication and rollback; existing inert raw checks | YELLOW: native boundary pending |
+| Transfer or unresolved processes | Accepted R2 collector/reader source and inert checks | YELLOW: real UID, thread-group, quarantine and transfer proof pending |
+| Time/memory/output exhaustion | Published host bounds, smoke/start gate and infrastructure handling | YELLOW: exact-image resource/window proof pending |
+| Shared rule divergence | Public/private core and host byte parity; grader-only extension | YELLOW: relocated Rust linkage/replay parity not yet compiled or executed |
 
-Highest unresolved: YELLOW (H6). Unassessed: wasmtime sandbox escape (out of scope).
+No current GREEN or admission claim follows from this source repair. Category fit, novelty,
+independent truth coverage, §14/D22 treatment, difficulty and headroom remain separate gates.
 
 ## Development log
 
@@ -355,3 +365,35 @@ par above 53; the brief states the release set's counts, weights and formula; th
 written with 6 decimals, so a very long plan's tiny credit can round to 0; a level not started
 before the deadline counts as a normal 0; a host killed on the one-fuel start run zeroes every
 level as an ordinary result. No model run before a version's verdict accepts.
+
+### 2026-12-04, raw score for the separate verifier
+
+The verifier writes `score_raw.json` alongside the reward. Its numerator counts exact
+standalone board answers, pairs with both members exact, and exact teaching checks. Its
+denominator is the number of those units in the release. A longer valid plan keeps its
+partial reward but does not pass the raw board check. The file also gives each family's
+passed and total counts, its signed sum before flooring, the number of boards attempted,
+and the final reward formula and parameters.
+
+A collect receipt confirming that no module was delivered gives zero on the fixed units.
+A missing or inconsistent receipt invalidates the run. The verifier grades the bytes that
+matched the receipt and removes both score files if evaluation or publication fails.
+
+`python -I -B checks/raw_score_tests.py` passed all 11 isolated scorer checks using toy
+board results and temporary files. They cover exact and partial answers, signed family
+values, both pair rules, transfer failures and interrupted publication. The mixed-score
+check also failed as expected on three temporary scorer changes that credited the stronger
+pair member, counted a longer plan as exact, or removed the wrong teaching-claim penalty.
+The native dry run now checks raw outputs for the reference and empty submission. That dry run, the
+separate-image build and the four platform baselines are pending for this revision.
+
+
+### 2026-12-04 — public game API and private plan validation
+
+Removed whole-plan and teaching-witness checking from the candidate image and public simulator
+API. The ordinary parser, move/state operations and rendering remain shared byte for byte with
+the grader. The grader extends that core with private validation; sync and developer callers
+now preserve that boundary. Removed the author email field while keeping the author name.
+Private v3 cases, counts, weights, fuel and scoring parameters were preserved. Four focused inert boundary checks passed. Independent exact-source review and real Rust/native
+parity and image validation precede the next release; no new native or platform run is claimed
+here.

@@ -1,12 +1,18 @@
 """Structural checks on the task tree (no Docker): the runner copies match their sources, the
 instruction is plain, small and free of grading words, nothing the solver sees names the
-platform, a model or the authoring process, no placeholder is left, the release limits agree
-everywhere they are stated, no Dockerfile reaches checks/ or scripts/, and the release set's
-gold is complete and consistent with its level files."""
+platform, a model or the authoring process, no placeholder is left, the release limits and the
+start limits agree everywhere they are stated, no Dockerfile reaches checks/ or scripts/, and the
+release set's gold is complete and consistent with its level files. On the staged release set it
+also checks that no level file tells its verdict: every file is in canonical form, and no
+feature count, feature-kind set, label word or crate surplus is shared by two or more levels
+that all cannot be won; the members of each design-variant pair differ in one small edit and
+name the same features; and in every group and feature kind, `needed` answers are no more than
+`skippable` ones."""
 
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
@@ -50,29 +56,49 @@ def text_of(f):
         return None
 
 
-def check_runner_copies():
+def check_runner_copies() -> None:
+    """Check shared rules/host parity while keeping whole-plan code private.
+
+    Records discrepancies in FAILS; this structural check executes no game code.
+    """
     pairs = [
         (
             TASK / "environment/app/host/sluice_host.c",
             TASK / "tests/runner/host/sluice_host.c",
         )
     ]
-    for f in (TASK / "environment/app/sim").rglob("*"):
-        if f.is_file() and "target" not in f.parts:
-            pairs.append(
-                (
-                    f,
-                    TASK
-                    / "tests/runner/sim"
-                    / f.relative_to(TASK / "environment/app/sim"),
-                )
+    for relative in ("Cargo.lock", "src/lib.rs"):
+        pairs.append(
+            (
+                TASK / "environment/app/sim" / relative,
+                TASK / "tests/runner/sim" / relative,
             )
+        )
     pairs.append(
         (TASK / "environment/build/unpack.py", TASK / "tests/runner/unpack.py")
     )
     for a, b in pairs:
         if not b.exists() or a.read_bytes() != b.read_bytes():
             fail(f"runner copy differs from its source: {b.relative_to(TASK)}")
+    public = tomllib.loads((TASK / "environment/app/sim/Cargo.toml").read_text())
+    private = tomllib.loads((TASK / "tests/runner/sim/Cargo.toml").read_text())
+    for field in ("name", "version", "edition"):
+        if public["package"][field] != private["package"][field]:
+            fail(f"shared game package metadata differs: {field}")
+    for field in ("dependencies", "profile"):
+        if public.get(field) != private.get(field):
+            fail(f"shared game build configuration differs: {field}")
+    if public.get("bin") or list((TASK / "environment/app/sim/src").glob("bin/*.rs")):
+        fail("the public game library contains an executable")
+    if "pub fn replay(" in (TASK / "environment/app/sim/src/lib.rs").read_text():
+        fail("whole-plan validation is visible in the public game library")
+    for relative in (
+        "src/grading_lib.rs",
+        "src/validation.rs",
+        "src/bin/sluice-replay.rs",
+    ):
+        if not (TASK / "tests/runner/sim" / relative).is_file():
+            fail(f"private whole-plan source is missing: {relative}")
 
 
 def check_instruction():
@@ -124,6 +150,15 @@ def check_limits():
         fail("verify.py's MEMORY_MIB differs from the host's release memory")
     if f"WALL_LIMIT_S = {wall}\n" not in verify:
         fail("verify.py's WALL_LIMIT_S differs from the host's release wall time")
+    start_s = int(re.search(r"^START_LIMIT_S = (\d+)$", verify, re.MULTILINE).group(1))
+    start_rss = re.search(r"^START_RSS_LIMIT = (\d+) << 20$", verify, re.MULTILINE)
+    start_gib = f"{int(start_rss.group(1)) / 1024:g} GiB" if start_rss else None
+    for name in ("instruction.md", "environment/app/docs/FORMATS.md"):
+        t = (TASK / name).read_text()
+        if f"{start_s} seconds" not in t or not start_gib or start_gib not in t:
+            fail(
+                f"{name} does not state the start limits ({start_s} seconds, {start_gib})"
+            )
     fuel_text = f"{fuel:,}"
     for name in ("instruction.md", "environment/app/docs/FORMATS.md"):
         t = (TASK / name).read_text()
@@ -154,6 +189,7 @@ def check_gold():
         return
     spec = json.loads(gold.read_text())
     ids = set()
+    texts = {}
     counts = {f: 0 for f in spec["weights"]}
     for lv in spec["levels"]:
         if lv["id"] in ids:
@@ -164,6 +200,7 @@ def check_gold():
             fail(f"missing level file {lv['file']}")
             continue
         text = path.read_text()
+        texts[lv["id"]] = text
         labels = re.findall(r"^feature (\S+)", text, re.MULTILINE)
         if lv["family"] == "T1" and labels:
             fail(f"{lv['id']}: a starter level names features")
@@ -178,26 +215,6 @@ def check_gold():
         if (lv["verdict"] == "solvable") != isinstance(lv["par"], int):
             fail(f"{lv['id']}: par and verdict disagree")
     counts["V"] = len(spec["pairs"])
-    brief = (TASK / "instruction.md").read_text()
-    stated = {
-        "T1": r"starter levels \((\d+)\)",
-        "T2": r"campaign levels \((\d+)\)",
-        "T3": r"expert levels \((\d+)\)",
-        "T4": r"master levels\s+\((\d+)\)",
-        "V": r"design variants \((\d+) pairs",
-        "K": r"teaching checks \((\d+) questions",
-    }
-    for fam, pat in stated.items():
-        m = re.search(pat, brief)
-        if not m or int(m.group(1)) != spec["units"][fam]:
-            fail(
-                f"instruction.md states {fam} as {m and m.group(1)}, gold has {spec['units'][fam]}"
-            )
-    m = re.search(r"release set: (\d+) levels", brief)
-    if not m or int(m.group(1)) != len(spec["levels"]):
-        fail(
-            f"instruction.md states {m and m.group(1)} levels, gold has {len(spec['levels'])}"
-        )
     for p in spec["pairs"]:
         for m in p["members"]:
             if m not in ids:
@@ -206,6 +223,123 @@ def check_gold():
         fail(f"unit counts {counts} differ from the declared {spec['units']}")
     if sum(spec["weights"].values()) != 100:
         fail("weights do not total 100")
+    if len(texts) == len(spec["levels"]):
+        check_release_files(spec, texts)
+
+
+KIND_RANK = {"plate": 0, "gate": 1, "water": 2}
+
+
+def parse_level(text):
+    """The parts of a level file: board rows, player, crates and features (label, kind, args)."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    w, h = (int(v) for v in lines[2].split()[1:3])
+    rows = lines[4 : 4 + h]
+    lv = {
+        "head": lines[:4],
+        "rows": rows,
+        "w": w,
+        "h": h,
+        "player": None,
+        "crates": [],
+        "features": [],
+    }
+    for ln in lines[4 + h :]:
+        p = ln.split()
+        if p[0] == "player":
+            lv["player"] = (int(p[1]), int(p[2]))
+        elif p[0] == "crate":
+            lv["crates"].append((int(p[1]), int(p[2])))
+        elif p[0] == "feature":
+            lv["features"].append((p[1], p[2], tuple(p[3:])))
+    return lv
+
+
+def feature_sort_key(f):
+    _, kind, args = f
+    if kind == "gate":
+        return (KIND_RANK[kind], args)
+    cells = [(int(args[k + 1]), int(args[k])) for k in range(0, len(args), 2)]
+    return (KIND_RANK[kind], tuple(cells))
+
+
+def canonical(lv):
+    out = list(lv["head"]) + list(lv["rows"])
+    out.append(f"player {lv['player'][0]} {lv['player'][1]}")
+    out += [
+        f"crate {x} {y}" for x, y in sorted(lv["crates"], key=lambda c: (c[1], c[0]))
+    ]
+    for label, kind, args in sorted(lv["features"], key=feature_sort_key):
+        out.append(" ".join(("feature", label, kind) + args))
+    out.append("end")
+    return "\n".join(out) + "\n"
+
+
+def check_release_files(spec, texts):
+    """No level file tells its verdict, pairs are one small edit apart, checks are balanced."""
+    parsed = {}
+    for lv in spec["levels"]:
+        t = texts[lv["id"]]
+        parsed[lv["id"]] = p = parse_level(t)
+        if t != canonical(p):
+            fail(f"{lv['id']}: the level file is not in canonical form")
+    # file-only attributes, pooled over the set (a level's group is not in its file)
+    attrs = {}
+    for lv in spec["levels"]:
+        p = parsed[lv["id"]]
+        targets = sum(r.count("x") for r in p["rows"])
+        keys = [
+            ("feature count", len(p["features"])),
+            ("feature kinds", tuple(sorted({k for _, k, _ in p["features"]}))),
+            ("crates minus targets", len(p["crates"]) - targets),
+        ]
+        for label, _, _ in p["features"]:
+            keys += [("label word", w) for w in label.split("-")]
+        for key in set(keys):
+            attrs.setdefault(key, []).append(lv["verdict"])
+    for key, verdicts in sorted(attrs.items(), key=str):
+        if len(verdicts) >= 2 and all(v == "unsolvable" for v in verdicts):
+            fail(f"{key[0]} {key[1]!r} marks {len(verdicts)} levels, all unwinnable")
+    # design-variant pairs
+    for pair in spec["pairs"]:
+        a, b = (parsed[m] for m in pair["members"])
+        if (a["w"], a["h"]) != (b["w"], b["h"]) or a["player"] != b["player"]:
+            fail(f"{pair['id']}: the members differ in size or player")
+            continue
+        tiles = [
+            (a["rows"][y][x], b["rows"][y][x])
+            for y in range(a["h"])
+            for x in range(a["w"])
+            if a["rows"][y][x] != b["rows"][y][x]
+        ]
+        crates = set(a["crates"]) ^ set(b["crates"])
+        one_tile = len(tiles) == 1 and not crates
+        one_crate = not tiles and len(crates) == 1
+        moved_target = (
+            len(tiles) == 2
+            and not crates
+            and sorted(tiles) == sorted([(".", "x"), ("x", ".")])
+        )
+        if not (one_tile or one_crate or moved_target):
+            fail(
+                f"{pair['id']}: the members differ in more than one small edit ({tiles}, {crates})"
+            )
+        if sorted(a["features"]) != sorted(b["features"]):
+            fail(f"{pair['id']}: the members name different features")
+    # teaching checks: needed <= skippable in every group and kind
+    cells = {}
+    for lv in spec["levels"]:
+        kinds = {label: kind for label, kind, _ in parsed[lv["id"]]["features"]}
+        for label, ans in lv["features"].items():
+            c = cells.setdefault(
+                (lv["family"], kinds.get(label)), {"needed": 0, "skippable": 0}
+            )
+            c[ans] += 1
+    for (fam, kind), c in sorted(cells.items(), key=str):
+        if c["needed"] > c["skippable"]:
+            fail(
+                f"{fam} {kind} teaching checks: {c['needed']} needed, {c['skippable']} skippable"
+            )
 
 
 def main():

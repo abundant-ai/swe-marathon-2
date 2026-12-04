@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-sluice-sim = { path = "../../environment/app/sim" }
+sluice-sim = { path = "../../tests/runner/sim" }
 
 [workspace]
