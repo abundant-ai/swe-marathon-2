@@ -50,7 +50,7 @@ def sha(text: str) -> str:
 
 
 def bce(kept: list[dict], expected: dict, report: dict) -> dict:
-    """The --bce-lines cases' floors (Addendum 3): the selection's own, and a leave-one-out probed table."""
+    """The --bce-lines cases' floors: the selection's own, and a leave-one-out probed table."""
     cases = [case for case in kept if REPORT_OPTION in case["argv"]]
     entries = [(case, expected[case["id"]].get("report", "")) for case in cases]
     table = bce_table(entries)

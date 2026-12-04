@@ -6,6 +6,7 @@
 
 int main(int argc, char **argv) {
     (void)argc;
+    argv[0] = "/opt/goose/goose";
     execv("/opt/goose/goose", argv);
     perror("goose");
     return 127;

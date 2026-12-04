@@ -1,7 +1,8 @@
 # Reimplement the `goose` compiler
 
 `goose`, the compiler of the Goose systems language, also runs, checks and formats Goose programs.
-Our playground, CI and editor plugin run the programs people send us on a sandboxed build of it.
+Our playground and CI run the programs people send us on a sandboxed build of it, and our editor
+plugin checks them with it.
 We want to replace that build with an implementation we own outright, and our lawyers require it
 to be clean-room: written from the documentation, the standard library's sources and runs of the
 sandboxed build, never from the compiler's source code or its executable. Write that
@@ -29,16 +30,18 @@ Given the same files, arguments and standard input, produce exactly the same sta
 exit code as the sandboxed compiler for every in-scope input. This includes rejected programs,
 runtime aborts, wrong options and missing files. The playground shows a program's output and exit
 code; CI keeps the output, formatting and `--diagnostics json` errors recorded from the sandboxed
-build; and the editor plugin shows each message at its position. So match program output, JSON
-errors and warnings with their wording and positions, formatting with comments, and command-line
-responses. Standard error may differ, except the `bce-line:` report that `--bce-lines` prints
-there: our numeric kernels are `checkfree`, and CI compares each kernel's report with the
-sandboxed build's, so it must match line for line. The examples do not limit the required behavior.
+build; the editor plugin shows each message of `goose check --diagnostics json` at its position;
+and our scripts read `goose --version` and the help. So match program output, JSON errors and
+warnings with their wording and positions, formatting with comments, and command-line responses. Standard error may differ, except the `bce-line:` report that `--bce-lines` prints
+there: our numeric kernels are tuned with that report, some are `checkfree`, and CI compares each
+kernel's report with the sandboxed build's, so it must match line for line. The examples do not limit the required behavior.
 
-`export fn` declarations parse and check as ordinary functions; nothing links them into C.
+`goose run` and `goose check` accept `export fn` declarations and apply their rules; nothing links
+them into C.
 
-Out of scope, their help text aside: `goose build` and its options (`--cc`, `--shared`), `goose
-fetch` and packages (`--offline`, `--update`), `goose lsp`, `goose toolchain`, the options that
+Out of scope, their help text aside: `goose build` and its options (`--shared`), `--cc` wherever it
+appears, writing C (`-o`, `--jit`, `--emit-runtime`, `--header`, `--include`, `--standalone`, the
+`--<package>-link` options), `-D`, `--stdlib`, `goose fetch` and packages (`--offline`, `--update`), `goose lsp`, `goose toolchain`, the options that
 report on a compile other than `--bce-lines` (`--stats`, `--specs`, `--stacks`, `-v`), the options
 `goose help internals` lists, `goose format --verify`, rewriting files in place with
 `goose format FILE|DIR`, threads, calling C (`extern` functions and `extern` blocks in a program's

@@ -75,8 +75,8 @@ REWARD_FORMULA = {
 }
 # No reward for a program that implements nothing: it must match at least GATE_DISTINCT different
 # answers that say something (output other than nothing or [], or a report) on cases that run,
-# check or report on a program. A launcher or a set of constants matches a handful at most; the
-# weakest real implementation measured matched over 200.
+# check or report on a program. A launcher or a set of constants matches a handful at most; a
+# working implementation matches far more.
 GATE_KINDS = {"run", "library", "modules", "check", "rejected", "bce"}
 GATE_DISTINCT = 40
 # Where the unprivileged user can leave files: these, and every other world-writable directory
@@ -726,7 +726,7 @@ def manifest_record(top: Path) -> dict:
             ),  # proc-reaper ended the user's processes
             "reaper_log": [str(line) for line in record.get("reaper_log", [])][-20:],
             "compiler_check": [str(line) for line in record.get("compiler_check", [])][
-                :4
+                :6
             ],  # launcher ok|fail, direct refused|runs
             "fixer_status": record.get("fixer_status"),
             "fixer_timed_out": bool(record.get("fixer_timed_out")),
