@@ -1,0 +1,5 @@
+#!/bin/sh
+# A known-good program for the lane check: answers OK to every line and exits when its input ends.
+while IFS= read -r line; do
+    echo OK
+done
