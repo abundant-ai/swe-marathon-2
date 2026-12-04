@@ -9,20 +9,30 @@
    copy between the machines is what failed, so metrics.json names the entry and no reward is
    written (exit 3). A file that arrived with its recorded size but other contents was changed
    after it was recorded, which no copy does: the delivery scores 0. A folder the record refuses
-   (over 500 MB or 100,000 entries, not a folder, not recorded in time, its user's processes could
+   (over 500,000,000 bytes or 100,000 entries, not a folder, not recorded in time, its user's processes could
    not be ended) scores 0.
 2. Runs. Each project is written to a new folder and checked with
    `/app/rebuild/flow full-check --json ROOT` by one of three unprivileged users that own nothing
    else, with a new home and temporary folder only that user can read and a fixed environment. Up
-   to three projects run at once. A run is wrong when it is seen still running more than 10
-   seconds after it started (it is then ended), when its processes together hold over 2 GB
-   (flowcheck.usage: the proportional resident memory of all of them, plus the files its user
-   keeps in /dev/shm), when it has more than 512 processes and threads at a time (RLIMIT_NPROC),
-   when its output passes 16 MB, or when the files and folders the runs going on at one time have
-   made (not the projects and homes this program writes for them) together pass 100,000 entries
-   or 2 GB of file data, or one run leaves more than that behind when it ends. A run that breaks a
-   limit is ended at once. After each run every process of its user is ended and every file it
-   left in the shared folders is removed.
+   to three projects run at once. Each run has a supervisor of its own (supervise(): a process of
+   root's that starts the program and waits for it), which takes the time just before it starts
+   the program and just after the program's main process has ended, and ends the program's
+   process group 10 seconds after the start. Limits are in exact bytes. A run is wrong when:
+   - its main process ended more than 10 seconds after its start, or the supervisor ended it;
+   - a memory sample, taken about every MEMORY_EVERY seconds while it runs, finds its processes
+     holding over 2,000,000,000 bytes (flowcheck.usage: the proportional resident memory of all
+     of them, plus the files its user keeps in /dev/shm and /dev/mqueue); memory used only
+     between two samples is not seen;
+   - it has more than 512 processes and threads at a time (RLIMIT_NPROC), or its output passes
+     16,000,000 bytes;
+   - the runs going on at one time together hold over 100,000 new entries or 2,000,000,000 bytes
+     of new file data, counted whenever the disks' use has grown by half a limit since the last
+     count: the files and folders the runner users own (not the projects and homes this program
+     writes for them) and the regular files their processes hold open with no name left; or one
+     run leaves more than that behind when it ends.
+   A run that breaks a limit is ended at once. After each run every process of its user is
+   ended and every file it left in the shared folders is removed. Runs get no POSIX message
+   queue (an allowance of zero bytes).
 3. Rounds. The projects are dealt into ROUNDS rounds from a seed drawn from os.urandom at the
    start (recorded in metrics.json). Every round mixes clean projects and counterparts in a random
    order, but a pair's two projects, and the counterparts of pairs that share a clean project, are
@@ -83,10 +93,11 @@ DROP_CACHES = "/proc/sys/vm/drop_caches"
 IPCRM = "/usr/bin/ipcrm"
 LIMIT_SECONDS = 10.0
 KILL_GRACE = 2.0
-MEMORY_BYTES = 2 << 30
+START_SECONDS = 60.0
+MEMORY_BYTES = 2_000_000_000
 OUTPUT_BYTES = MAX_OUTPUT_BYTES
 NEW_ENTRIES = 100_000
-NEW_BYTES = 2 << 30
+NEW_BYTES = 2_000_000_000
 PROCESSES = 512
 DISK_FLOOR = 512 << 20
 INODE_FLOOR = 20_000
@@ -271,31 +282,22 @@ def become_subreaper():
         return False
 
 
-TRACKED = set()
-
-
 def reap_orphans():
-    """Reap ended children that are not the main process of a run (those belong to their
-    subprocess.Popen object, which reads their exit status)."""
+    """Reap every ended child: processes a run left behind, and the supervisors of ended runs
+    (a supervisor reports through its pipe, so its exit status is not needed)."""
     while True:
         try:
-            info = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        except (ChildProcessError, OSError, AttributeError):
+            pid, _status = os.waitpid(-1, os.WNOHANG)
+        except (ChildProcessError, OSError):
             return
-        if info is None or info.si_pid in TRACKED:
-            return
-        try:
-            os.waitpid(info.si_pid, 0)
-        except ChildProcessError:
+        if pid == 0:
             return
 
 
-def pss_as(uid, gid, procs):
-    """Pss (kB) of the given processes, read by a process that has become uid: a process can read
-    the memory maps of its own user's processes. Becoming uid also makes it one those processes
-    cannot trace. {} when nothing could be read."""
-    if not procs:
-        return {}
+def as_user(uid, gid, read, limit=1 << 24):
+    """read() run by a process that has become uid, its JSON result, or None when nothing came
+    back: a process can read the memory maps and the open files of its own user's processes, and
+    becoming uid makes it one those processes cannot trace."""
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -304,19 +306,49 @@ def pss_as(uid, gid, procs):
             os.setgroups([])
             os.setgid(gid)
             os.setuid(uid)
-            got = usage.pss_of(procs)
+            got = read()
             with os.fdopen(w, "wb") as h:
-                h.write(json.dumps({str(k): v for k, v in got.items()}).encode())
+                h.write(json.dumps(got).encode())
         finally:
             os._exit(0)
     os.close(w)
     with os.fdopen(r, "rb") as h:
-        data = h.read(1 << 20)
+        data = h.read(limit)
     os.waitpid(pid, 0)
     try:
-        return {int(k): v for k, v in json.loads(data or b"{}").items()}
+        return json.loads(data) if data else None
+    except ValueError:
+        return None
+
+
+def pss_as(uid, gid, procs):
+    """Pss (kB) of the given processes, read as uid. {} when nothing could be read."""
+    if not procs:
+        return {}
+    got = as_user(
+        uid, gid, lambda: {str(k): v for k, v in usage.pss_of(procs).items()}, 1 << 20
+    )
+    try:
+        return {int(k): v for k, v in (got or {}).items()}
     except (ValueError, AttributeError):
         return {}
+
+
+def unnamed_as(uid, gid, devices):
+    """(bytes, files, hidden) of the regular files on the disks `devices` that the processes of
+    uid hold open with no name left (usage.open_unnamed), read as uid. hidden counts processes
+    whose open files could not be read."""
+    if not os.path.isdir(usage.PROC):
+        return 0, 0, 0
+
+    def read():
+        files, hidden = usage.open_unnamed(usage.tasks(uid=uid), devices)
+        return {"bytes": sum(files.values()), "files": len(files), "hidden": hidden}
+
+    got = as_user(uid, gid, read, 1 << 16)
+    if not isinstance(got, dict):
+        return 0, 0, 1
+    return got.get("bytes", 0), got.get("files", 0), got.get("hidden", 0)
 
 
 def run_memory(run):
@@ -448,13 +480,50 @@ def over_disk(entries, nbytes, who="the runs going on"):
     if entries > NEW_ENTRIES:
         return f"{who} held over {NEW_ENTRIES:,} new files and folders"
     if nbytes > NEW_BYTES:
-        return f"{who} held over 2 GB of new file data"
+        return f"{who} held over {NEW_BYTES:,} bytes of new file data"
     return None
 
 
-def runner_usage(uids, staged=frozenset(), tick=None):
-    """The reason the runs going on hold too much on disk, or None."""
-    return over_disk(*held(uids, staged, tick=tick))
+def disk_devices():
+    """The disks the runs can write to: the devices of the shared folders and the run folders,
+    without the shared-memory folders (what is kept there counts as memory)."""
+    shm = set()
+    for p in usage.SHM_DIRS:
+        try:
+            shm.add(os.stat(p).st_dev)
+        except OSError:
+            continue
+    out = set()
+    for p in (*SHARED_DIRS, RUN_ROOT):
+        try:
+            out.add(os.stat(p).st_dev)
+        except OSError:
+            continue
+    return out - shm
+
+
+def runner_usage(uids, staged=frozenset(), tick=None, disk=None):
+    """The reason the runs going on hold too much on disk, or None. Counted: the files and folders
+    the runner users own in the folders they can write (held), and the regular files on those
+    disks that their processes hold open with no name left (a deleted temporary file keeps its
+    blocks while it is open). When some process's open files cannot be read, the runs are charged
+    with the disks' whole growth since the round began instead, if that is more."""
+    entries, nbytes = held(uids, staged, tick=tick)
+    why = over_disk(entries, nbytes)
+    if why:
+        return why
+    devices = disk_devices()
+    hidden = 0
+    for uid in sorted(uids):
+        got_bytes, got_files, got_hidden = unnamed_as(
+            uid, pwd.getpwuid(uid).pw_gid, devices
+        )
+        nbytes += got_bytes
+        entries += got_files
+        hidden += got_hidden
+    if hidden and disk is not None:
+        nbytes = max(nbytes, disk.growth(devices))
+    return over_disk(entries, nbytes)
 
 
 class DiskWatch:
@@ -474,6 +543,7 @@ class DiskWatch:
             for dev, s in start.items()
         }
         self.base = start
+        self.round_base = start
         self.low = False
 
     def snapshot(self):
@@ -491,8 +561,18 @@ class DiskWatch:
             )
         return out
 
-    def rebase(self):
+    def rebase(self, round_start=False):
         self.base = self.snapshot()
+        if round_start:
+            self.round_base = self.base
+
+    def growth(self, devices):
+        """Bytes the disks `devices` have gained since the round began."""
+        return sum(
+            max(0, s[0] - self.round_base.get(dev, s)[0])
+            for dev, s in self.snapshot().items()
+            if dev in devices
+        )
 
     def check(self):
         now = self.snapshot()
@@ -515,10 +595,12 @@ class DiskWatch:
 
 
 def child_setup(uid, gid):
-    """Runs in the checked program's process before it starts: become the runner user, then set
-    the limits. A limit the machine does not support is skipped rather than keeping the program
-    from running. There is no limit on the size of one file: it would also limit the size a
-    program may give a shared-memory file; the disk watch in grade() bounds what is written."""
+    """Runs in the checked program's process just before it is started: become the runner user,
+    then set the limits. A limit the machine does not support is skipped rather than keeping the
+    program from running. POSIX message queues get an allowance of zero bytes, so a run can make
+    none (the brief says so): a queue could outlive its run where /dev/mqueue is not mounted. There
+    is no limit on the size of one file: it would also limit the size a program may give a
+    shared-memory file; the disk watch in grade() bounds what is written."""
 
     def setup():
         os.setgroups([])
@@ -531,7 +613,7 @@ def child_setup(uid, gid):
         ):
             try:
                 resource.setrlimit(limit, (value, value))
-            except (OSError, ValueError):
+            except (OSError, ValueError, AttributeError):
                 continue
         try:
             with open("/proc/self/oom_score_adj", "w") as h:
@@ -569,9 +651,143 @@ def staged_entries(top):
     return frozenset(out)
 
 
+def send(fd, message):
+    os.write(fd, (json.dumps(message) + "\n").encode())
+
+
+def arm_deadline(seconds, program, state):
+    """End the program's process group `seconds` from now (a real-time timer in the supervisor)."""
+
+    def end(_signum, _frame):
+        state["deadline_kill"] = True
+        for kill in (os.kill, os.killpg):
+            try:
+                kill(program, signal.SIGKILL)
+            except OSError:
+                pass
+
+    signal.signal(signal.SIGALRM, end)
+    signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.001))
+
+
+def supervise(report, out_fd, user, uid, gid, root, home):
+    """The supervisor of one run: a process of root's, forked from this program, that starts the
+    checked program and waits for it, so the end of its main process is seen the moment it comes,
+    whatever the checking program is busy with. It reports through `report`, one JSON line each:
+    {"pid", "t0"} once the program has started (or {"cannot_run"} / {"fault"}), then {"exit",
+    "t_exit", "deadline_kill"}. t0 is taken just before the program is started and t_exit just
+    after its main process has ended, both on the monotonic clock every process shares; the
+    program's process group is ended LIMIT_SECONDS after t0."""
+    keep_only({report, out_fd})
+    errs_r, errs_w = os.pipe()
+    setup = child_setup(uid, gid)
+    t0 = time.monotonic()
+    program = os.fork()
+    if program == 0:
+        try:
+            os.close(errs_r)
+            os.setsid()
+            null = os.open(os.devnull, os.O_RDWR)
+            os.dup2(null, 0)
+            os.dup2(out_fd, 1)
+            os.dup2(null, 2)
+            keep_only({0, 1, 2, errs_w})
+            for sig in ("SIGPIPE", "SIGXFSZ", "SIGXFZ"):
+                if hasattr(signal, sig):
+                    signal.signal(getattr(signal, sig), signal.SIG_DFL)
+            os.chdir(home)
+        except BaseException as e:  # noqa: BLE001 - reported, never raised into the copy
+            os.write(errs_w, b"S" + repr(e).encode()[:900])
+            os._exit(127)
+        try:
+            setup()
+        except BaseException as e:  # noqa: BLE001
+            os.write(errs_w, b"S" + repr(e).encode()[:900])
+            os._exit(127)
+        try:
+            os.execve(
+                PROGRAM, [PROGRAM, "full-check", "--json", root], run_env(user, home)
+            )
+        except OSError as e:
+            os.write(errs_w, b"E" + str(e.errno or 0).encode())
+        os._exit(127)
+    os.close(errs_w)
+    failed = b""
+    while True:
+        chunk = os.read(errs_r, 1024)
+        if not chunk:
+            break
+        failed += chunk
+    os.close(errs_r)
+    if failed:
+        os.waitpid(program, 0)
+        if failed[:1] == b"E":
+            code = int(failed[1:] or b"0")
+            send(report, {"cannot_run": os.strerror(code) if code else "?", "t0": t0})
+        else:
+            send(report, {"fault": failed[1:].decode("utf-8", "replace"), "t0": t0})
+        return
+    send(report, {"pid": program, "t0": t0})
+    try:
+        os.setpriority(os.PRIO_PROCESS, 0, -20)
+    except (OSError, AttributeError):
+        pass
+    state = {"deadline_kill": False}
+    arm_deadline(t0 + LIMIT_SECONDS - time.monotonic(), program, state)
+    _pid, status = os.waitpid(program, 0)
+    t_exit = time.monotonic()
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    send(
+        report,
+        {
+            "exit": os.waitstatus_to_exitcode(status),
+            "t_exit": t_exit,
+            "deadline_kill": state["deadline_kill"],
+        },
+    )
+
+
+def read_reports(run, wait=0.0, want="t_exit"):
+    """Take in what the run's supervisor has reported, waiting up to `wait` seconds for run[want]
+    to be set ("t0" when the program has started, "t_exit" when it has ended). Returns False once
+    the supervisor's pipe is closed."""
+    deadline = time.monotonic() + wait
+    while run[want] is None:
+        fd = run["report"]
+        if fd is None:
+            return False
+        ready, _, _ = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
+        if not ready:
+            return True
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            os.close(fd)
+            run["report"] = None
+            return False
+        run["buffer"] += chunk
+        while b"\n" in run["buffer"]:
+            line, run["buffer"] = run["buffer"].split(b"\n", 1)
+            run.update(json.loads(line))
+    return True
+
+
+def keep_only(fds):
+    """Close every open file descriptor from 3 up except `fds` (read from the process's own list
+    of open descriptors, so the cost does not depend on the descriptor limit)."""
+    listing = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    for name in os.listdir(listing):
+        fd = int(name)
+        if fd >= 3 and fd not in fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def start_project(user, files):
-    """Start one run. A fault before the program could be started voids the check; a program
-    that cannot be started (not executable, not a program) makes the run wrong."""
+    """Start one run under a supervisor (supervise). A fault before the program could be started
+    voids the check; a program that cannot be started (not executable, not a program) makes the
+    run wrong."""
     pw = pwd.getpwnam(user)
     try:
         top = tempfile.mkdtemp(prefix="p-", dir=RUN_ROOT)
@@ -592,88 +808,90 @@ def start_project(user, files):
         "top": top,
         "staged": staged,
         "out": out,
-        "proc": None,
-        "pidfd": None,
+        "report": None,
+        "buffer": b"",
+        "pid": None,
         "exit": None,
+        "t0": None,
         "t_exit": None,
+        "deadline_kill": False,
         "stopped": None,
-        "t0": time.monotonic(),
         "alive_at": None,
         "peak": 0,
         "method": None,
         "next_memory": 0.0,
     }
     try:
-        run["proc"] = subprocess.Popen(
-            [PROGRAM, "full-check", "--json", root],
-            cwd=home,
-            env=run_env(user, home),
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-            preexec_fn=child_setup(pw.pw_uid, pw.pw_gid),  # noqa: PLW1509 - single-threaded
-        )
+        r, w = os.pipe()
+        supervisor = os.fork()
     except OSError as e:
-        if e.filename != PROGRAM:
-            raise Void(f"a run could not be started: {e}")
-        run["stopped"] = f"cannot run: {e.strerror}"
-        run["t_exit"] = time.monotonic()
-        return run
-    except subprocess.SubprocessError as e:
         raise Void(f"a run could not be started: {e}")
-    TRACKED.add(run["proc"].pid)
-    try:
-        run["pidfd"] = os.pidfd_open(run["proc"].pid)
-    except (AttributeError, OSError):
-        run["pidfd"] = None
+    if supervisor == 0:
+        code = 0
+        try:
+            os.close(r)
+            supervise(w, out.fileno(), user, pw.pw_uid, pw.pw_gid, root, home)
+        except BaseException:  # noqa: BLE001 - the parent sees a closed pipe and voids
+            code = 1
+        finally:
+            os._exit(code)
+    os.close(w)
+    run["report"] = r
+    read_reports(run, START_SECONDS, "t0")
+    if run["t0"] is None:
+        raise Void("a run could not be started: its supervisor did not report")
+    if "fault" in run:
+        raise Void(f"a run could not be started: {run['fault']}")
+    if "cannot_run" in run:
+        run["stopped"] = f"cannot run: {run['cannot_run']}"
+        run["t_exit"] = run["t0"]
     return run
 
 
 def note_exit(run):
-    """Note that the run's main process has ended, and when it was first seen ended."""
-    proc = run["proc"]
-    if proc is None or run["t_exit"] is not None:
+    """Take in the end of the run's main process when its supervisor has reported it. A closed
+    report without that is a fault of the check."""
+    if run["t_exit"] is not None:
         return
-    code = proc.poll()
-    if code is not None:
-        run["exit"] = code
-        run["t_exit"] = time.monotonic()
+    if not read_reports(run) and run["t_exit"] is None:
+        raise Void("the supervisor of a run ended without reporting it")
 
 
 def stop(run, why):
     if run["stopped"] is None:
         run["stopped"] = why
-    try:
-        os.killpg(run["proc"].pid, signal.SIGKILL)
-    except (OSError, AttributeError):
-        pass
+    if run["pid"] is not None and run["t_exit"] is None:
+        for kill in (os.killpg, os.kill):
+            try:
+                kill(run["pid"], signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def check_time(run):
-    """A run is over its time only when it is seen still running more than LIMIT_SECONDS after
-    it started: the moment is taken before its main process is looked at, so a run that ended
-    in time is never counted late however long the checking program took to look."""
-    if run["t_exit"] is not None or run["stopped"] is not None or run["proc"] is None:
+    """The supervisor ends a run's program at LIMIT_SECONDS. As a second guard, a run whose end
+    has not been reported KILL_GRACE later is ended here; it is late either way."""
+    if run["t_exit"] is not None or run["stopped"] is not None:
+        return
+    note_exit(run)
+    if run["t_exit"] is not None:
         return
     now = time.monotonic()
-    if run["proc"].poll() is not None:
-        note_exit(run)
-        return
     run["alive_at"] = now
-    if now - run["t0"] > LIMIT_SECONDS:
+    if now - run["t0"] > LIMIT_SECONDS + KILL_GRACE:
         stop(run, f"over {LIMIT_SECONDS:g} s")
 
 
 def watch(run):
-    """Stop a run that breaks a limit while it is going on."""
+    """Stop a run that breaks a limit while it is going on: its output size every poll, and its
+    memory every MEMORY_EVERY seconds (sampled; what is used only between two samples is not
+    seen)."""
     check_time(run)
     if run["t_exit"] is not None or run["stopped"] is not None:
         return
     try:
         if os.fstat(run["out"].fileno()).st_size > OUTPUT_BYTES:
-            stop(run, "output over the limit (16 MB)")
+            stop(run, f"output over the limit ({OUTPUT_BYTES:,} bytes)")
             return
     except OSError as e:
         raise Void(f"the output of a run could not be watched: {e}")
@@ -683,19 +901,26 @@ def watch(run):
         used, run["method"] = run_memory(run)
         run["peak"] = max(run["peak"], used)
         if used > MEMORY_BYTES:
-            stop(run, "over 2 GB of memory")
+            stop(run, f"over {MEMORY_BYTES:,} bytes of memory")
 
 
 def settle(run):
-    """End a stopped run: every process of its user, then its main process."""
+    """End a stopped run: every process of its user, then wait for its supervisor's report."""
     end_user(run["user"])
-    try:
-        run["proc"].wait(timeout=KILL_GRACE)
-    except subprocess.TimeoutExpired:
+    if run["t_exit"] is None:
+        read_reports(run, KILL_GRACE)
+    if run["t_exit"] is None:
         raise UserStuck(
             f"the main process of a run of {run['user']} could not be ended"
         )
-    note_exit(run)
+
+
+def late(run):
+    """The reason the run ended too late, or None: its main process ended more than
+    LIMIT_SECONDS after it was started, or the supervisor had to end it."""
+    if run["deadline_kill"] or run["t_exit"] - run["t0"] > LIMIT_SECONDS:
+        return f"over {LIMIT_SECONDS:g} s"
+    return None
 
 
 def finish_project(run, deadline):
@@ -704,10 +929,12 @@ def finish_project(run, deadline):
     try:
         if time.monotonic() > deadline:
             raise Void("the checking time ran out while a run was finished")
-        seconds = run["t_exit"] - run["t0"]
-        if run["proc"] is not None and run["proc"].poll() is None:
+        if run["t_exit"] is None:
             stop(run, "still running")
             settle(run)
+        seconds = run["t_exit"] - run["t0"]
+        if run["stopped"] is None:
+            run["stopped"] = late(run)
         end_user(run["user"])
         if run["stopped"] is None:
             left = over_disk(
@@ -717,14 +944,12 @@ def finish_project(run, deadline):
             if left:
                 run["stopped"] = left + " when it ended"
         sweep_files({run["uid"]}, deadline)
-        if run["proc"] is not None:
-            TRACKED.discard(run["proc"].pid)
         if run["stopped"] is None and run["peak"] > MEMORY_BYTES:
-            run["stopped"] = "over 2 GB of memory"
+            run["stopped"] = f"over {MEMORY_BYTES:,} bytes of memory"
         run["out"].seek(0)
         data = run["out"].read(OUTPUT_BYTES + 1)
         if run["stopped"] is None and len(data) > OUTPUT_BYTES:
-            run["stopped"] = "output over the limit (16 MB)"
+            run["stopped"] = f"output over the limit ({OUTPUT_BYTES:,} bytes)"
         sig = signature(data, run["exit"]) if run["stopped"] is None else None
         return {
             "exit": run["exit"],
@@ -739,8 +964,9 @@ def finish_project(run, deadline):
         }
     finally:
         run["out"].close()
-        if run["pidfd"] is not None:
-            os.close(run["pidfd"])
+        if run["report"] is not None:
+            os.close(run["report"])
+            run["report"] = None
         remove_tree(run["top"], deadline)
 
 
@@ -770,17 +996,14 @@ def rounds(gold, seed, count=ROUNDS):
 
 
 def wait_for_exits(running, timeout):
-    """Sleep until a run's main process ends or `timeout` passes."""
+    """Sleep until a run's supervisor reports or `timeout` passes."""
     fds = [
-        r["pidfd"] for r in running if r["pidfd"] is not None and r["t_exit"] is None
+        r["report"] for r in running if r["report"] is not None and r["t_exit"] is None
     ]
-    if fds and len(fds) == sum(1 for r in running if r["t_exit"] is None):
-        try:
-            select.select(fds, [], [], timeout)
-            return
-        except (OSError, ValueError):
-            pass
-    time.sleep(timeout)
+    if fds:
+        select.select(fds, [], [], timeout)
+    else:
+        time.sleep(timeout)
 
 
 def grade(gold, t0, log, seed):
@@ -793,7 +1016,7 @@ def grade(gold, t0, log, seed):
     log["rounds"] = [len(r) for r in plan]
     for number, jobs in enumerate(plan):
         between_rounds(log, number, deadline)
-        disk.rebase()
+        disk.rebase(round_start=True)
         pending = list(reversed(jobs))
         free = list(RUNNERS)
         running = []
@@ -817,7 +1040,7 @@ def grade(gold, t0, log, seed):
                 note_exit(run)
             if disk.check():
                 staged = frozenset().union(*(r["staged"] for r in running))
-                why = runner_usage(uids, staged, tick)
+                why = runner_usage(uids, staged, tick, disk)
                 if why:
                     log["disk_stops"] += 1
                     # every run of this moment shares the blame, the ones that have just

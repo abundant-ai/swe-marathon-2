@@ -6,31 +6,52 @@ line, end column). The primary location is the `loc` of the error's first messag
 whose first message part has no `loc` has no primary location (an empty path and no numbers).
 Message text, the other locations, warnings and the order of the errors are not part of it.
 
-The whole output is read as one strict JSON document. It has no signature (None) when:
-- it is longer than MAX_OUTPUT_BYTES, is not UTF-8, or is not one JSON document (anything but
-  white space before or after the document counts);
+The whole output is read as one strict JSON document (RFC 8259). It has no signature (None) when:
+- it is longer than MAX_OUTPUT_BYTES (16,000,000 bytes), is not UTF-8, or is not one JSON document
+  (anything but JSON white space before or after the document counts);
 - it holds NaN, Infinity or -Infinity, or an object that repeats a key;
-- it is nested too deeply to read;
 - `passed` is not true or false, or `errors` is not a list;
-- an error of level "error" has `error_codes` that is not a list of strings, or a `loc` whose
-  `source` is not a string or whose lines and columns are not JSON integers (true, false, 1.0 and
-  1e0 are not).
-Entries of `errors` whose level is not "error" are skipped whatever they hold.
+- an entry of `errors` is not an object with a string `level` (a diagnostic);
+- an error of level "error" has no `error_codes` list of strings (an empty list where Flow names
+  no code; null or a missing list is not one), or a `loc` whose `source` is not a string or whose
+  lines and columns are not JSON integers (true, false, 1.0 and 1e0 are not).
+Entries of `errors` whose level is not "error" are not compared beyond that.
+
+The reader has no nesting or number-size limit of its own: a document nested deeper than the C
+decoder's recursion limit is read again by an iterative reader with the same grammar, and an
+integer too long to convert is kept as its digits (it matters only where an integer is compared,
+and there it cannot match).
 """
 
 import json
+import json.decoder
+import json.scanner
 
-MAX_OUTPUT_BYTES = 16 << 20
+MAX_OUTPUT_BYTES = 16_000_000
 
 _NO_LOCATION = ("", None, None, None, None)
+_WS = json.decoder.WHITESPACE
+_NUMBER = json.scanner.NUMBER_RE
+_scanstring = json.decoder.scanstring
 
 
 class _Malformed(Exception):
     pass
 
 
+class _LongInteger(str):
+    """The digits of a JSON integer too long for int(): valid JSON, never equal to a number."""
+
+
 def _no_constant(name):
     raise _Malformed(f"{name} is not JSON")
+
+
+def _integer(digits):
+    try:
+        return int(digits)
+    except ValueError:
+        return _LongInteger(digits)
 
 
 def _unique_keys(pairs):
@@ -40,6 +61,104 @@ def _unique_keys(pairs):
             raise _Malformed(f"the key {key!r} is repeated")
         out[key] = value
     return out
+
+
+def _key(s, i):
+    """The object key starting at s[i] (a string, then a colon): (key, index of its value)."""
+    if s[i : i + 1] != '"':
+        raise ValueError("an object key must be a string")
+    key, i = _scanstring(s, i + 1, True)
+    i = _WS.match(s, i).end()
+    if s[i : i + 1] != ":":
+        raise ValueError("a key must be followed by a colon")
+    return key, _WS.match(s, i + 1).end()
+
+
+def _read_iterative(s):
+    """The same strict JSON grammar as parse()'s fast path, read with an explicit stack."""
+    n = len(s)
+    stack = []  # [list, items] or [dict, members, key]
+    i = _WS.match(s, 0).end()
+    while True:
+        # a value starts at s[i]
+        if i >= n:
+            raise ValueError("a value is missing")
+        c = s[i]
+        if c == "{":
+            i = _WS.match(s, i + 1).end()
+            if s[i : i + 1] == "}":
+                value, i = {}, i + 1
+            else:
+                key, i = _key(s, i)
+                stack.append([dict, {}, key])
+                continue
+        elif c == "[":
+            i = _WS.match(s, i + 1).end()
+            if s[i : i + 1] == "]":
+                value, i = [], i + 1
+            else:
+                stack.append([list, []])
+                continue
+        elif c == '"':
+            value, i = _scanstring(s, i + 1, True)
+        elif s.startswith("true", i):
+            value, i = True, i + 4
+        elif s.startswith("false", i):
+            value, i = False, i + 5
+        elif s.startswith("null", i):
+            value, i = None, i + 4
+        else:
+            m = _NUMBER.match(s, i)
+            if m is None:
+                raise ValueError(f"no JSON value at {i}")
+            integer, frac, exp = m.groups()
+            if frac or exp:
+                value = float(integer + (frac or "") + (exp or ""))
+            else:
+                value = _integer(integer)
+            i = m.end()
+        # the value is complete: put it in its container, then read what follows it
+        while True:
+            if not stack:
+                if _WS.match(s, i).end() != n:
+                    raise ValueError("data after the document")
+                return value
+            top = stack[-1]
+            if top[0] is list:
+                top[1].append(value)
+            else:
+                if top[2] in top[1]:
+                    raise ValueError(f"the key {top[2]!r} is repeated")
+                top[1][top[2]] = value
+            i = _WS.match(s, i).end()
+            c = s[i : i + 1]
+            if c == ",":
+                i = _WS.match(s, i + 1).end()
+                if top[0] is dict:
+                    top[2], i = _key(s, i)
+                break
+            if c == ("]" if top[0] is list else "}"):
+                stack.pop()
+                value, i = top[1], i + 1
+                continue
+            raise ValueError(f"unexpected {c!r} at {i}")
+
+
+def parse(text):
+    """The one strict JSON document `text` holds, or raises ValueError. Integers too long for
+    int() come back as their digits (_LongInteger)."""
+    try:
+        try:
+            return json.loads(
+                text,
+                parse_constant=_no_constant,
+                object_pairs_hook=_unique_keys,
+                parse_int=_integer,
+            )
+        except RecursionError:
+            return _read_iterative(text)
+    except _Malformed as e:
+        raise ValueError(str(e)) from None
 
 
 def _whole(value):
@@ -57,9 +176,7 @@ def _path(value):
 
 
 def _codes(err):
-    if "error_codes" not in err or err["error_codes"] is None:
-        return []
-    codes = err["error_codes"]
+    codes = err.get("error_codes")
     if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
         raise _Malformed
     return sorted(codes)
@@ -86,16 +203,6 @@ def _location(err):
     )
 
 
-def parse(text):
-    """The one strict JSON document `text` holds, or raises ValueError."""
-    try:
-        return json.loads(
-            text, parse_constant=_no_constant, object_pairs_hook=_unique_keys
-        )
-    except _Malformed as e:
-        raise ValueError(str(e)) from None
-
-
 def signature(stdout, exit_status):
     """The signature of one run, or None when its output is not full-check JSON as above.
     `stdout` is the whole output, as bytes or as text."""
@@ -106,11 +213,11 @@ def signature(stdout, exit_status):
             stdout = bytes(stdout).decode("utf-8")
         except UnicodeDecodeError:
             return None
-    elif len(stdout) > MAX_OUTPUT_BYTES:
+    elif len(stdout.encode("utf-8", "surrogatepass")) > MAX_OUTPUT_BYTES:
         return None
     try:
         data = parse(stdout)
-    except (ValueError, RecursionError):
+    except ValueError:
         return None
     if not isinstance(data, dict) or not isinstance(data.get("errors"), list):
         return None
@@ -119,7 +226,9 @@ def signature(stdout, exit_status):
     errors = []
     try:
         for e in data["errors"]:
-            if not isinstance(e, dict) or e.get("level") != "error":
+            if not isinstance(e, dict) or not isinstance(e.get("level"), str):
+                raise _Malformed
+            if e["level"] != "error":
                 continue
             errors.append([_codes(e), *_location(e)])
     except _Malformed:

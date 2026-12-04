@@ -9,7 +9,7 @@
    sockets and device files are removed; a link that resolves to an existing entry inside the
    folder is kept exactly as written when its target is relative, and rewritten as the relative
    link to the same entry when its target is absolute; any other link is removed.
-4. If the folder holds over 100,000 entries or over 500 MB of file data, or cannot be walked and
+4. If the folder holds over 100,000 entries or over 500,000,000 bytes of file data, or cannot be walked and
    recorded in time, it is moved aside and an empty folder takes its place, and the record says
    why.
 5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
@@ -211,7 +211,7 @@ def record(deadline):
                     if key not in digests:
                         total += st.st_size
                         if total > LIMIT_BYTES:
-                            return None, "over 500 MB"
+                            return None, "over 500,000,000 bytes"
                         digests[key] = sha256_file(path)
                     entries.append(
                         {

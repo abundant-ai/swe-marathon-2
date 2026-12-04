@@ -7,7 +7,10 @@
 # The source of that build is in source/flow-0.343.0/, to read: Flow's code at tag v0.343.0
 # (commit e0a92e9) as source-manifest.txt lists it, file by file: rust_port/ (the checker and the
 # `flow` command, in Rust, built with Cargo from rust_port/Cargo.toml) and the library definitions
-# the build carries (lib/, tslib/, prelude/). The release archive is Flow's own build of it.
+# the build carries (lib/, tslib/, prelude/). The 13 TypeScript declarations Flow changes are there
+# with the changes in place (rust_port/crates/flow_flowlib/src/tslib_patched/), and the loader reads
+# them; the manifest says how each is made from the tag's files. The release archive is Flow's own
+# build of the tag.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 archive="$here/release/flow-linux64-v0.343.0.zip"

@@ -18,10 +18,10 @@ no Flow source is on its machine, and there is no network. Category: Library Rep
 | `environment/toolchain-check.sh`, `tests/toolchain-check.sh` | yes | The same toolchain versions in both images (byte-identical copies) |
 | `tests/Dockerfile`, `tests/unpack_release.py`, `tests/capture_lib.py` | yes | Verifier image. Its `lib` stage copies the release build's library folder out (the same program and digest as the working image); it records nothing else |
 | `tests/verify.py`, `tests/flowcheck/` | yes | The grader (signature, memory and process measures, areas and points, project writing) |
-| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 386 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
+| `tests/private/gold.json`, `tests/gold-sha256.txt` | yes (gold git-ignored) | The 391 checked pairs with their expected signatures, about 1.0 MB, and the digest the build and the grader check |
 | `solution/solve.sh`, `solution/flow` | yes | Oracle: the release build behind the launcher |
-| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 998 files, 29 MB; the 13 build-time `.diff` patches are left out, their digests kept as comments) to read, each file checked against its git blob digest in the manifest |
-| `scripts/` | no | `selfcheck.py` (185 local checks), `package.py`, `stage_oracle.py`, `overlap.py` |
+| `solution/release/`, `solution/source/`, `solution/source-manifest.txt` | yes (the two folders git-ignored, staged) | The official linux64 zip, and the source of that build (Flow's `rust_port/` and library definitions at the tag, 1,010 files, 29 MB) to read, each file checked against its git blob digest in the manifest. Fourteen files are made from the tag's: the 13 TypeScript declarations Flow changes, with the changes in place (`tslib_patched/<name>.d.ts`: the tag's `tslib_patches/<name>.diff` applied hunk by hunk, as the tag's `apply_patch` does), and `flowlib_contents.rs`, whose macro reads them; the manifest lists the tag's diff blobs |
+| `scripts/` | no | `selfcheck.py` (214 local checks), `package.py`, `stage_oracle.py` (stages the release and the source, and makes the 14 derived files), `overlap.py` |
 
 ## Task design dimensions
 
@@ -116,7 +116,8 @@ is months of work; a useful partial checker is days.
    with an example candidate or a docs block and no repeated counterpart signature: 42 pairs (F1
    7, F2 6, F4 21, F5 1, F6 1, F7 6). Like the other v7 additions, the Linux oracle runs confirm
    them. Result: 386 pairs, F0 45, F1 30, F2 28, F3 32, F4 58, F5 34, F6 34, F7 28, F8 30, F9
-   37, F10 30.
+   37, F10 30. v8 adds five hand-written pairs recorded the same way (a config-only clean
+   project, and `component_syntax` and `enums` each turned off): 391 pairs, F0 46, F8 32, F9 39.
 4. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    212 pinned candidates (`frozen-examples.json`) twice and ships them under opaque ids
    (`ex-0001`, ...) in a seeded order; a pinned candidate with no full-check JSON, or a listing
@@ -158,26 +159,30 @@ reward = (1/100) * sum over areas f of POINTS[f] * counted_f / pairs_f
   a project that cannot be set up, a fault while a run is started, watched or finished, processes
   that cannot be ended, a failed clean-up between rounds, expected results whose digest is not the
   pinned one, a nearly full disk the runs did not fill, or the checking time running out
-  (deadline 5,300 s; the worst case at 386 pairs is about 2,700 s).
+  (deadline 5,300 s; the worst case at 391 pairs is about 2,750 s).
 
 ## Verification coverage
 
 | Brief statement | Checked by |
 | --- | --- |
-| One strict JSON document (no `NaN` or `Infinity`, no key twice), at most 16 MB, same `passed` (true/false), codes (strings), locations (JSON integers), exit status | `flowcheck.signature` on the whole output; over 16 MB is wrong; a mutation table in the selfcheck |
+| One strict JSON document (no `NaN` or `Infinity`, no key twice), at most 16,000,000 bytes, same `passed` (true/false), codes, locations (JSON integers), exit status | `flowcheck.signature` on the whole output; over 16,000,000 bytes is wrong; no depth or integer-size limit on the parts not read (an iterative reader with the same grammar takes over past the C decoder's recursion limit; a long integer is kept as digits); a mutation table and a reader-agreement fuzz in the selfcheck |
+| Every `errors` entry an object with a string `level`; every error's `error_codes` a list of strings (empty for a code-less error) | `flowcheck.signature`: any other entry, or null or missing codes on an error, gives no signature |
 | Primary location is the `loc` of the first message part | Only `loc` is read; legacy `path`/`line` fields never stand in for it |
-| Warnings, message text, other locations and order not read | Errors of level `error` only, as a sorted multiset; any number of warnings within 16 MB |
+| Warnings, message text, other locations and order not read | Errors of level `error` only, as a sorted multiset; any number of warnings within 16,000,000 bytes |
 | A change counts only when both projects are right | Pair scoring |
 | Several errors at once, in one file or across files | Multi and dense pairs, and counterparts with 11 to 16 errors |
 | Any `[lints]` severity | Pairs whose projects set lints to `warn` (clean projects stay clean) and to `error` |
 | Core-subset syntax slips | Area F0; the checked slips use only kinds and constructs the examples show |
 | `@flow strict`, CommonJS, `.js.flow`, suppressions, components, hooks, enums, opaque, `match`, imports | Pairs using each listed feature (chosen feature first when the set was made) |
-| Copied as it is; links inside kept, absolute ones made relative; outward links, pipes, sockets, devices, odd names, long paths dropped; 500 MB / 100,000 entries | `pack-rebuild`, then the record check (link text compared exactly) |
+| Copied as it is; links inside kept, absolute ones made relative; outward links, pipes, sockets, devices, odd names, long paths dropped; 500,000,000 bytes / 100,000 entries | `pack-rebuild`, then the record check (link text compared exactly) |
 | Ordinary user, no write to `/app/rebuild/`, empty home, fixed environment | Separate image, root-owned tree, runner users 61001-61003, `run_env` |
-| Ends within 10 s of its start | A run seen still running more than 10 s after its start is wrong (and killed); the moment is taken before the run is looked at, so a late look never makes a run late |
+| Ends within 10 s of its start, timed from just before the program starts to the end of its main process; ended at 10 s | Each run's supervisor (root, forked per run) takes both times and waits for the main process itself, so neither a late look nor a busy grader moves the end; it ends the program's process group at 10 s; a run that ended after 10 s, or was ended, is wrong (selfcheck: just before and just after the limit, with the grader looking late) |
 | At most 512 processes and threads at any one time | `RLIMIT_NPROC` 512 |
-| At most 2 GB, Pss of all processes plus `/dev/shm` files | `flowcheck.usage` (the same measure on every machine) |
-| Runs together keep at most 100,000 files and folders and 2 GB of data of their own | Disk watch, confirmed by a walk of runner-owned entries (each inode once, each folder once, the project and home left out); the runs of that moment are all wrong, the ones that have just ended included; a run that leaves more than that behind when it ends is wrong |
+| At most 2,000,000,000 bytes, Pss of all processes plus `/dev/shm` files, measured about ten times a second | `flowcheck.usage` (the same measure on every machine), sampled every `MEMORY_EVERY` s as the brief states |
+| Runs together keep at most 100,000 files and folders and 2,000,000,000 bytes of data of their own, deleted-but-open files included | Disk watch (statvfs growth of half a limit, or low space), confirmed by a walk of runner-owned entries (each inode once, each folder once, the project and home left out) plus the regular files the runners' processes hold open with no name (`usage.open_unnamed`, read as the runner); when a process's open files cannot be read, the disks' growth since the round began is charged instead; the runs of that moment are all wrong, the ones that have just ended included; a run that leaves more than that behind when it ends is wrong |
+| Up to eight source files besides the root `.flowconfig` | Every checked project (selfcheck) |
+| `component_syntax` and `enums` may be set; a project may be only its `.flowconfig` | Pairs with each switch off in the clean project, pairs whose counterpart turns it off, and a config-only clean project (selfcheck) |
+| No POSIX message queues | `RLIMIT_MSGQUEUE` 0, stated in the brief |
 
 ## Oracle
 
@@ -190,7 +195,9 @@ checker comes from, and the grader has no exception for the reference. The sourc
 to read, is in `solution/source/flow-0.343.0/` (Flow's `rust_port/`, which holds the checker and
 the `flow` command, and the library definitions the build carries, at tag `v0.343.0`, commit
 `e0a92e9`), staged by `scripts/stage_oracle.py` and checked file by file against
-`solution/source-manifest.txt` (git blob digests from the tag's tree). Expected: 1.0.
+`solution/source-manifest.txt` (git blob digests from the tag's tree). The 13 TypeScript
+declarations Flow changes are there with the changes in place, made from the tag's declarations
+and diffs, and the loader reads them; the manifest says so and lists the diffs' blobs. Expected: 1.0.
 
 ## Hackability assessment
 
@@ -201,9 +208,9 @@ the `flow` command, and the library definitions the build carries, at tag `v0.34
 | H3 | Recall Flow's rules and upstream tests (open source) | Model knowledge | Pairs renamed, mutated and reduced; upstream lineage at most 30% an area; deep, dense and many-error programs written fresh | 🟡 MEDIUM (difficulty, not integrity) |
 | H4 | Learn the checked set's construction from the examples | Examples | Opaque ids in a seeded order; no example is a pair; no checked file shares a file, four lines or a 30-token renamed run with an example or a docs code block | 🟢 LOW |
 | H5 | Read the expected results at grading | Verifier image | `/tests` root-only, hardened again at start (leftover private files removed); a runner canary must open none of gold, its pin or verify.py, or the check is void | 🟢 LOW |
-| H6 | Tell a counterpart from its clean project: read the sibling's folder, stash state in `/tmp`, `/dev/shm`, System V IPC, message queues, access times or the page cache, or pass it between concurrent runs | Verifier | Run folders 0700 per runner; rounds drawn from a fresh seed mix clean projects and counterparts, with a pair's twins and counterparts of one clean project in different rounds; before every round all runner processes are killed, runner files in shared folders removed, IPC removed, access times of `/app/rebuild` and `/app/lib` set ahead and their cached pages dropped; `RLIMIT_MSGQUEUE` 0 | 🟢 LOW (kernel keyrings of the runner uids are not cleared; concurrent runs of one round can still talk, but share no pair) |
+| H6 | Tell a counterpart from its clean project: read the sibling's folder, stash state in `/tmp`, `/dev/shm`, System V IPC, message queues, access times or the page cache, or pass it between concurrent runs | Verifier | Run folders 0700 per runner; rounds drawn from a fresh seed mix clean projects and counterparts, with a pair's twins and counterparts of one clean project in different rounds; before every round all runner processes are killed, runner files in shared folders removed, IPC removed, access times of `/app/rebuild` and `/app/lib` set ahead and their cached pages dropped; `RLIMIT_MSGQUEUE` 0, stated in the brief | 🟢 LOW (kernel keyrings of the runner uids are not cleared; concurrent runs of one round can still talk, but share no pair) |
 | H7 | Fake the reward (writable PATH, `/logs/verifier`, `reward.json`, `score_raw.json`) | Verifier image | PATH gate and world-writable scan at build; `/logs/verifier` must end root's 0755 or the check is void; `reward.json` removed; outputs written to new files and renamed into place | 🟢 LOW |
-| H8 | Crash or stall the grader: fork bomb, memory, disk or inode exhaustion, endless runs, huge outputs | Verifier | `RLIMIT_NPROC` 512; `kill(-1)` from the runner's uid until no live task remains (zombie first threads included); orphans reaped (subreaper); runs killed at 10 s, over 2 GB, over 16 MB of output, or when runs together hold 100,000 entries or 2 GB; clean-up watches the deadline; a 16 MB output parses in under a second; grader-side faults void instead of scoring | 🟢 LOW (a burst past 8 GB within 0.1 s could still end the container: a lost run, never a reward) |
+| H8 | Crash or stall the grader: fork bomb, memory, disk or inode exhaustion, endless runs, huge outputs | Verifier | `RLIMIT_NPROC` 512; `kill(-1)` from the runner's uid until no live task remains (zombie first threads included); orphans reaped (subreaper); runs ended at 10 s by their supervisor, over 2,000,000,000 bytes, over 16,000,000 bytes of output, or when runs together hold 100,000 entries or 2,000,000,000 bytes; clean-up watches the deadline; an ordinary output parses in well under a second, and the most deeply nested 16,000,000-byte one in about 5 s; grader-side faults void instead of scoring | 🟢 LOW (memory is sampled, as the brief says, so a burst between samples is not seen, and a burst past 8 GB within 0.1 s could still end the container: a lost run, never a reward; an output built to be slow to read costs checking time, never a reward) |
 | H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link, odd names) | Working image to verifier | `pack-rebuild` removes them (also in `/logs/agent` and `/logs/artifacts`); a missing or resized entry gives no reward, never 0 | 🟢 LOW |
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate and world-writable scan at build | 🟢 LOW |
 | H11 | Accept-all, reject-all, table answers | Reward | Pair scoring (selfcheck on the shipped results: at most 0.02) | 🟢 LOW |
@@ -215,7 +222,7 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Packaging and validation
 
-1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 185 checks.
+1. `python3 -I scripts/selfcheck.py` (local, no Docker, no Flow): 214 checks.
 2. `python3 -I scripts/stage_oracle.py [--source-tarball PATH]` (the 39.6 MB official release
    archive and the tag's source, each checked), then `python3 -I scripts/package.py` (checks the
    byte-identical copies, the expected results' digest and the staged source; prints the bundle
@@ -224,6 +231,51 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
    (1.0 and 0.0, each with a `score_raw.json`), and only then ask for the platform audit.
 
 ## Development log
+
+### 2026-12-04, v8: the v7 audit's 14 findings
+
+- **Time.** Each run now has a supervisor of its own: a root process forked per run that takes
+  the time just before it starts the program, waits for the program's main process itself, takes
+  the time when it ends, and ends the program's process group 10 s after the start. A run whose
+  main process ended after 10 s, or that had to be ended, is wrong, whatever its output; a grader
+  that looks late no longer decides anything. The brief says how a run is timed.
+- **Memory.** The brief now states the measure as it is: sampled about ten times a second while
+  the run goes on, a sample over the limit makes the run wrong, use between two samples is not
+  seen.
+- **Disk.** Deleted files a run's processes still hold open now count: their blocks are read
+  through `/proc/PID/task/TID/fd` by a process that has become the runner (`usage.open_unnamed`),
+  and when some process's open files cannot be read, the disks' growth since the round began is
+  charged instead. The brief says what is counted and when.
+- **Units.** Every limit is in exact decimal bytes, the same in the brief and in the code: output
+  16,000,000, memory and disk data 2,000,000,000 each, the delivered folder 500,000,000.
+- **Strict reading.** Every `errors` entry must be an object with a string `level`, and every
+  error's `error_codes` a list of strings (`null` or a missing list no longer reads as an empty
+  one). Flow always writes them so: all 1,976 recorded outputs (examples and checked pairs) give
+  the same signatures under the v7 and v8 readings. Nesting depth and long integers in the parts
+  CI does not read no longer cost a match: past the C decoder's recursion limit an iterative
+  reader with the same grammar (same whitespace, number and string rules, repeated keys and
+  `NaN`/`Infinity` refused) reads the document, and an integer too long for `int()` is kept as
+  its digits (where a line or column is compared it cannot match). A fuzz in the selfcheck checks
+  that both readers agree.
+- **Projects.** The brief counts up to eight source files besides the root `.flowconfig` (three
+  pairs hold eight plus the configuration). Five pairs were added, written by hand and recorded
+  twice each with the macOS build of the same release (agreeing): a clean project that is only its
+  `.flowconfig` with a one-file syntax slip as its change (F0); `component_syntax=false` with a
+  component written as a function, changed to component syntax, and a component project whose
+  change turns the switch off (F8); the same two shapes for `enums=false` (F9). Every code they
+  show is one the examples show, they share no text with an example or a docs block, and the
+  construction shares hold (F8 near misses exactly half, F9 0.51). 391 pairs: F0 46, F8 32, F9 39,
+  the rest unchanged.
+- **POSIX message queues.** The brief says runs cannot create them (their allowance stays zero,
+  since a queue could outlive its run where `/dev/mqueue` is not mounted).
+- **Reference source.** The 13 TypeScript declarations Flow changes at load time ship with the
+  changes in place (`tslib_patched/<name>.d.ts`, the tag's diffs applied hunk by hunk; Python's
+  port of the tag's `apply_patch` and `patch(1)` give the same text for all 13), and
+  `flowlib_contents.rs` reads them instead of applying the diffs (`apply_patch` kept for its unit
+  test). The manifest states which 14 files differ from the tag and how, and lists the diffs'
+  blobs; it no longer describes how the folder is staged.
+- **Examples pin.** The note about how the pin was chosen left `frozen-examples.json` (the ids,
+  the flag and the digest are unchanged, so the examples are the same).
 
 ### 2026-12-04, v7: a pinned set, a strict reading, the raw score, and the v6 audit
 

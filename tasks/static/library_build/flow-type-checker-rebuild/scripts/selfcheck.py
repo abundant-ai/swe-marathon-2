@@ -51,7 +51,11 @@ syntax error at every `@@`. Toy expected results are written from those rules. T
   processes cannot be ended, a fault while a run is finished, the checking time running out,
   expected results that are not the pinned ones, and a fault of the checking program itself;
 - the brief: plain ASCII under 100 KB, no stated provenance rule, the strict JSON and integer
-  rules stated.
+  rules stated, its limits in exact bytes (the ones the code applies), how time, memory and disk
+  are measured, no POSIX queues, eight source files besides the .flowconfig;
+- the v8 reading: diagnostic entries only, error_codes a list, deep ignored parts and long
+  integers read, the iterative reader agreeing with the fast one (a fuzz), and the measured end of
+  a run's main process deciding lateness just before and just after the limit.
 The parts that need root or Linux (user switching, /proc, kill as another user, ipcrm, rlimits
 only Linux has) are replaced by plain local runs; everything else is the shipped code.
 """
@@ -104,7 +108,7 @@ for dirpath, _, files in sorted(os.walk(root)):
                 MODE
                 if "@@" in line:
                     c = line.index("@@") + 1
-                    errors.append({"kind": "parse", "level": "error", "message": [
+                    errors.append({"kind": "parse", "level": "error", "error_codes": [], "message": [
                         {"descr": "Unexpected token `@`", "loc": {"source": rel, "start": {"line": n, "column": c},
                                                                "end": {"line": n, "column": c + 1}}}]})
                 for k, part in enumerate(line.split("BAD:")[1:]):
@@ -812,6 +816,30 @@ def check_shipped_gold():
         not any(k in p for p in pairs for k in LINEAGE_FIELDS),
     )
     check("pair ids are unique", len({p["id"] for p in pairs}) == len(pairs))
+    check(
+        "every checked project has at most eight source files besides its .flowconfig",
+        all(
+            len([f for f in p[t]["files"] if f != ".flowconfig"]) <= 8
+            for p in pairs
+            for t in ("clean", "broken")
+        ),
+    )
+    check(
+        "a clean project that is only its .flowconfig is checked",
+        any(set(p["clean"]["files"]) == {".flowconfig"} for p in pairs),
+    )
+    for opt in ("component_syntax", "enums"):
+        off = [
+            p
+            for p in pairs
+            if f"{opt}=false" in p["broken"]["files"][".flowconfig"].replace(" ", "")
+        ]
+        check(
+            f"{opt}=false is checked: a clean project with it off, and one with it on whose "
+            "counterpart turns it off",
+            any(f"{opt}=false" in p["clean"]["files"][".flowconfig"] for p in off)
+            and any(f"{opt}=true" in p["clean"]["files"][".flowconfig"] for p in off),
+        )
     with open(os.path.join(ENV_SRC, "frozen-examples.json")) as h:
         pinned = set(json.load(h)["chosen"])
     with open(os.path.join(ENV_SRC, "candidates.json")) as h:
@@ -1006,6 +1034,30 @@ def check_brief():
     check(
         "the brief states the strict JSON rule and integer lines and columns",
         "JSON integers" in text and "`NaN`" in text and "no key twice" in text,
+    )
+    flat = " ".join(text.split())
+    check(
+        "the brief states its limits in exact bytes, the same the checking program applies",
+        "16,000,000 bytes" in flat
+        and flat.count("2,000,000,000 bytes") == 2
+        and "500,000,000 bytes" in flat
+        and not any(u in flat for u in (" MB", " GB", "MiB", "GiB")),
+    )
+    check(
+        "the brief states how time, memory and disk are measured, and no POSIX queues",
+        "main process has ended" in flat
+        and "ten times a second" in flat
+        and "hold open after deleting them" in flat
+        and "POSIX message queues" in flat,
+    )
+    check(
+        "the brief states the diagnostic shape (string level, error_codes a list)",
+        "string `level`" in flat
+        and "an empty list for an error without a code" in flat,
+    )
+    check(
+        "the brief counts eight source files besides the root .flowconfig",
+        "up to eight source files" in flat and "`.flowconfig` is not counted" in flat,
     )
 
 
@@ -1259,6 +1311,269 @@ def check_record_examples(work):
         check("most first runs without JSON stop the build", False)
     except SystemExit:
         check("most first runs without JSON stop the build", True)
+
+
+def check_strict_reader():
+    """The v8 reading: every `errors` entry a diagnostic object, every error's `error_codes` a
+    list, no depth or integer-size limit on ignored fields, decimal byte limits, and the iterative
+    reader agreeing with the fast one."""
+    from flowcheck import signature as sigmod
+
+    base = {
+        "flowVersion": "0.343.0",
+        "jsonVersion": "1",
+        "passed": False,
+        "errors": [
+            {
+                "kind": "parse",
+                "level": "error",
+                "suppressions": [],
+                "error_codes": [],
+                "message": [
+                    {
+                        "context": "x",
+                        "descr": "Unexpected token",
+                        "type": "Blame",
+                        "loc": {
+                            "source": "a.js",
+                            "type": "SourceFile",
+                            "start": {"line": 3, "column": 5, "offset": 20},
+                            "end": {"line": 3, "column": 5, "offset": 21},
+                        },
+                        "path": "a.js",
+                        "line": 3,
+                        "endline": 3,
+                        "start": 5,
+                        "end": 5,
+                    }
+                ],
+            }
+        ],
+    }
+    ref = signature(json.dumps(base), 2)
+
+    def variant(fn):
+        d = copy.deepcopy(base)
+        fn(d)
+        return signature(json.dumps(d), 2)
+
+    check(
+        "an empty error_codes list is how a code-less error is written",
+        ref == {"passed": False, "exit": 2, "errors": [[[], "a.js", 3, 5, 3, 5]]},
+        str(ref),
+    )
+    check(
+        "null or a missing error_codes on an error gives no signature",
+        variant(lambda d: d["errors"][0].update(error_codes=None)) is None
+        and variant(lambda d: d["errors"][0].pop("error_codes")) is None,
+    )
+    check(
+        "a warning's fields are not compared (its error_codes may be anything)",
+        variant(lambda d: d["errors"].append({"level": "warning", "error_codes": None}))
+        == ref,
+    )
+    check(
+        "an entry of errors that is not a diagnostic object gives no signature",
+        all(
+            variant(lambda d, x=x: d["errors"].append(x)) is None
+            for x in (None, 1, "error", [], {}, {"level": None}, {"kind": "infer"})
+        ),
+    )
+    chain = {}
+    cur = chain
+    for _ in range(1200):
+        cur["children"] = [{}]
+        cur = cur["children"][0]
+    check(
+        "a deep extra tree and a long integer in an ignored field do not cost the match",
+        variant(lambda d: d["errors"][0].update(extra=[chain])) == ref
+        and signature(
+            json.dumps(base).replace('"offset": 20', '"offset": ' + "7" * 5000), 2
+        )
+        == ref
+        and signature(
+            json.dumps(base).replace(
+                '"suppressions": []', '"suppressions": ' + "[" * 50000 + "]" * 50000
+            ),
+            2,
+        )
+        == ref,
+    )
+    check(
+        "a long integer where a line is compared does not match",
+        signature(
+            json.dumps(base).replace(
+                '"line": 3, "column": 5, "offset": 20',
+                '"line": ' + "3" * 5000 + ', "column": 5, "offset": 20',
+            ),
+            2,
+        )
+        is None,
+    )
+    deep = "[" * 3000 + "{}" + "]" * 3000
+    for name, doc in (
+        ("a repeated key", '{"a": 1, "a": 2}'),
+        ("NaN", "NaN"),
+        ("-Infinity", "-Infinity"),
+        ("a trailing comma", "[1,]"),
+        ("a leading zero", "01"),
+        ("a raw control character", '"a\tb"'),
+    ):
+        wrapped = deep.replace("{}", doc)
+        check(
+            f"deep inside, {name} is still refused",
+            signature('{"passed": true, "errors": [], "x": ' + wrapped + "}", 0)
+            is None,
+        )
+    rng = __import__("random").Random(8)
+
+    def rand_value(depth):
+        k = rng.randrange(9 if depth < 6 else 5)
+        if k == 0:
+            return rng.choice([True, False, None])
+        if k == 1:
+            return rng.randrange(-(10**30), 10**30)
+        if k == 2:
+            return rng.choice([0.5, -1e-7, 1e300, 3.25])
+        if k == 3:
+            return rng.choice(["", "x", "é中", "a\\b", '"q"', "😀"])
+        if k == 4:
+            return []
+        if k < 7:
+            return [rand_value(depth + 1) for _ in range(rng.randrange(4))]
+        return {
+            rng.choice("abcdefg") + str(i): rand_value(depth + 1)
+            for i in range(rng.randrange(4))
+        }
+
+    same = True
+    for _ in range(400):
+        v = rand_value(0)
+        text = json.dumps(
+            v, indent=rng.choice([None, 1]), ensure_ascii=rng.random() < 0.5
+        )
+        try:
+            fast = sigmod.parse(text)
+        except ValueError:
+            fast = "refused"
+        try:
+            slow = sigmod._read_iterative(text)
+        except ValueError:
+            slow = "refused"
+        same = same and fast == slow == v
+    for text in (
+        "[1,]",
+        '{"a":1,"a":1}',
+        "[01]",
+        "[1 2]",
+        "{1: 2}",
+        '["a"',
+        "[] []",
+        "",
+    ):
+        for reader in (sigmod.parse, sigmod._read_iterative):
+            try:
+                reader(text)
+                same = False
+            except ValueError:
+                pass
+    check(
+        "the iterative reader reads what the fast one reads and refuses what it refuses",
+        same,
+    )
+    pad = b'{"passed": true, "errors": []}'
+    check(
+        "the output limit is 16,000,000 bytes exactly",
+        MAX_OUTPUT_BYTES == 16_000_000
+        and signature(pad + b" " * (16_000_000 - len(pad)), 0) is not None
+        and signature(pad + b" " * (16_000_001 - len(pad)), 0) is None,
+    )
+    check(
+        "the memory and disk-data limits are 2,000,000,000 bytes exactly",
+        verify.MEMORY_BYTES == 2_000_000_000 and verify.NEW_BYTES == 2_000_000_000,
+    )
+
+
+def check_unnamed_files(work):
+    """open_unnamed(): a regular file deleted while open counts on its disk, a named one and one
+    on another device do not; a process whose open files cannot be read is counted as hidden."""
+    os.makedirs(work)
+    proc = os.path.join(work, "proc")
+    gone = os.path.join(work, "gone")
+    named = os.path.join(work, "named")
+    held_open = []
+    try:
+        for path, size in ((gone, 300_000), (named, 5000)):
+            h = open(path, "wb")  # noqa: SIM115 - closed below
+            h.write(b"x" * size)
+            h.flush()
+            held_open.append(h)
+        os.unlink(gone)
+        fd_dir = os.path.join(proc, "41", "task", "41", "fd")
+        os.makedirs(fd_dir)
+        dev_fd = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+        for h in held_open:
+            os.symlink(
+                os.path.join(dev_fd, str(h.fileno())),
+                os.path.join(fd_dir, str(h.fileno())),
+            )
+        os.makedirs(os.path.join(proc, "42", "task", "42", "fd"))
+        os.chmod(os.path.join(proc, "42", "task", "42", "fd"), 0)
+        saved = usage.PROC
+        usage.PROC = proc
+        try:
+            # the device as the link shows it (the file's own on Linux; devfs on macOS)
+            dev = os.stat(os.path.join(fd_dir, str(held_open[0].fileno()))).st_dev
+            found, hidden = usage.open_unnamed({41: [41], 42: [42]}, {dev})
+            other, _ = usage.open_unnamed({41: [41]}, {dev + 1})
+        finally:
+            usage.PROC = saved
+            os.chmod(os.path.join(proc, "42", "task", "42", "fd"), 0o700)
+        check(
+            "a file deleted while open is counted with its blocks, a named one is not",
+            len(found) == 1 and sum(found.values()) >= 300_000,
+            str(found),
+        )
+        check(
+            "a process whose open files cannot be read is counted as hidden"
+            + ("" if os.getuid() else " (skipped as root)"),
+            hidden == 1 or os.getuid() == 0,
+            str(hidden),
+        )
+        check("a file on another device is not counted", not other, str(other))
+    finally:
+        for h in held_open:
+            h.close()
+    saved = (verify.held, verify.unnamed_as, verify.disk_devices)
+    verify.held = lambda uids, staged=frozenset(), roots=None, tick=None: (
+        10,
+        1_500_000_000,
+    )
+    verify.disk_devices = lambda: {1}
+    try:
+        verify.unnamed_as = lambda uid, gid, devices: (600_000_000, 1, 0)
+        over = verify.runner_usage({os.getuid()})
+        verify.unnamed_as = lambda uid, gid, devices: (100_000_000, 1, 0)
+        under = verify.runner_usage({os.getuid()})
+
+        class Grown:
+            def growth(self, devices):
+                return 2_100_000_000
+
+        verify.unnamed_as = lambda uid, gid, devices: (0, 0, 1)
+        hidden_over = verify.runner_usage({os.getuid()}, disk=Grown())
+    finally:
+        verify.held, verify.unnamed_as, verify.disk_devices = saved
+    check(
+        "open files with no name count toward the runs' 2,000,000,000 bytes",
+        over and "2,000,000,000 bytes" in over and under is None,
+        f"{over} / {under}",
+    )
+    check(
+        "when open files cannot be read, the disks' growth since the round began is charged",
+        bool(hidden_over),
+        str(hidden_over),
+    )
 
 
 def check_disk_measure(work):
@@ -1779,29 +2094,45 @@ def check_verify(work, gold_dir):
     saved_limit = verify.LIMIT_SECONDS
     verify.LIMIT_SECONDS = 0.3
     try:
-        deliver("pass", "time.sleep(0.5); " + PRINT)
+        deliver("pass", "time.sleep(5); " + PRINT)
         m = metrics()
         check(
-            "a run seen still running after the limit is wrong",
-            reward() == 0.0 and m["stopped"] == m["projects"],
-            str(m["stopped"]),
+            "a run still going at the limit is ended there by its supervisor and is wrong",
+            reward() == 0.0
+            and m["stopped"] == m["projects"]
+            # ended by the supervisor's timer, not by the second guard KILL_GRACE later
+            and m["seconds_max"] < verify.LIMIT_SECONDS + verify.KILL_GRACE - 0.1,
+            f"{m['stopped']} {m['seconds_max']}",
         )
     finally:
         verify.LIMIT_SECONDS = saved_limit
-    saved_limit, saved_wait = verify.LIMIT_SECONDS, verify.wait_for_exits
-    verify.LIMIT_SECONDS = 0.6
-    verify.wait_for_exits = lambda running, timeout: __import__("time").sleep(0.9)
+    saved = (verify.LIMIT_SECONDS, verify.wait_for_exits, verify.arm_deadline)
+    verify.LIMIT_SECONDS = 1.0
+    # the check looks late, and the supervisor's timer is held back, so only the measured end
+    # of the main process can tell a late run from one in time
+    verify.wait_for_exits = lambda running, timeout: __import__("time").sleep(1.5)
+    verify.arm_deadline = lambda seconds, program, state: None
     try:
-        deliver("pass", "time.sleep(0.1); " + PRINT)
+        deliver("pass", "time.sleep(1.3); " + PRINT)
         m = metrics()
-        late = [r for r in m["runs"] if r["seconds"] > 0.6]
         check(
-            "a run that ended in time is not late because the check looked late",
-            reward() == 1.0 and late and m["stopped"] == 0,
-            f"{reward()} late-noticed {len(late)} stopped {m['stopped']}",
+            "a run whose main process ends just after the limit is wrong, its output right",
+            reward() == 0.0
+            and m["stopped"] == m["projects"]
+            and all(1.0 < r["seconds"] < 3.0 for r in m["runs"]),
+            f"{reward()} stopped {m['stopped']} {m['seconds_max']}",
+        )
+        deliver("pass", "time.sleep(0.2); " + PRINT)
+        m = metrics()
+        check(
+            "a run that ends just before the limit counts, though the check looked after it",
+            reward() == 1.0
+            and m["stopped"] == 0
+            and all(r["seconds"] < 1.0 for r in m["runs"]),
+            f"{reward()} stopped {m['stopped']} {m['seconds_max']}",
         )
     finally:
-        verify.LIMIT_SECONDS, verify.wait_for_exits = saved_limit, saved_wait
+        verify.LIMIT_SECONDS, verify.wait_for_exits, verify.arm_deadline = saved
     saved_out = verify.OUTPUT_BYTES
     verify.OUTPUT_BYTES = 200
     try:
@@ -2052,6 +2383,7 @@ def main():
     try:
         check_signature()
         check_signature_mutations()
+        check_strict_reader()
         check_brief()
         check_working_image()
         check_text_rules()
@@ -2059,6 +2391,7 @@ def main():
         check_record_examples(os.path.join(work, "e"))
         check_usage(os.path.join(work, "u"))
         check_disk_measure(os.path.join(work, "d"))
+        check_unnamed_files(os.path.join(work, "n"))
         check_pack(os.path.join(work, "p"))
         g = os.path.join(work, "g")
         os.makedirs(os.path.join(g, "toy"))

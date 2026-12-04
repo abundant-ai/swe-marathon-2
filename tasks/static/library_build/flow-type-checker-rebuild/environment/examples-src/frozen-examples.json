@@ -1,5 +1,4 @@
 {
- "note": "Pinned in v7: the 212 examples three of the four v6 checking-image builds chose (listing digest 18c10eac...), the choice a recording of every candidate makes. A build records only these candidates and ships them; a listing with another digest stops it.",
  "pinned": true,
  "examples_sha256": "18c10eac5ad4db73a130edfad881bdcb32bf73e60838ff5f75e90f033474fb89",
  "chosen": [

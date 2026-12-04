@@ -38,17 +38,20 @@ right.
 An executable `/app/rebuild/flow`.
 
 - `/app/rebuild/flow full-check --json ROOT` prints one JSON document in Flow's format, at most
-  16 MB long, with the same `passed` value (`true` or `false`) and, for every error, the same
-  error codes (strings) and primary location (lines and columns written as JSON integers), with
-  paths relative to ROOT, and ends with the same exit status. Output that is not one such strict
-  JSON document (no `NaN` or `Infinity`, no key twice in one object) counts as wrong.
+  16,000,000 bytes long, with the same `passed` value (`true` or `false`) and, for every error,
+  the same error codes and primary location (lines and columns written as JSON integers), with
+  paths relative to ROOT, and ends with the same exit status. As in Flow's output, every entry of
+  `errors` is an object with a string `level`, and every error carries `error_codes`, a list of
+  strings (an empty list for an error without a code). Output that is not one such strict JSON
+  document (no `NaN` or `Infinity`, no key twice in one object) counts as wrong; how deeply the
+  parts CI does not read are nested, and how long their numbers are, does not matter.
 - Many projects people send are plain scripts in the core subset: `@flow` files using only `let`,
   `const`, functions with annotated parameters and returns, primitive, literal, array, tuple and
   object type annotations, type aliases, `if`, `for`, `while` and `return`, and imports between
   project files. On those, a correct answer is usually either no errors or a syntax error at
   Flow's location, and they must come out right even when nothing else does.
-- Beyond the core subset it covers every check Flow 0.343.0 makes on projects of up to eight files
-  that use `@flow` and `@flow strict`, ES modules and CommonJS, `.js.flow` declaration files,
+- Beyond the core subset it covers every check Flow 0.343.0 makes on projects of up to eight source
+  files (`.js` and `.js.flow` files; the root `.flowconfig` is not counted) that use `@flow` and `@flow strict`, ES modules and CommonJS, `.js.flow` declaration files,
   suppression comments, React components and hooks, enums, opaque types and `match`, with a
   `.flowconfig` at the project root that sets only these: in `[options]`, `all`, `enums`,
   `component_syntax`, `react.runtime` and `no_unchecked_indexed_access`; any `[lints]` severity;
@@ -70,15 +73,23 @@ An executable `/app/rebuild/flow`.
   `/app/rebuild/` that leads to an entry inside it survives as written, except that one written
   as an absolute path is rewritten as a relative link to the same entry. Links that lead outside
   `/app/rebuild/` or to nothing, pipes, sockets, device files, names that are not UTF-8 and paths
-  over 1,000 characters do not survive the copy, and a folder over 500 MB or 100,000 entries is
-  not copied at all.
+  over 1,000 characters do not survive the copy, and a folder over 500,000,000 bytes or 100,000
+  entries is not copied at all.
 - CI checks up to three projects at once on a machine with four cores. Each run must end within
-  10 seconds of its start, have at most 512 processes and threads at any one time, and use at
-  most 2 GB of memory, counted as the proportional resident memory of all its processes together
-  plus the files it keeps in `/dev/shm`; the runs going on at one time may together keep at most
-  100,000 files and folders and 2 GB of file data of their own on the machine's disks (the
-  project and the empty home folder do not count). A run that breaks one of these counts as
-  wrong. Flow 0.343.0 takes about three seconds at most on these projects.
+  10 seconds of its start: CI times it from just before it starts the program to the moment the
+  program's main process has ended, and ends the run at 10 seconds. A run may have at most 512
+  processes and threads at any one time. Its memory is the proportional resident memory of all
+  its processes together plus the files it keeps in `/dev/shm`; CI measures it about ten times a
+  second while the run goes on, and a measurement over 2,000,000,000 bytes makes the run wrong
+  (memory used only between two measurements is not seen). The runs going on at one time may
+  together keep at most 100,000 files and folders and 2,000,000,000 bytes of file data of their
+  own on the machine's disks: the files and folders they own and the files their processes hold
+  open after deleting them (the project and the empty home folder do not count; if CI cannot see
+  which files a run's processes hold open, it counts the disks' whole growth instead). CI counts
+  this whenever the disks' use has grown by 1,000,000,000 bytes or 50,000 entries since its last
+  count or their free space runs low, and counts what each run leaves behind when it ends. Runs
+  cannot create POSIX message queues. A run that breaks one of these counts as wrong. Flow
+  0.343.0 takes about three seconds at most on these projects.
 - Out of scope: the server and every command other than `full-check`; lazy mode and saved state;
   `[libs]`, `[declarations]`, `[untyped]`, `[include]` and `[ignore]`; module name mappers and haste;
   code actions, autofixes and coverage; text output without `--json`.

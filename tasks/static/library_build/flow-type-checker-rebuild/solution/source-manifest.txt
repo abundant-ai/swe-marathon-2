@@ -1,10 +1,12 @@
 # Flow 0.343.0's source at tag v0.343.0 (commit e0a92e99f4294a3266258c6af1dedf70926f20df, tree
-# 2b9d112f56e331acb22292c0366baa4105a0ff3c): the files of the build the reference installs, as
-# git blob SHA-1, size and path. scripts/stage_oracle.py stages them into solution/source/flow-0.343.0/.
-# Left out (13 files): Flow's build-time patches to TypeScript's library files, in
-# rust_port/crates/flow_flowlib/src/tslib_patches/. The uploaded solution folder may hold readable
-# source only, no patch files; the reference installs the release build and never builds this source.
-# Their tag blobs, for the record:
+# 2b9d112f56e331acb22292c0366baa4105a0ff3c), under its MIT licence (LICENSE): the files of the build
+# the reference installs, each as git blob SHA-1, size and path. Every listed file is the tag's file,
+# except these 14:
+# - rust_port/crates/flow_flowlib/src/tslib_patched/<name>.d.ts (13 files): TypeScript's library
+#   declarations with Flow's changes in place. Each is the tag's tslib/<name>.d.ts with the tag's
+#   rust_port/crates/flow_flowlib/src/tslib_patches/<name>.diff applied hunk by hunk, the way the
+#   tag's apply_patch() in flowlib_contents.rs applies it when the libraries are loaded, so the build
+#   carries the same library text. The tag's diffs, as git blob SHA-1, size and path:
 #   fb7d3a1a94d1ab4adb55b8b497cfd497dab306e0 3185 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.collection.diff
 #   5e143c6e132295e09ef70606ca0796b07fe5c500 6988 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.core.diff
 #   ab69f09eed1e239bfdcf3977da1cf381a39710aa 1575 rust_port/crates/flow_flowlib/src/tslib_patches/lib.es2015.iterable.diff
@@ -18,6 +20,10 @@
 #   5a64df928c02a8d9eb41014420b5198379633dc1 3396 rust_port/crates/flow_flowlib/src/tslib_patches/lib.esnext.collection.diff
 #   4c126389e99f360cb585596fbeb8f069958f18ae 1803 rust_port/crates/flow_flowlib/src/tslib_patches/lib.esnext.iterator.diff
 #   7029a59719b7346dac8bbc23eb7e19561f585aaa 8641 rust_port/crates/flow_flowlib/src/tslib_patches/react-dom.diff
+# - rust_port/crates/flow_flowlib/src/flowlib_contents.rs: the tag's file (blob a81c862d72ee39695dc72571b7ceddb0d3736951,
+#   14205 bytes) with its tslib_patched_file! macro reading tslib_patched/<name>.d.ts in
+#   place of applying the diff; apply_patch() is kept for its unit test.
+# The tag's tslib_patches/ folder (the 13 diffs and a .gitignore) is not listed.
 b93be90515ccd0b9daedaa589e42bf5929693f1f 1088 LICENSE
 b468b1d7443bf2b03933bea29e0641ffd75a28bb 4506 README.md
 1c2997ea4ff52f050d42d196ce1a82a3e97b5310 61 lib/.flowconfig
@@ -307,12 +313,24 @@ c4119e422ab4493b5017d991e2f2edb7f4fd363e 196587 rust_port/crates/flow_env_builde
 9f46a2f32c4a8cce7e52850b9ced7d526ad0c423 261 rust_port/crates/flow_event_logger_lwt/Cargo.toml
 28f256b60cd17506ec6894e089af12ba54b90293 1249 rust_port/crates/flow_event_logger_lwt/src/lib.rs
 63258a841f46945e4db3f19ae3b2a93a6c6ccb6c 423 rust_port/crates/flow_flowlib/Cargo.toml
-a81c862d72ee39695dc72571b7ceddb0d3736951 14205 rust_port/crates/flow_flowlib/src/flowlib_contents.rs
+ab7a9bd7d906836cffb4c0cb2a1dc7a2dd18d755 14031 rust_port/crates/flow_flowlib/src/flowlib_contents.rs
 6b8bc3743a6bd270150ce34f9a962e712a569bf2 1332 rust_port/crates/flow_flowlib/src/flowlib_with_lib_dom_d_ts_contents.rs
 91c977fff14ee19a92dd4f7bab9c814b9213b263 6231 rust_port/crates/flow_flowlib/src/lib.rs
 fbb6653c1d92db174449805c05a1638bf7c384ce 761 rust_port/crates/flow_flowlib/src/prelude_contents.rs
 16dc4748c3a5fd5586f6320e53c7cbc2b837cc42 14053 rust_port/crates/flow_flowlib/src/tslib_contents.rs
-369e204dd24388b5576b230abc26de534826c71b 72 rust_port/crates/flow_flowlib/src/tslib_patches/.gitignore
+0f8279c436aa8b7933097f316f2f80428fd7964a 5308 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2015.collection.d.ts
+b861cd61676a62b20cd6d27a70e5455ac93d142e 21761 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2015.core.d.ts
+36262d2ea6f04e9a54e11445a7e0352fe4b9c568 17313 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2015.iterable.d.ts
+618236bce67d121fbb2dddee73e15a8fc89c5b26 2833 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2015.promise.d.ts
+d5732ea71d0751a6b17291bf751e4d6f1c291b82 5276 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2016.array.include.d.ts
+a7f520c327b4faf39f91404b9230110061bf4195 2512 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2017.object.d.ts
+e4b1da65437f1d662a424ec15b178cf8ab6e034f 3197 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2019.array.d.ts
+67260406cdafc8e01c57d4c1cdd6417799ea82d4 1800 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2019.object.d.ts
+e330f987eaf4bbb806d34a68256a44c2bd8a9ee8 1990 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2020.promise.d.ts
+a6ea46135e063d1c209a5bcbe183e64b06781241 1297 rust_port/crates/flow_flowlib/src/tslib_patched/lib.es2024.object.d.ts
+b4da16bd8270a36617464a54e851fb0185338df7 3902 rust_port/crates/flow_flowlib/src/tslib_patched/lib.esnext.collection.d.ts
+80740f98d8716596b5ac4d2989aab350b653255a 8782 rust_port/crates/flow_flowlib/src/tslib_patched/lib.esnext.iterator.d.ts
+00154f0875c764e45f7189c6f8098baa9d208e9d 98739 rust_port/crates/flow_flowlib/src/tslib_patched/react-dom.d.ts
 3b4f45c6aa880e6da9e997a2c068c4e0310e3b86 1008 rust_port/crates/flow_heap/Cargo.toml
 dea62a973893858fead77c20ef32045c83f7aeb6 1816 rust_port/crates/flow_heap/src/haste_module.rs
 5f79bae0d6a6eea876654945b13372a96f33efb6 39200 rust_port/crates/flow_heap/src/heap_state.rs

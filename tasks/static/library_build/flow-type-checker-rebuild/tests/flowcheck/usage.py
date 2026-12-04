@@ -13,9 +13,14 @@ made itself unreadable, for example), its resident size (VmRSS, from the status 
 read) is used instead, which counts its shared pages in full and so can only overstate. Files a
 user keeps in the shared-memory folders (/dev/shm, /dev/mqueue) hold memory while no process maps
 them, so the checking program adds their allocated size (shm_bytes).
+
+The disk measure counts, besides the files and folders a user owns, the regular files its
+processes hold open with no name left (open_unnamed): a deleted temporary file keeps its blocks
+until it is closed.
 """
 
 import os
+import stat
 
 PROC = "/proc"
 SHM_DIRS = ("/dev/shm", "/dev/mqueue")
@@ -152,3 +157,36 @@ def shm_bytes(uid, dirs=SHM_DIRS, limit=SHM_ENTRIES):
                 d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))
             ]
     return total
+
+
+def open_unnamed(procs, devices):
+    """({(device, inode): allocated bytes}, hidden) for the regular files on the disks `devices`
+    that the processes {pid: [live task ids]} hold open with no name left (a temporary file deleted
+    while open keeps its blocks until it is closed). Read through /proc/PID/task/TID/fd of a live
+    task, or /proc/PID/fd; `hidden` counts processes whose open files could not be read (a
+    process that is not dumpable, for example)."""
+    found, hidden = {}, 0
+    for pid, tids in procs.items():
+        names, fd_dir = None, None
+        denied = False
+        tries = [os.path.join(PROC, str(pid), "task", str(t), "fd") for t in tids]
+        for fd_dir in [*tries, os.path.join(PROC, str(pid), "fd")]:
+            try:
+                names = os.listdir(fd_dir)
+                break
+            except FileNotFoundError:
+                continue
+            except OSError:
+                denied = True
+                continue
+        if names is None:
+            hidden += denied
+            continue
+        for name in names:
+            try:
+                st = os.stat(os.path.join(fd_dir, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_nlink == 0 and st.st_dev in devices:
+                found[(st.st_dev, st.st_ino)] = st.st_blocks * 512
+    return found, hidden
