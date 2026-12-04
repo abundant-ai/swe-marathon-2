@@ -15,9 +15,14 @@ ALMOST = 0.95
 
 
 def verify(context: VerificationContext) -> VerificationResult:
-    """Reward: the mean over command families (erc, drc, netlist, each exporter and plot format,
-    each upgrade, jobsets) of the share of that family's recorded runs that pass in full, so that
-    no family outweighs the others by its number of runs. A failed build passes nothing."""
+    """Run the checks and apply the linear reward ramp to their aggregate.
+
+    Args:
+        context: Submission, test inputs, and working directories for this run.
+
+    Returns:
+        Check outcomes, the unscaled task score, and the final reward.
+    """
     results: dict[str, CheckResult] = {}
     for name, function, requires in CHECKS:
         unmet = [r for r in requires if results[r].status != "passed"]
@@ -28,16 +33,18 @@ def verify(context: VerificationContext) -> VerificationResult:
         )
     fam = family_scores(context.tests, context.outcomes)
     shares = [p / n for p, n in fam.values() if n]
-    reward = sum(shares) / len(shares) if shares else 0.0
+    raw_score = sum(shares) / len(shares) if shares else 0.0
     passed = sum(p for p, _ in fam.values())
     total = sum(n for _, n in fam.values())
     metrics = {
-        "reward": reward,
+        "raw_score": raw_score,
+        "reward": max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14))),
+        **{f"family/{f}": p / n for f, (p, n) in fam.items() if n},
         "tests": float(total),
         "tests_passed": float(passed),
         "families": float(len(shares)),
         "resolved": float(passed == total and total > 0),
-        "almost": float(reward >= ALMOST),
+        "almost": float(raw_score >= ALMOST),
     }
     return VerificationResult(
         passed == total and total > 0, tuple(results.values()), metrics

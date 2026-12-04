@@ -88,8 +88,14 @@ file's content.
 ## Reward formula
 
 ```
-reward = mean over families f of (tests passed in f / tests graded in f)
+raw_score = mean over families f of (tests passed in f / tests graded in f)
+reward    = max(0, 10 * raw_score - 9)
 ```
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
 
 The 34 families: `erc`, `netlist`, `bom`, `python-bom`, `sch-svg`, `sch-pdf`, `sch-dxf`,
 `sch-ps`, `sch-upgrade`, `sym-svg`, `sym-upgrade`, `drc`, `gerber`, `drill`, `pos`, `ipc2581`,
@@ -105,7 +111,7 @@ Before the build, compiled files, archives holding one, unreadable archives and 
 the build (`tests/verifier/source.py`, token fingerprints in `upstream.sha256`). A failed build
 passes nothing. Each run is replayed as UID 10001 in a new folder with new `HOME` and `TMPDIR`
 and a read-only `/app/rebuild`, with max(30 × KiCad's time, 10 s). Also reported: the share of
-checks passed, `resolved` (every test passes) and `almost` (reward ≥ 0.95). An evaluation error,
+checks passed, `resolved` (every test passes) and `almost` (raw score ≥ 0.95). An evaluation error,
 including a recorded output that cannot be read, writes no reward. Implemented in
 `tests/verifier/runner.py` and `checks/`.
 
@@ -183,6 +189,12 @@ Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
 | `review/` | `harbor check` report |
 
 ## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
 
 ### 2026-11-24
 
