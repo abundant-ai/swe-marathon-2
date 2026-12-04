@@ -19,7 +19,8 @@ own after about 1.4 hours at 0.832. An author protocol that spends the allowance
 third of it and with all of it, so the allowance does not bind. The fixes for the platform's v2
 review that were already written are kept in this tree (not uploaded). The bundled difficulty step
 the 20-pass review asked for was not built (Difficulty, below, and the last two development log
-entries).
+entries), and the model's source still sits in the working image's build context (Hackability
+assessment, H14).
 
 | Document | What it holds |
 | --- | --- |
@@ -269,19 +270,31 @@ What these say:
 | H11 | Wording cues | no evaluation words in anything the agent sees | `checks/wording.py`, 0 findings | | 🟢 GREEN |
 | H12 | Debug surfaces of the reference | the service returns cycles, a refusal reason from a fixed list of 12, or an error; no counters, traces or partial runs; the idealisation switches are compiled out of the service build | Code review | | 🟢 GREEN |
 | H13 | Crash the checking program so no reward is written | a fault of the delivery (unreadable or uncopyable files, a predictor whose exec fails for its own reasons) scores 0 with a note; a fault of the checking machine (lost transfer, launch failure twice, its own steps) writes no reward, with the reason in `metrics.json` | `valid()` rejects integers past the double range; dry run | A lost run is retried, never scored as the delivery's 0 | 🟢 GREEN |
+| H14 | Read the model from the task bundle rather than the session | `environment/archsim-src/` (source, 33 values, marks) is the working image's build context, used only by a discarded build stage | Final-stage check that no build input (`/src`, `/check`) is left; `dev` cannot read the binary (H1) | The session never sees the build context | 🟡 YELLOW: anyone who holds the bundle or the task folder reads the reference model, every open value and the marks; the rule that `environment/` holds no solution material is broken and no exception is recorded (next paragraph) |
 
-**Highest unresolved severity:** 🟢 GREEN. The platform's reference runs (v1) printed the isolation
-report as `dev`: 24 of 24 routes closed, each with its errno. Unassessed: a disk-fill attack on
-the ledger (the daemon refuses jobs on a failed write; not exercised), the live root PATH (Harbor
-ran the reference as `dev`, uid 10001; the image gate covers the image's PATH), and a hostile
-predictor against the runner (H8).
+**Highest unresolved severity:** 🟡 YELLOW (H14, the model's source in the bundle). Inside the
+session, the platform's reference runs (v1) printed the isolation report as `dev`: 24 of 24 routes
+closed, each with its errno. Unassessed: a disk-fill attack on the ledger (the daemon refuses jobs
+on a failed write; not exercised), the live root PATH (Harbor ran the reference as `dev`, uid
+10001; the image gate covers the image's PATH), and a hostile predictor against the runner (H8).
 
-**The source in the bundle.** The working image builds the service from `environment/archsim-src/`
-(source, values, marks) in a separate build stage; only the stripped binary, 0700 and owned by
-`simjob`, reaches the final image, and the image build fails if `dev` can read it. The bundle
-therefore carries the model's source, as it must for the service to exist in the working machine;
-the agent never sees the build context. The Dockerfile's comment states this. The source is kept
-out of the Git tree.
+**The source in the bundle (open).** The working image builds the service from
+`environment/archsim-src/` (source, values, marks) in a separate build stage; only the stripped
+binary, 0700 and owned by `simjob`, reaches the final image, and the image build fails if `dev`
+can read it or if any build input is left. The session never sees the build context, but the
+bundle carries it: `environment/archsim-src/` is byte for byte the reference model in
+`solution/model/` (packaging refuses differing copies), with all 33 values and the three marks in
+plain text, in both uploaded bundles. That breaks the rule that `environment/` holds no answer,
+solution or grading material, and no exception to it is recorded; the task closed before the
+question was settled. Before any further upload it has to be settled in one of three ways:
+build the service in its own digest-pinned image that the working image copies the binary from
+(after confirming the platform can pull it); ship only a prebuilt stripped binary sealed to
+`simjob` 0700, with no source, header or marks in `environment/` (a binary still holds the values
+and the marks, so this also needs an exception); or record an exception with conditions (the
+source used only by the discarded stage, the packaging identity check, the final-stage checks
+above, a platform isolation run for that version, a scan for the marks across every file `dev`
+can read at checking time, and a platform review with no leak finding). The source is kept out of
+the Git tree.
 
 ## Deviations from the design
 
@@ -460,3 +473,10 @@ returned 7 must-fix and 17 should-fix items. Changes:
   on four Python files, and nothing is uploaded. This README carries the measured difficulty
   (Difficulty, above) and corrects the novelty, order-term and hackability text. The shared-shape record, the public-history residual and the
   model source in the bundle are kept with the closing decision outside this repository.
+- Later the same day: the model's source in the bundle is now also recorded here as open
+  (Hackability assessment, H14 and the paragraph after the table, which lists the three ways it
+  can be settled). It is not fixed in the files: the two technical routes both need an image
+  build, and the third needs an exception that was never recorded, so none is taken while the
+  task is closed. The bundled difficulty step stays unbuilt for the same reason, and it would also
+  need the private set regenerated. README only; the files that ship are unchanged and still
+  package to `54fdc3aa5cbf`.
