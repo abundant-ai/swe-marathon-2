@@ -43,6 +43,8 @@ An executable `/app/exi`, with its source under `/app`, that takes exactly these
 - `decode` reads the EXI stream `IN` and writes its events to `OUT` as JSON lines (`FORMATS.md`,
   section 4).
 - On success the exit status is 0.
+- Write `OUT` as a regular file owned by the user running the codec, with no symbolic link
+  and exactly one hard link.
 
 Each run is on its own: the codec reads the schemas and builds its grammars in every run. It runs
 with no network, as an unprivileged user, in a fresh directory holding its inputs (a schema list
@@ -52,9 +54,12 @@ leaves anywhere else is removed before the next one starts.
 ## Limits
 
 - Each run of `/app/exi` must finish within 30 seconds for schema sets of up to 200 type
-  definitions and inputs of up to 256 KB, and within 120 seconds for schema sets of up to 1,600
-  type definitions and inputs of up to 2 MB, with one processor core and 2 GB of memory. A run
+  definitions and inputs of up to 256 KiB, and within 120 seconds for schema sets of up to 1,600
+  type definitions and inputs of up to 2 MiB, with one processor core and a 2 GiB address-space
+  limit per process. A run
   that does not finish within its limit is ended, and its output is not used.
+- Each run may have at most 64 processes and threads combined. Each output or scratch file
+  must be at most 64 MiB (67,108,864 bytes).
 - Use only what is installed here: Python 3.12 with its standard library, Rust with its standard
   library (there is no crate registry), and gcc or clang with their standard libraries.
 - The codec must be your own work. No JVM, no third-party EXI implementation, no code produced by
@@ -63,9 +68,10 @@ leaves anywhere else is removed before the next one starts.
   generator's output anywhere under `/app` is not accepted.
 - Keep `/app/exi` runnable: it must run as it is left, without building, installing or downloading
   anything when it runs.
-- Everything under `/app` is delivered with the codec. Links in it that point outside `/app` are
-  not kept, and build intermediates you no longer need (a Rust `target/` folder, for example) are
-  best removed once `/app/exi` is built.
+- The delivered tree keeps regular files, directories and safe symbolic links with UTF-8 names;
+  pipes, sockets, device files and other special entries are not kept. Keep `/app` within 500,000
+  files, directories and symbolic links. Links that point outside `/app` are not kept. Remove build
+  intermediates you no longer need (a Rust `target/` folder, for example) once `/app/exi` is built.
 
 ## What is here
 
@@ -74,7 +80,5 @@ leaves anywhere else is removed before the next one starts.
 - `/app/examples/`: worked cases. Each folder holds `options.json`, a `schemas.txt` list when a
   schema is used, the input (`input.xml` or `input.exi`), and the expected output
   (`expected.exi`, `expected.jsonl` or `expected-error.json`).
-  `python3 /app/tools/run_examples.py` runs `/app/exi` on every case and prints, for each, whether
-  its output matches.
 - `/app/tools/xml2events.py`: `python3 /app/tools/xml2events.py OPTIONS IN.xml` prints the event
   list of a document, one event per line, in the order the error report counts them.

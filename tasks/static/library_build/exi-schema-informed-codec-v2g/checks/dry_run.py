@@ -318,9 +318,13 @@ def scan_cases():
             found, _ = verify.scan_app(tokens, time.monotonic() + 60)
             if found:
                 FAILS.append(f"scan: a clean tree flagged: {found!r}")
-            found, _ = verify.scan_app(tokens, time.monotonic() - 1)
-            if not found:
-                FAILS.append("scan: a tree not read in time was not flagged")
+            try:
+                verify.scan_app(tokens, time.monotonic() - 1)
+                FAILS.append(
+                    "scan: an expired infrastructure budget did not invalidate grading"
+                )
+            except verify.GradingError:
+                pass
         finally:
             verify.APP = real_app
 

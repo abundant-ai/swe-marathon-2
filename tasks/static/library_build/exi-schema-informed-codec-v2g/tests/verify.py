@@ -18,13 +18,17 @@ import base64
 import ctypes
 import errno
 import hashlib
+import io
 import json
 import os
 import pwd
 import re
+import resource
+import select
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,6 +36,7 @@ import threading
 import time
 import traceback
 import zlib
+from contextlib import ExitStack
 
 TESTS = "/tests"
 CASES = os.path.join(TESTS, "cases")
@@ -39,7 +44,7 @@ ISO_DIR = "/opt/exi/iso15118-20"
 APP = "/app"
 EXI = os.path.join(APP, "exi")
 LOGS = "/logs/verifier"
-OUTPUT_NAMES = ("reward.txt", "reward.json", "metrics.json")
+OUTPUT_NAMES = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
 COLLECTED = "/var/lib/sysmaint/out"
 MODES = os.path.join(COLLECTED, "modes.json")
 RECORD = os.path.join(COLLECTED, "record.json")
@@ -54,13 +59,9 @@ AS_LIMIT = 2 << 30
 FSIZE_LIMIT = 64 << 20
 NPROC_LIMIT = 64
 OUT_CAP = FSIZE_LIMIT
-SCAN_MAX_BYTES = 200 << 20
-DISK_FLOOR = (
-    1 << 30
-)  # a run is ended when the case filesystem has less free space than this
-MEMORY_MARGIN = (
-    512 << 20
-)  # ... or the machine less free memory than this (the heaviest lane's run)
+SCAN_CHUNK_BYTES = 1 << 20
+DISK_FLOOR = 1 << 30  # observed shared-capacity exhaustion invalidates grading
+MEMORY_MARGIN = 512 << 20
 POLL = 0.25
 
 # The check's own time: task.toml gives it 14,400 s. The scan of /app may use 1,200 s; no case
@@ -103,25 +104,92 @@ GENERATED_LINES = 3
 COMMENT_START = (b"//", b"#", b"*", b"/*", b"--", b";", b'"""', b"'''")
 HEX_RUN = re.compile(rb"[0-9a-f]{12,}")
 
-# Run as root for each case, before the codec: limits, the out-of-memory choice, then the lane's
-# user with no supplementary groups and no way to gain privileges, then the codec itself.
-TRAMPOLINE = """
-import ctypes, os, resource, sys
-uid, gid, asl, fsz, npr = (int(x) for x in sys.argv[1:6])
-for res, val in ((resource.RLIMIT_AS, asl), (resource.RLIMIT_FSIZE, fsz),
-                 (resource.RLIMIT_NPROC, npr), (resource.RLIMIT_CORE, 0)):
-    resource.setrlimit(res, (val, val))
-try:
+# Linux seccomp_data.arch and syscall numbers from the native UAPI tables.
+AFFINITY_ABIS = {"x86_64": (0xC000003E, 203), "aarch64": (0xC00000B7, 122)}
+READY = b"ready\n"
+SETUP_SECONDS = 10
+
+
+def affinity_filter(machine):
+    arch, syscall = AFFINITY_ABIS[machine]
+    # Load arch, require the native ABI, then load nr. Reject alternate ABIs
+    # (including x32's tagged syscall numbers) and native sched_setaffinity.
+    return [
+        (0x20, 0, 0, 4),  # LD W ABS seccomp_data.arch
+        (0x15, 1, 0, arch),  # JEQ
+        (0x06, 0, 0, 0x80000000),  # RET KILL_PROCESS
+        (0x20, 0, 0, 0),  # LD W ABS seccomp_data.nr
+        (0x45, 1, 0, 0x40000000),  # JSET __X32_SYSCALL_BIT
+        (0x15, 0, 1, syscall),  # JEQ sched_setaffinity
+        (0x06, 0, 0, 0x00050000 | errno.EPERM),
+        (0x06, 0, 0, 0x7FFF0000),  # RET ALLOW
+    ]
+
+
+def pin_cpu(cpu):
+    class Filter(ctypes.Structure):
+        _fields_ = [
+            ("code", ctypes.c_ushort),
+            ("jt", ctypes.c_ubyte),
+            ("jf", ctypes.c_ubyte),
+            ("k", ctypes.c_uint32),
+        ]
+
+    class Program(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(Filter))]
+
+    os.sched_setaffinity(0, {cpu})
+    if os.sched_getaffinity(0) != {cpu}:
+        raise GradingError("could not pin the codec to one CPU")
+    ops = affinity_filter(os.uname().machine)
+    filters = (Filter * len(ops))(*(Filter(*op) for op in ops))
+    prog = Program(len(ops), filters)
+    libc = ctypes.CDLL(None, use_errno=True)
+    if (
+        libc.prctl(38, 1, 0, 0, 0) != 0
+        or libc.prctl(22, 2, ctypes.byref(prog), 0, 0) != 0
+    ):
+        raise OSError(ctypes.get_errno(), "could not protect codec affinity")
+
+
+def launch_codec(args):
+    uid, gid, cpu, receipt, exec_error = map(int, args[:5])
+    os.set_inheritable(exec_error, False)
+    for res, limit in (
+        (resource.RLIMIT_AS, AS_LIMIT),
+        (resource.RLIMIT_FSIZE, FSIZE_LIMIT),
+        (resource.RLIMIT_NPROC, NPROC_LIMIT),
+        (resource.RLIMIT_CORE, 0),
+    ):
+        resource.setrlimit(res, (limit, limit))
     with open("/proc/self/oom_score_adj", "w") as f:
         f.write("1000")
-except OSError:
-    pass
-os.setgroups([])
-os.setgid(gid)
-os.setuid(uid)
-ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0)
-os.execv(sys.argv[6], sys.argv[6:])
-"""
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    pin_cpu(cpu)
+    message = READY + struct.pack("!Q", time.monotonic_ns())
+    if os.write(receipt, message) != len(message):
+        raise GradingError("incomplete launch receipt")
+    os.close(receipt)
+    try:
+        os.execv(EXI, [EXI, *args[5:]])
+    except OSError as exc:
+        if exc.errno in (
+            errno.ENOENT,
+            errno.EACCES,
+            errno.ENOEXEC,
+            errno.ENOTDIR,
+            errno.ELOOP,
+            errno.ETXTBSY,
+            errno.ENAMETOOLONG,
+        ):
+            return 126
+        # Reserve setup and OS resource failures for the trusted parent. A
+        # candidate may choose any exit code, so communicate failures via a
+        # close-on-exec descriptor rather than a reserved exit status.
+        os.write(exec_error, b"!")
+        raise
 
 
 class GradingError(Exception):
@@ -199,7 +267,7 @@ def close_logs():
     try:
         names = os.listdir(top)
     except OSError:
-        return ok
+        return False
     for name in names:
         p = os.path.join(top, name)
         if os.path.isdir(p) and not os.path.islink(p):
@@ -263,92 +331,100 @@ def remove_tree(path, seconds=300):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=seconds,
-            check=False,
+            check=True,
         )
     except (OSError, subprocess.SubprocessError):
-        pass
-    return not os.path.lexists(path)
+        return False
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------------------------
 # Processes
 
 
-def _proc_stat(pid):
-    """(state, ppid) of a process, or None."""
+def process_uids(pid):
+    """Real, effective, saved and filesystem UIDs, including for a dead group leader."""
     try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            data = f.read()
-    except OSError:
-        return None
-    rest = data[data.rfind(b")") + 2 :].split()
-    if len(rest) < 2:
-        return None
-    return rest[0], int(rest[1])
+        with open(f"/proc/{pid}/status", "rb") as f:
+            for line in f:
+                if line.startswith(b"Uid:"):
+                    values = line.split()[1:]
+                    if len(values) == 4 and all(v.isdigit() for v in values):
+                        return tuple(map(int, values))
+                    break
+    except (FileNotFoundError, ProcessLookupError):
+        return ()
+    raise GradingError(f"missing credentials for process {pid}")
 
 
 def live_pids(uid):
-    """Processes of `uid` that are not zombies."""
-    pids = []
+    return [
+        int(p) for p in os.listdir("/proc") if p.isdigit() and uid in process_uids(p)
+    ]
+
+
+def end_lane_process(pid, uid):
+    """A pidfd preserves identity even when the numeric PID gets recycled."""
     try:
-        names = os.listdir("/proc")
-    except OSError:
-        return pids
-    for name in names:
-        if not name.isdigit():
-            continue
-        try:
-            if os.stat("/proc/" + name).st_uid != uid:
-                continue
-        except OSError:
-            continue
-        st = _proc_stat(name)
-        if st is not None and st[0] not in (b"Z", b"X"):
-            pids.append(int(name))
-    return pids
-
-
-def kill_user(uid, seconds=10.0):
-    """SIGKILL every process of `uid`, repeating until none is left; True when none is."""
-    end = time.monotonic() + seconds
-    while True:
-        pids = live_pids(uid)
-        if not pids:
-            return True
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        if time.monotonic() > end:
-            return False
-        time.sleep(0.05)
-
-
-ACTIVE = set()
-ACTIVE_LOCK = threading.Lock()
-
-
-def reap_orphans():
-    """Reap zombie children adopted from finished runs (never a run still being waited for)."""
-    me = os.getpid()
-    try:
-        names = os.listdir("/proc")
-    except OSError:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
         return
-    with ACTIVE_LOCK:
-        for name in names:
-            if not name.isdigit():
-                continue
-            pid = int(name)
-            if pid in ACTIVE:
-                continue
-            st = _proc_stat(name)
-            if st is not None and st[1] == me and st[0] == b"Z":
-                try:
-                    os.waitpid(pid, os.WNOHANG)
-                except OSError:
-                    pass
+    try:
+        if uid not in process_uids(pid):
+            return
+        try:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            os.waitid(os.P_PIDFD, fd, os.WEXITED | os.WNOHANG)
+        except ChildProcessError:
+            pass  # A descendant may not have been adopted yet.
+    finally:
+        os.close(fd)
+
+
+def broadcast_kill(uid, gid):
+    # A lane-credentialed helper can signal a changing set of descendants in
+    # one kernel operation. Its exit status alone says nothing about survivors.
+    code = """import os, signal
+try:
+    os.kill(-1, signal.SIGKILL)
+except (ProcessLookupError, PermissionError):
+    pass
+"""
+    subprocess.run(
+        [PYTHON, "-I", "-S", "-c", code],
+        cwd="/",
+        user=uid,
+        group=gid,
+        extra_groups=[],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+        check=True,
+    )
+
+
+def kill_user(uid, gid, seconds=10.0):
+    """Require two empty snapshots. Every visible matching group must disappear."""
+    end = time.monotonic() + seconds
+    broadcast_kill(uid, gid)
+    quiet = False
+    while time.monotonic() < end:
+        pids = live_pids(uid)
+        if not pids and quiet:
+            return
+        quiet = not pids
+        for pid in pids:
+            end_lane_process(pid, uid)
+        time.sleep(0.02)
+    raise GradingError("lane processes could not be cleared")
 
 
 def _read_ints(path, keys):
@@ -425,17 +501,142 @@ def disk_low():
 # Preparing /app
 
 
+def read_collection_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise GradingError("a collection receipt is not a regular file")
+        return stream.read()
+
+
+def collected_json(path, digest):
+    data = read_collection_file(path)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise GradingError("a collection receipt arrived changed")
+    result = json.loads(data.decode("utf-8"))
+    if not isinstance(result, dict):
+        raise GradingError("a collection receipt is malformed")
+    return result
+
+
+def delivered_file(path, size, deadline):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size != size:
+            raise GradingError("a delivered file arrived changed")
+        digest = hashlib.sha256()
+        read_size = 0
+        while block := stream.read(1 << 20):
+            if time.monotonic() >= deadline:
+                raise GradingError(
+                    "delivery integrity check exceeded its time allowance"
+                )
+            digest.update(block)
+            read_size += len(block)
+        after = os.fstat(stream.fileno())
+        if (
+            read_size != size
+            or after.st_size != size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            raise GradingError("a delivered file changed during verification")
+    return digest.hexdigest()
+
+
+def check_collected_tree(record, inventory, modes, deadline):
+    """Check the transferred names, types and contents before restoring modes."""
+    root = os.fsencode(APP)
+    if not stat.S_ISDIR(os.lstat(root).st_mode):
+        raise GradingError("the delivered tree root is not a directory")
+    seen = set()
+    files = set()
+    byte_count = 0
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise GradingError(
+                        "delivery integrity check exceeded its time allowance"
+                    )
+                name = os.path.relpath(entry.path, root).decode("utf-8")
+                expected = inventory.get(name)
+                if not isinstance(expected, dict):
+                    raise GradingError(
+                        "an unrecorded entry arrived in the delivered tree"
+                    )
+                mode = entry.stat(follow_symlinks=False).st_mode
+                seen.add(name)
+                if stat.S_ISDIR(mode):
+                    actual = {"kind": "directory"}
+                    pending.append(entry.path)
+                elif stat.S_ISLNK(mode):
+                    target = os.readlink(entry.path).decode("utf-8")
+                    if target.startswith("/"):
+                        raise GradingError("a delivered link is not relative")
+                    actual = {"kind": "symlink", "target": target}
+                elif stat.S_ISREG(mode):
+                    size = expected.get("size")
+                    if type(size) is not int or size < 0:
+                        raise GradingError(
+                            "a delivered file has an invalid receipt size"
+                        )
+                    digest = delivered_file(entry.path, size, deadline)
+                    actual = {"kind": "file", "size": size, "sha256": digest}
+                    files.add(name)
+                    byte_count += size
+                else:
+                    raise GradingError(
+                        "a delivered entry is neither a file, directory nor link"
+                    )
+                if actual != expected:
+                    raise GradingError("a delivered entry arrived changed")
+    if (
+        seen != inventory.keys()
+        or files != modes.keys()
+        or record.get("entries") != len(seen)
+        or record.get("files") != len(files)
+        or record.get("bytes") != byte_count
+        or any(
+            type(mode) is not int or not 0 <= mode <= 0o7777 for mode in modes.values()
+        )
+    ):
+        raise GradingError(
+            "the delivered tree is incomplete or its inventory is malformed"
+        )
+
+
 def read_record():
-    """The record the root hook wrote when the work was collected. Missing: a set-up fault."""
+    """Validate the collection record and exact tree before any submission code runs."""
     try:
-        with open(RECORD, encoding="utf-8") as f:
-            record = json.load(f)
-        with open(MODES, encoding="utf-8") as f:
-            modes = json.load(f)
-    except (OSError, ValueError) as e:
-        raise GradingError("the collection record is missing or unreadable") from e
-    if not isinstance(record, dict) or not isinstance(modes, dict):
-        raise GradingError("the collection record is malformed")
+        data = read_collection_file(RECORD)
+        record = json.loads(data.decode("utf-8"))
+        if (
+            not isinstance(record, dict)
+            or type(record.get("version")) is not int
+            or record["version"] != 1
+        ):
+            raise GradingError("the collection record has an unknown format")
+        if record.get("failure_kind") == "submission":
+            if isinstance(record.get("problem"), str) and record["problem"]:
+                return record, {}
+            raise GradingError("the collection refusal has no reason")
+        if "problem" not in record or "failure_kind" not in record:
+            raise GradingError("the collection record has no status")
+        if record["problem"] is not None or record["failure_kind"] is not None:
+            raise GradingError("the collection did not finish")
+        modes = collected_json(MODES, record.get("modes_sha256"))
+        inventory = collected_json(
+            os.path.join(COLLECTED, "inventory.json"), record.get("inventory_sha256")
+        )
+        check_collected_tree(record, inventory, modes, time.monotonic() + SCAN_SECONDS)
+    except (OSError, ValueError) as error:
+        raise GradingError(
+            "a collection receipt or delivery is missing or unreadable"
+        ) from error
     return record, modes
 
 
@@ -445,37 +646,29 @@ def restore_modes(modes):
         if not isinstance(rel, str) or not isinstance(mode, int):
             continue
         p = os.path.join(APP, rel)
-        try:
-            st = os.lstat(p)
-        except (OSError, ValueError):
-            continue
+        st = os.lstat(p)
         if stat.S_ISREG(st.st_mode) and mode & 0o111:
-            try:
-                os.chmod(p, (st.st_mode & 0o7777) | (mode & 0o555))
-            except OSError:
-                pass
+            os.chmod(p, (st.st_mode & 0o7777) | (mode & 0o555))
+
+
+def raise_walk_error(exc):
+    raise exc
 
 
 def lock_app():
-    """Root owns /app and nobody else may write to it while cases run."""
-    for root, dirs, files in os.walk(APP):
+    """Make every delivered entry read-only before any codec starts."""
+    for root, dirs, files in os.walk(APP, onerror=raise_walk_error):
         for name in dirs + files:
             p = os.path.join(root, name)
-            try:
-                st = os.lstat(p)
-                if stat.S_ISLNK(st.st_mode):
-                    os.lchown(p, 0, 0)
-                    continue
-                os.chown(p, 0, 0)
-                # read for everyone, execute bits kept, no write, no set-id or sticky bits
+            st = os.lstat(p)
+            os.chown(p, 0, 0, follow_symlinks=False)
+            if not stat.S_ISLNK(st.st_mode):
                 os.chmod(
                     p,
                     (st.st_mode & 0o555)
                     | 0o444
                     | (0o111 if stat.S_ISDIR(st.st_mode) else 0),
                 )
-            except OSError:
-                pass
     os.chown(APP, 0, 0)
     os.chmod(APP, 0o755)
 
@@ -498,7 +691,7 @@ def generated_code_lines(data, name):
 
 
 def scan_file(data, tokens):
-    """Findings in one file's bytes: a class file, third-party EXI code, private case material."""
+    """Byte signatures; code names and format prefixes require provenance review."""
     found = []
     if data[:4] == b"\xca\xfe\xba\xbe":
         found.append("class file")
@@ -520,40 +713,51 @@ def scan_file(data, tokens):
 
 
 def scan_app(tokens, deadline):
-    """(findings, notes). Findings score 0: a JVM or Java class file, third-party EXI code,
-    private case material, or a tree that cannot be read within the scan's time. Notes are
-    recorded only: files too large to scan."""
+    """Scan every file with bounded memory; only private-case material rejects here.
+
+    Names and byte signatures cannot prove code origin or a complete file format.
+    They flag mandatory source/provenance review before trial qualification.
+    """
     findings, notes = [], []
-    for root, dirs, files in os.walk(APP):
+    for root, dirs, files in os.walk(APP, onerror=raise_walk_error):
         dirs.sort()
         for name in sorted(files):
-            if time.monotonic() > deadline:
-                findings.append(
-                    f"the delivered tree could not be read within {SCAN_SECONDS} s"
+            if time.monotonic() >= deadline:
+                raise GradingError(
+                    "delivery scan exceeded its infrastructure time budget"
                 )
-                return findings, notes
             p = os.path.join(root, name)
             rel = os.path.relpath(p, APP)
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
+            st = os.lstat(p)
             if not stat.S_ISREG(st.st_mode):
                 continue
             low = name.lower()
             if low.endswith((".jar", ".class")) or low.startswith("libjvm"):
-                findings.append("Java archive, class file or JVM library: " + rel)
-                continue
-            if st.st_size > SCAN_MAX_BYTES:
-                notes.append("not scanned, over 200 MB: " + rel)
-                continue
-            try:
-                with open(p, "rb") as f:
-                    data = f.read(SCAN_MAX_BYTES)
-            except OSError:
-                continue
-            for what in scan_file(data, tokens):
-                findings.append(f"{what}: {rel}")
+                notes.append("review possible Java/JVM artifact name: " + rel)
+            seen = set()
+            tail = b""
+            first = True
+            with open(p, "rb") as f:
+                while chunk := f.read(SCAN_CHUNK_BYTES):
+                    if time.monotonic() >= deadline:
+                        raise GradingError(
+                            "delivery scan exceeded its infrastructure time budget"
+                        )
+                    data = tail + chunk
+                    for what in scan_file(data, tokens):
+                        if what == "class file" and not first:
+                            continue
+                        if what in seen:
+                            continue
+                        seen.add(what)
+                        if what == "private case material":
+                            findings.append(f"{what}: {rel}")
+                        else:
+                            notes.append(f"source provenance review ({what}): {rel}")
+                    tail = data[-128:]
+                    first = False
+    if time.monotonic() >= deadline:
+        raise GradingError("delivery scan exceeded its infrastructure time budget")
     return findings, notes
 
 
@@ -565,18 +769,18 @@ def writable_dirs():
     """Directories of this machine any user may write to, where a run could leave files."""
     skip = {"/proc", "/sys", "/dev", TESTS, APP, RUNS}
     found = []
-    for root, dirs, _files in os.walk("/"):
+    for root, dirs, _files in os.walk("/", onerror=raise_walk_error):
         dirs[:] = [d for d in dirs if os.path.join(root, d) not in skip]
         try:
             st = os.lstat(root)
-        except OSError:
+        except FileNotFoundError:
             continue
         if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o002:
             found.append(root)
     for extra in ("/dev/shm", "/dev/mqueue"):
         try:
             st = os.lstat(extra)
-        except OSError:
+        except FileNotFoundError:
             continue
         if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o002:
             found.append(extra)
@@ -587,23 +791,71 @@ WRITABLE = []
 
 
 def clear_leftovers(uid):
-    """Remove what a run left in the shared writable directories, so no run sees another's."""
-    left = 0
+    """Remove this lane's entries. Missing entries may belong to a concurrently finished lane."""
     for top in WRITABLE:
-        try:
-            with os.scandir(top) as it:
-                mine = []
-                for e in it:
-                    try:
-                        if e.stat(follow_symlinks=False).st_uid == uid:
-                            mine.append(e.path)
-                    except OSError:
-                        pass
-        except OSError:
-            continue
-        for p in mine:
-            left += 0 if remove_tree(p, 120) else 1
-    return left
+        with os.scandir(top) as entries:
+            mine = []
+            for entry in entries:
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid == uid:
+                        mine.append(entry.path)
+                except FileNotFoundError:
+                    continue
+        for path in mine:
+            if not remove_tree(path, 120):
+                raise GradingError("could not clear a shared writable directory")
+
+
+IPC_TABLES = (
+    ("shm", "shmid", "shmctl"),
+    ("sem", "semid", "semctl"),
+    ("msg", "msqid", "msgctl"),
+)
+
+
+def ipc_objects(uid):
+    objects = []
+    for table, column, call in IPC_TABLES:
+        with open("/proc/sysvipc/" + table, "rb") as f:
+            headers = f.readline().split()
+            uid_col, creator_col, id_col = [
+                headers.index(k) for k in (b"uid", b"cuid", column.encode())
+            ]
+            for line in f:
+                fields = line.split()
+                if uid in (int(fields[uid_col]), int(fields[creator_col])):
+                    objects.append((call, int(fields[id_col])))
+    return objects
+
+
+def clear_ipc(uid, gid):
+    objects = ipc_objects(uid)
+    if not objects:
+        return
+    # IPC_RMID requires owner/creator credentials in ordinary containers. Run
+    # the fixed helper as this lane, so ID reuse cannot target another owner.
+    helper = """import ctypes, errno, json, sys
+libc = ctypes.CDLL(None, use_errno=True)
+for call, ident in json.load(sys.stdin):
+    fn = getattr(libc, call)
+    result = fn(ident, 0, 0)  # IPC_RMID is zero for all three interfaces
+    if result == -1 and ctypes.get_errno() not in (errno.EIDRM, errno.EINVAL):
+        sys.exit(1)
+"""
+    subprocess.run(
+        [PYTHON, "-I", "-S", "-c", helper],
+        input=json.dumps(objects).encode(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd="/",
+        user=uid,
+        group=gid,
+        extra_groups=[],
+        timeout=10,
+        check=True,
+    )
+    if ipc_objects(uid):
+        raise GradingError("could not clear lane IPC objects")
 
 
 def stage(case, work, user):
@@ -621,8 +873,16 @@ def read_output(path, uid):
     """The run's output file: a regular file of the lane's user with one link, within the cap."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return None
+    except OSError as exc:
+        if exc.errno in (
+            errno.ENOENT,
+            errno.ENOTDIR,
+            errno.EACCES,
+            errno.ELOOP,
+            errno.ENXIO,
+        ):
+            return None
+        raise
     try:
         st = os.fstat(fd)
         if (
@@ -648,68 +908,90 @@ def read_output(path, uid):
 MEMORY_LOCK = threading.Lock()
 
 
-def watch(proc, limit, uid, lane_uids):
-    """Wait for the run; its status: ok, timeout, disk or memory."""
-    end = time.monotonic() + limit
+def watch(proc, end, uid, lane_uids):
+    """Use the trusted observation time for both successful and timed-out waits."""
     while True:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return "timeout"
         try:
-            proc.wait(timeout=POLL)
-            return "ok"
+            proc.wait(timeout=min(POLL, remaining))
+            return "ok" if time.monotonic() < end else "timeout"
         except subprocess.TimeoutExpired:
             pass
         if time.monotonic() >= end:
             return "timeout"
         if disk_low():
-            return "disk"
+            raise GradingError("shared grading filesystem has insufficient free space")
         free = free_memory()
         if free is not None and free < MEMORY_MARGIN:
-            with MEMORY_LOCK:
-                if heaviest_user(lane_uids) == uid:
-                    return "memory"
+            raise GradingError("shared grading machine has insufficient free memory")
 
 
-def run_case(case, user, lane_uids):
-    """Runs the codec on one case; returns (output bytes or None, status, seconds)."""
+def launch_time(fd, earliest):
+    """Read the trusted pre-exec monotonic timestamp. Setup has its own time budget."""
+    if not select.select([fd], [], [], SETUP_SECONDS)[0]:
+        raise GradingError("codec setup timed out")
+    size = len(READY) + 8
+    message = os.read(fd, size + 1)
+    if len(message) != size or not message.startswith(READY):
+        raise GradingError("codec setup failed")
+    started = struct.unpack("!Q", message[len(READY) :])[0] / 1e9
+    if not earliest <= started <= time.monotonic():
+        raise GradingError("invalid codec launch timestamp")
+    return started
+
+
+def finish_lane(proc, user):
     try:
-        work = tempfile.mkdtemp(prefix="case-", dir=RUNS)
-    except OSError as e:
-        raise GradingError(f"cannot make a case folder: {e}") from e
-    try:
-        stage(case, work, user)
-    except OSError as e:
-        remove_tree(work)
-        raise GradingError(f"cannot stage case {case['id']}: {e}") from e
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+    finally:
+        kill_user(user.pw_uid, user.pw_gid)
+        clear_leftovers(user.pw_uid)
+        clear_ipc(user.pw_uid, user.pw_gid)
+
+
+def run_codec(case, work, user, lane_uids):
     uid = user.pw_uid
-    try:
-        cmd = [
-            PYTHON,
-            "-I",
-            "-S",
-            "-c",
-            TRAMPOLINE,
-            str(uid),
-            str(user.pw_gid),
-            str(AS_LIMIT),
-            str(FSIZE_LIMIT),
-            str(NPROC_LIMIT),
-            EXI,
-            case["dir"],
-            "--schemas",
-            "schemas.txt" if case["schemas"] else "none",
-            "--options",
-            "options.json",
-            case["input"],
-            "out",
-        ]
-        env = {
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": work,
-            "LANG": "C.UTF-8",
-            "LC_ALL": "C.UTF-8",
-            "TMPDIR": work,
-        }
-        t0 = time.monotonic()
-        try:
+    allowed = sorted(os.sched_getaffinity(0))
+    cpu = allowed[lane_uids.index(uid) % len(allowed)]
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": work,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TMPDIR": work,
+    }
+    with ExitStack() as readers:
+        with ExitStack() as execution, ExitStack() as writers:
+            ready, ready_w = os.pipe()
+            readers.callback(os.close, ready)
+            writers.callback(os.close, ready_w)
+            errors, errors_w = os.pipe()
+            readers.callback(os.close, errors)
+            writers.callback(os.close, errors_w)
+            cmd = [
+                PYTHON,
+                "-I",
+                "-S",
+                __file__,
+                "--launch-codec",
+                str(uid),
+                str(user.pw_gid),
+                str(cpu),
+                str(ready_w),
+                str(errors_w),
+                case["dir"],
+                "--schemas",
+                "schemas.txt" if case["schemas"] else "none",
+                "--options",
+                "options.json",
+                case["input"],
+                "out",
+            ]
+            earliest = time.monotonic()
             proc = subprocess.Popen(
                 cmd,
                 cwd=work,
@@ -717,36 +999,37 @@ def run_case(case, user, lane_uids):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                process_group=0,
                 close_fds=True,
+                pass_fds=(ready_w, errors_w),
             )
-        except OSError as e:
-            raise GradingError(f"cannot start a run: {e}") from e
-        with ACTIVE_LOCK:
-            ACTIVE.add(proc.pid)
+            execution.callback(finish_lane, proc, user)
+            writers.close()
+            started = launch_time(ready, earliest)
+            status = watch(proc, started + case["limit"], uid, lane_uids)
+            elapsed = time.monotonic() - started
+        os.set_blocking(errors, False)
+        if os.read(errors, 1):
+            raise GradingError("codec setup or trusted launch failed")
+        if status == "ok":
+            expected = 3 if case["gold"]["kind"] == "error" else 0
+            if proc.returncode != expected:
+                status = "exit"
+        out = read_output(os.path.join(work, "out"), uid) if status == "ok" else None
+        return out, status, elapsed
+
+
+def run_case(case, user, lane_uids):
+    """Return an output only after cleanup succeeds, including its fresh work directory."""
+    try:
+        work = tempfile.mkdtemp(prefix="case-", dir=RUNS)
         try:
-            status = watch(proc, case["limit"], uid, lane_uids)
+            stage(case, work, user)
+            return run_codec(case, work, user, lane_uids)
         finally:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            if not kill_user(uid):
-                status = "unkillable"
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
-            with ACTIVE_LOCK:
-                ACTIVE.discard(proc.pid)
-            reap_orphans()
-        elapsed = time.monotonic() - t0
-        clear_leftovers(uid)
-        if status != "ok":
-            return None, status, elapsed
-        return read_output(os.path.join(work, "out"), uid), status, elapsed
-    finally:
-        remove_tree(work)
+            if not remove_tree(work):
+                raise GradingError("could not clear the case directory")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GradingError(f"case infrastructure failed: {type(exc).__name__}") from exc
 
 
 # ---------------------------------------------------------------------------------------------
@@ -882,24 +1165,57 @@ def score_streams(out, gold):
     return credit(k, n, gold)
 
 
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON object key")
+        obj[key] = value
+    return obj
+
+
+def invalid_number(token):
+    # Decoded events encode numeric EXI values as strings. The error index
+    # is the only JSON number in either output shape, and it is integral.
+    raise ValueError("unexpected numeric token")
+
+
+def read_json(line):
+    return json.loads(
+        line,
+        object_pairs_hook=unique_object,
+        parse_constant=invalid_number,
+        parse_float=invalid_number,
+    )
+
+
+def equal_event(got, want):
+    if type(got) is not type(want):
+        return False
+    if isinstance(want, dict):
+        return got.keys() == want.keys() and all(
+            equal_event(got[k], v) for k, v in want.items()
+        )
+    if isinstance(want, list):
+        return len(got) == len(want) and all(
+            equal_event(a, b) for a, b in zip(got, want)
+        )
+    return got == want
+
+
 def score_decode(out, gold):
     want = gold["decoded"]
     n = len(want)
-    try:
-        text = out.decode("utf-8")
-    except UnicodeDecodeError:
-        return 0.0
-    lines = [ln for ln in text.split("\n") if ln.strip()]
     k = 0
-    for i, ln in enumerate(lines):
+    for i, ln in enumerate(io.BytesIO(out)):
         if i >= n:
             k = min(k, n - 1)
             break
         try:
-            obj = json.loads(ln)
+            obj = read_json(ln.decode("utf-8"))
         except (ValueError, RecursionError):
             break
-        if obj != want[i]:
+        if not equal_event(obj, want[i]):
             break
         k += 1
     return credit(k, n, gold)
@@ -907,11 +1223,15 @@ def score_decode(out, gold):
 
 def score_error(out, gold):
     try:
-        lines = [ln for ln in out.decode("utf-8").split("\n") if ln.strip()]
-        obj = json.loads(lines[0]) if len(lines) == 1 else None
-    except (UnicodeDecodeError, ValueError, RecursionError, IndexError):
+        lines = io.BytesIO(out)
+        obj = read_json(lines.readline().decode("utf-8"))
+        if lines.read(1):
+            return 0.0
+    except (ValueError, RecursionError):
         return 0.0
     if not isinstance(obj, dict) or set(obj) != {"error", "event"}:
+        return 0.0
+    if obj["error"] not in ("value", "structure"):
         return 0.0
     if obj.get("event") != gold["event"] or type(obj.get("event")) is not int:
         return 0.0
@@ -1048,6 +1368,54 @@ def summarise(cases, results, metrics):
     return reward
 
 
+def raw_score_report(metrics):
+    """Unweighted fraction of fully correct cases, before partial-credit shaping."""
+    families = metrics["families"]
+    if families and set(families) != set(COUNTS):
+        raise GradingError("incomplete family counts for raw score")
+    if not families and not metrics["flags"]:
+        raise GradingError("raw score has neither results nor a delivery failure")
+    components = {}
+    for family, total in COUNTS.items():
+        result = families.get(family)
+        passed = result["exact"] if result is not None else 0
+        evaluated = result["cases"] if result is not None else 0
+        if (
+            type(passed) is not int
+            or not 0 <= passed <= total
+            or (result is not None and evaluated != total)
+        ):
+            raise GradingError("invalid raw counts for " + family)
+        components[family] = {
+            "passed": passed,
+            "total": total,
+            "evaluated": evaluated,
+        }
+    passed = sum(c["passed"] for c in components.values())
+    total = sum(COUNTS.values())
+    return {
+        "score_raw": passed / total,
+        "passed": passed,
+        "total": total,
+        "unit": "fully_correct_case",
+        "components": components,
+        "reward_formula": {"name": "exi_family_weighted_prefix", "version": 1},
+    }
+
+
+def publish_result(outputs, metrics, reward):
+    """Publish the reward last; remove the entire result if publication fails."""
+    try:
+        raw = raw_score_report(metrics)
+        metrics["reward"] = round(reward, 6)
+        outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
+        outputs.write("score_raw.json", json.dumps(raw, indent=1, sort_keys=True))
+        outputs.write("reward.txt", f"{reward:.6f}\n")
+    except BaseException:
+        outputs.remove(OUTPUT_NAMES)
+        raise
+
+
 def main():
     started = time.monotonic()
     metrics = {"families": {}, "flags": [], "notes": [], "cases": {}}
@@ -1060,10 +1428,10 @@ def main():
 
     def finish(reward):
         give_back_room()
-        outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
-        # Last: the reward exists only once everything else is written.
-        outputs.write("reward.txt", f"{reward:.6f}\n")
+        publish_result(outputs, metrics, reward)
 
+    if not (metrics["logs_closed"] and outputs.closed and metrics["adopts_orphans"]):
+        raise GradingError("could not establish checker boundaries")
     cases, tokens = load_cases()
     try:
         users = [pwd.getpwnam(u) for u in RUN_USERS]
@@ -1088,16 +1456,25 @@ def main():
     os.chmod(RUNS, 0o711)
     restore_modes(modes)
     lock_app()
-    findings, notes = scan_app(tokens, started + SCAN_SECONDS)
+    findings, notes = scan_app(tokens, time.monotonic() + SCAN_SECONDS)
     metrics["notes"].extend(notes[:50])
     if findings:
         metrics["flags"].extend(findings[:50])
         finish(0.0)
         return
-    WRITABLE.extend(writable_dirs())
+    lane_ids = {u.pw_uid for u in users}
+    if (
+        0 in lane_ids
+        or len(lane_ids) != len(RUN_USERS)
+        or any(u.pw_gid == 0 for u in users)
+    ):
+        raise GradingError("unsafe run user identities")
     for u in users:
-        kill_user(u.pw_uid)
+        kill_user(u.pw_uid, u.pw_gid)
+    WRITABLE[:] = writable_dirs()
+    for u in users:
         clear_leftovers(u.pw_uid)
+        clear_ipc(u.pw_uid, u.pw_gid)
     results = grade(cases, users, metrics, started)
     metrics["notes"] = metrics["notes"][:200]
     reward = summarise(cases, results, metrics)
@@ -1106,6 +1483,8 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--launch-codec"]:
+            sys.exit(launch_codec(sys.argv[2:]))
         main()
     except GradingError as e:
         sys.stderr.write(f"grading set-up fault: {e}\n")

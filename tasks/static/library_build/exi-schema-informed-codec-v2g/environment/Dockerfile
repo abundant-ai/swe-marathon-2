@@ -1,6 +1,6 @@
 # The working machine: Ubuntu 24.04 with Python 3.12, gcc, g++ and clang, and a Rust toolchain
 # with no crate registry. /app holds the request, the EXI and XML Schema Recommendations, the ISO
-# 15118-20 schemas, two vendor schemas, worked cases and two tools; the codec is written there.
+# 15118-20 schemas, two vendor schemas, worked cases and an event-list tool; the codec is written there.
 ARG UBUNTU=ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 ARG RUST_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
@@ -48,7 +48,7 @@ COPY schemas/vendor/ /app/schemas/vendor/
 COPY --from=iso /fetch/iso15118-20/ /app/schemas/iso15118-20/
 COPY brief/REQUEST.md brief/FORMATS.md brief/SCOPE.md /app/
 COPY examples/ /app/examples/
-COPY tools/ /app/tools/
+COPY tools/xml2events.py /app/tools/xml2events.py
 COPY sysmaint/ /usr/local/lib/sysmaint/
 RUN chown dev:dev /app && chown -R dev:dev /home/dev \
     && chown -R root:root /app/docs /app/schemas /app/examples /app/tools /app/REQUEST.md \

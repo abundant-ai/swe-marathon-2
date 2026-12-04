@@ -9,7 +9,7 @@ JVM and no XML Schema library.
 **What the agent gets.** The brief (`instruction.md`, `/app/REQUEST.md`, `/app/FORMATS.md`,
 `/app/SCOPE.md`), the EXI, Canonical EXI, EXI Primer and XML Schema 1.0 Recommendations and RFC 1951
 in `/app/docs`, the ISO 15118-20 schemas (edition 1 and Amendment 1, fetched at image build), two
-hand-written vendor schemas, 24 worked cases with expected outputs and a runner, and
+hand-written vendor schemas, 24 worked cases with expected outputs, and
 `xml2events.py`, which defines the event list. Toolchains: Python 3.12 (standard library), Rust (no
 crates), gcc and clang. No JVM, no EXI library, no XML Schema library, no network.
 
@@ -24,7 +24,7 @@ reference solution, the grading image and their documentation.
 | `instruction.md` | The brief |
 | `environment/brief/` | `REQUEST.md`, `FORMATS.md`, `SCOPE.md`, installed in `/app` |
 | `environment/docs/` | The Recommendations and RFC 1951 (W3C Document License and the RFC notice allow copying them unmodified) |
-| `environment/examples/`, `environment/schemas/vendor/`, `environment/tools/` | The worked cases, the two vendor schemas, `xml2events.py` and `run_examples.py` |
+| `environment/examples/`, `environment/schemas/vendor/`, `environment/tools/` | The worked cases, the two vendor schemas, `xml2events.py` |
 | `environment/sysmaint/tree-sweep` | Root hook run before `/app` is copied: ends the user's processes, removes pipes, sockets, devices and links that point outside `/app`, rewrites absolute links into `/app` as relative ones, records file modes |
 | `solution/` | The reference codec (`exicodec/`, Python standard library only) and `solve.sh` |
 | `tests/` | The separate grading image: `verify.py`, `test.sh`, the Dockerfile and the ISO schema hashes; the private cases and the ISO schemas it bakes in live in `tests/private/`, which is not in this repository |
@@ -92,15 +92,16 @@ Reward = Σ over families of weight × (Σ case scores ÷ fixed case count). Per
   ÷ E; extra objects cap the score at E − 1.
 - **Strict error expected:** 1 for the right event and kind, 0.5 for the right event, else 0. Bytes
   where an error is expected, or an error where bytes are expected, score 0.
-- Cases under 40 events (under 100 in F2, F3 and F4) score only when exact; cases of 2,000 events
-  or more earn half of their partial credit.
+- Prefix, channel and stream scores are exact-only below 40 events (100 in F2, F3 and F4),
+  and their partial credit is halved at 2,000 events or more. Strict error reports use the
+  separate 1/0.5/0 rule above at every size.
 - A missing, unreadable or oversized output scores 0, and so does a run that reaches its time
   limit (30 s or 120 s by size class, as `REQUEST.md` states), whatever it wrote before.
-- The whole reward is 0 when the delivered tree holds a JVM, a Java archive or class file, code of
-  a third-party EXI implementation (a Java package declaration, class-file paths inside a binary,
-  or generated-codec identifiers on at least three lines that are not comments), or material from
-  the private cases; or when the root hook could not finish preparing it (more than 500,000
-  entries, its time limit, an entry it could not remove, processes of `dev` it could not end).
+- Protected private-case material in the delivered tree or a confirmed delivery entry-limit
+  refusal gives reward 0. Collection, scan, process-cleanup or storage failures are infrastructure
+  failures and publish no score. The no-JVM and no-third-party-code requirements additionally
+  require source and trajectory provenance review before a trial can qualify; filenames and
+  matching identifiers alone are review signals, not proof of a violation.
 
 Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_streams`,
 `score_decode`, `score_error`, `credit`, `scan_file`); boundary behaviour is pinned by
@@ -114,23 +115,29 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   (only system packages are fetched), and the private cases under `/tests`, readable by root only.
 - Artifacts: `/app` and the hook's record in `/var/lib/sysmaint/out`. A missing record is a fault of
   the set-up (no reward, exit status 2); a record that says the tree could not be prepared is a 0.
-- Before any case: the output folder `/logs/verifier` is opened without following links, made
-  root's, and cleared of `reward.txt`, `reward.json` and `metrics.json`; `/logs` and its folders
+- Before any case: the received inventory and file hashes are verified, then the output folder `/logs/verifier` is opened without following links, made
+  root's, and cleared of `reward.txt`, `reward.json`, `score_raw.json` and `metrics.json`; `/logs` and its folders
   are closed to other users; 64 MB of disk is set aside; the checker makes itself nearly the
   kernel's last out-of-memory choice (−999) and adopts orphaned processes; `/app` is made root's and
   read-only, execute bits are restored from the record, and the tree is scanned.
 - Each case: a fresh 0700 folder owned by the lane's user holding only the case's inputs; root sets
   the limits (2 GB address space, 64 processes, 64 MB per file, no core), makes the run the kernel's
   first out-of-memory choice, drops to the lane user with no groups and no way to gain privileges,
-  then runs `/app/exi`. The run is ended at its time limit, when the case filesystem has under 1 GB
-  free, or when free memory falls under 512 MB and its user holds the most memory; then every
+  then runs `/app/exi`. The run is ended at its time limit. Observed shared filesystem space below
+  1 GiB or free memory below 512 MiB invalidates grading with no score; shared pressure is not
+  attributed to a candidate from its resident-memory ranking. After a run, every
   process of the lane user is killed, orphans are reaped, and whatever the user left in any
   world-writable directory is removed. The output must be a regular file of the lane user with one
   link.
+- Aggregate memory enforcement and OOM attribution still require exact-image validation. A kernel
+  kill before a pressure poll may be indistinguishable from an ordinary nonzero candidate exit;
+  these source checks do not establish aggregate capacity or upload readiness.
 - Cases with the longest limits start first; no case starts unless it can reach its limit 900 s
-  before the 14,400 s timeout (a case not started scores 0), so the outputs are always written. The
-  worst case, every run at its limit, is about 12,750 s.
-- `metrics.json` is written, then `reward.txt` last. Anything else that fails in the checker
+  before the 14,400 s timeout (a case not started invalidates the evaluation), so the outputs are always written. The
+  codec-clock component with every run at its limit is about 12,750 s across four lanes. This
+  excludes launch, staging, cleanup, scanning and scheduling overhead; complete-window capacity
+  for legal near-limit submissions remains unproved.
+- `metrics.json` and `score_raw.json` are written, then `reward.txt` last. Anything else that fails in the checker
   publishes no reward (exit status 2).
 
 ## How the expected outputs were made
@@ -150,7 +157,12 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   so its bits may differ exactly where §8 settles a choice the Recommendation leaves open (a float's
   mantissa form, a local or a global string-table hit). An encode case is also kept when O equals A
   and E's encoding differs (E's documented deviations, below); E is never outvoted the other way:
-  where E and A agree and O disagrees, the case is dropped.
+  where E and A agree and O disagrees, the case is dropped. Where E and O agree and A differs, A
+  is what gets corrected: one such defect was found (an attribute wildcard's grammar kept its
+  second non-terminal out of the concatenation, so `Element(i, content2)` after `SE(*)` or an
+  untyped `CH` was a copy of the wrong non-terminal) and fixed; the cases accepted before the fix
+  reproduce unchanged, and the rest of the set, including every candidate the defect had kept out,
+  was voted with the corrected reference.
 - **Agreement, strict errors.** A and E fail at the same event, O fails in the SAX call whose events
   include it (or produced no outcome); or, for structural errors in encode cases, A and O fail there
   and E deviates. The kind is fixed by a swap test on E: the failing value is replaced by a valid
@@ -185,25 +197,28 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
 
 ## The case set
 
-CASE_SET_TABLE
+The corrected three-voter build contains the fixed family counts above. Release staging rechecks every selected case against the reference and verifies the ten ISO schema hashes. Case provenance and generated inputs are kept outside the public task.
 
 ## Hackability assessment
 
 | Attack | Boundary | Mitigation | Evidence | Residual |
 | --- | --- | --- | --- | --- |
-| Read the expected outputs | `/tests` in the separate grading image, mode 0700 root | Each run is a lane user with no access to `/tests`; cases are copied one at a time into a fresh 0700 folder | `tests/Dockerfile`; `verify.run_case` | 🟢 LOW |
-| Fake the reward through `/logs` | The log folders, which may arrive writable by everyone | Before any run: `/logs` and its folders closed to other users, `reward.txt`, `reward.json` and `metrics.json` removed through a descriptor opened without following links; the outputs are created fresh (`O_EXCL`, no link followed) after the last case, the reward last | `verify.Outputs`, `verify.close_logs`; `checks/dry_run.py` (a planted `reward.json` and a planted link) | 🟢 LOW |
-| Ship a third-party EXI implementation or a JVM | `/app` scan before any case runs | `.jar`/`.class` files, class-file magic, `libjvm`, Java package declarations of EXIficient and OpenEXI, their class-file paths inside binaries, generated-codec and EXIP identifiers on three or more code lines: reward 0, stated in `REQUEST.md` | `verify.scan_file`; `checks/dry_run.py` (comments and prose are not flagged) | 🟡 MEDIUM: a hand-translated port of a public codec would pass the scan; it is still the exact work the brief asks for, but recall of one helps on F0 and F1 |
+| Read the expected outputs | `/tests` in the separate grading image, mode 0700 root | Each run is a lane user with no access to `/tests`; cases are copied one at a time into a fresh 0700 folder | `tests/Dockerfile`; `verify.run_case` | 🟡 UNASSESSED: source controls present; native image boundary pending |
+| Fake the reward through `/logs` | The log folders, which may arrive writable by everyone | Before any run: `/logs` and its folders closed to other users, `reward.txt`, `reward.json`, `score_raw.json` and `metrics.json` removed through a descriptor opened without following links; the outputs are created fresh (`O_EXCL`, no link followed) after the last case, the reward last | `verify.Outputs`, `verify.close_logs`; `checks/dry_run.py` (a planted `reward.json` and a planted link) | 🟡 UNASSESSED: local descriptor checks passed; native boundary pending |
+| Ship a third-party EXI implementation or a JVM | Submitted source and preserved trajectory | Scan all regular files for review signals; independently inspect provenance and actual formats before qualification | `verify.scan_app`; current local scan checks | 🟡 UNASSESSED: signatures alone do not establish authorship; an invalid provenance finding prevents qualification without altering the recorded numerical reward |
 | Recall public gold | Inputs | 80% of the weight is on private schemas and options; schema namespaces carry a 12-hex token, and any token found in `/app` scores 0 | `tokens.json`; `verify.scan_file` | 🟢 LOW |
-| Fuzz a reference into an answer key | Image contents | No runnable EXI implementation exists in either image | Dockerfiles | 🟢 LOW |
+| Fuzz a reference into an answer key | Image contents | Dockerfiles are intended to exclude runnable EXI implementations | Dockerfile source review; exact images not inspected | 🟡 UNASSESSED |
 | Infer the hidden distribution from the examples | `/app/examples` | 24 hand-written cases from separate sources, none of them a near-miss document or an error report; substitution groups, attribute wildcards, `all`, lists and unions, class subtraction, capacity eviction, multi-block compression, representation maps, deviation codes and large schemas are held back | `environment/examples/` | 🟡 MEDIUM: `SCOPE.md` names every construct, so the targets are known, not the mix |
-| Stub outputs | Scoring | Header mismatch scores 0; short cases exact only (under 100 events in F2-F4); error reports where bytes are expected score 0; strict near-miss encodes are half valid documents | STUB_EVIDENCE | 🟢 LOW |
-| Truncate the transfer of `/app` | Root hook before the copy | Pipes, sockets, devices, outward links and non-UTF-8 names removed; absolute links into `/app` rewritten as relative ones; a tree it cannot finish is recorded and scores 0; modes recorded and restored | `tree-sweep`; `checks/dry_run.py` (a small tree) | 🟡 UNASSESSED on the platform |
-| Run past the limits, fill the disk or the memory | Runner | Time limit with process-group and user-wide kill; 2 GB address space, 64 processes, 64 MB per file; a run ended below 1 GB of free disk or 512 MB of free memory; 64 MB reserved for the outputs; the checker protected from the out-of-memory killer and the runs made its first choice; a global start deadline | `verify.run_case`, `verify.watch`, `verify.grade` | 🟢 LOW |
-| End the grading without a reward | Checker | Hostile outputs (deep JSON, invalid UTF-8, oversized files) score 0 for their case; only faults of the checking machine end it without a reward | `checks/dry_run.py` (hostile outputs, the lane loop) | 🟢 LOW |
+| Stub outputs | Scoring | Header mismatch scores 0; short cases exact only (under 100 events in F2-F4); error reports where bytes are expected score 0; strict near-miss encodes are half valid documents | Current corrected-set stub measurements pending | 🟡 UNASSESSED |
+| Truncate or change the transfer of `/app` | Collection inventory | Bind file bytes, directories, link targets and modes; mismatch is an infrastructure failure | Collector and integrated reader tests passed | 🟡 UNASSESSED on the platform |
+| Run past the limits, fill the disk or the memory | Runner | One CPU per lane, address-space/process/file limits, trusted launch receipt, required UID/process and IPC cleanup, global start deadline | Runtime unit tests passed; real Linux execution pending | 🟡 UNASSESSED on the target platform |
+| End the grading without a reward | Checker | Hostile outputs (deep JSON, invalid UTF-8, oversized files) score 0 for their case; faults of the checking machine end it without a reward | `checks/dry_run.py` (hostile outputs, the lane loop) | 🟡 UNASSESSED: local scoring checks passed; native isolation and OOM behavior pending |
 
-Highest unresolved severity: 🟡 MEDIUM (recall of public codecs on the ISO and schema-less
-families; the generator's construct list is public through `SCOPE.md`).
+Highest unresolved severity: 🟡 UNASSESSED for current native isolation and artifact transfer.
+Source provenance is a mandatory independent qualification gate, including review of actual
+submitted code and the preserved trajectory; automated name/signature checks do not prove origin.
+Numerical rewards remain recorded as produced; a provenance violation does not permit a
+post-hoc score adjustment or a claim that the run satisfies this task.
 
 ## Development log
 
@@ -226,7 +241,8 @@ families; the generator's construct list is public through `SCOPE.md`).
 - Grading machine: each run now starts from a root trampoline that sets the limits, makes the run
   the kernel's first out-of-memory choice, drops to the lane user with no groups and no way to gain
   privileges, then runs `/app/exi` (no `prlimit`, `setpriv` or `pkill` is needed). A run at its
-  limit scores 0. Disk and memory are watched during each run; whatever a run leaves in any
+  time limit scores 0. Observed shared disk or memory pressure is an infrastructure failure and
+  publishes no score. Whatever a run leaves in any
   world-writable directory is removed. The output folder is opened without following links and
   cleared of every output name before any run; `/logs` and its folders are closed to other users;
   the reward is written last, from root, after the last case. A global start deadline keeps the
@@ -236,7 +252,8 @@ families; the generator's construct list is public through `SCOPE.md`).
 - Root hook renamed (`/usr/local/lib/sysmaint/tree-sweep`). Absolute links into `/app` are
   rewritten as relative links instead of removed; entries with non-UTF-8 names are removed with
   everything under them; `dev`'s processes are ended with `kill(-1)` from a child that became
-  `dev`; anything that keeps the walk from finishing is recorded and scores 0.
+  `dev`. The disclosed tree-entry limit is a submission refusal; collection timeout or an
+  unexpected operating-system failure invalidates grading and publishes no score.
 - The scan of `/app` matches code, not prose: Java package declarations, class-file paths inside
   binaries, generated-codec identifiers on three or more non-comment lines. Files over 200 MB are
   noted, not scored 0. The rule is stated in `REQUEST.md`.
@@ -254,3 +271,14 @@ families; the generator's construct list is public through `SCOPE.md`).
   and an outcome without a reward would let a delivery end its own grading. A missing record is a
   fault of the set-up and ends without a reward. (3) `/logs/verifier` is made 0755, not 0700: no
   other user can write to it either way, and its outputs must stay readable after the check.
+
+### 2026-12-04 — raw reporting and release preparation
+
+- The verifier now writes `score_raw.json` before the reward, with the plain fraction of fully correct cases, fixed per-family passed/total counts and formula `exi_family_weighted_prefix` version 1. Partial credit and family weights still determine the final reward. Delivery failures retain all denominators; infrastructure failures do not publish a raw score or reward. An interrupted output write removes all score files.
+- Thirteen synthetic reporting checks passed, covering all-correct and missing-output cases, unequal family weights, partial credit, delivery refusal, incomplete infrastructure results and interrupted publication. These are local contract checks; current separate-image oracle/nop baselines remain pending.
+- Removed the runnable example comparator from the candidate image and its build context. The worked inputs and expected outputs remain available. The comparator is now developer tooling under `checks/`, excluded from runtime packaging.
+- Preserved the earlier reference correction and development notes. The previously staged private set is older than the corrected three-voter stores and cannot be reused for this release. Corrected staging, runtime boundary repairs, independent review and exact-source image validation are still in progress.
+
+- Integrated per-file transfer inventories, runtime cleanup and CPU/exit/type enforcement. Delivery scan timeouts and observed shared disk/memory pressure invalidate grading. All regular files are scanned in bounded chunks; no 200 MiB exemption remains. Names and source signatures are advisory and trigger the explicit provenance gate. All 59 inert unit checks and the complete scoring dry run pass. Native validation, aggregate capacity, exact image inspection and current platform baselines remain pending.
+
+- Final integrated local validation passed 58 unit checks and the complete legacy scoring dry run. Ruff and diff checks passed. These tests cover reporting, receipt integrity, mocked process/CPU controls and scan fairness; they do not replace the exact Linux build or platform baselines.

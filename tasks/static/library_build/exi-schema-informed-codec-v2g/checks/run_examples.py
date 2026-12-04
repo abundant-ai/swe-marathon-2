@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run /app/exi on every case under /app/examples and print whether each output matches.
 
-usage: python3 /app/tools/run_examples.py [NAME ...]
+Developer-only example check; excluded from both runtime image contexts.
+usage: python3 checks/run_examples.py [NAME ...]
 
 An encoded stream matches when its bytes equal expected.exi; with compression, when its header
 bytes (header-bytes.txt) are equal and its DEFLATE streams inflate to the same bytes, in the same
