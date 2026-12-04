@@ -240,25 +240,16 @@ def assessment_words() -> list[str]:
     return found
 
 
-def stage_panel(definition: dict, private: Path) -> int:
-    """Write the private panel, attaching measured references where they exist.
+def stage_panel(definition: dict, private: Path) -> None:
+    """Write the private panel.
 
     Args:
         definition: Parsed scripts/panel.json.
         private: The tests/private folder.
-
-    Returns:
-        The number of streams that still lack references. The evaluation
-        refuses to publish a reward while any stream lacks them.
     """
-    measured_path = REFERENCES / "private.json"
-    measured = json.loads(measured_path.read_text()) if measured_path.exists() else {}
-    streams = [
-        {**entry, "reference": measured.get(entry["config"]["name"])}
-        for entry in definition["streams"]
-    ]
-    (private / "panel.json").write_text(json.dumps({"streams": streams}, indent=2))
-    return sum(1 for entry in streams if not entry["reference"])
+    (private / "panel.json").write_text(
+        json.dumps({"streams": definition["streams"]}, indent=2)
+    )
 
 
 def main() -> int:
@@ -296,11 +287,8 @@ def main() -> int:
     (public / "references.json").write_text(
         development.read_text() if development.exists() else "{}\n"
     )
-    missing = stage_panel(definition, private)
+    stage_panel(definition, private)
     print(f"Staged. Development references present: {development.exists()}.")
-    print(
-        f"Private streams without references: {missing} of {len(definition['streams'])}."
-    )
     return 0
 
 

@@ -81,21 +81,13 @@ were only partly visible; those gaps are listed there.
 
 ### Verifiability
 
-Both targets have references that do not depend on any submitted method or on
-an oracle solution:
-
-- **Plasticity reference.** Plain Adam with its network and optimizer
-  initialised afresh at the start of every task, measured on the same
-  incoming examples.
-- **Retention reference.** The same network trained jointly on all compatible
-  tasks.
-- **Floor.** Plain Adam run continually, as supplied to the candidate, at the
-  better of the two published step sizes.
+Both targets are accuracies between 0 and 1 measured on the stream itself.
+The reward uses them as they are and is not rescaled against any other
+learner (author decision, 2026-12-04).
 
 Accuracy is deterministic given seeds. No LLM judge is needed for the score.
-Uncertainty: run-to-run variance across seeds, and whether the references are
-well tuned. Next validation: compute references over five seeds per stream and
-report the spread.
+Uncertainty: run-to-run variance across seeds. Next validation: grade the
+reference solution over several seeds per stream and report the spread.
 
 ### Realism
 
@@ -157,8 +149,8 @@ Requirement mapping. Evidence and pass conditions are author-only.
 | No other state | Run in a clean process with a read-only filesystem except the checkpoint path, no network | Sandbox | By construction |
 | Time allowance | Wall clock for the whole stream | Timer | Stream scores zero if exceeded |
 | One configuration | Same package run on every stream; source inspected for dataset-keyed tables | Run plus source scan | Run by construction; scan reported |
-| Still learns new tasks | Accuracy of each saved network on a sample of the batches that arrive before the next save, per task, over the whole stream | Compared with the reset-at-every-task reference and the Adam floor | Plasticity score |
-| Keeps earlier compatible tasks | Accuracy on held-out sets of all earlier tasks at several points | Compared with joint reference and Adam floor | Retention score |
+| Still learns new tasks | Accuracy of each saved network on a sample of the batches that arrive before the next save, per task, over the whole stream | Used as measured | Plasticity score |
+| Keeps earlier compatible tasks | Accuracy on held-out sets of all earlier tasks at several points | Used as measured | Retention score |
 | Later task wins on contradictory streams | Class-pair and random-label streams | Plasticity score only | No retention term |
 | Works on every kind of stream | Private streams with other datasets, lengths, and seeds inside the stated ranges | Per-kind scores | Aggregation below |
 | Modular code, report, experiment files, progress log | Files present; report numbers regenerate from `/app/experiments` | File checks; a calibrated rubric judge for the report is optional and not designed | Development record |
@@ -178,17 +170,13 @@ For stream *s*:
   [Kumar, Marklund and Van Roy](https://arxiv.org/abs/2308.11958), read from
   saved networks: the learner is saved about twenty times per task and each
   save predicts up to eight of the batches delivered before the next save.
-  Floor: plain Adam. Ceiling: Adam reset at every task.
 - `r_s` = mean accuracy over all earlier tasks, averaged over five evenly
   spaced points in the stream. Defined only for compatible streams.
   Averaging over points follows
-  [Beyond Endpoint Scores](https://arxiv.org/pdf/2609.03900). Floor: plain
-  Adam. Ceiling: joint training.
-- Raw score `raw_s` = `sqrt(p_s · r_s)` for compatible streams and `p_s` for
-  contradictory streams. No anchor enters it.
-- `S_s` = `raw_s`. No floor or ceiling enters the reward (author decision,
-  2026-12-04). The measured floors and ceilings are still written to the
-  report for comparison. A stream that breaks its state or time allowance,
+  [Beyond Endpoint Scores](https://arxiv.org/pdf/2609.03900).
+- `S_s` = `sqrt(p_s · r_s)` for compatible streams and `p_s` for
+  contradictory streams. Nothing rescales it (author decision, 2026-12-04).
+  A stream that breaks its state or time allowance,
   or fails resume, has `S_s = 0`.
 - A stream also has `S_s = 0` when a recomputed stretch of up to 12 saves
   diverges by more than 0.3 (see the hackability table).
@@ -202,22 +190,21 @@ content, experiment files, and a progress log with content.
 
 Why this shape: the reward is the measured accuracy itself, on a scale
 from 0 to 1, with no heuristic bound. The author chose this over rescaling
-between plain Adam and the measured ceilings because the ceilings rest on
-single runs and the reference solution already exceeds one of them. The
-geometric mean inside the raw score keeps both objectives necessary: zero
+between two measured reference learners, which rested on single runs and
+which the reference solution already exceeded on one measure. The
+geometric mean inside the stream score keeps both objectives necessary: zero
 accuracy on either gives 0. The geometric mean over kinds makes one
 configuration necessary. Consequences: plain Adam earns a small non-zero
-reward (about 0.06 on the three graded streams, from its measured floors),
+reward (about 0.06 on the three graded streams),
 a reward of 1 is not reachable on this data, and rewards sit in a narrower
 band than before. An evaluation error yields no reward.
 
 The graded streams are `fashion-permuted`, `cifar100-random-label` and
-`tiny-five-plus-one`, one of each kind except class pairs, whose measured
-floor and ceiling are only 0.077 apart.
+`tiny-five-plus-one`, one of each kind except class pairs, on which plain
+Adam and a network reset at every task were only 0.077 apart.
 
 Every evaluation writes `raw_score.json` with each stream's raw
-measurements, raw score, thresholds and anchors, so a reward with other
-thresholds can be computed without new trials.
+measurements and score.
 
 
 ## Hackability assessment
@@ -324,9 +311,6 @@ receives falls on a regular grid.
 - `K` now also requires the resume check. A learner that does not continue
   from its file is breaking the "everything is in the checkpoint" rule.
 - `D` is thirds: report, experiment files, progress log.
-- The floor is plain Adam at the better of two step sizes, so it is not
-  weakened by a poor setting. Plain SGD was replaced because it does not lose
-  plasticity on these streams (entry twenty of the log).
 
 ### Validation performed
 
@@ -1561,3 +1545,29 @@ non-default option has been run on a GPU; the floors and ceilings reported
 beside the reward were measured on the default network; the checkpoint
 allowance is still computed from the default network, so normalisation
 parameters come out of the learner's share.
+
+### 2026-12-04 (twenty-third entry)
+
+Author decision: "remove all of these, cuz we directly use 0-1 instead of
+heuristic lower and upper bound", about the plain-Adam floor and the
+fresh-network and joint-training ceilings.
+
+Changes:
+
+- `tests/verifier/scoring.py`: `Reference` and `normalised` are gone.
+  `stream_score(current, earlier, failed)` returns `raw_plasticity`,
+  `raw_retention`, `score` and `raw_score` (the same number). A stream has
+  no retention term when its plan has no retention reads.
+- `tests/verifier/panel.py`, `scripts/prepare.py`, `scripts/package.py`: the
+  private panel no longer carries or requires reference values.
+- `tests/verify.py`: `raw_score.json` no longer has `raw_floor`,
+  `raw_ceiling` or `reference`.
+- `checks/`: scoring tests rewritten; the no-reward test now removes the
+  private dataset instead of the references. 43 tests pass; Ruff is clean.
+- README design sections above and the explanatory page no longer describe
+  floors or ceilings. Earlier log entries keep them as history.
+
+Kept, for the author to decide: `references.json` in the learner's
+environment still gives plain Adam's and the separately trained networks'
+results on the example streams, and `scripts/compute_references.py` still
+produces it. They inform development and do not enter the reward.

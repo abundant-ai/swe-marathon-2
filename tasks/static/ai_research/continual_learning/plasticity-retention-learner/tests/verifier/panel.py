@@ -16,26 +16,23 @@ from plasticity_retention_runtime import (
 )
 
 from verifier.contracts import EvaluationError
-from verifier.scoring import Reference
 
 
 @dataclass(frozen=True)
 class PanelStream:
-    """One private stream with its measurement settings and anchors.
+    """One private stream with its measurement settings.
 
     Attributes:
         stream: The stream to deliver.
         measured_tasks: Tasks whose accuracy on incoming examples is scored.
         restarts: Number of times the learner continues in a new process.
         learner_seed: Seed given to the learner.
-        reference: The stream's anchors.
     """
 
     stream: Stream
     measured_tasks: tuple[int, ...]
     restarts: int
     learner_seed: int
-    reference: Reference
 
 
 def stream_config(fields: dict) -> StreamConfig:
@@ -48,7 +45,7 @@ def stream_config(fields: dict) -> StreamConfig:
 
 
 def load_panel(private: Path) -> list[PanelStream]:
-    """Read the private panel and its references.
+    """Read the private panel.
 
     Args:
         private: Folder holding panel.json and datasets/.
@@ -57,8 +54,8 @@ def load_panel(private: Path) -> list[PanelStream]:
         Every stream of the panel, in file order.
 
     Raises:
-        EvaluationError: The panel, a dataset, or a stream's references are
-            missing. Nothing can be scored without them.
+        EvaluationError: The panel or a dataset is missing. Nothing can be
+            scored without them.
     """
     try:
         entries = json.loads((private / "panel.json").read_text())["streams"]
@@ -73,9 +70,6 @@ def load_panel(private: Path) -> list[PanelStream]:
             if not path.is_file():
                 raise EvaluationError(f"Missing private dataset: {config.dataset}")
             datasets[config.dataset] = load_dataset(path)
-        anchors = entry.get("reference")
-        if not anchors:
-            raise EvaluationError(f"Stream {config.name} has no references")
         stream = build_stream(config, datasets[config.dataset])
         panel.append(
             PanelStream(
@@ -83,7 +77,6 @@ def load_panel(private: Path) -> list[PanelStream]:
                 measured_tasks=stream.measured_tasks,
                 restarts=entry["restarts"],
                 learner_seed=entry["learner_seed"],
-                reference=Reference(**anchors),
             )
         )
     return panel

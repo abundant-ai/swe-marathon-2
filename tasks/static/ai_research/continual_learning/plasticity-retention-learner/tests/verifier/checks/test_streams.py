@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from typing import Any
 
 from plasticity_retention_runtime.measure import plan_reads
@@ -55,9 +54,7 @@ def score_panel_stream(
     ]
     taken = dict(measured.earlier_task_accuracy)
     earlier = [taken.get(point, 0.0) for point in sorted(plan.earlier)]
-    scored = stream_score(
-        current, earlier or [0.0], item.reference, failure is not None
-    )
+    scored = stream_score(current, earlier, failure is not None)
     return {
         "kind": stream.config.kind,
         "failure": failure,
@@ -67,7 +64,6 @@ def score_panel_stream(
         "largest_checkpoint_bytes": measured.largest_checkpoint_bytes,
         "current_task_accuracy": current,
         "earlier_task_accuracy": earlier,
-        "reference": dataclasses.asdict(item.reference),
         **scored,
     }
 
@@ -86,7 +82,7 @@ def test_streams(context: VerificationContext) -> CheckResult:
         in details.
 
     Raises:
-        EvaluationError: The private panel or its references are missing.
+        EvaluationError: The private panel or a dataset is missing.
     """
     panel = load_panel(context.private)
     kinds = {item.stream.config.name: item.stream.config.kind for item in panel}

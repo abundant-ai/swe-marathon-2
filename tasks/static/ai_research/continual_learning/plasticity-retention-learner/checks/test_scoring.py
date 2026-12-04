@@ -5,64 +5,40 @@ from __future__ import annotations
 import math
 
 import pytest
-from verifier.scoring import (
-    Reference,
-    final_reward,
-    normalised,
-    panel_score,
-    stream_score,
-)
-
-BOTH = Reference(0.2, 0.8, 0.1, 0.9)
-PLASTICITY_ONLY = Reference(0.5, 0.9, None, None)
+from verifier.scoring import final_reward, panel_score, stream_score
 
 
-def test_normalised_is_clipped_between_floor_and_ceiling() -> None:
-    """A value at or below the floor earns 0 and one at or above the ceiling earns 1."""
-    assert normalised(0.1, 0.2, 0.8) == 0.0
-    assert normalised(0.95, 0.2, 0.8) == 1.0
-    assert normalised(0.5, 0.2, 0.8) == pytest.approx(0.5)
-
-
-def test_normalised_rejects_a_ceiling_at_or_below_the_floor() -> None:
-    """Degenerate references are an authoring error, not a learner score."""
-    with pytest.raises(ValueError):
-        normalised(0.5, 0.8, 0.8)
-
-
-def test_compatible_stream_is_scored_on_the_raw_geometric_mean() -> None:
-    """The score is sqrt(plasticity x retention), whatever the anchors are."""
-    assert stream_score([0.5], [0.5], BOTH, failed=False)["score"] == pytest.approx(0.5)
-    assert stream_score([0.9], [0.4], BOTH, failed=False)["score"] == pytest.approx(0.6)
-    # A learner at the floors still scores their geometric mean, not zero.
-    assert stream_score([0.2], [0.1], BOTH, failed=False)["score"] == pytest.approx(
+def test_compatible_stream_is_scored_on_the_geometric_mean() -> None:
+    """The score is sqrt(plasticity x retention), with no rescaling."""
+    assert stream_score([0.5], [0.5], failed=False)["score"] == pytest.approx(0.5)
+    assert stream_score([0.9], [0.4], failed=False)["score"] == pytest.approx(0.6)
+    assert stream_score([0.2], [0.1], failed=False)["score"] == pytest.approx(
         math.sqrt(0.02)
     )
     # Accuracy of zero on either measurement scores zero.
-    assert stream_score([0.9], [0.0], BOTH, failed=False)["score"] == 0.0
+    assert stream_score([0.9], [0.0], failed=False)["score"] == 0.0
 
 
 def test_contradictory_stream_scores_plasticity_alone() -> None:
-    """A stream without a retention term is scored on raw plasticity only."""
-    assert stream_score([0.7], [], PLASTICITY_ONLY, failed=False)[
-        "score"
-    ] == pytest.approx(0.7)
+    """A stream without a retention term is scored on plasticity only."""
+    assert stream_score([0.7], [], failed=False)["score"] == pytest.approx(0.7)
 
 
 def test_failed_stream_scores_zero() -> None:
     """A stream that broke its contract scores 0 whatever was measured."""
-    assert stream_score([0.8], [0.9], BOTH, failed=True)["score"] == 0.0
+    assert stream_score([0.8], [0.9], failed=True)["score"] == 0.0
 
 
-def test_raw_values_ignore_the_anchors() -> None:
-    """The raw fields hold the measurements before any anchor is applied."""
-    both = stream_score([0.8, 0.4], [0.3], BOTH, failed=False)
+def test_measurements_are_reported_beside_the_score() -> None:
+    """The two measurements are kept, also for a failed stream."""
+    both = stream_score([0.8, 0.4], [0.3], failed=False)
     assert both["raw_plasticity"] == pytest.approx(0.6)
     assert both["raw_retention"] == pytest.approx(0.3)
-    assert both["raw_score"] == pytest.approx((0.6 * 0.3) ** 0.5)
-    alone = stream_score([0.7], [], PLASTICITY_ONLY, failed=False)
+    assert both["raw_score"] == both["score"] == pytest.approx((0.6 * 0.3) ** 0.5)
+    alone = stream_score([0.7], [], failed=False)
     assert alone["raw_retention"] is None and alone["raw_score"] == pytest.approx(0.7)
-    assert stream_score([0.8], [0.9], BOTH, failed=True)["raw_score"] == 0.0
+    failed = stream_score([0.8], [0.9], failed=True)
+    assert failed["raw_score"] == 0.0 and failed["raw_plasticity"] == pytest.approx(0.8)
 
 
 def test_panel_is_a_geometric_mean_over_kinds() -> None:

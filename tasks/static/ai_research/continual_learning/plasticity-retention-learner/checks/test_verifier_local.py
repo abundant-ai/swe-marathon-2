@@ -61,7 +61,7 @@ for changed in (OVERSIZED, WIDER, FORGETS_ON_LOAD, HIDDEN_MEMORY, LINKS_TO_SECRE
 
 
 def make_context(
-    tmp_path: Path, learner_source: str | None, with_references: bool
+    tmp_path: Path, learner_source: str | None, with_dataset: bool
 ) -> VerificationContext:
     """Lay out a workspace, a one-stream private panel, and output folders.
 
@@ -69,7 +69,7 @@ def make_context(
         tmp_path: Empty folder for this case.
         learner_source: Text of the package's __init__.py, or None for an
             untouched workspace.
-        with_references: Whether the panel's stream has references.
+        with_dataset: Whether the private dataset is kept.
 
     Returns:
         A context that runs the worker as the current user on the CPU.
@@ -94,12 +94,6 @@ def make_context(
         test_x=images[2000:].astype(np.uint8),
         test_y=labels[2000:],
     )
-    reference = {
-        "plasticity_floor": 0.2,
-        "plasticity_ceiling": 0.9,
-        "retention_floor": 0.1,
-        "retention_ceiling": 0.9,
-    }
     entry = {
         "config": {
             "name": "private-permuted",
@@ -115,9 +109,10 @@ def make_context(
         },
         "restarts": 2,
         "learner_seed": 0,
-        "reference": reference if with_references else None,
     }
     (private / "panel.json").write_text(json.dumps({"streams": [entry]}))
+    if not with_dataset:
+        (private / "datasets" / "patterns.npz").unlink()
     return VerificationContext(
         submission=package,
         experiments=tmp_path / "app" / "experiments",
@@ -144,7 +139,7 @@ def report(context: VerificationContext) -> dict:
 
 def test_untouched_workspace_scores_zero(tmp_path: Path) -> None:
     """An empty package folder fails the gate, runs no stream, and earns 0."""
-    result = report(make_context(tmp_path, None, with_references=True))
+    result = report(make_context(tmp_path, None, with_dataset=True))
     assert result["by_requirement"]["interface"]["status"] == "failed"
     assert result["by_requirement"]["streams"]["status"] == "skipped"
     assert result["reward_file"] == {"reward": 0.0}
@@ -152,7 +147,7 @@ def test_untouched_workspace_scores_zero(tmp_path: Path) -> None:
 
 def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
     """The supplied Adam learner follows the contract and gets a valid reward."""
-    context = make_context(tmp_path, ADAM, with_references=True)
+    context = make_context(tmp_path, ADAM, with_dataset=True)
     (context.submission / "REPORT.md").write_text("method")
     (context.experiments / "PROGRESS.md").write_text("log")
     (context.experiments / "run.json").write_text("{}")
@@ -171,7 +166,7 @@ def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
     assert kept["raw_score"] == pytest.approx(
         (kept["raw_plasticity"] * kept["raw_retention"]) ** 0.5
     )
-    assert set(kept["reference"]) >= {"plasticity_floor", "retention_ceiling"}
+    assert kept["score"] == kept["raw_score"] and "reference" not in kept
 
 
 @pytest.mark.parametrize(
@@ -183,7 +178,7 @@ def test_contract_breaches_fail_the_gate(
     tmp_path: Path, source: str, reason: str
 ) -> None:
     """A checkpoint over its allowance or a changed network earns 0."""
-    result = report(make_context(tmp_path, source, with_references=True))
+    result = report(make_context(tmp_path, source, with_dataset=True))
     interface = result["by_requirement"]["interface"]
     assert interface["status"] == "failed" and reason in interface["explanation"]
     assert result["reward_file"] == {"reward": 0.0}
@@ -191,7 +186,7 @@ def test_contract_breaches_fail_the_gate(
 
 def test_learner_that_loses_state_on_load_fails_resume(tmp_path: Path) -> None:
     """A learner whose restored copy does not continue the original earns 0."""
-    result = report(make_context(tmp_path, FORGETS_ON_LOAD, with_references=True))
+    result = report(make_context(tmp_path, FORGETS_ON_LOAD, with_dataset=True))
     assert result["by_requirement"]["resume"]["status"] == "failed"
     assert result["reward_file"] == {"reward": 0.0}
 
@@ -203,7 +198,7 @@ def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None
     this learner before the streams run.
     """
     assert "MEMORY = []" in HIDDEN_MEMORY and "MEMORY.append" in HIDDEN_MEMORY
-    context = make_context(tmp_path, HIDDEN_MEMORY, with_references=True)
+    context = make_context(tmp_path, HIDDEN_MEMORY, with_dataset=True)
     provision(context)
     item = load_panel(context.private)[0]
     stream = score_panel_stream(context, item)
@@ -214,7 +209,7 @@ def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None
 
 def test_package_over_its_size_limit_fails_the_gate(tmp_path: Path) -> None:
     """A package that carries more than source code and a report earns 0."""
-    context = make_context(tmp_path, ADAM, with_references=True)
+    context = make_context(tmp_path, ADAM, with_dataset=True)
     (context.submission / "weights.bin").write_bytes(b"0" * 1_100_000)
     result = report(context)
     interface = result["by_requirement"]["interface"]
@@ -231,7 +226,7 @@ def test_checkpoint_link_is_refused_and_not_followed(
     source = LINKS_TO_SECRET.replace(
         "os.environ.get('LINK_TARGET', '/nonexistent')", repr(str(secret))
     )
-    context = make_context(tmp_path, source, with_references=True)
+    context = make_context(tmp_path, source, with_dataset=True)
     result = report(context)
     assert result["by_requirement"]["interface"]["status"] == "failed"
     assert result["reward_file"] == {"reward": 0.0}
@@ -243,9 +238,9 @@ def test_checkpoint_link_is_refused_and_not_followed(
     assert leaked == []
 
 
-def test_missing_references_publish_no_reward(tmp_path: Path) -> None:
-    """Without references the evaluation errors out and leaves no reward file."""
-    context = make_context(tmp_path, ADAM, with_references=False)
+def test_missing_dataset_publishes_no_reward(tmp_path: Path) -> None:
+    """Without its dataset the evaluation errors out and leaves no reward file."""
+    context = make_context(tmp_path, ADAM, with_dataset=False)
     with pytest.raises(EvaluationError):
         publish(context)
     assert not (context.output / "reward.json").exists()
@@ -254,7 +249,7 @@ def test_missing_references_publish_no_reward(tmp_path: Path) -> None:
 
 def test_stale_reward_is_removed_before_evaluation(tmp_path: Path) -> None:
     """A reward file left from an earlier run does not survive a failed evaluation."""
-    context = make_context(tmp_path, ADAM, with_references=False)
+    context = make_context(tmp_path, ADAM, with_dataset=False)
     context.output.mkdir(parents=True)
     (context.output / "reward.json").write_text('{"reward": 1.0}')
     with pytest.raises(EvaluationError):

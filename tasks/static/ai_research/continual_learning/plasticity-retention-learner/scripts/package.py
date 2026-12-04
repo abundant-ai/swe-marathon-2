@@ -208,30 +208,26 @@ def assemble(target: Path, debug_minutes: int | None) -> None:
 
 
 def keep_measured_streams(target: Path, names: Sequence[str] = ()) -> list[str]:
-    """Reduce a bundle's private panel to the streams that have references.
+    """Reduce a bundle's private panel to a chosen part.
 
-    For runs made before every stream is measured, or on a chosen part of
-    the panel. Datasets that no remaining stream uses are removed from the
-    bundle.
+    Datasets that no remaining stream uses are removed from the bundle.
 
     Args:
         target: An assembled bundle.
-        names: Streams to keep; empty keeps every stream with references.
+        names: Streams to keep; empty keeps every stream.
 
     Returns:
         Names of the streams kept.
 
     Raises:
-        ValueError: No stream is left, or a named stream has no references.
+        ValueError: A named stream is not in the panel.
     """
     path = target / "tests" / "private" / "panel.json"
-    kept = [e for e in json.loads(path.read_text())["streams"] if e.get("reference")]
+    kept = json.loads(path.read_text())["streams"]
     if names:
         kept = [e for e in kept if e["config"]["name"] in names]
         if len(kept) != len(set(names)):
-            raise ValueError("A named private stream has no references")
-    if not kept:
-        raise ValueError("No private stream has references yet")
+            raise ValueError("A named private stream is not in the panel")
     path.write_text(json.dumps({"streams": kept}, indent=2))
     used = {entry["config"]["dataset"] for entry in kept}
     for archive in (target / "tests" / "private" / "datasets").glob("*.npz"):
@@ -247,13 +243,13 @@ def main() -> int:
     parser.add_argument(
         "--measured-only",
         action="store_true",
-        help="Keep only the private streams that already have references.",
+        help="Kept for older commands; every private stream is kept.",
     )
     parser.add_argument(
         "--private-streams",
         nargs="*",
         default=[],
-        help="Keep only these private streams; they must have references.",
+        help="Keep only these private streams.",
     )
     parser.add_argument(
         "--references",

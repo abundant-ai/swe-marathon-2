@@ -130,13 +130,11 @@ def publish(context: VerificationContext) -> int:
         {
             "raw_score": result.metrics["raw_score"],
             "definition": (
-                "Before any anchor: geometric mean over stream kinds of the mean "
-                "stream raw score; a stream's raw score is sqrt(raw_plasticity x "
-                "raw_retention), or raw_plasticity when it has no retention term, "
-                "and 0 when the stream or the gate failed. The reward uses the raw "
-                "score as it is: a stream's score equals its raw score, and "
-                "raw_floor, raw_ceiling and 'reference' are reported for "
-                "comparison only."
+                "Geometric mean over stream kinds of the mean stream score; a "
+                "stream's score is sqrt(raw_plasticity x raw_retention), or "
+                "raw_plasticity when it has no retention term, and 0 when the "
+                "stream or the gate failed. Nothing is rescaled against another "
+                "learner."
             ),
             "gate": result.metrics["gate"],
             "development_record": result.metrics["development_record"],
@@ -149,10 +147,7 @@ def publish(context: VerificationContext) -> int:
                         "raw_plasticity",
                         "raw_retention",
                         "raw_score",
-                        "raw_floor",
-                        "raw_ceiling",
                         "score",
-                        "reference",
                     )
                 }
                 for name, values in streams.items()
