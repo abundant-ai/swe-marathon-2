@@ -1,11 +1,11 @@
 """Package the task as the flat bundle that is uploaded, and print its content hash.
 
-Usage: python3 -I package.py [--output DIR]
+Usage: python3 -I package.py --private-dir PRIVATE [--output DIR]
 
 The graded cases are built once, before packaging, with
-    PY tests/grader/casegen.py tests/private/seed.key tests/private
+    PY tests/grader/casegen.py PRIVATE/seed.key PRIVATE
 (PY: Python 3.12 with duckdb 1.5.6), which writes cases.json, schemas.json, gold.json, answers.json, stats.json and
-build.json into tests/private/ (git-ignored, like the key). This script refuses to package unless build.json says the
+build.json into PRIVATE, outside this task directory. This script refuses to package unless build.json says the
 cases were built from this key and from the builder sources exactly as they are now.
 
 The bundle holds only what Harbor and the two images read: task.toml, instruction.md, environment/, tests/ (with
@@ -45,18 +45,18 @@ def _sha(data):
 def check_cases(private, grader):
     key = private / "seed.key"
     if not key.is_file():
-        raise SystemExit("missing tests/private/seed.key")
+        raise SystemExit("missing private seed.key")
     text = key.read_text()
     if not re.fullmatch(r"[0-9a-f]{64}\n?", text):
-        raise SystemExit("tests/private/seed.key must hold 64 hex digits")
+        raise SystemExit("private seed.key must hold 64 hex digits")
     rec_path = private / "build.json"
     if not rec_path.is_file():
         raise SystemExit(
-            "no case build in tests/private/ (run tests/grader/casegen.py first)"
+            "no case build in the private input directory (run casegen.py first)"
         )
     rec = json.loads(rec_path.read_text())
     if rec.get("key_sha256") != _sha(text.strip().encode()):
-        raise SystemExit("the cases in tests/private/ were built from another key")
+        raise SystemExit("the private cases were built from another key")
     now = {p.name: _sha(p.read_bytes()) for p in sorted(grader.glob("*.py"))}
     if rec.get("sources") != now:
         changed = sorted(
@@ -70,14 +70,16 @@ def check_cases(private, grader):
         raise SystemExit("build.json is incomplete")
     for name, digest in rec.get("outputs", {}).items():
         if _sha((private / name).read_bytes()) != digest:
-            raise SystemExit("tests/private/%s changed after the build" % name)
+            raise SystemExit("private input %s changed after the build" % name)
     for name in (*SHIPPED_CASES, "answers.json"):
         if name not in rec.get("outputs", {}):
             raise SystemExit("build.json does not list %s" % name)
 
 
-def collect():
-    private = TASK_ROOT / "tests" / "private"
+def collect(private):
+    private = Path(private).resolve()
+    if private.is_relative_to(TASK_ROOT.resolve()):
+        raise SystemExit("private case inputs must be outside the task directory")
     grader = TASK_ROOT / "tests" / "grader"
     check_cases(private, grader)
     for name in SHARED:
@@ -103,21 +105,24 @@ def collect():
                 continue
             if path.is_symlink():
                 raise SystemExit("%s is a link; the bundle holds files only" % rel)
-            if rel.parts[:2] == ("tests", "private") and rel.name not in SHIPPED_CASES:
+            if rel.parts[:2] == ("tests", "private"):
                 continue
             if rel.parts[:2] == ("solution", "build"):
                 continue
             if path.is_file():
                 content[rel.as_posix()] = path.read_bytes()
+    for name in SHIPPED_CASES:
+        content["tests/private/" + name] = (private / name).read_bytes()
     content["solution/build/answers.json"] = (private / "answers.json").read_bytes()
     return dict(sorted(content.items()))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--private-dir", type=Path, required=True)
     ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "dist")
     a = ap.parse_args()
-    content = collect()
+    content = collect(a.private_dir)
     slug = re.search(
         r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE
     ).group(1)

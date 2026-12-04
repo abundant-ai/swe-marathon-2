@@ -31,7 +31,7 @@ satisfy every constraint and assertion, and one survivor left alive fails the wh
 | `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT; `peg_parser.md` left out and seven passages on five pages reworded, listed in the development log); `sample/` (12 schemas over 4 domains with fixtures and 120 references); the collection step `collect/collect.py` |
 | `solution/` | `witness/` (the reference program: a 5 s search, plus a lookup of `answers.json`) and `solve.sh`, which installs the program with the reference databases from `build/answers.json` (bundle only) |
 | `tests/` | The separate checking image: `Dockerfile` (copies the case files and checks them), `grader/` (generators, rules, search, single-edit walk, hand-written near misses `nearmiss.py`, case builder, runner, scorer), `test.sh` |
-| `tests/private/` | Not committed. `seed.key` (the private key, backed up outside the repository) and the case build: `cases.json`, `schemas.json` and `gold.json` ship in the bundle's `tests/private/`, `answers.json` in its `solution/build/`; `stats.json` and `build.json` stay here |
+| External private case directory | Holds `seed.key` and the case build outside this task. Only `cases.json`, `schemas.json` and `gold.json` enter the bundle's `tests/private/`, and `answers.json` enters `solution/build/`. The seed, statistics and build receipt stay private. |
 | `checks/` | Development checks: hand-built grader cases (`test_grader.py`), the maintainer checker (`check.py`) against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the generic program at 2, 5 and 12 s that the build is held to (`baselines/`), the word and size scan (`words.py`, which also scans the docs for benchmark, evaluation, eval, graded run and test harness) |
 | `scripts/` | `package.py` (the upload bundle), `local_dev.py` (small local builds, scoring without the image, and the yield readout of a build), `measure.py` (the lines a build must meet) |
 
@@ -93,7 +93,10 @@ satisfy every constraint and assertion, and one survivor left alive fails the wh
 
 The cases are built once, on a large machine, before packaging:
 
-    PY tests/grader/casegen.py tests/private/seed.key tests/private
+    PY tests/grader/casegen.py PRIVATE/seed.key PRIVATE
+    PY scripts/package.py --private-dir PRIVATE --output BUNDLES
+
+`PRIVATE` and `BUNDLES` are directories outside this task and the public checkout.
 
 (PY: Python 3.12 with duckdb 1.5.6). The checking image copies `cases.json`, `schemas.json` and `gold.json` and, at
 image build, re-checks on its own DuckDB that every reference's databases are valid and expose its whole pool
@@ -312,14 +315,14 @@ Nothing is uploaded until steps 0-2 hold; each needs a machine with 16 or more c
    (the v2 entry of the development log explains why the filter and the certification pull against each other), and
    the pilot is repeated. With 20 candidates a family a single family's share is coarse; the share over all families
    is the reading.
-1. **Graded build** with the real key (about 17 CPU-hours: `PY tests/grader/casegen.py tests/private/seed.key
-   tests/private`), then `PY scripts/local_dev.py yield tests/private --full 250` for its per-family selection (a
+1. **Graded build** with the real key (about 17 CPU-hours: `PY tests/grader/casegen.py PRIVATE/seed.key
+   PRIVATE`), then `PY scripts/local_dev.py yield PRIVATE --full 250` for its per-family selection (a
    family with no reference is dropped by the renormalisation rule).
-2. **Difficulty lines:** `PY scripts/measure.py tests/private WORK` on that build. Upload only if the generic program
+2. **Difficulty lines:** `PY scripts/measure.py PRIVATE WORK` on that build. Upload only if the generic program
    at 2 s and at 5 s reads 0.40 or lower, the stubs read 0, the reference 1.0, and the weakest generic program reads
    above 0 with at least 80% of references valid. Above 0.40 the build is not uploaded and the difficulty lever
    changes (more members per pool to pack into the two databases, not more candidate sources).
-3. A hygiene review of the final bytes by someone who did not write them; `package.py`; reference and no-op runs on
+3. A hygiene review of the final bytes by someone who did not write them; `package.py --private-dir PRIVATE --output BUNDLES`; reference and no-op runs on
    the platform (2 each) with artifact-transfer warnings read; the platform's pre-trial review of that exact version
    before any model run.
 
@@ -469,3 +472,7 @@ All 37 shared rule definitions matched the checker. Linux process cleanup still 
 Moved the executable checker to `checks/check.py` for maintainer use. The agent image no longer includes it,
 and the packaged task excludes `checks/`. The instructions specify the load orders and validity rules. The source
 comparison still covers all 37 shared definitions. The Forge §14 native image check remains pending.
+
+### 2026-12-04: external build inputs
+
+- Packaging requires an explicit private directory outside the task. It copies only the three checked case files into the grading bundle and the reference answers into the solution, excluding the key, statistics, build receipt and maintainer checker. Author and independent synthetic checks verified these boundaries, including stale task-local files and tampered inputs. Native image checks remain pending.
