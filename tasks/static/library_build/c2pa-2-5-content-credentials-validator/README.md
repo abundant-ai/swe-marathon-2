@@ -155,7 +155,8 @@ seconds (a margin for machine load) and enforces the memory limit as an address-
     97. The one box difference (`f1_alg/nowhere`) came from the class text, which did not say that the claim's hashed
     URIs carry no `alg`; the reader named the expected report's reading as the alternative.
   - F3 and F4: the first reading (78 classes, before the version 2 changes) agreed on codes for 76 classes strictly and
-    78 option by option. Its differences were gaps in the class text (unstated labels, claim order, which assertion was
+    78 option by option, on boxes for 40 of 47 F3 and 30 of 31 F4 classes, on deltas for 28 of 31 F4 classes, and on
+    states for all 78. Its differences were gaps in the class text (unstated labels, claim order, which assertion was
     altered, which dense defect was drawn), and its F4 deltas no longer applied once stored results came from the
     ingest model. The 7 F3 classes that differed and all 31 F4 classes were read again on pinned instances (exact
     labels, claim order and stored ingredient results given): 38 of 38 on every entry with its url, every delta, every
