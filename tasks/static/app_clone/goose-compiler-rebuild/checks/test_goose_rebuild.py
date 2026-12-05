@@ -2105,6 +2105,73 @@ def test_v15_unreadable_snapshots_retention_ceiling_operations_and_the_third_dra
     assert "--require-operations" in (STEP / "tests" / "Dockerfile").read_text()
 
 
+def test_v16_snapshot_by_lstat_recording_faults_and_stronger_witnesses(
+    tmp_path: Path,
+) -> None:
+    """The format snapshot walks by scandir and lstat (never os.walk, whose DirEntry.is_dir can hide
+    a directory on EIO) and keeps nested entries; a runner setup fault in any draw of the original
+    invalidates the recording instead of dropping the case; the operation witnesses refuse plain
+    text for JSON diagnostics, zero-check or partly malformed reports, unchanged or failed stdin
+    formatting, and a `.` target with no Goose file."""
+    tree = tmp_path / "tree"
+    (tree / "a" / "b").mkdir(parents=True)
+    (tree / "a" / "b" / "x.goose").write_text("fn main() {}\n")
+    (tree / "a" / "link").symlink_to("b")
+    stand_in = tmp_path / "goose"
+    stand_in.write_text("#!/bin/sh\necho ok\n")
+    stand_in.chmod(0o755)
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from verifier import recorder, runcases
+        def no_walk(*args, **kwargs):
+            raise AssertionError("os.walk used")
+        runcases.os.walk = no_walk
+        shot = runcases.snapshot(__import__("pathlib").Path({str(tree)!r}))
+        faults = []
+        for draw in (1, 2, 3):
+            calls = []
+            def fake(program, case, **kwargs):
+                calls.append(1)
+                if len(calls) == draw:
+                    return {{"exit": None, "stdout": None, "error": "workspace: EIO", "setup": True,
+                            "seconds": 0.0, "cpu": 0.0}}
+                return {{"exit": 0, "stdout": b"ok\\n", "seconds": 0.01, "cpu": 0.01, "stderr": b""}}
+            recorder.run_case = fake
+            try:
+                recorder.record({str(stand_in)!r}, [{{"id": "P1", "argv": ["run", "main.goose"],
+                                                "files": {{"main.goose": "fn main() {{}}\\n"}}, "stdin": None}}])
+                faults.append("published")
+            except recorder.RecordingFault as exc:
+                faults.append(str(exc))
+        ops = dict(recorder.REQUIRED_OPERATIONS)
+        check = {{"argv": ["check", "main.goose", "--diagnostics", "json"], "files": {{}}}}
+        bce = {{"argv": ["check", "main.goose", "--bce-lines"], "files": {{}}}}
+        fmt = {{"argv": ["format"], "files": {{}}, "stdin": "fn  main() {{}}\\n"}}
+        dot = {{"argv": ["format", "--check", "."], "files": {{"notes.txt": "x"}}}}
+        good_json = json.dumps([{{"severity": "error", "message": "m"}}])
+        print(json.dumps([
+            sorted(shot), faults,
+            ops["a check with JSON diagnostics"](check, {{"exit": 1, "stdout": "main.goose:1: error: m"}}),
+            ops["a check with JSON diagnostics"](check, {{"exit": 1, "stdout": good_json}}),
+            ops["a check report that takes analysis"](bce, {{"exit": 0, "stdout": "", "report": "bce-line: lib.goose:3: 0 elided, 0 kept\\n"}}),
+            ops["a check report that takes analysis"](bce, {{"exit": 0, "stdout": "", "report": "bce-line: main.goose:3: 1 elided, 1 kept\\nbce-line: junk\\n"}}),
+            ops["a check report that takes analysis"](bce, {{"exit": 0, "stdout": "", "report": "bce-line: main.goose:3: 1 elided, 1 kept\\n"}}),
+            ops["formatting standard input"](fmt, {{"exit": 0, "stdout": "fn  main() {{}}\\n"}}),
+            ops["formatting standard input"](fmt, {{"exit": 2, "stdout": "fn main() {{}}\\n"}}),
+            ops["formatting standard input"](fmt, {{"exit": 0, "stdout": "fn main() {{}}\\n"}}),
+            ops["format --check on files that are there"](dot, {{"exit": 0, "stdout": ""}}),
+        ]))
+    """)
+    )
+    shot, faults, *witness = out
+    assert shot == [".", "a", "a/b", "a/b/x.goose", "a/link"], shot
+    assert all(fault.startswith("P1: workspace") for fault in faults), faults
+    assert witness == [False, True, False, False, True, False, False, True, False], (
+        witness
+    )
+
+
 def test_a_report_is_read_from_the_whole_of_standard_error_and_bounded(tmp_path):
     script = textwrap.dedent("""\
         case "$1" in

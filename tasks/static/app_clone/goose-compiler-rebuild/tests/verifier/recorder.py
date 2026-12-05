@@ -77,6 +77,18 @@ PERTURBED_ENV = {
 }
 
 
+class RecordingFault(Exception):
+    """A run of the original could not be observed (the runner's own setup failed): no recording may
+    be published from what was seen, however many other cases recorded well."""
+
+
+def observed(case_id: str, got: dict) -> dict:
+    """`got`, unless the runner's own setup failed for it (run_case's "setup")."""
+    if got.get("setup"):
+        raise RecordingFault(f"{case_id}: {got.get('error')}")
+    return got
+
+
 def key(output: dict) -> tuple:
     """What a recorded answer is compared by: standard output, exit code and report ("" where it has none)."""
     return output["stdout"], output["exit"], output.get("report", "")
@@ -127,10 +139,13 @@ def settle(program: str, case: dict, plan: dict) -> tuple[dict | None, str]:
     """
     files = dict(case["files"])
     for name in plan.get("formatted", []):
-        got = run_case(
-            [program],
-            {"files": {}, "argv": ["format", "-"], "stdin": files[name]},
-            keep_stderr=True,
+        got = observed(
+            case["id"],
+            run_case(
+                [program],
+                {"files": {}, "argv": ["format", "-"], "stdin": files[name]},
+                keep_stderr=True,
+            ),
         )
         if got["exit"] == 0 and not crashed(got):
             files[name] = got["stdout"].decode(*ENCODING)
@@ -138,8 +153,9 @@ def settle(program: str, case: dict, plan: dict) -> tuple[dict | None, str]:
     options = [files] + plan.get("variants", [])
     if len(options) == 1:
         return case, "as generated"
-    runs = lambda chosen: run_case(
-        [program], dict(case, files=chosen), keep_stderr=True
+    runs = lambda chosen: observed(
+        case["id"],
+        run_case([program], dict(case, files=chosen), keep_stderr=True),
     )
     if plan.get("want") == "diagnostics":
         for index, chosen in enumerate(options):
@@ -434,8 +450,35 @@ def retention(cases: list[dict], kept: list[dict]) -> tuple[dict, list[str]]:
 
 
 def nontrivial_report(answer: dict) -> bool:
-    """A recorded --bce-lines report with a line that takes analysis (bce_free says it does not)."""
-    return bool(bce_rows(answer.get("report", ""))) and not bce_free(answer)
+    """A recorded --bce-lines report every line of which parses, that counts some check, and that
+    takes analysis (bce_free says it does not)."""
+    text = answer.get("report", "")
+    rows = bce_rows(text)
+    return (
+        bool(rows)
+        and len(rows) == len(text.splitlines())
+        and any(elided + kept > 0 for _, _, elided, kept in rows)
+        and not bce_free(answer)
+    )
+
+
+def json_diagnostics(stdout: str) -> bool:
+    """Whether standard output is exactly a non-empty JSON array of diagnostics (objects with a
+    severity and a message)."""
+    try:
+        found = json.loads(stdout)
+    except ValueError:
+        return False
+    return (
+        isinstance(found, list)
+        and bool(found)
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("severity"), str)
+            and isinstance(item.get("message"), str)
+            for item in found
+        )
+    )
 
 
 def _ran(case: dict) -> bool:
@@ -443,11 +486,13 @@ def _ran(case: dict) -> bool:
 
 
 def _present(case: dict) -> bool:
-    """Whether a `format --check` case's target is among its files: `.`, a file, or a directory."""
+    """Whether a `format --check` case's target reaches a Goose file among its files: `.` with one
+    anywhere, a .goose file named, or a directory holding one."""
     target = case["argv"][-1].rstrip("/")
-    return target == "." or any(
-        name == target or name.startswith(target + "/") for name in case["files"]
-    )
+    sources = [name for name in case["files"] if name.endswith(".goose")]
+    if target == ".":
+        return bool(sources)
+    return any(name == target or name.startswith(target + "/") for name in sources)
 
 
 # What the brief requires, as a kept case and its recorded answer show it, whatever the case is labelled: the
@@ -467,7 +512,7 @@ REQUIRED_OPERATIONS = (
         lambda case, answer: (
             case["argv"][0] == "check"
             and "json" in case["argv"]
-            and answer["stdout"].strip() not in ("", "[]")
+            and json_diagnostics(answer["stdout"])
         ),
     ),
     (
@@ -490,6 +535,9 @@ REQUIRED_OPERATIONS = (
             case["argv"][0] == "format"
             and "--check" not in case["argv"]
             and case.get("stdin") is not None
+            and answer["exit"] == 0
+            and bool(answer["stdout"].strip())
+            and answer["stdout"] != case["stdin"]
         ),
     ),
     (
@@ -637,7 +685,8 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
             report["dropped"].setdefault(how, []).append(case["id"])
             continue
         first, second = (
-            run_case([program], settled, keep_stderr=True) for _ in range(2)
+            observed(case["id"], run_case([program], settled, keep_stderr=True))
+            for _ in range(2)
         )
         report["seconds"][case["id"]] = [first["seconds"], second["seconds"]]
         report["cpu"][case["id"]] = [first["cpu"], second["cpu"]]
@@ -668,12 +717,15 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
         ):
             report["slow"].append(case["id"])
         else:
-            third = run_case(
-                [elsewhere],
-                settled,
-                keep_stderr=True,
-                env=PERTURBED_ENV,
-                preexec=perturbed_limits,
+            third = observed(
+                case["id"],
+                run_case(
+                    [elsewhere],
+                    settled,
+                    keep_stderr=True,
+                    env=PERTURBED_ENV,
+                    preexec=perturbed_limits,
+                ),
             )
             if third.get("files_changed"):
                 report["wrote"].append(case["id"])
@@ -706,7 +758,12 @@ def main() -> None:
         sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
     )
     cases = json.loads(Path(cases_path).read_text(encoding="utf-8"))["cases"]
-    kept, outputs, report = record(program, cases)
+    try:
+        kept, outputs, report = record(program, cases)
+    except (
+        RecordingFault
+    ) as fault:  # never published: neither a drop nor an unsteady case
+        raise SystemExit(f"the recording could not be made: {fault}") from fault
     clear_workspace()
     if (
         len(report["unsteady"]) > 0.15 * len(cases)
