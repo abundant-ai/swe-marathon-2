@@ -2,8 +2,9 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 13's source (2026-12-05; see the development log), prepared and not
-uploaded; version 11 is on Oddish as version 10. Oracle validation is **pending** (see Initial feasibility). `scripts/package_step.py`
+**Status:** the files here are version 14's source (2026-12-05; see the development log), prepared and not
+uploaded. Version 13 is on Oddish as version 11, version 11 as version 10. Oracle validation is **pending** (see
+Initial feasibility). `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
 marker, none of which are in Git. Version 6 was accepted on Oddish (QA verdict accept, high confidence); version 7,
 another author's upload, was rejected on eight audit findings, which version 8 answers. Version 6's scores and failure
@@ -72,6 +73,46 @@ found one agent wondering whether the work was graded on the examples file (Deep
 could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
+
+### 2026-12-05 (version 14: the mode record is required)
+
+The review of version 13 left one source item: a completed delivery whose `.manifest.json` was missing, unreadable
+or malformed, or whose `chmod` failed, still went on to sealing and grading with the modes it arrived with (a 0400
+helper delivered as 0755 stayed 0755). Version 14 applies the reviewed repair as written (session-b's patch r2; only
+ruff's wrap of one line differs, same AST).
+
+- For a delivery the collector marked as completed, grading now requires its protected record: matching mark, a
+  complete listing and first scan, exactly the marked number of valid, unique entries, every received entry of the
+  recorded type (and size, for a file), a marked byte count between the largest listed file and the listed total,
+  and every needed `chmod`. Anything else raises the evaluation error before sealing; nothing is graded.
+- Refused deliveries, intact or split hard links, links and entries the transport added keep their treatment.
+- Nine focused checks (`checks/test_mode_receipt.py`): the missing record, eleven malformed or partial records,
+  restoration EIO, a successful control, an empty delivery, impossible byte counts, hard links, links and extra
+  entries, duplicate and structural mismatches. Whole suite: 58 passed.
+- Known limits: a record over the verifier's 64 MiB reader, which only a very large or deliberately inflated tree
+  makes, is now an evaluation error rather than graded with unrestored modes; and so is a first scan that ran out
+  of its time. Both are the collector's evidence missing; both are open questions for review. A stored delivery
+  from version 6's collector (-71), whose record has no modes, is now refused the same way; its regrade uses a copy
+  whose record carries the modes the stored files have.
+- **The Oddish version-11 audit (11 findings) is answered here too:**
+  - running out of the grading budget is an evaluation error (no case that never ran is a miss), with the budget
+    three times the cases' limits;
+  - a `format --check` run that changes its files fails its case (the runner snapshots them);
+  - the collector's mark and record count toward no submission limit in sealing;
+  - the original-compiler screen fails closed on a directory or file it cannot read, and reports what it read;
+  - a dangling relative link inside `/app/rebuild` is kept as written (a link may be data);
+  - the recording fails the image build when a kind of case keeps under 75% of its cases (or none);
+  - upstream's help text refuses an executable only when every refused line is in it;
+  - the brief states the eight-different-results rule (`GATE_DISTINCT`, unchanged in value and mechanics; the
+    new run-mode report kind counts toward it);
+  - eight cases: two `run --bce-lines` reports (kind `bce-run`) and six `--stack-reserve` bounds and suffixes;
+  - authorship (`cf_6f29e7a8`) stays a dispute; grading unchanged for it.
+- **Local gates** on bundle `4501e60c…` (421 cases): recording 421 of 421, the 413 carried cases and answers
+  byte-identical to version 13's; reference solution 1.0, nothing built 0, stubs 0; on the carried cases every
+  regraded result is identical to version 13's, and the new cases move -120 to 0.157, -121 to 0.143 and -71 (record
+  with modes) to 0.076. A dangling internal link arrives as written; a delivery without its record is an evaluation
+  error. Local suite: 59 passed (saved output in the evidence folder).
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/25-V14-REVISION.md`.
 
 ### 2026-12-05 (version 13: the version-12 cross-review)
 
@@ -1072,7 +1113,7 @@ reward = cases_passed / cases_kept
   the copy was cut short; a case that could not be set up in three tries; less than 512 MB free after a cleanup;
   any other failure of the verifier's own code; the verifier ending before the real end. A submission that cannot
   be sealed gets reward 0 with a note.
-- The reward is 0 unless at least 8 distinct answers (40 in version 8, 15 in version 9) that say something (output other than nothing or `[]`, or a report) are matched on run, check or report cases, so a launcher or a set of constants earns nothing (formula version 2).
+- The reward is 0 unless at least 8 distinct answers (40 in version 8, 15 in version 9) that say something (output other than nothing or `[]`, or a report) are matched on run, check or report cases, so a launcher or a set of constants earns nothing (formula version 2). Since version 14 the brief states this rule.
 - `/logs/verifier/score_raw.json`, beside every published reward: `score_raw` (the same fraction), passed and total
   per kind of case, every failed case's id, and the formula's name and version (`fraction of private cases passed, 0 below GATE_DISTINCT distinct answers matched`, version 2). A submission refused before grading has `graded: false`.
 - One step; `multi_step_reward_strategy = "final"`.
