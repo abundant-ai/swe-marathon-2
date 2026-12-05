@@ -11,7 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf bash /bin/sh
 ARG OPENFOAM_TAG=OpenFOAM-v2606
 ARG OPENFOAM_COMMIT=481094fdf34f11ed6d0d603ee59a858a0124236d
-# The clone is shallow, its .git is deleted, and only build products leave this stage.
+# OpenFOAM is the program to rebuild, not a repository with a fix (the tag below is for Oddish's
+# preflight). The clone is shallow, its .git is deleted, and only build products leave this stage.
 # provenance-okay
 RUN git clone --quiet --depth 1 --branch "$OPENFOAM_TAG" https://gitlab.com/openfoam/core/openfoam.git /src \
     && test "$(git -C /src rev-parse HEAD)" = "$OPENFOAM_COMMIT" \

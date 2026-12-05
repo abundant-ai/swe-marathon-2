@@ -238,7 +238,7 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
             continue
         if rel not in before:
             checks["files"].fail(rel, "written, but not by OpenFOAM")
-        elif not _same(os.path.join(run.root, rel), os.path.join(run.before, rel)):
+        elif not _same(run.root, run.before, rel):
             checks["files"].fail(rel, "changed, but not by OpenFOAM")
     removed = before - set(after)
     if removed != rec.removed:
@@ -251,7 +251,7 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
             checks["files"].fail(rel, "missing")
             checks[f"file {rel}"].fail(rel, "missing")
             continue
-        if not _regular(got):
+        if not _regular(run.root, rel):
             checks["files"].fail(rel, "not a regular file")
             checks[f"file {rel}"].fail(rel, "not a regular file")
             continue
@@ -262,18 +262,25 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
     return checks
 
 
-def _regular(path):
-    """A regular file, not a link to one: the verifier reads as root and follows no link."""
+def _regular(root, rel):
+    """A regular file, reached without a link on the way: the verifier reads as root and
+    follows no link, in the file's name or in the folders above it."""
+    path = root
+    for part in rel.split("/"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            return False
     return stat.S_ISREG(os.lstat(path).st_mode)
 
 
-def _same(a, b):
-    """a (written by the program) is still b (the input as set up)."""
+def _same(root, before, rel):
+    """rel under root (written by the program) is still rel under before (the input as set up)."""
+    a, b = os.path.join(root, rel), os.path.join(before, rel)
     if os.path.islink(a) or os.path.islink(b):
         return (
             os.path.islink(a) and os.path.islink(b) and os.readlink(a) == os.readlink(b)
         )
-    if not _regular(a) or os.path.getsize(a) != os.path.getsize(b):
+    if not _regular(root, rel) or os.path.getsize(a) != os.path.getsize(b):
         return False
     with open(a, "rb") as f, open(b, "rb") as g:
         return f.read() == g.read()
