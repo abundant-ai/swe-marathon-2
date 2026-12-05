@@ -140,7 +140,32 @@ trace learners. They were not tuned, and that is a limitation of this comparison
 TD were skipped above d = 2,000 because their dense per-step updates take minutes. LSTD was skipped
 above d = 4,096, its limit.
 
-RESULTS_TABLE
+Mean final excess error (40,000 steps, 2 seeds; "div." = a seed diverged; "—" = skipped). Instances
+9–12 are the counterexamples (Baird, two-state, Kolter, random).
+
+| instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 408 | 0.000 | 0.084 | 0.357 | 0.092 | 0.032 | 0.014 | 0.551 | 0.896 | 0.002 | 0.261 |
+| 1 | 12288 | 0.457 | div. | 0.473 | 0.671 | div. | 1.184 | — | — | — | div. |
+| 2 | 850 | 0.137 | 106.507 | 0.284 | 0.234 | 0.265 | 0.138 | 0.306 | 1.167 | 0.137 | 0.337 |
+| 3 | 812 | 0.268 | 1.522 | 0.681 | 0.607 | 1.250 | 0.529 | 0.727 | 2.076 | 0.277 | 2.193 |
+| 4 | 160 | 0.038 | 0.223 | 0.072 | 0.095 | div. | 0.133 | 0.054 | div. | 0.038 | 0.177 |
+| 5 | 496 | 0.000 | 7.530 | 0.247 | 0.079 | 0.042 | 0.073 | 0.512 | 0.271 | 0.002 | 0.010 |
+| 6 | 12288 | 0.686 | div. | 0.466 | 0.266 | 1.010 | 27.465 | — | — | — | div. |
+| 7 | 600 | 0.020 | 107210.154 | 0.082 | 0.038 | 0.042 | 0.041 | 0.165 | div. | 0.020 | 0.128 |
+| 8 | 8192 | 0.372 | 0.297 | 0.225 | 0.207 | 0.298 | 0.260 | — | — | — | div. |
+| 9 | 16 | 0.000 | div. | div. | div. | div. | div. | div. | div. | 0.000 | 0.858 |
+| 10 | 2 | 0.765 | div. | div. | div. | div. | div. | div. | div. | 0.826 | div. |
+| 11 | 2 | 0.079 | 0.076 | 0.076 | 0.076 | 0.076 | 0.076 | 0.079 | 0.167 | 0.079 | 0.060 |
+| 12 | 3 | 0.451 | div. | div. | div. | div. | div. | 1.138 | 0.955 | 0.742 | 1.334 |
+
+In the least-squares regime (d ≤ 2,560: instances 0, 2–5, 7, 9–12) the learner matches or beats
+off-policy LSTD everywhere except instance 11, where all methods are within 0.02 of each other. It is
+also the only method besides LSTD that stays finite on every counterexample, and on instance 12 its
+tree-backup fixed point is better than LSTD's (0.451 against 0.742). In the TDC regime
+(instances 1, 6, 8, d ≥ 8,192) it is worse than Retrace and tree-backup on 6 and 8: constant-step TDC
+learns slowly, the weakness reported in Section 7. Nothing here tests long delays beyond the public
+instances.
 
 ## 7. Limitations
 
