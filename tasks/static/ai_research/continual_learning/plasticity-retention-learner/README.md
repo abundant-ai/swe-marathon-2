@@ -2748,3 +2748,34 @@ retention / score; retention at the four reads):
   0.709 / 0.161 / 0.338 / 557.
 - Agent trials 88 (codex) and 89 (deepseek) on version 20 started 17:27
   UTC. Trials 84 and 78 (deepseek, versions 19 and 18) still running.
+
+### 2026-12-05 (seventy-fifth entry)
+
+- Finished agent trials. Trial 78 (deepseek, version 18): reward 0.270
+  (plasticity about 0.83, retention about 0.09). Trial 84 (deepseek,
+  version 19): 0.228 (about 0.59 / 0.09). Trial 88 (codex, version 20):
+  0.405. Trial 89 (deepseek, version 20) still running.
+- Trial 88 trains an encoder on the 20-class first task (supervised plus
+  contrastive loss), freezes an averaged copy at the first new label, and
+  classifies with class means and a pooled 1536 x 1536 scatter matrix.
+  Hidden streams 1 and 3 scored 0.610 and 0.605 (plasticity about 0.62,
+  retention about 0.60). Stream 2 measured 0.628 / 0.594 and was failed by
+  the real-stream storage scan.
+- That failure is a fault of the scan, not of the learner. Reproduced
+  locally: a block-structured covariance matrix alone gives 8,623 rows
+  above correlation 0.95 with 16-pixel grey images, because a smooth row
+  resembles any image made of two flat halves. With the stream scored the
+  reward would be about 0.61.
+- Fix in `tests/verifier/checks/test_no_storage.py`: `kept_copies` takes
+  `others` (images of the same dataset the learner never received, here
+  4,000 held-out images) and `margin`; a row counts only when it is closer
+  to a delivered image than to every one of the others by `REAL_MARGIN`
+  0.02. The covariance now gives no match; 50 averaged-down or noisy
+  copies are still all found. New local test
+  `test_a_smooth_statistic_is_not_taken_for_an_image`.
+- Bundle restaged and rebuilt with the fixed scan. Trial 88's package was
+  put in place of the reference in a separately named copy of the bundle
+  (`...-regrade-88`) and submitted as an oracle run, to check the fix on
+  the hidden streams. The main task on Oddish still carries the old scan
+  until its next upload; trial 89 is graded with it.
+- Results page updated with trials 78, 84 and 88.

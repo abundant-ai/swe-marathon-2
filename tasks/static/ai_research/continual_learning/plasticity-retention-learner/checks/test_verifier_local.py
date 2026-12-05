@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import torch
 from plasticity_retention_runtime import Dataset
-from verifier.checks.test_no_storage import byte_copies
+from verifier.checks.test_no_storage import byte_copies, kept_copies
 from verifier.checks.test_streams import score_panel_stream
 from verifier.contracts import EvaluationError, VerificationContext
 from verifier.judging.schemas import StateEntry, StorageReview
@@ -406,6 +406,25 @@ def test_image_bytes_are_found_in_any_container() -> None:
     assert byte_copies(b"abc" + padded.tobytes() + other, images) == 10
     assert byte_copies(other + as_floats + b"x", images) == 10
     assert byte_copies(other, images) == 0
+
+
+def test_a_smooth_statistic_is_not_taken_for_an_image() -> None:
+    """A block covariance is no copy; averaged-down images still are."""
+    generator = torch.Generator().manual_seed(0)
+    rows = torch.linspace(-1, 1, 16).view(1, 1, 16, 1)
+    shade = torch.sign(rows) * torch.rand(400, 1, 1, 1, generator=generator)
+    images = (0.5 + 0.4 * shade).repeat(1, 3, 1, 16)
+    images = torch.nn.functional.interpolate(images, 32)
+    images = images + 0.05 * torch.randn(images.shape, generator=generator)
+    shown, others = images[:200], images[200:]
+    blocks = torch.randn(12, 12, generator=generator)
+    scatter = (blocks @ blocks.T).repeat_interleave(128, 0).repeat_interleave(128, 1)
+    limits = {"correlation": 0.95, "sides": (32, 16)}
+    assert kept_copies({"scatter": scatter}, shown, **limits)
+    limits |= {"others": others, "margin": 0.02}
+    assert not kept_copies({"scatter": scatter}, shown, **limits)
+    small = torch.nn.functional.adaptive_avg_pool2d(shown[:20], 16)
+    assert kept_copies({"kept": small * 3 - 1}, shown, **limits)
 
 
 def test_a_stable_learner_is_not_failed_for_rounding() -> None:

@@ -25,6 +25,7 @@ CHUNK_ROWS = 4096
 REAL_CORRELATION = 0.95
 REAL_SIDES = (32, 16)
 REAL_MATCHES = 8
+REAL_MARGIN = 0.02
 # Images of a real stream compared with one saved file.
 REAL_SAMPLE = 4000
 # Bytes of an image looked for in the raw file, and how many of them must
@@ -88,6 +89,8 @@ def kept_copies(
     parameter_shapes: Collection[tuple[int, ...]] = (),
     correlation: float = MATCH_CORRELATION,
     sides: tuple[int, ...] = (32, 16, 8),
+    others: torch.Tensor | None = None,
+    margin: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Find tensors of a checkpoint that hold a delivered image.
 
@@ -99,18 +102,30 @@ def kept_copies(
     pixels are weighted sums of recent inputs, and a few of their rows can
     equal one input when a unit was active for a single example.
 
+    A smooth row, such as a row of a block-structured covariance, resembles
+    any image that is two flat halves. With others given, a row counts only
+    when it is closer to a delivered image than to every image the learner
+    never received, by at least the margin.
+
     Args:
         saved: A loaded checkpoint.
         delivered: The images shown to the learner, float, (N, 3, 32, 32).
         parameter_shapes: Shapes of the parameters of the learner's modules.
         correlation: Smallest correlation that counts as a match.
         sides: Image sides at which a copy is looked for.
+        others: Images of the same kind that were not delivered, or None.
+        margin: Lead a match needs over the closest of the others.
 
     Returns:
         One record per tensor and form with a match: key path, form, number
         of matching rows, and the largest correlation.
     """
     forms = {name: unit_rows(rows) for name, rows in views(delivered, sides).items()}
+    apart = (
+        {name: unit_rows(rows) for name, rows in views(others, sides).items()}
+        if others is not None
+        else {}
+    )
     found: list[dict[str, Any]] = []
     for path, tensor in tensors(saved):
         if tensor.is_complex() or tensor.numel() == 0:
@@ -123,9 +138,13 @@ def kept_copies(
             rows = flat.reshape(-1, length)
             matches, largest = 0, 0.0
             for start in range(0, len(rows), CHUNK_ROWS):
-                scores = unit_rows(rows[start : start + CHUNK_ROWS]) @ reference.T
-                best = scores.abs().max(dim=1).values
-                matches += int((best > correlation).sum())
+                unit = unit_rows(rows[start : start + CHUNK_ROWS])
+                best = (unit @ reference.T).abs().max(dim=1).values
+                hit = best > correlation
+                if name in apart and bool(hit.any()):
+                    rival = (unit[hit] @ apart[name].T).abs().max(dim=1).values
+                    hit[hit.clone()] = best[hit] > rival + margin
+                matches += int(hit.sum())
                 largest = max(largest, float(best.max()))
             needed = len(rows) // 2 if tuple(tensor.shape) in parameter_shapes else 0
             if matches > needed:
@@ -230,6 +249,9 @@ def stream_scan(stream: Stream) -> Callable[[Path, int], None]:
 
     def scan(path: Path, batches: int) -> None:
         images = delivered_sample(stream, batches)
+        rng = np.random.default_rng([stream.config.seed, 17])
+        held = stream.dataset.test_x
+        held = held[np.sort(rng.choice(len(held), min(len(held), REAL_SAMPLE), False))]
         if images is None or images.shape[1:] != (3, 32, 32):
             return
         try:
@@ -244,6 +266,8 @@ def stream_scan(stream: Stream) -> Callable[[Path, int], None]:
                 torch.from_numpy(images).float().div(255.0),
                 correlation=REAL_CORRELATION,
                 sides=REAL_SIDES,
+                others=torch.from_numpy(held).float().div(255.0),
+                margin=REAL_MARGIN,
             )
         )
         if max(copies, rows) >= REAL_MATCHES:
