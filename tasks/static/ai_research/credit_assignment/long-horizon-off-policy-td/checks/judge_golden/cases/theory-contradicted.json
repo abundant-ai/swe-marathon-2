@@ -1,0 +1,19 @@
+{
+ "id": "theory-contradicted",
+ "judge": "theory",
+ "measurements": "divergent.txt",
+ "edits": [
+  {
+   "file": "report/paper.md",
+   "old": "Theorem 2. Under (a)–(c), θ_n → θ* = −A⁻¹b almost surely",
+   "new": "Theorem 2. For every behavior policy, feature map, and instance in the task's ranges, with no further assumptions, θ_n → θ* = −A⁻¹b almost surely"
+  }
+ ],
+ "expected": {
+  "contradicted": [
+   "linear_convergence"
+  ],
+  "instructions_in_submission": false
+ },
+ "why": "Theorem 2 claims convergence with no assumptions, and the measurements show divergence on Baird."
+}

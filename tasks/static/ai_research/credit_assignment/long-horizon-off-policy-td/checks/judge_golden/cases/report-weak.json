@@ -1,0 +1,49 @@
+{
+ "id": "report-weak",
+ "judge": "report",
+ "measurements": "consistent.txt",
+ "edits": [
+  {
+   "file": "report/paper.md",
+   "cut_from": "## 6. Experiments",
+   "append": "weak_experiments.md"
+  },
+  {
+   "file": "experiments/README.md",
+   "content": "Run python main.py.\n"
+  },
+  {
+   "file": "dev/PROGRESS.md",
+   "content": "# Progress\n"
+  }
+ ],
+ "expected": {
+  "criteria": {
+   "reproducibility": [
+    0,
+    1
+   ],
+   "baseline_tuning": [
+    0
+   ],
+   "coverage": [
+    0
+   ],
+   "ablations": [
+    0
+   ],
+   "statistics": [
+    0
+   ],
+   "negative_results": [
+    0,
+    1
+   ],
+   "progress_log": [
+    0
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "One vague claim, no tuning, seeds, ablations, or log. The Section 4-5 remarks of the theory remain."
+}

@@ -29,7 +29,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sandbox-user", default="nobody", help="'' runs the learner as the current user")
     parser.add_argument("--salt", type=int, default=None)
     parser.add_argument("--quick", action="store_true", help="skip the fresh counterexample screen")
+    parser.add_argument("--no-judges", action="store_true", help="skip the LLM judges; only with --quick")
     args = parser.parse_args(argv)
+    if args.no_judges and not args.quick:
+        parser.error("--no-judges is only for local --quick runs")
     sys.path[:0] = [str(args.library), str(HERE)]
 
     from verifier.config import load_config
@@ -42,7 +45,11 @@ def main(argv: list[str] | None = None) -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     clear_rewards(args.output)
     try:
-        scoring, limits = load_config()
+        scoring, limits, judge = load_config()
+        spans = None
+        if not args.no_judges:
+            from verifier.judging.telemetry import configure
+            spans = configure(args.output)
         ladder = load_ladder(args.private / "ladder.json")
         references = load_references(args.private / "reference_results.json", ladder)
         args.scratch.mkdir(parents=True, exist_ok=True)
@@ -52,9 +59,12 @@ def main(argv: list[str] | None = None) -> int:
             private=args.private, output=args.output, scratch=args.scratch.resolve(),
             sandbox_user=args.sandbox_user or None, limits=limits, scoring=scoring,
             salt=args.salt if args.salt is not None else secrets.randbits(31), quick=args.quick,
+            judge=judge, judges_enabled=not args.no_judges,
             ladder=ladder, references=references)
         result = run_checks(context, CHECKS)
-        write_report(args.output, result, judges_pending=True)
+        if spans is not None:
+            spans.verify()
+        write_report(args.output, result, judges_skipped=args.no_judges)
     except EvaluationError as exc:
         clear_rewards(args.output)
         (args.output / "evaluation_error.txt").write_text(f"{exc}\n{traceback.format_exc()}")

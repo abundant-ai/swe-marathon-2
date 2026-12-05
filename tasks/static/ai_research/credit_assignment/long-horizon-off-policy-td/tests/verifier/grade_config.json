@@ -11,9 +11,7 @@
       "stability": 0.2,
       "tabular": 0.05,
       "accuracy": 0.3,
-      "control": 0.1
-    },
-    "judge_weights": {
+      "control": 0.1,
       "theory": 0.25,
       "report": 0.1
     },
@@ -26,5 +24,13 @@
     "control_min_gap": 0.01,
     "adversarial_count": 8,
     "adversarial_budget": 60000
+  },
+  "judge": {
+    "model": "gpt-6.1-sol",
+    "reasoning": "high",
+    "request_timeout_sec": 900,
+    "request_retries": 3,
+    "repair_retries": 3,
+    "max_output_tokens": 32000
   }
 }

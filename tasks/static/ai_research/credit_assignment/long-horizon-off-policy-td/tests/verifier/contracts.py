@@ -76,7 +76,6 @@ class ScoringConfig:
     """Published reward weights and thresholds (author-only)."""
 
     weights: Mapping[str, float]
-    judge_weights: Mapping[str, float]
     parity_tolerance: float
     parity_floor: float
     full_credit_log2: float
@@ -86,6 +85,28 @@ class ScoringConfig:
     control_min_gap: float
     adversarial_count: int
     adversarial_budget: int
+
+
+@dataclass(frozen=True)
+class JudgeSettings:
+    """LLM judge model and request settings.
+
+    Attributes:
+        model: OpenAI model name.
+        reasoning: Reasoning effort.
+        request_timeout_sec: Timeout of one provider request.
+        request_retries: Provider-level retries of a failed request.
+        repair_retries: Times an answer that breaks a content rule is returned
+            for repair.
+        max_output_tokens: Output token cap per request.
+    """
+
+    model: str
+    reasoning: str
+    request_timeout_sec: float
+    request_retries: int
+    repair_retries: int
+    max_output_tokens: int
 
 
 @dataclass
@@ -105,6 +126,10 @@ class VerificationContext:
         scoring: Reward configuration.
         salt: Per-evaluation random salt for adversarial and probe seeds.
         quick: Run a reduced subset (author checks only).
+        judge: Judge settings.
+        judge_model: Pydantic AI model override for development checks;
+            ``None`` uses the production model.
+        judges_enabled: ``False`` skips the judges (author checks only).
         ladder: Graded cases by check, from ``private/ladder.json``.
         references: Calibrated reference results by case id.
         completed: Results of checks already run, by name.
@@ -121,6 +146,9 @@ class VerificationContext:
     scoring: ScoringConfig
     salt: int
     quick: bool = False
+    judge: JudgeSettings | None = None
+    judge_model: Any = None
+    judges_enabled: bool = True
     ladder: dict[str, Any] = field(default_factory=dict)
     references: dict[str, Any] = field(default_factory=dict)
     completed: dict[str, CheckResult] = field(default_factory=dict)

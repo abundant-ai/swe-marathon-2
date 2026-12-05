@@ -5,8 +5,10 @@ from __future__ import annotations
 from verifier.checks.test_accuracy import test_accuracy
 from verifier.checks.test_contract import test_contract
 from verifier.checks.test_control import test_control
+from verifier.checks.test_report import test_report
 from verifier.checks.test_stability import test_stability
 from verifier.checks.test_tabular import test_tabular
+from verifier.checks.test_theory import test_theory
 from verifier.contracts import RegisteredCheck
 
 CHECKS: tuple[RegisteredCheck, ...] = (
@@ -15,4 +17,8 @@ CHECKS: tuple[RegisteredCheck, ...] = (
     RegisteredCheck("tabular", test_tabular, ("contract",)),
     RegisteredCheck("accuracy", test_accuracy, ("contract",)),
     RegisteredCheck("control", test_control, ("contract",)),
+    # The judges run last: they read the measured results of the checks above.
+    RegisteredCheck("theory", test_theory, ("contract",)),
+    RegisteredCheck("report", test_report, ("contract",)),
 )
+JUDGES = ("theory", "report")

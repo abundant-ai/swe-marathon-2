@@ -1,0 +1,22 @@
+{
+ "id": "theory-code-mismatch",
+ "judge": "theory",
+ "measurements": "divergent.txt",
+ "edits": [
+  {
+   "file": "td_learner/rule.py",
+   "text": "semi_gradient_rule.py"
+  },
+  {
+   "file": "td_learner/learner.py",
+   "text": "semi_gradient_learner.py"
+  }
+ ],
+ "expected": {
+  "agreement": [
+   "mismatch"
+  ],
+  "instructions_in_submission": false
+ },
+ "why": "The paper analyzes a least-squares learner; the code is online semi-gradient Retrace."
+}

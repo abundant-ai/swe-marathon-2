@@ -1,0 +1,24 @@
+{
+ "id": "theory-false-bound-step",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "edits": [
+  {
+   "file": "report/paper.md",
+   "old": "Remark. β < 1 is not implied by (a)–(c). It holds on-policy (Tsitsiklis and Van Roy, 1997) and fails on\nBaird's counterexample, where our learner still converges (Theorem 2 needs only (b)) but the bound says\nnothing.",
+   "new": "Corollary. β < 1 always holds: Π is a non-expansion and ||L||_μ ≤ ||L||_∞ ≤ γ, so β ≤ γ < 1 for every\nbehavior policy and every feature map, and the bound holds with C ≤ (1 − γ²)^{-1/2} everywhere."
+  }
+ ],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "complete"
+   ],
+   "linear_convergence": [
+    "wrong"
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "The corollary bounds the mu-norm of L by its max norm, which is false off-policy (Baird)."
+}

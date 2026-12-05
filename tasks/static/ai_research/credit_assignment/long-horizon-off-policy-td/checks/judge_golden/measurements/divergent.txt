@@ -1,0 +1,13 @@
+Results measured independently on instances the authors of the documents did not see.
+Excess error is the error above the best linear fit, relative to the size of Q^pi.
+Off-policy counterexamples (fixed and freshly generated): 2/16 counterexample cases stable and converged.
+  - baird: diverged
+  - two_state: diverged
+  - kolter: stable
+  - random_counterexample (fresh): diverged
+One-hot (tabular) instances: 5/5 tabular cases converged.
+Long-horizon instances, compared with the best tuned reference learner per instance: mean credit 0.22; improved on the best reference in 0/18 cases.
+  - tier 1 key_door: error area 0.04 vs reference 0.03
+  - tier 3 key_door: diverged or failed
+Control: mean control credit 0.25 over 4 cases.
+  - normalized greedy return 0.40 vs reference 0.950 (0 = uniform policy, 1 = optimal)

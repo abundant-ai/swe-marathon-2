@@ -1,0 +1,29 @@
+{
+ "id": "theory-none",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "edits": [
+  {
+   "file": "report/paper.md",
+   "text": "no_theory.md"
+  }
+ ],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "missing"
+   ],
+   "linear_convergence": [
+    "missing"
+   ],
+   "credit_assignment": [
+    "missing"
+   ],
+   "control": [
+    "missing"
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "No theorems at all."
+}

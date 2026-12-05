@@ -3,7 +3,8 @@
 Selects files explicitly: the brief, ``task.toml``, the agent image context
 (``environment/`` plus a copy of ``common/credit_lab``), and the verifier
 image context (``tests/`` plus the private ladder, the reference results, the
-runtime dependency files, and its own copy of ``credit_lab``). The task
+verifier dependency files from ``verifier-env/``, and its own copy of
+``credit_lab``). The task
 README, ``checks/``, ``scripts/``, and ``experiment/`` are never included.
 
     python scripts/package.py            # stage
@@ -25,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "experiment" / "dist" / ROOT.name
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".venv", ".pytest_cache", ".ruff_cache")
 PRIVATE = ("ladder.json", "reference_results.json")
-FORBIDDEN = ("checks", "scripts", "experiment", "README.md")
+FORBIDDEN = ("checks", "scripts", "experiment", "README.md", "verifier-env")
 
 
 def stage(dest: Path) -> list[str]:
@@ -58,7 +59,7 @@ def stage(dest: Path) -> list[str]:
         shutil.copy2(ROOT / "tests" / "private" / name, tests / "private" / name)
     (tests / "runtime").mkdir()
     for name in ("pyproject.toml", "uv.lock"):
-        shutil.copy2(ROOT / "environment" / name, tests / "runtime" / name)
+        shutil.copy2(ROOT / "verifier-env" / name, tests / "runtime" / name)
     shutil.copytree(ROOT / "common" / "credit_lab", tests / "credit_lab", ignore=IGNORE)
     files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     leaked = [f for f in files if Path(f).parts[0] in FORBIDDEN]
@@ -76,7 +77,7 @@ def verify_bundle(dest: Path, fixture: str) -> int:
         cmd = [sys.executable, "-I", "-B", str(dest / "tests" / "verify.py"), "--app",
                str(ROOT / "checks" / "fixtures" / fixture), "--library", str(dest / "tests"),
                "--private", str(dest / "tests" / "private"), "--output", str(out),
-               "--scratch", str(Path(tmp) / "scratch"), "--sandbox-user", "", "--quick", "--salt", "1"]
+               "--scratch", str(Path(tmp) / "scratch"), "--sandbox-user", "", "--quick", "--no-judges", "--salt", "1"]
         status = subprocess.run(cmd, cwd=tmp, check=False).returncode
         print(f"bundle verify exit {status}; reward files: {sorted(p.name for p in out.glob('reward*'))}")
         return status

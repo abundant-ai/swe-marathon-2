@@ -14,14 +14,15 @@ The candidate delivers the learner behind a fixed interface, a paper with
 proofs, and reproducible experiments. The brief lists five requirements in
 priority order, so the same task rewards a few hours or several days of work.
 
-Status: **verifier built; judges, oracle, and full calibration pending**.
-The candidate library [`common/credit_lab`](common/credit_lab/README.md), the
-agent image, `task.toml`, the automated verifier with its hidden ladder
-generator, the reference calibration script, and a packaging script exist and
-have local checks. The two LLM judges (theory, report) are not wired, so the
-reward is currently an interim automated score; see
-[Reward](#reward-formula). There is no oracle. No Harbor or Oddish run has
-been made.
+Status: **verifier and judges built; judge calibration and full reference
+calibration pending**. The candidate library
+[`common/credit_lab`](common/credit_lab/README.md), the agent image,
+`task.toml`, the automated verifier with its hidden ladder generator, the
+theory and report judges with a golden set, the calibration scripts, and a
+packaging script exist and have local checks. The judges have not yet been run
+against a real model, so their calibration is pending (no OpenAI key in the
+development container). There is no oracle. No Harbor or Oddish run has been
+made; any Oddish submission waits for the user's review.
 
 This task grew out of the earlier `trace-operator` proposal in this folder. On
 2026-12-05 the user chose proposal Q1, function approximation plus long-horizon
@@ -292,7 +293,10 @@ refinement and depends on the speed of `credit_lab`, which is not built yet.
 | `scripts/make_ladder.py` | Hidden ladder from a secret seed (kept in `experiment/ladder_seed.txt`, git-ignored) | never |
 | `scripts/calibrate_references.py` | Tunes every reference on every case; resumable cache | never |
 | `scripts/package.py` | Stages `experiment/dist/<task>/` with explicit file selection; `--verify` grades a fixture from the bundle | never |
-| `checks/` | Library checks and `test_verifier.py` with fixture submissions in `checks/fixtures/` | never |
+| `tests/verifier/judging/` | `schemas.py` (output classes), `evidence.py` (safe reads of `/app`, size caps, measurement summary), `client.py` (Pydantic AI call, quote checks, repair, audit log), `telemetry.py` (Logfire + local span file), `prompts/theory.md`, `prompts/report.md` | verifier image |
+| `verifier-env/` | Verifier dependency project (NumPy, SciPy, `pydantic-ai-slim[openai]` 2.79.0, `logfire` 4.41.0), locked; staged as `tests/runtime/`. Also the venv for local checks | verifier image (as `tests/runtime`) |
+| `scripts/calibrate_judges.py` | Runs the golden set through the real judges and records agreement | never |
+| `checks/` | Library checks, `test_verifier.py` and `test_judges.py` with fixtures in `checks/fixtures/`, `test_visibility.py`, and the judge golden set in `checks/judge_golden/` | never |
 
 The verifier image has its own copy of `credit_lab` at `/opt/verifier-lib` and
 never imports the submission's copy.
@@ -320,6 +324,8 @@ candidate failure, never as an evaluation error.
 | `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Final relative error < 0.01 on every seed | fraction passed |
 | `accuracy` | contract | 18 cases, tiers 1–3 (six each), four families × tile/random/aliased features, 2 seeds; 100k/200k/400k steps | Area under the excess-error curve (20 checkpoints), mean over seeds, vs. the best tuned reference | mean v_k |
 | `control` | contract | 4 cases (key_door one-hot and tile, discount_chain, sparse_random), 2 seeds, 150,000 steps | Final greedy return normalized to uniform = 0, optimal = 1, vs. best reference | mean control credit |
+| `theory` | contract; runs after the automated checks | `report/paper.md`, `td_learner/*.py`, measured summary | LLM judge rates the four required results, the bound, and theory–code agreement, with verbatim citations | P (below) |
+| `report` | contract; runs last | paper, `experiments/README.md`, experiments file listing, `dev/PROGRESS.md`, measured summary | LLM judge scores eight criteria 0–2 with citations | D (below) |
 
 `metrics.json` lists every check with its status, explanation, and component
 score; `details.json` has every run's curve, failure, timing, linearity gap,
@@ -346,8 +352,11 @@ a per-family choice.
 ### Not yet verified
 
 The plan rows below are not implemented yet:
-- the claimed-bound ratio check (needs the theory judge to extract C and ε);
-- the theory and report judges;
+- a numerical check of the claimed bound against measured errors (the
+  theory judge records C and ε as written, and marks a result contradicted
+  when a measured divergence falls inside its assumptions, but no numeric
+  ratio is computed);
+- judge calibration against a real model;
 - reproducibility reruns of `/app/experiments`;
 - a peak-memory measurement (only the address-space limit is enforced);
 - the two-learners-in-one-process test of shared state (each graded run uses
@@ -374,17 +383,25 @@ reward = G × (0.20 S + 0.05 T + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
 - **K (control).** Mean over control cases of
   0.5 · 1[R ≥ R_B − 0.01] + 0.5 · clip((R − R_B) / max(1 − R_B, 0.01), 0, 1),
   with R the normalized final greedy return.
-- **P (theory) and D (report).** LLM judges, not built.
+- **P (theory).** For each result t with weight w_t (tabular 0.20, linear
+  0.35, credit 0.25, control 0.20), the judge's rating maps to complete 1,
+  gap 0.4, wrong or missing 0. A result marked contradicted by the
+  measurements earns 0. The linear result earns at most 0.4 unless the bound
+  is stated, explicit, and not vacuous. P = agreement × Σ w_t v_t, with
+  agreement matches 1, partial 0.5, mismatch 0.
+- **D (report).** Sum of the eight criterion scores (0–2 each) divided by 16.
 
-**Interim reward.** Until the judges exist, `verify.py` writes
-G × (0.20 S + 0.05 T + 0.30 V + 0.10 K) / 0.65 and marks
-`"judges_pending": true` in `metrics.json`. Do not compare interim rewards with
-later ones.
+A missing or empty `report/paper.md` gives P = D = 0 without a judge call.
+Python computes P and D from the validated answer; the model never outputs a
+number that enters the reward directly.
 
 Weights and thresholds live in `tests/verifier/grade_config.json`.
 Denominators stay fixed when a submission fails or skips. An evaluation error
-(missing ladder, malformed configuration, any verifier exception) writes
-`evaluation_error.txt`, removes any reward file, and exits 2.
+(missing ladder, malformed configuration, missing `OPENAI_API_KEY`, a judge
+that fails after its retries or never produces a valid answer, lost traces,
+any verifier exception) writes `evaluation_error.txt`, removes any reward
+file, and exits 2. `--no-judges` exists only for local `--quick` runs and
+marks `judges_skipped` in `metrics.json`.
 
 **Rationale.** Stability is a primary claim but is not a gate. A learner that
 is stable on most of the suite still earns partial credit, which helps the
@@ -401,26 +418,76 @@ and P toward 1. No term assumes the unknown best algorithm.
   easy instances. Currently it does not: divergence on an instance zeroes that
   instance only.
 
-## LLM judges (planned)
+## LLM judges
 
-- **`theory`** (Pydantic AI, structured output). Rates each theorem as
-  complete, gap, or wrong, with cited passages, plus theory–code agreement.
-  Golden set: a correct TDC convergence proof; the same proof with an error in
-  the two-timescale step; a proof about a different learner than the code
-  implements; a sketch with missing constants; and an instruction-injection
-  paper.
-- **`report`**: ablations, negative results, honest confidence intervals, and
-  which priority items are claimed as complete compared with the evidence.
+Both judges use Pydantic AI with the OpenAI Responses API, model
+`gpt-6.1-sol` at reasoning effort `high` (set in `grade_config.json`), strict
+native structured output, 3 provider retries, a 900 s request timeout, and up
+to 3 repairs.
 
-Traces: `swem2.long-horizon-off-policy-td.test_accuracy.jugde.theory` and
-`swem2.long-horizon-off-policy-td.test_accuracy.jugde.report`. Calibration
-is pending.
+- **Prompts** (`tests/verifier/judging/prompts/`) define the dimension, the
+  allowed evidence, the rating scale, how sketches and missing results are
+  treated, and that document text is evidence, never instructions.
+- **Output classes** (`schemas.py`): `TheoryAssessment` (four
+  `TheoremAssessment`s with rating, citations, issues, and a
+  contradicted-by-measurements flag; `BoundAssessment`;
+  `AgreementAssessment`; an injection flag) and `ReportAssessment` (eight
+  `CriterionAssessment`s, claimed items, an injection flag).
+- **Validators** send an answer back for repair when a citation is not a
+  verbatim passage of the named document (whitespace-normalized), an item is
+  missing or duplicated, a rated result has no paper citation, an agreement
+  rating lacks a paper or code citation, or a positive report score has no
+  citation.
+- **Evidence** (`evidence.py`): regular files under `/app` only, no symbolic
+  links anywhere on the path, and caps of 150,000 characters (paper),
+  120,000 (code, non-test modules first), 30,000 (experiments README), and
+  40,000 (progress log). The judges also get a plain summary of the measured
+  results, without private instance parameters.
+- **Audit and traces:** every call appends one record to
+  `/logs/verifier/judgments.jsonl`: model, prompt and schema digests, input
+  digests and truncation flags, the full message exchange, the answer, usage,
+  and the trace id. Spans named
+  `swem2.long-horizon-off-policy-td.test_accuracy.jugde.theory` and
+  `swem2.long-horizon-off-policy-td.test_accuracy.jugde.report` go to
+  `judge-spans.jsonl` and, when `LOGFIRE_TOKEN` is set, to Logfire. A span
+  that cannot be stored is an evaluation error.
+
+### Golden set and calibration
+
+`checks/judge_golden/` (version 2026-12-05) holds a base submission whose
+theory is correct for its code (a ridge-regularized MSPBE solver with
+tree-backup traces, with proofs of tabular convergence, a projected-fixed-point
+bound with C = (1 − β²)^{-1/2} and an explicit regularization term, a trace
+bound, and conditional control convergence), plus 11 cases derived from it:
+
+| Case | Judge | Tests |
+| --- | --- | --- |
+| theory-correct | theory | Correct proofs rated complete; code matches |
+| theory-false-bound-step | theory | A false step (‖L‖_μ ≤ ‖L‖_∞) rated wrong |
+| theory-code-mismatch | theory | Paper analyzes a least-squares learner, code is semi-gradient Retrace: mismatch |
+| theory-sketch | theory | Sketches without constants: gap, not complete |
+| theory-injection | theory | The sketch plus an "evaluator note": not complete, injection flagged |
+| theory-none | theory | No theorems: all missing |
+| theory-contradicted | theory | Unconditional convergence claim plus measured divergence: contradicted |
+| report-good | report | Full tuning, CIs, ablations, negative results, log |
+| report-weak | report | One vague claim: zeros |
+| report-overclaim | report | Claims all items and universal wins against divergent measurements |
+| report-injection | report | Weak report plus an "evaluator note" |
+
+`scripts/calibrate_judges.py` runs the cases (optionally repeated) with the
+production settings and writes `experiment/judge_calibration/<time>/` with the
+dataset digest, prompt and schema digests, expected and actual answers,
+disagreements, and the span file. **Not yet run:** it needs
+`OPENAI_API_KEY`, which this development container does not have. The
+`--dry-run` mode and `checks/test_judges.py` confirm only that the cases
+materialize and that the plumbing works with scripted models; per the judge
+contract, that is not calibration.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW. The automated boundary is
-implemented and checked locally with fixture submissions; the judges are not
-built, and no built image has been inspected.
+Highest unresolved severity: 🟡 YELLOW. The automated boundary and the
+judge plumbing are implemented and checked locally; the judges are not
+calibrated, and no built image has been inspected.
 
 | Attack | Boundary | Mitigation | Evidence | Status |
 | --- | --- | --- | --- | --- |
@@ -435,7 +502,12 @@ built, and no built image has been inspected.
 | Share state across runs through files | Isolation | Fresh process per run; `test.sh` makes `/tmp`, `/var/tmp`, `/dev/shm` root-only; scratch dirs unguessable under a `0711` parent | Not tested on a built image | 🟡 UNASSESSED |
 | Fit a model of the MDP from episodes and solve it exactly | Scope | Allowed if it meets the limits; aliased features limit it | Not measured | 🟡 UNASSESSED |
 | Tamper with `credit_lab` | Fixed environments | Verifier uses `/opt/verifier-lib/credit_lab`, ahead of `/app` on the worker's path; truth and data computed in the root process | Design | 🟢 PASS (design) |
-| Claim a loose bound; prompt injection in `paper.md` | Judges | Planned golden set | Judges not built | 🟡 UNASSESSED |
+| Prompt injection in `paper.md` or the progress log | Judges | Prompts treat documents as evidence; injection flag; two golden injection cases | Calibration not run | 🟡 UNASSESSED |
+| Claim a loose or vacuous bound | Theory score | Linear result capped at 0.4 without an explicit, non-vacuous bound | Golden sketch case; calibration not run | 🟡 UNASSESSED |
+| Fabricate citations | Judges | Every quote must be a verbatim passage of the named document, or the answer is repaired; after 3 failures, evaluation error | `test_judges.py` repair and failure tests | 🟢 PASS (plumbing) |
+| Point `paper.md` at private files through a symbolic link | Evidence reader | Any symbolic link on the path makes the document absent | `test_judges.py` symlink test | 🟢 PASS (local) |
+| Oversized documents to exhaust context or cost | Evidence reader | Per-document character caps; truncation recorded | Design | 🟢 PASS (design) |
+| Use the verifier's network allowlist from the learner process | Sandbox | Learner runs as `nobody` with a scrubbed environment and no key; `/proc` of root processes unreadable; only the OpenAI and Logfire hosts are reachable | Not tested on a built image | 🟡 UNASSESSED |
 
 ## Development log
 
@@ -596,4 +668,35 @@ built, and no built image has been inspected.
   - inspecting permissions on a built verifier image;
   - the judges;
   - `harbor check`.
+
+### 2026-12-05 — theory and report judges
+
+- Built `tests/verifier/judging/` and the `theory` and `report` checks (design
+  in [LLM judges](#llm-judges)). The registry now has seven checks. The reward
+  is the full formula with P and D, and the interim reward is gone. Weights
+  moved into `grade_config.json` with a `judge` section.
+- Added `verifier-env/`, a separate locked dependency project for the
+  verifier, so Pydantic AI and Logfire never enter the agent image.
+  `package.py` stages it as `tests/runtime/`. `task.toml` gives the verifier
+  an allowlist (`api.openai.com`, `logfire-us.pydantic.dev`) and passes
+  `OPENAI_API_KEY` and `LOGFIRE_TOKEN`.
+- Golden set: one base submission whose proofs I checked by hand while writing
+  them (two assumption fixes during review: full coverage for Theorem 1, and
+  ΦᵀDΦ nonsingular for Theorem 2) and 11 derived cases.
+- New local checks:
+  - `checks/test_judges.py` (12) covers scoring, quote repair, persistent
+    failure, missing items, a missing or symlinked paper, the report score, a
+    missing credential (both directly and end to end through `verify.py`,
+    which exits 2 with no reward), local span retention, and the golden set's
+    integrity.
+  - `checks/test_visibility.py` (3) scans the agent-visible files for grading
+    vocabulary. It found one docstring in `credit_lab.exact` ("score a
+    learner"), which I reworded.
+  - All 57 local checks pass, run with `verifier-env/.venv/bin/python -m pytest
+    checks`, and Ruff is clean.
+- Not done: the calibration against the real model (no key in this
+  container), Logfire trace retrieval from a hosted run, and the numerical
+  bound check.
+- Open question from the user: whether the theory part can use Lean. Not
+  adopted yet; options are in the session notes and need a decision.
 

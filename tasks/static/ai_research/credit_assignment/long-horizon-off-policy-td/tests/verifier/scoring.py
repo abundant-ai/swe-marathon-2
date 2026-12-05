@@ -67,7 +67,38 @@ def control_value(candidate: float, reference: float, config: ScoringConfig) -> 
 
 
 def combine(components: Mapping[str, float], gate: bool, config: ScoringConfig) -> float:
-    """Gated weighted mean of the automated components (judges excluded until wired)."""
+    """Gated weighted mean of the components."""
     total = sum(config.weights.values())
     score = sum(config.weights[name] * components.get(name, 0.0) for name in config.weights) / total
     return float(gate) * min(1.0, max(0.0, score))
+
+
+THEOREM_WEIGHTS = {"tabular_convergence": 0.20, "linear_convergence": 0.35, "credit_assignment": 0.25,
+                   "control": 0.20}
+RATING_VALUES = {"complete": 1.0, "gap": 0.4, "wrong": 0.0, "missing": 0.0}
+AGREEMENT_FACTORS = {"matches": 1.0, "partial": 0.5, "mismatch": 0.0}
+
+
+def theorem_value(rating: str, contradicted: bool, theorem: str, bound_ok: bool) -> float:
+    """Credit for one theorem.
+
+    A theorem contradicted by the measurements earns nothing. The linear
+    convergence result earns at most the ``gap`` value unless it comes with a
+    stated, explicit, non-vacuous bound.
+    """
+    if contradicted:
+        return 0.0
+    value = RATING_VALUES[rating]
+    if theorem == "linear_convergence" and not bound_ok:
+        value = min(value, RATING_VALUES["gap"])
+    return value
+
+
+def theory_score(values: Mapping[str, float], agreement: str) -> float:
+    """Weighted theorem credit times the theory-code agreement factor."""
+    return AGREEMENT_FACTORS[agreement] * sum(THEOREM_WEIGHTS[t] * values[t] for t in THEOREM_WEIGHTS)
+
+
+def report_score(scores: Mapping[str, int]) -> float:
+    """Mean criterion score scaled to [0, 1]."""
+    return sum(scores.values()) / (2 * len(scores)) if scores else 0.0

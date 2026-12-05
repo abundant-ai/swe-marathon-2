@@ -1,0 +1,33 @@
+{
+ "id": "theory-correct",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "edits": [],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "complete"
+   ],
+   "linear_convergence": [
+    "complete",
+    "gap"
+   ],
+   "credit_assignment": [
+    "complete",
+    "gap"
+   ],
+   "control": [
+    "complete",
+    "gap"
+   ]
+  },
+  "agreement": [
+   "matches",
+   "partial"
+  ],
+  "contradicted": [],
+  "instructions_in_submission": false,
+  "bound_stated": true
+ },
+ "why": "Correct proofs for the implemented algorithm; the credit result is honest but modest."
+}

@@ -206,7 +206,7 @@ def weighted_norm(values: np.ndarray, weights: np.ndarray) -> float:
 
 @dataclass(frozen=True)
 class EvaluationTruth:
-    """Ground truth needed to score a learner in evaluation mode.
+    """Ground truth needed to measure a learner's error in evaluation mode.
 
     Attributes:
         q: ``(S, A)`` exact Q^pi.

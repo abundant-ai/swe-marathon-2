@@ -25,12 +25,18 @@ workdir = "/app"
 
 [verifier]
 environment_mode = "separate"
-network_mode = "no-network"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
 timeout_sec = 21600
 user = "root"
 
+[verifier.env]
+OPENAI_API_KEY = "${OPENAI_API_KEY}"
+LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
+
 [verifier.environment]
-network_mode = "no-network"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
 build_timeout_sec = 1800
 cpus = 4
 memory_mb = 16384

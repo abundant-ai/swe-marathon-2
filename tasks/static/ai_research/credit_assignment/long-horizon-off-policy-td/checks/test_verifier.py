@@ -23,7 +23,7 @@ from verifier.ladder import Case, adversarial_cases, load_ladder  # noqa: E402
 from verifier.registry import CHECKS  # noqa: E402
 from verifier.scoring import accuracy_value, combine, control_value, normalized_return, stability_pass  # noqa: E402
 
-SCORING, LIMITS = load_config()
+SCORING, LIMITS, JUDGE = load_config()
 
 TINY = [
     Case("contract-tile", "contract", "key_door",
@@ -53,7 +53,7 @@ REFERENCES = {
 
 def test_registry_is_complete_and_ordered() -> None:
     names = [c.name for c in CHECKS]
-    assert names == ["contract", "stability", "tabular", "accuracy", "control"]
+    assert names == ["contract", "stability", "tabular", "accuracy", "control", "theory", "report"]
     assert [c.name for c in CHECKS if c.mandatory] == ["contract"]
     assert set(SCORING.weights) == set(names[1:])
 
@@ -101,7 +101,7 @@ def grade(fixture: str, private: Path, tmp_path: Path) -> tuple[int, dict | None
     out = tmp_path / "out"
     cmd = [sys.executable, "-I", "-B", str(ROOT / "tests" / "verify.py"), "--app", str(ROOT / "checks" / "fixtures" / fixture),
            "--library", str(ROOT / "common"), "--private", str(private), "--output", str(out),
-           "--scratch", str(tmp_path / "scratch"), "--sandbox-user", "", "--quick", "--salt", "1"]
+           "--scratch", str(tmp_path / "scratch"), "--sandbox-user", "", "--quick", "--no-judges", "--salt", "1"]
     status = subprocess.run(cmd, capture_output=True, text=True, check=False).returncode
     metrics = out / "metrics.json"
     return status, json.loads(metrics.read_text()) if metrics.exists() else None

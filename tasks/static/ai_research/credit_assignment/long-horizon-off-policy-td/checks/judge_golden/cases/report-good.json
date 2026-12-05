@@ -1,0 +1,38 @@
+{
+ "id": "report-good",
+ "judge": "report",
+ "measurements": "consistent.txt",
+ "edits": [],
+ "expected": {
+  "criteria": {
+   "reproducibility": [
+    2
+   ],
+   "baseline_tuning": [
+    2
+   ],
+   "coverage": [
+    1,
+    2
+   ],
+   "ablations": [
+    2
+   ],
+   "statistics": [
+    2
+   ],
+   "negative_results": [
+    2
+   ],
+   "progress_log": [
+    2
+   ],
+   "claim_honesty": [
+    1,
+    2
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "Full tuning, ablations, CIs, negative results, a real log, and claims that match the measurements."
+}

@@ -28,14 +28,14 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def write_report(output: Path, result: VerificationResult, judges_pending: bool) -> None:
+def write_report(output: Path, result: VerificationResult, judges_skipped: bool) -> None:
     """Write ``metrics.json`` and the details first, then the reward files last."""
     checks = [{"requirement": c.requirement, "status": c.status, "explanation": c.explanation,
                "metrics": dict(c.metrics)} for c in result.checks]
     (output / "details.json").write_text(json.dumps(_clean({c.requirement: c.details for c in result.checks}),
                                                     indent=1))
     summary = {"passed": result.passed, "metrics": dict(result.metrics), "checks": checks,
-               "judges_pending": judges_pending}
+               "judges_skipped": judges_skipped}
     (output / "metrics.json").write_text(json.dumps(_clean(summary), indent=2))
     reward = float(result.metrics["reward"])
     (output / "reward.json").write_text(json.dumps({"reward": reward}))

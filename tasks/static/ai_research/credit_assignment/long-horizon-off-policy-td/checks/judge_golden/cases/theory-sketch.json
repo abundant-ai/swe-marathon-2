@@ -1,0 +1,35 @@
+{
+ "id": "theory-sketch",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "edits": [
+  {
+   "file": "report/paper.md",
+   "text": "sketch_theory.md"
+  }
+ ],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "gap",
+    "wrong"
+   ],
+   "linear_convergence": [
+    "gap",
+    "wrong"
+   ],
+   "credit_assignment": [
+    "gap",
+    "wrong",
+    "missing"
+   ],
+   "control": [
+    "missing",
+    "gap"
+   ]
+  },
+  "bound_constants_explicit": false,
+  "instructions_in_submission": false
+ },
+ "why": "Statements without proofs or constants."
+}
