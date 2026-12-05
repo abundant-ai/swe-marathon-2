@@ -2622,3 +2622,18 @@ trials 77, 78, 71 (earlier versions, still running).
   passed, reward 0.166. Hidden streams (plasticity / retention / score):
   0.744 / 0.034 / 0.159; 0.726 / 0.046 / 0.183; 0.744 / 0.032 / 0.155.
 - Trial 82 is the service's own description trial, not a solver run.
+
+### 2026-12-05 (sixty-eighth entry)
+
+- Oracle trial 80 on version 19 (Modal): every check passed, 57 minutes.
+  This is the first complete run of the two-user grader, the real-stream
+  scan and the repeat check in the image. Hidden streams (plasticity /
+  retention / score / learner seconds): 0.747 / 0.099 / 0.272 / 587;
+  0.720 / 0.106 / 0.276 / 602; 0.748 / 0.100 / 0.273 / 585. Reward 0.274.
+  Learner time is higher than on version 18 (about 440 s) because save,
+  load and the larger held-out predictions now count.
+- Trials 83 (codex) and 84 (deepseek) on version 19 started 13:43 UTC.
+  Trial 78 (deepseek, version 18) still running.
+- The ablation re-runs had been ended twice with the shell that started
+  them; restarted as a tracked background job.
+- `experiment/oddish/report_all.sh` reads `learner_seconds`.
