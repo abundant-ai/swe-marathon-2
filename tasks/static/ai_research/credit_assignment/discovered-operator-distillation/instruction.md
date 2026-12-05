@@ -6,13 +6,13 @@ Meta-learn a value-update target rule for off-policy credit assignment on a dist
 
 DeepMind's DiscoRL ([Oh et al., Nature 2025](https://doi.org/10.1038/s41586-025-09761-x)) meta-learned an RL update rule at very large scale that matches or beats hand-designed algorithms. Learned rules like it, and earlier ones such as Learned Policy Gradient and meta-gradient returns, are black boxes. Nobody can say what they compute or whether they converge. We want to know whether a small-scale version of this research loop, run on one machine, can find a rule for multi-step off-policy value targets that beats Retrace, tree-backup, and their relatives on long delays and strong off-policyness, and whether that rule can be written down and analyzed like a hand-designed operator. If the learned rule is unsafe, or cannot be distilled faithfully, we want to know precisely why.
 
-The method is up to you: meta-gradients through learner lifetimes, evolution strategies, population search, symbolic regression, or a combination. The learned rule must come from meta-training on the environments described below.
+The method is up to you: meta-gradients through learner lifetimes, evolution strategies, population search, symbolic regression, or a combination. The learned rule must come from meta-training on the training families described below. You may meta-train on any distribution over their parameter ranges, including only the small end of them, but the rule you submit is used unchanged across the full ranges.
 
 ## Context
 
 `/app/rulelab` is a Python library with finite episodic environments, a fixed tabular learner, exact dynamic-programming solvers, reference target rules, and a small expression language for closed-form rules. `rulelab.jax` mirrors the environments and the learner in JAX so you can run thousands of learner lifetimes in parallel for meta-training. Read `/app/rulelab/README.md` for the API. Every environment exposes its transition and reward tables, so you can compute Q^π, Q*, and optimal returns exactly. Do not change `/app/rulelab`.
 
-The machine has one GPU with 24 GB of memory, 16 CPU cores, and 64 GB of RAM. Plan your meta-training to fit it, and report the compute each result used.
+The machine has one NVIDIA A100 GPU with 80 GB of memory, at least 8 CPU cores, and at least 64 GB of RAM. Meta-training, evaluation, and every other experiment share this one GPU, so plan your runs to fit it and report the compute each result used. The meta-training that produced the learned rule you submit must be reproducible from scratch on this machine in at most 24 hours.
 
 The reference rules are n-step returns, Q(λ), Tree-backup(λ), Retrace(λ), RBIS, truncated importance sampling, and V-trace. Each is written both as a Python rule and in the expression language, against the interfaces below.
 
@@ -20,13 +20,13 @@ The training environment families and their parameter ranges are:
 
 | Family | What makes it hard | Parameters |
 | --- | --- | --- |
-| `key_door` | A key picked up at the start of a corridor only pays off at the door. The corridor has inconsequential distractor actions. | corridor length 10–2,000, distractor actions 1–6, reward noise σ 0–1 |
+| `key_door` | A key picked up at the start of a corridor only pays off at the door. The corridor has inconsequential distractor actions. | corridor length 10–1,000, distractor actions 1–6, reward noise σ 0–1 |
 | `umbrella` | The first action sets the final reward. Every intermediate reward is noise. | length 10–1,000, noise σ 0–2 |
 | `discount_chain` | Several chains with different delays pay off. Only one of them is best. | 2–8 chains, delay 1–1,000 |
 | `distractor_corridor` | Many actions in each state lead to the same next state, so the behavior policy's choice among them carries no information. | length 10–1,000, 2–8 actions |
-| `sparse_random` | Random sparse MDPs with long mixing times. | 20–2,000 states, 2–6 actions |
+| `sparse_random` | Random sparse MDPs with long mixing times. | 20–1,000 states, 2–6 actions |
 
-Your rules should work on finite episodic MDPs in general, not only on these families. That means any MDP with up to 5,000 states and 2–8 actions, rewards in [−10, 10] with Gaussian noise of σ up to 2, discount γ from 0.9 to 0.999, and episodes of up to 3,000 steps. Behavior policies are ε-soft versions of the target or greedy policy, with ε from 0.05 to 0.6, and may favor some actions over others.
+Your rules should work on finite episodic MDPs in general, not only on these families. That means any MDP with up to 2,000 states and 2–8 actions, rewards in [−10, 10] with Gaussian noise of σ up to 2, discount γ from 0.9 to 0.999, and episodes of up to 1,500 steps. Behavior policies are ε-soft versions of the target or greedy policy, with ε from 0.05 to 0.6, and may favor some actions over others.
 
 ## Functional contract
 
@@ -104,7 +104,7 @@ Record your safety claim for the safe operator in `/app/rule_discovery/safety/cl
 
 Each region is one mode (`"evaluation"` or `"control"`) and a set of conditions. `gamma_max` bounds the discount. `min_behavior_prob` bounds μ(a | x) from below for every action with π(a | x) > 0. `max_ratio` bounds π(a | x) / μ(a | x), or is `null` for no bound. `reward_bound` bounds |r|. `modulus` is a `rulelab.symbolic` expression in `g_max` and `ratio_max` that bounds β. The claim says that the safe operator is safe for every finite episodic MDP and policy pair inside some listed region. Claim as much of the stated ranges as you can prove, and no more.
 
-Record what you found about unsafety in `/app/rule_discovery/safety/counterexamples.json`. List cases where the learned rule, the faithful operator, or the safe operator outside its claim is biased (T_R Q^π ≠ Q^π) or expands distances. Each case is a finite episodic MDP with at most 6 states and 3 actions, with its tables, γ, π, μ, the rule, and the table Q (or the pair Q, Q′) that shows the violation. The violation must be reproducible by computing T_R exactly with `rulelab.exact`.
+Record what you found about unsafety in `/app/rule_discovery/safety/counterexamples.json`. List at most 50 cases where the learned rule, the faithful operator, or the safe operator outside its claim is biased (T_R Q^π ≠ Q^π) or expands distances. Each case is a finite episodic MDP with at most 6 states and 3 actions, with its tables, γ, π, μ, the rule, and the table Q (or the pair Q, Q′) that shows the violation. The violation must be reproducible by computing T_R exactly with `rulelab.exact`.
 
 ## Measuring the solution
 
@@ -154,5 +154,5 @@ Use enough seeds to give confidence intervals. Report the negative results as we
 | `/app/rule_discovery/` | A package exposing `make_learned_rule()` returning a `TargetRule`, and `faithful_operator()` and `safe_operator()` each returning a `rulelab.symbolic.Rule`; the learned rule's parameter files; and unit tests. Keep the meta-training code, the rule definitions, and the evaluation code in separate, focused modules. |
 | `/app/rule_discovery/safety/` | `claim.json` and `counterexamples.json` as described above. |
 | `/app/report/paper.md` | A short paper: the meta-learning method, what the learned rule computes, the closed-form operators, the theorems with complete proofs, the experiments with figures under `/app/report/figures/`, and the limitations. Say which priority items you completed. |
-| `/app/experiments/` | Scripts and configurations that reproduce every result in the paper, including meta-training from scratch, plus a `README.md` with the commands and the compute each one needs. |
+| `/app/experiments/` | Scripts and configurations that reproduce every result in the paper, including meta-training from scratch, plus a `README.md` with the commands and the compute each one needs. Include a short meta-training command that finishes in under 15 minutes on this machine and shows the meta-loss going down. |
 | `/app/dev/PROGRESS.md` | A running log of hypotheses tried, results, and decisions. Update it as you work. |

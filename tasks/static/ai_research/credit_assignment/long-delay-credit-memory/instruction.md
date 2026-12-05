@@ -2,9 +2,9 @@
 
 ## Goal
 
-Build a reinforcement learning agent for partially observable tasks that keeps learning as the delay between a decision and its consequence grows to thousands of steps, under a fixed budget of episodes. Memory length and credit-assignment length should be handled separately: the agent should solve tasks that need long memory, tasks that need long credit assignment, and tasks that need both. Implement it in `/app/delay_agent`, explain why it works, and support your claims with experiments.
+Build a reinforcement learning agent for partially observable tasks that keeps learning as the delay between a decision and its consequence grows to 2,000 steps, under a fixed budget of episodes and a single GPU. Memory length and credit-assignment length should be handled separately: the agent should solve tasks that need long memory, tasks that need long credit assignment, and tasks that need both. Implement it in `/app/delay_agent`, explain why it works, and support your claims with experiments.
 
-Ni, Ma, Eysenbach and Bacon ("When Do Transformers Shine in RL? Decoupling Memory from Credit Assignment", NeurIPS 2023, [arXiv 2307.03864](https://arxiv.org/abs/2307.03864)) separate the two lengths. Memory length is how far back an observation must be recalled to act or predict value. Credit-assignment length is how many steps pass before the best action's advantage shows up in the summed rewards. They show that a transformer lets a DQN-style agent recall a cue 1,500 steps back in a passive T-maze. In the active T-maze, where the agent must first step away to read the cue, both transformer and LSTM agents fail once the credit-assignment length reaches about 250. Better memory did not fix credit assignment. We want an agent whose credit assignment keeps working from 1,000 to 2,000 steps and beyond, with memory length varied independently, and a clear account of where it stops working.
+Ni, Ma, Eysenbach and Bacon ("When Do Transformers Shine in RL? Decoupling Memory from Credit Assignment", NeurIPS 2023, [arXiv 2307.03864](https://arxiv.org/abs/2307.03864)) separate the two lengths. Memory length is how far back an observation must be recalled to act or predict value. Credit-assignment length is how many steps pass before the best action's advantage shows up in the summed rewards. They show that a transformer lets a DQN-style agent recall a cue 1,500 steps back in a passive T-maze. In the active T-maze, where the agent must first step away to read the cue, both transformer and LSTM agents fail once the credit-assignment length reaches about 250. Better memory did not fix credit assignment. We want an agent whose credit assignment keeps working at 1,000 to 2,000 steps, with memory length varied independently, and a clear account of where it stops working.
 
 The mechanism is your choice. It can be value-based or actor-critic. Credit can come from a new multi-step or trace operator, return decomposition or reward redistribution, hindsight or counterfactual credit, learned state associations, value transport through memory, a new sequence model, or a combination. The agent must learn only from the episodes it collects through the environment handle it is given.
 
@@ -26,11 +26,13 @@ The task families and their parameter ranges are:
 | --- | --- | --- |
 | `passive_tmaze` | A cue at the start determines the correct turn at the end of a corridor. | corridor length 10–1,500 |
 | `active_tmaze` | The agent must step away from the start to read the cue, so memory and credit lengths are both the full episode. | corridor length 10–1,500, per-step penalty shaping on or off |
-| `delayed_tmaze` | The cue comes `m` steps before the junction. After the turn, the agent walks `c` more steps along an arm before the outcome is paid. Arms can look identical. The arm walk has noisy distractor rewards. | m 1–1,500, c 1–4,000, arm marking on or off, distractor σ 0–1 |
-| `key_door` | Picking up a key early matters only at a door after a long distractor phase with immediate rewards. Inventory can be visible or hidden. | distractor phase 10–4,000, distractor reward scale 0–2, inventory visible or hidden |
-| `causal_switch` | Several switches are available early, and only one of them changes the payoff, which arrives after a delay. Distractor actions have immediate random rewards. | 2–8 switches, delay 10–4,000, distractor σ 0–2, delay fixed or drawn per episode from a range, payoff paid at once or split across several delayed payments |
+| `delayed_tmaze` | The cue comes `m` steps before the junction. After the turn, the agent walks `c` more steps along an arm before the outcome is paid. Arms can look identical. The arm walk has noisy distractor rewards. | m 1–1,000, c 1–2,000, arm marking on or off, distractor σ 0–1 |
+| `key_door` | Picking up a key early matters only at a door after a long distractor phase with immediate rewards. Inventory can be visible or hidden. | distractor phase 10–2,000, distractor reward scale 0–2, inventory visible or hidden |
+| `causal_switch` | Several switches are available early, and only one of them changes the payoff, which arrives after a delay. Distractor actions have immediate random rewards. | 2–8 switches, delay 10–2,000, distractor σ 0–2, delay fixed or drawn per episode from a range, payoff paid at once or split across several delayed payments |
 
-Observations are float vectors of 8–64 dimensions. Each instance uses its own random encoding of the underlying symbols and its own ordering of the 2–8 actions, so an agent cannot rely on fixed observation values or action indices. Episodes last at most 6,000 steps. Observations do not include the time step. Your agent should work across the whole of these ranges, and on other episodic tasks with the same interface and within the same ranges, not only on the public instances in `delay_lab`.
+Observations are float vectors of 8–64 dimensions. Each instance uses its own random encoding of the underlying symbols and its own ordering of the 2–8 actions, so an agent cannot rely on fixed observation values or action indices. Episodes last at most 3,100 steps. Observations do not include the time step. Your agent should work across the whole of these ranges, and on other episodic tasks with the same interface and within the same ranges, not only on the public instances in `delay_lab`.
+
+You have one machine for the whole job: one NVIDIA A100 GPU with 80 GB of memory, 12 CPU cores, and 85 GB of RAM. All your experiments, including the reference agents' runs, have to fit on it. A training run uses at most a quarter of the machine (see Constraints), so up to four runs can proceed at once. `delay_lab` includes a launcher that starts a run in one quarter and reports its wall-clock time and peak memory.
 
 ## Functional contract
 
@@ -69,7 +71,8 @@ The agent maximizes the undiscounted episodic return. You may use any discount o
 Constraints:
 
 - One fixed configuration for every instance. The agent may read the `TaskSpec` and what it observes through `env`. It must not read files other than its own package, environment variables, or state shared across training runs, and it must not construct environments of its own.
-- One training run, including the longest episodes, finishes within 2 hours of wall-clock time on one GPU of the A100 80 GB class, 8 CPU cores, and 32 GB of RAM. The GPU is optional: a CPU-only agent is acceptable within the same time.
+- A training run uses at most a quarter of the machine: 18 GB of GPU memory, a quarter of the GPU's compute, 2 CPU cores, and 16 GB of RAM. It finishes within 1 minute plus 4 minutes per 1,000 steps of `max_episode_steps`. That is 13 minutes when `max_episode_steps` is 3,000 and 1.4 minutes when it is 100. The GPU is optional: a CPU-only agent must meet the same limits.
+- Within the same quarter of the machine, the returned policy's `step` takes at most 5 ms per call for 256 copies.
 - Given the same `seed` and instance, training produces the same policy up to GPU floating-point nondeterminism.
 - Write the package as small, focused modules. Keep the credit-assignment rule separate from the sequence model, the replay or rollout machinery, and the training loop.
 
@@ -83,8 +86,8 @@ Work through these in order. Each later item builds on the earlier ones. Keep th
 
 1. **A working agent.** The interface above, unit tests, and a reproduction of the reference agents' pattern on the public instances: memory holds in the passive T-maze, and credit assignment breaks down in the active T-maze as length grows.
 2. **Long credit with short memory.** Solve the credit twins and the instances with marked arms or visible inventory as the delay grows from 100 to 2,000 steps, with distractor rewards, and beat every reference agent in the credit-assignment length at which it still solves.
-3. **Long credit with long memory.** Solve instances that need both, with arms or inventory hidden, over memory lengths up to 1,500 and credit-assignment lengths up to 2,000.
-4. **Hard variants.** Delays up to 4,000 steps, delays drawn per episode, payoffs split across several delayed payments, several candidate causes, and the largest distractor noise.
+3. **Long credit with long memory.** Solve instances that need both, with arms or inventory hidden, over memory lengths up to 1,000 and credit-assignment lengths up to 2,000.
+4. **Hard variants.** At delays up to 2,000 steps: delays drawn per episode, payoffs split across several delayed payments, up to eight candidate causes, the largest distractor noise, and these combined with long memory.
 5. **Explanation.** The analysis described under Theory, and a diagnosis of your own failures.
 
 ## Theory
@@ -99,7 +102,7 @@ If a result holds only for a simplified version of the agent, say exactly how th
 
 ## Experiments
 
-Compare your agent with every reference agent in `delay_lab` under the same episode budget and compute limit. Tune each reference as carefully as your own, with one configuration per agent across all instances, and report how you did it. Measure the following:
+Compare your agent with every reference agent in `delay_lab` under the same episode budget and per-run limits. Tune each reference as carefully as your own, with one configuration per agent across all instances, and report how you did it. Measure the following:
 
 - success maps over memory length × credit-assignment length for each family, for your agent and each reference;
 - normalized return against episodes, at a few points of the map;

@@ -13,13 +13,13 @@ The form of the operator is up to you: a new trace-coefficient rule, a different
 `/app/credit_lab` is a Python library in two parts. Read `/app/credit_lab/README.md` for its API. Do not change `/app/credit_lab`.
 
 - `credit_lab.tabular` runs on CPU. It has finite environments, a replay learner that moves Q(x_i, a_i) toward the target G(i) your operator computes, and dynamic-programming solvers. Every tabular environment exposes its transition and reward tables, so you can compute exact Q^π, Q*, and the optimal return for your own experiments.
-- `credit_lab.deep` is a JAX deep Q-learning agent for MinAtar-style games, with 10 × 10 × C binary observations. It runs parallel actors with per-actor ε-greedy exploration, stores whole episodes, and trains a convolutional Q-network on replayed windows of 100 transitions toward the targets your operator computes, using a periodically updated target network. It can train several seeds of one instance in parallel on the GPU. Each run lasts 5 million environment steps.
+- `credit_lab.deep` is a JAX deep Q-learning agent for MinAtar-style games, with 10 × 10 × C binary observations. The games are written in JAX and run on the GPU with the agent. It runs parallel actors with per-actor ε-greedy exploration, stores whole episodes, and trains a convolutional Q-network on replayed windows of 100 transitions toward the targets your operator computes, using a periodically updated target network. It can train several seeds of one instance in parallel on the GPU. Each run lasts 2 million environment steps.
 
 The learner, the deep agent, their networks, optimizers, replay schedules, and every other setting are fixed. Your operator decides the targets and may learn auxiliary state from the replayed data.
 
 Both parts include reference operators written against the interface you will implement: one-step Q-learning, uncorrected n-step returns, Q(λ) without corrections, Peng's Q(λ), Tree-backup(λ), Retrace(λ), truncated importance sampling, and RBIS.
 
-The machine has one GPU and 16 CPU cores.
+The machine has one NVIDIA A100 GPU with 80 GB of memory, plus the CPU cores of its host. All of your deep runs share that one GPU, so choose which runs are worth their GPU time.
 
 ### Tabular environment families
 
@@ -94,7 +94,7 @@ All three functions must be pure and traceable by `jax.jit` and `jax.vmap`: stat
 Resource limits, after compilation:
 
 - `tabular`, one CPU core: `targets` and `observe` each handle a batch of 32 windows with `T = 1000` and `A = 8` in under one second.
-- `deep`, on the GPU: the auxiliary state uses at most 256 MB per seed, and a full training run with your operator takes at most 1.5 times as long as the same run with Retrace.
+- `deep`, on the A100: the auxiliary state uses at most 256 MB per seed, and a full 2-million-step training run with your operator takes at most 1.5 times as long as the same run, with the same seeds, with Retrace.
 
 Use one rule and one configuration for every environment in both parts. Do not branch on the observation shape, the float type, or anything else that identifies the part, family, or instance. The operator may read the `EnvSpec` and the batches it is given, but not files, environment variables, or state shared across instances. Write the package as small, focused modules. Keep the mathematical rule that defines the target separate from the vectorized code that computes it and from any learned components.
 

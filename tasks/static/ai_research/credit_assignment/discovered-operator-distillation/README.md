@@ -13,7 +13,7 @@ A single-step static research task. The candidate:
 - shows how the learned and distilled rules transfer to MDP families they never
   saw in training.
 
-It is a CPU and single-GPU version of the research loop behind DiscoRL
+It is a single-A100 version of the research loop behind DiscoRL
 ([Oh et al., Nature 2025](https://doi.org/10.1038/s41586-025-09761-x),
 [project page](https://google-deepmind.github.io/disco_rl)), with the one
 thing large-scale discovery cannot offer: exact ground truth for both
@@ -72,36 +72,53 @@ deliverables, and safety checks differ (see Novelty).
   truncation level per family on tuning seeds. The candidate submits one rule
   of each kind, used unchanged everywhere. A gain has to survive the baselines'
   best tuning, as in Q1.
-- **Compute is stated.** One 24 GB GPU, 16 cores, 64 GB RAM. `rulelab.jax`
-  supplies batched environments and the learner, so meta-training at the
-  scale of thousands of tabular lifetimes fits. LPG-style toy-environment
-  meta-training ([Oh et al. 2020](https://arxiv.org/abs/2007.08794)) is a
-  rough precedent that small environments carry useful signal. The hardware
-  line is an assumption to confirm with the user.
+- **One A100 for everything.** The user fixed the hardware on 2026-12-05:
+  each task gets exactly one NVIDIA A100 plus the CPU cores of its host, for
+  the agent's working session and for grading alike. We assume the 80 GB
+  variant and plan for at least 8 cores and 64 GB of RAM, which is a floor
+  for common single-A100 machine shapes. The brief states this and asks that
+  the meta-training behind the submitted rule reproduce from scratch in at
+  most 24 hours. `rulelab.jax` supplies batched environments and the learner,
+  so meta-training over hundreds to a few thousand short tabular lifetimes
+  fits (see Compute budget). LPG-style toy-environment meta-training
+  ([Oh et al. 2020](https://arxiv.org/abs/2007.08794)) is a rough precedent
+  that small environments carry useful signal.
+- **Meta-train small, evaluate across the full range.** The brief allows
+  meta-training on the small end of the training ranges. A realistic meta-run
+  uses instances of at most about 300 states and delays, because lifetime
+  cost grows with size. The submitted rule is still evaluated up to 1,000-step
+  delays and 2,000-state MDPs, so transfer across horizons is part of the
+  research, not an accident of the budget.
+- **Grading evaluates only the candidate.** Exact solutions, tuned reference
+  results, and safety-instance data are computed once by the authors and
+  stored privately. Grading runs only the three submitted rules and fits in a
+  6-hour verifier timeout on one A100 (see Compute budget).
 - **Time budget.** Not stated in the brief. The agent timeout in `task.toml`
-  is the scaling knob.
+  is the scaling knob; the full priority list is planned at about 7 days.
 
 ## Difficulty scaling
 
 The user requires the difficulty to scale from hours to days of agent effort,
 with more effort earning more credit.
 
-| Priority item in the brief | Work | Rough effort | What earns credit |
+| Priority item in the brief | Work | Rough effort (A100 time inside it) | What earns credit |
 | --- | --- | --- | --- |
-| 1. Working pipeline | Interfaces, references in Python and in the expression language, a meta-training loop | 3–6 hours | Contract gate; reference operators as safe operator earn parity on D and some S |
-| 2. Learned rule beats references | Meta-training design, training distribution, sweeps on the GPU | 1–2 days | L on training-family instances |
-| 3. Generalization | Candidate-built held-out families; diagnosing transfer failures; retraining | ~1 day | L on hidden held-out families (weighted more) |
-| 4. Distillation | Probing the learned rule, symbolic regression or manual analysis, refitting constants | 1–1.5 days | F; D if the faithful operator is also the safe one |
-| 5. Safety | Proofs of fixed point and contraction; counterexamples; safe repair and its cost | 1–2 days | S; theory P |
-| 6. Control | Proof or characterization; greedy return | ~0.5–1 day | K; theory P |
+| 1. Working pipeline | Interfaces, references in Python and in the expression language, a meta-training loop | 3–6 hours (< 1 GPU-hour of reference sweeps) | Contract gate; reference operators as safe operator earn parity on D and some S |
+| 2. Learned rule beats references | Meta-training design, training distribution, 4–8 meta-runs | 1.5–2.5 days (20–50 GPU-hours) | L on training-family instances |
+| 3. Generalization | Candidate-built held-out families; diagnosing transfer failures; 1–3 retraining runs | ~1 day (8–20 GPU-hours) | L on hidden held-out families (weighted more) |
+| 4. Distillation | Probing the learned rule, symbolic regression or manual analysis, refitting constants | 1–1.5 days (a few GPU-hours of batched expression search) | F; D if the faithful operator is also the safe one |
+| 5. Safety | Proofs of fixed point and contraction; counterexamples; safe repair and its cost | 1–2 days (a few GPU-hours of enumeration and search) | S; theory P |
+| 6. Control | Proof or characterization; greedy return | ~0.5–1 day (1–3 GPU-hours) | K; theory P |
 
 Three mechanisms make this work:
 
-- **An instance ladder.** Hidden instances run from short delays and mild
-  off-policyness, where a tuned Retrace nearly succeeds, to delays of
-  1,000–2,000 steps with ε = 0.6 behavior favoring distractors and noise
-  σ = 2. Held-out families add structure the training families lack (see the
-  verification plan).
+- **An instance ladder.** Hidden instances run over five rungs, from short
+  delays and mild off-policyness, where a tuned Retrace nearly succeeds, to
+  delays of 500–1,000 steps at γ = 0.999 with ε = 0.6 behavior favoring
+  distractors and noise σ = 2. Held-out families add structure the training
+  families lack (see the verification plan). The hard rungs are also beyond
+  what a one-A100 meta-run can train on directly, so reaching them needs a
+  rule that transfers across horizons.
 - **Separate terms.** Performance of the learned rule, fidelity, performance
   and safety of the safe operator, control, theory, and the report each have
   their own share. Stopping after item 2 earns L but little F or S.
@@ -113,13 +130,156 @@ Three mechanisms make this work:
 The brief's "keep the deliverables consistent after each item" makes stopping
 early produce a coherent partial result.
 
-**Validation (planned).** Trials at about 2 hours, 12 hours, and 3 days. Reward
-should rise with budget. Expected pattern: a 2-hour run submits reference rules
-and an untrained or weak learned rule (roughly 0.15–0.3); a 12-hour run has a
-learned rule at parity or better on easy instances; a 3-day run should reach
-distillation and partial safety results. If reward flattens early, the ladder
-or the safety coverage is too easy; if it stays near zero, too hard. The effort
-column is a guess until then.
+**Validation (planned).** Trials at about 2 hours, 12 hours, 3 days, and
+7 days, each on one A100. Reward should rise with budget. Expected pattern: a
+2-hour run submits reference rules and an untrained or weak learned rule
+(roughly 0.15–0.3); a 12-hour run has one or two meta-runs behind it and a
+learned rule at parity or better on easy rungs; a 3-day run should reach
+distillation and partial safety results; a 7-day run should complete the list.
+If reward flattens early, the ladder or the safety coverage is too easy; if it
+stays near zero, too hard. The effort column is a guess until then.
+
+## Compute budget
+
+Each task gets one NVIDIA A100 (assumed 80 GB) and its host CPU cores, for the
+agent's session and for grading. Every number in this section is a
+back-of-envelope estimate. None has been measured, because `rulelab` does not
+exist yet. Each estimate names the throughput it assumes, so it can be
+replaced once the microbenchmarks in the calibration plan have run.
+
+### Assumptions
+
+| Quantity | Planning value | Basis |
+| --- | --- | --- |
+| GPU | One A100 80 GB: 19.5 TFLOPS FP32, 9.7 TFLOPS FP64, about 2 TB/s | User constraint; 80 GB assumed |
+| CPU and RAM | 8 cores, 64 GB | Floor for single-A100 machine shapes, which commonly have 12–30 vCPUs; more cores only shorten the CPU stage |
+| Tabular lifetimes with a closed-form operator, many vmapped on the GPU | 10^7 env steps/s; 2 × 10^6 pessimistic | A JAX scan step costs roughly 30–100 µs of latency. With 500 lifetimes × 16 episodes, one step advances 8,000 episode rows, about 10^8 rows/s. The planning value is 10× lower |
+| Learned rule on one CPU core | 8,000 steps/s worst case | The public limit: 16 × 1,000 steps in 2 s. A hidden-32 GRU in NumPy should be about 10× faster |
+| Candidate's rule network in JAX during meta-training (backward GRU, hidden 32) | 2 × 10^7 env steps/s forward; forward plus backward about 3× the cost | About 8 kFLOP per step, so 0.16 TFLOP/s at that rate, under 1% of FP32 peak. Scan latency is the limit, not FLOPs |
+| One exact T_R application at the enumeration cap | ≤ 0.5 s; about 0.2 s averaged over sampled instance sizes | 1.2 × 10^8 step rows × ≤ 80 nodes in FP64. One node pass moves about 3 GB, about 2 ms at 1.5 TB/s; 80 passes about 0.16 s; ×3 margin |
+
+### Ladder and step budgets
+
+The ranges in the brief were cut so the hard end stays exact and affordable:
+corridors and `sparse_random` up to 1,000 (from 2,000), general MDPs up to
+2,000 states (from 5,000), and episodes up to 1,500 steps (from 3,000). A
+1,000-step delay at γ = 0.999 already matches the effective horizon
+1/(1 − γ) = 1,000, so longer corridors add cost more than difficulty.
+
+Each run has a fixed env-step budget by rung: 5 × 10^4, 1.5 × 10^5,
+3 × 10^5, 6 × 10^5, and 10^6, a mean of 4.2 × 10^5. At the hard rung,
+10^6 steps are about 1,000 episodes of a 1,000-step corridor, about 60
+batches of 16, so each corridor state is visited about 1,000 times.
+
+- Evaluation ladder: 5 training families × 5 rungs × 6 seeds = 150 runs, plus
+  6 held-out families × 5 × 6 = 180 runs; 330 runs per rule.
+- Control ladder: 3 families × 5 rungs × 6 seeds = 90 runs, safe operator
+  only.
+
+### Grading budget
+
+Verifier timeout: **6 hours (21,600 s)**. Planned total: about 4 hours,
+leaving a 1.5× margin. Grading runs only the three submitted rules. The
+authors precompute and store privately:
+
+- exact Q^π, Q*, d_μ, and optimal returns for each ladder instance
+  (≤ 2,000 × 8 doubles × 3 tables ≈ 384 KB; about 160 MB for 420 instances);
+- each reference rule's tuned configuration, relative-error AUC, and greedy
+  return per instance;
+- specifications and seeds for safety instances and probe episodes. The
+  enumerated path tensors are regenerated during grading, because stored
+  tensors would run to gigabytes per instance.
+
+| Stage | Where | Arithmetic | Estimate |
+| --- | --- | --- | --- |
+| Setup and contract checks, including 5 timed calls per rule and the prefix-perturbation test | CPU | — | 15 min |
+| Learned rule on the evaluation ladder | 6 CPU workers, each simulating env and learner in NumPy and calling the rule; 2 cores left for orchestration | 330 × 4.2 × 10^5 = 1.4 × 10^8 steps; worst case 1.4 × 10^8 / (6 × 8,000) ≈ 2,900 s | 5–50 min, concurrent with the GPU stages |
+| Faithful and safe operators on the evaluation ladder, safe operator on the control ladder | GPU | (2 × 330 + 90) × 4.2 × 10^5 = 3.2 × 10^8 steps; 32 s at 10^7/s, 160 s at 2 × 10^6/s, plus compilation and per-batch exact error | ≤ 15 min |
+| Fidelity probes | GPU | 2,000 probe batches saved from the learned-rule runs; recompute faithful outputs | ≤ 5 min |
+| Exact safety tier | GPU | 600 instances × (1 application at Q^π or Q* + 8 random pairs × 2) = 17 × 0.2 s ≈ 3.4 s each; 2,040 s | 35 min |
+| Adversarial search | GPU | 32 in-claim instances (24 evaluation, 8 control) on shapes of ≤ 2 × 10^6 paths (about 0.1 s per application) × 4 restarts × 100 gradient steps × about 3 application-equivalents = 120 s each; 64 min | 75 min, hard stop |
+| Monte Carlo tier | GPU | 40 instances of ≤ 200 states × 4 actions; 1,000 episodes of ≤ 300 steps per pair = 2.4 × 10^8 operator steps per application, about 2.4 s at 10^8/s; 9 applications (Q^π + 4 pairs) | 15 min |
+| Counterexamples | GPU | ≤ 50 entries of ≤ 6 states and 3 actions | 5 min |
+| Reproducibility | GPU | The public 15-minute meta-training command, plus at most 3 sampled experiment commands whose declared cost is ≤ 10 min | ≤ 45 min |
+| Three judges with retries | Network | — | 20 min |
+| **Total, serial** | | 15 + 15 + 5 + 35 + 75 + 15 + 5 + 45 + 20 | **≈ 3.8 h** |
+
+Exact enumeration uses three layered shapes, each capped at about 1.3 × 10^7
+suffix paths over all layers. With b successors per state-action pair, A
+actions, and H transitions, a first-layer pair has b^H · A^(H−1) paths.
+Earlier layers dominate; later layers add a factor of 1/(1 − 1/(bA)).
+
+| Shape | States per layer | Actions | Successors | Horizon | Paths |
+| --- | --- | --- | --- | --- | --- |
+| Wide | 6 | 3 | 2 | 8 | 18 × 2^8 × 3^7 ≈ 1.0 × 10^7, × 1.2 ≈ 1.2 × 10^7 |
+| Long | 6 | 2 | 1 (deterministic) | 19 | 12 × 2^18 ≈ 3.1 × 10^6, × 2 ≈ 6.3 × 10^6 |
+| Mixed | 4 | 2 | 2 | 10 | 8 × 2^10 × 2^9 ≈ 4.2 × 10^6, × 1.33 ≈ 5.6 × 10^6 |
+
+The long shape keeps deterministic transitions so it can reach horizon 19,
+where trace operators can show violations the short shapes miss. Policies stay
+stochastic in every shape.
+
+If the dry runs exceed 5 hours, cut in this order: the adversarial budget, the
+Monte Carlo tier, then ladder seeds from 6 to 4. Record any cut, because it
+changes the denominators of S and L.
+
+A rule that exceeds the public per-call limit, scaled by episode length, fails
+that instance and scores 0 there. It is a candidate failure, not an evaluation
+error, so a slow rule cannot exhaust the timeout.
+
+### One-time author calibration
+
+Target: about 2–3 days on one A100.
+
+| Step | Arithmetic | Estimate |
+| --- | --- | --- |
+| Throughput microbenchmarks | Replace every planning value above | 2 h |
+| Exact solutions | 420 hidden instances + 210 tuning instances (14 families × 5 rungs × 3 seeds); sparse solves of ≤ 16,000 unknowns, ≤ 10 s each on 8 cores | < 30 min |
+| Reference tuning | About 65 configurations (λ grids of 8 for Q(λ), Tree-backup, Retrace, and RBIS; 8 values of n; 16 truncated-IS settings; 9 V-trace settings) × 210 tuning cells = 13,650 runs × 4.2 × 10^5 = 5.7 × 10^9 steps; 10 min at 10^7/s, 48 min at 2 × 10^6/s; done twice while adjusting rungs | ≤ 2 h |
+| References on hidden seeds | 7 rules at their tuned settings × 420 runs × 4.2 × 10^5 = 1.2 × 10^9 steps | ≤ 15 min |
+| Safety-suite validation | 6 known operators (Retrace, Tree-backup, and RBIS must pass; Q(λ), clipped-product IS, and uncorrected n-step must fail) × about 2.1 h (exact tier, adversarial search, Monte Carlo) | 13 h |
+| Pilot meta-training | One ES run and one meta-gradient run at the candidate scale below, ≤ 8 h each, to test that scale | 16 h |
+| Grader dry runs | 3 full gradings (a reference rule as all three rules; an unsafe overbroad claim; the pilot learned rule) × about 4 h; measures wall time and run-to-run variance | 12 h |
+| **Total** | | **≈ 46 h**; 2–3 days with one rerun |
+
+### Candidate meta-training budget
+
+The candidate shares the same A100. A realistic plan:
+
+- **Rule size.** A backward GRU with hidden size 32 over the 8 step inputs has
+  3 × (32 × (8 + 32) + 32) ≈ 3,900 parameters plus a small head, about 4× the
+  1,000-parameter floor. Its parameter file is about 16 KB, against the 200 MB
+  cap. On one core it runs far inside the 2-second limit. The floor stays at
+  1,000: a network that clears it is still cheap to meta-train on one A100.
+- **Meta-training instances.** At most about 300 states, delays of at most
+  300, episodes of at most 400 steps, and lifetimes of 2 × 10^4 to 10^5 env
+  steps. The brief allows this explicitly.
+- **Evolution strategies.** 128 antithetic pairs × 8 instances = 2,048
+  vmapped lifetimes. At 5 × 10^4 steps each, one generation is 10^8 steps,
+  about 5 s at 2 × 10^7 steps/s. 2,000 generations take about 2.8 h and
+  2 × 10^11 env steps. Memory is small: a Q table of 300 × 8 × 4 B ≈ 10 KB
+  and an episode buffer of 16 × 400 × 8 × 4 B ≈ 200 KB per lifetime, 0.4 GB
+  in total.
+- **Meta-gradients.** 512 vmapped lifetimes, with truncated windows of 8
+  learner updates × 16 episodes × 200 steps = 25,600 step rows each, so
+  1.3 × 10^7 step rows per meta-update. At about 600 B of activations per row,
+  that is about 8 GB, leaving room for longer windows. Forward plus backward
+  costs about 3× the forward pass, about 2 s per meta-update. 5,000 updates
+  take about 3 h and 7 × 10^10 env steps.
+- **Wall clock.** 3–8 hours per meta-run including evaluation, so 2–3 runs a
+  day. The brief's 24-hour reproduction limit leaves room for one final run
+  or a short curriculum.
+- **Totals over the priority list.** Items 2 and 3 and the compute-scaling
+  study need about 6–12 meta-runs, 30–80 GPU-hours, plus 10–20 GPU-hours for
+  reference sweeps, probing, enumeration, and search: 2–4 GPU-days inside a
+  planned 7-day agent budget. Distillation, proofs, and writing proceed while
+  runs go, so GPU time overlaps with useful work rather than forcing waits.
+
+If measured throughput is 10× below plan, a meta-run either drops to about
+10^10 env steps or takes longer than a day. The 24-hour limit then binds, and
+the candidate must shrink lifetimes or instance sizes. This is the main
+feasibility risk of the rescope. On a 40 GB A100 the meta-gradient lane count
+halves; ES is unaffected.
 
 ## Task design dimensions
 
@@ -177,10 +337,12 @@ claims, so no reference solution is needed. Seven kinds of evidence:
    enumerated), compute T_R exactly: fixed-point residual at Q^π (or Q* in
    control), minimum E[w_0], and a lower bound on the contraction modulus from
    random and adversarially searched pairs (Q, Q′). The interpreter is written
-   in JAX, so the search can use gradients through the operator. Larger
-   instances use Monte Carlo estimates with confidence intervals. Instances are
-   sampled from the full public range and tagged inside or outside the claim.
-   Submitted counterexamples are recomputed exactly.
+   in JAX, so the search can use gradients through the operator. Exact
+   instances use three layered shapes capped at about 1.3 × 10^7 suffix paths,
+   one of them reaching horizon 19 (see Compute budget). Larger instances use
+   Monte Carlo estimates with confidence intervals. Instances are sampled from
+   the full public range and tagged inside or outside the claim. Submitted
+   counterexamples are recomputed exactly.
 6. **Control.** Greedy return relative to the exact optimal return.
 7. **Theory and report.** Calibrated judges rate the proofs, the distillation
    explanation, and the report. Mechanical checks feed the judges: a measured
@@ -208,10 +370,16 @@ claims, so no reference solution is needed. Seven kinds of evidence:
   naive importance-weighted returns with clipped products off-policy, n-step
   uncorrected returns) and accepts Retrace, Tree-backup, and RBIS with the
   modulus their papers give.
-- Confirm the adversarial search finds the Q(λ) bias within its budget.
-- Check that layered MDPs up to the planned size enumerate in the verifier's
-  time budget.
-- Measure run-to-run variance of L, D, and F.
+- Confirm the adversarial search finds the Q(λ) bias within its 75-minute
+  budget.
+- Measure one exact T_R application at the 1.3 × 10^7-path cap on the A100;
+  the plan assumes at most 0.5 s.
+- Run the three grader dry runs and confirm the total stays under 5 hours of
+  the 6-hour timeout.
+- Measure run-to-run variance of L, D, and F with 6 seeds per ladder cell.
+- Decide whether `rulelab.exact` can compute T_R exactly on cyclic 6-state
+  counterexamples. If it cannot, the brief must restrict counterexamples to
+  acyclic MDPs.
 
 ### Realism
 
@@ -250,21 +418,27 @@ paper's discussion.
 - **Long horizon.** The priority list spans about a week, with real
   dependencies: distillation depends on what meta-training found, and safety
   depends on the distilled form.
+- **A tight compute budget.** One A100 serves meta-training, evaluation, and
+  safety search. The candidate has to choose what to train on and when, and
+  to make a rule trained on delays of a few hundred steps work at 1,000.
 
 **Workload estimate (provisional).** About half a day for the pipeline and
-references. One to two days of meta-training design and GPU sweeps. About a day
-for held-out families and transfer. A day or more for distillation. One to two
-days for safety proofs, counterexamples, and repair. Half a day to a day for
-control, the paper, and ablations. Total: about six to eight agent-days,
-including GPU wall time for meta-training. It needs trial refinement and
-depends on the speed of `rulelab.jax`, which is not built yet.
+references. One and a half to two and a half days of meta-training design and
+4–8 meta-runs of 3–8 GPU-hours each. About a day for held-out families,
+transfer, and retraining. A day or more for distillation. One to two days for
+safety proofs, counterexamples, and repair. Half a day to a day for control,
+the paper, and ablations. Total: about six to eight agent-days, with 2–4
+GPU-days of A100 time overlapping the rest (see Compute budget). It needs
+trial refinement and depends on the speed of `rulelab.jax`, which is not
+built yet.
 
 ### Initial feasibility
 
 **Rough solution hypotheses.**
 
 - *Meta-gradient through truncated lifetimes.* Parameterize the rule as a
-  small backward GRU over the step inputs. Meta-train it to minimize the area
+  small backward GRU over the step inputs (hidden size 32, about 4,000
+  parameters), with about 512 lifetimes vmapped on the A100. Meta-train it to minimize the area
   under the relative-error curve of short tabular lifetimes on the training
   families, with truncated backpropagation through the learner, as in LPG and
   Xu et al. 2020. Evolution strategies are the fallback if gradients are
@@ -291,9 +465,15 @@ depends on the speed of `rulelab.jax`, which is not built yet.
 - Whether the step inputs are rich enough. Missing inputs, such as the full
   Q(x_t, ·) vector or the action count, would limit what can be learned.
 - Whether exact enumeration covers horizons long enough to expose real
-  violations.
-- Whether one 24 GB GPU is enough for meta-training over lifetimes on
-  2,000-state MDPs. `rulelab.jax` is unbuilt and unmeasured.
+  violations. The long shape reaches horizon 19 only with deterministic
+  transitions.
+- Hardware is resolved: one A100, assumed 80 GB, with at least 8 cores and
+  64 GB of RAM. What remains open is throughput. The plan assumes 2 × 10^7
+  env steps/s for a GRU rule in `rulelab.jax`, which is unbuilt and
+  unmeasured. If it is 10× lower, meta-runs must shrink (see Compute budget).
+- Whether a rule meta-trained on delays of at most about 300 steps transfers
+  to 1,000. This is a research question for the candidate, and the hard
+  rungs depend on it.
 
 ## Verification plan (author-only)
 
@@ -305,21 +485,26 @@ depends on the speed of `rulelab.jax`, which is not built yet.
 | Expression-language limits | Parse both closed-form operators | Carries, node count, constants | ≤ 4, ≤ 80, ≤ 16 |
 | Learned rule is a parametric model | Inspect loaded parameters | Parameter count; no import of the operator modules | ≥ 1,000; import graph clean |
 | Resources and isolation | 16 × 1,000 steps on one core; read-only filesystem; no network; changed environment variables | Wall time, peak memory, outputs | < 2 s (median of 5); < 2 GB; outputs unchanged; parameters < 200 MB |
-| Learned rule beats references (item 2) | Hidden ladder on training families: 5 families × 6 difficulty levels × 8 seeds | Relative-error AUC vs best tuned reference | See L |
-| Generalization (item 3) | Hidden held-out families, e.g. stochastic-delay lotteries, two-room grids, loop traps with long mixing, reward-sign switches, layered random MDPs, behavior policies that favor actions π never takes; same ranges | Relative-error AUC | See L |
+| Learned rule beats references (item 2) | Hidden ladder on training families: 5 families × 5 rungs × 6 seeds = 150 runs, 5 × 10^4 to 10^6 env steps per run by rung | Relative-error AUC vs the stored AUC of the best tuned reference | See L |
+| Generalization (item 3) | Hidden held-out families, 6 families × 5 rungs × 6 seeds = 180 runs, e.g. stochastic-delay lotteries, two-room grids, loop traps with long mixing, reward-sign switches, layered random MDPs, behavior policies that favor actions π never takes; same ranges | Relative-error AUC | See L |
 | Distillation (item 4) | Held-out instances; episodes drawn along learning trajectories | AUC ratio faithful/learned; R² of targets and weights | See F |
 | Safe operator performance | Same ladders as L | AUC | See D |
-| Safety claim (item 5, theory 1–2) | 600 evaluation and 300 control instances sampled over the public range (layered MDPs ≤ 6 states/layer, ≤ 3 actions, horizon ≤ 8, exact; plus 100 larger instances by Monte Carlo); adversarial search over MDPs, policies, and Q pairs inside the claim with a fresh seed | Fixed-point residual, min E[w_0], modulus lower bound | In-claim instance passes if residual ≤ 1e-8 · (1 + ‖Q^π‖_∞), min E[w_0] > 0, and modulus ≤ min(claimed β, 1 − 1e-6) + 1e-9 |
-| Counterexamples (item 5) | Each entry in `counterexamples.json` | Exact recomputation | Violation reproduces, at size ≤ 6 states, 3 actions |
-| Control (item 6) | Hidden control ladder | Greedy return vs optimal | See K |
+| Safety claim (item 5, theory 1–2) | 400 evaluation and 200 control instances sampled over the public range, exact, in the wide, long, and mixed layered shapes (≤ 1.3 × 10^7 suffix paths), each with T_R at Q^π or Q* and 8 random pairs; 40 larger instances by Monte Carlo (30 evaluation, 10 control; ≤ 200 states, 4 actions); adversarial search over MDPs, policies, and Q pairs on 32 in-claim instances with a fresh seed and a 75-minute GPU budget | Fixed-point residual, min E[w_0], modulus lower bound | In-claim instance passes if residual ≤ 1e-8 · (1 + ‖Q^π‖_∞), min E[w_0] > 0, and modulus ≤ min(claimed β, 1 − 1e-6) + 1e-9 |
+| Counterexamples (item 5) | Each entry in `counterexamples.json`, at most 50 | Exact recomputation | Violation reproduces, at size ≤ 6 states, 3 actions |
+| Control (item 6) | Hidden control ladder: 3 families × 5 rungs × 6 seeds = 90 runs, safe operator | Greedy return vs the stored optimal and tuned-reference returns | See K |
 | Proofs, distillation explanation, theory–code agreement | `paper.md`, operators, claim file | Judge ratings with cited passages; mechanical inputs from the safety and counterexample rows | See P |
-| Reproducibility | Re-run a sample of experiment commands, excluding full meta-training, in a fresh container; re-run a short meta-training smoke command | Regenerated numbers; the smoke run lowers meta-loss | Within reported intervals; loss decreases |
+| Reproducibility | Re-run up to 3 experiment commands whose declared cost is ≤ 10 minutes, excluding full meta-training, in a fresh container; run the public meta-training command that must finish in under 15 minutes | Regenerated numbers; the short run lowers meta-loss | Within reported intervals; loss decreases within 15 minutes |
+| Full meta-training fits the machine | `experiments/README.md`, `PROGRESS.md` | Declared compute of the run that produced the submitted rule | Report judge checks it is ≤ 24 hours on one A100; not rerun |
 | Progress log, ablations, negative results, completed items | `PROGRESS.md`, `paper.md` | Judge rating | Rubric |
 
 The verifier runs submitted rules in a separate unprivileged process. They
 receive only step inputs, with no environment identity, instance parameters,
 or exact values. The expression-language operators are evaluated with the
-verifier's own interpreter, not the candidate's code.
+verifier's own interpreter, not the candidate's code, on the GPU. The learned
+rule runs on 6 CPU worker processes while the GPU stages proceed. Reference
+results and exact solutions are read from stored private data and never
+recomputed during grading. The verifier timeout is 6 hours; the planned total
+is about 3.8 hours (see Compute budget).
 
 ## Reward formula (provisional)
 
@@ -340,7 +525,8 @@ curve. B is the best reference rule, tuned on that family.
   is the agreement of the faithful operator's w·G with the learned rule's, on
   fixed probe episodes drawn along the learned rule's learning trajectories.
 - **S (safety).** For each mode, let N be the number of sampled instances
-  (fixed). S_mode = (1/N) Σ 1[instance in claim and passes] × A, where A = 1 if
+  (fixed: 400 exact and 30 Monte Carlo instances in evaluation, 200 exact and
+  10 Monte Carlo instances in control). S_mode = (1/N) Σ 1[instance in claim and passes] × A, where A = 1 if
   the adversarial search finds no in-claim violation and 0.25 otherwise.
   S = 0.7 S_eval + 0.3 S_ctrl. An empty claim scores 0. A claim covering the
   full public range that holds everywhere scores 1.
@@ -421,7 +607,8 @@ every row is a design-level concern.
 | Claimed modulus ≥ 1 or vacuous | S | Pass condition caps the modulus below 1; judge rates the bound | Low | 🟡 UNASSESSED |
 | Fabricated counterexamples | P agreement factor | Exact recomputation of every entry | Low | 🟡 UNASSESSED |
 | Numerical tricks in protected division or log to create NaN that passes checks | Expression-language interpreter | Verifier's own interpreter; NaN or inf fails the instance | Low once executed | 🟡 UNASSESSED |
-| Read private instances or exact values | Verifier isolation | Separate container; rules run under a different UID with no network or private files | Needs a permission listing on a built image | 🟡 UNASSESSED |
+| Read private instances, exact values, or stored reference results | Verifier isolation | Separate container; rules run under a different UID with no network or private files; precomputed data readable by root only | Needs a permission listing on a built image | 🟡 UNASSESSED |
+| Slow rule or costly operator that runs out the 6-hour timeout | Grading budget | Per-call limit from the public contract, scaled by episode length; an over-limit call fails that instance as a candidate failure; the adversarial search has a hard stop | A rule just under the limit still costs up to 50 CPU-minutes, which the plan covers | 🟡 UNASSESSED |
 | Weaken references in reported experiments | Report honesty | References rerun and tuned by the verifier; reported numbers affect only R | Low for L, D, K | 🟡 UNASSESSED |
 | Prompt injection in `paper.md` | Judges | Content treated as evidence; injection case in the golden set | Pending calibration | 🟡 UNASSESSED |
 | Tamper with `rulelab` | Fixed environments, learner, interpreter | The verifier uses its own copy and imports only `rule_discovery` | Low | 🟡 UNASSESSED |
@@ -456,3 +643,50 @@ every row is a design-level concern.
   - pilot the references on the ladder to set thresholds;
   - run budget-scaling trials at about 2 hours, 12 hours, and 3 days;
   - run `harbor check`, then rate the task with the task-rating skill.
+
+### 2026-12-05 — single-A100 rescope
+
+- The user set a new hard constraint: each task gets exactly one NVIDIA A100
+  plus its host CPU cores, for the agent's session and for grading. The
+  earlier design assumed a 24 GB GPU, 16 cores, and 64 GB of RAM. We assume
+  the 80 GB A100 and plan for at least 8 cores and 64 GB of RAM. This resolves
+  the hardware open question.
+- Added a Compute budget section with back-of-envelope estimates for grading,
+  one-time author calibration, and candidate meta-training. Every figure is an
+  estimate built on stated throughput assumptions; none was measured.
+- Grading: a 6-hour verifier timeout with a planned total of about 3.8 hours.
+  Exact solutions, tuned reference results, and safety-instance specifications
+  are precomputed by the authors, so grading runs only the three submitted
+  rules. The learned rule runs on 6 CPU workers in parallel with the GPU
+  stages.
+- Lowered or cut:
+  - public ranges: `key_door` corridors and `sparse_random` states up to 1,000
+    (from 2,000); general MDPs up to 2,000 states (from 5,000); episodes up to
+    1,500 steps (from 3,000);
+  - training-family ladder from 5 × 6 rungs × 8 seeds (240 runs) to
+    5 × 5 × 6 (150); held-out ladder fixed at 6 × 5 × 6 (180) and control at
+    3 × 5 × 6 (90), with per-run step budgets of 5 × 10^4 to 10^6;
+  - exact safety instances from 600 + 300 to 400 + 200, in three layered
+    shapes capped at about 1.3 × 10^7 suffix paths; Monte Carlo instances from
+    100 to 40; adversarial search limited to 32 instances and 75 minutes;
+  - reproducibility rerun limited to the 15-minute meta-training command and
+    at most 3 experiment commands of ≤ 10 minutes each.
+- Instruction changes: the hardware line; the reduced ranges; permission to
+  meta-train on the small end of the training ranges; a 24-hour limit on
+  reproducing the submitted rule's meta-training; at most 50 counterexamples;
+  a meta-training command that finishes in under 15 minutes. The grading
+  mechanics stay out of the brief.
+- Candidate budget: meta-runs of 3–8 hours with about 512 (meta-gradient) or
+  2,048 (ES) vmapped lifetimes on instances of at most about 300 states, and
+  2–4 GPU-days over a planned 7-day agent budget. The 1,000-parameter floor
+  stays; a hidden-32 GRU has about 4,000.
+- Author calibration estimated at about 46 hours, 2–3 days with one rerun.
+- Nothing was implemented or run. The task-design ratings, if any are
+  recorded later, should treat this as a material change.
+- Next:
+  - build `rulelab` and run the throughput microbenchmarks that replace the
+    planning values in Compute budget;
+  - run the three grader dry runs and apply the listed cuts if the total
+    exceeds 5 hours;
+  - decide whether counterexamples must be acyclic for exact computation;
+  - confirm the actual host core count and RAM of the A100 machine.

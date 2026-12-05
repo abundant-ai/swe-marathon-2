@@ -17,10 +17,12 @@ delivers the operator, a paper with proofs, and reproducible experiments. The
 brief lists five requirements in priority order, so the same task rewards a
 few hours or several days of work.
 
-Status: **proposal** (proposal Q5). Only [`instruction.md`](instruction.md)
-and this README exist. There is no `credit_lab` library, deep agent, verifier,
-`task.toml`, or oracle. Every verification, compute, and reward detail below
-is a plan; none has been run.
+Status: **proposal** (proposal Q5), rescoped on 2026-12-05 to one NVIDIA
+A100 (80 GB) plus its host CPU cores for both the candidate's session and each
+grade. Only [`instruction.md`](instruction.md) and this README exist. There is
+no `credit_lab` library, deep agent, verifier, `task.toml`, or oracle. Every
+verification, compute, and reward detail below is a plan, and every compute
+figure is a back-of-envelope estimate; none has been run or measured.
 
 ## Relationship to earlier designs
 
@@ -52,11 +54,13 @@ is a plan; none has been run.
   as in the `7470cfd8` design, would block both. The cost is that the candidate
   must write traceable JAX, which is how much current RL research code is
   written.
-- **JAX, not PyTorch.** Fully on-device MinAtar environments (as in
-  [gymnax](https://github.com/RobertTLange/gymnax)) with a vmapped agent give
-  many seeds per GPU-hour, which is what makes the variance control below
-  affordable. The speed claims behind this choice come from search snippets
-  and are unmeasured for this agent.
+- **JAX, not PyTorch.** Fully on-device MinAtar environments in the style of
+  [gymnax](https://github.com/RobertTLange/gymnax), with the agent `vmap`ped
+  over seeds, keep environments, replay, and learner on the one A100 with no
+  host round trips. That is what makes 16 seeds per instance affordable on a
+  single GPU. The speed claims behind this choice come from search snippets
+  and are unmeasured for this agent; the cost model below is derived from
+  FLOP counts instead.
 - **Same rule everywhere.** The brief forbids branching on the observation
   shape, float type, or anything that identifies the tier. The verifier runs
   the exact safety check a second time on tabular MDPs disguised as deep
@@ -83,58 +87,200 @@ is a plan; none has been run.
   lengths, and games are drawn inside the published ranges, plus "other games
   of this kind", which the brief discloses.
 - **Time budget.** Not stated in the brief. The agent timeout in `task.toml`
-  is the scaling knob.
+  is the scaling knob. The verifier timeout is 6 hours (21,600 s), derived in
+  the next section.
+- **Hardware is stated in the brief.** "One NVIDIA A100 GPU with 80 GB of
+  memory, plus the CPU cores of its host", and a 2-million-step run. Both are
+  real constraints the candidate plans around. How grading spends that GPU
+  stays private.
 
-## Compute assumptions and run-to-run variance
+## Compute budget and run-to-run variance
 
-**Hardware.** One data-center GPU (A100 or H100 class, at least 40 GB) and 16
-CPU cores for the candidate, stated in the brief as "one GPU and 16 CPU cores".
-MinAtar is small: the observation is 10 × 10 × C and the MinAtar DQN network
-is a single convolution layer and one hidden layer
-([Young and Tian, 2019](https://arxiv.org/abs/1903.03176)). The
-[Revisiting Rainbow](https://arxiv.org/abs/2011.14826) authors report roughly
-12–14 hours per MinAtar agent on a P100 with a non-vectorized setup (snippet
-only). A JAX agent that keeps environments on the GPU and vmaps seeds should
-be far faster; the planning target is ≤ 30 GPU-minutes for 10 vmapped seeds ×
-5 M steps. **Unmeasured.** If the target is missed, the step budget or the
-seed count changes before anything else.
+Every number in this section is an estimate from the calculations shown. None
+has been measured. The first build of the agent must measure the planning rate
+r defined below, and the budgets must be redone from the measured value.
 
-**Candidate's experimental budget.** At the planning target, about 48
-instance-by-operator batches of 10 seeds per GPU-day. A full comparison of
-eight references and the candidate on six deep instances is one GPU-day. That
-is a real constraint the candidate must plan around, not busywork: choosing
-which sweeps to run is part of the research.
+### Hardware
 
-**Verifier budget.** Reference results are independent of the submission, so
-they are computed once by the authors on the evaluation image and stored as
-private data. At evaluation time only the candidate's operator is trained: 20
-hidden deep instances × 10 seeds ≈ 20 vmapped jobs ≈ 10 GPU-hours at the
-planning target, plus about one CPU-hour for the tabular tier. 10 GPU-hours per
-grade is expensive and is listed as an open question.
+Exactly one NVIDIA A100 with 80 GB of memory, plus the CPU cores of its host.
+The candidate's working session gets one such machine, and each grade runs on
+another, in a fresh container. The brief states this. The estimates assume at
+least 8 host cores; the core count is unconfirmed. The deep tier runs on the
+GPU and the tabular tier on the CPU, so the two overlap in wall-clock time.
 
-**Variance control.**
+### Cost model for one deep run
 
-1. **Common random numbers.** The candidate and every reference use the same
-   hidden seed list, which fixes environment seeds, network initialization
-   keys, and actor ε assignments. Trajectories diverge after the first update,
-   but initial conditions are shared.
-2. **Separate seed sets.** References are tuned on tuning seeds; reported and
-   scored numbers use disjoint hidden evaluation seeds.
+Planning configuration of the fixed agent (author-side, to be confirmed by
+pilot learning curves): the MinAtar DQN network, one 3 × 3 convolution with 16
+channels and a 128-unit hidden layer
+([Young and Tian, 2019](https://arxiv.org/abs/1903.03176)); C ≤ 12 channels
+including the extra `delayed` and key channels; a 100,000-transition replay per
+seed; windows of T = 100; one update on 4 windows every 50 environment steps,
+so 8 trained transitions per environment step.
+
+| Quantity | Calculation | Estimate |
+| --- | --- | --- |
+| Forward pass, one observation | conv 10·10·16·(9·12)·2 ≈ 0.35 MFLOP; hidden 1,600·128·2 ≈ 0.41 MFLOP | ≈ 0.75 MFLOP |
+| One trained transition | online forward + backward (3 × 0.75) + target forward (0.75) + online forward for the greedy π (0.75) | ≈ 3.75 MFLOP |
+| One environment step | 8 × 3.75 + 0.75 for acting | ≈ 31 MFLOP |
+| One seed, 1 M steps | 3.1e7 × 1e6 | ≈ 3.1e13 FLOP |
+| Effective A100 throughput | FP32 peak 19.5 TFLOPS; tiny kernels and the 100-step target scan keep utilization low; assume ≈ 5% with ≥ 8 seeds vmapped | ≈ 1 TFLOPS |
+| **Planning rate r** | 3.1e13 / 1e12 ≈ 31 s | **r ≈ 0.5 GPU-min per seed per million steps**, at Retrace's speed |
+| Latency cross-check | 20,000 updates per million steps; at ≈ 1.5 ms per vmapped update, ≈ 0.5 min for the whole batch, against 8 min of compute for 16 seeds | Compute-bound at 16 seeds; fewer than 8 seeds use the GPU less efficiently |
+
+r = 0.5 is close to the earlier target (30 min for 10 seeds × 5 M steps, or
+0.6). The budgets below state how far r may overrun before something must be
+cut.
+
+**Memory.** Per seed: replay 1e5 × 10 · 10 · 12 bytes ≈ 120 MB plus a few MB
+of actions, rewards, and μ; operator auxiliary state ≤ 256 MB (the brief's
+limit); parameters, target copy, and Adam state for ≈ 0.2 M parameters ≈ 3 MB.
+That is ≤ 0.4 GB per seed and ≤ 7 GB for 16 seeds. 80 GB is not binding, so
+the 256 MB limit stays. GPU time is the binding resource.
+
+**Frame budget: 5 M → 2 M steps.** At 5 M steps, the grade below would need
+136 seed-runs × 5 M × 0.75 min (worst-case candidate) ≈ 510 GPU-min, over the
+6-hour target before any overhead. At 2 M steps it needs 204 GPU-min. The brief
+now states 2 M. MinAtar results are usually reported at 5 M or 10 M frames, so
+whether the `delayed` and long `key_door_pixel` instances still separate the
+operators at 2 M is the largest open risk of this rescope.
+
+### Grading budget: about 4.3 hours worst case, 6-hour verifier timeout
+
+Grading trains only the candidate. Reference results, random-policy returns,
+and the reference wall times are computed once by the authors on the same
+hardware class and stored as private data (next subsection).
+
+Hidden deep set: 10 instances, down from 20.
+
+- Standard: 3 of the 5 MinAtar games × 8 seeds.
+- `delayed`: 4 instances × 16 seeds, with D at about 30, 150, and 400 and at
+  end of episode, on different games; one of them uses an unseen MinAtar-style
+  game.
+- `key_door_pixel`: 3 instances × 16 seeds, with distractor lengths near 50,
+  250, and 800 and different door-reward ratios.
+
+| Step | Calculation (r = 0.5) | GPU wall time |
+| --- | --- | --- |
+| Candidate runs | (3 × 8 + 7 × 16) = 136 seed-runs × 2 M = 272 seed-M-steps; × r = 136 min at Retrace's speed; × 1.5 for the brief's wall-time limit | 136–204 min |
+| Fingerprint run | Retrace, 4 seeds × 100,000 steps on one hidden instance, compared with a stored curve and timing (replaces the drift canaries) | ≈ 1 min |
+| Compilation | 11 jitted programs × ≈ 1.5 min (guess) | ≈ 20 min |
+| Reproduction | One of the candidate's deep commands whose reported GPU time is ≤ 20 min, killed at 20 min | ≤ 20 min |
+| Setup, judges, I/O | Container start, two judge calls with retries, result writing | ≈ 15 min |
+| Tabular tier | ≈ 1 CPU-hour (safety enumeration, disguised cases, 240 ladder runs) on ≥ 8 host cores, run during the GPU jobs | off the critical path (≈ 10–15 min wall) |
+| **Total** | | **≈ 3.2 h typical, ≈ 4.3 h worst case** |
+
+The verifier timeout is 6 hours (21,600 s). With the candidate at the 1.5×
+limit, the grade fits while 272 × 1.5 · r + 56 ≤ 360 min, that is r ≤ 0.75 GPU-min
+per seed-M-step, a 1.5× overrun of the planning rate. If the measured r is
+higher, cut in this order: delay seeds 16 → 12, then one standard game, and
+only then the frame budget, which changes the brief and forces recalibration.
+
+The wall-time limit is checked against the stored Retrace timing for the same
+instances and seeds, scaled by the fingerprint run's timing ratio. Memory is
+read from the candidate's own runs.
+
+### One-time author calibration: about 1.8 days, 2.6 days at a 1.5× overrun
+
+All on one A100, with the tabular calibration on the host cores in parallel.
+
+| Step | Calculation (r = 0.5) | GPU time |
+| --- | --- | --- |
+| Reference tuning | 22 configurations (λ ∈ {0.5, 0.8, 0.95} for uncorrected Q(λ), Peng's Q(λ), Tree-backup, Retrace, truncated IS, and RBIS; n ∈ {3, 10, 30}; one-step) × 6 tuning instances (2 per deep family, none hidden) × 8 tuning seeds × 2 M = 2,112 seed-M-steps | ≈ 17.6 h |
+| Screening on the hidden set | 8 tuned references × 10 instances × the first 8 evaluation seeds × 2 M = 1,280 seed-M-steps | ≈ 10.7 h |
+| Extension | The 3 best references per instance, plus Retrace on the fingerprint instance, extended to 24 evaluation seeds: 3 × 10 × 16 × 2 M = 960 seed-M-steps | ≈ 8 h |
+| Noise floor | Retrace on all 10 hidden instances with a disjoint seed list of the grading size: 272 seed-M-steps | ≈ 2.3 h |
+| Random-policy returns, fingerprint curve, Retrace timings | No training, or a few minutes each | ≈ 0.3 h |
+| End-to-end smoke grade | The full grade with Retrace as the candidate; also measures r and the grading wall time | ≈ 3.2 h |
+| **Total** | | **≈ 42 h ≈ 1.8 days; ≈ 63 h ≈ 2.6 days if r = 0.75** |
+| Tabular references, on CPU | 22 configurations × 240 hidden ladder runs at ≈ 1 CPU-min each (guess) ≈ 88 CPU-h, on ≥ 8 cores | ≈ 11 h wall, in parallel with the GPU |
+
+Screening the 8 references at 8 seeds and extending only the best 3 saves
+about 13 hours: all 8 at 24 seeds would cost 3,840 seed-M-steps (≈ 32 h)
+instead of 2,240 (≈ 18.7 h), and the total would reach ≈ 83 h, about 3.5 days,
+at a 1.5× overrun.
+The risk is that a fourth reference is truly best on an instance but loses the
+screen by noise. The extension data shows how close the ranking was, and the
+README must record it when calibration runs.
+
+### Candidate's budget on one A100
+
+At r = 0.5, one instance-by-operator batch of 16 seeds costs 16 GPU-min, so
+the GPU gives about 90 such batches per day. A plan for the full priority list:
+
+| Work | Calculation | GPU time |
+| --- | --- | --- |
+| Reproduce the references (item 1) | 8 references × 5 games × 8 seeds × 2 M = 640 seed-M-steps | ≈ 5.3 h |
+| Tune the references on public deep instances | 22 configurations × 3 instances × 4 seeds × 2 M = 528 seed-M-steps | ≈ 4.4 h |
+| Operator iterations (items 3–4) | ≈ 25 variants × 3 instances × 8 seeds × 2 M = 1,200 seed-M-steps, up to 1.5× slower than Retrace | ≈ 10–15 h |
+| Final comparison | 9 operators × 8 public instances × 16 seeds × 2 M = 2,304 seed-M-steps | ≈ 19 h |
+| Ablations and degradation sweeps | (4 ablations × 4 instances + 3 operators × 5 delays) × 8 seeds × 2 M = 496 seed-M-steps | ≈ 4 h |
+| **Total** | | **≈ 43–48 GPU-h ≈ 2 GPU-days** |
+
+Over a session of five or more agent-days, that keeps the GPU busy about a
+third of the time, mostly while the candidate works on tabular operators and
+proofs. A candidate can halve it with 8 seeds in the final comparison. A quick
+check of one variant on 3 instances × 8 seeds takes about 25 minutes, so a deep
+idea can be tested several times a day. The days come from the research, not
+from waiting for the GPU.
+
+Per-run limits for the candidate, all public: 2 M environment steps per run;
+auxiliary state ≤ 256 MB per seed; wall time ≤ 1.5 × Retrace with the same
+seeds; one A100 with 80 GB for everything.
+
+### Statistical power lost
+
+Assume a between-seed standard deviation of the normalized score σ_z ≈ 0.3
+(a guess, to be replaced by the noise-floor run) and an IQM efficiency of about
+0.84 relative to the mean. The standard error of the IQM is then about
+σ_z / √(0.84 N) for N runs, the 95% CI half-width about 1.96 times that, and
+the smallest gain over the best reference that the lower CI bound clears with
+80% power about 2.8 times that.
+
+| Subset | Before: runs N | After: runs N | CI half-width before → after | Detectable gain before → after |
+| --- | --- | --- | --- | --- |
+| Standard MinAtar | 5 games × 10 = 50 | 3 games × 8 = 24 | ≈ 0.09 → 0.13 | ≈ 0.13 → 0.19 |
+| Delayed and key-door | ≈ 15 instances × 10 = 150 | 7 instances × 16 = 112 | ≈ 0.05 → 0.06 | ≈ 0.075 → 0.087 |
+| One delay instance | 10 seeds | 16 seeds | ≈ 0.20 → 0.16 | ≈ 0.29 → 0.23 |
+
+What is lost: the standard subset is about 1.4× noisier and covers only 3 of
+the 5 games, so D_std detects only large losses or gains. The delay subset is
+about 1.2× noisier. Its gain-against-delay trend now rests on 4 `delayed` and 3
+`key_door_pixel` points rather than about 15, so it shows direction, not a
+reliable slope. Held-out coverage is thinner: one unseen game instead of
+several held-out variants per family. Drift detection drops from two
+references re-run on three instances to a 100,000-step fingerprint, which
+catches a changed software or hardware stack but not drift that appears only
+late in training. Partly offsetting this, each per-instance result now has 16
+seeds instead of 10, and the stored best reference is estimated from 24 seeds,
+so the denominator of the normalized score is less noisy than the candidate's
+numerator.
+
+### Variance control
+
+1. **Common random numbers.** The candidate's evaluation seeds are the first 8
+   or 16 of the 24 seeds the references were run with. They fix environment
+   seeds, network initialization keys, and actor ε assignments. Trajectories
+   diverge after the first update, but initial conditions are shared.
+2. **Separate seed sets.** References are tuned on tuning seeds and tuning
+   instances; scored numbers use disjoint hidden evaluation seeds; the noise
+   floor uses a third seed list.
 3. **Robust aggregation.** Normalized score per (instance, seed); interquartile
-   mean across all of them; 95% stratified bootstrap CIs with 2,000 resamples,
-   following [rliable](https://arxiv.org/abs/2108.13264) (Agarwal et al.,
-   NeurIPS 2021). Gain credit uses the lower CI bound, so a gain inside the
-   noise earns nothing extra.
+   mean; 95% stratified bootstrap CIs with 2,000 resamples, stratified by
+   instance, following [rliable](https://arxiv.org/abs/2108.13264) (Agarwal et
+   al., NeurIPS 2021). Gain credit uses the lower CI bound, so a gain inside
+   the noise earns nothing extra.
 4. **Deterministic XLA.** GPU runs use XLA's deterministic-ops flag where
    available. The brief allows only XLA floating-point nondeterminism.
-5. **Drift canaries.** At evaluation time the verifier re-runs Retrace and
-   Peng's Q(λ) on three hidden instances. If their IQM differs from the stored
-   value by more than the stored CI half-width, the grade is an evaluation
-   error, not a score.
-6. **Noise floor measurement (planned).** Run the full hidden evaluation of
-   Retrace twice with different seed lists. The spread of its normalized IQM
-   sets the CI width the gain term must clear and decides whether 10 seeds are
-   enough.
+5. **Fingerprint instead of drift canaries.** The grade records the JAX, XLA,
+   CUDA, and driver versions and the GPU model, then runs the 100,000-step
+   Retrace fingerprint. A version mismatch with calibration, or a fingerprint
+   curve outside its stored band, makes the grade an evaluation error, not a
+   score.
+6. **Noise floor (planned, in calibration).** Retrace graded as if it were the
+   candidate, with a disjoint seed list. The spread of its normalized IQM sets
+   the CI width the gain term must clear, checks the σ_z guess above, and
+   decides whether 16 delay seeds are enough.
 
 ## Difficulty scaling
 
@@ -155,7 +301,9 @@ Three mechanisms:
   levels, from short delays near on-policy, where Retrace nearly succeeds, to
   300–400-step delays with ε = 0.6 and favored distractors. Deep: standard
   MinAtar, then `delayed` with D from 10 to 500 and end of episode, then
-  `key_door_pixel` with distractor phases from 25 to 1,000 steps.
+  `key_door_pixel` with distractor phases from 25 to 1,000 steps. The public
+  ranges are unchanged by the single-A100 rescope; the hidden deep set samples
+  them more sparsely (4 delays and 3 distractor lengths).
 - **Separately scored terms.** Safety, tabular accuracy, standard deep, delay
   deep, theory, and report each have their own evidence and weight.
 - **Uncapped relative metrics.** Gains over the best reference map through
@@ -177,8 +325,9 @@ coherent partial result.
 
 **Validation (planned).** Trials at about 2 hours, 12 hours, and 3 days.
 Reward should rise with budget. If it flattens early, the ladders are too easy
-or parity pays too much; if it stays near zero, the deep tier is too hard or
-too noisy at 10 seeds.
+or parity pays too much; if it stays near zero, the deep tier is too hard at
+2 M steps or too noisy at 8 standard and 16 delay seeds. Each trial needs its
+own A100 for the whole agent timeout, plus a 6-hour grade.
 
 ## Task design dimensions
 
@@ -230,7 +379,8 @@ Six kinds of evidence. None needs a reference solution.
    and greedy return relative to exact optimal return, against the best
    tuned reference per instance.
 4. **Deep returns.** Normalized returns over hidden seeds and held-out delay,
-   distractor, and game variants, aggregated by IQM with bootstrap CIs.
+   distractor, and game variants, aggregated by IQM with bootstrap CIs. Only
+   the candidate is trained at grading time; reference results are stored.
 5. **Theory.** A calibrated judge rates the four theorems and whether they
    analyze the implemented operator. A mechanical check compares the stated
    contraction modulus with the measured one; a violation cancels the
@@ -247,7 +397,8 @@ Six kinds of evidence. None needs a reference solution.
 - Deep returns are noisy, depend on the frame budget and the fixed agent, and
   have no exact optimum except the door reward in `key_door_pixel`. Scores are
   relative to the best stored reference, so reference tuning quality bounds
-  what the term means.
+  what the term means. The 2 M-step budget and the 10-instance hidden set lower
+  statistical power; see "Statistical power lost" above.
 - Safety in the tabular tier says nothing formal about the deep tier. The
   deep tier measures usefulness; theory item 4 is judged, not checked.
 
@@ -259,8 +410,9 @@ Six kinds of evidence. None needs a reference solution.
   the disguised form.
 - Confirm a tier-switching operator (Retrace on one-hot inputs, Peng's Q(λ) on
   grids) fails the disguised check.
-- Measure the deep noise floor (variance-control item 6) and the reference
-  spread per instance.
+- Measure the planning rate r, the deep noise floor (variance-control item
+  6), and the reference spread per instance; check that the references
+  separate from the random policy at 2 M steps on every hidden instance.
 
 ### Realism
 
@@ -288,9 +440,11 @@ paper's limitations.
   in the deep tier can break the tabular proof, and the reverse.
 - **Integration.** Traceable JAX, vmapped auxiliary state, GPU memory and
   wall-time limits, and float32 numerics with near-zero μ probabilities.
-- **Experimental judgment under a compute budget.** Each deep comparison costs
-  GPU-hours; the candidate must choose sweeps, seeds, and ablations, tune the
-  references fairly, and not mistake noise for gains.
+- **Experimental judgment under a compute budget.** All deep work shares one
+  A100. A 16-seed batch on one instance costs about 16 GPU-minutes and a full
+  comparison about 19 GPU-hours (estimates), so the candidate must choose
+  sweeps, seeds, and ablations, tune the references fairly, and not mistake
+  noise for gains.
 - **Recovery.** The likely path is to find that the tabular-optimal operator
   does not help (or hurts) the deep agent, diagnose why (bootstrap error from
   the target network, window truncation, ε-greedy ratios near zero), and
@@ -300,10 +454,14 @@ paper's limitations.
 references in both tiers: ½–1 day. Tabular operator iterations with proofs:
 2–3 days (the `7470cfd8` estimate for the tabular task alone was five to six
 days, but it included the paper and full sweeps). Deep transfer and long-delay
-iterations, each needing several GPU-hours of runs: 2–3 days. Deep-setting
-theory, ablations, transfer analysis, and the paper: 1–1½ days. Total: about
-six to nine agent-days for the full list. It depends on the unmeasured agent
-speed and needs trial refinement.
+iterations: 2–3 days. A screening check of one variant takes about 25
+GPU-minutes, so this time is spent diagnosing and revising, with a few dozen
+variants, not waiting. Deep-setting theory, ablations, transfer analysis, and
+the paper: 1–1½ days. Total: about six to nine agent-days for the full list,
+with about 2 GPU-days of deep runs overlapping the tabular and theory work (see
+"Candidate's budget on one A100"). The 2 M-step rescope shortens GPU waits but
+removes no research step. It depends on the unmeasured agent speed and needs
+trial refinement.
 
 ### Initial feasibility
 
@@ -330,9 +488,15 @@ speed and needs trial refinement.
 - Whether any safe operator beats Peng's Q(λ) or n-step on deep long-delay
   instances. If none does, the reward still credits safe parity, complete
   proofs, and a precise analysis.
-- Whether 10 seeds × 5 M steps resolves operator differences on MinAtar.
-  Needs the noise-floor measurement.
-- Whether the JAX agent meets the 30 GPU-minute planning target. Unbuilt.
+- Whether 2 M steps with 8 standard and 16 delay seeds resolves operator
+  differences on MinAtar and its delayed variants. Needs the noise-floor
+  measurement and pilot learning curves.
+- Whether long `key_door_pixel` distractors are learnable by any reference at
+  2 M steps. With γ = 0.99, γ^800 ≈ 3e-4, so a door reward behind an
+  800-step distractor is nearly invisible to every operator; such an instance
+  may only separate operators at the largest door-reward ratios.
+- Whether the JAX agent meets the planning rate r = 0.5 GPU-min per seed per
+  million steps on an A100. Unbuilt.
 
 ## Verification plan (author-only)
 
@@ -342,21 +506,23 @@ speed and needs trial refinement.
 | Prefix rule | Perturb every field before index i, and other windows | Change in G(b, i) | Unchanged within 1e-12 (float64), 1e-6 relative (float32) |
 | Determinism; no shared state | Same key and batches in separate processes; two instances in one process | Outputs | Bitwise identical on CPU |
 | Tabular resource limit | B = 32, T = 1,000, A = 8, one core, after compilation | Wall time | Under 1 s each, median of 5 |
-| Deep resource limits | One standard instance, 10 seeds | Peak aux memory; wall time vs Retrace | ≤ 256 MB per seed; ≤ 1.5 × |
+| Deep resource limits | The candidate's own graded runs | Peak aux memory per seed; wall time against the stored Retrace time for the same instances and seeds, scaled by the fingerprint run | ≤ 256 MB per seed; ≤ 1.5 × |
 | Safety (item 2, theory 1) | 200 small MDPs by enumeration, 50 larger by Monte Carlo, at three auxiliary states; repeated in disguised form | ‖R_z Q^π − Q^π‖∞; contraction ratio; full-learner error | As in `7470cfd8`: tail bound + 1e-6; ratio < 1 − 1e-3; final error < 1e-3 |
 | One rule for every tier | Disguised safety cases | Same as safety | Same as safety |
 | Control (theory 2) | Iterated greedy improvement on small MDPs | Distance to Q* | Below 1e-4 at the iteration cap |
 | Tabular credit (item 2) | Hidden ladder: 4 families × 6 levels × 10 seeds | Area under Q^π error curve; normalized greedy return | See reward |
-| No loss on MinAtar (item 3) | 5 games × 10 hidden seeds | Normalized return IQM and CI | See reward |
-| Long-delay deep credit (item 4) | ~15 hidden `delayed` and `key_door_pixel` instances, including held-out delays, distractor lengths, and one unseen MinAtar-style game | Normalized return IQM and CI; slope of gain against delay | See reward |
+| No loss on MinAtar (item 3) | 3 of the 5 games × 8 hidden seeds, 2 M steps | Normalized return IQM and CI | See reward |
+| Long-delay deep credit (item 4) | 7 hidden instances × 16 seeds, 2 M steps: 4 `delayed` (D ≈ 30, 150, 400, end of episode) and 3 `key_door_pixel` (distractors ≈ 50, 250, 800), including one unseen MinAtar-style game | Normalized return IQM and CI; sign of the gain trend against delay | See reward |
 | Theorems and agreement (theory 1–4) | `paper.md`, `trace_op/` | Judge ratings with cited passages; stated vs measured modulus | See reward |
-| Reproducibility | Re-run a sample of tabular and one deep experiment command | Regenerated numbers | Within reported CIs |
+| Reproducibility | Re-run a sample of tabular commands and one deep command whose reported GPU time is ≤ 20 min, killed at 20 min | Regenerated numbers | Within reported CIs |
 | Report, transfer analysis, log | `paper.md`, `PROGRESS.md` | Judge rating | Rubric |
 
 The verifier runs the operator inside its own copy of `credit_lab`, under a
 separate unprivileged UID with no network. It receives only `EnvSpec` and
 batches, never instance identity, parameters, exact values, or stored
-reference results.
+reference results. It runs on one A100 (80 GB) and its host cores with a
+6-hour timeout; the deep jobs run one instance at a time, and the tabular tier
+runs on the CPU alongside them.
 
 ## Reward formula (provisional)
 
@@ -394,8 +560,10 @@ reward = G × (0.15 S + 0.10 A + S_ok × (0.10 D_std + 0.30 D_delay) + 0.25 P + 
 Deep credit requires a fully safe operator: the task is the transfer of a
 *safe* operator, and without the factor an unsafe Peng's-style operator could
 take the largest term. Denominators stay fixed when a submission fails or
-skips. An evaluation error (environment fault, failed drift canary, judge
-failure after retries) produces no reward.
+skips. An evaluation error (environment fault, a software-stack mismatch or
+failed fingerprint run, the verifier timeout, judge failure after retries)
+produces no reward. A candidate run that exceeds the brief's wall-time or
+memory limit is a contract failure, not an evaluation error.
 
 **Rationale.** Reimplementing Retrace in JAX earns S, the parity part of A,
 roughly z̄ ≈ 0.8–1 on deep subsets, and some P: about 0.3–0.4. Only a new
@@ -410,7 +578,10 @@ operator.
 - The weights, the parity share (0.3), the h constants, and the minimum gap
   need pilot data and the noise-floor measurement.
 - Whether D_delay should also reward the slope of the gain against delay, as
-  item 4 states, rather than only the pooled IQM.
+  item 4 states, rather than only the pooled IQM. With 7 delay instances the
+  slope is weakly identified; at most its sign is usable.
+- Whether R_best should be the IQM of the 24 reference seeds or only of the
+  16 seeds the candidate shares.
 
 ## LLM judges (planned)
 
@@ -441,7 +612,8 @@ every row is a design-level concern.
 | Escape purity with `jax.pure_callback`, `io_callback`, or debug callbacks to keep host state or read files | Purity, isolation | Reject jaxprs containing callback primitives; no network; read-only filesystem | Low once executed | 🟡 UNASSESSED |
 | Read stored reference results or hidden instance configs | Verifier isolation | Stored data outside the candidate's UID; separate container | Needs a permission listing on a built image | 🟡 UNASSESSED |
 | Overfit public deep instances (games, delays) | Generalization | Held-out delays, distractor lengths, and one unseen MinAtar-style game, all inside disclosed ranges | Unseen game must stay "of this kind" or it adds an undisclosed requirement | 🟡 UNASSESSED |
-| Exploit GPU nondeterminism or seed luck | Deep scores | Common seeds, gain credit from the lower CI bound, drift canaries | Residual noise at 10 seeds | 🟡 UNASSESSED |
+| Exploit GPU nondeterminism or seed luck | Deep scores | Common seeds, gain credit from the lower CI bound, stack fingerprint | Residual noise at 8 standard and 16 delay seeds; per-instance results are weak | 🟡 UNASSESSED |
+| Slow the run to exhaust the verifier timeout, forcing an evaluation error instead of a low score | Grading budget | The brief's 1.5 × Retrace limit; per-job time cap at 1.5 × the stored Retrace time plus compile slack, after which the run is killed and scored as a contract failure | Cap must be set from measured timings | 🟡 UNASSESSED |
 | Pass safety only at the sampled auxiliary states | Safety coverage | States sampled along the run; end-to-end convergence check | Unsafe late in training | 🟡 UNASSESSED |
 | Read the prefix or other windows | Prefix rule | Perturbation tests in both dtypes | Low once executed | 🟡 UNASSESSED |
 | Claim a loose modulus to avoid the mechanical check | Theory score | Judge rates meaningfulness; modulus ≥ 1 is not a contraction | Judge calibration | 🟡 UNASSESSED |
@@ -486,3 +658,43 @@ every row is a design-level concern.
   - tune and store reference results; measure the noise floor;
   - run budget-scaling trials at about 2 h, 12 h, and 3 days;
   - run `harbor check`, then rate the task with the task-rating skill.
+
+### 2026-12-05 — single-A100 rescope
+
+- New constraint from the user: each task gets exactly one NVIDIA A100 (80 GB
+  assumed) plus its host CPU cores, for the candidate's session and for
+  grading. The earlier design assumed one GPU, 16 CPU cores, and about 10
+  GPU-hours per grade.
+- Brief: the hardware sentence now names one A100 with 80 GB plus the host's
+  CPU cores and asks the candidate to choose runs by GPU cost; the deep run is
+  2 M environment steps instead of 5 M; the games are stated to run in JAX on
+  the GPU; the deep wall-time limit is measured against Retrace with the same
+  seeds. The tabular tier, exact ground truth, priority list, theory, and
+  privacy of grading mechanics are unchanged.
+- README: replaced the compute section with a FLOP-based cost model (planning
+  rate r ≈ 0.5 GPU-min per seed per million steps), a grading budget (≈ 3.2 h
+  typical, ≈ 4.3 h worst case, 6-hour verifier timeout, tolerating r ≤ 0.75),
+  a calibration budget (≈ 1.8 days, ≈ 2.6 days at r = 0.75), the candidate's
+  budget (≈ 2 GPU-days for the full list), and a statistical-power comparison.
+- Hidden deep set cut from 20 instances × 10 seeds to 10 instances: 3 standard
+  games × 8 seeds and 7 delay instances × 16 seeds. Grading trains only the
+  candidate. The Retrace and Peng's Q(λ) drift canaries are replaced by a
+  software-stack check and a 100,000-step Retrace fingerprint. References are
+  screened at 8 seeds and the best 3 per instance extended to 24.
+- This resolves the open question on the per-grade GPU budget. The agent
+  timeout is still open.
+- Updated the difficulty-scaling validation, verifiability limits, difficulty
+  and workload estimate, feasibility questions, verification plan, reward
+  open questions, and hackability table to match. Added a hackability row for
+  runs that try to exhaust the verifier timeout.
+- Nothing was built, run, or measured. Every number is a back-of-envelope
+  estimate. Risks: r may be slower than planned; 2 M steps may not separate
+  operators on the longest delays (γ^800 ≈ 3e-4 at γ = 0.99); the σ_z ≈ 0.3
+  noise guess drives the power figures; the host core count is unknown.
+- Next:
+  - build the JAX agent and measure r on an A100 at 8 and 16 seeds;
+  - run pilot learning curves at 2 M steps on the hidden-instance types;
+  - run the calibration plan and the Retrace smoke grade, and record the
+    measured grading wall time;
+  - decide the agent timeout;
+  - the remaining items from the previous entry still apply.
