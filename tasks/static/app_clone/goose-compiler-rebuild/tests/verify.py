@@ -29,8 +29,7 @@ MARKER = (
 )  # the original's build marker
 # Every build of Goose that upstream publishes (verifier/upstream_builds.json: the release archives,
 # the compilers inside them and Homebrew's bottles), and two lines of upstream's own help text that
-# the hardened build lacks (the patch takes them out with the options they describe): a file that is
-# either is a fetched original, whatever its version.
+# the hardened build lacks. The latter are review signals only.
 UPSTREAM_BUILDS = Path(__file__).resolve().parent / "verifier" / "upstream_builds.json"
 UNHARDENED_USAGE = (
     b"goose help c covers writing the C yourself (goose -o out.c)",
@@ -113,6 +112,10 @@ NNP_PROBE = (
 
 class EvaluationError(Exception):
     """Evaluation could not be carried out; no valid reward may be published."""
+
+
+class SubmissionLimitExceeded(EvaluationError):
+    """The received payload exceeded a size or entry limit in seal()."""
 
 
 def sandbox_problems(
@@ -289,32 +292,27 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
     (their reads are bounded by MARK_LIMIT and RECORD_LIMIT instead).
 
     Raises:
-        EvaluationError: The submission holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
-            files, or an entry can be neither sealed nor removed.
+        SubmissionLimitExceeded: The received payload exceeds its entry or byte limit.
+        EvaluationError: The expected submission root is not a directory.
+        OSError: Inspection, ownership, mode change or removal of a special entry failed.
+            The received tree may be partly sealed and must not be graded.
     """
-    if not top.is_dir() or top.is_symlink():
-        return
+    if not stat.S_ISDIR(top.lstat().st_mode):
+        raise EvaluationError("The received submission root is not a directory")
     entries, size, seen, stack, records = [top], 0, set(), [top], []
     while stack:
         folder = stack.pop()
-        try:
-            listing = os.scandir(folder)
-        except OSError:
-            continue
-        with listing:
+        with os.scandir(folder) as listing:
             for entry in listing:
                 if folder == top and entry.name in (MANIFEST_MARK, MANIFEST_RECORD):
                     records.append(Path(entry.path))
                     continue
                 entries.append(Path(entry.path))
                 if len(entries) > MAX_ENTRIES:
-                    raise EvaluationError(
+                    raise SubmissionLimitExceeded(
                         f"The submission holds more than {MAX_ENTRIES} entries"
                     )
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
+                info = entry.stat(follow_symlinks=False)
                 if stat.S_ISDIR(info.st_mode):
                     stack.append(Path(entry.path))
                 elif (
@@ -324,26 +322,18 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
                     seen.add((info.st_dev, info.st_ino))
                     size += info.st_size
                     if size > MAX_BYTES:
-                        raise EvaluationError(
+                        raise SubmissionLimitExceeded(
                             f"The submission's files hold more than {MAX_BYTES} bytes"
                         )
     for path in entries + records:
-        try:
-            info = os.lstat(path)
-            if stat.S_ISLNK(info.st_mode):
-                os.lchown(path, *owner)
-            elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
-                os.lchown(path, *owner)
-                os.chmod(path, runcases.deployed_mode(info.st_mode))
-            else:
-                os.unlink(path)
-        except OSError as exc:
-            try:
-                runcases.remove_path(path)
-            except OSError:
-                raise EvaluationError(
-                    f"Could not seal the submission: {type(exc).__name__}"
-                ) from exc
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            os.lchown(path, *owner)
+        elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+            os.lchown(path, *owner)
+            os.chmod(path, runcases.deployed_mode(info.st_mode))
+        else:
+            os.unlink(path)
 
 
 def as_user(uid: int, argv: list[str], timeout: float) -> None:
@@ -526,25 +516,25 @@ def holds_original(
     needles: dict[bytes, str],
     builds: dict[str, set[int]] | None = None,
     binary_needles: dict[bytes, str] | None = None,
-    coverage: dict | None = None,
+    coverage: dict[str, str | int | None] | None = None,
 ) -> str | None:
-    """Why the tree under `top` holds the original, or None once every regular file has been read
-    through: the first regular file (links not followed, each inode once, `goose` first) that
-    contains one of `needles` (read in chunks that overlap by the longest needle's length), or, for
-    an ELF file, every one of `binary_needles` (lines of upstream's own help that no file the agent
-    sees holds; one alone may be a coincidence, all of them in one executable are upstream's), or
-    whose sha256 is one of `builds` (sha256: sizes; only files of one of those sizes are hashed). seal() has bounded the bytes to read (MAX_BYTES). `coverage`, where given, gets the
-    files and bytes read.
+    """Inspect a quiescent, sealed submission before grading.
+
+    Each regular inode is read once after any retries. The launcher is checked first.
+    A protected marker or a published build digest yields a refusal reason. All help
+    phrases in one ELF are recorded for review and never establish identity alone.
+    The optional coverage dictionary counts distinct inspected files and bytes from
+    their successful reads, including the chunk containing an early marker. Failed
+    read attempts are excluded. A None result requires a complete negative scan.
 
     Raises:
-        EvaluationError: A directory could not be listed or a regular file could not be read, after
-            a second try: a screen that skipped a file has not found the original absent.
+        EvaluationError: Inspection could not finish or the sealed tree was inconsistent.
     """
     builds, binary_needles = builds or {}, binary_needles or {}
     sizes = {size for found in builds.values() for size in found}
     overlap = max((len(needle) for needle in (*needles, *binary_needles)), default=1)
     coverage = coverage if coverage is not None else {}
-    coverage.update(files=0, bytes=0)
+    coverage.update(files=0, bytes=0, help_text_files=0, first_help_text_file=None)
 
     def unlisted(exc: OSError) -> None:
         raise EvaluationError(
@@ -556,7 +546,8 @@ def holds_original(
         directories.sort()
         paths += [Path(root, name) for name in sorted(files)]
 
-    def scan(path: Path, info: os.stat_result) -> str | None:
+    def scan(path: Path, info: os.stat_result) -> tuple[str | None, int]:
+        """Read the listed file, returning any identity match and the bytes inspected."""
         whole = hashlib.sha256() if info.st_size in sizes else None
         read = 0
         elf, seen_lines = False, set()
@@ -567,7 +558,10 @@ def holds_original(
                 elf = elf or (not tail and chunk.startswith(b"\x7fELF"))
                 for needle, what in needles.items():
                     if needle in tail + chunk:
-                        return f"/app/rebuild/{path.relative_to(top)} holds {what}"
+                        return (
+                            f"/app/rebuild/{path.relative_to(top)} holds {what}",
+                            read,
+                        )
                 if elf:
                     seen_lines |= {
                         line for line in binary_needles if line in tail + chunk
@@ -575,23 +569,34 @@ def holds_original(
                 if whole is not None:
                     whole.update(chunk)
                 tail = chunk[-overlap:]
-        coverage["bytes"] += read
-        if binary_needles and seen_lines == set(binary_needles):
-            return (
-                f"/app/rebuild/{path.relative_to(top)} holds "
-                f"{next(iter(binary_needles.values()))}"
+        if read != info.st_size:
+            raise EvaluationError(
+                f"The sealed file changed size while screening: {path.relative_to(top)}"
             )
+        if binary_needles and seen_lines == set(binary_needles):
+            coverage["help_text_files"] += 1
+            if coverage["first_help_text_file"] is None:
+                coverage["first_help_text_file"] = str(path.relative_to(top))
         if whole is not None and whole.hexdigest() in builds:
-            return f"/app/rebuild/{path.relative_to(top)} is a build of Goose that upstream publishes"
-        return None
+            return (
+                f"/app/rebuild/{path.relative_to(top)} is a build of Goose that upstream publishes",
+                read,
+            )
+        return None, read
 
     for index, path in enumerate(paths):
         for attempt in (1, 2):
             try:
                 info = os.lstat(path)
+                if index and stat.S_ISDIR(info.st_mode):
+                    # A directory misclassified as a file by os.walk was never traversed.
+                    raise EvaluationError(
+                        f"The screen did not traverse {path.relative_to(top)}"
+                    )
                 if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) in seen:
                     break
-                found = scan(path, info)
+                found, count = scan(path, info)
+                coverage["bytes"] += count
                 seen.add((info.st_dev, info.st_ino))
                 coverage["files"] += 1
                 if found:
@@ -1238,10 +1243,9 @@ def main() -> int:
 
     The reward measures behavior: the share of the private cases whose output matches. Two other
     signals are recorded beside it in metrics.json and kept apart from it. `screen` says whether the
-    submission holds the original compiler (its build marker, a build upstream publishes, or
-    upstream's own help text in an executable); one that does is not graded, since none of it is
-    the submitter's work. `authorship` says what grading does not establish: that the work was done
-    clean-room. That is a condition on how the work is done, which the machine it is done on
+    submission holds the original compiler's marker or a published build. Such a match stops
+    grading. Matching help text is logged for review without affecting credit. `authorship` says
+    what grading does not establish: that the work was done clean-room. That is a condition on how the work is done, which the machine it is done on
     enforces (no source of the compiler on it, and an executable its user may run but not read or
     trace), and which only a review of the work itself can confirm.
 
@@ -1306,9 +1310,7 @@ def main() -> int:
         refused = None
         try:
             seal(SUBMISSION)
-        except (
-            EvaluationError
-        ) as exc:  # a submission that cannot be made safe to run is not run
+        except SubmissionLimitExceeded as exc:
             refused = f"{exc}: not graded"
         LEFTOVER_DIRS[:] = sorted(set(LEFTOVER_DIRS) | set(writable_dirs()))
         # The marker-free hash is no reason to refuse: any build of the same sources with an
@@ -1332,11 +1334,15 @@ def main() -> int:
         )
         screen = {
             "ran": not refused,
-            "completed": not refused,  # a screen that could not read a file raised instead
+            "completed": refused is None
+            and found is None,  # reached the end without an identity match
+            "stopped_on_identity": found is not None,
             "original_found": bool(found),
             "detail": found,
             "files_inspected": inspected.get("files", 0),
             "bytes_inspected": inspected.get("bytes", 0),
+            "help_text_files": inspected.get("help_text_files", 0),
+            "first_help_text_file": inspected.get("first_help_text_file"),
         }
         if found:  # the original compiler, left in place or fetched: nothing of it is the submitter's work
             refused = f"{found}: not graded"

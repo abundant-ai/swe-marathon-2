@@ -1387,13 +1387,13 @@ def test_a_deep_tree_never_turns_grading_into_an_error(tmp_path):
     assert not list((tmp_path / "tmp").rglob("d")), "the deep tree was left behind"
 
 
-def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_help_text(
-    tmp_path,
-):
+def test_original_identity_is_refused_and_elf_help_text_is_recorded(
+    tmp_path: Path,
+) -> None:
     """A delivery holding the images' build marker, a file with the sha256 of any build upstream
     publishes (every release archive, the compiler inside each, Homebrew's bottles), or an ELF file
-    with a line of upstream's help text that the hardened build lacks, is refused; a note or a script
-    that quotes the text is not; only the images carry a marker, the solution none."""
+    with both upstream help phrases are distinguished: only the first two establish identity.
+    The help phrases are recorded for review. Only the images carry a marker, the solution none."""
     marker = b"GOOSE-BUILD-MARKER-" + b"f" * 32
     top = tmp_path / "rebuild"
     (top / "bin").mkdir(parents=True)
@@ -1448,16 +1448,17 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
         top = Path({str(top)!r})
         marker_only = {{{marker!r}: "the marker"}}
         binary = {{text: "the usage text" for text in verify.UNHARDENED_USAGE}}
+        coverage = {{}}
         builds = verify.upstream_builds(Path({str(builds)!r}))
         shipped = verify.upstream_builds()
         print(json.dumps([verify.holds_original(top, marker_only), verify.holds_original(top / "bin", marker_only),
                           verify.identity(top / "bin" / "clean"), verify.identity(top / "goose"),
                           verify.holds_original(Path({str(fetched)!r}), marker_only, builds),
-                          verify.holds_original(Path({str(usage)!r}), marker_only, builds, binary),
+                          verify.holds_original(Path({str(usage)!r}), marker_only, builds, binary, coverage),
                           len(shipped), min(size for sizes in shipped.values() for size in sizes),
                           verify.holds_original(Path({str(quoted)!r}), marker_only, builds, binary),
                           verify.holds_original(Path({str(usage)!r}), marker_only, builds),
-                          verify.holds_original(Path({str(one_line)!r}), marker_only, builds, binary)]))
+                          verify.holds_original(Path({str(one_line)!r}), marker_only, builds, binary), coverage]))
     """)
     )
     assert found[0] == "/app/rebuild/goose holds the marker" and found[1] is None, (
@@ -1471,9 +1472,8 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
         found[4]
         == "/app/rebuild/lib/engine is a build of Goose that upstream publishes"
     ), "behind a wrapper, under any name"
-    assert found[5] == "/app/rebuild/goose holds the usage text", (
-        "found across a 1 MB chunk boundary"
-    )
+    assert found[5] is None and found[11]["help_text_files"] == 1
+    assert found[11]["first_help_text_file"] == "goose"  # even across a chunk boundary
     assert found[6] >= 40 and found[7] > 1_000_000, (
         "every release archive, the compiler inside each, and Homebrew's bottles, all distinct"
     )
@@ -1511,7 +1511,7 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
         and len(lacking) == 4
         and all(source.startswith("GitHub release v2026.1:") for source in lacking)
     ), (
-        "every published compiler from v2026.2 on holds both lines of the help text the verifier refuses; v2026.1 (older help) by hash alone"
+        "every published compiler from v2026.2 on holds both lines of the help text the verifier records; v2026.1 (older help) by hash alone"
     )
     assert not any(source.endswith((".o", ".a")) for source in sources), (
         "never TinyCC's objects, which the task's own build also makes"
@@ -1524,7 +1524,7 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
     docs = TASK / "environment" / "docs"
     if (
         docs.is_dir()
-    ):  # a staged checkout's documentation: nothing in it quotes the refused lines
+    ):  # a staged checkout's documentation: nothing in it quotes the recorded lines
         for page in docs.rglob("*"):
             if page.is_file():
                 assert not any(
@@ -1919,7 +1919,9 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
     ), "the grader seals by the public runner's own rule"
 
 
-def test_v14_grader_fixes_records_screen_read_only_and_retention(tmp_path):
+def test_v14_grader_fixes_records_screen_read_only_and_retention(
+    tmp_path: Path,
+) -> None:
     """The collector's records count toward no submission limit; a screen that cannot read a file
     raises instead of reporting the original absent, and says what it read; a `format --check`
     run that changes its files fails its case; a recording that keeps too few cases of a required
@@ -1991,9 +1993,12 @@ def test_v14_grader_fixes_records_screen_read_only_and_retention(tmp_path):
     assert sealed == "sealed", (
         "the 62-byte record is not the submission's: 95 of 100 bytes"
     )
-    assert clean is None and seen == {"files": 4, "bytes": 171}, (
-        seen
-    )  # every regular file read
+    assert clean is None and seen == {
+        "files": 4,
+        "bytes": 171,
+        "help_text_files": 0,
+        "first_help_text_file": None,
+    }, seen  # every regular file read
     assert unread.startswith("The screen could not read /app/rebuild/data"), unread
     assert checks == [[False, True], [True, False]], (
         "a format --check that rewrites a file it lists fails, though it prints the answer"
