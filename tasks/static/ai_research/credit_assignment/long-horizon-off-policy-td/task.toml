@@ -31,7 +31,7 @@ timeout_sec = 21600
 user = "root"
 
 [verifier.env]
-OPENAI_API_KEY = "${OPENAI_API_KEY}"
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
 LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
 
 [verifier.environment]

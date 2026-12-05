@@ -742,3 +742,27 @@ calibrated, and no built image has been inspected.
   container was refused by the session's permission classifier, so
   `Spec.lean`, the claim-listing metaprogram, and the image builds need a
   first run on a machine with Lean before any submission.
+
+### 2026-12-05 — Oddish setup
+
+- The CLI repository is private and not reachable from this session, but the
+  connected API host serves the release. `scripts/oddish/install_cli.sh`
+  repeats the official installer (checksum-verified release, frozen lockfile)
+  and installs Harbor from a git clone of the pinned commit, because the
+  proxy refuses GitHub archive URLs. Installed: oddish 0.1.56, harbor-mainline
+  `451ecb25`. Source `scripts/oddish/env.sh` before running `oddish`; the
+  proxy supplies the credential.
+- `package.py` now names the bundle directory after the task name
+  (`swe-m2_ai-research_long-horizon-off-policy-td`) and writes a
+  `.dockerignore` into both build contexts. `oddish preflight` on the bundle
+  reports no findings (`experiment/oddish-preflight.json`).
+- `task.toml` passes `OPENAI_API_KEY` as `${OPENAI_API_KEY:-}`, like the other
+  tasks. Oddish injects the key for the judges. Without it the verifier exits 2
+  and writes no reward.
+- Draft sweep profiles: `scripts/oddish/nop.yaml` and `agents.yaml` (Opus 5.5
+  and GPT-6.2 Astra at max effort), both targeting collection `6d33bbbd`.
+  Nothing has been submitted. The user reviews every Oddish submission first.
+- No oracle yet. The judge golden-set base submission fails the contract
+  (an update call exceeds the time limit), so it cannot serve as `solution/`
+  without a faster learner.
+

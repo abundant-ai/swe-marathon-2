@@ -20,10 +20,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIST = ROOT / "experiment" / "dist" / ROOT.name
+TASK_NAME = tomllib.loads((ROOT / "task.toml").read_text())["task"]["name"].split("/")[-1]
+DIST = ROOT / "experiment" / "dist" / TASK_NAME  # Oddish requires the directory to match the task name
+DOCKERIGNORE = "**/.git\n**/__pycache__\n**/*.pyc\n"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".venv", ".pytest_cache", ".ruff_cache")
 PRIVATE = ("ladder.json", "reference_results.json")
 FORBIDDEN = ("checks", "scripts", "experiment", "README.md", "verifier-env")
@@ -50,6 +53,7 @@ def stage(dest: Path) -> list[str]:
         shutil.copy2(ROOT / "environment" / name, env / name)
     shutil.copytree(ROOT / "common" / "credit_lab", env / "credit_lab", ignore=IGNORE)
     shutil.copytree(ROOT / "common" / "formal", env / "formal", ignore=IGNORE)
+    (env / ".dockerignore").write_text(DOCKERIGNORE)
     tests = dest / "tests"
     tests.mkdir()
     for name in ("Dockerfile", "test.sh", "verify.py"):
@@ -63,12 +67,13 @@ def stage(dest: Path) -> list[str]:
         shutil.copy2(ROOT / "verifier-env" / name, tests / "runtime" / name)
     shutil.copytree(ROOT / "common" / "credit_lab", tests / "credit_lab", ignore=IGNORE)
     shutil.copytree(ROOT / "common" / "formal", tests / "formal", ignore=IGNORE)
+    (tests / ".dockerignore").write_text(DOCKERIGNORE)
     files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     leaked = [f for f in files if Path(f).parts[0] in FORBIDDEN]
     if leaked:
         raise RuntimeError(f"development files in bundle: {leaked}")
     manifest = {f: hashlib.sha256((dest / f).read_bytes()).hexdigest() for f in files}
-    (dest.parent / f"{ROOT.name}.manifest.json").write_text(json.dumps(manifest, indent=1))
+    (dest.parent / f"{TASK_NAME}.manifest.json").write_text(json.dumps(manifest, indent=1))
     return files
 
 

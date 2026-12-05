@@ -1,0 +1,21 @@
+# DRAFT, not yet run: needs the user's review before submission, and only after nop.yaml is green on the same version.
+# CPU task, so the default Modal environment. Agent timeout is 72 h (task.toml) plus up to 6 h of grading.
+# Model ids come from `oddish models --json` (healthy on 2026-12-05).
+agents:
+  - name: claude-code
+    model_name: global.anthropic.claude-opus-5-5
+    n_trials: 1
+    env:
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000"
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+    kwargs:
+      reasoning_effort: max
+      # no apostrophes or quotes: with a non-root agent user the harness passes this through a shell
+      append_system_prompt: "You are running unattended. Keep working until the completion criteria of the task are met or its time budget is used up. Do not stop to report progress, to summarise, or to wait for helper agents. Ending your turn ends the run."
+  - name: codex
+    model_name: openai/gpt-6.2-astra
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+experiment_id: 6d33bbbd
+max_trial_attempts: 1
