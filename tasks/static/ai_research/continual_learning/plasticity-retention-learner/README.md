@@ -2584,3 +2584,26 @@ and `instruction.md` and the resources README hold the placeholders
 Pending: oracle result on version 19 (first run of the two-user grader in
 the image); remaining ablations; `REPORT.md` and `PROGRESS.md` numbers;
 trials 77, 78, 71 (earlier versions, still running).
+
+### 2026-12-05 (sixty-sixth entry)
+
+- Trial 77 (codex, gpt-6.2-sol, version 18) finished: every check passed,
+  reward 0.602. Hidden streams (plasticity / retention / score / seconds):
+  0.944 / 0.389 / 0.606 / 587; 0.947 / 0.390 / 0.607 / 594; 0.924 / 0.379 /
+  0.592 / 580. Checkpoint 25.4 MiB, divergence 0.0. Method: a new small
+  GroupNorm/SiLU network with a fresh AdamW state for each pair of classes,
+  earlier ones kept and no longer trained; a router over all pairs from
+  class counts, sums and second moments of seeded random convolution
+  features and of an encoder frozen at update 256, with class-specific
+  covariance in a 160-dimensional projection; a bounded prior for the most
+  recent pair. The source review listed 27 pieces of state, none blocking.
+  The agent worked for about an hour of its twelve.
+- With a network of its own the agent doubled the reference (0.301 on
+  version 18). The reference is now the weak side of the comparison. A new
+  network per task also avoids loss of plasticity by construction.
+- Version 19 oracle is trial 80, running since 12:45 UTC. Trials 79 and 81
+  on version 19 are the service's own description trials, not solver runs.
+- Trials 78 and 71 still running. The remaining ablations were restarted
+  (the first batch ended with the shell that started it).
+- Artifact page: trial 77 row, version 19 row, note on the plasticity
+  measure.
