@@ -1,5 +1,5 @@
 {
- "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json. The class schedule and the data split follow the class-incremental CIFAR-100 experiment of Dohare et al. (Nature 2024): 5 new classes per task for 20 tasks; 450 training and 50 validation images per class. Unlike that experiment a task delivers only its own classes, and it draws about 100 passes from 100 training images per class, which is the regime in which plain Adam stops learning (README, forty-ninth log entry). Development uses the validation images as held-out examples; the private streams hold out the official test images and differ from the example stream in class order, task lengths and learner seed.",
+ "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json. Class-incremental CIFAR-100 with the data split of Dohare et al. (Nature 2024): 450 training and 50 validation images per class. Two new classes per task for 50 tasks; a task delivers only its own classes and draws about 125 passes from 200 training images per class, the many-pass regime in which plain Adam stops learning (README, forty-ninth and sixty-first log entries). Development uses the validation images as held-out examples; the private streams hold out the official test images and differ from the example stream in class order, task lengths and learner seed.",
  "datasets": {
   "source": "cifar100",
   "validation_per_class": 50,
@@ -11,9 +11,9 @@
     "name": "cifar100-incremental-test-1",
     "dataset": "cifar100",
     "kind": "class_incremental",
-    "n_tasks": 20,
+    "n_tasks": 50,
     "class_pattern": [
-     5
+     2
     ],
     "examples_per_task": 49920,
     "batch_size": 32,
@@ -28,9 +28,9 @@
      100
     ],
     "seed": 7401,
-    "time_limit_seconds": 1800,
+    "time_limit_seconds": 3600,
     "n_outputs": 100,
-    "images_per_task": 500
+    "images_per_task": 400
    },
    "restarts": 1,
    "learner_seed": 1
@@ -40,9 +40,9 @@
     "name": "cifar100-incremental-test-2",
     "dataset": "cifar100",
     "kind": "class_incremental",
-    "n_tasks": 20,
+    "n_tasks": 50,
     "class_pattern": [
-     5
+     2
     ],
     "examples_per_task": 49920,
     "batch_size": 32,
@@ -57,9 +57,9 @@
      100
     ],
     "seed": 7402,
-    "time_limit_seconds": 1800,
+    "time_limit_seconds": 3600,
     "n_outputs": 100,
-    "images_per_task": 500
+    "images_per_task": 400
    },
    "restarts": 1,
    "learner_seed": 2
@@ -69,9 +69,9 @@
     "name": "cifar100-incremental-test-3",
     "dataset": "cifar100",
     "kind": "class_incremental",
-    "n_tasks": 20,
+    "n_tasks": 50,
     "class_pattern": [
-     5
+     2
     ],
     "examples_per_task": 49920,
     "batch_size": 32,
@@ -86,9 +86,9 @@
      100
     ],
     "seed": 7403,
-    "time_limit_seconds": 1800,
+    "time_limit_seconds": 3600,
     "n_outputs": 100,
-    "images_per_task": 500
+    "images_per_task": 400
    },
    "restarts": 1,
    "learner_seed": 3

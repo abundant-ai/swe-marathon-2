@@ -3,9 +3,9 @@
   "name": "cifar100-incremental",
   "dataset": "cifar100",
   "kind": "class_incremental",
-  "n_tasks": 20,
+  "n_tasks": 50,
   "class_pattern": [
-   5
+   2
   ],
   "examples_per_task": 49920,
   "batch_size": 32,
@@ -20,8 +20,8 @@
    100
   ],
   "seed": 21,
-  "time_limit_seconds": 1800,
+  "time_limit_seconds": 3600,
   "n_outputs": 100,
-  "images_per_task": 500
+  "images_per_task": 400
  }
 ]
