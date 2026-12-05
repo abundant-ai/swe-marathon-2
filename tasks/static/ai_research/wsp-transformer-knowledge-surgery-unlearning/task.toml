@@ -1,0 +1,51 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_surgery"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-transformer-knowledge-surgery-unlearning"
+description = "Zero-gradient Weight-Space Programming for simultaneous multi-hop counterfactual knowledge editing (120 edits including 35 chained pairs) and selective concept erasure in a polysemantic 8-layer Causal Transformer co-trained on English prose."
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai_research"
+tags = ["weight-space-programming", "knowledge-editing", "unlearning", "transformer", "gpu"]
+domain = "AI research"
+field = "weight-space programming and mechanistic interpretability"
+subfield = "polysemantic transformer knowledge editing and representation erasure"
+expert_time_estimate_hours = 48
+open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
+difficulty_explanation = "The 8-layer Pre-LN transformer (d_model=384, d_mlp=1024) stores 1,296x10 polysemantic KG facts (strict superposition 1,296 > d_mlp) co-trained with English TinyStories BPE prose. Candidates must simultaneously apply 120 counterfactual edits (35 chained pairs, 10 multi-relation subjects, 5 cyclic swap pairs), erase sensitive attributes on 100 shared entities across 15 linear/pair-disjoint/RBF Ridge probes on layers L3-L7, and satisfy quad retention gates (same-entity public >= 0.88, overall >= 0.88, TinyStories PPL ratio <= 1.06, top-1 retention >= 0.96) strictly without gradients."
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200.0
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900.0
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/tests"
