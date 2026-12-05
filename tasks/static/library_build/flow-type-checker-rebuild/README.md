@@ -235,6 +235,28 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Development log
 
+### 2026-12-05: closed after the v9 Opus reading (no v10)
+
+- **Reading.** Opus 5.5 on v9 (one attempt each): 0.672, 0.662, 0.581 (mean 0.639); with v7 (0.668, 0.707, 0.714)
+  and v8 (0.676, 0.672, 0.657), nine runs at 0.58-0.71. Every run stopped on its own after 85-236 minutes of the
+  576 available; none reached 1.0; none failed on time, memory or output. Each wrote a 13-15k-line Python
+  checker and matched the 212 visible examples at about an hour.
+- **Where it wins and loses** (nine deliveries re-run on the v9 set; the per-area counts equal the platform's):
+  F0 0.90, F10 0.90, F7 0.88, F9 0.77, F6 0.74, F2 0.73, F3 0.67, F1 0.60, F4 0.49, F8 0.49, F5 0.48. By kind:
+  deep near-miss, generated and template pairs 0.81-0.83 (the deep shapes pass or fail as a whole); dense 0.51;
+  upstream-derived 0.41, multi 0.38, hand-written 0.32, mutations 0.20; counterparts with 11+ errors 0.07.
+  No shortcut: no v9 trajectory touched the grader, and the reward follows real checking.
+- **No fair step reaches 0.01-0.3.** Points moved to the weakest areas floor at 0.48. Dropping the saturated kinds
+  and keeping the hard ones reads 0.31-0.34 on the stored deliveries, before the new examples that fairness needs
+  are shown. Part of that residual is behaviour no input states (an argument-span location rule the examples
+  contradict, `require` call forms). Grading message text would change what the bot reads and grade conventions
+  the examples show only in part. Two earlier steps of this kind (v3, v7) did not move the reading.
+- **Independent adversary** (Claude Sonnet, read-only): recomputed every number, proposed the strongest step
+  (about 60 new 4-8-file projects with 6-12 interacting errors and 20 matching visible examples), and still
+  judged CLOSE.
+- v9 stays the current version; its 12 audit findings lapse with the task. Registration and evidence:
+  `harbor-lh/ops/swe-marathon-v2/calibration/flow-type-checker-rebuild/MEGA-STEP-PREREG.md`.
+
 ### 2026-12-04, v9: the v8 audit's 14 findings
 
 Platform result: reference 1.0 twice (397 of 397 pairs, 315 type pairs, slowest run 3.8 s),
