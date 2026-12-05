@@ -1171,17 +1171,45 @@ def watch(v):
         "exactly 2 GiB in exactly 100,000 names is within the limits; one block more, or one "
         "name more, is stopped",
     )
+    w = v.Watch(99999, "x", "y")
+    small = w.over((0, (0, 3_000_000)), (4 << 20, 10))
+    small_short = w.short
+    w = v.Watch(99999, "x", "y")
     check(
-        w.over((0, (400 << 20, 3_000_000)), (600 << 20, 10)) == "room"
-        and w.over((0, (400 << 20, 3_000_000)), (10 << 20, 10)) is None,
-        "a batch within its own disk limit on a machine nearly out of room is stopped as the "
-        "machine's shortage (once it has written enough to be hit by it), not as the batch's",
+        small == "room"
+        and small_short
+        == {"free": 0, "files_free": 3_000_000, "disk_used": 4 << 20, "files_made": 10}
+        and w.over((0, (v.DISK_FLOOR - 1, 3_000_000)), (600 << 20, 10)) == "room"
+        and v.Watch(99999, "x", "y").over((0, (v.DISK_FLOOR, 3_000_000)), (4096, 1))
+        is None,
+        "a machine whose free room goes below the floor while the batch is within its limits "
+        "stops the batch as the machine's shortage, however little the batch has written (4 MiB, "
+        "free room 0), with the figures of that turn kept; at the floor itself it runs on",
     )
     check(
-        w.over((0, (10 << 30, 50_000)), (4096, 50_000)) == "room"
-        and w.over((0, (10 << 30, 50_000)), (4096, 10)) is None
-        and w.over((0, (10 << 30, None)), (4096, 10)) is None,
-        "the same for files; a disk that keeps no count of files only gives the batch's own count",
+        v.Watch(99999, "x", "y").over((0, (10 << 30, v.FILES_FLOOR - 1)), (4096, 10))
+        == "room"
+        and v.Watch(99999, "x", "y").over((0, (10 << 30, v.FILES_FLOOR)), (4096, 10))
+        is None
+        and v.Watch(99999, "x", "y").over((0, (10 << 30, None)), (4096, 10)) is None,
+        "the same for files, however few the batch has made; a disk that keeps no count of "
+        "files only gives the batch's own count",
+    )
+    w = v.Watch(99999, "x", "y")
+    short = {
+        "free": 100 << 20,
+        "files_free": 300_000,
+        "disk_used": 1 << 30,
+        "files_made": 20,
+    }
+    lack = (v.DISK_BYTES + v.DISK_FLOOR) - ((100 << 20) + (1 << 30))
+    check(
+        v.room_missing(short) == (lack, 0)
+        and v.room_missing({**short, "files_free": None}) == (lack, 0)
+        and v.room_missing({**short, "files_free": 50_000, "files_made": 10})
+        == (lack, v.FILES + v.FILES_FLOOR - 50_010),
+        "the room a batch missed is its stated room and the floor less the machine's free room "
+        "and the batch's own use at that turn, for bytes and for files",
     )
     for name in ("_memory_of", "_shm_space", "_free_room"):
         keep = getattr(v, name)
@@ -1648,6 +1676,54 @@ def sweep_shared_left_out():
             "1,001, one below 65 levels": True,
         },
         f"the 1,000-name limit counts names inside what is moved out too ({results})",
+    )
+
+
+def sweep_bytes_left_out():
+    """The byte limit counts the size of every name of a file wherever it is in the tree, inside
+    a directory moved out for its depth too, before anything is pruned, and every link copy:
+    with the limit at 100 bytes and 20 bytes already in the tree, an 80-byte file is copied and
+    an 81-byte one refused, at an ordinary path or below a 65-level directory alike; a 40-byte
+    file with a link to it fits, a 41-byte one does not."""
+    results = {}
+    for label, size, aside, linked in (
+        ("80 bytes at an ordinary path", 80, False, False),
+        ("81 bytes at an ordinary path", 81, False, False),
+        ("80 bytes below 65 levels", 80, True, False),
+        ("81 bytes below 65 levels", 81, True, False),
+        ("40 bytes and a link to it", 40, False, True),
+        ("41 bytes and a link to it", 41, False, True),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            if aside:
+                fd = nest(tree, [f"d{k}" for k in range(65)])
+                with os.fdopen(
+                    os.open("big", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd), "wb"
+                ) as f:
+                    f.write(b"x" * size)
+                os.close(fd)
+            else:
+                (tree / "big").write_bytes(b"x" * size)
+                if linked:
+                    os.symlink("big", tree / "big-link")
+            sw = sweep_module(base)
+            sw.BYTES = 100
+            m = run_sweep(sw, base)
+            results[label] = "bytes of files" in (m["refused"] or "")
+    check(
+        results
+        == {
+            "80 bytes at an ordinary path": False,
+            "81 bytes at an ordinary path": True,
+            "80 bytes below 65 levels": False,
+            "81 bytes below 65 levels": True,
+            "40 bytes and a link to it": False,
+            "41 bytes and a link to it": True,
+        },
+        f"the byte limit counts every name of a file, inside what is moved out too, and every "
+        f"link copy ({results})",
     )
 
 
@@ -2431,10 +2507,11 @@ def time_bound(v):
         == v.READ_TRIES * v.WALK_BOUND + (v.READ_TRIES - 1) * v.READ_PAUSE
         and v.WATCH_JOIN_SECONDS > v.TURN_BOUND == 2 * v.READ_BOUND + v.WALK_BOUND
         and v.BATCH_BOUND
-        >= 5 * v.STEADY_SECONDS
+        >= 3 * v.STEADY_SECONDS
         + v.WALK_STEADY_SECONDS
         + v.LAUNCH_SECONDS
         + v.WALL_SECONDS
+        + 1
         + v.READ_BOUND
         + v.REAP_SECONDS
         + v.WATCH_JOIN_SECONDS
@@ -2442,11 +2519,11 @@ def time_bound(v):
         + v.OUTPUT_READ_SECONDS
         + v.CLEANUP_BOUND
         + v.LEFT_SECONDS,
-        f"the batch bound ({v.BATCH_BOUND} s) is worked out from every step's own bound: five "
+        f"the batch bound ({v.BATCH_BOUND} s) is worked out from every step's own bound: three "
         f"readings tried in full ({v.STEADY_SECONDS} s each), the look through the files "
-        f"({v.WALK_STEADY_SECONDS} s), the launch, the wall, the kill, the wait for the watch "
-        f"(longer than one turn, {v.TURN_BOUND} s), ending the account ({v.KILL_BOUND} s), the "
-        f"output, the clean-up and the count of what was left",
+        f"({v.WALK_STEADY_SECONDS} s), the launch, the wall and the last look for a child, the "
+        f"kill, the wait for the watch (longer than one turn, {v.TURN_BOUND} s), ending the "
+        f"account ({v.KILL_BOUND} s), the output, the clean-up and the measure of what was left",
     )
     w = load(f"verify_steady_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     w.READ_TRIES, w.READ_BOUND, w.READ_PAUSE = 5, 0.2, 0.05
@@ -2495,9 +2572,11 @@ def time_bound(v):
 
 
 def room_shortage():
-    """A batch stopped because the machine ran short of room leaves the run unjudged when nothing
-    of the submission was left behind; when earlier batches left files behind, it is the
-    submission's doing and the batch is scored as stopped for disk."""
+    """A batch stopped because the machine ran short of room, while within its own limits, leaves
+    the run unjudged unless the room missing is no more than what the counter's earlier batches
+    left on the disk took before the batch began (then it is the submission's doing, and the
+    batch is scored as stopped for disk). A leftover that does not account for the shortage (a
+    negligible one, or a shortage that came on top of it during the batch) is not evidence."""
     rows = [
         {
             "id": f"q{k}",
@@ -2507,20 +2586,58 @@ def room_shortage():
         }
         for k, (f, c) in enumerate(CELLS)
     ]
-    for earlier_left, want_lost in ((0, True), (9, False)):
+    v0 = load(f"verify_room0_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    stated = v0.DISK_BYTES + v0.DISK_FLOOR
+    took = 1 << 30  # what earlier batches left took of the second batch's room
+    cases = (
+        # (left on disk after batch 0, room lacking before batch 1, the turn that stopped it,
+        #  unjudged?)
+        ("nothing left", (0, 0), (0, 0), {"free": 0, "disk_used": 4 << 20}, True),
+        (
+            "a negligible leftover (an empty folder), the machine filled by another",
+            (4096, 1),
+            (0, 0),
+            {"free": 0, "disk_used": 4 << 20},
+            True,
+        ),
+        (
+            "leftovers that took the room, the batch filling the rest itself",
+            (took, 10),
+            (took, 0),
+            {"free": v0.DISK_FLOOR - 1, "disk_used": stated - took - v0.DISK_FLOOR + 1},
+            False,
+        ),
+        (
+            "the same leftovers, the machine short by more during the batch",
+            (took, 10),
+            (took, 0),
+            {"free": 0, "disk_used": 4 << 20},
+            True,
+        ),
+    )
+    for what, left, lack, turn, want_lost in cases:
         v = load(f"verify_room_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         v.BATCH = 10  # two batches over the 17 rows: the stop comes in the second
         with tempfile.TemporaryDirectory() as d:
             judged_fixture(v, Path(d), rows)
-            v.short_of_room = lambda: None
             v.CLEANUP_FAILURES[:] = ["rm /tmp/x: exit 1"]  # unrelated: never evidence
+            ran = []
+            v.room_wanted = lambda ran=ran, lack=lack: (
+                (*lack, "short") if ran else (0, 0, None)
+            )
 
-            def batch(k, reqs, uid, gid, left=earlier_left):
+            def batch(k, reqs, uid, gid, left=left, turn=turn, ran=ran):
+                ran.append(k)
+                short = {"files_free": None, "files_made": 3, **turn}
                 return [3] * len(reqs), {
                     "batch": k,
                     "status": 0 if k == 0 else "room",
                     "seconds": 1.0,
-                    "left_behind": left if k == 0 else 0,
+                    "left_behind": 1 if left[0] and k == 0 else 0,
+                    "left_on_disk": {"space": left[0], "names": left[1]}
+                    if k == 0
+                    else {"space": 0, "names": 0},
+                    "room_short": None if k == 0 else short,
                 }
 
             v.run_batch = batch
@@ -2531,16 +2648,13 @@ def room_shortage():
                 lost = True
             if want_lost:
                 check(
-                    lost,
-                    "a batch stopped for the machine's shortage of room, with nothing of an "
-                    "earlier batch left behind, leaves the run unjudged (an unrelated clean-up "
-                    "note is not evidence)",
+                    lost, f"room shortage during a batch, {what}: the run is unjudged"
                 )
             else:
                 check(
                     not lost and metrics["batches"][1]["status"] == "disk",
-                    "the same stop after an earlier batch left files behind is the "
-                    "submission's: scored, the batch marked stopped for disk",
+                    f"room shortage during a batch, {what}: the submission's, scored, the "
+                    f"batch marked stopped for disk",
                 )
 
 
@@ -2593,6 +2707,8 @@ def judged_fixture(v, root, rows):
     }
     # the fixture's places are the dry run's own account's; closing them is checked apart
     v.close_places = lambda uid: {top: "closed" for top in v.CLOSED_PLACES}
+    v.SUBREAPER = True  # becoming the subreaper is checked apart
+    v.room_wanted = lambda: (0, 0, None)  # the machine has the batches' room
     v.account = lambda: (os.getuid(), os.getgid())
     v.stage_counter = lambda manifest, dest: None
     v.kill_user = lambda *a, **k: 0
@@ -2601,10 +2717,10 @@ def judged_fixture(v, root, rows):
 
 def room_before_batch():
     """Before each batch the machine must have room for the batch's stated limits: a shortage
-    with nothing of earlier batches left behind leaves the run unjudged before the batch starts;
-    after earlier leftovers the batch runs, its record saying the room was short. The watch keeps
-    the batch's use at the start and the largest seen, and the machine's free room at the start
-    and the least seen."""
+    that what earlier batches left on the disk does not account for (nothing left, or too little)
+    leaves the run unjudged before the batch starts; one they account for lets the batch run, its
+    record saying the room was short. The watch keeps the batch's use at the start and the
+    largest seen, and the machine's free room at the start and the least seen."""
     v = load(f"verify_short_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v._free_room = lambda: (v.DISK_BYTES + v.DISK_FLOOR, v.FILES + v.FILES_FLOOR)
     ok = v.short_of_room() is None
@@ -2614,10 +2730,17 @@ def room_before_batch():
     ok = ok and "files free" in (v.short_of_room() or "")
     v._free_room = lambda: (10 << 30, None)
     ok = ok and v.short_of_room() is None
+    v._free_room = lambda: (
+        v.DISK_BYTES + v.DISK_FLOOR - 4096,
+        v.FILES + v.FILES_FLOOR - 7,
+    )
+    ok = ok and v.room_wanted()[:2] == (4096, 7)
+    v._free_room = lambda: (10 << 30, None)
+    ok = ok and v.room_wanted() == (0, 0, None)
     check(
         ok,
         "room before a batch: at least 2 GiB + 512 MiB free and 100,000 + 100,000 files "
-        "(where the disk counts files)",
+        "(where the disk counts files); what is lacking is measured in bytes and files",
     )
     v.READ_PAUSE = 0.0
     tries = []
@@ -2650,7 +2773,12 @@ def room_before_batch():
         }
         for k, (f, c) in enumerate(CELLS)
     ]
-    for first_left, want_lost in ((0, True), (5, False)):
+    lack = 1 << 20
+    for what, first_left, want_lost in (
+        ("nothing of the submission left behind", (0, 0), True),
+        ("an earlier batch left too little to account for it", (lack - 1, 3), True),
+        ("an earlier batch left at least the room lacking", (lack, 3), False),
+    ):
         v = load(f"verify_short_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         # two batches over the 17 rows; the room is short before the second
         v.BATCH = 10
@@ -2664,11 +2792,16 @@ def room_before_batch():
                     "batch": k,
                     "status": 0,
                     "seconds": 1.0,
-                    "left_behind": left if k == 0 else 0,
+                    "left_behind": 1 if left[0] and k == 0 else 0,
+                    "left_on_disk": {"space": left[0], "names": left[1]}
+                    if k == 0
+                    else {"space": 0, "names": 0},
                 }
 
             v.run_batch = batch
-            v.short_of_room = lambda ran=ran: "1048576 bytes free" if ran else None
+            v.room_wanted = lambda ran=ran: (
+                (lack, 0, "1048576 bytes free") if ran else (0, 0, None)
+            )
             try:
                 _reward, metrics = v.judge({})
                 lost = False
@@ -2677,8 +2810,8 @@ def room_before_batch():
             if want_lost:
                 check(
                     lost and ran == [0],
-                    "a machine without room for a batch's stated limits, nothing of the "
-                    "submission left behind: the run is unjudged and the batch never starts",
+                    f"a machine without room for a batch's stated limits, {what}: the run is "
+                    f"unjudged and the batch never starts",
                 )
             else:
                 check(
@@ -2686,8 +2819,8 @@ def room_before_batch():
                     and ran == [0, 1]
                     and metrics["batches"][1]["short_of_room_at_start"]
                     == "1048576 bytes free",
-                    "the same shortage after an earlier batch left files behind: the batch "
-                    "runs and its record says the room was short",
+                    f"a machine without room for a batch's stated limits, {what}: the batch "
+                    f"runs and its record says the room was short",
                 )
     v = load(f"verify_seen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     readings(v, memory=100 << 20, free=5 << 30, files=500_000, used=(4096, 1))
@@ -2968,7 +3101,8 @@ def fake_batch_module(name, events=None, popen=None):
     v.tasks_of = lambda uid, strict=False: []
     v.remove_within = lambda paths, deadline: 0
     v.remove_left_files = lambda *a, **k: 0
-    v.left_behind = lambda *a, **k: 0
+    v.left_behind = lambda *a, **k: (0, 0, 0)
+    v.close_dir = lambda path: None
     return v
 
 
@@ -2986,7 +3120,7 @@ def watch_before_counter():
                 events.append("starting figures read")
                 events.append(("watched", tmp, out_path))
                 self.reason, self.lost, self.seen = None, lost, {}
-                self.cut = self.cut_at = None
+                self.short = None
                 self.done = _types.SimpleNamespace(set=lambda: None)
 
             def watch(self, pgid):
@@ -3079,193 +3213,111 @@ def watch_before_counter():
 
 
 def batch_end():
-    """A batch lasts until its first process and every process of the account have ended (a
-    launcher may exit while its workers still print), or until WALL_SECONDS, when every process
-    of the batch is killed. It times out only when a complete list begun at or after the wall
-    shows a process still running; a list that keeps failing or hangs leaves the run unjudged
-    (never a timeout), and so does kill_user's last list failing only in its record."""
+    """A batch lasts until its first process and every process it started have ended (a launcher
+    may exit while its workers still print): this program, the subreaper of every process the
+    batch starts, has no child left. It is never stopped for time before `late`, the moment its
+    240 s are surely up; with a child left then, every process of the batch is killed (status
+    timeout). A list of the account's processes that shows none while a child is left never ends
+    the batch. A checker that could not become the subreaper leaves the run unjudged before any
+    batch, and so does kill_user's last list failing only in its record."""
     import errno as _errno
     import types as _types
 
     class Proc:
         pid = 424242
 
-        def __init__(self):
+        def __init__(self, runs_on=False):
             self.waits = 0
+            self.runs_on = runs_on
 
         def wait(self, timeout=None):
             self.waits += 1
+            if self.runs_on and self.waits == 1:
+                time.sleep(timeout or 0)
+                raise subprocess.TimeoutExpired("tokcount", timeout)
             return 0
 
-    cases = (
+    wall = 0.6
+    for case in (
         "workers end",
         "workers run on",
-        "end at the wall",
-        "list fails",
-        "list hangs",
-    )
-    cases += ("list fails twice",)
-    for case in cases:
+        "first process runs on",
+        "empty list, a child left",
+        "stopped by the watch",
+    ):
         v = load(f"verify_end_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-        v.WALL_SECONDS = 0.6
-        v.READ_PAUSE = 0.01
-        v.READ_BOUND = 0.2
-        lists = {"n": 0, "strict_after_wall": 0}
-        t0 = time.monotonic()
+        looks = {"n": 0}
 
-        def listed(uid, strict=False, lists=lists, case=case, t0=t0, v=v):
-            lists["n"] += 1
-            late = time.monotonic() - t0 >= v.WALL_SECONDS
-            if strict and late:
-                lists["strict_after_wall"] += 1
-            if case == "workers run on":
-                return [7]
-            if case == "end at the wall":
-                return [] if late else [7]
-            if case == "list fails" and strict:
-                raise v.Unreadable("injected", _errno.EIO)
-            if case == "list hangs" and strict:
-                time.sleep(1.0)
-            if case == "list fails twice" and strict and lists["n"] <= 2:
-                raise v.Unreadable("injected", _errno.EIO)
-            return [7] if case == "workers end" and lists["n"] <= 3 else []
+        def children_left(case=case, looks=looks):
+            looks["n"] += 1
+            if case == "workers end":
+                return looks["n"] <= 3
+            return True
 
+        v.no_children = lambda f=children_left: not f()
+        v.reap = lambda: None
+        v.tasks_of = lambda uid, strict=False: []  # a list that shows no process at all
         killed = []
-        v.tasks_of = listed
         v.os = _types.SimpleNamespace(
             killpg=lambda pid, sig, killed=killed: killed.append(("group", pid)),
             kill=lambda pid, sig, killed=killed: killed.append(("pid", pid)),
-            waitpid=os.waitpid,
-            WNOHANG=os.WNOHANG,
         )
-        proc = Proc()
-        watch = _types.SimpleNamespace(reason=None)
-        status, lost, _seen = v.finish_batch(proc, 5, t0, watch)
+        proc = Proc(runs_on=case == "first process runs on")
+        watch = _types.SimpleNamespace(
+            reason="memory" if case == "stopped by the watch" else None
+        )
+        t0 = time.monotonic()
+        status, ended_at = v.finish_batch(proc, 5, t0 + wall, watch)
         took = time.monotonic() - t0
         v.os = os
         if case == "workers end":
             check(
                 status == 0
-                and lost is None
-                and lists["n"] == 4
+                and ended_at is not None
+                and looks["n"] == 4
                 and not killed
-                and took < 0.6,
-                "a launcher that exits while its workers still run: the batch waits for the "
-                "workers to end (their output is kept)",
+                and took < wall,
+                "a launcher that exits while its workers still run: the batch waits until no "
+                "child is left (their output is kept), and has ended by itself then",
             )
-        elif case == "workers run on":
+        elif case == "stopped by the watch":
             check(
-                status == "timeout"
-                and lost is None
-                and ("group", 424242) in killed
-                and ("pid", 7) in killed
-                and proc.waits == 2
-                and lists["strict_after_wall"] >= 1
-                and took >= 0.6,
-                "workers that a complete list begun after the wall shows still running are "
-                "killed with the batch (status timeout)",
-            )
-        elif case == "end at the wall":
-            check(
-                status == 0 and lost is None and not killed,
-                "workers seen running before the wall and gone in the first list begun after it: "
-                "the batch ended in time (no timeout is inferred from an earlier list)",
-            )
-        elif case == "list fails":
-            check(
-                status == "lost"
-                and lost
-                and "could not be listed" in lost
-                and ("group", 424242) in killed
-                and took < 0.6,
-                "a list of the account's processes that keeps failing (EIO) after the first "
-                "process ended: the batch is stopped and the run is unjudged, not timed out",
-            )
-        elif case == "list hangs":
-            check(
-                status == "lost"
-                and lost
-                and "did not finish" in lost
-                and lists["n"] <= 3
-                and took < 0.6,
-                "a list of the account's processes that hangs: the batch is stopped at once and "
-                "the run is unjudged, not timed out",
+                status == 0 and ended_at is None and not killed,
+                "a batch the watch stopped is not taken to have ended by itself",
             )
         else:
             check(
-                status == 0 and lost is None and not killed,
-                "a list that fails twice and then works: tried again, the batch ends normally",
+                status == "timeout"
+                and ended_at is None
+                and ("group", 424242) in killed
+                and took >= wall,
+                f"{case}: the batch is stopped for time, and never before `late` (stopped "
+                f"after {took:.2f} s of a {wall} s wall)",
             )
-    v = load(f"verify_unseen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    events = []
-
-    class W:
-        def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
-            self.done = _types.SimpleNamespace(set=lambda: None)
-
-        def watch(self, pgid):
-            pass
-
-        def join(self, timeout=None):
-            pass
-
-        def is_alive(self):
-            return False
-
-    class P:
-        pid = 424242
-
-        def __init__(self, *a, **k):
-            os.write(k["pass_fds"][0], b"R" + time.monotonic_ns().to_bytes(8, "big"))
-
-        def wait(self, timeout=None):
-            return 0
-
-    v.Watch = W
-    v.subprocess = _types.SimpleNamespace(
-        Popen=P,
-        TimeoutExpired=subprocess.TimeoutExpired,
-        DEVNULL=subprocess.DEVNULL,
-        SubprocessError=subprocess.SubprocessError,
-        run=subprocess.run,
-    )
-    v.READ_PAUSE = 0.0
-
-    def never(uid, strict=False):
-        if strict:
-            raise v.Unreadable("injected", _errno.EIO)
-        return []
-
-    v.tasks_of = never
-    v.kill_user = lambda *a, **k: events.append("account ended") or 0
-    v.os = _types.SimpleNamespace(
-        **{n: getattr(os, n) for n in dir(os) if not n.startswith("__")}
-    )
-    v.os.killpg = lambda pid, sig: events.append("group killed")
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
+    v = load(f"verify_reaper_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     with tempfile.TemporaryDirectory() as d:
-        v.WORK = d
-        (Path(d) / "run").mkdir()
+        judged_fixture(v, Path(d), rows)
+        v.SUBREAPER = False
+        ran = []
+        v.run_batch = lambda k, reqs, uid, gid, ran=ran: ran.append(k)
         try:
-            v.run_batch(
-                0,
-                [{"messages": [{"role": "user", "content": "x"}]}],
-                os.getuid(),
-                os.getgid(),
-            )
+            v.judge({})
             lost = None
         except v.Lost as exc:
             lost = str(exc)
-    v.os = os
     check(
-        lost is not None
-        and "batch 0" in lost
-        and "could not be listed" in lost
-        and "account ended" in events
-        and "group killed" in events,
-        "run_batch: a batch whose end could not be seen ends the account and leaves the run "
-        "unjudged",
+        lost is not None and "subreaper" in lost and not ran,
+        "a checker that could not become the subreaper of the batches' processes leaves the "
+        "run unjudged before any batch",
     )
     v = load(f"verify_kill_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v.READ_BOUND = 0.2
@@ -3320,7 +3372,7 @@ def launch_clock():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
+            self.short = None
             self.done = threading.Event()
 
         def watch(self, pgid):
@@ -3360,7 +3412,8 @@ def launch_clock():
             v.tasks_of = lambda uid, strict=False: []
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
-            v.left_behind = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: (0, 0, 0)
+            v.close_dir = lambda path: None
             v.LAUNCH_PYTHON = sys.executable
             v.launch_command = lambda uid, gid, fd, script=script, target=target, v=v: [
                 "/bin/sh",
@@ -3592,7 +3645,7 @@ def launch_errors():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
+            self.short = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -3628,61 +3681,94 @@ def launch_errors():
     )
 
 
-def late_lines():
-    """Only what a batch printed by its stop is read: at the 240 s (scaled here to 2 s) the
-    output's length is taken, and lines printed after it earn nothing, even when the processes
-    end before the checker sees them and when the kill comes late; lines printed in time keep
-    their counts. A batch stopped by the watch is read to its length at the stop, and a line that
-    length leaves without its line end has no count."""
+def stop_and_read():
+    """A batch is never stopped for time before its 240 s are surely up (scaled here to 2 s), and
+    once every process of it has ended, what it printed by its end or its stop is read: a batch
+    that ended by itself is read whole (its last count may lack a line end); in a stopped one
+    (for time, or by the watch), every line it ended with a line end counts and a last line
+    without one has no count. Correct lines printed shortly before the wall by a batch that is
+    then stopped, or that then ends, count: no timing leaves the run unjudged. (On this machine no
+    process becomes the subreaper, so the batch's process group stands in for the checker's
+    children; a fresh script here takes about 0.1 s to start, so the lines come 0.5 s early.)"""
     import threading
     import types as _types
 
     check(
         [
-            parsing_of(b"1\n2\n3", None),
-            parsing_of(b"1\n2\n3", 4),
-            parsing_of(b"1\n2\n3", 5),
-            parsing_of(b"1\n2\n3\n", 6),
+            parsing_of(b"1\n2\n3", False),
+            parsing_of(b"1\n2\n3", True),
+            parsing_of(b"1\n2\n3\n", True),
+            parsing_of(b"1\n2\n", True),
         ]
-        == [[1, 2, 3], [1, 2, None], [1, 2, None], [1, 2, 3]],
-        "the output read to a length: whole lines inside it count, a line it cuts has no "
-        "count, and without a length the last line may end without its line end",
+        == [[1, 2, 3], [1, 2, None], [1, 2, 3], [1, 2, None]],
+        "the output of a batch that ended by itself is read whole, its last count may lack a "
+        "line end; in a stopped batch a last line without its line end has no count",
     )
 
-    class W:
-        def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
-            self.done = threading.Event()
+    def watch_class(stop_after=None):
+        class W:
+            def __init__(self, uid, tmp, out_path):
+                self.reason, self.lost, self.seen = None, None, {}
+                self.short = None
+                self.done = threading.Event()
 
-        def watch(self, pgid):
-            pass
+            def watch(self, pgid):
+                if stop_after is None:
+                    return
 
-        def join(self, timeout=None):
-            pass
+                def stop(self=self, pgid=pgid):
+                    if not self.done.wait(stop_after):
+                        self.reason = "memory"
+                        try:
+                            os.killpg(pgid, 9)
+                        except OSError:
+                            pass
 
-        def is_alive(self):
-            return False
+                threading.Thread(target=stop, daemon=True).start()
 
+            def join(self, timeout=None):
+                pass
+
+            def is_alive(self):
+                return False
+
+        return W
+
+    cases = (
+        (
+            "leader leaves, child prints after the wall",
+            "read a; read b; read c\necho 7\n( sleep 0.5; echo 7; sleep 2; echo 7 ) &\nexit 0\n",
+            None,
+        ),
+        ("all in time", "while read l; do echo 7; done\n", None),
+        ("ends by itself, last count without line end", "printf '7\\n7\\n7'\n", None),
+        (
+            "stopped for time, last count without line end",
+            "printf '7\\n7\\n7'\nsleep 6\n",
+            None,
+        ),
+        (
+            "every count shortly before the wall, then stopped",
+            "sleep 1.5\nprintf '7\\n7\\n7\\n'\nsleep 6\n",
+            None,
+        ),
+        (
+            "every count shortly before the wall, then ends",
+            "sleep 1.5\nprintf '7\\n7\\n7\\n'\n",
+            None,
+        ),
+        ("stopped by the watch", "printf '7\\n7\\n7'\nsleep 6\n", 0.5),
+    )
     results = {}
     with tempfile.TemporaryDirectory() as d:
-        for case, script in (
-            (
-                "leader leaves, child prints late",
-                (
-                    "#!/bin/sh\nread a; read b; read c\necho 7\n"
-                    "( sleep 0.5; echo 7; sleep 2; echo 7 ) &\nexit 0\n"
-                ),
-            ),
-            ("all in time", "#!/bin/sh\nwhile read l; do echo 7; done\n"),
-        ):
+        for case, body, stop_after in cases:
             counter = Path(d) / f"tokcount-{len(results)}"
-            counter.write_text(script)
+            counter.write_text("#!/bin/sh\n" + body)
             counter.chmod(0o755)
-            v = load(f"verify_late_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+            v = load(f"verify_stop_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
             v.WALL_SECONDS, v.LAUNCH_SECONDS = 2.0, 3.0
             v.READ_PAUSE, v.READ_BOUND = 0.0, 0.3
-            v.Watch = W
+            v.Watch = watch_class(stop_after)
             groups = []
 
             def recording(groups):
@@ -3693,12 +3779,12 @@ def late_lines():
 
                 return Recording
 
-            def alive(uid, strict=False, groups=groups):
+            def group_gone(groups=groups):
                 try:
                     os.killpg(groups[-1], 0)
-                    return [groups[-1]]
+                    return False
                 except (OSError, IndexError):
-                    return []
+                    return True
 
             v.subprocess = _types.SimpleNamespace(
                 Popen=recording(groups),
@@ -3707,17 +3793,13 @@ def late_lines():
                 SubprocessError=subprocess.SubprocessError,
                 run=subprocess.run,
             )
-            v.tasks_of = alive
-            real_kill = v.kill_batch
-
-            def slow_kill(proc, uid, real_kill=real_kill):
-                time.sleep(1.5)  # the kill lands after the late line
-                return real_kill(proc, uid)
-
-            v.kill_batch = slow_kill
+            v.no_children = group_gone
+            v.reap = lambda: None
+            v.tasks_of = lambda uid, strict=False: []
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
-            v.left_behind = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: (0, 0, 0)
+            v.close_dir = lambda path: None
             v.LAUNCH_PYTHON = sys.executable
             v.launch_command = lambda uid, gid, fd, c=counter, v=v: v.exec_stage(
                 fd, str(c)
@@ -3725,133 +3807,7 @@ def late_lines():
             work = Path(d) / f"work-{len(results)}"
             (work / "run").mkdir(parents=True)
             v.WORK = str(work)
-            got, info = v.run_batch(
-                0,
-                [{"messages": [{"role": "user", "content": "x"}]}] * 3,
-                os.getuid(),
-                os.getgid(),
-            )
-            printed = (work / "run" / "00" / "out").read_bytes()
-            results[case] = (got, info["status"], info["output_read_to"], printed)
-    got, status, read_to, printed = results["leader leaves, child prints late"]
-    check(
-        got == [7, 7, None]
-        and status == "timeout"
-        and read_to == 4
-        and printed == b"7\n" * 3,
-        f"a launcher that leaves its child running: the child's line printed before the wall "
-        f"counts, its line printed after it (and before the late kill) does not ({got}, "
-        f"{status}, read to {read_to} of {len(printed)} bytes)",
-    )
-    got, status, read_to, printed = results["all in time"]
-    check(
-        got == [7, 7, 7] and status == 0 and read_to is None,
-        "a batch that ends in time is read whole",
-    )
-    v = load(f"verify_cut_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    readings(v)
-    with tempfile.TemporaryDirectory() as d:
-        out = Path(d) / "out"
-        out.write_bytes(b"7\n7\n7\n")
-        w = v.Watch(99999, d, str(out))
-        v.tasks_of = lambda uid, strict=False: []
-        w.stop()
-        out.write_bytes(b"7\n7\n7\n7\n")
-        w.stop()
-        cut = w.cut
-        out.unlink()
-        w2 = v.Watch.__new__(v.Watch)
-        w2.cut, w2.lost, w2.out_path, w2.pgid, w2.uid = (
-            None,
-            None,
-            str(out),
-            None,
-            99999,
-        )
-        w2.stop()
-    check(
-        cut == 6 and w2.lost and "length could not be read" in w2.lost,
-        "a batch the watch stops is read to its output's length at the first stop; an output "
-        "whose length cannot be read at the stop leaves the run unjudged",
-    )
-
-
-def uncertain_wall():
-    """The moment a batch's 240 s are up is known only to lie between `early` (the last stage's
-    clock reading plus 240 s) and `late` (the moment the checker saw `tokcount` start plus 240
-    s). A line printed between the last length read by `early` and the first read at or after
-    `late` may or may not have come in time: it is never counted, and the run is unjudged rather
-    than the line kept or dropped on a guess; lines printed before `early` count. Scaled: a 2 s
-    wall, the uncertainty widened to 1 s by moving the last stage's reading back."""
-    import threading
-    import types as _types
-
-    class W:
-        def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
-            self.done = threading.Event()
-
-        def watch(self, pgid):
-            pass
-
-        def join(self, timeout=None):
-            pass
-
-        def is_alive(self):
-            return False
-
-    results = {}
-    with tempfile.TemporaryDirectory() as d:
-        for case, pause in (("inside the window", 1.5), ("before the window", 0.5)):
-            counter = Path(d) / f"tokcount-{len(results)}"
-            counter.write_text(
-                f"#!/bin/sh\nread a; read b; read c\necho 7\nsleep {pause}\necho 7\nsleep 5\n"
-            )
-            counter.chmod(0o755)
-            v = load(f"verify_edge_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-            v.WALL_SECONDS, v.LAUNCH_SECONDS = 2.0, 3.0
-            v.READ_PAUSE, v.READ_BOUND = 0.0, 0.3
-            v.Watch = W
-            groups = []
-
-            class Recording(subprocess.Popen):
-                def __init__(self, *a, groups=groups, **k):
-                    super().__init__(*a, **k)
-                    groups.append(self.pid)
-
-            def alive(uid, strict=False, groups=groups):
-                try:
-                    os.killpg(groups[-1], 0)
-                    return [groups[-1]]
-                except (OSError, IndexError):
-                    return []
-
-            v.subprocess = _types.SimpleNamespace(
-                Popen=Recording,
-                TimeoutExpired=subprocess.TimeoutExpired,
-                DEVNULL=subprocess.DEVNULL,
-                SubprocessError=subprocess.SubprocessError,
-                run=subprocess.run,
-            )
-            v.tasks_of = alive
-            v.kill_user = lambda *a, **k: 0
-            v.remove_left_files = lambda *a, **k: 0
-            v.left_behind = lambda *a, **k: 0
-            v.LAUNCH_PYTHON = sys.executable
-            v.launch_command = lambda uid, gid, fd, c=counter, v=v: v.exec_stage(
-                fd, str(c)
-            )
-            real = v.await_start
-
-            def widened(report, begun_ns, seconds=None, real=real):
-                handed, seen, not_started = real(report, begun_ns, seconds)
-                return handed - 1.0, seen, not_started
-
-            v.await_start = widened
-            work = Path(d) / f"work-{len(results)}"
-            (work / "run").mkdir(parents=True)
-            v.WORK = str(work)
+            t0 = time.monotonic()
             try:
                 got, info = v.run_batch(
                     0,
@@ -3859,105 +3815,41 @@ def uncertain_wall():
                     os.getuid(),
                     os.getgid(),
                 )
-                results[case] = (got, info["status"], info["output_read_to"])
+                results[case] = (
+                    got,
+                    info["status"],
+                    info["read"],
+                    time.monotonic() - t0,
+                )
             except v.Lost as exc:
-                results[case] = ("lost", str(exc))
+                results[case] = ("lost", str(exc), None, time.monotonic() - t0)
             with contextlib.suppress(OSError):
                 os.killpg(groups[-1], 9)
-    check(
-        results["inside the window"][0] == "lost"
-        and "may already have been up" in results["inside the window"][1],
-        f"a line printed after the 240 s may have been up and before they surely were: never "
-        f"counted, the run is unjudged ({results['inside the window']})",
-    )
-    check(
-        results["before the window"] == ([7, 7, None], "timeout", 4),
-        f"lines printed before the 240 s can have been up count, the batch stopped at the latest "
-        f"moment they can be up ({results['before the window']})",
-    )
-
-
-def timely_end():
-    """A batch whose processes all end before its wall is read whole, last count without a line
-    end included, however long the checker then takes to see it: the subreaper having no child
-    left is when the batch is known to have ended. Without that evidence (no subreaper) a list
-    that finishes only after the wall cannot tell, and the run is not judged rather than the last
-    count dropped or kept on a guess."""
-    import threading
-
-    class W:
-        def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
-            self.done = threading.Event()
-
-        def watch(self, pgid):
-            pass
-
-        def join(self, timeout=None):
-            pass
-
-        def is_alive(self):
-            return False
-
-    results = {}
-    with tempfile.TemporaryDirectory() as d:
-        counter = Path(d) / "tokcount"
-        counter.write_text(
-            "#!/bin/sh\nread a; read b; read c\nsleep 1.5\nprintf '7\\n7\\n7'\n"
+    want = {
+        "leader leaves, child prints after the wall": ([7, 7, None], "timeout"),
+        "all in time": ([7, 7, 7], 0),
+        "ends by itself, last count without line end": ([7, 7, 7], 0),
+        "stopped for time, last count without line end": ([7, 7, None], "timeout"),
+        "every count shortly before the wall, then stopped": ([7, 7, 7], "timeout"),
+        "every count shortly before the wall, then ends": ([7, 7, 7], 0),
+        "stopped by the watch": ([7, 7, None], "memory"),
+    }
+    for case, (got, status) in want.items():
+        r = results[case]
+        timed = status != "timeout" or r[3] >= 2.0
+        check(
+            r[0] == got and r[1] == status and timed,
+            f"{case}: read {r[0]}, status {r[1]} ({r[2]}, after {r[3]:.2f} s; never stopped for "
+            f"time before the 2 s wall)",
         )
-        counter.chmod(0o755)
-        for case, subreaper in (("subreaper", True), ("no subreaper", False)):
-            v = load(
-                f"verify_timely_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
-            )
-            v.WALL_SECONDS, v.LAUNCH_SECONDS = 3.0, 3.0
-            v.READ_PAUSE, v.READ_BOUND = 0.0, 5.0
-            v.Watch = W
-            v.SUBREAPER = subreaper
-
-            def slow_census(uid, strict=False):
-                time.sleep(2.5)  # a list that takes long enough to end after the wall
-                return []
-
-            v.tasks_of = slow_census
-            v.kill_user = lambda *a, **k: 0
-            v.remove_left_files = lambda *a, **k: 0
-            v.left_behind = lambda *a, **k: 0
-            v.LAUNCH_PYTHON = sys.executable
-            v.launch_command = lambda uid, gid, fd, v=v: v.exec_stage(fd, str(counter))
-            work = Path(d) / f"work-{case}"
-            (work / "run").mkdir(parents=True)
-            v.WORK = str(work)
-            try:
-                got, info = v.run_batch(
-                    0,
-                    [{"messages": [{"role": "user", "content": "x"}]}] * 3,
-                    os.getuid(),
-                    os.getgid(),
-                )
-                results[case] = (got, info["status"], info["output_read_to"])
-            except v.Lost as exc:
-                results[case] = ("lost", str(exc))
-    check(
-        results["subreaper"][:2] == ([7, 7, 7], 0),
-        f"a counter that ends before its wall with its last count lacking a line end, the "
-        f"checker's list of processes slow: read whole, every count kept ({results['subreaper']})",
-    )
-    check(
-        results["no subreaper"][0] == "lost"
-        and "may already have been up" in results["no subreaper"][1],
-        "the same without the subreaper's evidence, the end seen only after the wall: the run is "
-        "not judged (the last count is neither dropped nor kept on a guess)",
-    )
 
 
-def parsing_of(data, limit):
+def parsing_of(data, stopped):
     v = load(f"verify_parse_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "out"
         p.write_bytes(data)
-        return v.read_counts(str(p), 3, limit)
+        return v.read_counts(str(p), 3, stopped)
 
 
 def cleanup_bounds():
@@ -3972,7 +3864,7 @@ def cleanup_bounds():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = self.cut_at = None
+            self.short = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -4052,22 +3944,29 @@ def cleanup_bounds():
     with tempfile.TemporaryDirectory() as d:
         places = Path(d)
         (places / "tmp").mkdir()
-        (places / "tmp" / "x").write_text("x")
+        (places / "tmp" / "x").write_bytes(b"x" * 10_000)
+        old = places / "old-tmp"  # an earlier batch's temporary directory, not removed
+        old.mkdir()
+        (old / "y").write_bytes(b"y" * 5_000)
         v = load(f"verify_left_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-        v.SHARED_DIRS = (str(places / "tmp"), str(places / "absent"))
-        counted = v.left_behind(os.getuid(), str(places / "nothing"))
+        v.WORK = d
+        v.SHM = str(places / "shm")
+        v.SHARED_DIRS = (str(places / "tmp"), str(places / "absent"), v.SHM)
+        counted = v.left_behind(os.getuid(), [str(places / "nothing"), str(old)])
         v.SHARED_DIRS = (
             str(places / "tmp" / "x"),
         )  # not a directory: cannot be listed
         try:
-            v.left_behind(os.getuid(), str(places / "nothing"))
+            v.left_behind(os.getuid(), [])
             raised = False
         except v.Unreadable:
             raised = True
     check(
-        counted == 1 and raised,
-        "the count of what the account left: a place that is not there holds nothing, one "
-        "that cannot be listed is a failed reading",
+        counted[0] == 2 and counted[2] == 3 and counted[1] >= 15_000 and raised,
+        f"what the account left: entries (an earlier temporary directory still there, an entry "
+        f"in a shared place), and the space and names of it all on the disk of the batches' room "
+        f"({counted}); a place that is not there holds nothing, one that cannot be listed is a "
+        f"failed reading",
     )
     rows = [
         {
@@ -4086,7 +3985,6 @@ def cleanup_bounds():
         with tempfile.TemporaryDirectory() as d:
             judged_fixture(v, Path(d), rows)
             v.BATCH = 10  # two batches over the 17 rows
-            v.short_of_room = lambda: None
             ran = []
             v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
                 ran.append(k)
@@ -4137,9 +4035,12 @@ def cleanup_bounds():
 def closed_places():
     """Before the first batch the shared temporary places other than /dev/shm are closed to
     other users (no write bit for group or others, no sticky bit), each shown closed by its status
-    read again after the change, or absent from a parent the account cannot write in. A place
-    that cannot be shown either (the change fails, it is not a directory, the account owns it, or
-    it is missing from a parent open to the account) leaves the run unjudged before any batch."""
+    read again after the change, every folder on the way shut too, or absent: its own name not
+    there, looked up without following a link, in a folder the account cannot write in or change
+    the way to. A place that cannot be shown either (the change fails, it is not a directory, the
+    account owns it, it is missing from a folder open to the account, it is a link that leads
+    nowhere, or the way to it runs through a link the account can change) leaves the run
+    unjudged before any batch."""
     import errno as _errno
     import types as _types
 
@@ -4178,34 +4079,55 @@ def closed_places():
         v.CLOSED_PLACES = (str(a),)
         eio = v.close_places(other)
         v.os = os
+        # a link left where a place's name stands, leading nowhere, in a folder closed to the
+        # account: its name is there (looked up without following it), so it is not absent
+        gone = Path(d) / "gone-target"
+        os.symlink(gone, Path(d) / "dangling")
+        # a place reached through a link that stands in a folder open to the account: the
+        # account could change where the way leads, so neither closed nor absent
+        hole = Path(d) / "hole"
+        hole.mkdir()
+        inner = Path(d) / "inner"
+        inner.mkdir()
+        inner.chmod(0o1777)
+        os.symlink(Path(d), hole / "via")
+        hole.chmod(0o777)
+        v.CLOSED_PLACES = (
+            str(Path(d) / "dangling"),
+            str(hole / "via" / "inner"),
+            str(hole / "via" / "missing"),
+        )
+        links = v.close_places(other)
+        hole.chmod(0o700)
     check(
         done
         == {
             str(a): "closed",
-            str(Path(d) / "lock"): "closed",
+            str(Path(d) / "lock"): f"closed (a link to {os.path.realpath(b)})",
             str(Path(d) / "absent"): "absent",
         }
         and mode == 0o755
         and mode_b == 0o755,
         f"the shared places are closed to the counter's account before the first batch "
-        f"(1777 -> {mode:o}; a place the system made a link is closed where it leads)",
+        f"(1777 -> {mode:o}; a place the system made a link is closed where it leads) ({done})",
     )
+    open_parent = "not there, in a folder the account can write in or change the way to"
     check(
         [how.split(" (")[0] for how in owned.values()]
-        == [
-            "not shown closed",
-            "not shown closed",
-            "not there, in a parent the account can write in",
-        ]
-        and odd
-        == {
-            str(f): "not a directory",
-            str(opened / "absent"): "not there, in a parent the account can write in",
-        }
+        == ["not shown closed", "not shown closed", open_parent]
+        and odd == {str(f): "not a directory", str(opened / "absent"): open_parent}
         and eio[str(a)].startswith("not closed"),
         f"a place the account owns, one that is not a directory, one missing from a folder the "
         f"account can write in, and one whose change fails are not shown closed ({owned}, {odd}, "
         f"{eio})",
+    )
+    check(
+        links[str(Path(d) / "dangling")].startswith("a link that leads nowhere")
+        and links[str(hole / "via" / "inner")].startswith("not shown closed")
+        and links[str(hole / "via" / "missing")] == open_parent,
+        f"a link left under a place's name that leads nowhere is not absent (its name is looked "
+        f"up without following it), and a place reached through a link the account can change "
+        f"is neither closed nor absent ({links})",
     )
     rows = [
         {
@@ -4226,7 +4148,6 @@ def closed_places():
             judged_fixture(v, Path(d), rows)
             v.close_places = own  # the program's own, on the fixture's places
             v.account = lambda: (other, os.getgid())
-            v.short_of_room = lambda: None
             ran = []
             v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
                 ran.append(k)
@@ -4241,7 +4162,9 @@ def closed_places():
                 )
 
                 def chmod(path, mode, *a, v=v, **k):
-                    if path in v.CLOSED_PLACES:
+                    if os.path.realpath(path) in {
+                        os.path.realpath(top) for top in v.CLOSED_PLACES
+                    }:
                         raise OSError(_errno.EIO, "injected")
                     return os.chmod(path, mode, *a, **k)
 
@@ -4290,7 +4213,7 @@ def room_unreadable():
         def short():
             raise v.Unreadable("injected")
 
-        v.short_of_room = short
+        v.room_wanted = short
         try:
             v.judge({})
             lost = None
@@ -4754,7 +4677,6 @@ def sample_inventory():
         v = load(f"verify_inv2_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         with tempfile.TemporaryDirectory() as d:
             judged_fixture(v, Path(d), rows17)
-            v.short_of_room = lambda: None
             ran = []
             v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
                 ran.append(k)
@@ -4829,6 +4751,7 @@ def main():
     sweep_room_in_time()
     sweep_hard_links()
     sweep_shared_left_out()
+    sweep_bytes_left_out()
     sweep_foreign_owners()
     sweep_link_paths()
     sweep_whole_tree()
@@ -4849,9 +4772,7 @@ def main():
     batch_end()
     launch_clock()
     launch_errors()
-    late_lines()
-    uncertain_wall()
-    timely_end()
+    stop_and_read()
     cleanup_bounds()
     closed_places()
     room_unreadable()

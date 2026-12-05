@@ -9,12 +9,15 @@ network, on the requests in batches of 250. Each batch is a fresh process group 
 temporary directory ($TMPDIR, made fresh for it) as its working directory (not the counter's),
 started by its absolute path. `cand` can write in that directory and in /dev/shm only: the other
 shared temporary places are closed to it before the first batch (and are still looked through
-for anything of `cand`'s; a place that cannot be shown closed to it, or absent from a folder it
-cannot write in, leaves the run unjudged), and nothing else on the disk is writable by it. A
-batch lasts until its first process and every process of `cand` have ended; it is stopped when
-it is still running 240 s after `tokcount` itself started, when its memory passes 3 GiB, or when
-its disk use passes 2 GiB or 100,000 files and directories; a batch that hangs, crashes or is
-stopped loses only the lines it had not printed.
+for anything of `cand`'s; a place that cannot be shown closed to it, every folder on the way to
+it closed too, or shown absent, its own name looked up without following a link, from folders
+closed to it, leaves the run unjudged), and nothing else on the disk is writable by it. Once a
+batch is over, its temporary directory is made root's and closed before it is removed, so no
+later batch can write there. A batch lasts until its first process and every process it started
+have ended; it is stopped when it is still running 240 s after `tokcount` itself started (at that
+moment or a moment later, never earlier), when its memory passes 3 GiB, or when its disk use
+passes 2 GiB or 100,000 files and directories; a batch that hangs, crashes or is stopped loses
+only the lines it had not printed by its end or its stop.
 
 What a batch uses is measured from its own processes and files only, never from the machine's
 totals, so nothing this program or anything else on the machine does is charged to it:
@@ -31,20 +34,28 @@ The launch chain (a shell, prlimit, setpriv and a last stage already running as 
 pipe whose write end its last stage marks close-on-exec; it writes its own monotonic clock
 reading on it and becomes `tokcount`: the pipe reaches its end when the kernel starts `tokcount`
 (the exec boundary), so `tokcount` started between that reading and the moment this program sees
-the end, and its 240 s are up between those two moments plus 240 s (`early` and `late`). The
-batch is never stopped for time before `late`, so no time this program or the launch chain takes
-is charged to the counter, and nothing is read as printed in time unless it was read by `early`
-(see below). A chain that ends before its last stage, whose report is not its last stage's or
-gives a time outside the launch, or whose end is not seen within LAUNCH_SECONDS (checked again
-once the end has been read), leaves the run unjudged; a `tokcount` that cannot be started for a
-reason of the submitted files (the file, or the interpreter it names, missing, not executable, not
-a program, or a path that cannot be followed) is the submission's failure, scored, while an exec
+the end, and its 240 s are surely up 240 s after that moment (`late`). The batch is never stopped
+for time before `late`, so no time this program or the launch chain takes is charged to the
+counter. A chain that ends before its last stage, whose report is not its last stage's or gives a
+time outside the launch, or whose end is not seen within LAUNCH_SECONDS (checked again once the
+end has been read), leaves the run unjudged; a `tokcount` that cannot be started for a reason of
+the submitted files (the file, or the interpreter it names, missing, not executable, not a
+program, or a path that cannot be followed) is the submission's failure, scored, while an exec
 that fails for a reason of the machine (input/output, memory, descriptors, processes, or /bin/sh
 itself, used for a file without #!) leaves the run unjudged.
 
+This program is the subreaper of every process a batch starts (a machine where it cannot be
+leaves the run unjudged): once a batch's first process has ended, every process of the batch
+still running descends from a child of this program, so the batch has ended by itself exactly
+when this program has no child left. A batch with a child left at `late` is stopped for time.
+
 Before each batch the disk of /work must have room for the batch's stated limits (2 GiB and
-100,000 files) and a floor besides; the watch's first figures are read before the batch's
-counter is started. No check is skipped for a failed reading, and no reading may hang: a reading
+100,000 files) and a floor besides, or the room it lacks must be what earlier batches of the
+counter left on that disk (measured after each batch's clean-up); the watch's first figures are
+read before the batch's counter is started. While a batch runs, the machine's free room going
+below the floor while the batch is within its limits stops it; the run is then unjudged, unless
+the room missing is no more than what earlier batches left took before the batch began (then the
+batch is scored as stopped for disk). No check is skipped for a failed reading, and no reading may hang: a reading
 is bounded in time and tried again a few times; one that still fails or hangs before the batch
 leaves the run unjudged; one that keeps failing (or hangs) while the batch runs stops the batch
 and leaves the run unjudged, since nothing measured shows whose doing the failure was; so does a
@@ -53,28 +64,19 @@ A process status with a malformed resident memory, or with memory lines but no V
 reading, never a zero (one without any memory lines belongs to a process that has no address
 space left, as on its way out, and holds none, unless a live thread of it, of the same process
 and account, shows its memory); so are records of one process that disagree with one another
-(its threads cannot be seen while its status is there, or its start time changed). A batch times
-out only when its first process, or a process of `cand` that a complete list begun at or after
-the 240 s shows, is still running; a list of `cand`'s processes that keeps failing or hangs
-leaves the run unjudged instead. Its output is read within a bound of its own, and only what is
-proven printed by its stop counts: whole when every process of the batch is known to have ended
-by `early`; as far as its length when the watch stopped it for its use, when that length was read
-by `early`; otherwise (its end or its stop came when the 240 s may have been up) as far as the
-latest length read by `early` (readings of the length are taken 5 ms apart around the 240 s), and
-that reading stands only if the reading of all the batch may have printed by its 240 s (whole
-when it ended by itself, else to the first length read at or after `late`, or the watch's)
-gives the same counts; when they differ, whether those lines came in time is not known and the
-run is unjudged. A line a length cuts has no count. After
-each batch every process of `cand` is ended, which a complete list must show (a list that cannot
-be completed, or a process that cannot be ended, leaves the run unjudged), and what it left in
-the shared temporary places is removed, within a clean-up budget of its own. The expected counts
-are read only after every batch has ended.
+(its threads cannot be seen while its status is there, or its start time changed). After each
+batch every process of `cand` is ended, which a complete list must show (a list that cannot be
+completed, or a process that cannot be ended, leaves the run unjudged). Only then is its output
+read, within a bound of its own: with nothing of the account left running, it holds exactly what
+the batch printed by its end or its stop. A batch that ended by itself is read whole (its last
+count may lack a line end); in one that was stopped, a last line without its line end has no
+count. What the batch left in the shared temporary places is removed, within a clean-up budget of
+its own. The expected counts are read only after every batch has ended.
 
 Time: a batch takes at most BATCH_BOUND seconds on a sound machine, worked out from the bounds
 of every step and every reading tried again (the readings before it, the launch, 240 s of
-running, the lists of `cand`'s processes at the wall, the kill and the reaping, the wait for the
-watch and for the readings around the wall, ending every process of `cand`, reading the output,
-the clean-up and the count of what was left), so the ten batches and the staging before them stay inside JUDGE_SECONDS, which leaves
+running, the kill and the reaping, the wait for the watch, ending every process of `cand`,
+reading the output, the clean-up and the count of what was left), so the ten batches and the staging before them stay inside JUDGE_SECONDS, which leaves
 room for the final clean-up and the outputs inside the checking step's own limit. The staging,
 the output reads and the clean-ups are each held to their own bound. A batch that could not
 finish by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
@@ -105,18 +107,17 @@ once) or the expected counts are not for exactly its requests, the manifest is m
 its stated limits), a listed file did not arrive intact, the tree held entries of an account
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
-incomplete or shows a route that was not refused, the staging did not end within its bound, a
-batch could not be run in time, the shared temporary places could not be shown closed, the
-launch chain did not reach the counter (or the exec failed for a reason of the machine), a
-batch's output could not be read (or its reading did not end) or held lines whose time against
-its 240 s is not known, the machine's free room or the batch's use could
-not be read (or a reading hung) before a batch, a reading failed or hung during a batch, the
-account's processes could not be listed to see a batch end or could not all be ended after it,
-the batch watch failed or did not finish, a clean-up or the count of what it left did not end
-within its bound, or the machine could not give a batch its stated room before it started, or
-ran short of disk room or files while a batch was within its stated limits, and nothing of
-earlier batches was left behind. Any other failure of this program, a failure to write the
-outputs included, exits 1 without a reward file.
+incomplete or shows a route that was not refused, the staging did not end within its bound,
+this program could not become the subreaper of the batches' processes, a batch could not be run
+in time, the shared temporary places could not be shown closed, the launch chain did not reach
+the counter (or the exec failed for a reason of the machine), a batch's output could not be read
+(or its reading did not end), the machine's free room or the batch's use could not be read (or a
+reading hung) before a batch, a reading failed or hung during a batch, the account's processes
+could not all be ended after a batch, the batch watch failed or did not finish, a clean-up or
+the measure of what it left did not end within its bound, or the machine could not give a batch
+its stated room before it started, or ran short of disk room or files while a batch was within
+its stated limits, by more than what earlier batches left on that disk accounts for. Any other
+failure of this program, a failure to write the outputs included, exits 1 without a reward file.
 """
 
 from __future__ import annotations
@@ -193,15 +194,9 @@ WALK_STEADY_SECONDS = READ_TRIES * WALK_BOUND + (READ_TRIES - 1) * READ_PAUSE
 KILL_BOUND = KILL_SECONDS + 4 * READ_BOUND + 10 + 1
 # the clean-up's last call may begin just before its deadline and take up to 10 s
 CLEANUP_BOUND = CLEANUP_SECONDS + 10
-# reading a batch's output, both readings of it (each at most the stated output budget)
+# reading a batch's output (at most the stated output budget)
 OUTPUT_READ_SECONDS = 15
-# the readings of the output's length around a batch's 240 s: they begin EDGE_LEAD seconds before
-# the earliest moment the 240 s can be up and are taken EDGE_STEP apart until one is taken after
-# the latest; once the batch has ended they are waited for at most EDGE_JOIN_SECONDS
-EDGE_LEAD = 0.5
-EDGE_STEP = 0.005
-EDGE_JOIN_SECONDS = READ_BOUND + 1
-LEFT_SECONDS = 10  # counting what the account left after the clean-up
+LEFT_SECONDS = 10  # measuring what the account left after the clean-up
 BATCH_BOUND = (
     STEADY_SECONDS  # before the batch: the room check
     # the watch's first figures: memory, free room, the look through the batch's files
@@ -209,13 +204,10 @@ BATCH_BOUND = (
     + WALK_STEADY_SECONDS
     + LAUNCH_SECONDS
     + WALL_SECONDS
-    # the account's processes listed at the wall: one list begun just before it, one after
-    + 2 * STEADY_SECONDS
-    + 1
+    + 1  # the last look for a child left, begun just before `late`
     + READ_BOUND  # the kill at the wall: one bounded list ...
     + REAP_SECONDS  # ... and the first process reaped
     + WATCH_JOIN_SECONDS
-    + EDGE_JOIN_SECONDS
     + KILL_BOUND
     + OUTPUT_READ_SECONDS
     + CLEANUP_BOUND
@@ -259,14 +251,14 @@ CELL_COUNTS = {
 # The release of the request sample this program judges, pinned with its order: the SHA-256 of
 # the requests file (the batches are its rows in order, 250 at a time) and of the expected counts.
 # Any other bytes, the same requests in another order included, leave the run unjudged.
-SAMPLE_RELEASE = "2026-12-05"
+SAMPLE_RELEASE = "2026-12-05.2"
 SAMPLE_SHA256 = {
-    "requests.jsonl": "2b3066f43c52a079a00c124ff1738179a308dc0aab2af3c26a1c26b4c65d91e4",
-    "gold.jsonl": "eefde22cfc62bb19e833be30a7bcfbdfd9a0a1ca9b3ed3709fb697ec4dab356a",
+    "requests.jsonl": "96b6cfde14593461611f804fe29728ca949150c2cde349cd53b521a0c0862d2a",
+    "gold.jsonl": "a2db09ab8e5abbca6ff49748cb7171070e54aa988bdd25af8476845bef9e06ad",
 }
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
-# the reward starts above W = FLOOR
+# the reward starts above W = FLOOR, the least weighted exact share the brief states is of use
 FLOOR = 0.035
 FORMULA = f"exact-cellweighted-floor{FLOOR:g}"
 FORMULA_VERSION = "v3"
@@ -342,12 +334,12 @@ def near(p, g):
     return None
 
 
-def read_counts(path, n, limit=None):
+def read_counts(path, n, stopped=False):
     """The first n lines of a batch's output as integers, or None where a line is missing or bad.
 
-    With `limit` (a batch stopped at its wall or by the watch), only the first `limit` bytes are
-    read, the output as it stood when the batch was stopped, and a last line they leave without
-    its line end has no count: what the batch printed after it was stopped is not taken.
+    It is read once every process of the batch has ended, so it holds what the batch printed by
+    its end or its stop. With `stopped` (a batch stopped at its 240 s or by the watch), a last
+    line without its line end has no count: the batch was stopped before it ended that line.
 
     The output is read in blocks to its end (or to the first sign that it is out of step). A line
     holds a count when it is 1 to 12 decimal digits with only spaces or tabs around them, and at
@@ -397,8 +389,7 @@ def read_counts(path, n, limit=None):
 
     with open(path, "rb") as f:
         while not surplus:
-            want = READ_BLOCK if limit is None else min(READ_BLOCK, limit - size)
-            block = f.read(want) if want > 0 else b""
+            block = f.read(READ_BLOCK)
             if not block:
                 break
             size += len(block)
@@ -419,7 +410,7 @@ def read_counts(path, n, limit=None):
                 surplus = True
     if surplus:
         return [None] * n
-    if len(out) < n and limit is None:
+    if len(out) < n and not stopped:
         end_line(False)
     return (out + [None] * n)[:n]
 
@@ -1243,17 +1234,40 @@ def _free_room():
     return info.f_bavail * info.f_frsize, (info.f_favail if info.f_files > 0 else None)
 
 
-def short_of_room():
-    """Why the machine cannot give a batch its stated room before it starts, or None: free disk
-    space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free files of
-    at least FILES plus FILES_FLOOR, on the disk of /work. A reading that still fails after
-    READ_TRIES tries, or hangs, raises Unreadable: the check is never skipped."""
+def room_wanted():
+    """(bytes, files, why) the machine lacks to give a batch its stated room before it starts:
+    free disk space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free
+    files of at least FILES plus FILES_FLOOR, on the disk of /work; (0, 0, None) when it has them.
+    A reading that still fails after READ_TRIES tries, or hangs, raises Unreadable: the check is
+    never skipped."""
     free, files = steady(_free_room)
-    if free < DISK_BYTES + DISK_FLOOR:
-        return f"{free} bytes free"
-    if files is not None and files < FILES + FILES_FLOOR:
-        return f"{files} files free"
-    return None
+    lack_bytes = max(0, DISK_BYTES + DISK_FLOOR - free)
+    lack_files = 0 if files is None else max(0, FILES + FILES_FLOOR - files)
+    why = None
+    if lack_bytes:
+        why = f"{free} bytes free"
+    elif lack_files:
+        why = f"{files} files free"
+    return lack_bytes, lack_files, why
+
+
+def short_of_room():
+    """Why the machine cannot give a batch its stated room before it starts, or None (see
+    room_wanted)."""
+    return room_wanted()[2]
+
+
+def room_missing(short):
+    """(bytes, files) the machine lacked, while a batch within its limits ran, of the batch's
+    stated room and the floor: short is the watch's record of the turn that found the machine
+    below the floor (its free room and files, and the batch's own use then)."""
+    lack_bytes = max(0, DISK_BYTES + DISK_FLOOR - (short["free"] + short["disk_used"]))
+    lack_files = (
+        0
+        if short["files_free"] is None
+        else max(0, FILES + FILES_FLOOR - (short["files_free"] + short["files_made"]))
+    )
+    return lack_bytes, lack_files
 
 
 class Watch(threading.Thread):
@@ -1274,7 +1288,10 @@ class Watch(threading.Thread):
     `lost` (the run is then not judged): no error number or later recovery shows whose doing the
     failure was, so it is never scored as the batch's. A batch that ends while a run of failed
     readings is still open (fewer than WATCH_TRIES) also sets `lost`: its last turns were not
-    measured. A failure of the watch itself also sets `lost`."""
+    measured. A failure of the watch itself also sets `lost`. The watch also stops a batch when
+    the machine's free disk room or files go below the floor while the batch is within its
+    limits, and keeps that turn's figures (`short`), so that the run can tell whose doing the
+    shortage was."""
 
     def __init__(self, uid, tmp, out_path):
         super().__init__(daemon=True)
@@ -1284,8 +1301,7 @@ class Watch(threading.Thread):
         self.out_path = out_path
         self.reason = None
         self.lost = None
-        self.cut = None  # the output's length when the watch stopped the batch
-        self.cut_at = None  # the monotonic time by which that length had been read
+        self.short = None  # the turn that found the machine below its floor, for "room"
         self.done = threading.Event()
         memory = steady(self.memory)
         free, files = steady(_free_room)
@@ -1336,8 +1352,10 @@ class Watch(threading.Thread):
 
     def over(self, figures, used):
         """Why the batch must stop, or None: "memory" or "disk" when its own use is past the
-        stated limits; "room" when the machine runs short of disk room or files while the batch's
-        own use is still within them. figures: reading(); used: files()."""
+        stated limits; "room" when the machine's free disk room or files go below the floor
+        (DISK_FLOOR, FILES_FLOOR) while the batch's own use is still within them, however little
+        the batch uses (the figures of that turn are kept in `short`, for the run to decide whose
+        doing the shortage was). figures: reading(); used: files()."""
         memory, (free, files) = figures
         space, names = used
         self._most("most_memory", memory)
@@ -1348,26 +1366,21 @@ class Watch(threading.Thread):
         if space > DISK_BYTES or names > FILES:
             return "disk"
         self._least("least_disk_free", free)
-        if free < DISK_FLOOR and space > DISK_FLOOR // 8:  # the machine nearly full
-            return "room"
         self._least("least_files_free", files)
-        if files is not None and files < FILES_FLOOR and names > FILES_FLOOR // 8:
+        if free < DISK_FLOOR or (files is not None and files < FILES_FLOOR):
+            self.short = {
+                "free": free,
+                "files_free": files,
+                "disk_used": space,
+                "files_made": names,
+            }
             return "room"
         return None
 
     def stop(self):
-        """Note the output's length (what the batch had printed by its stop, the only part that
-        is read), then kill the batch's process group, and every process of the account a
-        bounded list shows (kill_user ends the rest after the batch with kill(-1) as the
-        account). An output whose length cannot be read leaves the run unjudged."""
-        if self.cut is None:
-            try:
-                self.cut = os.lstat(self.out_path).st_size
-                self.cut_at = time.monotonic()
-            except OSError as exc:
-                self.lost = (
-                    f"the output's length could not be read at the stop: {exc!r}"[:300]
-                )
+        """Kill the batch's process group, and every process of the account a bounded list
+        shows (kill_user ends the rest after the batch with kill(-1) as the account); what the
+        batch printed by then is what is read."""
         try:
             os.killpg(self.pgid, signal.SIGKILL)
         except (OSError, TypeError):
@@ -1436,47 +1449,6 @@ class Watch(threading.Thread):
                 f"({'; '.join(failed[-3:])}), so its last turns were not measured"
             )[:500]
             self.reason = "lost"
-
-
-class Edge(threading.Thread):
-    """Readings of a batch's output length around its 240 s, whose moment this program knows only
-    to lie between `early` and `late` (tokcount started at some moment between the last stage's
-    own clock reading just before it became tokcount and this program seeing it start).
-
-    `lo` is the length of the latest reading finished by `early`: every byte of it was printed
-    before the 240 s were up. The output is empty when tokcount starts (nothing of the launch
-    writes to it), so `lo` is 0 until such a reading is taken. `hi` is the length of the first
-    reading begun at or after `late`: it holds everything printed by the 240 s, and perhaps a
-    little more. The readings begin EDGE_LEAD seconds before `early` and are taken EDGE_STEP
-    apart; they stop at `hi`, or when `done` is set (the batch has ended). An error is kept in
-    `error`."""
-
-    def __init__(self, fd, early, late):
-        super().__init__(daemon=True)
-        self.fd, self.early, self.late = fd, early, late
-        self.lo = 0
-        self.lo_at = None
-        self.hi = None
-        self.hi_at = None
-        self.error = None
-        self.done = threading.Event()
-
-    def run(self):
-        try:
-            if self.done.wait(max(0.0, self.early - EDGE_LEAD - time.monotonic())):
-                return
-            while not self.done.is_set():
-                before = time.monotonic()
-                size = os.fstat(self.fd).st_size
-                after = time.monotonic()
-                if after <= self.early:
-                    self.lo, self.lo_at = size, after
-                if before >= self.late:
-                    self.hi, self.hi_at = size, before
-                    return
-                self.done.wait(EDGE_STEP)
-        except BaseException as exc:  # noqa: BLE001 - handed to the batch
-            self.error = exc
 
 
 # ---- staging and running -----------------------------------------------------------------
@@ -1552,14 +1524,35 @@ def manifest_problem(manifest):
     return None
 
 
-def left_behind(uid, tmp):
-    """What of the account is still on the disk after a batch's clean-up: its temporary
-    directory, and its entries at the top of the shared temporary places. A place that is not
-    there holds nothing; any other failure to read one raises Unreadable (never taken as 0)."""
-    n = 1 if os.path.lexists(tmp) else 0
+def left_behind(uid, tmps):
+    """What of the account is still on the disk after a batch's clean-up: (entries, space,
+    names). entries counts the batches' temporary directories still there and the account's
+    entries at the top of the shared temporary places; space and names measure what of it lies on
+    the disk of /work, the disk of every batch's room (each name counted, each file's space once;
+    /dev/shm is memory, not that disk), which is what can take a later batch's room. A place that
+    is not there holds nothing; any other failure to read one raises Unreadable (never taken as
+    0)."""
+    try:
+        disk = os.stat(WORK).st_dev
+    except OSError as exc:
+        raise Unreadable(f"{WORK}: {exc!r}"[:200], exc.errno) from exc
+    tally = Tally(names=FILES + FILES_FLOOR, space=DISK_BYTES + DISK_FLOOR)
+    n = 0
+    for tmp in tmps:
+        try:
+            st = os.lstat(tmp)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise Unreadable(f"{tmp}: {exc!r}"[:200], exc.errno) from exc
+        n += 1
+        if st.st_dev == disk:
+            tally.add(st)
+            _tally(tmp, tally)
     for top in SHARED_DIRS:
         try:
             names = os.listdir(top)
+            on_disk = top != SHM and os.stat(top).st_dev == disk
         except FileNotFoundError:
             continue
         except OSError as exc:
@@ -1572,7 +1565,16 @@ def left_behind(uid, tmp):
                 continue
             except OSError as exc:
                 raise Unreadable(f"{top}/{name}: {exc!r}"[:200], exc.errno) from exc
-    return n
+        if on_disk:
+            _tally(top, tally, uid)
+    return n, tally.space, tally.names
+
+
+def close_dir(path):
+    """Make a batch's temporary directory root's and closed to every other account, before it is
+    removed, so that nothing of a later batch can write there if it outlives the clean-up."""
+    os.chown(path, 0, 0, follow_symlinks=False)
+    os.chmod(path, 0o700)
 
 
 def kill_batch(proc, uid):
@@ -1598,52 +1600,36 @@ def kill_batch(proc, uid):
     return True
 
 
-def finish_batch(proc, uid, started, watch):
-    """Wait for a batch to end: its first process and every process of the account have ended,
-    or the watch stopped it, or WALL_SECONDS have passed since it started (then every process of
-    the batch is killed). `started` is on the monotonic clock.
+def finish_batch(proc, uid, late, watch):
+    """Wait for a batch to end: its first process and every process it started have ended, or
+    the watch stopped it, or its 240 s are surely up (`late`, on the monotonic clock), and then
+    every process of the batch is killed: it is never stopped for time before `late`.
 
-    Returns (status, lost, seen_end). status is the first process's exit status, or "timeout"
-    (or "timeout; not reaped"). A batch times out only when its first process was still running
-    at the wall, or when a complete list of the account's processes, begun at or after the wall,
-    shows one still running. A list that keeps failing (READ_TRIES tries) or hangs ends the
-    batch with status "lost" and lost saying why: a batch whose end could not be seen is not
-    judged, and is never taken to have run out of time. seen_end is the monotonic time by which
-    every process of the batch is known to have ended (this program, the subreaper, had no child
-    left, or a complete list had just shown no process), for a batch that ended by itself; None
-    otherwise."""
+    Returns (status, ended_at). status is the first process's exit status, or "timeout" (or
+    "timeout; not reaped"). ended_at is the monotonic time by which every process of the batch is
+    known to have ended, for a batch that ended by itself; None for one stopped by the watch or
+    for time. This program is the subreaper of every process the batch starts, so once the first
+    process has ended, every process of the batch still running descends from a child of this
+    program: the batch has ended by itself exactly when this program has no child left
+    (no_children), which is looked at every 50 ms until `late`. A batch with a child left then
+    (its first process included) is stopped for time."""
     try:
-        status = proc.wait(timeout=max(0.0, started + WALL_SECONDS - time.monotonic()))
+        status = proc.wait(timeout=max(0.0, late - time.monotonic()))
     except subprocess.TimeoutExpired:
         status = None
     while status is not None and watch.reason is None:
         reap()  # processes of the batch that ended under this program are not left as zombies
-        if SUBREAPER and no_children():
-            return status, None, time.monotonic()
-        begun = time.monotonic()
-        try:
-            alive = bool(steady(lambda: tasks_of(uid, strict=True)))
-        except Unreadable as exc:
-            kill_batch(proc, uid)
-            return (
-                "lost",
-                (
-                    f"the account's processes could not be listed after the batch's first "
-                    f"process ended ({exc}), so the batch's end could not be seen"
-                )[:500],
-                None,
-            )
-        if not alive:
-            return status, None, time.monotonic()
-        if begun - started >= WALL_SECONDS:
+        if no_children():
+            return status, time.monotonic()
+        if time.monotonic() >= late:
             status = None
             break
         time.sleep(0.05)
     if status is not None:
-        return status, None, None
+        return status, None  # stopped by the watch
     if not kill_batch(proc, uid):
-        return "timeout; not reaped", None, None
-    return "timeout", None, None
+        return "timeout; not reaped", None
+    return "timeout", None
 
 
 # The last stage of the launch chain, already the account's: it marks its report descriptor
@@ -1825,21 +1811,13 @@ def run_batch(k, requests, uid, gid):
                 watch.join(WATCH_JOIN_SECONDS)
                 kill_user(uid, gid)
                 raise
-            # tokcount started between `handed` and `started`: its 240 s are up no earlier than
-            # `early` and no later than `late`. It is never stopped before `late`, so none of
-            # this program's time is taken from it.
-            early, late = handed + WALL_SECONDS, started + WALL_SECONDS
-            edge = Edge(fout.fileno(), early, late)
-            edge.start()
-            status, unseen, seen_end = finish_batch(proc, uid, started, watch)
+            # tokcount started between `handed` and `started`: its 240 s are surely up by `late`.
+            # It is never stopped for time before `late`, so none of this program's time is taken
+            # from it, and what it prints until it is stopped counts.
+            late = started + WALL_SECONDS
+            status, ended_at = finish_batch(proc, uid, late, watch)
             ended = time.monotonic()
-            # a batch over before `late` wants no reading after it; otherwise the readings' next
-            # one, begun after `late`, ends them
-            if ended < late:
-                edge.done.set()
-            edge.join(EDGE_JOIN_SECONDS)
-            edge.done.set()
-            seconds = round((seen_end or ended) - started, 2)
+            seconds = round((ended_at or ended) - started, 2)
             watch.done.set()
             watch.join(WATCH_JOIN_SECONDS)
     finally:
@@ -1855,74 +1833,47 @@ def run_batch(k, requests, uid, gid):
         )
     if watch.lost:
         raise Lost(f"batch {k}: {watch.lost}"[:500])
-    if unseen:
-        raise Lost(f"batch {k}: {unseen}"[:500])
     if left != 0:
         raise Lost(
             f"batch {k}: the account's processes could not all be ended after it "
             f"({'no complete list of them' if left is None else f'{left} left'})"
         )
-    if edge.is_alive() or edge.error is not None:
-        raise Lost(
-            f"batch {k}: the readings of its output's length around its 240 s failed or did not "
-            f"finish ({edge.error!r})"[:300]
-        )
-    # What is read is only what the batch printed by its stop, and every count taken must be
-    # proven printed in time:
-    # - stopped by the watch for its use, with the output's length read by `early` (before the
-    #   240 s can be up): read to that length;
-    # - ended by itself, every process known to have ended by `early`: read whole (its last count
-    #   may lack a line end);
-    # - otherwise its end, or its stop, came when the 240 s may already have been up, and the
-    #   moment they were up is known only to lie between `early` and `late`. Read to the latest
-    #   length read by `early` (`edge.lo`: printed in time), lines with a line end only; that
-    #   reading stands only when the reading of everything the batch may have printed by its 240 s
-    #   (whole when it ended by itself, else to the first length read at or after `late`, or the
-    #   watch's, whichever is less) gives the same counts. When they differ, whether those lines
-    #   came in time is not known, and the run is not judged rather than the counts kept or
-    #   dropped on a guess.
+    # A complete list shows no process of the account, so nothing can add to the output any
+    # more: it holds exactly what the batch printed by its end or its stop. A batch that ended by
+    # itself is read whole (its last count may lack a line end); in one stopped for time or by
+    # the watch, a last line without its line end has no count.
     n = len(requests)
-    ended_itself = watch.reason is None and seen_end is not None
-    if watch.cut is not None and watch.cut_at is not None and watch.cut_at <= early:
-        how, limit = "stopped by the watch before its 240 s", watch.cut
-    elif ended_itself and seen_end <= early:
-        how, limit = "ended by itself before its 240 s", None
+    stopped = watch.reason is not None or ended_at is None
+    if watch.reason is not None:
+        how = f"stopped by the watch ({watch.reason})"
+    elif ended_at is None:
+        how = "stopped at its 240 s"
     else:
-        how, limit = "read to what was printed in time", edge.lo
+        how = "ended by itself"
 
-    def readings():
-        got = read_counts(out_path, n, limit)
-        if how != "read to what was printed in time":
-            return got, got
-        if ended_itself:
-            return got, read_counts(out_path, n)
-        cuts = [c for c in (edge.hi, watch.cut) if c is not None]
-        if not cuts:  # taken after the kill, so after `late`
-            cuts = [os.lstat(out_path).st_size]
-        return got, read_counts(out_path, n, min(cuts))
+    def reading():
+        return read_counts(out_path, n, stopped), os.lstat(out_path).st_size
 
     try:
-        got, upper = bounded(readings, OUTPUT_READ_SECONDS)
+        got, size = bounded(reading, OUTPUT_READ_SECONDS)
     except (OSError, Unreadable) as exc:
         raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
-    if upper != got:
-        raise Lost(
-            f"batch {k}: lines it printed came when its 240 s may already have been up (the "
-            f"moment is known to within {round(late - early, 4)} s; the output's length was read "
-            f"in time at {edge.lo} bytes), so whether they count is not known"
-        )
     deadline = time.monotonic() + CLEANUP_SECONDS
+    tmps = [os.path.join(WORK, "run", f"{j:02d}", "tmp") for j in range(k + 1)]
 
     def clean():
+        close_dir(tmp)
         remove_within([tmp], deadline)
         return remove_left_files(uid, deadline)
 
     try:
         removed = bounded(clean, CLEANUP_BOUND + READ_BOUND)
-        behind = bounded(lambda: left_behind(uid, tmp), LEFT_SECONDS)
-    except Unreadable as exc:
+        behind, left_space, left_names = bounded(
+            lambda: left_behind(uid, tmps), LEFT_SECONDS
+        )
+    except (OSError, Unreadable) as exc:
         raise Lost(
-            f"batch {k}: the clean-up after it, or the count of what it left, failed or did "
+            f"batch {k}: the clean-up after it, or the measure of what it left, failed or did "
             f"not end within its bound: {exc}"[:500]
         ) from exc
     return got, {
@@ -1932,10 +1883,12 @@ def run_batch(k, requests, uid, gid):
         "seconds": seconds,
         "start_known_to_seconds": round(started - handed, 6),
         "read": how,
-        "output_read_to": limit,
+        "output_bytes": size,
         "left_after_kill": left,
         "shared_files_removed": removed,
         "left_behind": behind,
+        "left_on_disk": {"space": left_space, "names": left_names},
+        "room_short": watch.short,
         **watch.seen,
     }
 
@@ -1990,46 +1943,78 @@ def _shut(st, uid):
     return stat.S_ISDIR(st.st_mode) and st.st_uid != uid and not st.st_mode & 0o022
 
 
+def _prefixes(path):
+    """ "/", "/a", "/a/b" for "/a/b"."""
+    parts = [part for part in path.split("/") if part]
+    return ["/"] + ["/" + "/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+def _shut_path(path, uid):
+    """Whether the account uid can change nothing on the way to path, path itself included:
+    every directory on the way, both as the path is written and as the kernel resolves it, is
+    shut to uid (_shut), each looked at without following a final link; a link on the way stands
+    in a directory shut to uid (the one before it), so uid cannot change where it leads. Raises
+    OSError when a step cannot be looked at."""
+    for step in _prefixes(path) + _prefixes(os.path.realpath(path)):
+        st = os.lstat(step)
+        if stat.S_ISLNK(st.st_mode):
+            continue
+        if not _shut(st, uid):
+            return False
+    return True
+
+
 def close_places(uid):
     """Close the shared temporary places other than /dev/shm to the counter's account uid before
     the first batch (no longer writable by other users); what it may still have there is counted
-    anyway. Returns, per place, "closed" (its status read again after the change shows it closed,
-    the same directory), "absent" (not there, in a parent closed to uid, so uid cannot make it),
-    or why neither could be shown; the run is judged only when every place is one of the two."""
+    anyway. Returns, per place, "closed" (the directory it is, or a link of the system's leads to,
+    shown shut to uid after the change, the same directory as before it, every directory on the
+    way shut too), "absent" (its own name not there, looked up without following a link, in a
+    directory uid cannot write in and cannot change the way to), or why neither could be shown;
+    the run is judged only when every place is one of the two."""
     done = {}
     for top in CLOSED_PLACES:
         try:
-            st = os.stat(top)  # a place the system made a link is closed where it leads
+            linked = stat.S_ISLNK(os.lstat(top).st_mode)
         except FileNotFoundError:
             try:
-                parent = os.stat(os.path.dirname(top))
+                shut = _shut_path(os.path.dirname(top), uid)
             except OSError as exc:
-                done[top] = f"not there, its parent not readable: {exc!r}"[:200]
+                done[top] = f"not there, the way to it not readable: {exc!r}"[:200]
                 continue
             done[top] = (
                 "absent"
-                if _shut(parent, uid)
-                else "not there, in a parent the account can write in"
+                if shut
+                else "not there, in a folder the account can write in or change the way to"
             )
             continue
         except OSError as exc:
             done[top] = f"not readable: {exc!r}"[:200]
             continue
+        real = os.path.realpath(
+            top
+        )  # a place the system made a link is closed where it leads
+        try:
+            st = os.lstat(real)
+        except OSError as exc:
+            done[top] = f"a link that leads nowhere: {exc!r}"[:200]
+            continue
         if not stat.S_ISDIR(st.st_mode):
             done[top] = "not a directory"
             continue
         try:
-            os.chmod(top, stat.S_IMODE(st.st_mode) & ~0o1022)
-            after = os.stat(top)
+            os.chmod(real, stat.S_IMODE(st.st_mode) & ~0o1022)  # no link: a real path
+            after = os.lstat(real)
+            shut = _shut_path(top, uid)
         except OSError as exc:
             done[top] = f"not closed: {exc!r}"[:200]
             continue
-        if (after.st_dev, after.st_ino) == (st.st_dev, st.st_ino) and _shut(after, uid):
-            done[top] = "closed"
+        if (after.st_dev, after.st_ino) == (st.st_dev, st.st_ino) and shut:
+            done[top] = f"closed (a link to {real})" if linked else "closed"
         else:
             done[top] = (
                 f"not shown closed (mode {stat.S_IMODE(after.st_mode):o}, owner "
-                f"{after.st_uid})"
+                f"{after.st_uid}, the way to it shut: {shut})"
             )
     return done
 
@@ -2138,10 +2123,17 @@ def judge(notes):
                 f"checking machine is slower than its bound"
             ) from exc
     if why is None:
+        if not SUBREAPER:
+            raise Lost(
+                "this program could not become the subreaper of the counter's processes, so a "
+                "batch's end could not be seen"
+            )
         places = close_places(uid)
         notes["shared_places_closed"] = places
         unshut = {
-            top: how for top, how in places.items() if how not in ("closed", "absent")
+            top: how
+            for top, how in places.items()
+            if how != "absent" and not how.startswith("closed")
         }
         if unshut:
             raise Lost(
@@ -2162,31 +2154,40 @@ def judge(notes):
                     f"batch {k // BATCH} could not be run in time: the checking machine is "
                     f"slower than its bound ({round(time.monotonic() - STARTED)} s spent)"
                 )
-            leftovers = any(r.get("left_behind") for r in runs)
+            # what earlier batches left on the disk of /work, measured after the last clean-up
+            # (nothing measured counts as nothing left, so a shortage then is never the batch's)
+            prior = (runs[-1] if runs else {}).get("left_on_disk") or {
+                "space": 0,
+                "names": 0,
+            }
             try:
-                short = short_of_room()
+                lack_bytes, lack_files, short = room_wanted()
             except Unreadable as exc:
                 kill_user(uid, gid)
                 raise Lost(
                     f"the free room of the checking machine could not be read before batch "
                     f"{k // BATCH}: {exc}"[:500]
                 ) from exc
-            if short and not leftovers:
+            if lack_bytes > prior["space"] or lack_files > prior["names"]:
                 kill_user(uid, gid)
                 raise Lost(
                     f"the checking machine cannot give batch {k // BATCH} its stated room "
-                    f"({short}), and nothing of earlier batches was left behind"
+                    f"({short}), and what earlier batches left on its disk ({prior['space']} "
+                    f"bytes, {prior['names']} names) does not account for it"
                 )
             got, info = run_batch(k // BATCH, [r["request"] for r in chunk], uid, gid)
             info["short_of_room_at_start"] = short
             if info["status"] == "room":
-                if not leftovers:
+                missing_bytes, missing_files = room_missing(info["room_short"])
+                if missing_bytes > lack_bytes or missing_files > lack_files:
                     raise Lost(
                         f"the checking machine ran short of disk room or files during batch "
-                        f"{k // BATCH}, the batch within its stated limits and nothing of "
-                        f"earlier batches left behind"
+                        f"{k // BATCH}, the batch within its stated limits, by more than what "
+                        f"earlier batches left on its disk took before it began "
+                        f"({info['room_short']})"[:500]
                     )
-                info["status"] = "disk"  # earlier batches' leftovers filled the disk
+                # the room the batch lacked is what the counter's own earlier batches left
+                info["status"] = "disk"
             runs.append(info)
             for r, p in zip(chunk, got):
                 printed[r["id"]] = p

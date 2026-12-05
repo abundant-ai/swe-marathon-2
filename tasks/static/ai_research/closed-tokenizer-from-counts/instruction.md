@@ -65,10 +65,10 @@ most 300,000,000 bytes in total).
   heap and private writable memory mappings (its data size limit) and at most 1 GiB in any one
   file. The kernel holds the last three (a call past them fails). The others are measured from
   its own processes and files alone, over and over while it runs (many times a second while it
-  has few temporary files), and a run found past one of them is stopped then. Only what a run
-  has printed by the time it is stopped (at the 240 seconds, or when it is found past a limit)
-  is read, and of that only lines that end with a line end: a request it has not answered by
-  then has no count, even if its line comes later.
+  has few temporary files), and a run found past one of them is stopped then; a run still going
+  at its 240 seconds is stopped then or a moment later, never earlier. Of a run that is stopped,
+  what it has printed by the time it is stopped is read, and of that only lines that end with a
+  line end: a request it has not answered by then has no count.
   Within these limits, how long a run takes and what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account, at any depth, is not used; a hard link there to another account's file that
@@ -81,9 +81,9 @@ most 300,000,000 bytes in total).
   the kernel cannot follow), and any pipe, socket or device are dropped. Names must be UTF-8. A
   path more than 1,000 bytes long, or more than 64 levels deep below `/app/counter`, is left out
   with everything below it. A tree of more than 100,000 entries, or with more than 1,000 names
-  of files that have another name (each counted wherever it is, inside what is left out too), or
-  with more than 300,000,000 bytes of files (every name and every link copy counted) is not
-  copied at all. What
+  of files that have another name, or with more than 300,000,000 bytes of files (the size of
+  every name of a file counted, and every link copy) is not copied at all; every entry and every
+  name is counted wherever it is, inside what is left out too. What
   your account leaves elsewhere on the disk is removed when the copy needs the room; if that
   cannot be done in time, the counter is not copied.
 
@@ -98,7 +98,8 @@ sessions 18%) and, within a kind, by length: short requests (up to 64 tokens) 15
 (65 to 499) 30% and long ones (500 or more) 55%, sessions being medium (35%) or long (65%); within
 a kind and length every request weighs the same. We already have v1, and with v2's framing it
 counts some requests exactly by chance, mostly short ones; a counter is of use to us only where
-it does clearly better than that. Production requests are bigger
+it does clearly better than that: the share of our traffic, weighed as above, that it counts
+exactly must be more than 3.5%. Production requests are bigger
 than the endpoint accepts in one call: the largest run to 24,592 code points, 7,861 tokens and 24
 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of

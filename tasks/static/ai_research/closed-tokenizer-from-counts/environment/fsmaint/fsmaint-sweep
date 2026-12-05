@@ -32,9 +32,9 @@ fault, and then the run cannot be judged.
    following it from its own path (at most 40 links on the way), reaches a regular file, and the
    path it leads to is a kept name of that file in the tree; every other link is removed (one that
    leads outside the tree is, even to another name of a kept file). Refuse a tree of more than
-   BYTES bytes of files (every name, and every link copy, counted) or SHARED names of files that
-   have another name (counted over the whole tree as listed, inside what the name rules move out
-   too, before anything is pruned).
+   BYTES bytes of files (every name of a regular file counted, over the whole tree as listed,
+   inside what the name rules move out too, before anything is pruned, and every link copy) or
+   SHARED names of files that have another name (counted the same way).
 7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
    copies included: remove what was moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev
    and /app outside the tree, then whatever else `dev` owns on that disk (outside /logs). If the
@@ -551,6 +551,14 @@ def walk(sweep, user_uid):
         for st in [st for _rel, st in found] + under
         if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 and not outside_link(st)
     )
+    # likewise every name of a regular file counts its size toward BYTES, wherever it is in the
+    # tree (inside what the name rules move out too), before anything is pruned; a foreign link
+    # does not count. The link copies are added once the links are resolved.
+    listed_bytes = sum(
+        st.st_size
+        for st in [st for _rel, st in found] + under
+        if stat.S_ISREG(st.st_mode) and not outside_link(st)
+    )
 
     # what lies inside a directory moved out by its name goes with that directory, but its
     # owners are recorded like those of every other entry
@@ -580,8 +588,6 @@ def walk(sweep, user_uid):
                 drop.append((rel, False, f"removed: a file not owned by {USER}"))
                 continue
             total += st.st_size
-            if total > BYTES:
-                raise Refused(f"more than {BYTES} bytes of files")
             mode = stat.S_IMODE(st.st_mode) & 0o755
             keep.append((rel, mode, st))
             files.append([rel, mode, st.st_size])
@@ -592,6 +598,8 @@ def walk(sweep, user_uid):
     # every account that owned an entry is recorded by now, and nothing is changed yet
     if shared > SHARED:
         raise Refused(f"more than {SHARED} names of files that have another name")
+    if listed_bytes > BYTES:
+        raise Refused(f"more than {BYTES} bytes of files")
     # every link is resolved before anything is changed, against the tree as the work left it,
     # so chains resolve as they stood, through names the rules leave out too; a link is copied
     # only when the kernel follows it from its own path (at most 40 links on the way) to a file,
@@ -626,7 +634,8 @@ def walk(sweep, user_uid):
             )
             continue
         total += st.st_size
-        if total > BYTES:
+        listed_bytes += st.st_size
+        if listed_bytes > BYTES:
             raise Refused(f"more than {BYTES} bytes of files")
         copies.append((rel, src, stat.S_IMODE(st.st_mode) & 0o755, st.st_size))
     return dirs, files, copies, total
