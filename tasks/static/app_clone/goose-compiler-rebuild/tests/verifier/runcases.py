@@ -6,7 +6,8 @@ variables, and the same resource limits: an 8 MB stack, which is where `goose ru
 bounds on processes, file size and data, at most MEMORY_LIMIT bytes of memory in use, and at most
 DISK_LIMIT bytes and FILES_LIMIT files and directories added to the filesystem that holds /tmp.
 
-The disk and file limits read that filesystem's free figures (statvfs) before and during a run, so
+The disk and file limits read that filesystem's free figures (statvfs) before and during a run, and
+once more after it has ended (a run that ends past a limit fails all the same), so
 they hold where those figures track what the run writes: a filesystem of the run's own with a
 fixed inode table (ext4, a sized tmpfs). Where the file count moves with free space (XFS, APFS)
 the file limit is skipped; where the figures are fixed or missing (a tmpfs without a size) neither
@@ -23,7 +24,8 @@ invalid UTF-8 as surrogate escapes, and a report as text the same way. The repor
 whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
 prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
 its outcome. `goose format --check` writes nothing, as its documentation says: such a run passes only
-if the case's files are as they were when it started (read_only, snapshot). Where the runner
+if the case's files, and the directory that holds them, are as they were when it started, times
+included (read_only, snapshot). Where the runner
 cannot read those files itself, before or after the run, nothing was seen to change: the case is
 marked "setup", as one whose workspace could not be made, and is not counted as failed.
 
@@ -99,8 +101,9 @@ def read_only(case: dict) -> bool:
 
 
 def snapshot(top: Path) -> dict | None:
-    """`top` itself and every entry under it, links never followed: its type and mode, and a file's
-    size and sha256 or a link's target. A `top` that is gone, or is no longer a directory, is
+    """`top` itself and every entry under it, links never followed: its type, mode, and modification
+    and change times (ns), and a file's size and sha256 or a link's target, so that a rewrite with
+    the same bytes still shows. A `top` that is gone, or is no longer a directory, is
     noted as that and not walked, so a run that removes or replaces its workspace shows as a
     change. None where what is there cannot be read: the runner's own failure, not a change."""
     try:
@@ -109,7 +112,14 @@ def snapshot(top: Path) -> dict | None:
         return {".": ("missing",)}
     except OSError:
         return None
-    found = {".": (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode))}
+    found = {
+        ".": (
+            stat.S_IFMT(info.st_mode),
+            stat.S_IMODE(info.st_mode),
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+    }
     if not stat.S_ISDIR(info.st_mode):
         return found
     try:
@@ -121,7 +131,12 @@ def snapshot(top: Path) -> dict | None:
             for name in names:
                 path = root / name
                 info = os.lstat(path)
-                item = (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode))
+                item = (
+                    stat.S_IFMT(info.st_mode),
+                    stat.S_IMODE(info.st_mode),
+                    info.st_mtime_ns,
+                    info.st_ctime_ns,
+                )
                 if stat.S_ISREG(info.st_mode):
                     digest = hashlib.sha256()
                     with open(path, "rb") as handle:
@@ -274,7 +289,7 @@ def disk_free(path: Path = WORKSPACE.parent) -> tuple[int, int, int]:
     files; -1 for a figure it does not report (no size, no inode table)."""
     try:
         info = os.statvfs(path)
-    except (OSError, AttributeError):
+    except AttributeError:  # No statvfs API here. A failed trusted read must reach evaluation error handling.
         return -1, -1, -1
     return (
         info.f_bavail * info.f_frsize if info.f_blocks else -1,
@@ -289,6 +304,13 @@ def over_limit(group: int, uid: int | None, free: tuple[int, int, int]) -> str |
     free space on XFS and APFS)."""
     if memory_in_use(group, uid) > MEMORY_LIMIT:
         return "memory limit"
+    return final_footprint(free)
+
+
+def final_footprint(free: tuple[int, int, int]) -> str | None:
+    """The disk or file limit a run's durable footprint passes once it has ended, given what was free
+    on /tmp's filesystem when it started (over_limit's figures, without the memory of processes that
+    are gone): a run may not end past a limit between two of over_limit's samples and still pass."""
     now = disk_free()
     if free[0] >= 0 and now[0] >= 0 and free[0] - now[0] > DISK_LIMIT:
         return "disk limit"
@@ -511,6 +533,10 @@ def run_case(
             )
             if problem is None:
                 time.sleep(0.02)
+        if (
+            problem is None
+        ):  # what the run leaves behind, once it has ended, holds to the limits too
+            problem = final_footprint(free)
     finally:
         if proc.returncode is None:
             stop(proc)

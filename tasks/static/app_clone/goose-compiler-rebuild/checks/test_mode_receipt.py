@@ -16,6 +16,37 @@ from unittest.mock import patch
 TASK = Path(__file__).resolve().parents[1]
 
 
+def compact(record: dict) -> dict:
+    """A fixture written as a list of entries by path, in app-manifest's inventory: one row per entry, parents first,
+    naming each by its parent's row and its own name (a parent missing from the list gets a row number that cannot
+    be one, as a damaged record would)."""
+    if "entries" not in record or not isinstance(record["entries"], list):
+        return record
+    entries = sorted(record["entries"], key=lambda item: str(item.get("path")))
+    rows, row_of = [], {}
+    for item in entries:
+        path = item.get("path")
+        parent, _, name = str(path).rpartition("/")
+        codes = {"file": "f", "directory": "d", "link": "l"}
+        rows.append(
+            [
+                (row_of.get(parent, 10**9) if parent else -1),
+                name,
+                codes.get(item.get("type"), item.get("type")),
+                item.get("mode"),
+                item.get("size", 0),
+                0.0,
+                0.0,
+                None,
+                0,
+            ]
+        )
+        row_of.setdefault(str(path), len(rows) - 1)
+    out = {key: value for key, value in record.items() if key != "entries"}
+    out["inventory"] = {"format": "inventory-1", "rows": rows}
+    return out
+
+
 def helpers() -> SimpleNamespace:
     """Load only the count-and-mode helpers for this source-only check; skip the grader's entrypoint."""
     tree = ast.parse((TASK / "tests/verify.py").read_bytes())
@@ -39,7 +70,8 @@ def helpers() -> SimpleNamespace:
         "Path": Path,
         "MANIFEST_RECORD": ".manifest.json",
         "MANIFEST_MARK": ".manifest",
-        "RECORD_LIMIT": 64 << 20,
+        "RECORD_LIMIT": 192 << 20,
+        "INVENTORY_FORMAT": "inventory-1",
         "MARK_LIMIT": 1 << 20,
     }
     exec(compile(ast.Module(nodes, []), "exact-Goose-mode-helpers", "exec"), scope)  # noqa: S102 - trusted local verifier definitions selected above
@@ -68,7 +100,7 @@ class ModeReceiptTests(unittest.TestCase):
 
     def store(self) -> None:
         """Write this fixture's current protected record into its temporary receiver tree."""
-        self.path.write_text(json.dumps(self.record))
+        self.path.write_text(json.dumps(compact(self.record)))
 
     def deploy(self) -> list[str]:
         """Run the actual pregrading count-and-restore call used by main; return its notes."""
@@ -85,6 +117,20 @@ class ModeReceiptTests(unittest.TestCase):
         self.assertEqual(
             self.deploy(), ["app-manifest: its permissions could not be restored"]
         )
+
+    def test_a_name_in_hex_is_the_entry_of_that_name(self) -> None:
+        """A name that is not plain printable ASCII is written as its bytes in hex, and names the same entry."""
+        odd = self.root / 'h\u00e9"x'
+        odd.write_bytes(b"x")
+        odd.chmod(0o755)
+        self.helper.unlink()
+        name = os.fsencode(odd.name).hex()
+        self.store()
+        record = compact(self.record)
+        record["inventory"]["rows"][0][1] = [name]
+        self.path.write_text(json.dumps(record))
+        self.assertEqual(len(self.deploy()), 1)
+        self.assertEqual(stat.S_IMODE(odd.stat().st_mode), 0o400)
 
     def test_zero_entry_completed_delivery(self) -> None:
         """An empty accepted submission still needs the collector's complete, empty mode list."""
@@ -104,16 +150,44 @@ class ModeReceiptTests(unittest.TestCase):
             b"\xff",
             b"[]",
             b'{"entries":1,"entries":[]}',
-            json.dumps(dict(self.record, entries=[])).encode(),
-            json.dumps(dict(self.record, manifest="manifest 1 2")).encode(),
-            json.dumps(dict(self.record, listing_complete=False)).encode(),
-            json.dumps(dict(self.record, prescan_complete=False)).encode(),
+            json.dumps(compact(dict(self.record, entries=[]))).encode(),
+            json.dumps(compact(dict(self.record, manifest="manifest 1 2"))).encode(),
+            json.dumps(compact(dict(self.record, listing_complete=False))).encode(),
+            json.dumps(compact(dict(self.record, prescan_complete=False))).encode(),
             json.dumps(
-                dict(self.record, entries=[dict(self.record["entries"][0], mode=True)])
+                compact(
+                    dict(
+                        self.record,
+                        entries=[dict(self.record["entries"][0], mode=True)],
+                    )
+                )
             ).encode(),
             json.dumps(
-                dict(self.record, entries=[dict(self.record["entries"][0], size=7)])
+                compact(
+                    dict(self.record, entries=[dict(self.record["entries"][0], size=7)])
+                )
             ).encode(),
+            json.dumps(
+                self.record
+            ).encode(),  # the list of entries by path of earlier versions
+            json.dumps(
+                dict(
+                    compact(self.record),
+                    inventory={
+                        "format": "inventory-1",
+                        "rows": [[-1, ["2f"], "f", 0o400, 1, 0.0, 0.0, None, 0]],
+                    },
+                )
+            ).encode(),  # a name in hex that holds a slash
+            json.dumps(
+                dict(
+                    compact(self.record),
+                    inventory={
+                        "format": "inventory-1",
+                        "rows": [[-1, ["zz"], "f", 0o400, 1, 0.0, 0.0, None, 0]],
+                    },
+                )
+            ).encode(),  # a name in hex that is not hex
         ):
             with self.subTest(value=raw):
                 if raw is None:

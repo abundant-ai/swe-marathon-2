@@ -40,7 +40,12 @@ UNHARDENED_USAGE = (
 # processes found and every entry). Completed deliveries require its mode inventory; telemetry goes to metrics.json.
 MANIFEST_MARK = ".manifest"
 MANIFEST_RECORD = ".manifest.json"
-RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
+# Bytes of the record read, at most. app-manifest's inventory names each entry by its parent's row and its own name (at
+# most 255 bytes, written plain or as [hex], so at most 514 in the record), a row is under 670 bytes and fewer than
+# 200,000 rows under 134 MB; its lists keep 4 MiB each: every tree within the brief's limits gives under 160 MB.
+RECORD_LIMIT = 192 << 20
+# [parent row or -1, name or [name in hex], f|d|l, own mode, size, mtime, ctime, sha256 or null, times 0|1|2]
+INVENTORY_FORMAT = "inventory-1"
 MARK_LIMIT = (
     1 << 20
 )  # bytes of the mark read, at most (a planted multi-GB mark is no reason to run out of memory)
@@ -757,8 +762,9 @@ def manifest_record(top: Path) -> dict:
     when the user started and when app-manifest started, whether proc-reaper fired, which is
     never a reason to change the reward, how the link fixer ended, every link app-manifest copied
     (with its source's path, owner, times and inode, and whether that source lies outside
-    /app/rebuild or changed since the user started) or refused, every note, and a summary of the
-    entries (count, latest change and modification times, `goose`'s own entry). Never raising,
+    /app/rebuild or changed since the user started) or refused, and every note (the first 200 of
+    each, with their totals), and a summary of the entries (count, latest change and modification
+    times, `goose`'s own entry). Never raising,
     and never part of the reward. Each entry's `mtime` and `ctime` are the ones app-manifest
     recorded before any of its own steps, so `latest_ctime` is the latest change the user made."""
     path = top / MANIFEST_RECORD
@@ -767,11 +773,6 @@ def manifest_record(top: Path) -> dict:
         if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
             return {"error": "missing, not a file, or too large"}
         record = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        listed = [item for item in record.get("entries", []) if isinstance(item, dict)]
-        times = lambda key: max(
-            (item[key] for item in listed if isinstance(item.get(key), (int, float))),
-            default=None,
-        )
         copies = [item for item in record.get("copies", []) if isinstance(item, dict)]
         return {
             "checked_at": record.get("checked_at"),
@@ -804,16 +805,19 @@ def manifest_record(top: Path) -> dict:
             "copies_changed_since_start": sum(
                 1 for item in copies if item.get("changed_since_start")
             ),
+            "copies_total": record.get("copies_total"),
             "links": [
                 item for item in record.get("links", []) if isinstance(item, dict)
             ],
+            "links_total": record.get("links_total"),
             "notes": [str(note) for note in record.get("notes", [])],
-            "entries": len(listed),
-            "latest_ctime": times("ctime"),
-            "latest_mtime": times("mtime"),
-            "goose": next(
-                (item for item in listed if item.get("path") == "goose"), None
-            ),
+            "notes_total": record.get("notes_total"),
+            "entries": record.get("entry_count"),
+            "latest_ctime": record.get("latest_ctime"),
+            "latest_mtime": record.get("latest_mtime"),
+            "goose": record.get("goose")
+            if isinstance(record.get("goose"), dict)
+            else None,
         }
     except Exception as exc:  # noqa: BLE001 - a record, never a reason to lose the reward
         return {"error": type(exc).__name__}
@@ -832,6 +836,110 @@ def invalid_record_constant(value: str) -> None:
     raise EvaluationError(
         f"Invalid JSON constant in app-manifest's mode record: {value}"
     )
+
+
+PROVENANCE_DECISIONS = ("enforced", "broken", "incomplete")
+
+
+def provenance(top: Path) -> dict:
+    """The clean-room provenance decision, for metrics.json beside the reward and never part of it.
+
+    The brief requires clean-room work: no use of the compiler's source code or of its executable. The machine the
+    work is done on enforces that (environment/provenance): its image holds no compiler source file, the compiler is
+    executable only through a set-group-id launcher no user can bypass, and so can be run but not read, copied or
+    traced; the launcher refuses and goose-audit logs each start that would drop that. app-manifest, as root once the
+    user's processes have ended, checks that all of it still held and records the result: "enforced", "broken" or
+    "incomplete". Refused starts are recorded and never scored.
+
+    Returns:
+        The decision with the checks behind it and the refused starts; "not recorded" for a tree app-manifest refused
+        before it wrote a record (graded as an empty tree, 0).
+
+    Raises:
+        EvaluationError: The enforcement was broken (tampered with), or the check could not decide, or its result is
+            missing or malformed in a record that exists: no reward can stand without an enforced decision.
+    """
+    path = top / MANIFEST_RECORD
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        info = None
+    except OSError as exc:
+        raise EvaluationError(
+            f"app-manifest's record could not be read for provenance: {type(exc).__name__}"
+        ) from exc
+    if info is None:
+        try:
+            with open(top / MANIFEST_MARK, errors="replace") as handle:
+                refused = handle.readline().split() == ["refused"]
+        except OSError:
+            refused = False
+        if refused:
+            return {
+                "decision": "not recorded",
+                "detail": "app-manifest refused the tree before it wrote a record",
+            }
+        raise EvaluationError(
+            "app-manifest's record, which holds the provenance decision, is missing"
+        )
+    try:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
+            raise EvaluationError(
+                "app-manifest's record is not a file, or is too large"
+            )
+        with path.open("rb") as stream:
+            record = json.loads(
+                stream.read(RECORD_LIMIT + 1).decode("utf-8"),
+                object_pairs_hook=unique_record_fields,
+                parse_constant=invalid_record_constant,
+            )
+    except (OSError, ValueError, RecursionError) as exc:
+        raise EvaluationError(
+            f"app-manifest's record could not be read for provenance: {type(exc).__name__}"
+        ) from exc
+    found = record.get("provenance") if isinstance(record, dict) else None
+    if not isinstance(found, dict) or found.get("decision") not in PROVENANCE_DECISIONS:
+        raise EvaluationError("app-manifest's record holds no provenance decision")
+    text = lambda key: [str(item)[:300] for item in found.get(key) or []][:5]
+    refused = found.get("refused") if isinstance(found.get("refused"), dict) else {}
+    checks = found.get("checks") if isinstance(found.get("checks"), dict) else {}
+    decision = {
+        "decision": found["decision"],
+        "enforced_by": "the machine the work was done on: no compiler source on it, and the compiler executable "
+        "only through its launcher, so run but never read, copied or traced",
+        "checks": {
+            name: bool(value.get("ok"))
+            for name, value in checks.items()
+            if isinstance(value, dict)
+        },
+        "broken": text("broken"),
+        "incomplete": text("incomplete"),
+        "refused_starts": refused.get("refused_starts"),
+        "refused_starts_from_launcher": refused.get("from_launcher"),
+        "refused_start_lines": [str(line)[:300] for line in refused.get("lines") or []][
+            :10
+        ],
+        "audit_logger_running": refused.get("logger_running"),
+        "sources_scan": {
+            key: checks.get("sources", {}).get(key)
+            for key in ("complete", "files", "hashed", "found", "source_files")
+        }
+        if isinstance(checks.get("sources"), dict)
+        else None,
+    }
+    if found.get("synthesized_for_local_regrade"):
+        decision["synthesized_for_local_regrade"] = True
+    if found["decision"] == "broken":
+        raise EvaluationError(
+            "The machine's clean-room enforcement was broken, so the work's provenance is not established: "
+            + "; ".join(decision["broken"][:3])
+        )
+    if found["decision"] == "incomplete":
+        raise EvaluationError(
+            "The clean-room provenance check could not decide: "
+            + "; ".join(decision["incomplete"][:3])
+        )
+    return decision
 
 
 def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
@@ -865,42 +973,59 @@ def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
             object_pairs_hook=unique_record_fields,
             parse_constant=invalid_record_constant,
         )
+        inventory = record.get("inventory") if isinstance(record, dict) else None
         if (
             not isinstance(record, dict)
             or record.get("manifest") != f"manifest {marked[0]} {marked[1]}"
             or record.get("listing_complete") is not True
             or record.get("prescan_complete") is not True
-            or not isinstance(record.get("entries"), list)
-            or len(record["entries"]) != marked[0]
+            or not isinstance(inventory, dict)
+            or inventory.get("format") != INVENTORY_FORMAT
+            or not isinstance(inventory.get("rows"), list)
+            or len(inventory["rows"]) != marked[0]
         ):
             raise EvaluationError(
                 "Incomplete app-manifest mode inventory or mismatched count mark"
             )
 
-        rows = {}
+        kinds = {"f": "file", "d": "directory", "l": "link"}
+        rows, paths = {}, []
         largest_file = listed_bytes = 0
-        for item in record["entries"]:
-            if not isinstance(item, dict):
+        for number, row in enumerate(inventory["rows"]):
+            if not isinstance(row, list) or len(row) != 9:
                 raise EvaluationError("Invalid app-manifest mode entry")
-            name, kind, mode = item.get("path"), item.get("type"), item.get("mode")
+            parent, name, code, mode, size = row[:5]
             if (
-                not isinstance(name, str)
-                or any(part in ("", ".", "..") for part in name.split("/"))
-                or name in (MANIFEST_MARK, MANIFEST_RECORD)
-                or name in rows
-                or kind not in ("file", "directory", "link")
+                isinstance(name, list)
+                and len(name) == 1
+                and isinstance(name[0], str)
+                and len(name[0]) <= 510
+            ):
+                name = os.fsdecode(bytes.fromhex(name[0]))
+            if (
+                type(parent) is not int
+                or not -1 <= parent < number
+                or (parent >= 0 and inventory["rows"][parent][2] != "d")
+                or not isinstance(name, str)
+                or name in ("", ".", "..")
+                or "/" in name
+                or "\0" in name
+                or (parent == -1 and name in (MANIFEST_MARK, MANIFEST_RECORD))
+                or code not in kinds
                 or type(mode) is not int
                 or not 0 <= mode <= 0o7777
-                or (
-                    kind == "file"
-                    and (type(item.get("size")) is not int or item["size"] < 0)
-                )
+                or type(size) is not int
+                or size < 0
             ):
                 raise EvaluationError("Invalid or duplicate app-manifest mode entry")
-            rows[name] = item
-            if kind == "file":
-                largest_file = max(largest_file, item["size"])
-                listed_bytes += item["size"]
+            full = name if parent == -1 else f"{paths[parent]}/{name}"
+            paths.append(full)
+            if full in rows:
+                raise EvaluationError("Invalid or duplicate app-manifest mode entry")
+            rows[full] = {"type": kinds[code], "mode": mode, "size": size}
+            if code == "f":
+                largest_file = max(largest_file, size)
+                listed_bytes += size
 
         # The collector counts each original regular inode once. Transport can split hard links.
         if not largest_file <= marked[1] <= listed_bytes:
@@ -1244,10 +1369,12 @@ def main() -> int:
     The reward measures behavior: the share of the private cases whose output matches. Two other
     signals are recorded beside it in metrics.json and kept apart from it. `screen` says whether the
     submission holds the original compiler's marker or a published build. Such a match stops
-    grading. Matching help text is logged for review without affecting credit. `authorship` says
-    what grading does not establish: that the work was done clean-room. That is a condition on how the work is done, which the machine it is done on
-    enforces (no source of the compiler on it, and an executable its user may run but not read or
-    trace), and which only a review of the work itself can confirm.
+    grading. Matching help text is logged for review without affecting credit. `provenance` is the
+    clean-room decision: the machine the work was done on enforces it (no source of the compiler on
+    it, and an executable its user may run but not read, copy or trace), and app-manifest records,
+    once the user has finished, whether that enforcement still held. A broken enforcement, or a check
+    that could not decide, is an evaluation error and leaves no reward; refused attempts are
+    recorded, never scored.
 
     Returns:
         Zero for a completed evaluation, including a failed submission; one for
@@ -1305,6 +1432,9 @@ def main() -> int:
             manifest_notes(SUBMISSION, deploy=True),
             manifest_record(SUBMISSION),
         )
+        # The clean-room provenance decision, before any submitted code runs: an enforcement that was broken, or a
+        # check that could not decide, leaves no reward; an enforced one goes to metrics.json beside the reward.
+        clean_room = provenance(SUBMISSION)
         builds = upstream_builds()
         prefix, owner, limits = sandbox()
         refused = None
@@ -1382,7 +1512,7 @@ def main() -> int:
         try:
             metrics.update(
                 screen=screen,
-                authorship="not assessed by grading: the reward measures behavior only",
+                provenance=clean_room,
                 limits=limits,
                 submission=program,
                 host=recorder.host(),

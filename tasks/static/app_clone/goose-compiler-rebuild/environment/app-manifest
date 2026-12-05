@@ -383,6 +383,10 @@ for _ in range(10):
         break
 EOF
 fixer_status=$?
+# Whether the machine still enforced the clean-room conditions once the user finished (the compiler and its launcher as
+# the image was built, the group goose without members, no compiler source anywhere), and the starts the launcher
+# refused: provenance's JSON, kept root-owned for the record.
+timeout 120 /usr/local/sbin/provenance check > "$STATE/provenance.json" 2>/dev/null || :
 # Measure, bound, pack once, list and mark, as root, within FINAL_SECONDS: past that, or if it ends with no mark, the
 # tree is moved aside whole and an empty one is marked refused (a tree its own links make too slow to resolve, say).
 FINAL_SECONDS=600
@@ -403,12 +407,13 @@ entries (files, directories and links) and of bytes in its files (each file once
 holds what was found before the user's processes were ended (STATE/status.json), how many rounds of killing it took and
 how many processes were left, when the user started (STATE/started, from fs-reserve) and when this script started,
 proc-reaper's last log lines and whether it fired (STATE/reaper.txt, `ended_by_reaper`), how the link fixer ended
-(`fixer_status`, and `fixer_timed_out` where its two minutes ran out), every change the link fixer made (STATE/fixer.jsonl:
-the copies first, each with its source's path, owner, times and inode, and whether the source changed since the user
-started), and every entry: its path, type, size, modification and change times, and a file's sha256 or a link's target.
+(`fixer_status`, and `fixer_timed_out` where its two minutes ran out), the changes the link fixer made (STATE/fixer.jsonl: the copies first,
+each with its source's path, owner, times and inode, and whether the source changed since the user started), and the
+inventory of every entry: its parent and name, type, own mode, size, modification and change times, and a file's sha256
+(see the inventory's comment below for how the record stays bounded).
 Neither file is counted among the entries. A file or directory that already had the mark's or the record's name was
-moved aside or removed before this ran (STATE/aside.txt), and each is a note here. Each entry's `mode` is its own, the
-one STATE/before.jsonl holds; where the first step changed it for the copy, `mode_as_copied` says to what.
+moved aside or removed before this ran (STATE/aside.txt), and each is a note here. Each entry's mode in the inventory is its own, the one
+STATE/before.jsonl holds, not the one the first step gave it for the copy.
 """
 import hashlib
 import json
@@ -633,7 +638,7 @@ for path, item in listing.items():
         item["changed_after_listing"] = True
         changed_entries += 1
     if isinstance(earlier.get("mode"), int) and earlier["mode"] != item["mode"]:
-        item["mode_as_copied"], item["mode"] = item["mode"], earlier["mode"]
+        item["mode"] = earlier["mode"]
     item["mtime"], item["ctime"] = earlier["mtime"], earlier["ctime"]
 
 lines = [f"manifest {entries} {size}"]
@@ -647,16 +652,63 @@ if not hashing_complete:
     notes.append(f"files were hashed for {HASH_SECONDS} s; the rest are listed without a hash")
 reaper = state_lines("reaper.txt")[-20:]
 compiler = state_lines("compiler-check.txt")[:6]
+# The inventory: one row per entry, in walk order (a directory before what it holds), naming each entry by its parent's
+# row and its own name rather than by its whole path, and without a link's text (the link itself is copied):
+# [parent row or -1, name, f|d|l, own mode, a file's size or 0, mtime, ctime, a file's sha256 or null, times], where
+# times is 0, 1 where they changed after the first listing (the ones kept are the first listing's), or 2 where the entry
+# was made after it. A name is written as it is where it is printable ASCII without a quote or a backslash, and
+# otherwise as [its bytes in hex]: at most 255 bytes, so at most 514 bytes in the record, and the record is ASCII.
+# A row is then under 670 bytes, fewer than LIMIT_ENTRIES rows under 134 MB, and the lists of changes and notes keep
+# what fits in LIST_BYTES each with their totals (the mark keeps every note); with the processes (500 commands of at
+# most 1,000 characters) and provenance's result (20 paths of at most 1,000 characters, 50 log lines of 300), every
+# tree within the limits gives a record under 160 MB, which is read in full where it is used (RECORD_LIMIT, 192 MiB).
+LIST_BYTES = 4 << 20
+LINE_CHARS = 1000
+
+
+def plain(name):
+    return name.isascii() and name.isprintable() and '"' not in name and "\\" not in name
+
+
+def within(items):
+    kept, used = [], 0
+    for item in items:
+        used += len(json.dumps(item, separators=(",", ":"))) + 1
+        if used > LIST_BYTES:
+            break
+        kept.append(item)
+    return kept
+
+
+order = list(listing)
+row_of = {path: number for number, path in enumerate(order)}
+codes = {"file": "f", "directory": "d", "link": "l"}
+rows = []
+for path in order:
+    item = listing[path]
+    parent, _, name = path.rpartition("/")
+    rows.append([row_of[parent] if parent else -1, name if plain(name) else [os.fsencode(name).hex()], codes[item["type"]],
+                 item["mode"], item["size"] if item["type"] == "file" else 0, item["mtime"], item["ctime"], item.get("sha256"),
+                 2 if item.get("times") else 1 if item.get("changed_after_listing") else 0])
+copies = [change for change in changes if change.get("kind") == "copied"]
+link_changes = [change for change in changes if change.get("kind") != "copied"]
+all_notes = fixer_notes + notes + [str(note) for note in prescan.get("notes", [])]
+latest = lambda key: max((item[key] for item in listing.values() if isinstance(item.get(key), (int, float))), default=None)
 record = dict(status, kill_rounds=ROUNDS, processes_left=LEFT, manifest_started=STARTED, started=started,
-              reaper_log=reaper, ended_by_reaper=any(" fired after " in line for line in reaper),
-              compiler_check=compiler,
+              reaper_log=[line[:LINE_CHARS] for line in reaper],
+              ended_by_reaper=any(" fired after " in line for line in reaper),
+              compiler_check=[line[:LINE_CHARS] for line in compiler],
               fixer_status=FIXER_STATUS, fixer_timed_out=FIXER_STATUS == 124,
               manifest=lines[0], listing_complete=complete, hashing_complete=hashing_complete,
               prescan_complete=bool(prescan.get("complete")), changed_entries=changed_entries,
-              copies=[change for change in changes if change.get("kind") == "copied"],
-              links=[change for change in changes if change.get("kind") != "copied"],
-              notes=fixer_notes + notes + [str(note) for note in prescan.get("notes", [])],
-              entries=[dict(item, path=path) for path, item in sorted(listing.items())])
+              copies=within(copies), copies_total=len(copies),
+              links=within(link_changes), links_total=len(link_changes),
+              notes=within(all_notes), notes_total=len(all_notes),
+              entry_count=len(rows), latest_ctime=latest("ctime"), latest_mtime=latest("mtime"),
+              goose=dict(listing["goose"], path="goose") if "goose" in listing else None,
+              provenance=state_json("provenance.json", {"decision": "incomplete",
+                                                        "incomplete": ["the provenance check left no result"]}),
+              inventory={"format": "inventory-1", "rows": rows})
 # The mark first: it is what the copy needs, and a record that cannot be written (no room left) must not cost it.
 descriptor = os.open(MARK, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
 prescan_notes = [str(note) for note in prescan.get("notes", [])]
@@ -664,8 +716,8 @@ with os.fdopen(descriptor, "w", errors="backslashreplace") as mark:
     mark.write("\n".join(lines + fixer_notes + notes + prescan_notes) + "\n")
 try:
     descriptor = os.open(RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-    with os.fdopen(descriptor, "w", errors="backslashreplace") as out:
-        json.dump(record, out, separators=(",", ":"))
+    with os.fdopen(descriptor, "w", encoding="ascii") as out:
+        json.dump(record, out, separators=(",", ":"))  # ensure_ascii: every character outside ASCII is escaped
 except OSError as exc:
     print(f"the record could not be written: {exc.strerror}", flush=True)
 for line in lines[1:] + fixer_notes + notes + prescan_notes:

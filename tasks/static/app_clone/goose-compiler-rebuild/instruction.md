@@ -12,7 +12,9 @@ runnable at all times.
 ## What you have
 
 - The sandboxed compiler is installed as `goose` on `PATH`. You may run it as often as you like,
-  but may not read its source code or read, copy or inspect its executable.
+  but may not read its source code or read, copy or inspect its executable. This machine enforces
+  that: none of the compiler's source code is on it, and its executable can only be run, through
+  `goose`; reading, copying or tracing it is refused.
 - Documentation and sample programs are in `/app/docs`. The standard library's sources are in
   `/usr/local/share/goose/stdlib`.
 - `/app/examples/examples.json` contains example inputs, and `/app/examples/outputs.json` contains
@@ -43,8 +45,7 @@ An implementation is of no use to us until it reproduces at least eight differen
 among program runs (`goose run`, or `goose file.goose`), `goose check` of programs and
 `--bce-lines` reports, counting only results that say something: output other than nothing or
 `[]`, or a `bce-line:` report. Help, version and other command-line responses, and formatting,
-do not count toward those eight. Below eight, nothing it matches counts; from eight on, every
-exact match counts, those included.
+do not count toward those eight.
 
 Out of scope, their help text aside: `goose build` and its options (`--shared`), `--cc` wherever it
 appears, writing C (`-o`, `--jit`, `--emit-runtime`, `--header`, `--include`, `--standalone`, the

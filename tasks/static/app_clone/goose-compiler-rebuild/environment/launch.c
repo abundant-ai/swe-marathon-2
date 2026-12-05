@@ -1,13 +1,70 @@
 /* /usr/local/bin/goose: starts the installed compiler, /opt/goose/goose, which only the goose group may run. This
    program is set-group-id goose, so a user starts the compiler through it with that group; started any way that drops
-   the set-group-id (under a tracer, with no_new_privs, in a user namespace), it cannot start the compiler. */
+   the set-group-id (under a tracer, with no_new_privs, in a user namespace), it cannot start the compiler. It refuses
+   such a start itself as well, and a start under a tracer even where the group was kept, and reports each start it
+   refuses, and each the kernel refuses, to goose-audit's root-only log. */
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
+
+static const char compiler[] = "/opt/goose/goose";
+
+/* One datagram to goose-audit; nothing where it is not listening. */
+static void report(const char *what) {
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    struct sockaddr_un to;
+    memset(&to, 0, sizeof to);
+    to.sun_family = AF_UNIX;
+    strcpy(to.sun_path, "/run/goose-audit/socket");
+    sendto(fd, what, strlen(what), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to, sizeof to);
+    close(fd);
+}
+
+/* A number field of /proc/self/status, or -1. */
+static long status_field(const char *name) {
+    FILE *status = fopen("/proc/self/status", "re");
+    if (!status) return -1;
+    char line[256];
+    long value = -1;
+    size_t length = strlen(name);
+    while (fgets(line, sizeof line, status)) {
+        if (strncmp(line, name, length) == 0) {
+            value = strtol(line + length, NULL, 10);
+            break;
+        }
+    }
+    fclose(status);
+    return value;
+}
 
 int main(int argc, char **argv) {
     (void)argc;
-    argv[0] = "/opt/goose/goose";
-    execv("/opt/goose/goose", argv);
+    struct stat installed;
+    long tracer = status_field("TracerPid:"), no_new_privs = status_field("NoNewPrivs:");
+    int grouped = stat(compiler, &installed) == 0 && getegid() == installed.st_gid;
+    char what[160];
+    if (tracer > 0 || no_new_privs > 0 || !grouped) {
+        snprintf(what, sizeof what, "refused start: tracer=%ld no_new_privs=%ld goose_group=%d uid=%d",
+                 tracer, no_new_privs, grouped, (int)getuid());
+        report(what);
+        fprintf(stderr, "goose: %s\n",
+                tracer > 0 ? "refused: started under a tracer"
+                : no_new_privs > 0 ? "refused: started with no_new_privs"
+                : "refused: started without the goose group");
+        return 127;
+    }
+    argv[0] = (char *)compiler;
+    execv(compiler, argv);
+    int failed = errno;
+    snprintf(what, sizeof what, "refused start: the kernel refused it (%s) uid=%d", strerror(failed), (int)getuid());
+    report(what);
+    errno = failed;
     perror("goose");
     return 127;
 }

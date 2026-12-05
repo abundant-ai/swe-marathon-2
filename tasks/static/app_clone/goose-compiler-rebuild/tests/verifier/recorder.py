@@ -497,6 +497,22 @@ def _present(case: dict) -> bool:
 
 # What the brief requires, as a kept case and its recorded answer show it, whatever the case is labelled: the
 # private recording must keep at least one case of each (--require-operations), or the build fails.
+# These public verbs print dedicated help. The help verb and an unrecognised first word print the overview.
+HELP_COMMANDS = frozenset(
+    (
+        "run",
+        "build",
+        "check",
+        "fetch",
+        "format",
+        "toolchain",
+        "version",
+        "lsp",
+        "completion",
+    )
+)
+HELP_TOPICS = HELP_COMMANDS | {"c", "internals"}
+
 REQUIRED_OPERATIONS = (
     (
         "a program run that prints",
@@ -553,6 +569,26 @@ REQUIRED_OPERATIONS = (
     (
         "the help",
         lambda case, answer: "--help" in case["argv"] or case["argv"][:1] == ["help"],
+    ),
+    (
+        "help on a topic",
+        lambda case, answer: (
+            case["argv"][:1] == ["help"]
+            and len(case["argv"]) == 2
+            and case["argv"][1] in HELP_TOPICS
+            and answer["exit"] == 0
+            and bool(answer["stdout"].strip())
+        ),
+    ),
+    (
+        "a command's own --help",
+        lambda case, answer: (
+            len(case["argv"]) == 2
+            and case["argv"][1] in ("--help", "-h")
+            and case["argv"][0] in HELP_COMMANDS
+            and answer["exit"] == 0
+            and bool(answer["stdout"].strip())
+        ),
     ),
     (
         "the version",

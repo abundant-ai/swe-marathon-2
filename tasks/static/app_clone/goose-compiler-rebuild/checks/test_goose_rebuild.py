@@ -1809,6 +1809,28 @@ def test_the_entry_cap_stops_the_walk(tmp_path):
     assert "more than 50 entries" in message and read <= 51, "the walk stops at the cap"
 
 
+def inventory_of(entries: list[dict]) -> dict:
+    """Entries by path as app-manifest's inventory: one row per entry, parents first, each named by its parent's row."""
+    rows, row_of = [], {}
+    for item in sorted(entries, key=lambda item: item["path"]):
+        parent, _, name = item["path"].rpartition("/")
+        row_of[item["path"]] = len(rows)
+        rows.append(
+            [
+                row_of[parent] if parent else -1,
+                name,
+                item["type"][0],
+                item["mode"],
+                item.get("size", 0),
+                0.0,
+                0.0,
+                None,
+                0,
+            ]
+        )
+    return {"format": "inventory-1", "rows": rows}
+
+
 def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exactly(
     tmp_path,
 ):
@@ -1853,7 +1875,7 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
     ]
     marked = len(entries), sum(item.get("size", 0) for item in entries)
     record = {
-        "entries": entries,
+        "inventory": inventory_of(entries),
         "listing_complete": True,
         "prescan_complete": True,
         "manifest": f"manifest {marked[0]} {marked[1]}",
@@ -2088,7 +2110,7 @@ def test_v15_unreadable_snapshots_retention_ceiling_operations_and_the_third_dra
     assert floors == [["bce-run 1 of 2"], ["format 5 of 7"], []], (
         "75% rounded up: 2 of 2 and 6 of 7"
     )
-    assert "a run report that takes analysis" in missing and len(missing) == 11, (
+    assert "a run report that takes analysis" in missing and len(missing) == 13, (
         "a label alone shows no operation"
     )
     assert roots[0] == {".": ["missing"]} and list(roots[1]) == ["."], (
@@ -2301,6 +2323,23 @@ def mark(rebuild):
     return (rebuild / ".manifest").read_text().splitlines()
 
 
+def entries_of(record):  # app-manifest's inventory rows, as entries by path
+    kinds, paths, out = {"f": "file", "d": "directory", "l": "link"}, [], []
+    for parent, name, code, mode, size, mtime, ctime, digest, times in record["inventory"]["rows"]:
+        name = os.fsdecode(bytes.fromhex(name[0])) if isinstance(name, list) else name
+        path = name if parent == -1 else paths[parent] + "/" + name
+        paths.append(path)
+        item = {"path": path, "type": kinds[code], "mode": mode, "size": size, "mtime": mtime, "ctime": ctime}
+        if digest is not None:
+            item["sha256"] = digest
+        if times == 1:
+            item["changed_after_listing"] = True
+        if times == 2:
+            item["times"] = "after the first listing"
+        out.append(item)
+    return out
+
+
 def copy(rebuild, target, cut=None):  # what Harbor does: tar on the agent's machine, extract with the data filter
     archive = target.parent / (target.name + ".tar")
     subprocess.run(["tar", "-cf", str(archive), "-C", str(rebuild), "."], check=True, capture_output=True, timeout=120,
@@ -2364,12 +2403,13 @@ app, rebuild = deliver("good", tree)
 out["mark"] = mark(rebuild)
 out["left"] = sorted(path.name for path in rebuild.iterdir())
 record = json.loads((rebuild / ".manifest.json").read_text())
+record["entries"] = entries_of(record)
 out["record"] = [record["egress_open"], record["kill_rounds"], record["processes_left"], record["manifest"],
                  record["listing_complete"], sorted(item["path"] for item in record["entries"]),
                  next(item for item in record["entries"] if item["path"] == "goose")]
 out["copies"] = [record["started"], record["manifest_started"], record["copies"], record["links"], record["notes"]]
-out["own_modes"] = [[item["path"], item["mode"], item.get("mode_as_copied")] for item in record["entries"]
-                    if item["path"] in ("ro", "secret", "goose")]
+out["own_modes"] = sorted([item["path"], item["mode"], bool(item.get("changed_after_listing"))] for item in record["entries"]
+                          if item["path"] in ("ro", "secret", "goose"))
 out["watchdog"] = [record["ended_by_reaper"], len(record["reaper_log"]), verify.manifest_record(rebuild)["ended_by_reaper"]]
 out["fixer_ok"] = [record["fixer_status"], record["fixer_timed_out"], verify.manifest_record(rebuild)["fixer_timed_out"]]
 earlier = EARLIER["good"]
@@ -2422,6 +2462,7 @@ out["unwritable"] = mark(rebuild)[:2]
 app, rebuild = deliver("linked", lambda rebuild: [(rebuild / "big").write_bytes(os.urandom(1 << 20)),
                                                    *(os.link(rebuild / "big", rebuild / f"big{i}") for i in range(30))])
 record = json.loads((rebuild / ".manifest.json").read_text())
+record["entries"] = entries_of(record)
 out["linked"] = [mark(rebuild)[0], len({item["sha256"] for item in record["entries"]}), record["hashing_complete"]]
 more = copy(rebuild, base / "linked" / "copied")
 (more / "extra").write_text("added by the transport")
@@ -2604,11 +2645,11 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "a session the reaper ended is visible in the record and in metrics"
     )
     assert out["own_modes"] == [
-        ["goose", 0o644, None],
-        ["ro", 0o555, 0o755],
-        ["secret", 0o000, 0o400],
+        ["goose", 0o644, False],
+        ["ro", 0o555, True],
+        ["secret", 0o000, True],
     ], (
-        "the record keeps each entry's own mode; the copy's, where the hook changed it, apart"
+        "the record keeps each entry's own mode, and flags the entries the hook changed for the copy"
     )
     assert out["fixer_ok"] == [0, False, False], (
         "a fixer that finished is recorded as such"
@@ -2930,15 +2971,17 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
             "user": "root",
             "timeout_sec": 60,
         },
+        {"command": "/usr/local/sbin/goose-audit", "user": "root", "timeout_sec": 60},
     ]
     docker = (TASK / "environment" / "Dockerfile").read_text()
     assert (
-        "COPY fs-reserve app-manifest proc-reaper compiler-check /usr/local/sbin/"
+        "COPY fs-reserve app-manifest proc-reaper compiler-check goose-audit provenance /usr/local/sbin/"
         in docker
     )
     assert flat(
         "chmod 0700 /usr/local/sbin/fs-reserve /usr/local/sbin/app-manifest"
         " /usr/local/sbin/proc-reaper /usr/local/sbin/compiler-check"
+        " /usr/local/sbin/goose-audit /usr/local/sbin/provenance"
     ) in flat(docker)
     assert docker.index("COPY fs-reserve") > docker.index("\nFROM "), (
         "in the final image only"
@@ -3859,6 +3902,7 @@ def scratch_script(name: str, work: Path, fixer_seconds: str | None = None) -> P
     refused, so nothing of this machine's can be touched."""
     moved = [
         ("/usr/bin/python3", sys.executable),
+        ("/usr/local/sbin/provenance", f"{work}/sbin/provenance"),
         ("/var/lib/app-manifest", f"{work}/state"),
         ("/run/proc-reaper.pid", f"{work}/run/proc-reaper.pid"),
         ("/var/log/proc-reaper.log", f"{work}/log/proc-reaper.log"),
@@ -3958,6 +4002,8 @@ def run_hook(
     work: Path, shell: str, stand_ins: Path, fixer_seconds: str | None = None, **env
 ) -> subprocess.CompletedProcess:
     hook = scratch_script("app-manifest", work, fixer_seconds)
+    (work / "sbin" / "provenance").write_text(PROVENANCE_STAND_IN)
+    (work / "sbin" / "provenance").chmod(0o755)
     done = subprocess.run(
         [shell, str(hook)],
         check=False,
@@ -3972,6 +4018,26 @@ def run_hook(
         and not (work / "state" / "inodes").exists()
     ), "the room is given back"
     return done
+
+
+# What environment/provenance prints once the user has finished, as PROVENANCE_DECISION says: every check held, one did
+# not (the compiler's mode changed), or one could not be made.
+PROVENANCE_STAND_IN = f"""#!{sys.executable}
+import json, os
+decision = os.environ.get("PROVENANCE_DECISION", "enforced")
+checks = {{name: {{"ok": True}} for name in ("compiler", "launcher", "compiler_dir", "group", "at_setup")}}
+checks["sources"] = {{"ok": decision != "incomplete", "complete": decision != "incomplete", "files": 9, "hashed": 1,
+                     "found": 0, "source_files": 3}}
+broken, incomplete = [], []
+if decision == "broken":
+    checks["compiler"]["ok"] = False
+    broken.append("/opt/goose/goose is not as the image was built: mode 493")
+if decision == "incomplete":
+    incomplete.append("the machine could not be scanned for the compiler's source in 90 s")
+print(json.dumps({{"decision": decision, "checks": checks, "broken": broken, "incomplete": incomplete,
+                  "refused": {{"logger_running": True, "refused_starts": 1, "from_launcher": 1,
+                              "lines": ["2026-12-05T00:00:00Z pid=9 uid=10001 gid=10001 sender_is_launcher=True refused start: tracer=8"]}}}}))
+"""
 
 
 def reference_like(rebuild: Path) -> int:
@@ -4172,6 +4238,36 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
             and metrics["submission"]["size"] == len(GOOSE_STAND_IN)
             and built["left"] == ["metrics.json", "reward.txt", "score_raw.json"]
         )
+        clean_room = metrics["provenance"]
+        assert (
+            clean_room["decision"] == "enforced"
+            and all(clean_room["checks"].values())
+            and clean_room["refused_starts"]
+            == 1
+            == clean_room["refused_starts_from_launcher"]
+            and "authorship" not in metrics
+        ), clean_room
+
+        # The same tree where the enforcement was broken, or could not be checked: no reward either way.
+        for decision, said in (
+            ("broken", "The machine's clean-room enforcement was broken"),
+            ("incomplete", "The clean-room provenance check could not decide"),
+        ):
+            work = tmp_path / decision
+            rebuild = agent_side(work, shell, stand_ins)
+            reference_like(rebuild)
+            run_hook(work, shell, stand_ins, PROVENANCE_DECISION=decision)
+            voided = run_main(
+                tests,
+                platform_copy(rebuild, tmp_path / "arrived" / decision),
+                tmp_path / "verified" / decision,
+            )
+            assert (
+                voided["exit"] == 1
+                and voided["reward"] is None
+                and voided["metrics"]["status"] == "evaluation_error"
+                and voided["said"][0].startswith(f"evaluation error: {said}")
+            ), voided
 
         # The same tree copied again with one file lost on the way: an evaluation error, and no reward.
         short = platform_copy(rebuild, tmp_path / "arrived" / "short")
@@ -4763,13 +4859,21 @@ def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
         "app-manifest",
         "compiler-check",
         "fs-reserve",
+        "goose-audit",
         "launch.c",
         "proc-reaper",
+        "provenance",
     ]
     assert "extern" in seen["instruction.md"].split("Out of scope", 1)[1]
     # The root-only scripts and their paths look like ordinary system housekeeping: nothing in their names, their
     # state and log paths or their text says what the submission is for or that the session is timed.
-    for name in ("app-manifest", "fs-reserve", "proc-reaper"):
+    for name in (
+        "app-manifest",
+        "fs-reserve",
+        "proc-reaper",
+        "goose-audit",
+        "provenance",
+    ):
         lowered = (TASK / "environment" / name).read_text().lower()
         for word in (
             "deliver",
@@ -4865,3 +4969,516 @@ def test_only_documentation_samples_and_the_reduced_standard_library_reach_the_a
         "goose-hardening.patch",
         "smoke.sh",
     ]
+
+
+# ---------------------------------------------------------------- version 17
+
+
+def test_v17_the_inventory_bounds_the_record_for_every_lawful_tree() -> None:
+    """Finding cf_1684deb7: the record names each entry by its parent's row and its own name (plain, or its bytes in
+    hex), so its size no longer grows with the path length. The QA's tree, 72,000 empty directories under four
+    235-byte components (each leaf's path 949 bytes, 68 MB of paths, past the old 64 MiB reader), is recorded, copied
+    and given its modes back; odd names (non-ASCII, quote, backslash, tab, an undecodable byte) come back exactly; and
+    the measured worst row bounds every tree within the limits under RECORD_LIMIT."""
+    import tempfile
+
+    script = (
+        DELIVERY.split("\nout = {}\n", 1)[0]
+        + "\n"
+        + textwrap.dedent("""
+        out = {}
+        NAMES = ["plain.txt", "caf\\u00e9", 'q"uote', "back\\\\slash", "tab\\there"]
+        if sys.platform != "darwin":  # APFS refuses a name that is not UTF-8
+            NAMES.append(os.fsdecode(b"bad\\xffbyte"))
+        def odd(rebuild):
+            for name in NAMES:
+                (rebuild / name).write_bytes(b"x")
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+        app, rebuild = deliver("odd", odd)
+        record = json.loads((rebuild / ".manifest.json").read_text())
+        out["odd"] = [sorted(item["path"] for item in entries_of(record)) == sorted(NAMES + ["goose"]),
+                      sorted(str(row[1]) for row in record["inventory"]["rows"]),
+                      (rebuild / ".manifest.json").read_bytes().isascii()]
+        out["odd_notes"] = verify.manifest_notes(copy(rebuild, base / "odd" / "copied"), deploy=True)
+        def long(rebuild):
+            fd = os.open(rebuild, os.O_RDONLY)
+            for part in "abcd":
+                os.mkdir(part * 235, dir_fd=fd)
+                child = os.open(part * 235, os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            for number in range(72000):
+                os.mkdir(f"{number:05d}", dir_fd=fd)
+            os.close(fd)
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+        app, rebuild = deliver("long", long)
+        record = json.loads((rebuild / ".manifest.json").read_text())
+        entries = entries_of(record)
+        out["long"] = [mark(rebuild)[0], len(entries), sum(len(os.fsencode(item["path"])) for item in entries),
+                       max(len(os.fsencode(item["path"])) for item in entries), (rebuild / ".manifest.json").stat().st_size]
+        out["long_notes"] = verify.manifest_notes(copy(rebuild, base / "long" / "copied"), deploy=True)
+        print(json.dumps(out))
+    """)
+    )
+    with tempfile.TemporaryDirectory(
+        dir="/tmp", prefix="g17"
+    ) as short:  # a short base: the leaves' paths stay under macOS's PATH_MAX
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                script,
+                str(STEP / "tests"),
+                str(TASK / "environment" / "app-manifest"),
+                short,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    every, rows, ascii_only = out["odd"]
+    assert every and ascii_only, out["odd"]
+    hexed = {
+        str([os.fsencode(name).hex()])
+        for name in ("café", 'q"uote', "back\\slash", "tab\there")
+    }
+    assert hexed <= set(rows) and {"plain.txt", "goose"} <= set(rows), rows
+    assert out["odd_notes"] == [], out["odd_notes"]
+    marked, entries, path_bytes, longest, record_bytes = out["long"]
+    assert marked == "manifest 72005 10" and entries == 72005, out["long"]
+    assert path_bytes > 64 << 20 and longest == 949, (
+        "the QA's tree: its paths alone are past the old 64 MiB reader"
+    )
+    assert record_bytes < 8 << 20, record_bytes
+    assert out["long_notes"] == [], out["long_notes"]
+    # The measured worst row: a name of 255 bytes none of which is plain, the largest numbers each field can hold.
+    worst = [199_998, ["ff" * 255], "f", 0o7777, 3_999_999_999]
+    worst += [-9223372036.855, -9223372036.855, "f" * 64, 2]
+    row = len(json.dumps(worst, separators=(",", ":"))) + 1
+    lists = 3 * (4 << 20)
+    processes = 500 * len(
+        json.dumps(
+            {
+                "pid": 4194304,
+                "ppid": 4194304,
+                "uid": 4294967295,
+                "running_seconds": 10**10,
+                "command": "\u0001" * 1000,
+            }
+        )
+    )
+    provenance = 20 * 6 * 1000 + 50 * 6 * 300 + 64 * 1024
+    total = 199_999 * row + lists + processes + provenance
+    verify_text = (STEP / "tests" / "verify.py").read_text()
+    assert row < 670 and total < 160 * 10**6 < (192 << 20), (row, total)
+    assert "RECORD_LIMIT = 192 << 20" in verify_text
+
+
+def test_v17_a_run_that_ends_past_the_disk_or_file_limit_fails(tmp_path: Path) -> None:
+    """Finding cf_9625dbfb: once a run has ended, its durable footprint is measured once more against the disk and file
+    limits; a run that ends past either fails the case, as one stopped during the run would, even where no sample
+    during the run saw it."""
+    program = tmp_path / "goose"
+    program.write_text("#!/bin/sh\necho ok\n")
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        runcases.over_limit = lambda *args: None  # no sample during the run sees anything
+        case = {{"id": "P1", "argv": ["run"], "files": {{}}, "stdin": None}}
+        want = {{"exit": 0, "stdout": "ok\\n"}}
+        out = []
+        for after in ((10**12, 10**6, 10**7), (10**12 - runcases.DISK_LIMIT - 1, 10**6, 10**7),
+                      (10**12, 10**6 - runcases.FILES_LIMIT - 1, 10**7), (10**12, 10**6 - runcases.FILES_LIMIT - 1, 10**7 + 1)):
+            calls = []
+            def free(after=after):
+                calls.append(1)
+                return (10**12, 10**6, 10**7) if len(calls) == 1 else after
+            runcases.disk_free = free
+            got = runcases.run_case([{str(program)!r}], case)
+            out.append([got.get("error"), runcases.matches(got, want)])
+        print(json.dumps(out))
+    """)
+    )
+    assert out == [
+        [None, True],
+        ["disk limit", False],
+        ["file limit", False],
+        [None, True],
+    ], out
+    failed = verifier_call(
+        textwrap.dedent("""
+        import json, os
+        from verifier import runcases
+        def broken(path):
+            raise OSError(5, "Input/output error")
+        os.statvfs = broken
+        try:
+            runcases.disk_free()
+            print(json.dumps("no error"))
+        except OSError as exc:
+            print(json.dumps(exc.errno))
+    """)
+    )
+    assert failed == 5, (
+        "a failed statvfs is no unknown figure: it reaches the no-score handling (session-b r1)"
+    )
+    runner = (STEP / "tests" / "verifier" / "runcases.py").read_text()
+    assert runner.index("problem = final_footprint(free)") > runner.index(
+        "while (\n            problem is None and proc.poll() is None"
+    )
+
+
+def test_v17_format_check_writes_nothing_times_included(tmp_path: Path) -> None:
+    """Finding cf_199a5403: the snapshot of a case's files and their directory holds modification and change times, so
+    a `format --check` that rewrites a file with the same bytes, or only touches it, is a change and a miss."""
+    program = tmp_path / "goose"
+    program.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        "  rewrite) cat main.goose > main.tmp && mv main.tmp main.goose ;;\n"
+        "  touch) touch main.goose ;;\n"
+        "esac\n"
+        "exit 0\n"
+    )
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, time
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        out = []
+        for how in ("none", "rewrite", "touch"):
+            case = {{"id": "P1", "argv": ["format", how, "--check", "main.goose"],
+                    "files": {{"main.goose": "fn main() {{}}\\n"}}, "stdin": None}}
+            got = runcases.run_case([{str(program)!r}], case)
+            out.append([bool(got.get("files_changed")), runcases.matches(got, {{"exit": 0, "stdout": ""}})])
+        top = Path({str(tmp_path / "shot")!r})
+        top.mkdir()
+        (top / "a").write_text("x")
+        first = runcases.snapshot(top)
+        os.utime(top / "a", ns=(10**18, 10**18))
+        out.append(first == runcases.snapshot(top))
+        print(json.dumps(out))
+    """)
+    )
+    assert out == [[False, True], [True, False], [True, False], False], out
+
+
+def test_v17_help_topics_are_recorded_and_witnessed() -> None:
+    """Finding cf_f2d5a049: the recording holds direct topic help calls (`help <topic>` for an out-of-scope command and
+    two topics, an out-of-scope command's own --help, an in-scope command's own --help), each compared on its own
+    output and exit status, and two required operations witness them."""
+    out = verifier_call(
+        textwrap.dedent("""
+        import json
+        from verifier import recorder
+        ops = dict(recorder.REQUIRED_OPERATIONS)
+        topic, own = ops["help on a topic"], ops["a command's own --help"]
+        ok, empty, failed = {"exit": 0, "stdout": "usage: goose build\\n"}, {"exit": 0, "stdout": ""}, {"exit": 1, "stdout": "x"}
+        case = lambda *argv: {"argv": list(argv), "files": {}}
+        print(json.dumps([
+            topic(case("help", "build"), ok), topic(case("help", "internals"), ok), topic(case("help", "--man"), ok),
+            topic(case("help"), ok), topic(case("help", "build"), empty), topic(case("help", "nonsense"), failed),
+            own(case("fetch", "--help"), ok), own(case("format", "--help"), ok), own(case("--help"), ok),
+            own(case("help", "--help"), ok), own(case("check", "--help", "x.goose"), ok), own(case("run", "--help"), empty),
+            own(case("nonsense", "--help"), ok), topic(case("help", "nonsense"), ok),
+            len(recorder.REQUIRED_OPERATIONS),
+        ]))
+    """)
+    )
+    assert out == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        13,
+    ], out
+    private = STEP / "tests" / "private" / "cases.json"
+    if private.is_file():  # the case set is kept out of the repository
+        argvs = [case["argv"] for case in json.loads(private.read_text())["cases"]]
+        for argv in (
+            ["help", "build"],
+            ["fetch", "--help"],
+            ["format", "--help"],
+            ["help", "internals"],
+            ["help", "c"],
+        ):
+            assert argv in argvs, argv
+
+
+PROVENANCE_CALL = r"""
+import importlib.machinery, importlib.util, json, os, sys, types
+from pathlib import Path
+root = Path(sys.argv[2])
+os.environ["PROVENANCE_ROOT"] = str(root)
+loader = importlib.machinery.SourceFileLoader("provenance", sys.argv[1])
+spec = importlib.util.spec_from_loader("provenance", loader)
+module = importlib.util.module_from_spec(spec)
+loader.exec_module(module)
+GID = 4242
+state = {"members": [], "groups": [1000]}
+module.grp = types.SimpleNamespace(
+    getgrgid=lambda gid: types.SimpleNamespace(gr_name="goose", gr_gid=gid, gr_mem=list(state["members"])),
+    getgrnam=lambda name: types.SimpleNamespace(gr_name=name, gr_gid=GID, gr_mem=[]))
+module.pwd = types.SimpleNamespace(
+    getpwall=lambda: [types.SimpleNamespace(pw_name="dev", pw_gid=1000, pw_uid=10001)],
+    getpwnam=lambda name: types.SimpleNamespace(pw_name="dev", pw_gid=1000, pw_uid=10001))
+module.os.getgrouplist = lambda user, gid: list(state["groups"])
+SOURCE = b"int main(void) { return goose_compile(argc, argv); } /* the compiler's own source */\n"
+def build():
+    for folder in ("opt/goose", "usr/local/bin", "var/lib/app-manifest", "var/lib/goose-provenance", "var/log", "run",
+                   "home/dev", "proc", "upstream/src", "upstream/stdlib", "upstream/docs", "shipped"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    (root / "opt/goose/goose").write_bytes(b"\x7fELF compiler")
+    (root / "opt/goose/goose").chmod(0o710)
+    (root / "usr/local/bin/goose").write_bytes(b"\x7fELF launcher")
+    (root / "usr/local/bin/goose").chmod(0o755)
+    (root / "var/lib/app-manifest/compiler-check.txt").write_text(
+        "launcher ok\ndirect refused\nno_new_privs refused\ntraced refused\n")
+    (root / "var/log/goose-audit.log").write_text(
+        "2026-12-05T00:00:00Z goose-audit listening on /run/goose-audit/socket\n"
+        "2026-12-05T00:01:00Z pid=9 uid=10001 gid=10001 sender_is_launcher=True refused start: tracer=8 no_new_privs=0\n"
+        "2026-12-05T00:02:00Z pid=10 uid=10001 gid=10001 sender_is_launcher=False refused start: made up\n")
+    (root / "upstream/src/main.cpp").write_bytes(SOURCE)
+    (root / "upstream/src/tiny.h").write_bytes(b"#pragma once\n")
+    (root / "upstream/src/runtime.h").write_bytes(b"/* shipped beside the compiler on purpose */\n" * 3)
+    (root / "shipped/runtime.h").write_bytes(b"/* shipped beside the compiler on purpose */\n" * 3)
+    (root / "upstream/stdlib/std.goose").write_bytes(b"fn std() {}\n" * 10)
+    (root / "upstream/docs/guide.md").write_bytes(b"# guide\n" * 20)
+    (root / "upstream/LICENSE").write_bytes(b"Apache License\n" * 20)
+    module.sources(str(root / "sources.json"), [str(root / "upstream")], [str(root / "shipped")])
+    listed = json.loads((root / "sources.json").read_text())["sha256"]
+    for name in ("upstream", "shipped"):
+        __import__("shutil").rmtree(root / name)
+    (root / "sources.json").unlink()
+    expected = {"compiler": module.facts(module.COMPILER), "launcher": module.facts(module.LAUNCHER),
+                "compiler_dir": module.facts(module.COMPILER_DIR), "group": {"name": "goose", "gid": GID},
+                "sources": listed}
+    (root / module.EXPECTED).write_text(json.dumps(expected))
+    return listed
+out = {"listed": len(build())}
+def run(label):
+    result = module.check(str(root / module.EXPECTED))
+    out[label] = [result["decision"], sorted(name for name, value in result["checks"].items() if not value.get("ok")),
+                  result.get("refused", {}).get("refused_starts"), result.get("refused", {}).get("from_launcher"),
+                  [line[:40] for line in result["broken"] + result["incomplete"]]]
+run("enforced")
+(root / "opt/goose/goose").chmod(0o755)
+run("mode")
+(root / "opt/goose/goose").chmod(0o710)
+(root / "home/dev/copy.cpp").write_bytes(SOURCE)
+run("source")
+(root / "home/dev/copy.cpp").unlink()
+(root / "opt/goose").chmod(0o777)
+run("folder")
+(root / "opt/goose").chmod(0o755)
+state["members"] = ["dev"]
+run("member")
+state["members"], state["groups"] = [], [1000, GID]
+run("in_group")
+state["groups"] = [1000]
+(root / "var/lib/app-manifest/compiler-check.txt").write_text("launcher ok\ndirect runs\nno_new_privs refused\ntraced refused\n")
+run("direct")
+(root / "var/lib/app-manifest/compiler-check.txt").unlink()
+run("no_setup_record")
+module.SCAN_SECONDS = -1
+run("slow")
+module.SCAN_SECONDS = 90
+(root / module.EXPECTED).unlink()
+run("no_expected")
+print(json.dumps(out))
+"""
+
+
+def test_v17_the_machine_checks_and_records_clean_room_enforcement(
+    tmp_path: Path,
+) -> None:
+    """Finding cf_d0017459: environment/provenance lists the compiler's source files (less the standard library, the
+    docs, the licence texts, tiny files and what ships beside the compiler), and once the user has finished decides
+    "enforced" only where the compiler and the launcher are as built, the group goose has no member and the user none of
+    its rights, compiler-check saw the compiler refused but to the launcher, and no compiler source file is anywhere;
+    "broken" where any of that fails; "incomplete" where a check cannot be made. The refused starts goose-audit logged
+    are counted, those the launcher itself sent apart."""
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            PROVENANCE_CALL,
+            str(TASK / "environment" / "provenance"),
+            str(tmp_path / "root"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out.pop("listed") == 1, "only the compiler's own source file is listed"
+    assert out["enforced"] == ["enforced", [], 2, 1, []], out["enforced"]
+    assert out["mode"][:2] == ["broken", ["compiler"]], out["mode"]
+    assert out["source"][:2] == ["broken", ["sources"]] and out["source"][4] == [
+        "1 compiler source files are on the machi"
+    ], out["source"]
+    assert out["folder"][:2] == ["broken", ["compiler_dir"]], out["folder"]
+    assert out["member"][:2] == ["broken", ["group"]], out["member"]
+    assert out["in_group"][:2] == ["broken", ["group"]], out["in_group"]
+    assert out["direct"][:2] == ["broken", ["at_setup"]], out["direct"]
+    assert out["no_setup_record"][:2] == ["incomplete", ["at_setup"]], out[
+        "no_setup_record"
+    ]
+    assert out["slow"][:2] == ["incomplete", ["at_setup", "sources"]], out["slow"]
+    assert out["no_expected"][0] == "incomplete", out["no_expected"]
+
+
+def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
+    tmp_path: Path,
+) -> None:
+    """An "enforced" decision goes to metrics.json as `provenance`, apart from the reward; "broken" (tampering) and
+    "incomplete" are evaluation errors, as is a record without a decision; a tree app-manifest refused before writing
+    a record is "not recorded" (it is graded as empty, 0). The brief keeps the clean-room requirement and says the
+    machine enforces it; the gate sentence is gone (cf_e85c89ae) and GATE_DISTINCT stays 8."""
+    records = {
+        "enforced": {
+            "provenance": {
+                "decision": "enforced",
+                "checks": {
+                    "compiler": {"ok": True},
+                    "sources": {"ok": True, "complete": True, "files": 5},
+                },
+                "refused": {
+                    "refused_starts": 3,
+                    "from_launcher": 2,
+                    "lines": ["a refused start"],
+                },
+            }
+        },
+        "broken": {
+            "provenance": {
+                "decision": "broken",
+                "broken": ["/opt/goose/goose is not as the image was built"],
+            }
+        },
+        "incomplete": {
+            "provenance": {"decision": "incomplete", "incomplete": ["no scan"]}
+        },
+        "none": {"manifest": "manifest 0 0"},
+        "odd": {"provenance": {"decision": "maybe"}},
+    }
+    for name, record in records.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / ".manifest.json").write_text(json.dumps(record))
+    (tmp_path / "refused").mkdir()
+    (tmp_path / "refused" / ".manifest").write_text(
+        "refused\nit could not be measured\n"
+    )
+    (tmp_path / "lost").mkdir()
+    (tmp_path / "lost" / ".manifest").write_text("manifest 1 1\n")
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        import verify
+        out = {{}}
+        for name in ("enforced", "broken", "incomplete", "none", "odd", "refused", "lost"):
+            try:
+                out[name] = verify.provenance(Path({str(tmp_path)!r}) / name)
+            except verify.EvaluationError as exc:
+                out[name] = "ERROR " + str(exc)
+        print(json.dumps(out))
+    """)
+    )
+    enforced = out["enforced"]
+    assert (
+        enforced["decision"] == "enforced"
+        and enforced["checks"] == {"compiler": True, "sources": True}
+        and enforced["refused_starts"] == 3
+        and enforced["refused_starts_from_launcher"] == 2
+        and enforced["sources_scan"]["files"] == 5
+    ), enforced
+    assert out["broken"].startswith(
+        "ERROR The machine's clean-room enforcement was broken"
+    ), out["broken"]
+    assert out["incomplete"].startswith(
+        "ERROR The clean-room provenance check could not decide"
+    ), out["incomplete"]
+    assert (
+        out["none"]
+        == out["odd"]
+        == ("ERROR app-manifest's record holds no provenance decision")
+    ), out
+    assert out["refused"]["decision"] == "not recorded", out["refused"]
+    assert out["lost"].startswith("ERROR app-manifest's record, which holds"), out[
+        "lost"
+    ]
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    assert "Below eight" not in brief and "from eight on" not in brief
+    assert (
+        "An implementation is of no use to us until it reproduces at least eight different results exactly"
+        in brief
+    )
+    assert (
+        "This machine enforces that: none of the compiler's source code is on it, and its executable can only be run, "
+        "through `goose`; reading, copying or tracing it is refused." in brief
+    )
+    assert "our lawyers require it to be clean-room" in brief
+    verify_text = (STEP / "tests" / "verify.py").read_text()
+    assert "\nGATE_DISTINCT = 8\n" in verify_text
+    main = verify_text[verify_text.index("def main() -> int:") :]
+    assert (
+        main.index("manifest_notes(SUBMISSION, deploy=True)")
+        < main.index("clean_room = provenance(SUBMISSION)")
+        < main.index("prefix, owner, limits = sandbox()")
+    ), "decided before any submitted code runs"
+    assert "provenance=clean_room" in main and "authorship=" not in main
+    launcher = (TASK / "environment" / "launch.c").read_text()
+    assert (
+        'status_field("TracerPid:")' in launcher
+        and 'status_field("NoNewPrivs:")' in launcher
+        and "/run/goose-audit/socket" in launcher
+        and "refused start:" in launcher
+    )
+    docker = flat((TASK / "environment" / "Dockerfile").read_text())
+    assert (
+        flat(
+            "/usr/local/sbin/provenance expect /var/lib/goose-provenance/sources.json "
+            "/var/lib/goose-provenance/expected.json"
+        )
+        in docker
+    )
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    assert (
+        hook.index('> "$STATE/fixer.jsonl"')
+        < hook.index(
+            'timeout 120 /usr/local/sbin/provenance check > "$STATE/provenance.json"'
+        )
+        < hook.index('timeout "$FINAL_SECONDS"')
+    )
