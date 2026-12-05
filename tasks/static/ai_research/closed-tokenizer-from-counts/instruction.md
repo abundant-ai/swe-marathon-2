@@ -97,10 +97,8 @@ wrong count for us. Long requests and sessions matter most to us: we weigh our t
 sessions 18%) and, within a kind, by length: short requests (up to 64 tokens) 15%, medium ones
 (65 to 499) 30% and long ones (500 or more) 55%, sessions being medium (35%) or long (65%); within
 a kind and length every request weighs the same. We already have v1, and with v2's framing it
-counts some requests exactly by chance, mostly short ones; a counter is of use to us only beyond
-that. One whose exact counts come to 3.5% of that weighted traffic or less, a little above where
-v1 under any framing stops, is worth nothing to us; past that point every further exact count is
-worth its weight. Production requests are bigger
+counts some requests exactly by chance, mostly short ones; a counter is of use to us only where
+it does clearly better than that. Production requests are bigger
 than the endpoint accepts in one call: the largest run to 24,592 code points, 7,861 tokens and 24
 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of

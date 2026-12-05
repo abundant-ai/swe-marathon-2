@@ -663,12 +663,33 @@ def protect_self():
         return False
 
 
+SUBREAPER = False  # set once this program is the subreaper of every process it starts
+
+
 def become_subreaper():
     """Orphaned processes of the counter come back to this program, which reaps them."""
+    global SUBREAPER
     try:
-        return ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+        SUBREAPER = ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
     except (OSError, AttributeError):
-        return False
+        SUBREAPER = False
+    return SUBREAPER
+
+
+def no_children():
+    """Whether this program has no child left, ended or not. Once a batch's first process has
+    ended, every process of the batch still running descends from a child of this program (the
+    subreaper takes in every orphan), so no child left means every process of the batch has
+    ended: the moment of that call is when the batch is known to have ended, whatever a list of
+    the account's processes would take."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        if pid == 0:
+            return False
+        # a child that had ended is reaped now; look again
 
 
 def reap():
@@ -1394,38 +1415,47 @@ def finish_batch(proc, uid, started, watch):
     or the watch stopped it, or WALL_SECONDS have passed since it started (then every process of
     the batch is killed). `started` is on the monotonic clock.
 
-    Returns (status, lost). status is the first process's exit status, or "timeout" (or "timeout;
-    not reaped"). A batch times out only when its first process was still running at the wall,
-    or when a complete list of the account's processes, begun at or after the wall, shows one
-    still running. A list that keeps failing (READ_TRIES tries) or hangs ends the batch with
-    status "lost" and lost saying why: a batch whose end could not be seen is not judged, and
-    is never taken to have run out of time."""
+    Returns (status, lost, seen_end). status is the first process's exit status, or "timeout"
+    (or "timeout; not reaped"). A batch times out only when its first process was still running
+    at the wall, or when a complete list of the account's processes, begun at or after the wall,
+    shows one still running. A list that keeps failing (READ_TRIES tries) or hangs ends the
+    batch with status "lost" and lost saying why: a batch whose end could not be seen is not
+    judged, and is never taken to have run out of time. seen_end is the monotonic time by which
+    every process of the batch is known to have ended (this program, the subreaper, had no child
+    left, or a complete list had just shown no process), for a batch that ended by itself; None
+    otherwise."""
     try:
         status = proc.wait(timeout=max(0.0, started + WALL_SECONDS - time.monotonic()))
     except subprocess.TimeoutExpired:
         status = None
     while status is not None and watch.reason is None:
         reap()  # processes of the batch that ended under this program are not left as zombies
+        if SUBREAPER and no_children():
+            return status, None, time.monotonic()
         begun = time.monotonic()
         try:
             alive = bool(steady(lambda: tasks_of(uid, strict=True)))
         except Unreadable as exc:
             kill_batch(proc, uid)
-            return "lost", (
-                f"the account's processes could not be listed after the batch's first process "
-                f"ended ({exc}), so the batch's end could not be seen"
-            )[:500]
+            return (
+                "lost",
+                (
+                    f"the account's processes could not be listed after the batch's first "
+                    f"process ended ({exc}), so the batch's end could not be seen"
+                )[:500],
+                None,
+            )
         if not alive:
-            return status, None
+            return status, None, time.monotonic()
         if begun - started >= WALL_SECONDS:
             status = None
             break
         time.sleep(0.05)
     if status is not None:
-        return status, None
+        return status, None, None
     if not kill_batch(proc, uid):
-        return "timeout; not reaped", None
-    return "timeout", None
+        return "timeout; not reaped", None, None
+    return "timeout", None, None
 
 
 # The last stage of the launch chain, already the account's: it marks its report descriptor
@@ -1580,17 +1610,18 @@ def run_batch(k, requests, uid, gid):
             )
             timer.daemon = True
             timer.start()
-            status, unseen = finish_batch(proc, uid, started, watch)
+            status, unseen, seen_end = finish_batch(proc, uid, started, watch)
             ended = time.monotonic()
             with lock:
-                if ended <= started + WALL_SECONDS:  # every process ended by the wall
-                    wall["ended"] = ended
+                # every process was seen gone by the wall: the batch ended in time
+                if seen_end is not None and seen_end <= started + WALL_SECONDS:
+                    wall["ended"] = seen_end
                     wall.pop("cut", None)
             if "ended" in wall:
                 timer.cancel()
             else:
                 timer.join(READ_BOUND + 1)
-            seconds = round(ended - started, 2)
+            seconds = round((seen_end or ended) - started, 2)
             watch.done.set()
             watch.join(WATCH_JOIN_SECONDS)
     finally:
@@ -1618,14 +1649,32 @@ def run_batch(k, requests, uid, gid):
             f"batch {k}: ran past its 240 s, and the output's length at the 240 s could not be "
             f"taken ({wall.get('error')!r})"[:300]
         )
+    # What is read: the whole output when the batch was seen to end by itself before its wall;
+    # otherwise its length at the stop (the watch's, or the wall's), lines with a line end only.
+    # A batch that ended by itself but was seen gone only after the wall, with nothing printed
+    # since the wall, is read whole when that gives the same counts as the stop's reading; when
+    # the two differ (a last count without a line end) whether it ended in time is not known,
+    # and the run is not judged rather than the count dropped or kept on a guess.
+    stopped = watch.reason is not None or seen_end is None
     cuts = [c for c in (wall.get("cut"), watch.cut) if c is not None]
-    limit = (
-        min(cuts) if cuts else None
-    )  # what was printed by the batch's stop, if it was stopped
+    limit = min(cuts) if cuts else None
     try:
         got = bounded(
             lambda: read_counts(out_path, len(requests), limit), OUTPUT_READ_SECONDS
         )
+        if limit is not None and not stopped:
+            grew = os.lstat(out_path).st_size > limit
+            whole = bounded(
+                lambda: read_counts(out_path, len(requests)), OUTPUT_READ_SECONDS
+            )
+            if not grew and whole != got:
+                raise Lost(
+                    f"batch {k}: it ended by itself, but was seen gone only after its 240 s, "
+                    f"and its last count has no line end, so whether it ended in time is not "
+                    f"known"
+                )
+            if not grew:
+                got = whole
     except (OSError, Unreadable) as exc:
         raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
     deadline = time.monotonic() + CLEANUP_SECONDS

@@ -154,8 +154,9 @@ group inferred over v1's vocabulary already scores 0.002-0.009, and every rule 0
 also zeroes a counter whose weighted exact share is at or below 3.5% (for example exact on every
 short English prose and short chat request and on nothing else, W 0.030); its raw exact share is
 still recorded in `score_raw.json`. The brief states the weights, the length classes (short up
-to 64 tokens, medium 65 to 499, long 500 or more) and this level (3.5% of the weighted traffic, a
-little above where v1 under any framing stops). W and the reward are worked out exactly in
+to 64 tokens, medium 65 to 499, long 500 or more) and that v1 under v2's framing, which counts
+some requests exactly by chance, is of no use; it does not state the floor or the reward's
+shape. W and the reward are worked out exactly in
 rationals and written with every digit, so any W above the floor gives a reward above 0; there is no threshold
 on the number of exact requests. The gradient comes from the share of exact requests per kind and
 length class: a counter that is exact on some kinds, or on short and medium requests only, earns
@@ -308,7 +309,12 @@ reward out again from the file.
    240 s by a timer, or by the watch before it kills; a line that length cuts has no count, and
    an output whose length cannot be taken leaves the run unjudged), so a line printed after the
    stop earns nothing even when the kill comes later or the processes end before the checker
-   sees them; a line holds a count when, trimmed of spaces, tabs and a CR
+   sees them. A batch counts as ended in time when every process of it is known to have ended
+   before its 240 s: the checker, which takes in every orphan as the subreaper, has no child
+   left once the first process has ended, or a complete list shows none. One that ended by
+   itself but was seen gone only after the 240 s is read whole when nothing was printed after
+   them and the whole and stopped readings agree, and is left unjudged when they differ (a last
+   count without a line end); a line holds a count when, trimmed of spaces, tabs and a CR
    (no other control character), it is 1 to 12 decimal digits; lines of only spaces, tabs and CRs
    after the line for the last request are ignored, anything else there voids the batch. An
    output file the checker cannot open or read to its end in time leaves the run unjudged. What
@@ -349,7 +355,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 277 checks pass, sample gates (the floor against every v1-fallback counter, the honest mid-tier above it), the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the read-only copy, the room before a batch, the batch's memory at exactly 3 GiB and 1 kB past it while the checker's own memory moves, the byte and name limits each at and one past their figure, the start of the 240 s at the launch chain's report (a slow chain and a real counter), the bounded steps after a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 279 checks pass, sample gates (the floor against every v1-fallback counter, the honest mid-tier above it), the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the read-only copy, the room before a batch, the batch's memory at exactly 3 GiB and 1 kB past it while the checker's own memory moves, the byte and name limits each at and one past their figure, the start of the 240 s at the launch chain's report (a slow chain and a real counter), the bounded steps after a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -1169,3 +1175,24 @@ Nothing a counter has to do changes; the brief now states the weighting it is sc
   real last stage, a slow chain, one that ends, one that stalls, a counter that cannot be
   started and a script without `#!`; the first W above the floor; the declared sample and its
   expected counts).
+
+### 2026-12-05 (third round, fifteenth version)
+
+The platform's source audit of the fourteenth version raised two points; both are fixed here
+(this version is committed but was not uploaded in this round).
+- **A batch that ended in time could be read as stopped.** A counter that printed every count,
+  the last without a line end, and ended just before its 240 s was seen gone only by a list of
+  processes that finished after the 240 s, so the reading for a stopped run dropped its last
+  count. When a batch is known to have ended is now taken from the processes' lives: once its
+  first process has ended, this program (the subreaper, which takes in every orphan) having no
+  child left means every process has ended, at that moment, however long a list would take. A
+  batch that ended by itself but was seen gone only after its 240 s is read whole when nothing
+  was printed after them and the whole and stopped readings agree, and is left unjudged when
+  they differ, rather than the count being dropped or kept on a guess.
+- **The brief gave the reward's mechanics** (the level below which a counter earns nothing and
+  that each further exact count is worth its weight). It now keeps the exact-count goal, the
+  traffic weights and the need to do clearly better than v1 under v2's framing, and leaves the
+  floor and the reward's shape to `task.toml`.
+- Checks run: `checks/dry_run.py` 279 of 279 (new: a real counter that prints its last count without a line
+  end and ends before a 3 s wall while the list of processes takes 2.5 s: read whole with the
+  subreaper's evidence, unjudged without it).

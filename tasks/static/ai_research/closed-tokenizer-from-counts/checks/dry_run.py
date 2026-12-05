@@ -2974,7 +2974,7 @@ def batch_end():
         )
         proc = Proc()
         watch = _types.SimpleNamespace(reason=None)
-        status, lost = v.finish_batch(proc, 5, t0, watch)
+        status, lost, _seen = v.finish_batch(proc, 5, t0, watch)
         took = time.monotonic() - t0
         v.os = os
         if case == "workers end":
@@ -3417,6 +3417,80 @@ def late_lines():
         cut == 6 and w2.lost and "length could not be read" in w2.lost,
         "a batch the watch stops is read to its output's length at the first stop; an output "
         "whose length cannot be read at the stop leaves the run unjudged",
+    )
+
+
+def timely_end():
+    """A batch whose processes all end before its wall is read whole, last count without a line
+    end included, however long the checker then takes to see it: the subreaper having no child
+    left is when the batch is known to have ended. Without that evidence (no subreaper) a list
+    that finishes only after the wall cannot tell, and the run is not judged rather than the last
+    count dropped or kept on a guess."""
+    import threading
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen, self.cut = None, None, {}, None
+            self.done = threading.Event()
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    results = {}
+    with tempfile.TemporaryDirectory() as d:
+        counter = Path(d) / "tokcount"
+        counter.write_text(
+            "#!/bin/sh\nread a; read b; read c\nsleep 1.5\nprintf '7\\n7\\n7'\n"
+        )
+        counter.chmod(0o755)
+        for case, subreaper in (("subreaper", True), ("no subreaper", False)):
+            v = load(
+                f"verify_timely_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+            )
+            v.WALL_SECONDS, v.LAUNCH_SECONDS = 3.0, 3.0
+            v.READ_PAUSE, v.READ_BOUND = 0.0, 5.0
+            v.Watch = W
+            v.SUBREAPER = subreaper
+
+            def slow_census(uid, strict=False):
+                time.sleep(2.5)  # a list that takes long enough to end after the wall
+                return []
+
+            v.tasks_of = slow_census
+            v.kill_user = lambda *a, **k: 0
+            v.remove_left_files = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: 0
+            v.LAUNCH_PYTHON = sys.executable
+            v.launch_command = lambda uid, gid, fd, v=v: v.exec_stage(fd, str(counter))
+            work = Path(d) / f"work-{case}"
+            (work / "run").mkdir(parents=True)
+            v.WORK = str(work)
+            try:
+                got, info = v.run_batch(
+                    0,
+                    [{"messages": [{"role": "user", "content": "x"}]}] * 3,
+                    os.getuid(),
+                    os.getgid(),
+                )
+                results[case] = (got, info["status"], info["output_read_to"])
+            except v.Lost as exc:
+                results[case] = ("lost", str(exc))
+    check(
+        results["subreaper"][:2] == ([7, 7, 7], 0),
+        f"a counter that ends before its wall with its last count lacking a line end, the "
+        f"checker's list of processes slow: read whole, every count kept ({results['subreaper']})",
+    )
+    check(
+        results["no subreaper"][0] == "lost"
+        and "whether it ended in time is not known" in results["no subreaper"][1],
+        "the same without the subreaper's evidence, the end seen only after the wall: the run is "
+        "not judged (the last count is neither dropped nor kept on a guess)",
     )
 
 
@@ -4188,6 +4262,7 @@ def main():
     batch_end()
     launch_clock()
     late_lines()
+    timely_end()
     cleanup_bounds()
     closed_places()
     room_unreadable()
