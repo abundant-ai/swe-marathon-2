@@ -2700,3 +2700,26 @@ has been measured.
   20-class task before it is frozen and the class statistics of those
   classes are collected in the rest of that task.
 - Baselines and the reference are being measured on CPU.
+
+### 2026-12-05 (seventy-second entry)
+
+Development stream with the 20-class first task, CPU, one seed (plasticity /
+retention / score; retention at the four reads):
+
+- reference without flips 0.600 / 0.151 / 0.301 (0.19, 0.15, 0.14, 0.13);
+  with flips 0.674 / 0.164 / 0.332 (0.20, 0.17, 0.15, 0.14).
+- random frozen features (no base phase) 0.698 / 0.083 / 0.241. Features
+  trained on the 20-class task now retain almost twice as much as random
+  ones; on the two-class start they retained less (0.121 against 0.134).
+- no_mask 0.655 / 0.127 / 0.288 (without flips); streaming LDA 0.219 /
+  0.178 / 0.198; never_frozen 0.820 / 0.000; UPGD-W 0.806 / 0.000.
+- plain Adam 0.523 / 0.000: 0.39 on the first task, 0.62 over the first ten
+  two-class tasks, 0.49 over the last ten. Loss of plasticity is present
+  and milder than on the earlier streams.
+- Flips adopted as the reference default (gain 0.031 on one seed, above the
+  0.02 taken as noise); the ablation is renamed `no_flip`. The other
+  variants are being re-measured with flips on, then the local checks run.
+- `instruction.md` and the resources README state 0.62, 0.49 and 0.00 for
+  plain Adam.
+- Version 20 packaged and uploaded; oracle trial queued on Modal. Agent
+  trials follow once the local checks pass.

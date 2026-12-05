@@ -25,8 +25,8 @@ training images of its classes, so every image is seen about 125 times. The
 first task is ten times as long and draws from 4,000 images. Task lengths
 vary by up to 30%. The whole stream is about 78,000 batches. On it the
 supplied Adam learner's validation accuracy on the classes it is being taught
-is about P_FIRST over the first ten two-class tasks and about P_LAST over the
-last ten, and its accuracy on earlier tasks is P_EARLIER at every read. That learner uses the starter
+is about 0.62 over the first ten two-class tasks and about 0.49 over the
+last ten, and its accuracy on earlier tasks is 0.00 at every read. That learner uses the starter
 network, which has two 5×5 convolutions with 16 channels, each followed by 2×2 max pooling, then
 two layers of 100 units and 100 outputs. `build_network` takes the activation
 and normalisation as arguments; the defaults are ReLU without normalisation.

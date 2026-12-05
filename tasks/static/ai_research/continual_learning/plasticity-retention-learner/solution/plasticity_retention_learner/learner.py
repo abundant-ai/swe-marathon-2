@@ -46,7 +46,7 @@ class Settings:
     shrinkage: float = 0.05
     mask_share: float = 0.5
     replay_weight: float = 1.0
-    flip: bool = False
+    flip: bool = True
 
 
 class Learner:

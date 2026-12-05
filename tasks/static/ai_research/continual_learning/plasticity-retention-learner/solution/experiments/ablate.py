@@ -31,7 +31,7 @@ CHANGES: dict[str, dict] = {
     "full": {},
     "no_mask": {"mask_share": 0.0},
     "full_mask": {"mask_share": 1.0},
-    "with_flip": {"flip": True},
+    "no_flip": {"flip": False},
     "no_replay": {"replay_batch": 0},
     "no_pull": {"pull_strength": 0.0},
     "no_warmup": {"warmup_batches": 0},
