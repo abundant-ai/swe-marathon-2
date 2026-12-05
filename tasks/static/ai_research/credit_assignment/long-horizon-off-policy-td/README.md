@@ -759,7 +759,7 @@ calibrated, and no built image has been inspected.
 - `task.toml` passes `OPENAI_API_KEY` as `${OPENAI_API_KEY:-}`, like the other
   tasks. Oddish injects the key for the judges. Without it the verifier exits 2
   and writes no reward.
-- Draft sweep profiles: `scripts/oddish/nop.yaml` and `agents.yaml` (Opus 5.5
+- Draft sweep profiles: `scripts/oddish/baseline.yaml` and `agents.yaml` (Opus 5.5
   and GPT-6.2 Astra at max effort).
 - All Q1 experiments go into one Oddish experiment,
   `swe-m2-q1-long-horizon-off-policy-td` (user decision, 2026-12-05). Both
@@ -774,4 +774,31 @@ calibrated, and no built image has been inspected.
 - No oracle yet. The judge golden-set base submission fails the contract
   (an update call exceeds the time limit), so it cannot serve as `solution/`
   without a faster learner.
+
+### 2026-12-05 — oracle reference solution
+
+- Added `solution/` for the Oddish oracle. `solve.sh` copies `solution/app` into `/app` and runs
+  its unit tests. Set `APP_DIR` to install elsewhere for a local test. `package.py` stages
+  `solution/` at the bundle root (oracle only; the agent image never sees it). `package.py --verify
+  --fixture oracle` grades it.
+- The learner is tree-backup(λ = 0.8) with two regimes:
+  - **Least squares (LSTD-TB)** in evaluation mode with d ≤ 2,560. The statistics come from a
+    forward-view recursion in per-episode feature coordinates, with an iterated-Tikhonov solve.
+  - **Constant-step TDC** otherwise, and in control.
+- Speed: the golden-set base needed dense d × d statistics and timed out on the contract. This one
+  processes 100k steps of one-hot key_door in about 6 s and solves at d = 2,560 in about 1.2 s on
+  one core.
+- Quick ladder, judges off: reward 0.25. Contract, stability, and control pass; tabular (30k steps
+  in the quick ladder) and accuracy fail. Locally, at 200k steps on the tabular case, it reaches
+  0.046 against 0.054 for reference LSTD. That still misses the 0.01 threshold, which is set for a
+  research-grade result.
+- The paper states what is proved:
+  - tabular convergence up to the solver's 4-step Tikhonov factor;
+  - the linear bound C = (1 − β²)^{−1/2} when β < 1;
+  - a trace bound;
+  - control as open.
+  It also says what is not proved: constant-step TDC.
+- `solution/app/formal/Claims.lean` holds the bound step as a Lean claim, uncompiled like the rest
+  of the Lean side.
+- `scripts/oddish/nop.yaml` is now `baseline.yaml` with oracle and nop trials.
 

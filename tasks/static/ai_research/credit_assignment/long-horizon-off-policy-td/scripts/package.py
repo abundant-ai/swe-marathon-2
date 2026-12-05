@@ -47,6 +47,7 @@ def stage(dest: Path) -> list[str]:
     dest.mkdir(parents=True)
     for name in ("task.toml", "instruction.md"):
         shutil.copy2(ROOT / name, dest / name)
+    shutil.copytree(ROOT / "solution", dest / "solution", ignore=IGNORE)  # oracle only; never in the agent image
     env = dest / "environment"
     env.mkdir()
     for name in ("Dockerfile", "pyproject.toml", "uv.lock"):
@@ -78,11 +79,12 @@ def stage(dest: Path) -> list[str]:
 
 
 def verify_bundle(dest: Path, fixture: str) -> int:
-    """Grade a fixture submission using only the bundle's verifier and library, in a fresh process."""
+    """Grade a fixture submission (or ``oracle``: the bundle's solution) with only the bundle's verifier and library."""
+    app = dest / "solution" / "app" if fixture == "oracle" else ROOT / "checks" / "fixtures" / fixture
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
         cmd = [sys.executable, "-I", "-B", str(dest / "tests" / "verify.py"), "--app",
-               str(ROOT / "checks" / "fixtures" / fixture), "--library", str(dest / "tests"),
+               str(app), "--library", str(dest / "tests"),
                "--private", str(dest / "tests" / "private"), "--output", str(out),
                "--scratch", str(Path(tmp) / "scratch"), "--sandbox-user", "", "--quick", "--no-judges", "--salt", "1"]
         status = subprocess.run(cmd, cwd=tmp, check=False).returncode

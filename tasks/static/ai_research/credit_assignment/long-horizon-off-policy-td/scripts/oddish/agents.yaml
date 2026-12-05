@@ -1,4 +1,4 @@
-# DRAFT, not yet run: needs the user's review before submission, and only after nop.yaml is green on the same version.
+# DRAFT, not yet run: needs the user's review before submission, and only after baseline.yaml is green on the same version.
 # CPU task, so the default Modal environment. Agent timeout is 72 h (task.toml) plus up to 6 h of grading.
 # Model ids come from `oddish models --json` (healthy on 2026-12-05).
 agents:

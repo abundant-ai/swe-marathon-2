@@ -1,0 +1,11 @@
+# DRAFT, not yet run: needs the user's review before submission.
+# Baselines for a new task version: the oracle (solution/solve.sh) must score above 0 and the
+# no-op agent exactly 0. Model trials in agents.yaml wait for both on the same version.
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td
+max_trial_attempts: 1
