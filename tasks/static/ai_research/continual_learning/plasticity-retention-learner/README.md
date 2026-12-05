@@ -2383,3 +2383,17 @@ version 16; `harbor check` and task rating.
 - Artifact page: added a card that describes the reference solution step
   by step, and the plain Adam and reference values under the plasticity
   and retention definitions.
+
+### 2026-12-05 (fifty-ninth entry)
+
+- Trial 70 (codex, gpt-6.2-sol, version 16, Modal) finished at 08:06 UTC,
+  45 minutes after it started, grading included. Every check passed.
+  Hidden streams (plasticity / retention / score / seconds): 0.938 / 0.172
+  / 0.401 / 141; 0.938 / 0.152 / 0.377 / 150; 0.935 / 0.171 / 0.399 / 152.
+  Reward 0.393, above the reference's 0.374. The source review lists
+  per-class feature means, counts, scatter and a calibration margin, all
+  classed as aggregates: the same family of method as the reference. The
+  agent used a small part of its 12 hours.
+- Trial 71 (claude-code, deepseek-v4.1-flash) is still running.
+- Artifact page: graded-runs table now has plasticity and retention
+  columns and the gpt-6.2-sol row.
