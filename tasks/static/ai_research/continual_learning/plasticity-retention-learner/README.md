@@ -2306,3 +2306,16 @@ of the fifty-first entry.
 Pending: oracle result; calibration result and the decision on the judge;
 agent trials (gpt-6.2-sol, deepseek-v4.1-flash) once the oracle passes;
 design sections of this README for version 15; Logfire traces.
+
+### 2026-12-05 (fifty-fourth entry)
+
+- Oracle trials 59 and 60 on version 15 and the retried judge calibration
+  trial all failed at start with the Oddish error "Thunder quota admission
+  requires the pinned allocation observer". A retry of an older oracle
+  trial that had succeeded on 2026-12-04 (`…-c11-cbp-c469f52c`) failed the
+  same way at 00:14 UTC, so the cause is on the platform, not in version
+  15. No trial has run on version 15 yet.
+- The ResNet-18 deepseek trial of the earlier design is still running.
+
+Pending: retry the oracle and the calibration when Oddish admits GPU
+trials again; then the agent trials.
