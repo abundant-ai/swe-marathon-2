@@ -84,3 +84,4 @@ exits non-zero and writes no `reward.txt`.
   candidate errors; switched stdio to raw bytes (`errors="replace"`), `cwd=/var/lib/wsp-eval/pkg`, optional
   `worker_meta.json`, full regular-file staging, exact `Fraction` gates, and stripped `pretrain_metrics` from
   `base_transformer.pt`.
+- **2026-12-05 (v7 Oddish `dbbf90d9`):** Bundle `a7f9b6e11295` (28 files, 64.88 MB): `oracle = 1.000`, `nop = 0.000`, 0 exploit/root-execution/CVE-2025-32434 findings in `codex` QA, `32/32` checks passing, `ruff` clean.
