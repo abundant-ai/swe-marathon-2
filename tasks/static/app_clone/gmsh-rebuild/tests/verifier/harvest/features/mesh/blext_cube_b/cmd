@@ -1,0 +1,1 @@
+$GMSH v_blext_cube_two_index.geo -3 -nopopup -o v_blext_cube_two_index.msh ; $GMSH v_blext_cube_view_thickness.geo -3 -nopopup -o v_blext_cube_view_thickness.msh

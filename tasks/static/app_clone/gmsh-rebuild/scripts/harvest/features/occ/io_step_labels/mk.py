@@ -1,0 +1,15 @@
+import gmsh
+gmsh.initialize()
+gmsh.option.setNumber("General.Terminal", 1)
+o = gmsh.model.occ
+b = o.addBox(0, 0, 0, 1, 1, 1)
+s = o.addSphere(3, 0, 0, 0.5)
+o.synchronize()
+gmsh.model.setEntityName(3, b, "MyBox")
+gmsh.model.setEntityName(3, s, "Assembly/MySphere")
+gmsh.model.setEntityName(2, 1, "BoxFace1")
+gmsh.model.setColor([(3, b)], 255, 0, 0)
+gmsh.model.setColor([(2, 7)], 0, 255, 0)
+gmsh.model.addPhysicalGroup(3, [b], name="phys_box")
+gmsh.write("lab.step")
+gmsh.finalize()

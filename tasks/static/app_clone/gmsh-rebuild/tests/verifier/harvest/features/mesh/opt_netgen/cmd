@@ -1,0 +1,1 @@
+$GMSH v_opt_netgen_threshold_1.geo -3 -nopopup -o v_opt_netgen_threshold_1.msh ; $GMSH v_opt_netgen_threshold_9.geo -3 -nopopup -o v_opt_netgen_threshold_9.msh ; $GMSH v_opt_netgen_frontal3d.geo -3 -nopopup -o v_opt_netgen_frontal3d.msh

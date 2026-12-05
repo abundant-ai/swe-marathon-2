@@ -1,0 +1,17 @@
+{"settle": 2.0, "steps": [
+{"click": [52, 176]},
+{"wait": 1.0},
+{"click": [70, 199]},
+{"wait": 0.4},
+{"key": "Up"},
+{"key": "Return"},
+{"wait": 0.3},
+{"wait": 1.0},
+{"shot": "edited"},
+{"click": [116, 608]},
+{"wait": 3.0},
+{"shot": "run"},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0}
+]}

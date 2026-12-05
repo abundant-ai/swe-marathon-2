@@ -1,0 +1,14 @@
+Merge "ho.msh";
+Printf("min %g max %g", View[0].Min, View[0].Max);
+View[0].MaxRecursionLevel = 3;
+View[0].TargetError = 0.001;
+View[0].AdaptVisualizationGrid = 1;
+Printf("level 3 tol 0.001: min %g max %g", View[0].Min, View[0].Max);
+Plugin(MathEval).View = 0;
+Plugin(MathEval).Expression0 = "v0";
+Plugin(MathEval).Run;
+Printf("adapted: %g elements min %g max %g", View[1].NbTimeStep, View[1].Min, View[1].Max);
+Save View[1] "adapted_a.pos";
+Delete View[1];
+Save View[0] "back.msh";
+View[0].AdaptVisualizationGrid = 0;

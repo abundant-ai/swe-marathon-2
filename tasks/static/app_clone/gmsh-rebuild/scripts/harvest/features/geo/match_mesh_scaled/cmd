@@ -1,0 +1,1 @@
+$GMSH case.geo -2 -nopopup -setnumber Mesh.ScalingFactor 2 -o ref.msh > /dev/null; $GMSH case.geo ref.msh -match -setnumber Geometry.MatchMeshScaleFactor 0.5 -nopopup -save -o out.msh; $GMSH case.geo ref.msh -match -setnumber Geometry.MatchMeshTolerance 1e-2 -nopopup -save -o out2.msh

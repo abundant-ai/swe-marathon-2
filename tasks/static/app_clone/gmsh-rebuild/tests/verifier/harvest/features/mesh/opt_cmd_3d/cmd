@@ -1,0 +1,1 @@
+$GMSH v_opt_cmd_netgen.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_gmsh.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_relocate3d.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_untangletets.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_mesquiteimprove3d.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_nosuchmethod.geo -parse_and_exit -nopopup

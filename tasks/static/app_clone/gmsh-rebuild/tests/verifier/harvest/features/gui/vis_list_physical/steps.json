@@ -1,0 +1,19 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+shift+v"},
+{"wait": 1.0},
+{"click": [650, 172]},
+{"click": [930, 530]},
+{"wait": 0.5},
+{"shot": "vis"},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "model.vis"},
+{"key": "Return"},
+{"wait": 1.5},
+{"wait": 0.5},
+{"key": "3"},
+{"wait": 2.5},
+{"shot": "mesh"}
+]}

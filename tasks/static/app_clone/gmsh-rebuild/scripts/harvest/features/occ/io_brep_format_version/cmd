@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -string 'Geometry.OCCBrepFormatVersion=1;' -o v1.brep && $GMSH src.geo -0 -nopopup -string 'Geometry.OCCBrepFormatVersion=2;' -o v2.brep && $GMSH v1.brep -0 -nopopup -o back.xao

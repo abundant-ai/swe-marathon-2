@@ -1,0 +1,16 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.0},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "out.unv"},
+{"key": "Return"},
+{"wait": 1.5},
+{"click": [7, 530]},
+{"click": [7, 557]},
+{"click": [34, 589]},
+{"wait": 1.5},
+{"shot": "after"}
+]}

@@ -1,0 +1,1 @@
+printf 'garbage\n' > bad.step; printf 'garbage\n' > bad.brep; printf 'garbage\n' > bad.iges; printf '<xao>' > bad.xao; for f in bad.step bad.brep bad.iges bad.xao; do $GMSH $f -0 -nopopup -o out_$f.msh; echo rc=$?; done

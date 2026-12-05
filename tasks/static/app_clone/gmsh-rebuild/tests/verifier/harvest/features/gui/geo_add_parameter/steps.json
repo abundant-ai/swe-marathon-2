@@ -1,0 +1,15 @@
+{"settle": 2.0, "steps": [
+{"click": [34, 56]},
+{"click": [46, 74]},
+{"click": [58, 110]},
+{"click": [108, 128]},
+{"wait": 1.0},
+{"click": [675, 150]},
+{"key": "ctrl+a"},
+{"type": "rad\t0.3\tDisk radius\tParameters/Shape\t"},
+{"key": "space"},
+{"wait": 1.0},
+{"key": "q"},
+{"wait": 0.5},
+{"shot": "geo"}
+]}

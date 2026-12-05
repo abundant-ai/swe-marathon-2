@@ -1,0 +1,25 @@
+import gmsh, math
+from _h import call, start
+start()
+m, o = gmsh.model, gmsh.model.occ
+o.addTorus(0, 0, 0, 1, 0.4)
+o.synchronize()
+m.addPhysicalGroup(3, [1], 1)
+m.addPhysicalGroup(2, [1], 2)
+gmsh.option.setNumber("Mesh.MeshSizeMax", 0.4)
+m.mesh.generate(3)
+call("req1", m.mesh.addHomologyRequest, "Homology", [1], [], [0, 1, 2])
+call("req2", m.mesh.addHomologyRequest, "Cohomology", [1], [], [1])
+call("req3", m.mesh.addHomologyRequest, "Betti", [2], [], [])
+call("req4", m.mesh.addHomologyRequest, "Homology", [2], [], [1])
+call("reqbad", m.mesh.addHomologyRequest, "Nonsense", [1], [], [])
+r = call("compute", m.mesh.computeHomology)
+for d, t in (r or []):
+    call(f"name{d}_{t}", m.getPhysicalName, d, t)
+    call(f"ents{d}_{t}", m.getEntitiesForPhysicalGroup, d, t)
+call("clear", m.mesh.clearHomologyRequests)
+call("compute2", m.mesh.computeHomology)
+call("req5", m.mesh.addHomologyRequest)
+call("compute3", m.mesh.computeHomology)
+gmsh.write("out.msh")
+gmsh.finalize()

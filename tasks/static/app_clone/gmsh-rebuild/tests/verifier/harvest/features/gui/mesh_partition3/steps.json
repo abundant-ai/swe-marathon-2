@@ -1,0 +1,16 @@
+{"settle": 2.0, "steps": [
+{"click": [34, 74]},
+{"click": [84, 128]},
+{"wait": 1.5},
+{"click": [84, 290]},
+{"wait": 1.0},
+{"click": [210, 219]},
+{"key": "ctrl+a"},
+{"type": "3"},
+{"click": [320, 361]},
+{"wait": 2.0},
+{"shot": "parts"},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0}
+]}

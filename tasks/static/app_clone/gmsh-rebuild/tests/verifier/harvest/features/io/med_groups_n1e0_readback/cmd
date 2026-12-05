@@ -1,0 +1,1 @@
+$GMSH t5.geo -3 -nopopup -clscale 3 -setnumber Mesh.SaveGroupsOfNodes 1 -setnumber Mesh.SaveGroupsOfElements 0 -o a.med ; $GMSH a.med -0 -nopopup -o out.msh ; $GMSH a.med -0 -nopopup -setnumber Mesh.MedImportGroupsOfNodes 1 -o outn.msh ; $GMSH a.med -0 -nopopup -setnumber Mesh.MedSingleModel 1 -o outs.msh ; rm -f *.med *.cgns

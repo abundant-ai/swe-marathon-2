@@ -1,0 +1,6 @@
+# vtk DataFile Version 2.0
+x
+ASCII
+DATASET UNSTRUCTURED_GRID
+POINTS 0 double
+CELLS 0 0

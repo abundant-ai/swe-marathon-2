@@ -1,0 +1,2 @@
+# usage: runone.sh script args...  (runs in docker, prints rc/time/size/tail)
+docker run --rm --security-opt seccomp=unconfined -v $PWD:/o -w /o gmsh-gold-arm64:probe bash -c "cd /tmp; cp /o/*.py /o/*.geo . 2>/dev/null; s=\$(date +%s.%N); PYTHONPATH=/opt/gmsh/lib timeout 60 python3 $* > out.txt 2>&1; echo rc=\$? size=\$(wc -c < out.txt) err=\$(grep -c ERROR out.txt); tail -${TL:-3} out.txt; cp out.txt /o/out.txt"

@@ -1,0 +1,9 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+n"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "fresh.geo"},
+{"key": "Return"},
+{"wait": 2.0},
+{"shot": "new"}
+]}

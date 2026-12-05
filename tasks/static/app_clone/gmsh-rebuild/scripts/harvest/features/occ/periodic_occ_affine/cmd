@@ -1,0 +1,1 @@
+$GMSH case.geo -3 -nopopup -o out.msh ; $GMSH out.msh -0 -nopopup -o back.msh

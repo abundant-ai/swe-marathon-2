@@ -1,0 +1,20 @@
+
+Point(1) = {0, 0, 0}; Point(2) = {1, 0, 0}; Point(3) = {1, 1, 0}; Point(4) = {2, 2, 0};
+Line(1) = {1, 2};
+Line(1) = {2, 3};
+Line(2) = {1, 99};
+Line(3) = {1, 1};
+Circle(4) = {1, 2};
+Circle(5) = {1, 2, 4};
+Ellipse(6) = {1, 2};
+Spline(7) = {1};
+BSpline(8) = {1, 2};
+Nurbs(9) = {1, 2, 3} Knots {0, 1} Order 2;
+Bezier(10) = {1, 99, 3};
+Wire(11) = {1};
+Point(1) = {5, 5, 5};
+Curve Loop(1) = {1, 3};
+Curve Loop(2) = {1, 999};
+Plane Surface(1) = {77};
+Surface Loop(1) = {123};
+Volume(1) = {456};

@@ -1,0 +1,1 @@
+$GMSH case.geo -2 -nopopup -o ref.msh > /dev/null; $GMSH case.geo ref.msh -match -nopopup -0 -o out.geo_unrolled; $GMSH case.geo ref.msh -match -nopopup -save -o out.msh

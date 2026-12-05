@@ -1,0 +1,23 @@
+
+lc = 0.3;
+Point(1) = {0, 0, 0, lc}; Point(2) = {1, 0, 0, lc}; Point(3) = {1, 1, 0, lc}; Point(4) = {0, 1, 0, lc};
+Line(1) = {1, 2}; Line(2) = {2, 3}; Line(3) = {3, 4}; Line(4) = {4, 1};
+Curve Loop(1) = {1:4}; Plane Surface(1) = {1};
+t[] = Translate {2, 0, 0} { Duplicata { Surface{1}; } };
+Recombine Surface {1} = 30;
+Recombine Surface {:};
+Smoother Surface {1} = 5;
+Smoother Surface {:} = 2;
+MeshAlgorithm Surface {t[0]} = 1;
+MeshSizeFromBoundary Surface {t[0]} = 0;
+Characteristic Length {1, 2} = 0.1;
+MeshSize {3} = 0.05;
+MeshSize {:} = 0.25;
+ReverseMesh Curve {1};
+ReverseMesh Surface {:};
+Point(20) = {0.5, 0.5, 0, 0.05};
+Point{20} In Surface{1};
+Point(21) = {2.2, 0.2, 0, 0.05}; Point(22) = {2.8, 0.8, 0, 0.05};
+Line(30) = {21, 22};
+Curve{30} In Surface{t[0]};
+Curve{999} In Surface{t[0]};

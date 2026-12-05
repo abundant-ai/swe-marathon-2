@@ -1,0 +1,73 @@
+"""compare.py: masks, numeric tolerance, and binary meshes read in lockstep (never masked)."""
+import struct
+from pathlib import Path
+
+import compare
+
+
+def same(tmp_path, name, a: bytes, b: bytes) -> bool:
+    pa, pb = tmp_path / "a", tmp_path / "b"
+    pa.write_bytes(a)
+    pb.write_bytes(b)
+    return compare.same_file(name, Path(pa), Path(pb))
+
+
+def test_masks_times_and_paths(tmp_path):
+    a = b"Info : Done meshing 2D (Wall 0.01s, CPU 0.01s)\nInfo : /opt/gold/bin\n"
+    b = b"Info : Done meshing 2D (Wall 0.52s, CPU 0.49s)\nInfo : /app/rebuild/bin\n"
+    assert same(tmp_path, "<log>", a, b)
+
+
+def test_text_numbers(tmp_path):
+    assert same(tmp_path, "o.msh", b"1 0.5 0.25\n", b"1 0.5000000001 0.25\n")
+    assert not same(tmp_path, "o.msh", b"1 0.5 0.25\n", b"1 0.5001 0.25\n")
+    assert not same(tmp_path, "o.msh", b"1 0.5 0.25\n", b"2 0.5 0.25\n")
+    assert not same(tmp_path, "o.msh", b"1 0.5 0.25\n", b"1 1e999 0.25\n")       # overflow is not close
+    assert not same(tmp_path, "o.msh", b"1 1e999 0.25\n", b"1 -1e999 0.25\n")
+
+
+def msh2(tags, coords, elements=b"\x01\x00\x00\x00"):
+    nodes = b"".join(struct.pack("<i3d", t, *c) for t, c in zip(tags, coords))
+    return (b"$MeshFormat\n2.2 1 8\n" + struct.pack("<i", 1) + b"\n$EndMeshFormat\n$Nodes\n"
+            + str(len(tags)).encode() + b"\n" + nodes + b"\n$EndNodes\n$Elements\n1\n" + elements
+            + b"\n$EndElements\n")
+
+
+def test_binary_msh_roundoff_passes(tmp_path):
+    a = msh2([1, 2], [(0.1, 0.2, 0.3), (1.5, 2.5, 3.5)])
+    b = msh2([1, 2], [(0.1 * (1 + 1e-12), 0.2, 0.3), (1.5, 2.5, 3.5 * (1 - 1e-13))])
+    assert a != b and same(tmp_path, "out.msh", a, b)
+
+
+def test_binary_msh_tag_or_coordinate_change_fails(tmp_path):
+    a = msh2([1, 2], [(0.1, 0.2, 0.3), (1.5, 2.5, 3.5)])
+    assert not same(tmp_path, "out.msh", a, msh2([1, 3], [(0.1, 0.2, 0.3), (1.5, 2.5, 3.5)]))
+    assert not same(tmp_path, "out.msh", a, msh2([1, 2], [(0.1, 0.2, 0.3), (1.5, 2.5, 3.6)]))
+    assert not same(tmp_path, "out.msh", a, msh2([1, 2], [(0.1, 0.2, 0.3), (1.5, 2.5, 3.5)], b"\x02\x00\x00\x00"))
+
+
+def test_binary_never_masked(tmp_path):
+    # binary payload bytes that happen to look like a masked time ("0.5s") must still match exactly
+    a = b"\x00\x01 0.5s \x00"
+    b = b"\x00\x01 9.9s \x00"
+    assert not same(tmp_path, "out.dat", a, b)
+
+
+def test_binary_stl(tmp_path):
+    def stl(v):
+        return b"Created by Gmsh".ljust(80, b" ") + struct.pack("<I", 1) + struct.pack("<12f", *v) + b"\x00\x00"
+    v = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+    w = list(v); w[3] = 1e-13
+    assert same(tmp_path, "out.stl", stl(v), stl(w))
+    w[3] = 0.1
+    assert not same(tmp_path, "out.stl", stl(v), stl(w))
+
+
+def test_binary_vtk(tmp_path):
+    def vtk(p, cells):
+        return (b"# vtk DataFile Version 2.0\nm\nBINARY\nDATASET UNSTRUCTURED_GRID\nPOINTS 2 double\n"
+                + struct.pack(">6d", *p) + b"\nCELLS 1 3\n" + struct.pack(">3i", 2, *cells) + b"\n")
+    p = [0.1, 0.2, 0.3, 1, 2, 3]
+    q = list(p); q[0] = 0.1 * (1 + 1e-12)
+    assert same(tmp_path, "out.vtk", vtk(p, (0, 1)), vtk(q, (0, 1)))
+    assert not same(tmp_path, "out.vtk", vtk(p, (0, 1)), vtk(p, (1, 0)))

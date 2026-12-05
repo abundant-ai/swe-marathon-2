@@ -1,0 +1,13 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Box(2) = {1,0,0, 1,1,1};
+Coherence;
+Mesh.MeshSizeMax = 0.3;
+MeshSize{:} = 0.15;
+Mesh 3;
+Save "first.msh";
+Delete Physicals;
+Mesh.MeshOnlyEmpty = 1;
+Mesh.MeshSizeFactor = 0.5;
+Mesh 3;
+Save "second.msh";

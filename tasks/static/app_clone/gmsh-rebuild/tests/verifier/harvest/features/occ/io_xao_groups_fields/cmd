@@ -1,0 +1,1 @@
+python3 mk.py && $GMSH g.xao -2 -nopopup -o out.msh

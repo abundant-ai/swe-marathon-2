@@ -1,0 +1,13 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.0},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "out.brep"},
+{"key": "Return"},
+{"wait": 1.5},
+{"wait": 1.5},
+{"shot": "after"}
+]}

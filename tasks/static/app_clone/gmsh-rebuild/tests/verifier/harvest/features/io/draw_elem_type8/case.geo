@@ -1,0 +1,10 @@
+Merge "in.msh";
+Mesh.SurfaceFaces = 1; Mesh.VolumeFaces = 1; Mesh.VolumeEdges = 1; Mesh.SurfaceEdges = 1;
+Mesh.Points = 1; Mesh.NumSubEdges = 4; Mesh.ColorCarousel = 0;
+General.Trackball = 0; General.RotationX = 30; General.RotationY = 20;
+Draw;
+Print "out.png";
+Mesh.Explode = 0.8; Mesh.ColorCarousel = 1; Mesh.Light = 0; Mesh.NumSubEdges = 1;
+Draw;
+Print "out2.png";
+Exit;

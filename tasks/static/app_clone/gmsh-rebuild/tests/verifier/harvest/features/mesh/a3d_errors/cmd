@@ -1,0 +1,1 @@
+$GMSH v_a3d_hxt_recombine.geo -3 -nopopup -o v_a3d_hxt_recombine.msh ; $GMSH v_a3d_frontal_quads_pyramids.geo -3 -nopopup -o v_a3d_frontal_quads_pyramids.msh ; $GMSH v_a3d_delaunay_bad_surface.geo -3 -nopopup -o v_a3d_delaunay_bad_surface.msh

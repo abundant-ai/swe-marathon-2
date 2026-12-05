@@ -1,0 +1,1 @@
+$GMSH a.geo -0 -nopopup -o out.step; echo rc=$?; $GMSH a.geo -0 -nopopup -o out.brep; echo rc=$?

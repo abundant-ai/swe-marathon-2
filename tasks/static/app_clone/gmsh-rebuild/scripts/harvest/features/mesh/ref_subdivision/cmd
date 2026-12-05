@@ -1,0 +1,1 @@
+$GMSH v_ref_subdiv3_barycentric_3d.geo -3 -nopopup -o v_ref_subdiv3_barycentric_3d.msh ; $GMSH v_ref_subdiv1_order2.geo -2 -nopopup -o v_ref_subdiv1_order2.msh ; $GMSH v_ref_refine_steps_meshadapt.geo -2 -nopopup -o v_ref_refine_steps_meshadapt.msh

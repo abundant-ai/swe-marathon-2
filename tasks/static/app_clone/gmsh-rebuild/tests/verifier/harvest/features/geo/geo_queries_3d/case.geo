@@ -1,0 +1,27 @@
+
+SetFactory("Built-in");
+lc = 0.3;
+Point(1) = {0, 0, 0, lc}; Point(2) = {1, 0, 0, lc}; Point(3) = {1, 1, 0, lc}; Point(4) = {0, 1, 0, lc};
+Line(1) = {1, 2}; Line(2) = {2, 3}; Line(3) = {3, 4}; Line(4) = {4, 1};
+Curve Loop(1) = {1:4}; Plane Surface(1) = {1};
+e[] = Extrude {0, 0, 1} { Surface{1}; };
+Printf("extrude out %g: %g %g %g %g %g %g", #e[], e[]);
+b[] = Boundary{ Volume{e[1]}; };
+Printf("vol boundary %g", #b[]);
+cb[] = CombinedBoundary{ Volume{e[1]}; };
+Printf("comb %g", #cb[]);
+pts[] = PointsOf{ Volume{e[1]}; };
+Printf("points %g", #pts[]);
+bb[] = BoundingBox Volume{e[1]};
+Printf("bb %g %g %g %g %g %g", bb[]);
+v[] = Volume In BoundingBox {-1, -1, -1, 2, 2, 2};
+Printf("vol in bb %g", #v[]);
+bp[] = Boundary{ Point{1}; };
+Printf("pt boundary %g", #bp[]);
+Physical Volume(1) = {e[1]};
+pv[] = Physical Volume{1};
+Printf("phys vol entities %g", #pv[]);
+ap[] = Physical Volume{:};
+Printf("all phys vols %g", #ap[]);
+cs[] = Boundary{ Surface{e[0]}; Surface{1}; };
+Printf("two surfs boundary %g", #cs[]);

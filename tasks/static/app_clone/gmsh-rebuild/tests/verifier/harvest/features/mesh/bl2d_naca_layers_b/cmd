@@ -1,0 +1,1 @@
+$GMSH v_bl2d_naca_fansizes.geo -2 -nopopup -o v_bl2d_naca_fansizes.msh ; $GMSH v_bl2d_naca_sizeslist.geo -2 -nopopup -o v_bl2d_naca_sizeslist.msh ; $GMSH v_bl2d_naca_intersect.geo -2 -nopopup -o v_bl2d_naca_intersect.msh ; $GMSH v_bl2d_naca_sizefar.geo -2 -nopopup -o v_bl2d_naca_sizefar.msh

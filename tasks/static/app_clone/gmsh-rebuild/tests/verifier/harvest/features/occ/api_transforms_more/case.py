@@ -1,0 +1,23 @@
+import gmsh, math
+from _h import call, start
+start()
+m, o = gmsh.model, gmsh.model.occ
+a = o.addBox(0, 0, 0, 1, 1, 1)
+call("rotate_bad", o.rotate, [(3, 9999)], 0, 0, 0, 0, 0, 1, 1)
+call("dilate_neg", o.dilate, o.copy([(3, a)]), 0, 0, 0, -1, 1, 1)
+call("affine_short", o.affineTransform, [(3, a)], [1, 0, 0])
+call("affine_16", o.affineTransform, o.copy([(3, a)]), [2, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+call("mirror_bad", o.mirror, [(3, a)], 0, 0, 0, 0)
+call("copy_bad", o.copy, [(3, 9999)])
+call("copy_many", o.copy, [(3, a), (2, 1), (1, 1), (0, 1)])
+call("remove_nonrec", o.remove, [(3, a)])
+call("remove_bad", o.remove, [(3, 9999)])
+o.synchronize()
+call("ents", m.getEntities)
+call("remove_rec_surf", o.remove, [(2, 1)], True)
+o.synchronize()
+call("ents2", m.getEntities)
+call("transl_all", o.translate, o.getEntities(), 1, 1, 1)
+o.synchronize()
+call("bb", m.getBoundingBox, -1, -1)
+gmsh.finalize()

@@ -1,0 +1,17 @@
+$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$PhysicalNames
+1
+0 7 "blk"
+$EndPhysicalNames
+$Nodes
+2
+1 0 0 0
+2 1.7 0 0
+$EndNodes
+$Elements
+2
+1 15 2 7 1 1
+2 15 2 7 1 2
+$EndElements

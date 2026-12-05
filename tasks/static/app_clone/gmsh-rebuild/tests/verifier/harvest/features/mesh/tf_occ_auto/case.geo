@@ -1,0 +1,10 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 2,1,1};
+Box(2) = {2,0,0, 1,1,1};
+Coherence;
+Mesh.MeshSizeMax = 0.35;
+Transfinite Curve{:} = 4;
+Transfinite Surface{:};
+Transfinite Volume{:};
+Recombine Surface{:};
+Mesh.Recombine3DAll = 1;

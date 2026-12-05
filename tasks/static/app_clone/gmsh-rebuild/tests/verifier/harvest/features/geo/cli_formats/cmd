@@ -1,0 +1,1 @@
+for f in auto msh1 msh2 msh22 msh3 msh40 msh41 msh unv vtk wrl mail stl p3d mesh bdf diff ir3 inp ply2 su2 tochnog x3d neu matlab key rad celum off obj; do $GMSH t1.geo -2 -format $f -nopopup -o out_$f > /dev/null 2>&1; echo "$f $?"; done; ls

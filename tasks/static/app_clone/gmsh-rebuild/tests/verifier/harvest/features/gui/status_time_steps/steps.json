@@ -1,0 +1,20 @@
+{"settle": 2.0, "steps": [
+{"click": [186, 638]},
+{"wait": 0.8},
+{"shot": "last"},
+{"click": [155, 638]},
+{"wait": 0.8},
+{"shot": "prev"},
+{"click": [138, 638]},
+{"wait": 0.8},
+{"shot": "first"},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "opts.opt"},
+{"key": "Return"},
+{"wait": 1.5},
+{"key": "Return"},
+{"wait": 1.0}
+]}

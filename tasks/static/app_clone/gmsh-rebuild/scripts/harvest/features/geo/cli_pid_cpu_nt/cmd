@@ -1,0 +1,1 @@
+$GMSH case.geo -2 -cpu -nt 1 -nopopup -o a.msh 2>&1 | grep -c 'CPU'; $GMSH case.geo -term -2 -nopopup -o b.msh

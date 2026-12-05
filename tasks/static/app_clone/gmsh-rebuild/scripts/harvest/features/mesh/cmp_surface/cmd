@@ -1,0 +1,1 @@
+$GMSH v_cmp_surface_classify0.geo -2 -nopopup -o v_cmp_surface_classify0.msh ; $GMSH v_cmp_surface_classify1.geo -2 -nopopup -o v_cmp_surface_classify1.msh ; $GMSH v_cmp_surface_sizefactor.geo -2 -nopopup -o v_cmp_surface_sizefactor.msh ; $GMSH v_cmp_surface_recombine.geo -2 -nopopup -o v_cmp_surface_recombine.msh

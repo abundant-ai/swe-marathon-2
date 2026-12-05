@@ -1,0 +1,1 @@
+$GMSH v_qqs_box.geo -2 -nopopup -o v_qqs_box.msh ; $GMSH v_qqs_cyl.geo -2 -nopopup -o v_qqs_cyl.msh ; $GMSH v_qqs_sphere.geo -2 -nopopup -o v_qqs_sphere.msh ; $GMSH v_qqs_torus.geo -2 -nopopup -o v_qqs_torus.msh

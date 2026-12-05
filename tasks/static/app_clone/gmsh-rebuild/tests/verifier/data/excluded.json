@@ -1,0 +1,763 @@
+{
+"cases": [
+"algo__2d_a3_t16",
+"algo__2d_a7_t16",
+"algo__2d_a8_t16",
+"algo__2d_a9_fillet",
+"algo__2d_a9_t1",
+"algo__2d_a9_t11",
+"algo__2d_a9_t16",
+"algo__2d_a9_t6",
+"algo__3dopt_MeshAlgorithm8MeshRecombineAll1MeshRecombine3DAll1_primitives",
+"algo__3dopt_MeshAlgorithm8MeshRecombineAll1MeshRecombine3DAll1_t16",
+"api__examples__api__fractures.py",
+"api__examples__api__import_perf.py",
+"api__examples__api__mesh_quality.py",
+"api__examples__api__multi_process.py",
+"api__examples__api__multi_thread.py",
+"api__examples__api__onelab_run.py",
+"api__examples__api__onelab_run_auto.py",
+"api__examples__api__onelab_test.py",
+"cli__clcurv_t5",
+"f_mesh__opt_cmd_2d_on_3d",
+"mutate__fillet_bigtag",
+"mutate__t12_typo_Point",
+"mutate__t14_nosemi",
+"mutate__t14_typo_Point",
+"mutate__t2_droprparen",
+"mutate__t2_typo_Point",
+"mutate__t5_bigtag",
+"opt__Mesh.Algorithm_7_t16",
+"opt__Mesh.MeshSizeFromCurvature_1_t5",
+"opt__Mesh.RecombineAll_1_t5",
+"post__Summation_v5"
+],
+"components": {
+"algo__2d_a11_t16": [
+"<log>"
+],
+"algo__2d_a3_fillet": [
+"out.msh"
+],
+"algo__3d_a10_boolean": [
+"<log>"
+],
+"algo__3d_a10_primitives": [
+"<log>"
+],
+"algo__3d_a10_t16": [
+"<log>"
+],
+"algo__3d_a10_t5": [
+"<log>"
+],
+"algo__3dopt_MeshAlgorithm3D10MeshOptimize1_boolean": [
+"<log>"
+],
+"algo__3dopt_MeshAlgorithm3D10MeshOptimize1_primitives": [
+"<log>"
+],
+"algo__3dopt_MeshAlgorithm3D10MeshOptimize1_t16": [
+"<log>"
+],
+"algo__3dopt_MeshAlgorithm3D10MeshOptimize1_t5": [
+"<log>"
+],
+"algo__stl_vol10": [
+"<log>"
+],
+"api__api_occ": [
+"occ.iges"
+],
+"cli__algo_hxt_t5": [
+"<log>"
+],
+"cli__cpu_t1": [
+"<log>"
+],
+"cli__cpu_t5": [
+"<log>"
+],
+"cli__v99_t5": [
+"<log>"
+],
+"f_geo__onelab_run_nogeo": [
+"<log>"
+],
+"f_gui__expv_svg_opts": [
+"shot_after.png"
+],
+"f_io__elem_type119": [
+"<log>"
+],
+"f_io__elem_type31": [
+"<log>"
+],
+"f_io__elem_type36": [
+"<log>"
+],
+"f_io__elem_type37": [
+"<log>"
+],
+"f_io__elem_type39": [
+"<log>"
+],
+"f_io__elem_type40": [
+"<log>"
+],
+"f_io__elem_type41": [
+"<log>"
+],
+"f_io__elem_type47": [
+"<log>"
+],
+"f_io__elem_type57": [
+"<log>"
+],
+"f_io__elem_type71": [
+"<log>"
+],
+"f_io__elem_type92": [
+"<log>"
+],
+"f_io__elem_type99": [
+"<log>"
+],
+"f_mesh__a3d_hxt_threshold": [
+"<log>"
+],
+"f_mesh__emb3d_hxt_threads1_opt": [
+"<log>"
+],
+"f_mesh__fld_distance_points_hxt": [
+"<log>"
+],
+"f_occ__api_import_and_transform_step": [
+"a.iges"
+],
+"f_occ__io_import_scaling_iges": [
+"shape.iges"
+],
+"f_occ__io_merge_iges": [
+"shape.iges"
+],
+"f_occ__io_roundtrip_iges": [
+"shape.iges"
+],
+"f_occ__io_step_labels_api": [
+"x.iges"
+],
+"fmt__geo_iges_fillet": [
+"out.iges"
+],
+"fmt__geo_iges_t16": [
+"out.iges"
+],
+"fmt__geo_iges_t18": [
+"out.iges"
+],
+"fmt__geo_iges_t19": [
+"out.iges"
+],
+"fmt__geo_iges_t20": [
+"out.iges"
+],
+"fmt__m_t1": [
+"out.db"
+],
+"fmt__m_t16": [
+"out.db"
+],
+"fmt__m_t1o2": [
+"out.db"
+],
+"fmt__m_t2o3": [
+"out.db"
+],
+"fmt__m_t3hex": [
+"out.db"
+],
+"fmt__m_t5": [
+"out.db"
+],
+"fmt__m_t5part": [
+"out.db"
+],
+"gui__Print.EpsCompress_1_t5mesh": [
+"out.svg"
+],
+"gui__print_mpg_anim_all": [
+"<log>",
+"out.mpg"
+],
+"guix__dlg_clipping_v1_1": [
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_clipping_v1_2": [
+"shot_w35.png"
+],
+"guix__dlg_console_t5_0": [
+"shot_open.png"
+],
+"guix__dlg_console_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_console_t5_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_console_v1_0": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_console_v1_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_console_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_export_t5_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w35.png"
+],
+"guix__dlg_export_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_export_t5_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_export_v1_0": [
+"shot_open.png"
+],
+"guix__dlg_export_v1_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_export_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_general_t5_1": [
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_geometry_v1_0": [
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_manipulator_t5_2": [
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_merge_t5_0": [
+"shot_open.png"
+],
+"guix__dlg_merge_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_merge_t5_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_merge_v1_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_merge_v1_1": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_merge_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_mesh_v1_1": [
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_mesh_v1_2": [
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_new_t5_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_new_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_new_t5_2": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_new_v1_0": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_new_v1_1": [
+"shot_open.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_new_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_open_t5_0": [
+"shot_open.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_open_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_open_t5_2": [
+"shot_open.png"
+],
+"guix__dlg_open_v1_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w35.png"
+],
+"guix__dlg_open_v1_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_open_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_options_t5_0": [
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_post_t5_0": [
+"shot_w35.png"
+],
+"guix__dlg_post_v1_0": [
+"shot_w11.png",
+"shot_w35.png"
+],
+"guix__dlg_post_v1_2": [
+"shot_w23.png"
+],
+"guix__dlg_rename_t5_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png"
+],
+"guix__dlg_rename_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_rename_t5_2": [
+"shot_open.png"
+],
+"guix__dlg_rename_v1_0": [
+"shot_open.png"
+],
+"guix__dlg_rename_v1_1": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_rename_v1_2": [
+"shot_open.png",
+"shot_w11.png"
+],
+"guix__dlg_solver_t5_0": [
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_t5_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_t5_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_t5_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_v1_0": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_v1_1": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_statistics_v1_2": [
+"shot_open.png",
+"shot_w11.png",
+"shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_viewplugins_t5_2": [
+"shot_w11.png"
+],
+"guix__dlg_workspace_t5_2": [
+"shot_w23.png"
+],
+"guix__dlg_workspace_v1_2": [
+"shot_w35.png"
+],
+"guix__key_ctrl+e_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+e_v1": [
+"shot_after.png"
+],
+"guix__key_ctrl+i_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+j_t5": [
+"t5.geo.opt"
+],
+"guix__key_ctrl+l_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+l_v1": [
+"shot_after.png"
+],
+"guix__key_ctrl+n_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+n_v1": [
+"shot_after.png"
+],
+"guix__key_ctrl+o_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+o_v1": [
+"shot_after.png"
+],
+"guix__key_ctrl+r_t5": [
+"shot_after.png"
+],
+"guix__key_ctrl+r_v1": [
+"shot_after.png"
+],
+"guix__key_shift+ctrl+o_t5": [
+"shot_after.png"
+],
+"guix__key_shift+ctrl+o_v1": [
+"shot_after.png"
+],
+"opt__Mesh.Format_32_t1": [
+"out.msh"
+],
+"opt__Mesh.Format_32_t5": [
+"out.msh"
+]
+},
+"layout_components": {
+"algo__3d_a7_t5": [
+"<log>",
+"out.msh"
+],
+"algo__3d_a9_t2": [
+"<log>",
+"new_points.pos",
+"out.msh"
+],
+"algo__3d_a9_t5": [
+"<log>",
+"new_points.pos",
+"out.msh"
+],
+"algo__part2_MeshPartitionCreateGhostCells1_t2": [
+"out.msh"
+],
+"algo__part2_MeshPartitionCreateGhostCells1_t5": [
+"out.msh"
+],
+"algo__part5_MeshPartitionCreateGhostCells1_t2": [
+"out.msh"
+],
+"algo__part5_MeshPartitionCreateGhostCells1_t3": [
+"out.msh"
+],
+"algo__part5_MeshPartitionCreateGhostCells1_t5": [
+"out.msh"
+],
+"api__api_geo": [
+"<log>"
+],
+"api__api_misc": [
+"gc.pos",
+"tree.pos"
+],
+"api__examples__api__periodic.py": [
+"<log>"
+],
+"api__tutorials__python__t17.py": [
+"<log>",
+"tutorials/python/t17.msh"
+],
+"cli__algo_mmg3d_t5": [
+"<log>",
+"out.msh"
+],
+"cli__hybrid_t5": [
+"<log>",
+"new_points.pos",
+"out.msh"
+],
+"f_gui__tool_console_save": [
+"messages.txt"
+],
+"f_io__cgns_highorder_importorder2": [
+"out.msh",
+"out1.msh"
+],
+"f_io__cgns_highorder_importorder3": [
+"out.msh",
+"out1.msh"
+],
+"f_io__cgns_plain_def_readback": [
+"out.msh"
+],
+"f_io__cgns_plain_nobc_readback": [
+"out.msh"
+],
+"f_io__cgns_plain_topo_readback": [
+"out.msh"
+],
+"f_io__cgns_saveall_def_readback": [
+"out.msh"
+],
+"f_io__cgns_saveall_nobc_readback": [
+"out.msh"
+],
+"f_io__cgns_saveall_topo_readback": [
+"out.msh"
+],
+"f_mesh__adapt_levelset_3d_mmg": [
+"<log>",
+"meshAdapt-0.msh",
+"out.msh"
+],
+"f_mesh__bl2d_api_naca": [
+"out.msh"
+],
+"f_mesh__bl2d_with_background_threshold": [
+"out.msh"
+],
+"f_mesh__fld_aniso_mmg3d": [
+"<log>",
+"out.msh"
+],
+"f_mesh__ho3d_periodic_save": [
+"<log>"
+],
+"f_mesh__per_api_getperiodic": [
+"<log>"
+],
+"f_mesh__qqs_with_field": [
+"<log>"
+],
+"f_mesh__ren_api_rcm_hilbert": [
+"<log>",
+"ren_Hilbert.msh"
+],
+"f_numeric__api_periodic_o1": [
+"<log>"
+],
+"f_numeric__api_periodic_o2": [
+"<log>"
+],
+"f_numeric__api_periodic_o3": [
+"<log>"
+],
+"f_numeric__api_window": [
+"<log>"
+],
+"f_numeric__jac_pyr_o4": [
+"<log>"
+],
+"f_numeric__jac_pyr_o5": [
+"<log>"
+],
+"f_post__plugin_lambda2_vector2d": [
+"<log>",
+"out_1.pos"
+],
+"fmt__cgns_MeshSaveAll1_t1o2": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveAll1_t2o3": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveAll1_t3hex": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveAll1_t5": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveAll1_t5part": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveElementTagType2_t3hex": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveElementTagType2_t5": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveElementTagType3_t3hex": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveElementTagType3_t5": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveGroupsOfElements1_t3hex": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveGroupsOfElements1_t5": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveGroupsOfNodes1_t3hex": [
+"out.cgns"
+],
+"fmt__cgns_MeshSaveGroupsOfNodes1_t5": [
+"out.cgns"
+],
+"fmt__cgns_t1o2": [
+"back.msh",
+"out.cgns"
+],
+"fmt__cgns_t2o3": [
+"back.msh",
+"out.cgns"
+],
+"fmt__cgns_t3hex": [
+"back.msh",
+"out.cgns"
+],
+"fmt__cgns_t5": [
+"back.msh",
+"out.cgns"
+],
+"fmt__cgns_t5part": [
+"back.msh",
+"out.cgns"
+],
+"guix__dlg_clipping_v1_1": [
+"gui_session.py"
+],
+"guix__dlg_manipulator_t5_2": [
+" "
+],
+"guix__dlg_mesh_v1_2": [
+"   "
+],
+"guix__dlg_options_t5_0": [
+" "
+],
+"guix__dlg_solver_t5_0": [
+" "
+],
+"guix__dlg_viewplugins_t5_1": [
+" "
+],
+"opt__Mesh.Algorithm3D_7_t5": [
+"<log>",
+"out.msh"
+],
+"opt__Mesh.CgnsConstructTopology_1_t5": [
+"out.cgns"
+],
+"opt__Mesh.CgnsExportCPEX0045_1_t5": [
+"out.cgns"
+],
+"opt__Mesh.CgnsExportStructured_1_t5": [
+"out.cgns"
+],
+"opt__Mesh.CgnsImportIgnoreBC_1_t5": [
+"out.cgns"
+],
+"opt__Mesh.CgnsImportIgnoreSolution_1_t5": [
+"out.cgns"
+],
+"opt__Mesh.CgnsImportOrder_2_t5": [
+"out.cgns"
+],
+"suite__benchmarks__2d__BL1.geo": [
+"benchmarks/2d/BL1.case.msh"
+],
+"suite__benchmarks__2d__BL4.geo": [
+"benchmarks/2d/BL4.case.msh"
+],
+"suite__benchmarks__2d__bl41.geo": [
+"benchmarks/2d/bl41.case.msh"
+],
+"suite__benchmarks__3d__CubeAniso2.geo": [
+"<log>",
+"benchmarks/3d/CubeAniso2.case.msh"
+],
+"suite__benchmarks__3d_large__CubeAniso.geo": [
+"<log>",
+"benchmarks/3d_large/CubeAniso.case.msh"
+],
+"suite__tutorials__t17.geo": [
+"<log>",
+"tutorials/t17.case.msh"
+]
+}
+}

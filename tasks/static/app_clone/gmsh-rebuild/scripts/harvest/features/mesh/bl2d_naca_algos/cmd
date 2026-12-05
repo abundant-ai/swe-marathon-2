@@ -1,0 +1,1 @@
+$GMSH v_bl2d_naca_algo5.geo -2 -nopopup -o v_bl2d_naca_algo5.msh ; $GMSH v_bl2d_naca_algo1.geo -2 -nopopup -o v_bl2d_naca_algo1.msh ; $GMSH v_bl2d_naca_recombine.geo -2 -nopopup -o v_bl2d_naca_recombine.msh

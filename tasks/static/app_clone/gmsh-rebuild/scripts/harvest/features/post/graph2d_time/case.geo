@@ -1,0 +1,28 @@
+General.Terminal = 1;
+View "graph time" {
+SP(0,0,0){0,1.19867,2.38942,3.56464,4.71736,5.84147};
+SP(0.3,0,0){0.380188,1.55636,2.71035,3.83603,4.92837,5.9837};
+SP(0.6,0,0){0.703279,1.8305,2.92461,3.98185,4.99996,5.9782};
+SP(0.9,0,0){0.920751,1.97991,3,3.98022,4.92137,5.82578};
+TIME{0,1,2,4,8,16};
+};
+View[0].Type = 3;
+View[0].Axes = 1;
+View[0].ShowTime = 0;
+View[0].PointType = 0;
+Draw;
+Print "time0.png";
+Print "time0.svg";
+View[0].Type = 3;
+View[0].Axes = 1;
+View[0].ShowTime = 1;
+View[0].PointType = 1;
+Draw;
+Print "time1.png";
+View[0].Type = 3;
+View[0].Axes = 1;
+View[0].ShowTime = 3;
+View[0].PointType = 3;
+Draw;
+Print "time3.png";
+Exit;

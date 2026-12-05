@@ -1,0 +1,11 @@
+SetFactory("OpenCASCADE");
+Rectangle(1) = {-1,-1,0, 2,2};
+Mesh.MeshSizeMax = 0.25;
+Mesh 2;
+Plugin(NewView).Run;
+Plugin(MathEval).View = 0;
+Plugin(MathEval).Expression0 = "x^2 + y^2 - 0.3";
+Plugin(MathEval).Run;
+Levelset PostView(1) = {1};
+Levelset CutMesh {1};
+Save "out.msh";

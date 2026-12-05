@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -o shape.brep && python3 imp.py

@@ -1,0 +1,22 @@
+{"settle": 2.0, "steps": [
+{"click": [34, 56]},
+{"click": [46, 92]},
+{"click": [58, 110]},
+{"click": [108, 146]},
+{"wait": 0.8},
+{"drag": [205, 32, 205, 32], "mods": "ctrl"},
+{"click": [795, 620]},
+{"wait": 0.5},
+{"key": "e"},
+{"wait": 1.0},
+{"key": "q"},
+{"wait": 0.5},
+{"shot": "geo"},
+{"click": [400, 13]},
+{"key": "1"},
+{"wait": 2.5},
+{"shot": "mesh"},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0}
+]}

@@ -1,0 +1,32 @@
+SetFactory("OpenCASCADE");
+Rectangle(1) = {0, 0, 0, 1, 1};
+Physical Surface(1) = {1};
+Mesh.MeshSizeMax = 0.45;
+Mesh.ElementOrder = 1;
+Mesh 2;
+Plugin(NewView).NumComp = 1;
+Plugin(NewView).Type = "NodeData";
+Plugin(NewView).Run;
+Plugin(ModifyComponents).Expression0 = "(Sin(3*x) + y*z + 0.5*y)*1.0";
+Plugin(ModifyComponents).View = 0;
+Plugin(ModifyComponents).Run;
+Plugin(NewView).NumComp = 1;
+Plugin(NewView).Type = "NodeData";
+Plugin(NewView).Run;
+Plugin(ModifyComponents).Expression0 = "(Sin(3*x) + y*z + 0.5*y)*1.5";
+Plugin(ModifyComponents).View = 1;
+Plugin(ModifyComponents).Run;
+Plugin(NewView).NumComp = 1;
+Plugin(NewView).Type = "NodeData";
+Plugin(NewView).Run;
+Plugin(ModifyComponents).Expression0 = "(Sin(3*x) + y*z + 0.5*y)*2.0";
+Plugin(ModifyComponents).View = 2;
+Plugin(ModifyComponents).Run;
+Combine TimeSteps;
+Plugin(MinMax).View = 0;
+Plugin(MinMax).Argument = 1;
+Plugin(MinMax).Run;
+For i In {0:PostProcessing.NbViews-1}
+  Printf("view %g: %g steps, min %g max %g", i, View[i].NbTimeStep, View[i].Min, View[i].Max);
+  Save View[i] Sprintf("out_%g.pos", i);
+EndFor

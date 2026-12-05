@@ -1,0 +1,1 @@
+$GMSH v_opt_smooth_crossfield.geo -2 -nopopup -o v_opt_smooth_crossfield.msh ; $GMSH v_opt_crossfield_closest.geo -2 -nopopup -o v_opt_crossfield_closest.msh

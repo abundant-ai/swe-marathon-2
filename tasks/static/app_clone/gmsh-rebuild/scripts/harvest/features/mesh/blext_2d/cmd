@@ -1,0 +1,1 @@
+$GMSH v_blext_2d_curves.geo -2 -nopopup -o v_blext_2d_curves.msh ; $GMSH v_blext_2d_circle_tris.geo -2 -nopopup -o v_blext_2d_circle_tris.msh

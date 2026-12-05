@@ -1,0 +1,1 @@
+$GMSH a.geo -2 -nopopup -o out.msh -format msh2

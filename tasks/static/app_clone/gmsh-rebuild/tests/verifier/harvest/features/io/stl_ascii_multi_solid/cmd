@@ -1,0 +1,1 @@
+$GMSH in.stl -0 -nopopup -o out.msh ; $GMSH in.stl -0 -nopopup -format msh22 -o out22.msh ; $GMSH in.stl -0 -nopopup -setnumber Mesh.StlOneSolidPerSurface 1 -o out.stl

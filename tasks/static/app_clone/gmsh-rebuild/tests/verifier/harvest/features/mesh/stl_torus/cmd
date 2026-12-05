@@ -1,0 +1,1 @@
+$GMSH v_stl_torus_reparam.geo -3 -nopopup -o v_stl_torus_reparam.msh ; $GMSH v_stl_torus_noreparam.geo -2 -nopopup -o v_stl_torus_noreparam.msh ; $GMSH v_stl_torus_maxtris.geo -2 -nopopup -o v_stl_torus_maxtris.msh ; $GMSH v_stl_torus_direct_volume.geo -3 -nopopup -o v_stl_torus_direct_volume.msh

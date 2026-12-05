@@ -1,0 +1,23 @@
+import gmsh, math
+from _h import call, start
+start()
+m, o = gmsh.model, gmsh.model.occ
+r = o.addRectangle(0, 0, 0, 1, 1)
+call("ext_layers", o.extrude, [(2, r)], 0, 0, 1, [2, 3], [0.4, 1], True)
+r2 = o.addRectangle(3, 0, 0, 1, 1)
+call("ext_onelayer", o.extrude, [(2, r2)], 0, 0, 1, [4])
+call("ext_badheights", o.extrude, [(2, o.addRectangle(6, 0, 0, 1, 1))], 0, 0, 1, [2, 3], [1])
+r3 = o.addRectangle(1, 3, 0, 0.5, 0.5)
+call("rev_layers", o.revolve, [(2, r3)], 0, 3, 0, 0, 1, 0, math.pi / 2, [5], [], True)
+r4 = o.addRectangle(1, 6, 0, 0.5, 0.5)
+call("rev_full", o.revolve, [(2, r4)], 0, 6, 0, 0, 1, 0, 2 * math.pi)
+call("rev_point", o.revolve, [(0, o.addPoint(1, 9, 0))], 0, 9, 0, 0, 0, 1, math.pi)
+call("ext_curve", o.extrude, [(1, o.addCircle(0, 12, 0, 0.3))], 0, 0, 1, [3], [], True)
+call("ext_all", o.extrude, [(0, o.addPoint(5, 5, 5))], 1, 0, 0, [3])
+o.synchronize()
+call("ents", m.getEntities)
+gmsh.option.setNumber("Mesh.MeshSizeMax", 0.3)
+m.mesh.generate(3)
+call("ntypes", m.mesh.getElementTypes)
+gmsh.write("out.msh")
+gmsh.finalize()

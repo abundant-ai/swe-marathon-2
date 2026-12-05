@@ -1,0 +1,1 @@
+$GMSH t1.geo -f msh22 -2 -nopopup -o a.msh; $GMSH t1.geo -anisoMax 3 -smoothRatio 1.5 -hoOptimize -degree 2 -2 -nopopup -o b.msh; $GMSH t1.geo -verbose 2 -2 -nopopup -o c.msh; $GMSH t1.geo -saveall -ignorePeriodicity -preserveNumberingMsh2 -f msh2 -2 -nopopup -o d.msh; $GMSH t1.geo -save_entities -parametric -2 -nopopup -o e.msh

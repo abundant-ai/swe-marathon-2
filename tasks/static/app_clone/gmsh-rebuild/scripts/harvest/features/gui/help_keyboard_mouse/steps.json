@@ -1,0 +1,10 @@
+{"settle": 2.0, "steps": [
+{"click": [182, 13]},
+{"wait": 0.4},
+{"click": [222, 58]},
+{"wait": 1.0},
+{"shot": "keys"},
+{"scroll": [700, 500], "dir": "down", "n": 10},
+{"wait": 0.5},
+{"shot": "keys2"}
+]}

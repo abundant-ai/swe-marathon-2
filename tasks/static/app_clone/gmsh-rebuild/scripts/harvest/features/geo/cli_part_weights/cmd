@@ -1,0 +1,1 @@
+$GMSH t1.geo -2 -part 2 -nopopup -o a.msh -part_weight triangle 2 quad 3 tetrahedron 1 hexahedron 1 prism 1 pyramid 1 trihedron 1; $GMSH t1.geo -2 -part 2 -part_no_ghosts -nopopup -o b.msh -partWeight tri 1 quadrangle 2 hex 1 pri 1 pyr 1 trih 1 tet 1; $GMSH t1.geo -2 -part 2 -oneFilePerPart -savePartTopology -nopopup -o c.msh; ls

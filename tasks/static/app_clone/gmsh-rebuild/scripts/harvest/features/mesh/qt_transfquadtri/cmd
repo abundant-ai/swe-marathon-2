@@ -1,0 +1,1 @@
+$GMSH v_qt_transfquadtri_volume.geo -3 -nopopup -o v_qt_transfquadtri_volume.msh ; $GMSH v_qt_transfquadtri_all.geo -3 -nopopup -o v_qt_transfquadtri_all.msh

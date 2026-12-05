@@ -1,0 +1,1 @@
+$GMSH v_fld_maxeigenhessian_of_matheval.geo -2 -nopopup -o v_fld_maxeigenhessian_of_matheval.msh ; $GMSH v_fld_curvature_of_matheval.geo -2 -nopopup -o v_fld_curvature_of_matheval.msh ; $GMSH v_fld_gradient_kinds.geo -2 -nopopup -o v_fld_gradient_kinds.msh

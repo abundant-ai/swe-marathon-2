@@ -1,0 +1,15 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.5},
+{"key": "ctrl+l"},
+{"wait": 1.0},
+{"click": [517, 340]},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "messages.txt"},
+{"key": "Return"},
+{"wait": 1.0},
+{"key": "ctrl+l"},
+{"wait": 0.5},
+{"shot": "closed"}
+]}

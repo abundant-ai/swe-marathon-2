@@ -1,0 +1,1 @@
+for o in -degree -numsubedges -statreport -append_statreport -algo -format -link; do echo "== $o"; $GMSH t1.geo -nopopup $o; echo "rc=$?"; done

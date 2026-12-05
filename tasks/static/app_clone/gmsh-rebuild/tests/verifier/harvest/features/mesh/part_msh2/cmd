@@ -1,0 +1,1 @@
+$GMSH v_part_ghosts_physicals_msh22.geo -3 -nopopup -part 3 -o v_part_ghosts_physicals_msh22.msh ; $GMSH v_part_convert_msh2.geo -3 -nopopup -part 3 -o v_part_convert_msh2.msh

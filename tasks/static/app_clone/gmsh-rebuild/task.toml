@@ -1,0 +1,69 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_gmsh-rebuild"
+description = "Rebuild Gmsh 4.15.2 (the gmsh command line, the .geo language, both geometry kernels on OpenCASCADE, every mesher, the file formats, post-processing, the FLTK/OpenGL GUI and the C/Python API) clean-room from its observable behaviour; graded against the gold run live on upstream's tutorials, examples and benchmarks, harvested option/format/algorithm/GUI cases and hand-written feature cases, plus a computer-use rubric comparing the GUI side by side."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+reward_type = "continuous"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "trial-backed"
+rated_at = "2026-11-30T19:18:23Z"
+source_ref = "snapshot-16e73dd16a82c09d"
+harbor_report = "experiment/check/gmsh-check-2/check-result.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 3
+difficulty = 5
+initial_feasibility = 4
+
+[metadata.task_rating.confidence]
+novelty = "low"
+verifiability = "medium"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "medium"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+# The computer-use rubric stage calls the model API; nothing else is reachable.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 39600
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 65536
+storage_mb = 204800
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+# Oddish resolves this from platform credentials at launch; read by the CUA stage only.
+GMSH_CUA_API_KEY = "${ANTHROPIC_API_KEY}"

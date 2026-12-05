@@ -1,0 +1,1 @@
+$GMSH data.xyz -0 -nopopup -o out.geo_unrolled; $GMSH nofile.msh -0 -nopopup

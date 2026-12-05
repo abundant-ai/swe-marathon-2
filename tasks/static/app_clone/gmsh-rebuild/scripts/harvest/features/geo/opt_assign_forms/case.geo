@@ -1,0 +1,23 @@
+
+Mesh.Algorithm = 5; Printf("%g", Mesh.Algorithm);
+Mesh.MeshSizeFactor = 2; Mesh.MeshSizeFactor *= 3; Printf("%g", Mesh.MeshSizeFactor);
+Mesh.MeshSizeFactor /= 4; Printf("%g", Mesh.MeshSizeFactor);
+Mesh.MeshSizeFactor += 1; Mesh.MeshSizeFactor -= 0.5; Printf("%g", Mesh.MeshSizeFactor);
+Mesh.Smoothing++; Mesh.Smoothing++; Mesh.Smoothing--; Printf("%g", Mesh.Smoothing);
+Geometry.Tolerance = 1e-6; Printf("%g", Geometry.Tolerance);
+General.Axes = 3; Printf("%g", General.Axes);
+Print.Width = 640; Printf("%g", Print.Width);
+Solver.AutoMesh = 0; Printf("%g", Solver.AutoMesh);
+PostProcessing.Link = 1; Printf("%g", PostProcessing.Link);
+General.GraphicsFont = "Courier"; Printf(General.GraphicsFont);
+Mesh.MedFileMinorVersion = 0;
+Geometry.OCCTargetUnit = "MM"; Printf(Geometry.OCCTargetUnit);
+x = Mesh.Algorithm3D + 1; Printf("%g", x);
+Mesh.Nope = 1;
+Nope.Thing = 1;
+Mesh.Algorithm = "str";
+General.NotAString = "x";
+y = General.Nope;
+z = Mesh.Nope2 + 1;
+Mesh.Nope3++;
+Printf(Mesh.NoString);

@@ -1,0 +1,14 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Rectangle(10) = {0.2,0.2,0.5, 0.6,0.6};
+Surface{10} In Volume{1};
+Physical Surface(100) = {10};
+Physical Curve(101) = {13, 14};
+Physical Volume(1) = {1};
+Mesh.MeshSizeMax = 0.25;
+Mesh 3;
+Plugin(Crack).Dimension = 2;
+Plugin(Crack).PhysicalGroup = 100;
+Plugin(Crack).OpenBoundaryPhysicalGroup = 101;
+Plugin(Crack).Run;
+Save "out.msh";

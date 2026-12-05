@@ -1,0 +1,1 @@
+for a in MeshAdapt iso Delaunay2D tri FrontalDelaunay2D frontal DelaunayFrontalForQuads QuadQuasiStructured gmsh3d netgen rtree3d; do $GMSH t1.geo -2 -algo $a -nopopup -o $a.msh 2>&1 | grep -i 'error\|algorithm'; done; $GMSH t1.geo -2 -algo -nopopup -o x.msh

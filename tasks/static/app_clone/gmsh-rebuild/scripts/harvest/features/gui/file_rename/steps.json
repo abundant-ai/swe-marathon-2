@@ -1,0 +1,14 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+r"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "renamed.geo"},
+{"key": "Return"},
+{"wait": 1.5},
+{"key": "1"},
+{"wait": 1.0},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0},
+{"shot": "renamed"}
+]}

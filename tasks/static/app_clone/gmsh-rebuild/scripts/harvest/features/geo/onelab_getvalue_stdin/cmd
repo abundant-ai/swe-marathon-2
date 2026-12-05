@@ -1,0 +1,1 @@
+printf '7.25\nmy answer\n\n' | $GMSH case.geo -parse_and_exit

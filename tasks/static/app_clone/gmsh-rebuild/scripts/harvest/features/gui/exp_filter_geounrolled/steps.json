@@ -1,0 +1,21 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.0},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"click": [320, 172]},
+{"wait": 0.5},
+{"key": "Down"},
+{"key": "Down"},
+{"key": "Return"},
+{"wait": 0.5},
+{"click": [450, 472]},
+{"key": "ctrl+a"},
+{"type": "model.txt"},
+{"key": "Return"},
+{"wait": 1.5},
+{"key": "Return"},
+{"wait": 1.5},
+{"shot": "after"}
+]}

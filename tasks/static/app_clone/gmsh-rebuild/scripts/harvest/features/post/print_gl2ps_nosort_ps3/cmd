@@ -1,0 +1,1 @@
+$GMSH case.geo ; python3 -c "import re,glob; [open(f,'wb').write(re.sub(rb'CreationDate \(D:\d+', lambda m: re.sub(rb'\d', b'0', m.group()), d)) for f in glob.glob('*.pdf') for d in [open(f,'rb').read()]]"

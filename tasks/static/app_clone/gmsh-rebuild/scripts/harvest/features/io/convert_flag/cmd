@@ -1,0 +1,1 @@
+cp in1.msh a.msh ; cp in2.msh b.msh ; $GMSH -convert a.msh b.msh -nopopup ; ls

@@ -1,0 +1,1 @@
+$GMSH case.geo -setnumber "View[0].NbIso" 5 -setnumber Mesh.Algorithm 6 -setstring "Mesh.Nope" x -setnumber "Nope.Thing" 1 -setnumber "View[x].NbIso" 2 -parse_and_exit -nopopup

@@ -1,0 +1,1 @@
+$GMSH v_part_simple_xyz.geo -parse_and_exit -nopopup ; $GMSH v_part_simple_mapping.geo -parse_and_exit -nopopup

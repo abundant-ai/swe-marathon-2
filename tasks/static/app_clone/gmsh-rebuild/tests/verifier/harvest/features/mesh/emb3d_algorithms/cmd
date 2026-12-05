@@ -1,0 +1,1 @@
+$GMSH v_emb3d_all_a1.geo -3 -nopopup -o v_emb3d_all_a1.msh ; $GMSH v_emb3d_all_a4.geo -3 -nopopup -o v_emb3d_all_a4.msh ; $GMSH v_emb3d_all_a7.geo -3 -nopopup -o v_emb3d_all_a7.msh ; $GMSH v_emb3d_all_a10.geo -3 -nopopup -o v_emb3d_all_a10.msh

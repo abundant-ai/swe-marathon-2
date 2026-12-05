@@ -1,0 +1,15 @@
+# line coverage after harvest round 2 (suite + 3,570 generated cases), group geo: 10423/13057 = 79.8 %
+# uncovered  covered%  file
+     430    81.9  src/geo/Geo.cpp
+     419     0.0  src/geo/GeomMeshMatcher.cpp
+     416    92.0  src/common/Options.cpp
+     310    69.8  src/common/CommandLine.cpp
+     258    67.1  src/common/GmshMessage.cpp
+     256    44.0  src/common/onelabUtils.cpp
+     199    83.3  src/geo/GModelIO_GEO.cpp
+     109    74.4  src/common/OpenFile.cpp
+      73    54.9  src/common/ListUtils.cpp
+      57    88.4  src/geo/GeoInterpolation.cpp
+      39     0.0  src/geo/GModelIO_GEOM.cpp
+      32    71.7  src/geo/ExtrudeParams.cpp
+      21    81.2  src/common/StringUtils.cpp

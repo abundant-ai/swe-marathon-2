@@ -1,0 +1,1 @@
+$GMSH v_rc_plate_minqual.geo -2 -nopopup -o v_rc_plate_minqual.msh ; $GMSH v_rc_plate_delquad_blossomfull.geo -2 -nopopup -o v_rc_plate_delquad_blossomfull.msh ; $GMSH v_rc_plate_frontal_angle.geo -2 -nopopup -o v_rc_plate_frontal_angle.msh

@@ -1,0 +1,1 @@
+$GMSH case.geo -0 -nopopup -o a.geo_unrolled -setnumber Print.GeoLabels 1; $GMSH case.geo -0 -nopopup -o b.geo_unrolled -setnumber Print.GeoOnlyPhysicals 1; $GMSH case.geo -0 -nopopup -o c.py_unrolled; $GMSH case.geo -0 -nopopup -format py -o d.py_unrolled

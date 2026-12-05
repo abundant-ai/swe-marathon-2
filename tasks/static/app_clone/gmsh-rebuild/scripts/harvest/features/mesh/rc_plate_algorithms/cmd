@@ -1,0 +1,1 @@
+$GMSH v_rc_plate_ra0_topo20.geo -2 -nopopup -o v_rc_plate_ra0_topo20.msh ; $GMSH v_rc_plate_ra1_topo0.geo -2 -nopopup -o v_rc_plate_ra1_topo0.msh ; $GMSH v_rc_plate_ra2_topo20.geo -2 -nopopup -o v_rc_plate_ra2_topo20.msh ; $GMSH v_rc_plate_ra3_topo0.geo -2 -nopopup -o v_rc_plate_ra3_topo0.msh

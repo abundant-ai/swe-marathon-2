@@ -1,0 +1,11 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Mesh.MeshSizeMax = 0.3;
+Field[1] = Ball; Field[1].Radius = 0.25; Field[1].Thickness = 0.1; Field[1].VIn = 0.04; Field[1].VOut = 0.3;
+Field[1].XCenter = 0.2; Field[1].YCenter = 0.2; Field[1].ZCenter = 0.2;
+Field[2] = Cylinder; Field[2].Radius = 0.1; Field[2].VIn = 0.05; Field[2].VOut = 0.3; Field[2].XCenter = 0.8; Field[2].YCenter = 0.8; Field[2].ZAxis = 1;
+Field[3] = Frustum; Field[3].X1 = 0; Field[3].Y1 = 1; Field[3].Z1 = 0; Field[3].X2 = 1; Field[3].Y2 = 0; Field[3].Z2 = 1;
+Field[3].InnerR1 = 0; Field[3].InnerR2 = 0; Field[3].OuterR1 = 0.1; Field[3].OuterR2 = 0.2;
+Field[3].InnerV1 = 0.04; Field[3].InnerV2 = 0.06; Field[3].OuterV1 = 0.3; Field[3].OuterV2 = 0.3;
+Field[4] = Min; Field[4].FieldsList = {1,2,3};
+Background Field = 4;

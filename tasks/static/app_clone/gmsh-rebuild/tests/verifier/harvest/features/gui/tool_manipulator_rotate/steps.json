@@ -1,0 +1,19 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+shift+m"},
+{"wait": 1.0},
+{"click": [740, 145]},
+{"key": "ctrl+a"},
+{"type": "30\t45\t10"},
+{"key": "Return"},
+{"wait": 1.0},
+{"shot": "rot"},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "opts.opt"},
+{"key": "Return"},
+{"wait": 1.5},
+{"key": "Return"},
+{"wait": 1.0}
+]}

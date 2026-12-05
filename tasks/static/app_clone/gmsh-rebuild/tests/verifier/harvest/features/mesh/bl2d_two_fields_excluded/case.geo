@@ -1,0 +1,16 @@
+lc = DefineNumber[0.12];
+Point(1)={0,0,0,lc}; Point(2)={2,0,0,lc}; Point(3)={2,1,0,lc}; Point(4)={0,1,0,lc};
+Line(1)={1,2}; Line(2)={2,3}; Line(3)={3,4}; Line(4)={4,1};
+Point(5)={0.6,0.5,0,lc}; Point(6)={0.8,0.5,0,lc}; Point(7)={0.6,0.7,0,lc};
+Point(8)={0.4,0.5,0,lc}; Point(9)={0.6,0.3,0,lc};
+Circle(5)={6,5,7}; Circle(6)={7,5,8}; Circle(7)={8,5,9}; Circle(8)={9,5,6};
+Curve Loop(1)={1,2,3,4}; Curve Loop(2)={5,6,7,8};
+Plane Surface(1)={1,2};
+Physical Curve("wall")={5,6,7,8}; Physical Curve("outer")={1,2,3,4}; Physical Surface("fluid")={1};
+Point(20)={2,2,0,lc}; Point(21)={0,2,0,lc};
+Line(20)={3,20}; Line(21)={20,21}; Line(22)={21,4};
+Curve Loop(3)={20,21,22,-3}; Plane Surface(2)={3};
+Field[1] = BoundaryLayer; Field[1].CurvesList = {5:8}; Field[1].Size = 0.005; Field[1].Thickness = 0.04; Field[1].Ratio = 1.2; Field[1].Quads = 1;
+Field[2] = BoundaryLayer; Field[2].CurvesList = {21}; Field[2].Size = 0.01; Field[2].Thickness = 0.05; Field[2].Ratio = 1.3;
+Field[2].ExcludedSurfacesList = {1}; Field[2].FanPointsList = {};
+BoundaryLayer Field = {1, 2};

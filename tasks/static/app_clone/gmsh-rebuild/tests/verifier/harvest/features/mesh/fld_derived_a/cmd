@@ -1,0 +1,1 @@
+$GMSH v_fld_gradient_of_matheval.geo -2 -nopopup -o v_fld_gradient_of_matheval.msh ; $GMSH v_fld_laplacian_of_matheval.geo -2 -nopopup -o v_fld_laplacian_of_matheval.msh ; $GMSH v_fld_mean_of_matheval.geo -2 -nopopup -o v_fld_mean_of_matheval.msh

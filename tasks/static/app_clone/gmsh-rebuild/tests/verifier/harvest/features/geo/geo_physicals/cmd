@@ -1,0 +1,1 @@
+$GMSH case.geo -2 -nopopup -o out.msh; $GMSH case.geo -0 -nopopup -o out.geo_unrolled; $GMSH case.geo -2 -nopopup -format msh2 -o out2.msh

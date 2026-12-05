@@ -1,0 +1,23 @@
+
+Levelset Plane(1) = {0, 0, 1, -0.5};
+Levelset Plane(2) = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, 0};
+Levelset Sphere(3) = {{0, 0, 0}, 1};
+Levelset Cylinder(4) = {{0, 0, 0}, {0, 0, 1}, 0.5};
+Levelset Cylinder(5) = {{0, 0, 0}, {0, 0, 1}, 0.5, 0.2, 1};
+Levelset Cone(6) = {{0, 0, 0}, {0, 0, 1}, 0.5};
+Levelset Ellipsoid(7) = {{0, 0, 0}, {1, 0, 0}, 1, 2, 3};
+Levelset Quadric(8) = {{0, 0, 0}, {1, 0, 0}, 1, 1, 1, 0, 0, 0, 0, 0, 0, -1};
+Levelset Union(9) = {1, 3};
+Levelset Intersection(10) = {1, 3};
+Levelset Cut(11) = {1, 3};
+Levelset Crack(12) = {1, 2};
+Levelset Reverse(13) = {3};
+Levelset MathEval(14) = "x + y - 0.5";
+Levelset Point(15) = {{0, 0, 0}, {1, 1, 1}};
+Levelset Plane(1) = {0, 0, 1, 0};
+Levelset Plane(16) = {0, 1};
+Levelset Union(17) = {1, 99};
+Levelset Frob(18) = {1};
+Levelset Frob(19) = "x";
+Levelset Frob{1};
+Printf("ok");

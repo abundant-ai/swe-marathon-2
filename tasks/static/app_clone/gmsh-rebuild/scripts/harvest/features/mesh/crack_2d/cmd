@@ -1,0 +1,1 @@
+$GMSH v_crack_2d_basic.geo -parse_and_exit -nopopup ; $GMSH v_crack_2d_open_bnd_newphys.geo -parse_and_exit -nopopup ; $GMSH v_crack_bad_group.geo -parse_and_exit -nopopup

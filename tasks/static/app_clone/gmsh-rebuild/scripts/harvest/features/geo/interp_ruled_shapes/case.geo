@@ -1,0 +1,21 @@
+
+lc = 0.15;
+Point(1) = {0, 0, 0, lc}; Point(2) = {1, 0, 0.3, lc}; Point(3) = {1, 1, 0, lc}; Point(4) = {0, 1, 0.3, lc};
+Point(5) = {0.5, -0.2, 0.4, lc}; Point(6) = {1.2, 0.5, 0.1, lc}; Point(7) = {0.5, 1.3, 0.2, lc};
+Spline(1) = {1, 5, 2}; BSpline(2) = {2, 6, 3}; Bezier(3) = {3, 7, 4}; Line(4) = {4, 1};
+Curve Loop(1) = {1:4}; Surface(1) = {1};
+Point(10) = {2, 0, 0, lc}; Point(11) = {3, 0, 0, lc}; Point(12) = {2.5, 1, 0.5, lc}; Point(13) = {2.6, 0.3, 0.6, lc};
+Line(10) = {10, 11}; Spline(11) = {11, 13, 12}; Line(12) = {12, 10};
+Curve Loop(2) = {10, 11, 12}; Surface(2) = {2};
+Geometry.OldRuledSurface = 1;
+Point(20) = {4, 0, 0, lc}; Point(21) = {5, 0, 0, lc}; Point(22) = {4.5, 1, 0.5, lc};
+Line(20) = {20, 21}; Line(21) = {21, 22}; Line(22) = {22, 20};
+Curve Loop(3) = {20, 21, 22}; Surface(3) = {3};
+Point(30) = {6, 0, 0, lc}; Point(31) = {7, 0, 0, lc}; Point(32) = {7, 1, 0, lc}; Point(33) = {6, 1, 0, lc};
+Point(34) = {6.5, 0.5, 0.3, lc};
+Nurbs(30) = {30, 34, 31} Knots {0, 0, 0, 1, 1, 1} Order 2;
+Line(31) = {31, 32}; Line(32) = {32, 33}; Line(33) = {33, 30};
+Curve Loop(4) = {30:33}; Surface(4) = {4};
+Point(40) = {8, 0, 0, lc}; Point(41) = {8, 0, 1, lc}; Point(42) = {9, 0, 0, lc}; Point(43) = {9, 1, 0, lc};
+Circle(40) = {41, 40, 42}; Line(41) = {42, 43}; Line(42) = {43, 40}; Line(43) = {40, 41};
+Curve Loop(5) = {40:43}; Surface(5) = {5};

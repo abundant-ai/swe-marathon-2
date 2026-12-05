@@ -1,0 +1,1 @@
+$GMSH v_fld_aniso_tensor_algo1.geo -2 -nopopup -o v_fld_aniso_tensor_algo1.msh ; $GMSH v_fld_aniso_tensor_algo5.geo -2 -nopopup -o v_fld_aniso_tensor_algo5.msh ; $GMSH v_fld_aniso_tensor_algo6.geo -2 -nopopup -o v_fld_aniso_tensor_algo6.msh

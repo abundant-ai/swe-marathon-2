@@ -1,0 +1,14 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Point(100) = {0.5,0.5,0.5, 0.02};
+Point(101) = {0.2,0.2,0.3, 0.05};
+Point(102) = {0.8,0.7,0.6, 0.05};
+Line(100) = {101, 102};
+Rectangle(100) = {0.2,0.2,0.75, 0.6,0.5};
+Mesh.MeshSizeMax = 0.25;
+Point{100} In Volume{1};
+Curve{100} In Volume{1};
+Surface{100} In Volume{1};
+Mesh.Algorithm3D = 10;
+Mesh.Optimize = 1;
+Mesh.OptimizeThreshold = 0.5;

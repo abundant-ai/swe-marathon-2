@@ -1,0 +1,1 @@
+$GMSH v_tf_prism_volume.geo -3 -nopopup -o v_tf_prism_volume.msh ; $GMSH v_tf_prism_volume_recomb.geo -3 -nopopup -o v_tf_prism_volume_recomb.msh ; $GMSH v_tf_prism_volume_tets.geo -3 -nopopup -o v_tf_prism_volume_tets.msh ; $GMSH v_tf_volume_bad_corners.geo -3 -nopopup -o v_tf_volume_bad_corners.msh

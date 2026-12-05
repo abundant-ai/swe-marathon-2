@@ -1,0 +1,8 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+d"},
+{"wait": 1.5},
+{"shot": "detached"},
+{"key": "ctrl+d"},
+{"wait": 1.5},
+{"shot": "attached"}
+]}

@@ -1,0 +1,1 @@
+$GMSH case.geo -2 -nopopup -part 5 -o out.msh

@@ -1,0 +1,1 @@
+$GMSH v_stl_box_edges_quads.geo -2 -nopopup -o v_stl_box_edges_quads.msh ; $GMSH v_stl_box_hxt_volume.geo -3 -nopopup -o v_stl_box_hxt_volume.msh ; $GMSH v_stl_box_createtopology_only.geo -2 -nopopup -o v_stl_box_createtopology_only.msh

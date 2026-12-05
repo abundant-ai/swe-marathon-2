@@ -1,0 +1,1 @@
+$GMSH v_tf_quad_left.geo -2 -nopopup -o v_tf_quad_left.msh ; $GMSH v_tf_quad_right.geo -2 -nopopup -o v_tf_quad_right.msh ; $GMSH v_tf_quad_alternate.geo -2 -nopopup -o v_tf_quad_alternate.msh ; $GMSH v_tf_quad_alternateleft.geo -2 -nopopup -o v_tf_quad_alternateleft.msh ; $GMSH v_tf_quad_alternateright.geo -2 -nopopup -o v_tf_quad_alternateright.msh

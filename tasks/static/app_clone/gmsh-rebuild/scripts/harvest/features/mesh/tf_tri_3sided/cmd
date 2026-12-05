@@ -1,0 +1,1 @@
+$GMSH v_tf_tri_3corners.geo -2 -nopopup -o v_tf_tri_3corners.msh ; $GMSH v_tf_tri_3corners_recomb.geo -2 -nopopup -o v_tf_tri_3corners_recomb.msh ; $GMSH v_tf_tri_transfinitetri.geo -2 -nopopup -o v_tf_tri_transfinitetri.msh ; $GMSH v_tf_tri_corner2.geo -2 -nopopup -o v_tf_tri_corner2.msh

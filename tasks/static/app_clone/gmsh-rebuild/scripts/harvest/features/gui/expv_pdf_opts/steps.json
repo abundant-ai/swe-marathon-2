@@ -1,0 +1,21 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.0},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "out.pdf"},
+{"key": "Return"},
+{"wait": 1.5},
+{"click": [75, 463]},
+{"wait": 0.4},
+{"key": "Up"},
+{"key": "Return"},
+{"wait": 0.3},
+{"click": [16, 517]},
+{"click": [16, 598]},
+{"click": [38, 657]},
+{"wait": 1.5},
+{"shot": "after"}
+]}
