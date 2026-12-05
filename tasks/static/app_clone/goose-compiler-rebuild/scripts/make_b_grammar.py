@@ -1123,8 +1123,8 @@ def finalize(
     out: Path, bundle: Path, target: int, prefix: str = "B2", vprefix: str = "VB2"
 ) -> None:
     """The new B cases (P07001 on), in draft order, at most BCE_FREE_SHARE of them with a report taking no analysis
-    (the recorder's own rule, applied here so that it drops none), and the visible examples' inputs as table cases;
-    written over the bundle's B in a copy of its cases.json."""
+    (the recorder's own rule, applied here so that it drops none), written over the bundle's B in a copy of its
+    cases.json; and the visible drafts that replace the visible --bce-lines examples."""
     sys.path.insert(0, str(bundle / "tests/verifier"))
     import recorder
 
@@ -1138,7 +1138,6 @@ def finalize(
         for d, g in visible
         if not all(r[0] == "main.goose" and r[3] == 0 for r in report_of(g["report"]))
     ][:13]
-    table = recorder.bce_table([(d["case"], g["report"]) for d, g in visible])
     drafts = usable(
         json.loads((out / f"draft-{prefix}.json").read_text()),
         json.loads((out / f"{prefix}-results.json").read_text()),
@@ -1148,7 +1147,7 @@ def finalize(
     for draft, got in drafts:
         if len(chosen) == target:
             break
-        if recorder.bce_free(draft["case"], {"report": got["report"]}, table):
+        if recorder.bce_free({"report": got["report"]}):
             if free >= limit:
                 skipped += 1
                 continue
@@ -1163,11 +1162,7 @@ def finalize(
     ]
     at = next(i for i, case in enumerate(cases) if case["id"].startswith("P08"))
     new = [dict(d["case"], id=f"P{7001 + k:05d}") for k, d in enumerate(chosen)]
-    tables = [
-        dict(d["case"], id=f"T{k + 1:05d}", kind="bce-table", record={"table": True})
-        for k, (d, _) in enumerate(visible)
-    ]
-    cases = cases[:at] + new + cases[at:] + tables
+    cases = cases[:at] + new + cases[at:]
     (out / "cases-v8b.json").write_text(
         json.dumps({"cases": cases}, ensure_ascii=False)
     )
@@ -1178,7 +1173,7 @@ def finalize(
     (out / "b2-meta.json").write_text(json.dumps(meta, indent=1))
     print(
         f"B: {len(drafts)} usable, {len(chosen)} chosen ({free} free, {skipped} free skipped); "
-        f"{len(tables)} table cases; total {len(cases)} ({len(cases) - len(tables)} graded drafts)"
+        f"total {len(cases)}"
     )
 
 

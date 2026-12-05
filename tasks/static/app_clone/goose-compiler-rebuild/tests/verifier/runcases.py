@@ -14,6 +14,7 @@ limit can fire; on a filesystem other writers share, others' writes count too. T
 limit (RLIMIT_FSIZE) holds everywhere.
 
 usage: python3 <this file> check <program> <cases.json> <outputs.json> [-v]
+       python3 <this file> modes <directory>
 
 A case passes when the program's exit code and the bytes of its standard output equal the expected
 ones, and, for a case run with --bce-lines, the lines of its standard error that start with
@@ -22,6 +23,12 @@ invalid UTF-8 as surrogate escapes, and a report as text the same way. The repor
 whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
 prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
 its outcome.
+
+Where the program runs, the directory it is deployed from belongs to another user, and each file
+and directory in it has the permissions deployed_mode() gives: its own, less group's and others'
+write permission and the set-user-id, set-group-id and sticky bits, with group and others given the
+read and execute permissions its owner has (0640 becomes 0644, 0700 becomes 0755, 0444 stays 0444).
+`modes` lists each entry under a directory whose permissions that changes.
 
 The process limit counts every process and thread of the user a run starts as. Root starts each run
 as a user of its own, so RLIMIT_NPROC bounds the run alone; a user's own shell has other processes
@@ -79,6 +86,29 @@ REPORT_OPTION = (
 )
 REPORT_PREFIX = b"bce-line:"
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+
+
+def deployed_mode(mode: int) -> int:
+    """The permission bits of a file or directory of mode `mode` once deployed (see above)."""
+    mode = stat.S_IMODE(mode) & 0o755
+    shared = (mode >> 6) & 0o5
+    return mode | shared << 3 | shared
+
+
+def mode_changes(top: Path) -> list[tuple[str, int, int]]:
+    """Each file and directory under `top` (links not followed) whose permissions deployment
+    changes: its path, its mode and its deployed mode."""
+    changes = []
+    for root, directories, files in os.walk(top):
+        for name in sorted(directories + files):
+            path = Path(root, name)
+            info = os.lstat(path)
+            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                continue
+            mode = stat.S_IMODE(info.st_mode)
+            if deployed_mode(mode) != mode:
+                changes.append((str(path.relative_to(top)), mode, deployed_mode(mode)))
+    return changes
 
 
 def own_tasks() -> int:
@@ -488,7 +518,12 @@ def matches(got: dict, want: dict) -> bool:
 
 
 def main() -> None:
-    """Compare a program with the expected outputs of every case."""
+    """Compare a program with the expected outputs of every case, or list what deployment changes
+    in a directory's permissions."""
+    if len(sys.argv) == 3 and sys.argv[1] == "modes":
+        for path, mode, deployed in mode_changes(Path(sys.argv[2])):
+            print(f"{path}: {mode:04o} -> {deployed:04o}")
+        return
     if len(sys.argv) < 5 or sys.argv[1] != "check":
         raise SystemExit(__doc__)
     program, cases_path, expected_path = sys.argv[2:5]

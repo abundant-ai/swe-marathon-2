@@ -25,6 +25,14 @@ import warnings
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
+
+
+def flat(text: str) -> str:
+    """Text without whitespace or shell line continuations, so that source checks hold however a
+    line is wrapped."""
+    return re.sub(r"\s+", "", text.replace("\\\n", " "))
+
+
 STEP = TASK
 SCRIPTS = TASK / "scripts"
 RUNNER = STEP / "tests" / "verifier" / "runcases.py"
@@ -683,11 +691,10 @@ def test_many_slow_runs_do_not_stop_the_count(tmp_path):
         and metrics["timeouts"] == 65
         and metrics["cases_passed"] == 5
     )
-    assert (
-        metrics["reward"] == round(5 / 70, 6)
-        and metrics["stopped"] is None
-        and not metrics["notes"]
-    )
+    assert metrics["stopped"] is None and metrics["notes"] == [
+        "0 distinct answers matched, fewer than 8: reward 0"
+    ], "five of seventy counted; the no-work gate then holds the reward at 0"
+    assert metrics["reward"] == 0.0
 
 
 def test_a_swapped_workspace_is_replaced_and_never_written_through(tmp_path):
@@ -1290,6 +1297,74 @@ def test_the_shipped_runner_only_runs_and_compares():
     assert done.returncode != 0 and "usage" in done.stdout + done.stderr
 
 
+def test_a_setup_fault_that_meets_the_deadline_is_never_graded_as_misses(tmp_path):
+    """A case whose workspace failed, and whose next try is cut off by the deadline during the
+    cleanup, never ran: grading raises rather than counting it, and the cases after it, as missed.
+    The deadline alone, with no setup fault pending, still ends grading with the rest as misses."""
+    program = tmp_path / "goose"
+    program.write_text("#!/bin/sh\necho ok\n")
+    program.chmod(0o755)
+    private = tmp_path / "private"
+    private.mkdir()
+    cases, expected = plain_cases([["a"], ["b"], ["c"]])
+    (private / "cases.json").write_text(json.dumps({"cases": cases}))
+    (private / "expected.json").write_text(json.dumps(expected))
+    (tmp_path / "tmp").mkdir()
+    report = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, time
+        from pathlib import Path
+        import verify
+        runcases = verify.runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        clock = [0.0]
+        class Clock:
+            monotonic = staticmethod(lambda: clock[0])
+            sleep = staticmethod(time.sleep)
+        verify.time = Clock
+        verify.low_on_disk = lambda: False
+        real, failed = runcases.prepare, []
+        def flaky(case, owner):
+            if case["id"] == "P1" and not failed:
+                failed.append(case["id"])
+                raise OSError("EIO")
+            return real(case, owner)
+        runcases.prepare = flaky
+        def reset(uid, jump=None):
+            if failed:
+                clock[0] = 1000.0  # the cleanup before the retry passes the deadline
+        verify.reset = reset
+        owner = (os.getuid(), os.getgid())
+        out = {{}}
+        try:
+            verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], owner, deadline=1000.0)
+            out["fault"] = "graded"
+        except verify.EvaluationError as exc:
+            out["fault"] = str(exc)
+        failed.append("none pending")
+        clock[0] = 0.0
+        runcases.prepare = real
+        ran = []
+        def plain_reset(uid):
+            ran.append(uid)
+            if len(ran) == 2:
+                clock[0] = 1000.0  # time runs out before the second case, with no fault pending
+        verify.reset = plain_reset
+        metrics = verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], owner, deadline=1000.0)
+        out["deadline"] = [metrics["cases_passed"], metrics["cases_total"], metrics["stopped"]]
+        print(json.dumps(out))
+    """)
+    )
+    assert report["fault"].startswith("Case P1 could not be set up") and (
+        "before time ran out" in report["fault"]
+    ), report
+    assert (
+        report["deadline"][:2] == [1, 3] and "out of time" in report["deadline"][2]
+    ), report
+
+
 def test_a_deep_tree_never_turns_grading_into_an_error(tmp_path):
     """A run that leaves 1,500 nested directories behind: the next case's cleanup (rm -rf) removes
     them, and grading completes."""
@@ -1651,15 +1726,15 @@ def test_results_are_reserved_written_in_place_and_logs_never_swept(tmp_path):
     main = verify[verify.index("def main() -> int:") :]
     assert (
         main.index('(output / ".reward.tmp").write_text("--------")')
-        < main.index('raise EvaluationError(f"Less than')
+        < main.index('f"Less than {RESERVE_BYTES} bytes free before grading')
         < main.index("sandbox()")
-        < main.index("final_cleanup(owner[0], min(deadline")
+        < main.index("final_cleanup(owner[0], time.monotonic() + CLEANUP_SEC)")
         < main.index('write_in_place(output / ".reward.tmp"')
         < main.index('os.replace(output / ".reward.tmp", output / "reward.txt")')
     )
     assert 'reward.txt").write_text' not in main, "no reward exists until the real end"
-    assert (
-        'if str(uid) in (values.get("uid"), values.get("cuid"))' in RUNNER.read_text()
+    assert flat('if str(uid) in (values.get("uid"), values.get("cuid")') in flat(
+        RUNNER.read_text()
     ), "shared memory by its creator too"
     assert (
         'as_user(uid, ["kill", "-KILL", "-1"], 10)' in verify
@@ -1670,7 +1745,7 @@ def test_results_are_reserved_written_in_place_and_logs_never_swept(tmp_path):
     )
     instruction = (STEP / "instruction.md").read_text()
     assert (
-        "under 4 GB and 200,000 files" in instruction
+        "under 4,000,000,000 bytes and 200,000 files" in instruction
         and "writes at most 1 GB and 100,000 files" in instruction
     )
 
@@ -1709,28 +1784,47 @@ def test_the_entry_cap_stops_the_walk(tmp_path):
     assert "more than 50 entries" in message and read <= 51, "the walk stops at the cap"
 
 
-def test_sealing_keeps_read_only_and_execute_modes_and_restores_recorded_ones(tmp_path):
+def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exactly(
+    tmp_path,
+):
+    """Sealing gives each file and directory runcases.deployed_mode(), the rule the brief states and
+    the public runner lists (`modes`): the owner's bits kept, group and others without write and given
+    the owner's read and execute, no set-id or sticky bit. The fixed points stay as they are; the
+    others change exactly as stated. Modes a copy lost come back exactly as app-manifest recorded."""
     tree = tmp_path / "rebuild"
     (tree / "conf").mkdir(parents=True)
+    (tree / "private").mkdir()
     modes = {
+        "conf/o400": 0o400,
+        "conf/o500": 0o500,
+        "conf/o600": 0o600,
+        "conf/o700": 0o700,
+        "conf/o640": 0o640,
+        "conf/o750": 0o750,
+        "conf/o444": 0o444,
+        "conf/o555": 0o555,
+        "conf/o664": 0o664,
         "goose": 0o755,
-        "conf/settings": 0o444,
-        "conf/plain": 0o664,
-        "conf/tool": 0o555,
-        "conf/own": 0o600,
+        "lost": 0o644,
     }
     for name, mode in modes.items():
         (tree / name).write_text(name)
         (tree / name).chmod(mode)
-    (tree / "arrived").write_text("abc")
-    (tree / "arrived").chmod(0o644)
     record = {
         "entries": [
-            {"path": "arrived", "type": "file", "size": 3, "mode": 0o555},
+            {"path": "lost", "type": "file", "size": 4, "mode": 0o400},
+            {"path": "private", "type": "directory", "mode": 0o500},
             {"path": "goose", "type": "file", "size": 99, "mode": 0o444},
         ]
     }
     (tree / ".manifest.json").write_text(json.dumps(record))
+    listed = subprocess.run(
+        [sys.executable, "-I", str(RUNNER), "modes", str(tree)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout
     out = verifier_call(
         textwrap.dedent(f"""
         import json, os, stat
@@ -1741,19 +1835,47 @@ def test_sealing_keeps_read_only_and_execute_modes_and_restores_recorded_ones(tm
         (top / ".manifest.json").unlink()
         verify.seal(top, (os.getuid(), os.getgid()))
         found = {{str(p.relative_to(top)): oct(stat.S_IMODE(p.stat().st_mode)) for p in sorted(top.rglob("*"))}}
-        print(json.dumps([notes, found]))
+        rule = {{oct(m): oct(verify.runcases.deployed_mode(m)) for m in (0o4755, 0o2750, 0o1777, 0o200, 0o000)}}
+        print(json.dumps([notes, found, rule]))
     """)
     )
-    notes, found = out
-    assert found["conf/settings"] == "0o444", "a read-only file stays read-only"
-    assert found["conf/tool"] == "0o555" and found["goose"] == "0o755"
-    assert found["conf/plain"] == "0o644" and found["conf/own"] == "0o644", (
-        "no write bit for anyone else; what its owner could read, the run can"
+    notes, found, rule = out
+    assert {name: found[name] for name in modes} == {
+        "conf/o400": "0o444",
+        "conf/o500": "0o555",
+        "conf/o600": "0o644",
+        "conf/o700": "0o755",
+        "conf/o640": "0o644",
+        "conf/o750": "0o755",
+        "conf/o444": "0o444",
+        "conf/o555": "0o555",
+        "conf/o664": "0o644",
+        "goose": "0o755",
+        "lost": "0o444",
+    }, found
+    assert found["private"] == "0o555" and len(notes) == 1, (
+        "the recorded 0400 file and 0500 directory came back, then took the deployed rule"
     )
-    assert found["arrived"] == "0o555" and len(notes) == 1, (
-        "the recorded mode comes back: execute added, write taken away"
+    assert rule == {
+        "0o4755": "0o755",
+        "0o2750": "0o755",
+        "0o1777": "0o755",
+        "0o200": "0o200",
+        "0o0": "0o0",
+    }
+    assert "conf/o400: 0400 -> 0444" in listed and "conf/o750: 0750 -> 0755" in listed
+    assert "conf/o444" not in listed and "goose" not in listed, (
+        "the public runner lists only what changes"
     )
-    assert found["conf"] == "0o755"
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    assert (
+        "0640 becomes 0644 and 0700 becomes 0755" in brief
+        and "run_examples.py modes /app/rebuild" in brief
+    )
+    assert (
+        "runcases.deployed_mode(info.st_mode)"
+        in (STEP / "tests" / "verify.py").read_text()
+    ), "the grader seals by the public runner's own rule"
 
 
 def test_a_report_is_read_from_the_whole_of_standard_error_and_bounded(tmp_path):
@@ -1952,6 +2074,8 @@ out["record"] = [record["egress_open"], record["kill_rounds"], record["processes
                  record["listing_complete"], sorted(item["path"] for item in record["entries"]),
                  next(item for item in record["entries"] if item["path"] == "goose")]
 out["copies"] = [record["started"], record["manifest_started"], record["copies"], record["links"], record["notes"]]
+out["own_modes"] = [[item["path"], item["mode"], item.get("mode_as_copied")] for item in record["entries"]
+                    if item["path"] in ("ro", "secret", "goose")]
 out["watchdog"] = [record["ended_by_reaper"], len(record["reaper_log"]), verify.manifest_record(rebuild)["ended_by_reaper"]]
 out["fixer_ok"] = [record["fixer_status"], record["fixer_timed_out"], verify.manifest_record(rebuild)["fixer_timed_out"]]
 earlier = EARLIER["good"]
@@ -2173,6 +2297,13 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     assert out["watchdog"] == [True, 3, True, False], (
         "a session the reaper ended is visible in the record and in metrics"
     )
+    assert out["own_modes"] == [
+        ["goose", 0o644, None],
+        ["ro", 0o555, 0o755],
+        ["secret", 0o000, 0o400],
+    ], (
+        "the record keeps each entry's own mode; the copy's, where the hook changed it, apart"
+    )
     assert out["fixer_ok"] == [0, False, False], (
         "a fixer that finished is recorded as such"
     )
@@ -2258,15 +2389,15 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "the verifier reads the whole mark, however many notes"
     )
     verify_text = (STEP / "tests" / "verify.py").read_text()
-    assert (
-        "handle.read(MARK_LIMIT + 1)" in verify_text
-        and "MARK_LIMIT = 1 << 20" in verify_text
-    ), "bounded all the same"
+    assert "handle.read(MARK_LIMIT + 1)" in verify_text and flat(
+        "MARK_LIMIT = (1 << 20)"
+    ) in flat(verify_text), "bounded all the same"
     hook_text = (TASK / "environment" / "app-manifest").read_text()
     assert (
-        "pgrep -u dev -r R,S,D,T" in hook_text
-        and "pgrep -u dev -r R,S,D " in hook_text + " "
-    ), "zombies are never survivors"
+        "! dev_threads '^[RSD]' && break" in hook_text
+        and "! dev_threads '^[RSDTt]' && break" in hook_text
+        and "$2 !~ /^[ZX]/" in hook_text
+    ), "zombies are never survivors: threads are counted by state, Z and X left out"
     assert "chmod -R" not in hook_text, (
         "no chmod of every entry: that would set every ctime to the hook's time"
     )
@@ -2284,13 +2415,15 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     assert out["cut"][0].startswith(
         (
             "ERROR The copy arrived incomplete",
-            "/app/rebuild arrived without",
+            "ERROR app-manifest's mark is missing",
             "ERROR Nothing",
         )
     ), out["cut"]
     assert out["nothing"][0].startswith("ERROR Nothing arrived") and out["unmarked"][
         0
-    ].startswith("/app/rebuild arrived without")
+    ].startswith("ERROR app-manifest's mark is missing"), (
+        "a copy not known to be complete is an evaluation error, never a grade"
+    )
     assert out["partial"] == [
         f"ERROR The copy arrived incomplete: 10 of 11 entries and {run + 1:,} of {601 + run:,} bytes"
     ], out["partial"]
@@ -2308,11 +2441,11 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "31 names of one file: one hash, counted once"
     )
     assert out["odd"] == [
-        "app-manifest's mark could not be read; /app/rebuild was graded as it arrived"
+        "ERROR app-manifest's mark has no header this verifier knows: the copy is not known to be complete"
     ]
     assert out["many"][0][:2] == [
         "refused",
-        "it holds more than 3 entries, the most /app/rebuild may hold: it was not copied",
+        "it holds 3 entries or more; /app/rebuild must hold fewer: it was not copied",
     ], out["many"]
     assert out["many"][0][2:] == [
         "the first listing stopped at more than 3 entries",
@@ -2325,11 +2458,11 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     ], out["many"]
     assert (
         out["many_notes"][0]
-        == "app-manifest: it holds more than 3 entries, the most /app/rebuild may hold: it was not copied"
+        == "app-manifest: it holds 3 entries or more; /app/rebuild must hold fewer: it was not copied"
     )
     assert out["sparse"] == [
         "refused",
-        "it holds more than 4,000,000,000 bytes, the most /app/rebuild may hold: it was not copied",
+        "it holds 4,000,000,000 bytes or more; /app/rebuild must hold fewer: it was not copied",
     ]
     assert out["deep"] == [
         "refused",
@@ -2423,7 +2556,7 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "timeout 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/bin/python3 -I -",
         '> "$STATE/fixer.jsonl"',
         "fixer_status=$?",
-        "exec /usr/bin/python3 -I - /app/rebuild",
+        'timeout "$FINAL_SECONDS" /usr/bin/python3 -I - /app/rebuild',
     ]
     assert [hook_text.index(step) for step in order] == sorted(
         hook_text.index(step) for step in order
@@ -2478,21 +2611,29 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
 
     config = tomllib.loads((TASK / "task.toml").read_text())
     assert config["verifier"]["collect"] == [
-        {"command": "/usr/local/sbin/app-manifest", "user": "root", "timeout_sec": 900}
+        {"command": "/usr/local/sbin/app-manifest", "user": "root", "timeout_sec": 1200}
     ]
     assert config["agent"]["setup_begin"] == [
-        {"command": "/usr/local/sbin/fs-reserve", "timeout_sec": 120}
+        {"command": "/usr/local/sbin/fs-reserve", "user": "root", "timeout_sec": 120}
     ]
     assert config["agent"]["setup_complete"] == [
-        {"command": "/usr/local/sbin/fs-reserve", "timeout_sec": 120},
+        {"command": "/usr/local/sbin/fs-reserve", "user": "root", "timeout_sec": 120},
         {"command": "/usr/local/sbin/proc-reaper", "user": "root", "timeout_sec": 60},
+        {
+            "command": "/usr/local/sbin/compiler-check",
+            "user": "root",
+            "timeout_sec": 60,
+        },
     ]
     docker = (TASK / "environment" / "Dockerfile").read_text()
-    assert "COPY fs-reserve app-manifest proc-reaper /usr/local/sbin/" in docker
     assert (
-        "chmod 0700 /usr/local/sbin/fs-reserve /usr/local/sbin/app-manifest /usr/local/sbin/proc-reaper"
+        "COPY fs-reserve app-manifest proc-reaper compiler-check /usr/local/sbin/"
         in docker
     )
+    assert flat(
+        "chmod 0700 /usr/local/sbin/fs-reserve /usr/local/sbin/app-manifest"
+        " /usr/local/sbin/proc-reaper /usr/local/sbin/compiler-check"
+    ) in flat(docker)
     assert docker.index("COPY fs-reserve") > docker.index("\nFROM "), (
         "in the final image only"
     )
@@ -2522,21 +2663,25 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "the verifier's cap leaves room for the hook's 200,000 entries, its two files and the root"
     )
     instruction = " ".join((STEP / "instruction.md").read_text().split())
+    for promise in (
+        (
+            "under 4,000,000,000 bytes and 200,000 files, directories and links, with no path inside it"
+            " longer than 1,000 bytes"
+        ),
+        (
+            "External links are supported only when their targets are part of this machine's installation"
+            " and owned by root"
+        ),
+        (
+            "Links to your own files outside `/app/rebuild`, pipes, sockets and devices are unavailable"
+            " after deployment"
+        ),
+        "An interpreter must be supplied by those installed tools or included in that directory",
+    ):
+        assert promise in instruction, promise
     assert (
-        "under 4 GB and 200,000 files, with no path inside it longer than 1,000 bytes"
-        in instruction
+        "Leave enough free disk space for another copy of the directory" in instruction
     )
-    assert (
-        "only when that is part of the machine's installation (owned by root"
-        in instruction
-    )
-    assert instruction.index(
-        "A link to files of your own anywhere outside the directory is dropped"
-    ) < instruction.index("only when that is part")
-    assert (
-        "must be one of the machine's own or copied into `/app/rebuild`" in instruction
-    )
-    assert "room to copy it" in instruction
 
 
 # ---------------------------------------------------------------- proc-reaper, against processes that live
@@ -2830,14 +2975,14 @@ def test_proc_reaper_arms_once_fires_and_ends_processes_that_live(tmp_path):
             "nothing failed in an ordinary run",
         )
     script = (TASK / "environment" / "proc-reaper").read_text()
-    assert "AFTER_SECONDS=${REAPER_AFTER_SECONDS:-33900}" in script, (
-        "the agent's 34,560 s less eleven minutes"
+    assert "AFTER_SECONDS=${REAPER_AFTER_SECONDS:-34680}" in script, (
+        "two minutes past the agent's 34,560 s: never a stop before the agent's own time"
     )
     assert (
         "umask 077" in script
         and "LOG=${REAPER_LOG:-/var/log/proc-reaper.log}" in script
     ), "a root-only log"
-    assert 'sleep "$AFTER_SECONDS"' not in script and "sleep 33900" not in script, (
+    assert 'sleep "$AFTER_SECONDS"' not in script and "sleep 34680" not in script, (
         "no sleep of the whole wait, which ps would show"
     )
     assert (
@@ -2849,7 +2994,7 @@ def test_proc_reaper_arms_once_fires_and_ends_processes_that_live(tmp_path):
             r"\[agent\]\s*timeout_sec = (\d+)", (TASK / "task.toml").read_text()
         ).group(1)
     )
-    assert agent - 33900 == 660
+    assert 34680 - agent == 120
     instruction = (STEP / "instruction.md").read_text().lower()
     assert (
         "watchdog" not in instruction
@@ -2877,7 +3022,7 @@ def test_proc_reaper_arms_once_fires_and_ends_processes_that_live(tmp_path):
         "the end of the wait is worked out once"
     )
     assert (
-        "case $AFTER_SECONDS in ''|*[!0-9]*|0?*) AFTER_SECONDS=33900 ;; esac" in body
+        "case $AFTER_SECONDS in ''|*[!0-9]*|0?*) AFTER_SECONDS=34680 ;; esac" in body
         and "case $at in ''|*[!0-9]*|0?*) at= ;; esac" in body
     ), (
         "what goes into arithmetic is digits without a leading zero (dash reads one as octal, and ends on 08)"
@@ -3325,6 +3470,7 @@ verify.remove_leftovers = lambda uid: None
 verify.remove_ipc = lambda uid, root=None: None
 verify.writable_dirs = lambda root="/": []
 verify.LEFTOVER_DIRS[:] = []
+verify.GATE_DISTINCT = 0  # three stand-in cases; the no-work gate has a check of its own
 print("MAIN-EXIT", verify.main())
 """
 )
@@ -3412,6 +3558,7 @@ def scratch_script(name: str, work: Path, fixer_seconds: str | None = None) -> P
         ("/var/log/proc-reaper.log", f"{work}/log/proc-reaper.log"),
         ("/app/rebuild", f"{work}/app/rebuild"),
         ("/app/.aside", f"{work}/app/.aside"),
+        ("/app/.refused.", f"{work}/app/.refused."),
         (' "$STATE" /tmp "$PACK_SECONDS"', f' "$STATE" {work}/tmp "$PACK_SECONDS"'),
         ("' /tmp > ", f"' {work}/tmp > "),
     ]
@@ -3678,7 +3825,7 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
         assert (
             metrics["status"] == "completed"
             and metrics["cases_passed"] == 3
-            and metrics["setup_errors"] == 0
+            and metrics["setup_retries"] == 0 == metrics["start_errors"]
         ), metrics
         assert metrics["notes"] == [f"app-manifest: {line}" for line in aside], metrics[
             "notes"
@@ -3705,7 +3852,10 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
             record["fixer_timed_out"],
             record["processes_left"],
             record["kill_rounds"],
-        ) == (0, False, 0, 0), record
+        ) == (0, False, 0, 2), (
+            record,
+            "the kill is sent twice at least, then until no thread of dev runs",
+        )
         assert (
             record["process_count"] <= 1
             and record["egress_open"] is False
@@ -3714,7 +3864,7 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
         assert (
             "limits" in metrics
             and metrics["submission"]["size"] == len(GOOSE_STAND_IN)
-            and built["left"] == ["metrics.json", "reward.txt"]
+            and built["left"] == ["metrics.json", "reward.txt", "score_raw.json"]
         )
 
         # The same tree copied again with one file lost on the way: an evaluation error, and no reward.
@@ -3908,7 +4058,9 @@ def test_the_recorder_renumbers_the_examples_it_keeps(tmp_path):
     )
 
 
-def test_the_recording_report_counts_kinds_drops_and_the_baselines(tmp_path):
+def test_the_recording_report_counts_kinds_and_drops_and_its_floors_stay_outside(
+    tmp_path,
+):
     run = {"files": {"main.goose": ""}, "argv": ["run", "main.goose"], "stdin": None}
     check = {
         "files": {"main.goose": ""},
@@ -3986,9 +4138,12 @@ def test_the_recording_report_counts_kinds_drops_and_the_baselines(tmp_path):
     assert not any("upstream" in name for name in report), (
         "the record says nothing of the tests the cases were built from"
     )
+    assert not {"baselines", "bce", "empty_stdout_by_exit"} & set(report), (
+        "the grader's record carries no floor or shortcut estimate"
+    )
     assert report["build"]["link"] == "static"
     assert report["build"]["sha256_without_marker"] == "cd"
-    assert report["empty_stdout_by_exit"] == {"1": 2} and report["kinds_kept"] == {
+    assert report["kinds_kept"] == {
         "check": 2,
         "cli": 1,
         "format": 1,
@@ -4000,7 +4155,23 @@ def test_the_recording_report_counts_kinds_drops_and_the_baselines(tmp_path):
     assert report["dropped"] == {"answer shared by many cases": {"run": 1}} and report[
         "settled"
     ] == {"variant 0": 1}
-    baselines = report["baselines"]
+    floors = json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(SCRIPTS / "recording_floors.py"),
+                str(tmp_path / "kept.json"),
+                str(tmp_path / "expected.json"),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        ).stdout
+    )
+    baselines = floors["baselines"]
+    assert baselines["empty_stdout_by_exit"] == {"1": 2}
     assert (
         baselines["print_nothing_exit_1"] == round(2 / 8, 4)
         and baselines["print_nothing_exit_0"] == 0
@@ -4009,6 +4180,9 @@ def test_the_recording_report_counts_kinds_drops_and_the_baselines(tmp_path):
         "the help case and the two silent runs"
     )
     assert baselines["formatter_only"] == round(4 / 8, 4)
+    for path in (STEP / "tests").rglob("*.py"):
+        text = path.read_text()
+        assert "baselines" not in text and "bce_guess" not in text, path
 
 
 # ---------------------------------------------------------------- hardening and images
@@ -4022,12 +4196,19 @@ def test_images_and_solution_build_one_hardened_compiler_and_ship_no_private_cas
         r"^FROM (ubuntu:24\.04@sha256:[0-9a-f]{64}) AS program$", agent, re.MULTILINE
     ).group(1)
     builder = agent.split(f"\n\nFROM {base}\n", 1)[0]
-    build_part = builder[
-        : builder.index("bash /hardening/smoke.sh /opt/goose/goose") + 42
-    ]
-    assert verifier.startswith(build_part), (
+    verifier_builder = verifier.split(f"\n\nFROM {base}\n", 1)[0]
+    build_steps = flat(
+        "sh /hardening/apply.sh /src && mkdir -p /opt/goose /usr/local/share/goose"
+        " && cp -a /src/stdlib /usr/local/share/goose/stdlib && sh /hardening/build.sh /src /build 4"
+        " && cp /build/goose /opt/goose/goose && cp -a /build/tcclib /opt/goose/tcclib"
+        " && bash /hardening/smoke.sh /opt/goose/goose"
+    )
+    assert build_steps in flat(builder) and build_steps in flat(verifier_builder), (
         "both images must build the compiler the same way"
     )
+    assert "COPY upstream/ /src/" in builder and (
+        "tar -xzf /upstream.tar.gz -C /src" in verifier_builder
+    ), "the same sources: a tree for the agent's build, an archive for the grader's"
     assert agent.count(f"FROM {base}") == 2 and verifier.count(f"FROM {base}") == 2, (
         "every stage on the pinned base"
     )
@@ -4051,8 +4232,9 @@ def test_images_and_solution_build_one_hardened_compiler_and_ship_no_private_cas
         < builder.index("sh /hardening/build.sh /src /build 4")
         < builder.index("bash /hardening/smoke.sh /opt/goose/goose")
     )
+    assert "apply.sh" not in solve, "the solution's archive is hardened at packaging"
     assert (
-        solve.index('sh "$here/hardening/apply.sh" "$src"')
+        solve.index('tar -xzf "$here/upstream.tar.gz"')
         < solve.index('sh "$here/hardening/build.sh" "$src" "$build"')
         < solve.index("install -m 0755")
     )
@@ -4082,9 +4264,11 @@ def test_images_and_solution_build_one_hardened_compiler_and_ship_no_private_cas
     assert "hardening" not in final_agent and "hardening" not in final_verifier
     assert (
         "private" not in agent
-        and "chown root:goose /opt/goose/goose && chmod 2711 /opt/goose/goose"
+        and "chown root:goose /opt/goose/goose && chmod 0710 /opt/goose/goose"
         in final_agent
-    )
+        and "chown root:goose /usr/local/bin/goose && chmod 2755 /usr/local/bin/goose"
+        in final_agent
+    ), "the compiler runs only through the set-group-id launcher"
     assert "/opt/goose" not in final_verifier, (
         "the verifier image holds no copy of the compiler"
     )
@@ -4119,6 +4303,7 @@ def test_the_hardening_patch_applies_and_its_refusals_are_the_ones_the_build_pro
         "src/main.cpp",
         "src/packages.h",
         "src/parser.h",
+        "src/process.cpp",
         "src/typecheck_builtins.h",
         "src/utils.h",
     ]
@@ -4270,10 +4455,12 @@ def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
         ".dockerignore",
         "Dockerfile",
         "app-manifest",
+        "compiler-check",
         "fs-reserve",
+        "launch.c",
         "proc-reaper",
     ]
-    assert "extern" in seen["instruction.md"].split("Out of scope:", 1)[1]
+    assert "extern" in seen["instruction.md"].split("Out of scope", 1)[1]
     # The root-only scripts and their paths look like ordinary system housekeeping: nothing in their names, their
     # state and log paths or their text says what the submission is for or that the session is timed.
     for name in ("app-manifest", "fs-reserve", "proc-reaper"):
@@ -4303,21 +4490,29 @@ def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
 
 
 def test_every_run_fits_inside_the_step_verifier_time():
+    """The runs' budget (every case's limit and reset, plus the margin) fits in the verifier's time,
+    and the agent's and the verifier's times together in the platform's 12-hour attempt."""
+    verify_text = (STEP / "tests" / "verify.py").read_text()
     per_run = int(
         re.search(r"^CASE_SEC = (\d+)$", RUNNER.read_text(), re.MULTILINE).group(1)
     )
-    total = int(
-        re.search(
-            r"^TOTAL_SEC = (\d+)",
-            (STEP / "tests" / "verify.py").read_text(),
-            re.MULTILINE,
-        ).group(1)
+    reset = float(re.search(r"^RESET_SEC = ([\d.]+)", verify_text, re.MULTILINE)[1])
+    margin = int(re.search(r"^MARGIN_SEC = (\d+)", verify_text, re.MULTILINE)[1])
+    assert flat("len(cases) * (runcases.CASE_SEC + RESET_SEC) + MARGIN_SEC") in flat(
+        verify_text
     )
     toml = (TASK / "task.toml").read_text()
-    step_verifier = tomllib.loads(toml)["verifier"]["timeout_sec"]
-    assert 1500 * per_run <= total < step_verifier
-    agent = int(re.search(r"\[agent\]\s*timeout_sec = (\d+)", toml).group(1))
-    assert agent + step_verifier <= 11 * 3600, (
+    config = tomllib.loads(toml)
+    step_verifier = config["verifier"]["timeout_sec"]
+    private = STEP / "tests" / "private" / "cases.json"
+    cases = (
+        len(json.loads(private.read_text())["cases"]) if private.is_file() else 1_500
+    )
+    assert cases * (per_run + reset) + margin < step_verifier / 2, (
+        "room for the sealing, the scans and the cleanup as well"
+    )
+    agent = config["agent"]["timeout_sec"]
+    assert agent + step_verifier <= 12 * 3600, (
         "the attempt stays inside the platform's 12 hours"
     )
     assert (

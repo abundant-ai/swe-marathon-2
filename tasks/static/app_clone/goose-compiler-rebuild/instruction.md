@@ -75,9 +75,14 @@ onto it.
 
 ## Execution limits
 
-The program runs as an unprivileged user and cannot write to `/app/rebuild`. Each run starts in
-`/tmp/goose-case` with only that run's files. `HOME` and `TMPDIR` point to new empty directories,
-and no writable state survives from previous runs. The environment variables and resource limits
+The program runs as an unprivileged user and cannot write to `/app/rebuild`, which there belongs to
+another user. Each file and directory keeps its permissions, except that group and others lose write
+permission, set-user-id, set-group-id and sticky bits are cleared, and group and others get the read
+and execute permissions its owner has: 0640 becomes 0644 and 0700 becomes 0755.
+`python3 /app/examples/run_examples.py modes /app/rebuild` lists the entries this changes.
+
+Each run starts in `/tmp/goose-case` with only that run's files. `HOME` and `TMPDIR` point to new
+empty directories, and no writable state survives from previous runs. The environment variables and resource limits
 are those applied by `/app/examples/run_examples.py`, including the 8 MB stack used by the
 sandboxed compiler.
 

@@ -58,10 +58,11 @@ if [ -n "$reaper" ]; then
   esac
 fi
 tail -n 20 /var/log/proc-reaper.log > "$STATE/reaper.txt" 2>/dev/null || :
-# Every entry's own times, before anything else here touches the tree: a chmod changes a ctime, and the ctime is the one
-# time the user cannot set, so the record's authoritative times come from here. Then, as root, directories get their
-# owner's rwx back (a read-only folder would stop the link fixer and the copy) and a file its owner cannot read gets u+r;
-# each change is noted, and a change that fails refuses the tree.
+# Every entry's own times and mode, before anything else here touches the tree: a chmod changes a ctime, and the ctime is
+# the one time the user cannot set, so the record's authoritative times come from here. Then, as root, directories get
+# their owner's rwx back (a read-only folder would stop the link fixer and the copy) and a file its owner cannot read gets
+# u+r; each change is noted, a change that fails refuses the tree, and the record keeps the entry's own mode, which the
+# machine it is copied to gives back.
 if [ -d /app/rebuild ] && [ ! -L /app/rebuild ]; then
 timeout 300 /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_PATH" "$STATE" <<'EOF'
 """Record every entry of /app/rebuild as it stands now (STATE/before.jsonl: path, type, size, mode, owner, mtime, ctime,
@@ -405,7 +406,8 @@ proc-reaper's last log lines and whether it fired (STATE/reaper.txt, `ended_by_r
 the copies first, each with its source's path, owner, times and inode, and whether the source changed since the user
 started), and every entry: its path, type, size, modification and change times, and a file's sha256 or a link's target.
 Neither file is counted among the entries. A file or directory that already had the mark's or the record's name was
-moved aside or removed before this ran (STATE/aside.txt), and each is a note here.
+moved aside or removed before this ran (STATE/aside.txt), and each is a note here. Each entry's `mode` is its own, the
+one STATE/before.jsonl holds; where the first step changed it for the copy, `mode_as_copied` says to what.
 """
 import hashlib
 import json
@@ -618,7 +620,7 @@ if FIXER_STATUS == 124:
     notes.append(f"the link fixer was stopped after {FIXER_SECONDS} s; copies may be incomplete")
 elif FIXER_STATUS != 0:
     notes.append(f"the link fixer ended with status {FIXER_STATUS}")
-# The entries' times as they were when the user finished; later changes (chmod, the fixer) are flagged.
+# The entries' times and modes as they were when the user finished; later changes (chmod, the fixer) are flagged.
 changed_entries = 0
 for path, item in listing.items():
     earlier = before.get(path)
@@ -629,6 +631,8 @@ for path, item in listing.items():
         item["ctime_now"], item["mtime_now"] = item["ctime"], item["mtime"]
         item["changed_after_listing"] = True
         changed_entries += 1
+    if isinstance(earlier.get("mode"), int) and earlier["mode"] != item["mode"]:
+        item["mode_as_copied"], item["mode"] = item["mode"], earlier["mode"]
     item["mtime"], item["ctime"] = earlier["mtime"], earlier["ctime"]
 
 lines = [f"manifest {entries} {size}"]

@@ -66,37 +66,6 @@ CHECK_EMPTY_SHARE = 0.05  # check cases kept that answer [], at most
 FLOOR_SHARE = 0.045  # cases a dispatcher with no compiler passes (free_cases), at most
 BCE_FREE_SHARE = 0.05  # --bce-lines cases kept whose report takes no analysis to give (bce_free), at most
 CASE_KEYS = ("id", "kind", "argv", "files", "stdin")  # what a kept case holds
-BCE_WORDS = {
-    "fn",
-    "let",
-    "var",
-    "for",
-    "in",
-    "while",
-    "if",
-    "else",
-    "return",
-    "guard",
-    "as",
-    "break",
-    "continue",
-    "true",
-    "false",
-    "assert",
-    "import",
-    "i64",
-    "u64",
-    "i32",
-    "u32",
-    "u8",
-    "f64",
-    "bool",
-    "len",
-    "push",
-    "pop",
-    "clear",
-    "append",
-}
 PERTURBED_ENV = {
     "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4:glibc.malloc.tcache_count=0",
     "GOOSE_PERTURBED_PADDING": "p" * 4096,
@@ -244,62 +213,6 @@ def bce_rows(report: str) -> list[tuple[str, int, int, int]]:
         if match:
             rows.append((match[1], int(match[2]), int(match[3]), int(match[4])))
     return rows
-
-
-def bce_masked(line: str) -> str:
-    """A source line with its comment, strings, numbers and names (keywords aside) masked, and no spaces."""
-    line = re.sub(r"//.*", "", line)
-    line = re.sub(r'"[^"]*"', "S", line)
-    line = re.sub(r"\b\d+\b", "N", line)
-    line = re.sub(
-        r"\b[A-Za-z_]\w*\b",
-        lambda match: match[0] if match[0] in BCE_WORDS else "x",
-        line,
-    )
-    return re.sub(r"\s+", "", line)
-
-
-def bce_level(argv: list[str]) -> str:
-    return next((arg for arg in argv if arg in ("-O0", "-O1", "-O2")), "-O2")
-
-
-def bce_table(entries: list[tuple[dict, str]]) -> dict:
-    """(masked line, -O level) -> how often each (elided, kept) was reported for it, over (case, report) entries."""
-    table: dict = defaultdict(Counter)
-    for case, report in entries:
-        source = str(case.get("files", {}).get("main.goose", "")).splitlines()
-        for name, line, elided, kept in bce_rows(report):
-            if name == "main.goose" and 0 < line <= len(source):
-                table[(bce_masked(source[line - 1]), bce_level(case["argv"]))][
-                    (elided, kept)
-                ] += 1
-    return table
-
-
-def bce_guess(
-    case: dict, report: str, table: dict, leave_out: bool = False
-) -> tuple[int, int]:
-    """Of a report's lines, how many a table gives (its most common answer for the masked line, or every
-    check elided where it has none, each line's number of checks taken as known) and how many there are."""
-    source = str(case.get("files", {}).get("main.goose", "")).splitlines()
-    right = rows = 0
-    for name, line, elided, kept in bce_rows(report):
-        rows += 1
-        if name != "main.goose" or not 0 < line <= len(source):
-            continue
-        counts = table.get(
-            (bce_masked(source[line - 1]), bce_level(case["argv"])), Counter()
-        ).copy()
-        if leave_out:
-            counts[(elided, kept)] -= 1
-            counts = +counts
-        guess = (
-            max(counts.items(), key=lambda item: (item[1], item[0]))[0]
-            if counts
-            else (elided + kept, 0)
-        )
-        right += guess == (elided, kept)
-    return right, rows
 
 
 def bce_free(output: dict) -> bool:
@@ -644,11 +557,6 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
                 outputs[case["id"]]["report"] = report_of(first)
     shutil.rmtree(Path(elsewhere).parent.parent, ignore_errors=True)
     kept, dropped = select(finished, outputs, cli)
-    report["bce_free"] = sorted(
-        case["id"]
-        for case in kept
-        if REPORT_OPTION in case["argv"] and bce_free(outputs[case["id"]])
-    )
     for reason, ids in dropped.items():
         report["dropped"].setdefault(reason, []).extend(ids)
     report["cli"] = sorted(cli)

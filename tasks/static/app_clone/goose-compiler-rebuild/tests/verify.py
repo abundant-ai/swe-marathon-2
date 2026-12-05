@@ -277,21 +277,12 @@ def sandbox() -> tuple[list[str], tuple[int, int], dict]:
     return prefix, owner, found
 
 
-def sealed_mode(mode: int) -> int:
-    """A file's or directory's permission bits once sealed: no set-user-id, set-group-id or sticky
-    bit, no write bit for group or others, and for group and others the read and execute bits its
-    owner had, which is what the unprivileged user who runs it then has. Nothing else changes: a
-    read-only file stays read-only and a file that is not executable stays so."""
-    mode = stat.S_IMODE(mode) & 0o777 & ~0o022
-    shared = (mode >> 6) & 0o5
-    return mode | (shared << 3) | shared
-
-
 def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
     """Make the submission `owner`'s and read-only for anyone else, before any of it runs: every
-    file and directory gets sealed_mode(), which keeps the modes it arrived with, less what would
-    let anyone but `owner` write. Links are left as they are and never followed; devices, pipes and
-    sockets are removed. Entries are counted as they are read, and the walk stops at MAX_ENTRIES.
+    file and directory gets runcases.deployed_mode() of the mode it arrived with, the permissions
+    the brief and the public runner state for deployment. Links are left as they are and never
+    followed; devices, pipes and sockets are removed. Entries are counted as they are read, and the
+    walk stops at MAX_ENTRIES.
 
     Raises:
         EvaluationError: The submission holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
@@ -335,7 +326,7 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
                 os.lchown(path, *owner)
             elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
                 os.lchown(path, *owner)
-                os.chmod(path, sealed_mode(info.st_mode))
+                os.chmod(path, runcases.deployed_mode(info.st_mode))
             else:
                 os.unlink(path)
         except OSError as exc:
@@ -764,10 +755,10 @@ def manifest_record(top: Path) -> dict:
 
 
 def restore_modes(top: Path) -> list[str]:
-    """Give back the read-only and execute modes app-manifest recorded (its record lists every file's mode) to files
-    that arrived otherwise, as a copy that keeps no modes delivers them: the execute bits recorded and missing are
-    added, and write bits present but not recorded are taken away; read bits are left as they arrived. Only for a
-    regular file inside `top`, not reached through a link, of the recorded size. Never raises; says what it restored."""
+    """Give back the permission bits app-manifest recorded (its record lists every file's and directory's own mode,
+    the one the user left) to entries that arrived with others, as a copy that keeps no modes delivers them: exactly
+    the recorded bits. Only for a regular file of the recorded size or a directory, inside `top` and not reached
+    through a link. Never raises; says what it restored."""
     try:
         path = top / MANIFEST_RECORD
         info = os.lstat(path)
@@ -780,7 +771,7 @@ def restore_modes(top: Path) -> list[str]:
         for item in entries:
             if (
                 not isinstance(item, dict)
-                or item.get("type") != "file"
+                or item.get("type") not in ("file", "directory")
                 or not isinstance(item.get("mode"), int)
                 or not isinstance(item.get("path"), str)
                 or os.path.isabs(item["path"])
@@ -795,16 +786,19 @@ def restore_modes(top: Path) -> list[str]:
                 now = os.lstat(target)
             except OSError:
                 continue
-            if not stat.S_ISREG(now.st_mode) or now.st_size != item.get("size"):
+            if item["type"] == "file" and (
+                not stat.S_ISREG(now.st_mode) or now.st_size != item.get("size")
+            ):
                 continue
-            arrived = stat.S_IMODE(now.st_mode)
-            wanted = (arrived | (item["mode"] & 0o111)) & ~(0o222 & ~item["mode"])
+            if item["type"] == "directory" and not stat.S_ISDIR(now.st_mode):
+                continue
+            arrived, wanted = stat.S_IMODE(now.st_mode), item["mode"] & 0o777
             if wanted != arrived:
                 os.chmod(target, wanted)
                 restored += 1
         return (
             [
-                f"{restored} file(s) arrived with other execute or write bits than app-manifest recorded; they were given back"
+                f"{restored} entries arrived with other permissions than app-manifest recorded; they were given back"
             ]
             if restored
             else []
@@ -884,7 +878,8 @@ def grade(
     A case that runs too long, prints too much or passes a limit counts as failed, as does one the
     submission's own program cannot start. A case whose workspace cannot be made, or whose run the
     sandbox cannot start, has not run at all: it is tried again after a full cleanup, SETUP_TRIES
-    times in all, and past that the evaluation is invalid. So is a disk short of RESERVE_BYTES once
+    times in all, and when every try fails, or time runs out before the next try, the evaluation is
+    invalid: a case that never ran is not a miss. So is a disk short of RESERVE_BYTES once
     the cleanup has taken back everything the runs left, and any failure of the verifier's own steps
     around a case: those are the machine's, not the submission's, and no reward is published for
     them.
@@ -943,11 +938,16 @@ def grade(
         deadline = (
             time.monotonic() + len(cases) * (runcases.CASE_SEC + RESET_SEC) + MARGIN_SEC
         )
+    # A setup fault of the case in hand that no later try has cleared: while one stands, no
+    # trustworthy run of that case has happened, and no exit from its tries may grade it as a miss.
+    unresolved = None
     for case in cases:
         if time.monotonic() > deadline - MARGIN_SEC:
             metrics["stopped"] = "out of time; the remaining cases count as failed"
             break
-        for attempt in range(1, SETUP_TRIES + 1):
+        tries = 0
+        while tries < SETUP_TRIES:
+            tries += 1
             if owner is not None:
                 reset(owner[0])
                 if time.monotonic() > deadline - MARGIN_SEC:
@@ -961,14 +961,20 @@ def grade(
                     )
             got = runcases.run_case([str(program)], case, prefix=prefix, owner=owner)
             if not got.get("setup"):
+                unresolved = None
                 break
-            if attempt == SETUP_TRIES:
-                raise EvaluationError(
-                    f"Case {case['id']} could not be set up ({got['error']}) after {SETUP_TRIES} tries; "
-                    "nothing of it ran"
-                )
-            metrics["setup_retries"] += 1
-            runcases.clear_workspace()
+            unresolved = f"Case {case['id']} could not be set up ({got['error']})"
+            if tries < SETUP_TRIES:
+                metrics["setup_retries"] += 1
+                runcases.clear_workspace()
+        if (
+            unresolved is not None
+        ):  # every try failed, or time ran out before the next one
+            raise EvaluationError(
+                f"{unresolved} in {tries} of {SETUP_TRIES} tries"
+                + (" before time ran out" if metrics["stopped"] else "")
+                + "; nothing of it ran"
+            )
         if metrics["stopped"]:
             break
         tally = metrics["by_kind"][kind(case)]
