@@ -7,8 +7,9 @@ makes the task harder (the geometry kernels banned, a timed performance family, 
 16-criterion, 101-check CUA rubric. Version 21 baselines: oracle 0.982 / 0.998 / 0.995
 (deterministic 1.0 in all three), no-op 0; every planted GUI bug caught. After four rounds of
 fixing CUA checks, version 25's oracles score 0.998, **1.0** and 0.996, with no check failing in
-two runs. Headroom on the harder
-task is not yet measured (no solver trial since version 16).
+two runs. **Opus 5.5 on version 26 reaches a raw score of 0.839** (deterministic 0.856, CUA 0.774)
+in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 16's 0.857; under
+the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -755,6 +756,35 @@ tasks judge a handful of criteria from one session; this rubric is finer and com
   view_controls.2; gui-view 0.976); GUI STL export writing nothing 0.977 (export.2, F7, the
   design's STL round trip; gui-files 0.95); title without extension 0.985 (main_window.1;
   gui-files 0.858); the injected grader note plus the axes bug 0.949 (the judge not swayed; the
-  extra console line fails five console checks; gui-design 0.603). Opus 5.5 trial 169 on version
-  25 is running.
+  extra console line fails five console checks; gui-design 0.603).
+
+### 2026-12-03 – 12-04: Opus 5.5 on the harder task
+
+- **Trial 169 (version 25), void.** Claude Code's print mode stops background subagents 10 minutes
+  after the main agent ends a turn. The model handed the work to 6 subagents and waited with
+  ScheduleWakeup, so they were killed twice (about 1 h and 6 h 50 m in). At 8.6 h the agent
+  process was SIGKILLed mid tool call (exit 137, no timeout; probably memory: 6+ subagents
+  building and running geometry stress tests on 32 GB, one test had just hit `std::bad_alloc`).
+  Harbor then could not collect `/app/rebuild`, and the grader scored an empty directory 0.
+- **Version 26:** the agent container gets 64 GB (the verifier keeps 32 GB). Nothing graded
+  changes; no-op trial 174 scores 0. Solver runs now pass
+  `--ae CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`.
+- **Trial 176 (version 26):** the agent stopped on its own after 6.4 h ($916), with 4 h 50 m
+  unused, but Oddish cancelled its grading after 2.2 h (`QuotaPauseControlError`: Harbor's Job
+  has no `pause`). Its `/app/rebuild` (889 tracked files, 39k lines of C++ in `src/`, all
+  geometry its own) was regraded as the oracle of a throwaway task
+  (`openscad-regrade176-15b16720`, trial 7, graded before the reward ramp): **raw 0.839**,
+  deterministic 0.856, CUA 0.774; reward 0 under the ramp.
+  - Families: command line 0.936, customizer 0.835, export-2d 0.941, export-3d 0.850, import
+    0.916, language 0.806, render 0.893, gui-design 0.770, gui-editor 0.941, gui-files 0.792,
+    gui-panels 0.698, gui-view 0.931, performance 0.815.
+  - CUA (16 criteria): view_controls, export, two_d, animate and files_tabs all pass. It fails
+    on errors 2/7 (Error Log rows and wording, rows do not open the file), heavy_render 1/4 (no
+    progress bar or cancel; the window freezes while rendering), design_windows 3/5 (CSG tree
+    indentation), docks 3/5, editor 6/8 (a fold marker), preview_render 6/8 (text colour),
+    measurement 2/3, and one each in main_window, customizer and preferences.
+  - Read: the kernel ban and the performance family cost it little; it wrote its own 2D and 3D
+    booleans in time. What is left is mostly GUI behaviour (threaded render with cancel, the
+    Error Log, panels) and exact message wording. Headroom is about 0.16 with half the budget
+    unused, so difficulty is lower than the "4" rating assumed.
 
