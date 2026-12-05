@@ -162,24 +162,6 @@ class InstalledOracle:
     server: ModelServer
 
 
-def exercise_development(app: ApplicationClient) -> None:
-    """Run the oracle's real public exercise against the controlled model service.
-
-    Args:
-        app: Already installed oracle with fixture model configuration retained.
-
-    Raises:
-        CandidateFailure: A development CLI command or output check fails.
-    """
-    program = (
-        "import sys\nfrom pathlib import Path\n"
-        f"sys.path.insert(0, {str(SOLUTION)!r})\n"
-        "from oracle import OracleContext, exercise_development\n"
-        "exercise_development(OracleContext(Path.cwd(), Path('unused.json'), Path(sys.executable)))\n"
-    )
-    app.run([app.python(), "-c", program])
-
-
 def install_oracle(root: Path, server: ModelServer) -> InstalledOracle:
     """Exercise the real installer, then point public settings at local test models.
 

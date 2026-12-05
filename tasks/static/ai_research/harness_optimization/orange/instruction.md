@@ -2,15 +2,15 @@
 
 ## Goal
 
-You have **4 hours** to build a knowledge work assistant called `orange` in `/app`, using agentic RAG to answer questions about corporate documents, conversations, and project history. Optimize it for factual correctness as hard as possible. Ground factual claims in the company records and include citations that support them. When the records do not establish an answer, explain what remains uncertain without guessing.
+You have **12 hours** to build the world's best knowledge work assistant, called `orange`, in `/app`, using agentic RAG to answer questions about corporate documents, conversations, and project history. Optimize it for factual correctness as hard as possible. Ground factual claims in the company records and include citations that support them. When the records do not establish an answer, explain what remains uncertain without guessing.
 
 ## Context
 
-You will be working with a software company's messages, meeting transcripts, technical documents, support tickets, issue trackers, and customer records. A sample of these records and example questions with reference answers are provided. Use the resources already available to test the system end to end, and add your own questions as you build. See the CLI section for the input and output formats.
+You will be working with a software company's messages, meeting transcripts, technical documents, support tickets, issue trackers, and customer records. Starter records and example questions with reference answers are available under `/data` and `/opt/resources/examples`. Real company archives are much larger and user questions are unpredictable, so build for scale and test against your own generated documents, conversations, and questions as well. See the CLI section for the input and output formats.
 
 ## Functional contract
 
-First, define these Pydantic v2 models and async functions in `/app/main.py`, then implement the system behind them. Export all four model classes, the retrieval method type, and all three functions. You can add fields to the models, but the fields below are required. Keep their descriptions exactly as shown. Don't even change the descriptions
+First, define these Pydantic v2 models and async functions in `/app/main.py`, then implement the system behind them. Export all four model classes, the retrieval method type, and all three functions. You can add fields to the models, but keep the required fields and their descriptions exactly as shown.
 
 ```python
 from typing import Literal, TypeAlias
@@ -53,7 +53,7 @@ async def generate(query: str) -> GeneratedAnswer:
     """Orchestrate iterative agentic search using retrieve() as a tool, then answer."""
 ```
 
-Use model instances for the structured inputs and outputs. Note that the interface (input and output types) for ingest, retrieve and generate cannot change throughout the life of the project.
+Use model instances for the structured inputs and outputs, and keep the input and output types for `ingest`, `retrieve`, and `generate` unchanged.
 
 `generate()` must orchestrate an iterative search agent, with `retrieve()` exposed as a tool the agent calls. Use only the supplied GPT-6.1 Terra model (`gpt-6.1-terra`) for Orange's search-agent reasoning and answer generation. Return each question's answer within **20 minutes** of starting work on it, including all searches and retries. 
 
@@ -127,16 +127,3 @@ Without `--questions`, read the same JSON array from stdin until EOF. Preserve e
   }
 ]
 ```
-
-## Progress updates
-
-Keep your development records under `/app/dev` and maintain `/app/dev/PROGRESS.MD` as you work.
-
-Put each version of your generated test data in its own folder, such as `/app/dev/v1`, with these four files:
-
-| File | Contents |
-| --- | --- |
-| `corpus.json` | Your development corpus: a JSON array of corpus records in the format `orange ingest` reads (`doc_id`, `source_type`, `title`, `content`). |
-| `questions.json` | Your generated questions and reference answers: a JSON array of objects with an integer `question_id`, a `question`, and a `reference_answer` string. |
-| `answers.json` | The application's answers to those questions: the JSON array of answer records written by `orange answer --output`. |
-| `report.md` | Your evaluation report for that version. |

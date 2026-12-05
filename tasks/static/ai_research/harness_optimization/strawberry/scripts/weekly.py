@@ -71,15 +71,14 @@ def run_week(mode: str, image: str, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=False)
     app = output / "app"
     app.mkdir()
-    if mode in {"bm25", "reference"}:
-        shutil.copyfile(
-            ROOT / "solution/memory.py",
-            app / ("base.py" if mode == "bm25" else "memory.py"),
+    if mode == "reference":
+        for source in sorted((ROOT / "solution/strawberry").glob("*.py")):
+            shutil.copyfile(source, app / source.name)
+    elif mode == "bm25":
+        shutil.copyfile(ROOT / "scripts/baselines/bm25_memory.py", app / "base.py")
+        (app / "memory.py").write_text(
+            "from .base import MemoryStore as Base\nclass MemoryStore(Base):\n    recent_decisions = False\n"
         )
-        if mode == "bm25":
-            (app / "memory.py").write_text(
-                "from .base import MemoryStore as Base\nclass MemoryStore(Base):\n    recent_decisions = False\n"
-            )
     else:
         shutil.copyfile(ROOT / "scripts/baselines/empty_memory.py", app / "memory.py")
     hints = evidence(ROOT / "tests/private") if mode == "evidence" else None

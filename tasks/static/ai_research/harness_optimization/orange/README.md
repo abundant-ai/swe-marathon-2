@@ -331,24 +331,22 @@ supporting document among the passages for each query. They do not compare
 quotation text with the source.
 
 Let `S` contain questions remaining after exhausted, confirmed API or judge-output
-failures are excluded, and let `N = len(S)`. The 17 functional checks fall into
-two groups. Fifteen are interface checks (CLI, storage, retrieval, declared
-interfaces): let `K` be 1 if every one of them passes, otherwise 0. Two are
-development-record checks, `development_artifacts` and `progress_file`: let `R`
-be the share of those two that passed (0, 0.5 or 1).
+failures are excluded, and let `N = len(S)`. All 15 functional checks are
+interface checks (CLI, storage, retrieval, declared interfaces): let `K` be 1 if
+every one of them passes, otherwise 0.
 For `N > 0`:
 
 ```text
 question_percent_i = C_i * F_i
 Onyx overall = round(sum(question_percent_i for i in S) / N, 2)
 raw_onyx_reward = Onyx overall / 100
-Harbor reward = K * raw_onyx_reward * (0.9 + 0.1 * R)
+Harbor reward = K * raw_onyx_reward
 ```
 
-A failed interface check still sets the reward to 0. A missing development
-record lowers it by at most a tenth and earns nothing by itself. Until
-2026-12-01 the two record checks were part of `K`, so a blank
-`/app/dev/PROGRESS.MD` set the reward to 0.
+A failed functional check sets the reward to 0. Until 2026-12-05, two additional
+development-record checks (`development_artifacts` and `progress_file`) applied
+a 10% discount factor `(0.9 + 0.1 * R)`; both checks and the `Progress updates`
+brief section have been removed.
 
 The reward is the raw dataset score. Questions left out because both judges
 failed do not lower the mean, and the report gives `coverage_percent` so the
@@ -590,6 +588,22 @@ settings does not rebuild the index or images. Logs are collected before the
 containers are stopped, including when evaluation fails.
 
 ## Development log
+
+### 2026-12-05 — entry-point stand-in shebang (F3) and broker outage/retry attribution (F4)
+
+Fixed two findings from the `a049feed` source audit:
+
+- **Entry-point shebang (`F3`):** Prepended `#!/usr/bin/env python3` to `entry_stand_in()` in `tests/verifier/checks/test_cli.py` so valid `/app/orange` launchers that symlink to or directly `exec` `/app/cli.py` pass `cli_entry_point`. Added regression tests in `checks/test_cli_structure.py` for both launcher shapes.
+- **Broker drain race and recovered retries (`F4`):** Added root-session dispatch tracking (`in_flight` + `threading.Condition`) in `environment/broker/orange_broker/sessions.py` and wired `Broker.command()` / `Broker.dispatch()` in `service.py` to drain in-flight dispatches after revoking `session.active`. Updated `ApplicationClient.run()` in `tests/verifier/application/client.py` to inspect `session.events` only after `Broker.command()` exits and to return successful (`code == 0`) results when an earlier transient provider failure was recovered by a later completed dispatch. Added `CommandTimeout(CandidateFailure)` in `tests/verifier/contracts.py` (raised on timeout in `process.py`) so `generate_question()` in `generation.py` preserves a prior confirmed `api_failure` across a follow-up timeout instead of blaming the candidate. Added unit tests in `checks/test_retry_policy.py`.
+
+- **Retrieval top-k check (`F2`, partial):** Updated `tests/verifier/checks/test_retrieval.py` to reorder the 20-document fixture deterministically with targets in the middle (`ordered_corpus`) and require the supporting document within `TOP_K = 5` passages, blocking unranked full-corpus dumps without imposing an arbitrary passage-count ceiling. Updated `checks/fixtures/main.py` to rank by lexical overlap and added unit tests in `checks/test_multihop.py`.
+- **Candidate prose tightening:** Reframed `instruction.md` and `environment/resources/README.md` around real production archives instead of "sample" / "1% of the iceberg" framing, removed the `as user candidate` wording and stale `/app/dev` line from `environment/resources/README.md`, and trimmed duplicate contract phrasing.
+
+Validation: Ruff check/format passed on all modified files; non-Chroma unit checks passed (`test_cli_structure.py`, `test_retry_policy.py` F4 tests, `test_multihop.py`, `test_solver_visible.py`, `test_review_fixes.py`). Chroma-backed tests, bundle rebuild, and hosted Oddish runs remain pending.
+
+### 2026-12-05 — development-record requirement removed; reward simplified to K × Q
+
+Removed the `Progress updates` section (`/app/dev` and `/app/dev/PROGRESS.MD`) from `instruction.md`, removed `development_artifacts` and `progress_file` from `tests/verifier/functional_registry.py`, deleted `tests/verifier/checks/test_deliverables.py`, `tests/verifier/checks/test_progress.py`, and `tests/verifier/application/development.py`, and removed development-record generation from `solution/oracle.py`. Simplified `commons/shared/reward_rule.py` (synced into `tests/verifier/reward_rule.py`) and `tests/verifier/scoring.py` so `Harbor reward = K * raw_onyx_reward` without `record_share`. Validation: updated Orange checks, `commons/sync.py --check`, and Ruff passed (local Chroma-backed tests require port binding outside the sandbox); bundle rebuild and hosted runs pending.
 
 ### 2026-12-01 — shared code with Strawberry
 

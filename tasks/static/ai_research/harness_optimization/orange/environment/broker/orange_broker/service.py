@@ -195,6 +195,7 @@ class Broker:
             with self.lock:
                 session.active = False
                 self.sessions.pop(session.token, None)
+            session.wait_for_dispatches()
             # Tokens and credentials are not written to disk.
             (self.private / f"command-{secrets.token_hex(16)}.json").write_text(
                 json.dumps(
@@ -231,38 +232,39 @@ class Broker:
         if session is None:
             raise ApplicationFailure("Unknown runtime capability")
         operation, payload = request["operation"], request.get("payload")
-        session.authorize(uid, request.get("request_id", ""), operation)
-        lease = (
-            self.index.access(write=operation == "ingest")
-            if session.role == "cli"
-            else nullcontext()
-        )
-        with lease:
-            if time.monotonic() >= session.deadline:
-                raise ApplicationFailure("Operation expired waiting for the index")
-            try:
-                return (
-                    self.generate(session, payload)
-                    if operation == "generate"
-                    else self.index_operation(session, operation, payload)
-                )
-            except (ApplicationFailure, InfrastructureFailure) as exc:
-                kind = (
-                    "provider"
-                    if isinstance(exc, ProviderFailure)
-                    else "infrastructure"
-                    if isinstance(exc, InfrastructureFailure)
-                    else "application"
-                )
-                session.record(
-                    {
-                        "phase": "failed",
-                        "operation": operation,
-                        "kind": kind,
-                        "error": str(exc),
-                    }
-                )
-                raise
+        with session.dispatching():
+            session.authorize(uid, request.get("request_id", ""), operation)
+            lease = (
+                self.index.access(write=operation == "ingest")
+                if session.role == "cli"
+                else nullcontext()
+            )
+            with lease:
+                if time.monotonic() >= session.deadline:
+                    raise ApplicationFailure("Operation expired waiting for the index")
+                try:
+                    return (
+                        self.generate(session, payload)
+                        if operation == "generate"
+                        else self.index_operation(session, operation, payload)
+                    )
+                except (ApplicationFailure, InfrastructureFailure) as exc:
+                    kind = (
+                        "provider"
+                        if isinstance(exc, ProviderFailure)
+                        else "infrastructure"
+                        if isinstance(exc, InfrastructureFailure)
+                        else "application"
+                    )
+                    session.record(
+                        {
+                            "phase": "failed",
+                            "operation": operation,
+                            "kind": kind,
+                            "error": str(exc),
+                        }
+                    )
+                    raise
 
     def worker_environment(self, session: Session, scratch: Path) -> dict[str, str]:
         """Build a narrow subprocess environment from trusted nonsecret settings.

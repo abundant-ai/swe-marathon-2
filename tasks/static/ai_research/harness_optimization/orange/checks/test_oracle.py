@@ -19,7 +19,6 @@ import tiktoken
 from oracle_support import (
     SOLUTION,
     InstalledOracle,
-    exercise_development,
     install_oracle,
     model_service,
 )
@@ -105,8 +104,6 @@ def test_existing_functional_contract(
         load_generation_config(settings),
         load_ingestion_timeout(settings),
     )
-    if check.name == "development_artifacts":
-        exercise_development(installed.app)
     assert check.function(context).status == "passed"
 
 
@@ -365,7 +362,7 @@ def test_solution_installs_outside_checkout(tmp_path: Path) -> None:
 def test_complete_oracle_entry_point(
     installed: InstalledOracle, tmp_path: Path
 ) -> None:
-    """Run development generation and ensure the final index uses only the sample.
+    """Install the oracle and ensure the final index uses only the public sample.
 
     Args:
         installed: Public workspace and controlled endpoint.
@@ -399,20 +396,11 @@ def test_complete_oracle_entry_point(
             str(sample),
         ]
     )
-    development = installed.app.root / "dev/v1"
-    assert {path.name for path in development.iterdir()} == {
-        "corpus.json",
-        "questions.json",
-        "answers.json",
-        "report.md",
-    }
-    report = (development / "report.md").read_text()
-    assert report.count("| yes |") == 2 and "| no |" not in report
     passages = installed.app.probe(
         "retrieve", {"query": "Public", "retrieval_method": "hybrid"}
     )["value"]["passages"]
     assert {row["doc_id"] for row in passages} == {"sample"}
-    assert "Completed" in (installed.app.root / "dev/PROGRESS.MD").read_text()
+    assert not (installed.app.root / "dev").exists()
 
 
 def test_oracle_enforces_question_deadline(installed: InstalledOracle) -> None:

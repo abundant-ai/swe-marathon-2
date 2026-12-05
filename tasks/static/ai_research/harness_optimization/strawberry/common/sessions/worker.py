@@ -150,7 +150,7 @@ class Worker:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env={
-                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "PATH": "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin",
                 "TIKTOKEN_CACHE_DIR": "/opt/tokenizers",
                 **self.environment,
             },
@@ -243,13 +243,11 @@ class Worker:
             Worker JSON result.
         Raises:
             CandidateFailure: The submission failed or sent invalid output.
-            MemoryTimeout: The call ran past its limit, whether in its own work
-                or waiting on a model request. An unanswered request is
-                retried by the model client, but only recall and observe have
-                a limit that fails the visit.
+            MemoryTimeout: The call ran past its limit.
             RuntimeError: The sandbox did not start.
-            Exception: A model request failed for a reason other than time.
-                That is an infrastructure error, not the submission's.
+            Exception: A model request failed at the provider, including
+                ProviderTimeout when every retry timed out. That is an
+                infrastructure error, not the submission's.
         """
         assert proc.stdout and proc.stdin
         stdin = proc.stdin
@@ -269,10 +267,6 @@ class Worker:
             else:
                 try:
                     reply = {"id": number, "text": self.complete(prompt)}
-                except TimeoutError:
-                    # The provider outlasted the whole memory call. The kill
-                    # timer has already ended it as an overrun.
-                    return
                 except Exception as exc:  # noqa: BLE001 - handed to the reading thread
                     failures.append(exc)
                     stop()
@@ -320,10 +314,14 @@ class Worker:
                 # The number of requests is not limited; the call's time is.
                 relay.submit(answer, event.get("id"), event.get("model"))
         except BrokenPipeError as exc:
+            if failures:
+                raise failures[0] from exc
             if expired.is_set():
                 raise overrun from exc
             raise CandidateFailure("Memory process ended before responding") from exc
         except CandidateFailure as exc:
+            if failures:
+                raise failures[0] from exc
             # A process killed at the limit looks like a crash or a cut-off line.
             if expired.is_set():
                 raise overrun from exc

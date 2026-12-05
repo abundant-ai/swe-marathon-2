@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
+from orange_broker.sessions import Session
+from verifier.application import client as client_module
+from verifier.application.client import ApplicationClient
 from verifier.application.generation import generate_question
 from verifier.application.process import CommandResult
 from verifier.checks.accuracy_inputs import AccuracyAnswers
 from verifier.config import GenerationConfig
 from verifier.contracts import (
     CandidateFailure,
+    CommandTimeout,
     ProviderFailure,
     VerificationContext,
 )
@@ -252,3 +258,161 @@ def test_absent_or_unverifiable_citations_do_not_change_the_score(
     rows = asyncio.run(grade_questions(context, AccuracyAnswers(records, {}, 0)))
     assert aggregate_onyx(rows)["combined_correctness_completeness_score"] == 100
     assert rows[0]["citation_error"] is None and rows[1]["citation_error"] is None
+
+
+def test_broker_command_drains_late_provider_failure_after_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wait for broker command teardown before checking session.events on failure.
+
+    Simulates a worker thread that unwinds and records ProviderFailure only
+    after Broker.command sets session.active = False.
+
+    Args:
+        tmp_path: Temporary application root.
+        monkeypatch: Replaces run_process and freeze_outputs for a deterministic race.
+    """
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    session = Session(uid=20001, deadline=time.monotonic() + 30, role="cli")
+    started = threading.Event()
+
+    def slow_dispatch() -> None:
+        """Record a provider failure only after command teardown revokes the session."""
+        with session.dispatching():
+            started.set()
+            while session.active:
+                time.sleep(0.005)
+            session.record(
+                {
+                    "phase": "failed",
+                    "operation": "generate",
+                    "kind": "provider",
+                    "error": "Trusted model gateway observed upstream HTTP 502",
+                }
+            )
+
+    worker = threading.Thread(target=slow_dispatch, daemon=True)
+
+    class FakeBroker:
+        """Minimal broker stand-in exercising command-exit dispatch draining."""
+
+        socket_path = tmp_path / "service.sock"
+        python = Path("/usr/bin/python3")
+
+        @contextmanager
+        def command(self, timeout: float):
+            """Yield the active session, then revoke and drain in-flight dispatches."""
+            try:
+                yield session
+            finally:
+                session.active = False
+                assert session.wait_for_dispatches(timeout=5.0)
+
+    app = ApplicationClient(app_dir, broker=FakeBroker())  # type: ignore[arg-type]
+    monkeypatch.setattr(app, "freeze_outputs", lambda _uid: None)
+
+    def timed_out(*_args: object, **_kwargs: object) -> CommandResult:
+        """Start the in-flight dispatch and immediately raise CommandTimeout."""
+        worker.start()
+        assert started.wait(timeout=2.0)
+        raise CommandTimeout("Command exceeded 1200 seconds")
+
+    monkeypatch.setattr(client_module, "run_process", timed_out)
+    with pytest.raises(ProviderFailure, match="HTTP 502"):
+        app.run(["orange", "answer"], timeout=1200)
+    worker.join(timeout=2.0)
+
+
+def test_broker_command_preserves_recovered_transient_provider_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Return a successful CLI result even if an earlier broker dispatch hit HTTP 502.
+
+    Args:
+        tmp_path: Temporary application root.
+        monkeypatch: Replaces run_process and freeze_outputs.
+    """
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    session = Session(uid=20002, deadline=time.monotonic() + 30, role="cli")
+
+    class FakeBroker:
+        """Minimal broker stand-in whose command records a recovered provider error."""
+
+        socket_path = tmp_path / "service.sock"
+        python = Path("/usr/bin/python3")
+
+        @contextmanager
+        def command(self, timeout: float):
+            """Yield the session and close it cleanly."""
+            try:
+                yield session
+            finally:
+                session.active = False
+                session.wait_for_dispatches(timeout=5.0)
+
+    app = ApplicationClient(app_dir, broker=FakeBroker())  # type: ignore[arg-type]
+    monkeypatch.setattr(app, "freeze_outputs", lambda _uid: None)
+
+    def recovered(*_args: object, **_kwargs: object) -> CommandResult:
+        """Simulate a transient provider failure followed by a successful retry."""
+        session.record(
+            {
+                "phase": "failed",
+                "operation": "generate",
+                "kind": "provider",
+                "error": "Trusted model gateway observed upstream HTTP 502",
+            }
+        )
+        session.record({"phase": "completed", "operation": "generate", "value": {}})
+        return CommandResult(0, "[]", "")
+
+    monkeypatch.setattr(client_module, "run_process", recovered)
+    result = app.run(["orange", "answer"], timeout=60)
+    assert result.code == 0 and result.stdout == "[]"
+    assert len(result.observations) == 2
+
+
+@pytest.mark.parametrize(
+    ("second_error", "expect_api_failure"),
+    [
+        (CommandTimeout("Command exceeded 1.0 seconds"), True),
+        (CandidateFailure("Command exited 1: crash"), False),
+    ],
+)
+def test_generate_question_preserves_provider_failure_on_followup_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    second_error: CandidateFailure,
+    expect_api_failure: bool,
+) -> None:
+    """Keep confirmed provider attribution when a follow-up attempt times out.
+
+    A genuine non-timeout candidate failure on a later attempt still clears the
+    prior provider failure and scores the question as a candidate error.
+
+    Args:
+        tmp_path: Temporary application root.
+        monkeypatch: Replaces the CLI invocation.
+        second_error: Failure raised on the follow-up attempt.
+        expect_api_failure: Whether the question should remain API-excluded.
+    """
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    app = ApplicationClient(app_dir)
+    calls = 0
+
+    def cli(*_args: str, **_kwargs: Any) -> CommandResult:
+        """Raise ProviderFailure first, then the follow-up error."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProviderFailure("Trusted model gateway observed upstream HTTP 503")
+        raise second_error
+
+    monkeypatch.setattr(app, "cli", cli)
+    result = generate_question(app, GenerationConfig(1, 5, 1), 0, "Question")
+    assert result.attempts == {0: 2}
+    assert bool(result.api_failures) is expect_api_failure
+    assert bool(result.errors) is (not expect_api_failure)

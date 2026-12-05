@@ -44,6 +44,11 @@ to the function; a short helper needs less explanation than a storage adapter.
 Document behavior a caller needs to rely on, and keep it consistent with the
 implementation. Avoid comments that merely restate individual lines of code.
 
+A docstring on a function the candidate must implement is part of the task's
+instruction and follows different limits: purpose, framing, and the meaning of
+arguments and returns, with nothing the surrounding code already shows. See
+[interface docstrings](../instruction-writing/SKILL.md#interface-docstrings-are-part-of-the-instruction).
+
 ## Example: weak and useful docstrings
 
 This docstring repeats the signature without explaining what the values mean or

@@ -232,8 +232,6 @@ def test_contract_status_gates_native_reward(status: str) -> None:
             },
         ),
         CheckResult("interfaces", status, "controlled"),
-        CheckResult("development_artifacts", "passed", "controlled"),
-        CheckResult("progress_file", "passed", "controlled"),
     ]
     metrics = aggregate_results(results, config).metrics
     assert metrics["raw_onyx_reward"] == pytest.approx(0.6667)
@@ -241,31 +239,13 @@ def test_contract_status_gates_native_reward(status: str) -> None:
     assert aggregate_results(results[1:], config).metrics["reward"] == 0.0
 
 
-@pytest.mark.parametrize(
-    ("artifacts", "progress", "share", "factor"),
-    [
-        ("passed", "passed", 1.0, 1.0),
-        ("passed", "failed", 0.5, 0.95),
-        ("failed", "passed", 0.5, 0.95),
-        ("failed", "failed", 0.0, 0.9),
-        ("skipped", "failed", 0.0, 0.9),
-    ],
-)
-def test_missing_development_record_lowers_reward_by_at_most_a_tenth(
-    artifacts: str, progress: str, share: float, factor: float
-) -> None:
-    """Publish K x Q x (0.9 + 0.1 x R): the record discounts, the interface gates.
-
-    Args:
-        artifacts: Outcome of the saved development test data check.
-        progress: Outcome of the progress file check.
-        share: Expected share of the two record checks passed.
-        factor: Expected multiplier on answer quality.
-    """
+def test_reward_gates_on_functional_checks_without_development_record() -> None:
+    """Publish K x Q: functional checks gate the raw Onyx quality score directly."""
     from verifier.functional_registry import FUNCTIONAL_CHECKS
-    from verifier.scoring import RECORD_CHECKS
 
-    assert set(RECORD_CHECKS) < {check.name for check in FUNCTIONAL_CHECKS}
+    names = {check.name for check in FUNCTIONAL_CHECKS}
+    assert "development_artifacts" not in names
+    assert "progress_file" not in names
     config = load_scoring_config({"ORANGE_EVAL_QUESTION_CONCURRENCY": "10"})
     quality = CheckResult(
         "holdout_accuracy",
@@ -277,23 +257,18 @@ def test_missing_development_record_lowers_reward_by_at_most_a_tenth(
             "scored_questions": 5,
         },
     )
-    record = [
-        CheckResult("development_artifacts", artifacts, "controlled"),
-        CheckResult("progress_file", progress, "controlled"),
-    ]
     metrics = aggregate_results(
-        [quality, CheckResult("interfaces", "passed", "controlled"), *record], config
+        [quality, CheckResult("interfaces", "passed", "controlled")], config
     ).metrics
-    assert metrics["record_share"] == share and metrics["contract_passed"] == 1.0
-    assert metrics["reward"] == pytest.approx(0.8 * factor)
+    assert metrics["contract_passed"] == 1.0
+    assert "record_share" not in metrics
+    assert metrics["reward"] == pytest.approx(0.8)
     assert metrics["raw_onyx_reward"] == 0.8
-    # A full record earns nothing when an interface check fails, or with no quality.
     broken = aggregate_results(
-        [quality, CheckResult("interfaces", "failed", "controlled"), *record], config
+        [quality, CheckResult("interfaces", "failed", "controlled")], config
     ).metrics
-    assert broken["reward"] == 0.0 and broken["record_share"] == share
-    # The record checks alone never open the gate.
-    assert aggregate_results([quality, *record], config).metrics["reward"] == 0.0
+    assert broken["reward"] == 0.0 and broken["contract_passed"] == 0.0
+    assert aggregate_results([quality], config).metrics["reward"] == 0.0
 
 
 def test_fifty_concurrent_questions_and_local_malformed_failure(
@@ -851,8 +826,6 @@ def coverage_checks(scored: int) -> list[CheckResult]:
     """
     return [
         CheckResult("interfaces", "passed", "ok"),
-        CheckResult("development_artifacts", "passed", "ok"),
-        CheckResult("progress_file", "passed", "ok"),
         CheckResult(
             "holdout_accuracy",
             "passed",

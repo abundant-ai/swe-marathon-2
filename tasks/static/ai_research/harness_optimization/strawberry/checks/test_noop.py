@@ -86,6 +86,9 @@ def test_provisioned_package_is_readable_under_the_verifier_umask(
     (code / "parts").mkdir(parents=True)
     (code / "memory.py").write_text("x = 1\n")
     (code / "parts" / "rank.py").write_text("y = 2\n")
+    helper = code / "parts" / "helper.sh"
+    helper.write_text("#!/bin/sh\necho ok\n")
+    helper.chmod(0o755)
     jail = tmp_path / "jail"
     previous = os.umask(0o077)
     try:
@@ -101,4 +104,54 @@ def test_provisioned_package_is_readable_under_the_verifier_umask(
     assert mode(package) == 0o755 and mode(package / "parts") == 0o755
     assert mode(package / "memory.py") == 0o444
     assert mode(package / "parts" / "rank.py") == 0o444
+    assert mode(package / "parts" / "helper.sh") == 0o555
     assert mode(jail / "state") == 0o711
+
+
+def test_copy_state_preserves_execute_bits_under_verifier_umask(tmp_path: Path) -> None:
+    """Keep executable files in saved state runnable while keeping regular files 0o600.
+
+    Args:
+        tmp_path: Stand-in for a committed checkpoint and restored live state.
+    """
+    import os
+    import stat
+
+    from verifier.isolation import copy_state
+
+    source = tmp_path / "saved"
+    source.mkdir()
+    data = source / "notes.sqlite"
+    data.write_text("rows")
+    data.chmod(0o644)
+    tool = source / "run.sh"
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o700)
+    dest = tmp_path / "live"
+    previous = os.umask(0o077)
+    try:
+        copy_state(source, dest)
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE((dest / "notes.sqlite").stat().st_mode) == 0o600
+    assert stat.S_IMODE((dest / "run.sh").stat().st_mode) == 0o700
+
+
+def test_worker_path_prepends_venv_bin_to_match_development(tmp_path: Path) -> None:
+    """Give worker subprocesses the same /opt/venv/bin PATH prefix as the dev image.
+
+    Args:
+        tmp_path: Holds the one-file store that reports its inherited PATH.
+    """
+    from test_time_limits import launch, request, store
+
+    app = store(
+        tmp_path,
+        recall='import os\nreturn MemoryContext(text=os.environ.get("PATH", ""))',
+    )
+    path_value = launch(app).recall(request()).text
+    assert path_value == "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"
+    assert (
+        "ENV PATH=/opt/venv/bin:$PATH" in (ROOT / "environment/Dockerfile").read_text()
+    )

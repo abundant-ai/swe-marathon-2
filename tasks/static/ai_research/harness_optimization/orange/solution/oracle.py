@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -41,107 +40,21 @@ def install_application(context: OracleContext) -> None:
         f"#!{context.python}\nfrom cli import main\n\nif __name__ == '__main__':\n    main()\n"
     )
     launcher.chmod(0o755)
-    development = context.app_root / "dev"
-    development.mkdir(exist_ok=True)
-    (development / "PROGRESS.MD").write_text(
-        "# Baseline progress\n\nInstalled BM25, Jina embedding retrieval, and RRF "
-        "with top-20 results and RRF k=50. Generation uses iterative retrieve tool calls.\n"
-        "Development smoke evaluation has not run yet.\n"
-    )
 
 
 def oracle(context: OracleContext) -> None:
-    """Produce a working submission and run a small public development exercise.
+    """Produce a working submission and ingest the provided public sample.
 
-    Uses an authored two-document corpus with known facts to test the real CLI,
-    saves questions/references/answers/report in a version folder, then replaces
-    the development index with the provided public sample. It never reads private
-    evaluation inputs or writes a reward.
+    It never reads private evaluation inputs or writes a reward.
 
     Args:
         context: Only the application workspace, public corpus, and interpreter.
 
     Raises:
-        subprocess.CalledProcessError: Ingestion or generation fails.
-        ValueError: The development answers violate the CLI result contract.
+        subprocess.CalledProcessError: Ingestion fails.
     """
     install_application(context)
-    exercise_development(context)
     run_cli(context, ["ingest", "--path", str(context.corpus_path), "--refresh"])
-    with (context.app_root / "dev/PROGRESS.MD").open("a") as stream:
-        stream.write(
-            "\nCompleted the development CLI exercise; see v1/report.md. "
-            "Replaced its index with the public company sample.\n"
-        )
-
-
-def exercise_development(context: OracleContext) -> None:
-    """Run the installed application's CLI on authored public development records.
-
-    Args:
-        context: Installed application and interpreter. This exercise does not
-            read corpus_path; it uses the small records defined below.
-
-    Raises:
-        subprocess.CalledProcessError: Development ingestion or generation fails.
-        ValueError: The application does not return one answer per question.
-    """
-    version = context.app_root / "dev/v1"
-    version.mkdir(parents=True, exist_ok=True)
-    documents = [
-        {
-            "doc_id": "dev-release",
-            "source_type": "document",
-            "title": "Cedar release owner",
-            "content": "The Cedar release owner is Ada Chen. The planned release date is November 30.",
-        },
-        {
-            "doc_id": "dev-followup",
-            "source_type": "slack",
-            "title": "Cedar rollout update",
-            "content": "Ada Chen confirmed the Cedar release date changed to December 2 after testing.",
-        },
-    ]
-    questions = [
-        {
-            "question_id": 0,
-            "question": "Who owns the Cedar release?",
-            "reference_answer": "Ada Chen",
-        },
-        {
-            "question_id": 1,
-            "question": "What is the updated Cedar release date?",
-            "reference_answer": "December 2",
-        },
-    ]
-    (version / "corpus.json").write_text(json.dumps(documents, indent=2) + "\n")
-    (version / "questions.json").write_text(json.dumps(questions, indent=2) + "\n")
-    run_cli(context, ["ingest", "--path", str(version / "corpus.json"), "--refresh"])
-    run_cli(
-        context,
-        [
-            "answer",
-            "--questions",
-            str(version / "questions.json"),
-            "--output",
-            str(version / "answers.json"),
-        ],
-    )
-    answers = json.loads((version / "answers.json").read_text())
-    if not isinstance(answers, list) or len(answers) != len(questions):
-        raise ValueError("Development CLI must return one answer per question")
-    lines = [
-        "# Development report v1",
-        "",
-        "Method: case-insensitive reference substring. This is a smoke check, not a semantic accuracy estimate.",
-        "",
-        "| question_id | reference present |",
-        "| --- | --- |",
-    ]
-    for expected, actual in zip(questions, answers):
-        correct = expected["reference_answer"].casefold() in actual["answer"].casefold()
-        lines.append(f"| {expected['question_id']} | {'yes' if correct else 'no'} |")
-    (version / "report.md").write_text("\n".join(lines) + "\n")
 
 
 def run_cli(context: OracleContext, arguments: list[str]) -> None:

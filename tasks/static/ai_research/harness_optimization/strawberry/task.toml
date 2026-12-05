@@ -2,7 +2,7 @@ schema_version = "1.4"
 artifacts = ["/app/strawberry"]
 
 [task]
-name = "abundant/swe-m2-airesearch-harnesopt-strawberry"
+name = "abundant/swe-m2_ai-research_harnesopt-strawberry"
 description = "Build persistent memory for an assistant working with returning users."
 authors = [{name = "Rundong Liu", email = "rundong@abundant.ai"}]
 

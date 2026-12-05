@@ -524,7 +524,7 @@ def prepare(freeze: bool) -> Path:
         manifest.write_text(json.dumps(audit, indent=2, sort_keys=True) + "\n")
     elif json.loads(manifest.read_text()) != audit:
         raise ValueError("Panel provenance changed")
-    bundle = ROOT / "dist/swe-m2-airesearch-harnesopt-strawberry"
+    bundle = ROOT / "dist/swe-m2_ai-research_harnesopt-strawberry"
     if bundle.exists():
         shutil.rmtree(bundle)
     bundle.mkdir(parents=True)

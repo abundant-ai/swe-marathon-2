@@ -1,14 +1,13 @@
 # Available resources
 
-Work in `/app` as user `candidate`. Keep application code, local dependencies,
-and generated files there. Supplied files under `/data` and `/opt` are read-only
-for this user.
+Work in `/app`. Keep application code, local dependencies, and generated files
+there. Supplied files under `/data` and `/opt` are read-only.
 
 | Path | Contents |
 | --- | --- |
-| `/data/corpus.json` | Sample company records as a JSON array. Each record has `doc_id`, `source_type`, `title`, and `content`. |
+| `/data/corpus.json` | Starter company records as a JSON array. Each record has `doc_id`, `source_type`, `title`, and `content`. |
 | `/opt/resources/resources.json` | Corpus paths, model IDs, endpoints, and credential variable names. |
-| `/opt/resources/corpus/manifest.json` | Sample counts and content hashes. |
+| `/opt/resources/corpus/manifest.json` | Corpus counts and content hashes. |
 | `/opt/resources/examples/questions.json` | 50 example questions in the Orange CLI input format. |
 | `/opt/resources/examples/references.json` | Matching reference answers, expected facts, and supporting document IDs. |
 | `/opt/resources/chroma-api.md` | Chroma connection examples, supported operations, and limits. |
@@ -53,13 +52,12 @@ call between those roles; see [runtime-api.md](runtime-api.md) for their
 permissions. Package registries and external documentation sites are unavailable;
 use installed packages, bundled documentation, and Python's `help()`.
 
-## Try the sample questions
+## Try the example questions
 
 Ingest `/data/corpus.json`, then pass `/opt/resources/examples/questions.json`
 to `orange answer --questions`. Compare your saved answers with
 `/opt/resources/examples/references.json`. Join the two files by `question_id`;
 `reference_answer` is the reference prose and `expected_facts` lists the facts
-it states. All listed `supporting_doc_ids` are present in the sample corpus. The records span
-multiple sources, so a question may need evidence from more than one document.
-
-Keep your generated answers and additional test cases under `/app/dev`.
+it states. All listed `supporting_doc_ids` are present in `/data/corpus.json`.
+The records span multiple sources, so a question may need evidence from more
+than one document.
