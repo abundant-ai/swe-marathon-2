@@ -6,3 +6,5 @@ experiment/
 __pycache__/
 *.pyc
 .ruff_cache/
+# Public schema build inputs are prepared from the existing cache, not committed.
+/environment/schemas/iso15118-20/

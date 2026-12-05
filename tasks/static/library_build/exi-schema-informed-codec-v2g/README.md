@@ -8,7 +8,7 @@ JVM and no XML Schema library.
 
 **What the agent gets.** The brief (`instruction.md`, `/app/REQUEST.md`, `/app/FORMATS.md`,
 `/app/SCOPE.md`), the EXI, Canonical EXI, EXI Primer and XML Schema 1.0 Recommendations and RFC 1951
-in `/app/docs`, the ISO 15118-20 schemas (edition 1 and Amendment 1, fetched at image build), two
+in `/app/docs`, the ISO 15118-20 schemas (edition 1 and Amendment 1, copied from prepared local files), two
 hand-written vendor schemas, 24 worked cases with expected outputs, and
 `xml2events.py`, which defines the event list. Toolchains: Python 3.12 (standard library), Rust (no
 crates), gcc and clang. No JVM, no EXI library, no XML Schema library, no network.
@@ -29,6 +29,41 @@ reference solution, the grading image and their documentation.
 | `solution/` | The reference codec (`exicodec/`, Python standard library only) and `solve.sh` |
 | `tests/` | The separate grading image: `verify.py`, `test.sh`, the Dockerfile and the ISO schema hashes; the private cases and the ISO schemas it bakes in live in `tests/private/`, which is not in this repository |
 | `checks/dry_run.py` | The grader and the hook on hand-written fixtures |
+
+## Prepare the public schema build inputs
+
+The ten ISO schema files are generated build inputs and are not committed. Before building the
+candidate image, prepare them from an existing cache using Python 3.9 or later:
+
+```sh
+python3 scripts/prepare_iso_schemas.py --cache /path/to/existing/schema-cache
+python3 scripts/prepare_iso_schemas.py --check
+```
+
+The cache must contain the eight edition files at its root and the two Amendment 1 files in
+`Amd1/`. The preparer verifies the unchanged `environment/iso15118-20.sha256` lock before copying
+anything. It creates `environment/schemas/iso15118-20/` with exactly those ten files, preserving
+their bytes, including embedded notices. The directory is mode 0755 and the files are mode 0644.
+Existing staging is checked and reused; invalid staging is reported without replacing it. There
+is no download fallback. A fresh checkout must be prepared before its Docker build can succeed.
+
+The original source locations remain:
+
+| Source directory | Files |
+| --- | --- |
+| <https://standards.iso.org/iso/15118/-20/ed-1/en/> | `V2G_CI_CommonMessages.xsd`, `V2G_CI_CommonTypes.xsd`, `V2G_CI_AC.xsd`, `V2G_CI_DC.xsd`, `V2G_CI_ACDP.xsd`, `V2G_CI_WPT.xsd`, `V2G_CI_AppProtocol.xsd`, `xmldsig-core-schema.xsd` |
+| <https://standards.iso.org/iso/15118/-20/ed-1/en/Amd/1/> | `V2G_CI_AC_DER_IEC.xsd`, `V2G_CI_AC_DER_SAE.xsd` |
+
+Each source URL is the directory followed by its filename. The lock retains its original SHA-256
+digests; its own SHA-256 is `f2f2960900269b90620de1bc77025219d575ce6ce0556793a35263e45d87ea64`.
+The Internet Society and W3C notices in `xmldsig-core-schema.xsd` remain intact.
+
+For a separately assembled build context, pass `--environment /path/to/context/environment` to
+either command; that context must already contain the unchanged lock. Packaging must include the
+prepared schema directory even though Git ignores it. Keep `scripts/`, `checks/` and this README
+outside the runtime contexts. The Dockerfile checks membership and hashes again, then installs
+the files at the existing `/app/schemas/iso15118-20/` path. System packages and pinned base/toolchain
+images still need to be available for the image builds.
 
 ## Task design dimensions
 
@@ -306,3 +341,17 @@ post-hoc score adjustment or a claim that the run satisfies this task.
 ### 2026-12-05 — agent execution allowance
 
 Set the agent timeout to 43,200 seconds for the next release. With the default multiplier of 1 and no trial override or cap, a run inherits the full 12-hour allowance. A parsed TOML comparison confirmed that only `[agent].timeout_sec` changed. No trial has used this setting yet. Exact-image dependency and native codec checks, platform QA and difficulty calibration remain open.
+
+### 2026-12-05 — cached public schema build inputs
+
+- Replaced the candidate image's schema-download stage with a local copy of the same ten locked
+  files. Added a cache-only preparer and checker; generated schema bodies stay out of Git. The
+  original URLs, lock digests, embedded notices, installed paths and permissions are preserved.
+  Updated the network description to match the remaining package and image fetches. Excluded
+  Python cache directories and bytecode from the candidate Docker context.
+- Eleven bounded source checks passed: preparation and reuse, valid inputs, missing/extra/nested
+  entries, links, changed bytes, permissions, a changed lock, the fresh-checkout error and rejection
+  of a corrupt cache before output is created. The extracted Docker shell check ran with host
+  tools on temporary copies; this was not a Docker build or a codec run. Ruff and diff checks
+  passed. Exact-source image builds, native validation and current platform baselines remain
+  pending; earlier package receipts do not certify this source revision.

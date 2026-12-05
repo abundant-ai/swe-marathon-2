@@ -6,23 +6,16 @@ ARG RUST_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471
 
 FROM ${RUST_IMAGE} AS rust
 
-# The ISO 15118-20 schemas (edition 1 and Amendment 1) as ISO publishes them, each checked
-# against its SHA-256.
+# The unmodified ISO 15118-20 schemas from https://standards.iso.org/iso/15118/-20/ed-1/en/
+# and its Amd/1/ directory, each checked against its SHA-256.
 FROM ${UBUNTU} AS iso
-RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
 COPY iso15118-20.sha256 /fetch/iso15118-20.sha256
-RUN set -eu; mkdir -p /fetch/iso15118-20; cd /fetch/iso15118-20; \
-    base=https://standards.iso.org/iso/15118/-20/ed-1/en; \
-    for f in V2G_CI_CommonMessages.xsd V2G_CI_CommonTypes.xsd V2G_CI_AC.xsd V2G_CI_DC.xsd \
-             V2G_CI_ACDP.xsd V2G_CI_WPT.xsd V2G_CI_AppProtocol.xsd xmldsig-core-schema.xsd; do \
-      curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 -o "$f" "$base/$f"; \
-    done; \
-    for f in V2G_CI_AC_DER_IEC.xsd V2G_CI_AC_DER_SAE.xsd; do \
-      curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 -o "$f" "$base/Amd/1/$f"; \
-    done; \
-    sha256sum -c /fetch/iso15118-20.sha256
+COPY schemas/iso15118-20/ /fetch/iso15118-20/
+RUN set -eu; cd /fetch/iso15118-20; \
+    test "$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 10; \
+    test "$(find . -mindepth 1 | wc -l)" -eq 10; \
+    sha256sum -c --strict /fetch/iso15118-20.sha256; \
+    chmod 0644 ./*.xsd; chmod 0755 .
 
 # Root may run programs by name from its PATH, so no directory on that PATH, nothing in one and
 # none of their parents may be writable by another user. The Rust image leaves its toolchain
