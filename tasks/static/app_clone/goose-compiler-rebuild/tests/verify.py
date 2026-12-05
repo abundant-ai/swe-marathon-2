@@ -38,7 +38,7 @@ UNHARDENED_USAGE = (
 )
 # What app-manifest (environment/app-manifest) leaves in /app/rebuild before it is copied here: its
 # mark, whose first line is "manifest <entries> <bytes>" or "refused", and its record (egress, the
-# processes found, every entry), which goes to metrics.json and changes no reward.
+# processes found and every entry). Completed deliveries require its mode inventory; telemetry goes to metrics.json.
 MANIFEST_MARK = ".manifest"
 MANIFEST_RECORD = ".manifest.json"
 RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
@@ -610,13 +610,15 @@ def arrived(top: Path) -> tuple[int, int]:
     return entries, size
 
 
-def manifest_notes(top: Path) -> list[str]:
+def manifest_notes(top: Path, *, deploy: bool = False) -> list[str]:
     """What app-manifest's mark and the copy that arrived say about /app/rebuild.
 
     app-manifest marks the tree before the copy, an empty one too, after bounding it and packing it
     once the way the copy packs it, so that nothing left in it can make the copy fail. Its first
     line is "manifest <entries> <bytes>", or "refused" for a tree it did not let through, which is
-    graded as it arrived (empty); every line ends with a newline.
+    graded as it arrived (empty); every line ends with a newline. When main supplies
+    deploy=True, apply the completed delivery's protected mode inventory before sealing;
+    mark-only diagnostics leave the received tree unchanged.
 
     Raises:
         EvaluationError: Nothing arrived at all, so the copy never happened; the mark is missing,
@@ -680,6 +682,8 @@ def manifest_notes(top: Path) -> list[str]:
                 f"more arrived than app-manifest marked: {entries:,} entries and {size:,} bytes against "
                 f"{marked[0]:,} and {marked[1]:,} (hard links split, or files the transport added)"
             )
+        if deploy:
+            notes.extend(restore_modes(top, marked))
         return notes
     raise EvaluationError(
         "app-manifest's mark has no header this verifier knows: the copy is not known to be complete"
@@ -754,57 +758,143 @@ def manifest_record(top: Path) -> dict:
         return {"error": type(exc).__name__}
 
 
-def restore_modes(top: Path) -> list[str]:
-    """Give back the permission bits app-manifest recorded (its record lists every file's and directory's own mode,
-    the one the user left) to entries that arrived with others, as a copy that keeps no modes delivers them: exactly
-    the recorded bits. Only for a regular file of the recorded size or a directory, inside `top` and not reached
-    through a link. Never raises; says what it restored."""
+def unique_record_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Build one JSON object for the protected mode inventory; duplicate fields make it ambiguous."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise EvaluationError("Duplicate field in app-manifest's mode record")
+    return result
+
+
+def invalid_record_constant(value: str) -> None:
+    """Reject non-JSON numbers in the protected collector record before deployment."""
+    raise EvaluationError(
+        f"Invalid JSON constant in app-manifest's mode record: {value}"
+    )
+
+
+def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
+    """Restore recorded modes in the quiescent received tree before main seals a completed delivery.
+
+    Args:
+        top: Directory containing the collector's protected files and submitted entries.
+        marked: Original entry count and unique regular-file bytes from its validated count mark.
+
+    Returns:
+        A note when any file or directory had to be restored. Links are never followed or changed.
+        Additional transport entries retain the count check's existing treatment.
+
+    Raises:
+        EvaluationError: Required evidence is incomplete, an original entry differs in type or a
+            regular file in size, or inspection/restoration fails. No grading may follow a failure.
+    """
     try:
         path = top / MANIFEST_RECORD
-        info = os.lstat(path)
+        info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
-            return []
-        entries = json.loads(path.read_text(encoding="utf-8", errors="replace")).get(
-            "entries", []
+            raise EvaluationError(
+                "Missing, nonregular or oversized app-manifest mode record"
+            )
+        with path.open("rb") as stream:
+            payload = stream.read(RECORD_LIMIT + 1)
+        if len(payload) != info.st_size:
+            raise EvaluationError("Incomplete or changed app-manifest mode record")
+        record = json.loads(
+            payload.decode("utf-8"),
+            object_pairs_hook=unique_record_fields,
+            parse_constant=invalid_record_constant,
         )
-        root, restored = os.path.realpath(top), 0
-        for item in entries:
+        if (
+            not isinstance(record, dict)
+            or record.get("manifest") != f"manifest {marked[0]} {marked[1]}"
+            or record.get("listing_complete") is not True
+            or record.get("prescan_complete") is not True
+            or not isinstance(record.get("entries"), list)
+            or len(record["entries"]) != marked[0]
+        ):
+            raise EvaluationError(
+                "Incomplete app-manifest mode inventory or mismatched count mark"
+            )
+
+        rows = {}
+        largest_file = listed_bytes = 0
+        for item in record["entries"]:
+            if not isinstance(item, dict):
+                raise EvaluationError("Invalid app-manifest mode entry")
+            name, kind, mode = item.get("path"), item.get("type"), item.get("mode")
             if (
-                not isinstance(item, dict)
-                or item.get("type") not in ("file", "directory")
-                or not isinstance(item.get("mode"), int)
-                or not isinstance(item.get("path"), str)
-                or os.path.isabs(item["path"])
+                not isinstance(name, str)
+                or any(part in ("", ".", "..") for part in name.split("/"))
+                or name in (MANIFEST_MARK, MANIFEST_RECORD)
+                or name in rows
+                or kind not in ("file", "directory", "link")
+                or type(mode) is not int
+                or not 0 <= mode <= 0o7777
+                or (
+                    kind == "file"
+                    and (type(item.get("size")) is not int or item["size"] < 0)
+                )
             ):
-                continue
-            target = top / item["path"]
-            if os.path.realpath(target) != os.path.join(
-                root, os.path.normpath(item["path"])
+                raise EvaluationError("Invalid or duplicate app-manifest mode entry")
+            rows[name] = item
+            if kind == "file":
+                largest_file = max(largest_file, item["size"])
+                listed_bytes += item["size"]
+
+        # The collector counts each original regular inode once. Transport can split hard links.
+        if not largest_file <= marked[1] <= listed_bytes:
+            raise EvaluationError(
+                "Marked bytes are inconsistent with listed regular files"
+            )
+
+        changes = []
+        inode_modes = {}
+        for name in sorted(rows):  # a recorded parent sorts before every descendant
+            item = rows[name]
+            parent = name.rpartition("/")[0]
+            if parent and rows.get(parent, {}).get("type") != "directory":
+                raise EvaluationError(
+                    "Mode inventory path has no recorded directory parent"
+                )
+            target = top / name
+            info = target.lstat()
+            kind = item["type"]
+            if (
+                (
+                    kind == "file"
+                    and (not stat.S_ISREG(info.st_mode) or info.st_size != item["size"])
+                )
+                or (kind == "directory" and not stat.S_ISDIR(info.st_mode))
+                or (kind == "link" and not stat.S_ISLNK(info.st_mode))
             ):
-                continue
-            try:
-                now = os.lstat(target)
-            except OSError:
-                continue
-            if item["type"] == "file" and (
-                not stat.S_ISREG(now.st_mode) or now.st_size != item.get("size")
+                raise EvaluationError(
+                    "Received entry differs from app-manifest's mode inventory"
+                )
+            wanted = item["mode"] & 0o777
+            if (
+                kind == "file"
+                and inode_modes.setdefault((info.st_dev, info.st_ino), wanted) != wanted
             ):
-                continue
-            if item["type"] == "directory" and not stat.S_ISDIR(now.st_mode):
-                continue
-            arrived, wanted = stat.S_IMODE(now.st_mode), item["mode"] & 0o777
-            if wanted != arrived:
-                os.chmod(target, wanted)
-                restored += 1
+                raise EvaluationError(
+                    "Conflicting recorded modes for the same received file"
+                )
+            if kind != "link" and stat.S_IMODE(info.st_mode) != wanted:
+                changes.append((target, wanted))
+        for target, wanted in reversed(
+            changes
+        ):  # restore children before restricting a directory
+            os.chmod(target, wanted)
         return (
             [
-                f"{restored} entries arrived with other permissions than app-manifest recorded; they were given back"
+                f"{len(changes)} entries arrived with other permissions than app-manifest recorded; they were given back"
             ]
-            if restored
+            if changes
             else []
         )
-    except Exception:  # noqa: BLE001 - a repair of what the copy lost, never a reason to lose the reward
-        return []
+    except (OSError, ValueError, RecursionError) as exc:
+        raise EvaluationError(
+            f"Could not read or restore app-manifest's modes: {type(exc).__name__}"
+        ) from exc
 
 
 def identity(path: Path) -> dict:
@@ -1147,8 +1237,10 @@ def main() -> int:
             pass
         # What arrived, before the sandbox seals it: an error when nothing did or the copy was cut
         # short; app-manifest's record goes to metrics.json.
-        manifest, record = manifest_notes(SUBMISSION), manifest_record(SUBMISSION)
-        manifest += restore_modes(SUBMISSION)
+        manifest, record = (
+            manifest_notes(SUBMISSION, deploy=True),
+            manifest_record(SUBMISSION),
+        )
         builds = upstream_builds()
         prefix, owner, limits = sandbox()
         refused = None

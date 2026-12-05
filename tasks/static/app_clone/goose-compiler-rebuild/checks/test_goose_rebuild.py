@@ -1810,12 +1810,28 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
     for name, mode in modes.items():
         (tree / name).write_text(name)
         (tree / name).chmod(mode)
+    entries = [
+        {
+            "path": name,
+            "type": "file",
+            "size": (tree / name).stat().st_size,
+            "mode": 0o400 if name == "lost" else mode,
+        }
+        for name, mode in modes.items()
+    ] + [
+        {
+            "path": "conf",
+            "type": "directory",
+            "mode": (tree / "conf").stat().st_mode & 0o7777,
+        },
+        {"path": "private", "type": "directory", "mode": 0o500},
+    ]
+    marked = len(entries), sum(item.get("size", 0) for item in entries)
     record = {
-        "entries": [
-            {"path": "lost", "type": "file", "size": 4, "mode": 0o400},
-            {"path": "private", "type": "directory", "mode": 0o500},
-            {"path": "goose", "type": "file", "size": 99, "mode": 0o444},
-        ]
+        "entries": entries,
+        "listing_complete": True,
+        "prescan_complete": True,
+        "manifest": f"manifest {marked[0]} {marked[1]}",
     }
     (tree / ".manifest.json").write_text(json.dumps(record))
     listed = subprocess.run(
@@ -1831,7 +1847,7 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
         from pathlib import Path
         import verify
         top = Path({str(tree)!r})
-        notes = verify.restore_modes(top)
+        notes = verify.restore_modes(top, {marked!r})
         (top / ".manifest.json").unlink()
         verify.seal(top, (os.getuid(), os.getgid()))
         found = {{str(p.relative_to(top)): oct(stat.S_IMODE(p.stat().st_mode)) for p in sorted(top.rglob("*"))}}
@@ -2639,7 +2655,7 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     )
     main = verify_text[verify_text.index("def main() -> int:") :]
     assert (
-        main.index("manifest_notes(SUBMISSION)")
+        main.index("manifest_notes(SUBMISSION, deploy=True)")
         < main.index("sandbox()")
         < main.index("seal(SUBMISSION)")
     )
