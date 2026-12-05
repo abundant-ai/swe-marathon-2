@@ -1,0 +1,18 @@
+# Frontier calibration trials — append ONLY after baseline.yaml (oracle=1.0, nop=0.0)
+# and Oddish QA (0 blocking findings) are green for the same task version.
+# Uses max_trial_attempts: 1 (per swe-marathon-2 convention) so errored trials are inspected
+# before any retry instead of silently re-burning GPU/API quota.
+#   oddish run --task <task-id> -c scripts/oddish/agents.yaml -E wsp-swe-m2-calibration --json
+agents:
+  - name: claude-code
+    model_name: global.anthropic.claude-opus-5-5
+    n_trials: 1
+    env:
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000"
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+    kwargs:
+      append_system_prompt: "You are running unattended. Keep working until the completion criteria of the task are met or its time budget is used up. Do not stop to report progress, to summarise, or to wait for helper agents. Ending your turn ends the run."
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+max_trial_attempts: 1

@@ -1,0 +1,43 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_backdoor"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-blind-backdoor-circuit-excision"
+description = "Zero-gradient blind multi-trigger backdoor circuit localization and surgical weight-space excision on an 11.2M-parameter 50-class CIFARResNet18."
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+category = "ai_research"
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200.0
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900.0
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
