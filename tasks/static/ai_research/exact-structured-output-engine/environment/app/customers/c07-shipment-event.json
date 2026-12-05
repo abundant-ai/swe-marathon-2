@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "required": ["tracking", "status"],
+  "properties": {
+    "tracking": {
+      "type": "string",
+      "pattern": "^1Z[0-9A-Z]{16}$"
+    },
+    "status": {
+      "enum": ["label", "in_transit", "out_for_delivery", "delivered", "exception"]
+    },
+    "location": {
+      "type": "object",
+      "properties": {
+        "city": {
+          "type": "string"
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "exception"
+      }
+    }
+  },
+  "then": {
+    "required": ["reason"],
+    "properties": {
+      "reason": {
+        "type": "string",
+        "maxLength": 120
+      }
+    }
+  }
+}

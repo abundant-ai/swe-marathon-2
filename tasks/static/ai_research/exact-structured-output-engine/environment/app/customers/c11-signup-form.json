@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["username", "email", "accept_terms"],
+  "properties": {
+    "username": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,15}$"
+    },
+    "email": {
+      "type": "string",
+      "format": "email"
+    },
+    "accept_terms": {
+      "const": true
+    },
+    "referrer": {
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "required": ["pickup", "dropoff", "class"],
+  "properties": {
+    "pickup": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "dropoff": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "class": {
+      "enum": ["mini", "compact", "suv", "van"]
+    },
+    "extras": {
+      "type": "array",
+      "items": {
+        "enum": ["gps", "child_seat", "snow_chains"]
+      },
+      "uniqueItems": true,
+      "maxItems": 3
+    }
+  }
+}
