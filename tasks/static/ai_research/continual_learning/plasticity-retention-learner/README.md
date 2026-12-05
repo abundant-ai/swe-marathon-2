@@ -2450,3 +2450,34 @@ version 16; `harbor check` and task rating.
 
 Pending: oracle and calibration on version 17; agent trials on version 17;
 a reference that uses a network of its own.
+
+### 2026-12-05 (sixty-first entry)
+
+- Version 17 results (Modal). Oracle trial 74: every check passed, reward
+  0.374, the same as on version 16, so the `predict` path on a restored
+  copy reproduces the earlier measurement; the recomputed stretches agree
+  exactly (divergence 0.0, 20 to 21 restarts per stream); the trial took 32
+  minutes against 24 before. Calibration with the revised prompt (prompt
+  version 3, trial 8): 34 of 34 verdicts agree. No agent ran on version 17.
+- The author asked for a longer, harder stream. Chosen: 50 tasks of two
+  CIFAR-100 classes (was 20 of five), 400 images per task seen about 125
+  times, about 1,560 batches per task, 78,000 batches in all; time
+  allowance 3,600 s per stream (was 1,800); grading timeout 28,800 s.
+- Development stream, CPU, one seed (plasticity / retention / score):
+  reference 0.877 / 0.121 / 0.326; streaming LDA 0.280 / 0.208 / 0.241;
+  UPGD-W 0.899 / 0.000 / 0.000; plain Adam 0.615 / 0.000 / 0.000. Plain
+  Adam's incoming accuracy by fifths: 0.75, 0.79, 0.65, 0.47, 0.42, a
+  milder loss than the collapse to 0.00 on the 20-task stream. The
+  reference's retention at the five reads: 0.22, 0.12, 0.11, 0.07, 0.09.
+  The author was told that the plasticity half is weaker here and that
+  fewer images per task is the lever to restore it; no answer yet.
+- Eight ablations rerun on the new stream. Replay and freezing remain
+  necessary (0.000 and 0.010 without). Without the base phase the score is
+  0.345, above the default's 0.326; default kept on one seed and the
+  finding stated in the report. `REPORT.md` and `PROGRESS.md` rewritten.
+- Instruction and resource README describe the 50-task stream with the
+  measured plain-Adam numbers.
+- Uploaded as version 18; oracle trial 76 queued on Modal.
+
+Pending: oracle on version 18; agent trials on version 18; trial 71
+(deepseek, version 16).

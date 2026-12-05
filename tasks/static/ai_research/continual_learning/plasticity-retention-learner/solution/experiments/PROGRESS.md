@@ -22,6 +22,13 @@
   (`published.py`): deep streaming LDA scores 0.231 and 0.226 with a base
   phase of 300 and 1,200 batches; UPGD-W with its authors' settings scores
   0.000 because it retains nothing here.
-- Not concluded: whether the pull to the initial weights helps (0.012 on
+- Not concluded (20-task stream): whether the pull to the initial weights helps (0.012 on
   one seed); how much a drift-compensated extractor that keeps training
   would add; behaviour on other seeds and on GPU timing.
+- 2026-12-05. The stream changed to 50 tasks of two classes (about 78,000
+  batches) and predictions now come from `predict` on a restored copy. All
+  variants rerun on it (`results/`). Full learner: 0.877 incoming, 0.121
+  earlier, score 0.326. Replay and freezing remain necessary. New finding:
+  freezing the random initial features (no base phase) scored 0.345, above
+  the default. Not concluded on one seed; the default keeps the base phase.
+  Streaming LDA 0.241; UPGD-W 0.000 with incoming accuracy 0.899.
