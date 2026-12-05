@@ -153,8 +153,10 @@ earns 0 while every route that does v2's own work keeps credit: v2's framing and
 group inferred over v1's vocabulary already scores 0.002-0.009, and every rule 0.012. The floor
 also zeroes a counter whose weighted exact share is at or below 3.5% (for example exact on every
 short English prose and short chat request and on nothing else, W 0.030); its raw exact share is
-still recorded in `score_raw.json`. The brief states this level, in its own terms (3.5% of the
-traffic weighed as we weigh it, a little above where v1 under any framing stops); there is no threshold
+still recorded in `score_raw.json`. The brief states the weights, the length classes (short up
+to 64 tokens, medium 65 to 499, long 500 or more) and this level (3.5% of the weighted traffic, a
+little above where v1 under any framing stops). W and the reward are worked out exactly in
+rationals and written with every digit, so any W above the floor gives a reward above 0; there is no threshold
 on the number of exact requests. The gradient comes from the share of exact requests per kind and
 length class: a counter that is exact on some kinds, or on short and medium requests only, earns
 that share. The brief states the exact-count goal (a count that differs from the endpoint's,
@@ -234,8 +236,10 @@ reward out again from the file.
    clean-up, a valid link whose file cannot be copied, an unexpected error, its alarm, a manifest it
    cannot write in full) also empty the tree but mark the manifest as a fault, and the run is not
    judged.
-2. In the separate checking image (no network), `verify.py` protects itself from the memory
-   killer, sets aside room for its outputs, opens `/logs/verifier` once without following links
+2. In the separate checking image (no network), `verify.py` first checks that the request
+   sample is the declared one (2,500 requests in the stated kinds and classes, each id once; the
+   expected counts, read after the batches, must be for exactly those requests), protects itself
+   from the memory killer, sets aside room for its outputs, opens `/logs/verifier` once without following links
    and makes it root's, removes whatever stands under the output names, and empties and closes
    `/logs/artifacts`. It then leaves the run unjudged (status 3, `metrics.json` saying why, no
    reward) when: the manifest is missing; the collect step marked a fault; the tree held entries of
@@ -252,12 +256,14 @@ reward out again from the file.
 3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group started
    by its absolute path with its own `$TMPDIR` as the working directory (not the copy that holds
    its data), with a 2 GiB data limit, a 1 GiB limit per file and at most 512 processes and
-   threads. The launch chain (a shell, `prlimit`, `setpriv` and a last shell already running as
-   `cand`) writes a mark on a pipe just before that last shell becomes `tokcount`; the checker
-   starts the batch's 240 s on the monotonic clock when it reads the mark, so none of its own
-   set-up or the chain's time is charged to the counter. A chain that ends before the mark, or
-   does not reach it within 30 s, leaves the run unjudged; a counter that cannot be started after
-   the mark is the submission's failure. A watch (20 times a second while the batch has few
+   threads. The launch chain (a shell, `prlimit`, `setpriv` and a last stage already running as
+   `cand`) holds a pipe; the last stage marks it close-on-exec, writes `R` on it and becomes
+   `tokcount`, so the pipe ends at the exec boundary, and the checker starts the batch's 240 s on
+   the monotonic clock when it sees that end: none of its own set-up or the chain's time is
+   charged to the counter. A chain that ends before its last stage, or does not reach the
+   boundary within 30 s, leaves the run unjudged; a counter that cannot be started (the last
+   stage writes `E` and exits 126 or 127) is the submission's failure, and a file without a `#!`
+   line runs under `/bin/sh`, as `execvp` runs it. A watch (20 times a second while the batch has few
    files) stops the batch when its own use passes a limit, measured from its own processes and
    files only, never from the machine's totals:
    - memory over 3 GiB: the resident memory (`VmRSS`) of every live process of `cand`, process by
@@ -343,7 +349,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 273 checks pass, sample gates (the floor against every v1-fallback counter, the honest mid-tier above it), the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the read-only copy, the room before a batch, the batch's memory at exactly 3 GiB and 1 kB past it while the checker's own memory moves, the byte and name limits each at and one past their figure, the start of the 240 s at the launch chain's report (a slow chain and a real counter), the bounded steps after a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 277 checks pass, sample gates (the floor against every v1-fallback counter, the honest mid-tier above it), the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the read-only copy, the room before a batch, the batch's memory at exactly 3 GiB and 1 kB past it while the checker's own memory moves, the byte and name limits each at and one past their figure, the start of the 240 s at the launch chain's report (a slow chain and a real counter), the bounded steps after a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -1133,3 +1139,33 @@ apart from what the brief now says it is worth.
   watch's stop taking the length; 1,000 and 1,001 names with and without one moved out below 65
   levels; 30,000 names counted within the bound; a file met twice; a place reached through a
   link; closing a place that is a link).
+
+### 2026-12-05 (third round, fourteenth version)
+
+The platform's source audit of the thirteenth version raised seven points; all are fixed here.
+Nothing a counter has to do changes; the brief now states the weighting it is scored by.
+- **The 240 s started when the chain's last shell wrote its mark, just before it became
+  `tokcount`**, so a scheduling delay between the two came off the counter's time. The last stage
+  now holds the report pipe close-on-exec and becomes `tokcount`: the pipe ends at the exec
+  boundary itself, and the clock starts when the checker sees that end (never before it). A
+  `tokcount` that cannot be started is reported as such and scored as the submission's failure.
+- **A stopped run's last count without a line end was dropped** though the brief allowed a last
+  line without one. The brief now says that of a stopped run only lines with a line end are read
+  (a run that ends by itself may still end its last line without one).
+- **The brief said the languages came in equal shares**, while the sample has 19 to 22 of each
+  code language in a 160-request cell, and every request of a cell weighs the same. The brief now
+  says "about equal shares" and that within a kind and length every request weighs the same.
+- **The 3.5% level had no stated weighting.** The brief now gives the weights of the six kinds,
+  the length classes by token count and their weights, and the level against that weighting.
+- **A reward just above the floor was written as 0** (six decimals). W and the reward are now
+  worked out exactly in rationals and the reward is written with every digit: the first W a
+  sample allows above the floor (84001/2400000) earns 4.3e-7, and one exact request fewer 0.
+- **Nothing checked that the request sample was the declared one.** A sample that is not 2,500
+  requests in the stated kinds and classes, each id once, or expected counts that are not for
+  exactly its requests, now leave the run unjudged.
+- **No scored session counted 65 to 77 tokens** (the lowest was 78). One three-message session is
+  shortened to 70 tokens; both independent counters agree on it.
+- Checks run: `checks/dry_run.py` 277 of 277 (new: the launch chain's exec-boundary report with a
+  real last stage, a slow chain, one that ends, one that stalls, a counter that cannot be
+  started and a script without `#!`; the first W above the floor; the declared sample and its
+  expected counts).

@@ -2447,6 +2447,10 @@ def judged_fixture(v, root, rows):
     v.CLOSED_PLACES = tuple(str(places / n) for n in ("tmp", "var-tmp", "lock"))
     v.SHM = str(places / "shm")
     v.SHARED_DIRS = v.CLOSED_PLACES + (v.SHM,)
+    cells = {}
+    for r in rows:
+        cells[(r["family"], r["cls"])] = cells.get((r["family"], r["cls"]), 0) + 1
+    v.CELL_COUNTS = cells  # the fixture's own sample is the declared one here
     v.account = lambda: (os.getuid(), os.getgid())
     v.stage_counter = lambda manifest, dest: None
     v.kill_user = lambda *a, **k: 0
@@ -2781,7 +2785,7 @@ def fake_batch_module(name, events=None, popen=None):
         def __init__(self, cmd, *a, **k):
             events.append("counter started")
             events.append(("cwd", k.get("cwd"), cmd))
-            os.write(k["stderr"], v.LAUNCH_MARK)
+            os.write(k["pass_fds"][0], b"R")
             self.pid = 424242
 
         def wait(self, timeout=None):
@@ -3048,7 +3052,7 @@ def batch_end():
         pid = 424242
 
         def __init__(self, *a, **k):
-            os.write(k["stderr"], v.LAUNCH_MARK)
+            os.write(k["pass_fds"][0], b"R")
 
         def wait(self, timeout=None):
             return 0
@@ -3171,19 +3175,15 @@ def launch_clock():
         broken = Path(d) / "not-runnable"
         broken.write_text("#!/bin/sh\necho 7\n")
         broken.chmod(0o644)
+        plain = Path(d) / "no-hashbang"
+        plain.write_text("while read l; do echo 7; done\n")
+        plain.chmod(0o755)
         for case, script, target in (
-            (
-                "slow chain",
-                'sleep 1.5; printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
-                counter,
-            ),
+            ("slow chain", 'sleep 1.5; exec "$@"', counter),
             ("chain ends", "exit 3", counter),
             ("chain hangs", "sleep 8", counter),
-            (
-                "counter not runnable",
-                'printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
-                broken,
-            ),
+            ("counter not runnable", 'exec "$@"', broken),
+            ("script without #!", 'exec "$@"', plain),
         ):
             v = load(
                 f"verify_clock_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
@@ -3195,12 +3195,13 @@ def launch_clock():
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
             v.left_behind = lambda *a, **k: 0
-            v.launch_command = lambda uid, gid, script=script, target=target, v=v: [
+            v.LAUNCH_PYTHON = sys.executable
+            v.launch_command = lambda uid, gid, fd, script=script, target=target, v=v: [
                 "/bin/sh",
                 "-c",
                 script,
-                str(target),
-                v.LAUNCH_MARK.decode("ascii"),
+                "sh",
+                *v.exec_stage(fd, str(target)),
             ]
             work = Path(d) / f"work-{len(results)}"
             (work / "run").mkdir(parents=True)
@@ -3213,54 +3214,62 @@ def launch_clock():
                     info["status"],
                     info["seconds"],
                     time.monotonic() - t0,
+                    info["counter_not_started"],
                 )
             except v.Lost as exc:
-                results[case] = ("lost", str(exc), None, time.monotonic() - t0)
-    got, status, seconds, took = results["slow chain"]
+                results[case] = ("lost", str(exc), None, time.monotonic() - t0, None)
+    got, status, seconds, took, _n = results["slow chain"]
     check(
         got == [7, 7, 7] and status == 0 and seconds < 2.0 and took > 2.0,
         f"a launch chain that takes 1.5 s before the counter starts does not shorten the "
         f"counter's 2 s: the counter ran {seconds} s and kept every line, {took:.2f} s after "
-        f"the chain began (its clock starts at the chain's report, on the monotonic clock)",
+        f"the chain began (its clock starts at the exec boundary, on the monotonic clock)",
     )
-    got, why, _s, took = results["chain ends"]
+    got, why, _s, took, _n = results["chain ends"]
     check(
-        got == "lost" and "ended before it started the counter" in why,
-        "a launch chain that ends before it starts the counter: the run is unjudged",
+        got == "lost" and "ended before it reached the counter" in why,
+        "a launch chain that ends before its last stage: the run is unjudged",
     )
-    got, why, _s, took = results["chain hangs"]
+    got, why, _s, took, _n = results["chain hangs"]
     check(
         got == "lost" and "did not reach the counter" in why and took < 5,
         "a launch chain that does not reach the counter within its bound: the run is unjudged",
     )
-    got, status, _s, _t = results["counter not runnable"]
+    got, status, _s, _t, not_started = results["counter not runnable"]
     check(
-        got == [None, None, None] and status not in (0, "timeout"),
-        "a counter that cannot be started after the chain's report is the submission's "
-        "failure: its lines are missing and the batch is scored",
+        got == [None, None, None] and status == 126 and not_started,
+        "a counter that cannot be started is the submission's failure: the last stage reports "
+        "it and exits 126, its lines are missing and the batch is scored",
+    )
+    got, status, _s, _t, not_started = results["script without #!"]
+    check(
+        got == [7, 7, 7] and status == 0 and not not_started,
+        "a script without a #! line runs under /bin/sh, as execvp runs it",
     )
     v = load(f"verify_cmd_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    cmd = v.launch_command(1234, 1234)
+    cmd = v.launch_command(1234, 1234, 9)
     tail = cmd[cmd.index("--no-new-privs") + 1 :]
-    with tempfile.TemporaryDirectory() as d:
+    said = {}
+    for name, target in (
+        ("runs", "/usr/bin/true"),
+        ("absent", "/nonexistent/tokcount"),
+    ):
         r, w = os.pipe()
-        out = subprocess.run(
-            [tail[0], tail[1], tail[2], "/usr/bin/true", tail[4]],
-            stderr=w,
-            stdout=subprocess.DEVNULL,
-            check=False,
-        )
+        stage = [sys.executable, *tail[1:-2], str(w), target]
+        proc = subprocess.Popen(stage, pass_fds=(w,), stdout=subprocess.DEVNULL)
         os.close(w)
-        said = os.read(r, 4096)
+        got = b""
+        while part := os.read(r, 64):
+            got += part
         os.close(r)
+        said[name] = (got, proc.wait())
     check(
-        tail[0] == "/bin/sh"
-        and tail[3] == os.path.join(v.WORK, "counter", "tokcount")
-        and tail[4].encode() == v.LAUNCH_MARK
-        and out.returncode == 0
-        and said == v.LAUNCH_MARK,
-        "the chain's last shell, already the account's, reports the mark on its standard error "
-        "and becomes the program it is given, with its standard error sent elsewhere",
+        tail[0] == v.LAUNCH_PYTHON
+        and tail[-1] == os.path.join(v.WORK, "counter", "tokcount")
+        and tail[-2] == "9"
+        and said == {"runs": (b"R", 0), "absent": (b"RE", 127)},
+        f"the last stage, already the account's, writes R and becomes the program (its report "
+        f"ends at the exec boundary); one that is not there gets E and 127 ({said})",
     )
 
 
@@ -3353,13 +3362,10 @@ def late_lines():
             v.kill_user = lambda *a, **k: 0
             v.remove_left_files = lambda *a, **k: 0
             v.left_behind = lambda *a, **k: 0
-            v.launch_command = lambda uid, gid, c=counter, v=v: [
-                "/bin/sh",
-                "-c",
-                'printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
-                str(c),
-                v.LAUNCH_MARK.decode("ascii"),
-            ]
+            v.LAUNCH_PYTHON = sys.executable
+            v.launch_command = lambda uid, gid, fd, c=counter, v=v: v.exec_stage(
+                fd, str(c)
+            )
             work = Path(d) / f"work-{len(results)}"
             (work / "run").mkdir(parents=True)
             v.WORK = str(work)
@@ -4016,6 +4022,134 @@ def sample_gates(v):
     )
 
 
+def declared_rows(v):
+    """A sample with exactly the declared requests per kind and length class."""
+    rows = []
+    for (f, c), n in sorted(v.CELL_COUNTS.items()):
+        rows += [
+            {
+                "id": f"{f}-{c}-{k}",
+                "family": f,
+                "cls": c,
+                "request": {"messages": [{"role": "user", "content": "x"}]},
+            }
+            for k in range(n)
+        ]
+    return rows
+
+
+def floor_precision():
+    """W and the reward are exact: the first W a sample allows above the floor (exact on 100
+    short, 80 medium and 1 long English prose requests, 3 short twelve-languages, 7 short code
+    and 2 long numbers requests: W = 84001/2400000) gives a reward above 0, published with every
+    digit, and one exact request fewer gives 0."""
+    v = load(f"verify_prec_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    rows = declared_rows(v)
+    gold = {r["id"]: 5 for r in rows}
+    want = {
+        ("P", "short"): 100,
+        ("P", "medium"): 80,
+        ("P", "long"): 1,
+        ("M", "short"): 3,
+        ("K", "short"): 7,
+        ("N", "long"): 2,
+    }
+
+    def printed(less=0):
+        out, left = {}, dict(want)
+        left[("P", "medium")] -= less
+        for r in rows:
+            key = (r["family"], r["cls"])
+            if left.get(key, 0) > 0:
+                out[r["id"]] = 5
+                left[key] -= 1
+        return out
+
+    above, m = v.aggregate(rows, printed(), gold)
+    below, _m = v.aggregate(rows, printed(1), gold)
+    status, files = publish(
+        lambda w, notes: (above, dict(m, no_counter=None, **notes)), "precision"
+    )
+    check(
+        above > 0
+        and abs(above - (84001 / 2400000 - 0.035) / 0.965) < 1e-15
+        and below == 0.0
+        and status == 0
+        and float(files["reward.txt"]) == above > 0,
+        f"the first W above the floor (84001/2400000) earns {above:.3g}, written in full "
+        f"({files.get('reward.txt', '').strip()}); one exact request fewer earns 0",
+    )
+
+
+def sample_inventory():
+    """A request sample that is not the declared one (a row missing, an id twice, a request
+    moved to another class) or expected counts that are not for exactly its requests is never
+    judged."""
+    v = load(f"verify_inv_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    rows = declared_rows(v)
+    gold = {r["id"]: 5 for r in rows}
+    moved = [dict(r) for r in rows]
+    moved[0]["cls"] = "medium" if moved[0]["cls"] != "medium" else "long"
+    twice = rows[:-1] + [dict(rows[0])]
+    check(
+        v.sample_problem(rows) is None
+        and v.gold_problem(rows, gold) is None
+        and v.sample_problem(rows[:-1]) is not None
+        and v.sample_problem(twice) is not None
+        and v.sample_problem(moved) is not None
+        and v.sample_problem(rows[:250]) is not None
+        and v.gold_problem(rows, {**gold, "extra": 5}) is not None
+        and v.gold_problem(rows, {k: g for k, g in list(gold.items())[1:]}) is not None
+        and v.gold_problem(rows, {**gold, rows[0]["id"]: 0}) is not None,
+        "the sample must be the declared one (2,500 requests in the declared kinds and "
+        "classes, each id once) and the expected counts exactly for its requests",
+    )
+    rows17 = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
+    outcomes = {}
+    for case in ("one row cut", "expected count missing"):
+        v = load(f"verify_inv2_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        with tempfile.TemporaryDirectory() as d:
+            judged_fixture(v, Path(d), rows17)
+            v.short_of_room = lambda: None
+            ran = []
+            v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
+                ran.append(k)
+                or (
+                    [3] * len(reqs),
+                    {"batch": k, "status": 0, "seconds": 1.0, "left_behind": 0},
+                )
+            )
+            private = Path(d) / "tests" / "private"
+            if case == "one row cut":
+                lines = (private / "requests.jsonl").read_text().splitlines(True)
+                (private / "requests.jsonl").write_text("".join(lines[:-1]))
+            else:
+                lines = (private / "gold.jsonl").read_text().splitlines(True)
+                (private / "gold.jsonl").write_text("".join(lines[:-1]))
+            try:
+                v.judge({})
+                outcomes[case] = ("judged", ran)
+            except v.Lost as exc:
+                outcomes[case] = ("lost", str(exc), ran)
+    check(
+        outcomes["one row cut"][0] == "lost"
+        and "not the declared one" in outcomes["one row cut"][1]
+        and not outcomes["one row cut"][2]
+        and outcomes["expected count missing"][0] == "lost"
+        and "expected counts" in outcomes["expected count missing"][1],
+        "a cut request sample leaves the run unjudged before any batch; expected counts that "
+        "are not for exactly the sample's requests leave it unjudged before any reward",
+    )
+
+
 def main():
     v = load("verify", TASK / "tests" / "verify.py")
     credit_tiers(v)
@@ -4024,6 +4158,8 @@ def main():
     staging(v)
     outputs(v)
     score_raw_file()
+    floor_precision()
+    sample_inventory()
     publication_faults()
     watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()

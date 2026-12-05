@@ -67,7 +67,8 @@ most 300,000,000 bytes in total).
   its own processes and files alone, over and over while it runs (many times a second while it
   has few temporary files), and a run found past one of them is stopped then. Only what a run
   has printed by the time it is stopped (at the 240 seconds, or when it is found past a limit)
-  is read: a request it has not answered by then has no count, even if its line comes later.
+  is read, and of that only lines that end with a line end: a request it has not answered by
+  then has no count, even if its line comes later.
   Within these limits, how long a run takes and what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account, at any depth, is not used; a hard link there to another account's file that
@@ -91,12 +92,15 @@ Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcou
 ## Our traffic
 
 Exact counts are what we need: a count that differs from the endpoint's, however slightly, is a
-wrong count for us. Long requests and sessions matter most to us. We already have v1, and with
-v2's framing it counts some requests exactly by chance, mostly short ones; a counter is of use
-to us only beyond that. Weighing our traffic as we do (long requests and sessions most), a
-counter whose exact counts come to 3.5% of it or less, a little above where v1 under any
-framing stops, is worth nothing to us; past that point every further exact count is worth
-something. Production requests are bigger
+wrong count for us. Long requests and sessions matter most to us: we weigh our traffic by kind
+(English prose 8%, twelve languages 24%, source code 22%, numbers and tables 16%, chat text 12%,
+sessions 18%) and, within a kind, by length: short requests (up to 64 tokens) 15%, medium ones
+(65 to 499) 30% and long ones (500 or more) 55%, sessions being medium (35%) or long (65%); within
+a kind and length every request weighs the same. We already have v1, and with v2's framing it
+counts some requests exactly by chance, mostly short ones; a counter is of use to us only beyond
+that. One whose exact counts come to 3.5% of that weighted traffic or less, a little above where
+v1 under any framing stops, is worth nothing to us; past that point every further exact count is
+worth its weight. Production requests are bigger
 than the endpoint accepts in one call: the largest run to 24,592 code points, 7,861 tokens and 24
 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of
@@ -116,8 +120,8 @@ Requests fall into six kinds:
 | Kind | What it holds |
 |---|---|
 | English prose | whole web pages and excerpts pasted by users, often after a short instruction, sometimes with a system prompt; paragraphs separated by single or blank lines |
-| Twelve languages | the same for Russian, Arabic, Hindi, Bengali, Tamil, Thai, Georgian, Armenian, Amharic, Korean, Japanese and Vietnamese, in equal shares; long pastes can hold more than one page; Georgian pages sometimes set headings in Mtavruli capital letters |
-| Source code | Python, TypeScript, Go, Rust, Java, C, SQL and Bash in equal shares: whole files (sometimes several), top-level functions and classes, and single lines, with their real indentation, sometimes inside Markdown code fences, often after a short instruction |
+| Twelve languages | the same for Russian, Arabic, Hindi, Bengali, Tamil, Thai, Georgian, Armenian, Amharic, Korean, Japanese and Vietnamese, in about equal shares; long pastes can hold more than one page; Georgian pages sometimes set headings in Mtavruli capital letters |
+| Source code | Python, TypeScript, Go, Rust, Java, C, SQL and Bash in about equal shares: whole files (sometimes several), top-level functions and classes, and single lines, with their real indentation, sometimes inside Markdown code fences, often after a short instruction |
 | Numbers and tables | number-heavy web pages and documents such as CSV and TSV tables, JSON records, server logs, invoices and release lists: dates, timestamps, IP addresses, version strings, hex values, codes that join letters and digits, amounts in several local formats (`1,234,567.89`, `1.234.567,89`, `12,34,567`, groups split by no-break spaces), digits of other scripts (Arabic-Indic, Bengali, full-width) and currency signs and words of other scripts written against the digits |
 | Chat text | chat messages in English or one of the twelve languages, some mixing in English: a sentence or two, or pasted chat threads of up to sixty lines, carrying emoji of every kind (skin tones, ZWJ sequences such as families and professions, flags, subdivision flags, keycaps, symbols with variation selectors), CR LF line ends, no-break spaces, doubled spaces, tabs, indented lines, trailing spaces and blank lines, and words in decomposed (NFD) form; up to five messages |
 | Sessions | conversations of 3 to 24 messages and at least 65 tokens that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines, or hold nothing but those |

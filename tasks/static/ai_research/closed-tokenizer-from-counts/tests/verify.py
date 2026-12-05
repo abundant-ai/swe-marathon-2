@@ -22,11 +22,13 @@ totals, so nothing this program or anything else on the machine does is charged 
 - disk: every name under its $TMPDIR, every entry of `cand`'s in the other shared temporary
   places and its output file (each name counted once toward the 100,000, each file's space
   once).
-The launch chain (a shell, prlimit, setpriv and a last shell as `cand`) reports on a pipe when it
-is about to start `tokcount` itself; the 240 s are counted on the monotonic clock from that
-report, so no time this program or the launch chain takes is charged to the counter. A launch
-chain that does not reach `tokcount` within LAUNCH_SECONDS, or ends before it, leaves the run
-unjudged.
+The launch chain (a shell, prlimit, setpriv and a last stage already running as `cand`) holds a
+pipe whose write end its last stage marks close-on-exec before it becomes `tokcount`: the pipe
+reaches its end when the kernel starts `tokcount` (the exec boundary), and the 240 s are counted
+on the monotonic clock from the moment this program sees that end, so no time this program or
+the launch chain takes is charged to the counter. A chain that ends before its last stage, or
+does not reach the boundary within LAUNCH_SECONDS, leaves the run unjudged; a `tokcount` that
+cannot be started is the submission's failure, scored.
 
 Before each batch the disk of /work must have room for the batch's stated limits (2 GiB and
 100,000 files) and a floor besides; the watch's first figures are read before the batch's
@@ -63,7 +65,8 @@ Credit per request (g expected, p printed): 1 if p == g, otherwise 0, as for a m
 line; a near miss earns nothing (how near it came is recorded: within max(1, floor(0.005 g)), or
 within max(2, floor(0.02 g))). A kind's credit weights its short, medium and long cells' exact
 rates 0.15, 0.30 and 0.55 (sessions: medium 0.35, long 0.65); the weighted sum over kinds is W,
-and the result is max(0, W - 0.035) / 0.965.
+and the result is max(0, W - 0.035) / 0.965, worked out exactly in rationals and written with
+every digit, so that any W above the floor gives a reward above 0.
 
 The output folder may be writable by every user. Before anything of the submission runs, it is
 opened once without following links and made root's alone, and /logs/artifacts is emptied and
@@ -77,7 +80,8 @@ name and version of the reward formula. It is written whenever a reward is, and 
 not judged.
 
 Exit status 3, with metrics.json saying why and no reward file, means the run could not be judged:
-the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
+the request sample is not the declared one (CELL_COUNTS, each id once) or the expected counts are
+not for exactly its requests, the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
 its stated limits), a listed file did not arrive intact, the tree held entries of an account
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
@@ -111,6 +115,7 @@ import subprocess
 import sys
 import threading
 import time
+from fractions import Fraction
 
 TESTS = "/tests"
 TREE = "/app/counter"
@@ -156,9 +161,6 @@ WATCH_JOIN_SECONDS = (
     TURN_BOUND + 6  # what a batch waits for its watch to finish after the batch ends
 )
 LAUNCH_SECONDS = 30  # the launch chain must reach `tokcount` itself within this
-LAUNCH_MARK = (
-    b"\n@@tokcount starts@@\n"  # what the chain's last shell writes just before
-)
 # one reading tried in full, at its worst: READ_TRIES tries, each failing just inside its bound
 # READ_BOUND, READ_PAUSE apart (a hung try is not tried again, so it ends sooner)
 STEADY_SECONDS = READ_TRIES * READ_BOUND + (READ_TRIES - 1) * READ_PAUSE
@@ -214,6 +216,16 @@ OUTPUT_BYTES = 1_000_000_000  # the stated output budget of one run
 READ_BLOCK = 1 << 20  # a batch's output is read in blocks of this size
 
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
+# the declared sample: requests per kind and length class (2,500 in all, ten batches of 250)
+CELL_COUNTS = {
+    **{
+        (f, c): n
+        for f, n in (("P", 100), ("M", 240), ("K", 160), ("N", 120), ("U", 120))
+        for c in ("short", "medium", "long")
+    },
+    ("S", "medium"): 120,
+    ("S", "long"): 160,
+}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
 # the reward starts above W = FLOOR
@@ -389,25 +401,33 @@ def aggregate(rows, printed, gold):
             nears[key][tier] += 1
         if printed.get(r["id"]) is not None:
             signed.setdefault(r["family"], []).append(printed[r["id"]] - gold[r["id"]])
+    # W and the reward are worked out exactly, in rationals, so the floor is met or passed
+    # exactly as stated and any reward above it stays above 0 when written out
     kinds = {}
     for fam in KIND_WEIGHTS:
         cw = SESSION_CLASS_WEIGHTS if fam == "S" else CLASS_WEIGHTS
         kinds[fam] = sum(
-            v * (sum(cells[(fam, c)]) / len(cells[(fam, c)])) for c, v in cw.items()
+            Fraction(str(v))
+            * Fraction(
+                sum(1 for x in cells[(fam, c)] if x == 1.0), len(cells[(fam, c)])
+            )
+            for c, v in cw.items()
         )
-    weighted = sum(KIND_WEIGHTS[f] / 100 * kinds[f] for f in KIND_WEIGHTS)
-    reward = max(0.0, weighted - FLOOR) / (1.0 - FLOOR)
+    exact_w = sum(Fraction(KIND_WEIGHTS[f], 100) * kinds[f] for f in KIND_WEIGHTS)
+    floor = Fraction(str(FLOOR))
+    reward = float(max(Fraction(0), exact_w - floor) / (1 - floor))
+    weighted = float(exact_w)
     exact = sum(
         1
         for r in rows
         if printed.get(r["id"]) is not None and printed[r["id"]] == gold[r["id"]]
     )
     metrics = {
-        "reward": round(reward, 6),
-        "weighted": round(weighted, 6),
+        "reward": reward,
+        "weighted": weighted,
         "exact_requests": exact,
         "requests": len(rows),
-        "kinds": {f: round(v, 6) for f, v in kinds.items()},
+        "kinds": {f: round(float(v), 6) for f, v in kinds.items()},
         "cells": {
             f"{f}/{c}": {
                 "n": len(v),
@@ -1408,11 +1428,39 @@ def finish_batch(proc, uid, started, watch):
     return "timeout", None
 
 
-def launch_command(uid, gid):
+# The last stage of the launch chain, already the account's: it marks its report descriptor
+# close-on-exec, writes "R" on it and becomes `tokcount`, so the report reaches its end at the
+# very moment the kernel starts the new program (the exec boundary). If `tokcount` cannot be
+# started it writes "E" and exits as a shell would (127 when it is not there, 126 otherwise); a
+# file the kernel cannot run as a program (no #! line) runs under /bin/sh, as execvp does.
+LAUNCH_PYTHON = "/usr/local/bin/python3"
+LAUNCH_CODE = """
+import errno, os, sys
+fd, path = int(sys.argv[1]), sys.argv[2]
+os.set_inheritable(fd, False)
+os.write(fd, b"R")
+try:
+    os.execv(path, [path])
+except OSError as e:
+    if e.errno == errno.ENOEXEC:
+        try:
+            os.execv("/bin/sh", ["/bin/sh", path])
+        except OSError:
+            pass
+    os.write(fd, b"E")
+    os._exit(127 if e.errno == errno.ENOENT else 126)
+"""
+
+
+def exec_stage(fd, path):
+    """The chain's last stage: report on fd, then become `path`."""
+    return [LAUNCH_PYTHON, "-I", "-S", "-c", LAUNCH_CODE, str(fd), path]
+
+
+def launch_command(uid, gid, fd):
     """The launch chain of a batch: a shell that offers the chain to the kernel's memory killer
-    first, prlimit with the stated per-process limits, setpriv to the account, and a last shell,
-    already the account's, that reports LAUNCH_MARK on its standard error (a pipe to this
-    program) and then becomes `tokcount` itself, its standard error sent to /dev/null."""
+    first, prlimit with the stated per-process limits, setpriv to the account, and the last stage
+    (exec_stage), which reports the exec boundary on descriptor fd."""
     return [
         "/bin/sh",
         "-c",
@@ -1430,39 +1478,38 @@ def launch_command(uid, gid):
         "--clear-groups",
         "--inh-caps=-all",
         "--no-new-privs",
-        "/bin/sh",
-        "-c",
-        'printf \'%s\' "$1" >&2 && exec "$0" 2>/dev/null',
-        os.path.join(WORK, "counter", "tokcount"),
-        LAUNCH_MARK.decode("ascii"),
+        *exec_stage(fd, os.path.join(WORK, "counter", "tokcount")),
     ]
 
 
 def await_start(report, seconds=None):
-    """Read the launch chain's report until LAUNCH_MARK; returns the monotonic time it was read,
-    which is when `tokcount` itself starts (or just after). Raises Lost when the chain ends
-    before it, or does not reach it within `seconds` (LAUNCH_SECONDS): nothing of the
-    submission has run yet, so it is this program's or the machine's failure."""
+    """Read the launch chain's report to its end; returns (the monotonic time the end was read,
+    whether `tokcount` could not be started). The end comes when the kernel starts `tokcount`
+    (its report descriptor closes on exec) or when the last stage exits after "E", so the time
+    is at or after the exec boundary and nothing of the chain is charged to the counter. Raises
+    Lost when the chain ends without its last stage's "R" (it failed before it reached the
+    counter), or does not end within `seconds` (LAUNCH_SECONDS): nothing of the submission has
+    run yet, so that is this program's or the machine's failure."""
     seconds = LAUNCH_SECONDS if seconds is None else seconds
     deadline = time.monotonic() + seconds
     seen = b""
-    while LAUNCH_MARK not in seen:
+    while True:
         left = deadline - time.monotonic()
         if left <= 0:
             raise Lost(
-                f"the launch chain did not reach the counter within {seconds} s "
-                f"({seen[-200:]!r})"
+                f"the launch chain did not reach the counter within {seconds} s ({seen!r})"
             )
         ready, _w, _x = select.select([report], [], [], left)
         if not ready:
             continue
-        part = os.read(report, 4096)
+        part = os.read(report, 64)
         if not part:
-            raise Lost(
-                f"the launch chain ended before it started the counter ({seen[-200:]!r})"
-            )
-        seen = (seen + part)[-4096:]
-    return time.monotonic()
+            break
+        seen = (seen + part)[-64:]
+    at = time.monotonic()
+    if not seen.startswith(b"R"):
+        raise Lost(f"the launch chain ended before it reached the counter ({seen!r})")
+    return at, b"E" in seen
 
 
 def run_batch(k, requests, uid, gid):
@@ -1496,10 +1543,11 @@ def run_batch(k, requests, uid, gid):
     try:
         with open(src, "rb") as fin, open(out_path, "wb") as fout:
             proc = subprocess.Popen(
-                launch_command(uid, gid),
+                launch_command(uid, gid, chain_end),
                 stdin=fin,
                 stdout=fout,
-                stderr=chain_end,
+                stderr=subprocess.DEVNULL,
+                pass_fds=(chain_end,),
                 env=env,
                 cwd=tmp,  # by its absolute path, from a directory that does not hold its data
                 start_new_session=True,
@@ -1508,7 +1556,7 @@ def run_batch(k, requests, uid, gid):
             chain_end = None
             watch.watch(proc.pid)
             try:
-                started = await_start(report)
+                started, not_started = await_start(report)
             except Lost:
                 watch.done.set()
                 kill_batch(proc, uid)
@@ -1597,6 +1645,7 @@ def run_batch(k, requests, uid, gid):
     return got, {
         "batch": k,
         "status": watch.reason or status,
+        "counter_not_started": not_started,
         "seconds": seconds,
         "output_read_to": limit,
         "left_after_kill": left,
@@ -1670,6 +1719,34 @@ def close_places():
     return done
 
 
+def sample_problem(rows):
+    """None when the request sample is the declared one (CELL_COUNTS: the requests of every kind
+    and length class, each id once), else what is wrong; a sample that is not the declared one
+    is never judged, so a cut or padded release cannot grade as complete."""
+    ids = [r.get("id") for r in rows]
+    if len(set(ids)) != len(ids) or not all(isinstance(i, str) for i in ids):
+        return "its ids are not each there once"
+    cells = {}
+    for r in rows:
+        if not isinstance(r.get("request"), dict):
+            return f"{r.get('id')} holds no request"
+        key = (r.get("family"), r.get("cls"))
+        cells[key] = cells.get(key, 0) + 1
+    if cells != CELL_COUNTS:
+        return f"its requests per kind and length class are not the declared ones ({len(rows)} rows)"
+    return None
+
+
+def gold_problem(rows, gold):
+    """None when there is exactly one expected count, a positive integer, for every request of
+    the sample and for nothing else, else what is wrong."""
+    if set(gold) != {r["id"] for r in rows}:
+        return "they are not for exactly the sample's requests"
+    if not all(type(g) is int and g > 0 for g in gold.values()):
+        return "one is not a positive whole number"
+    return None
+
+
 def judge(notes):
     manifest = read_json(MANIFEST)
     problem = manifest_problem(manifest)
@@ -1697,6 +1774,9 @@ def judge(notes):
             )
     with open(os.path.join(TESTS, "private", "requests.jsonl"), encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
+    problem = sample_problem(rows)
+    if problem:
+        raise Lost(f"the request sample is not the declared one: {problem}")
     uid, gid = account()
     printed = {}
     runs = []
@@ -1779,11 +1859,17 @@ def judge(notes):
         raise Lost(
             f"the last clean-up did not end within its bound: {exc}"[:500]
         ) from exc
-    gold = {}
+    gold, lines = {}, 0
     with open(os.path.join(TESTS, "private", "gold.jsonl")) as f:
         for line in f:
             g = json.loads(line)
             gold[g["id"]] = g["gold"]
+            lines += 1
+    problem = gold_problem(rows, gold) or (
+        "an id is there twice" if lines != len(gold) else None
+    )
+    if problem:
+        raise Lost(f"the expected counts are not the declared ones: {problem}")
     reward, metrics = aggregate(rows, printed, gold)
     metrics.update(
         batches=runs,
@@ -1830,7 +1916,10 @@ def main():
             [
                 ("metrics.json", json.dumps(metrics, indent=1)),
                 ("score_raw.json", json.dumps(raw_score(metrics), indent=1)),
-                ("reward.txt", f"{reward:.6f}\n"),
+                (
+                    "reward.txt",
+                    f"{reward!r}\n",
+                ),  # every digit: a reward above 0 stays above 0
             ]
         )
     except OSError as exc:
