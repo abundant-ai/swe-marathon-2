@@ -31,10 +31,16 @@ OVERSIZED = ADAM.replace(
     '"learning_rate": self.learning_rate,\n'
     '                "extra": torch.zeros(self.spec.state_limit_bytes // 4 + 1024),\n',
 )
+# A network of the learner's own design instead of the starter one.
 WIDER = ADAM.replace(
     "self.network = build_network(spec)",
     "import dataclasses\n"
-    "        self.network = build_network(dataclasses.replace(spec, hidden_sizes=(512,)))",
+    "        self.network = build_network(dataclasses.replace(spec, hidden_sizes=(512, 64)))",
+)
+# Predicts one score too few per input.
+SHORT_SCORES = ADAM.replace(
+    "            return self.network(inputs)",
+    "            return self.network(inputs)[:, :-1]",
 )
 FORGETS_ON_LOAD = ADAM.replace(
     'learner.network.load_state_dict(saved["network"])', "pass"
@@ -86,6 +92,7 @@ KEEPS_IMAGES = (
 for changed in (
     OVERSIZED,
     WIDER,
+    SHORT_SCORES,
     FORGETS_ON_LOAD,
     HIDDEN_MEMORY,
     LINKS_TO_SECRET,
@@ -239,20 +246,26 @@ def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "reasons"),
-    [(OVERSIZED, ("allowance",)), (WIDER, ("shape", "allowance"))],
-    ids=["oversized-checkpoint", "wider-network"],
+    ("source", "reason"),
+    [(OVERSIZED, "allowance"), (SHORT_SCORES, "shape")],
+    ids=["oversized-checkpoint", "short-scores"],
 )
 def test_contract_breaches_fail_the_gate(
-    tmp_path: Path, source: str, reasons: tuple[str, ...]
+    tmp_path: Path, source: str, reason: str
 ) -> None:
-    """A checkpoint over its allowance or a changed network earns 0."""
+    """A checkpoint over its allowance or malformed predictions earn 0."""
     result = report(make_context(tmp_path, source, with_dataset=True))
     interface = result["by_requirement"]["interface"]
     assert interface["status"] == "failed"
-    # A wider network is caught by its size before its shapes are compared.
-    assert any(reason in interface["explanation"] for reason in reasons)
+    assert reason in interface["explanation"]
     assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_a_network_of_the_learners_own_is_scored(tmp_path: Path) -> None:
+    """A learner that builds a different network passes the gate."""
+    result = report(make_context(tmp_path, WIDER, with_dataset=True))
+    assert result["metrics"]["gate"] == 1.0
+    assert 0.0 <= result["reward_file"]["reward"] <= 1.0
 
 
 def test_kept_images_are_found_in_the_saved_file(tmp_path: Path) -> None:
@@ -286,11 +299,16 @@ def test_a_file_the_review_cannot_read_earns_zero(tmp_path: Path) -> None:
     assert result["reward_file"] == {"reward": 0.0}
 
 
-def test_learner_that_loses_state_on_load_fails_resume(tmp_path: Path) -> None:
-    """A learner whose restored copy does not continue the original earns 0."""
-    result = report(make_context(tmp_path, FORGETS_ON_LOAD, with_dataset=True))
-    assert result["by_requirement"]["resume"]["status"] == "failed"
-    assert result["reward_file"] == {"reward": 0.0}
+def test_learner_that_loses_state_on_load_predicts_at_chance(tmp_path: Path) -> None:
+    """A learner whose restored copy has lost its weights earns chance accuracy.
+
+    Every measured prediction comes from a restored copy, so what load()
+    drops is never credited.
+    """
+    context = make_context(tmp_path, FORGETS_ON_LOAD, with_dataset=True)
+    provision(context)
+    stream = score_panel_stream(context, load_panel(context.private)[0])
+    assert stream["raw_plasticity"] < 0.2
 
 
 def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None:

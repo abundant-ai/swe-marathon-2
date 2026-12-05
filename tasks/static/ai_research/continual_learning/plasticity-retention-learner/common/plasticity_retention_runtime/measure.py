@@ -1,4 +1,4 @@
-"""Running a learner on a stream and measuring what its network can do."""
+"""Running a learner on a stream and measuring what its saved state can do."""
 
 from __future__ import annotations
 
@@ -11,13 +11,7 @@ from typing import Protocol
 import numpy as np
 import torch
 
-from plasticity_retention_runtime.checkpoint import (
-    CheckpointError,
-    load_checkpoint,
-    network_options,
-    network_state,
-)
-from plasticity_retention_runtime.networks import build_network
+from plasticity_retention_runtime.checkpoint import CheckpointError
 from plasticity_retention_runtime.spec import StreamSpec
 from plasticity_retention_runtime.streams import Stream, spec_for
 
@@ -28,21 +22,30 @@ class LearnerLike(Protocol):
     def observe(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
         """Learn from one mini-batch."""
 
+    def predict(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Return one row of class scores per input."""
+
     def save(self, path: Path) -> None:
-        """Write the network and all learner state to one file."""
+        """Write all learner state to one file."""
+
+
+# Given a saved file, returns a function that maps a batch of inputs on the
+# CPU to the class scores a learner restored from that file predicts.
+OpenSaved = Callable[[Path], Callable[[torch.Tensor], torch.Tensor]]
+PREDICT_BATCH = 256
 
 
 @dataclass(frozen=True)
 class ReadPlan:
-    """When the network is saved and what is measured at each save.
+    """When the learner is saved and what is measured at each save.
 
     Attributes:
         save_every: The learner is saved before the first batch, after every
             save_every batches, and after the last batch. The interval does
             not depend on where tasks change.
         current: Tasks whose accuracy on incoming examples is reported.
-        online_batches: Largest number of upcoming batches each saved network
-            is asked to predict.
+        online_batches: Largest number of upcoming batches a learner restored
+            from a save is asked to predict.
         earlier: For a number of batches observed, the completed tasks whose
             held-out accuracy is measured as retained knowledge.
     """
@@ -59,15 +62,17 @@ class StreamMeasurement:
 
     Attributes:
         current_task_accuracy: For each measured task, the accuracy on its
-            training examples as they arrive: every saved network predicts
-            a sample of the batches delivered before the next save.
+            training examples as they arrive: a learner restored from each
+            save predicts a sample of the batches delivered before the next
+            save.
         online_counts: Correct and total predictions behind each entry.
         earlier_task_accuracy: For each retention read, the batch count and
             the mean held-out accuracy over the earlier tasks measured there.
             Empty for streams whose tasks contradict each other.
-        observe_seconds: Total wall-clock time spent in observe().
+        observe_seconds: Total wall-clock time spent in observe() and in
+            predict().
         largest_checkpoint_bytes: Size of the largest file save() wrote.
-        time_limit_seconds: The stream's time allowance.
+        time_limit_seconds: The stream's allowance for that time.
         state_limit_bytes: The stream's state allowance.
     """
 
@@ -144,89 +149,111 @@ def save_points(plan: ReadPlan, n_batches: int) -> list[int]:
     return points
 
 
-class NetworkReader:
-    """Measures held-out accuracy of saved parameters on a network of its own."""
+class SavedReader:
+    """Measures what a learner restored from a saved file predicts."""
 
-    def __init__(self, stream: Stream, spec: StreamSpec) -> None:
-        """Create a separate copy of the stream's network for measurement.
+    def __init__(self, stream: Stream, spec: StreamSpec, open_saved: OpenSaved) -> None:
+        """Remember the stream and how a saved file is turned into predictions.
 
         Args:
-            stream: The stream whose held-out sets are measured.
+            stream: The stream whose examples are predicted.
             spec: The stream's specification.
+            open_saved: Restores a learner from a file and returns its
+                prediction function.
         """
         self.stream = stream
         self.spec = spec
-        self.network: torch.nn.Module | None = None
-        self.options: tuple[str, str] | None = None
+        self.open_saved = open_saved
 
-    def read_state(self, path: Path) -> dict[str, torch.Tensor]:
-        """Read and validate the network a saved file holds.
-
-        The first file read fixes the activation and normalisation; the
-        measuring network is built with them.
+    def correct(
+        self,
+        predict: Callable[[torch.Tensor], torch.Tensor],
+        inputs: torch.Tensor,
+        labels: torch.Tensor,
+    ) -> np.ndarray:
+        """Return which inputs a restored learner classifies correctly.
 
         Args:
-            path: A file written by save().
+            predict: Prediction function of a restored learner.
+            inputs: Inputs on the CPU.
+            labels: Their classes.
 
         Returns:
-            The validated network state.
+            One boolean per input. Scores that are not finite count as wrong.
 
         Raises:
-            CheckpointError: The file breaks the checkpoint format, declares
-                options off the menu, or declares options that differ from
-                those of an earlier file of this stream.
+            CheckpointError: predict returned something other than one row
+                of n_outputs scores per input.
         """
-        saved = load_checkpoint(path, self.spec.state_limit_bytes)
-        options = network_options(saved)
-        if self.options is None:
-            try:
-                self.network = build_network(self.spec, *options)
-            except ValueError as error:
-                raise CheckpointError(str(error)) from error
-            self.options = options
-        elif options != self.options:
-            raise CheckpointError("The network options changed during the stream")
-        return network_state(saved, self.network.state_dict())
+        right = []
+        for start in range(0, len(labels), PREDICT_BATCH):
+            part = inputs[start : start + PREDICT_BATCH]
+            scores = predict(part)
+            if not isinstance(scores, torch.Tensor) or tuple(scores.shape) != (
+                len(part),
+                self.spec.n_outputs,
+            ):
+                raise CheckpointError(
+                    f"predict must return scores of shape (batch, {self.spec.n_outputs})"
+                )
+            scores = scores.detach().float().cpu()
+            finite = torch.isfinite(scores).all(dim=1)
+            right.append(
+                (scores.argmax(dim=1) == labels[start : start + PREDICT_BATCH]) & finite
+            )
+        return torch.cat(right).numpy()
 
-    @torch.no_grad()
-    def accuracy(self, state: dict[str, torch.Tensor], task_index: int) -> float:
-        """Return the held-out accuracy of saved parameters on one task.
+    def earlier_accuracy(
+        self,
+        predict: Callable[[torch.Tensor], torch.Tensor],
+        tasks: Sequence[int],
+        batches: int,
+    ) -> float:
+        """Return the mean held-out accuracy over earlier tasks.
+
+        The held-out examples of all the tasks are mixed and shuffled before
+        they are predicted, so a batch says nothing about which task its
+        examples belong to.
 
         Args:
-            state: Network state as returned by read_state.
-            task_index: The task whose held-out set is classified.
+            predict: Prediction function of a restored learner.
+            tasks: The earlier tasks measured at this read.
+            batches: Number of batches observed; seeds the shuffle.
 
         Returns:
-            The fraction of held-out examples whose largest output is the
-            correct unit. Outputs that are not finite count as wrong.
+            The mean over tasks of the fraction classified correctly.
         """
-        self.network.load_state_dict(state)
-        self.network.eval()
-        inputs, labels = self.stream.test_set(task_index)
-        correct = 0
-        for start in range(0, len(labels), 512):
-            logits = self.network(inputs[start : start + 512].to(self.spec.device))
-            finite = torch.isfinite(logits).all(dim=1).cpu()
-            predicted = logits.argmax(dim=1).cpu()
-            correct += int(((predicted == labels[start : start + 512]) & finite).sum())
-        return correct / max(1, len(labels))
+        sets = [self.stream.test_set(task) for task in tasks]
+        inputs = torch.cat([part[0] for part in sets])
+        labels = torch.cat([part[1] for part in sets])
+        owner = np.concatenate(
+            [
+                np.full(len(part[1]), task)
+                for task, part in zip(tasks, sets, strict=True)
+            ]
+        )
+        order = np.random.default_rng(
+            [self.stream.config.seed, 8, batches]
+        ).permutation(len(labels))
+        right = self.correct(predict, inputs[order], labels[order])
+        owner = owner[order]
+        return float(np.mean([right[owner == task].mean() for task in tasks]))
 
-    @torch.no_grad()
     def predict_incoming(
         self,
-        state: dict[str, torch.Tensor],
+        predict: Callable[[torch.Tensor], torch.Tensor],
         plan: ReadPlan,
         batches: int,
         result: StreamMeasurement,
     ) -> None:
-        """Score saved parameters on batches the learner has not seen yet.
+        """Score a restored learner on batches it has not seen yet.
 
         The batches are a regular sample of those delivered between this
         save and the next one. Each prediction is counted for the task its
         example belongs to.
 
         Args:
-            state: Network parameters read from the save.
+            predict: Prediction function of a restored learner.
             plan: The stream's read plan.
             batches: Number of batches observed when the file was written.
             result: The measurement to add to.
@@ -237,16 +264,11 @@ class NetworkReader:
         count = min(plan.online_batches, last - batches)
         chosen = sorted({int(i) for i in np.linspace(batches, last - 1, count)})
         wanted = set(plan.current)
-        self.network.load_state_dict(state)
-        self.network.eval()
         parts = [self.stream.batch(index) for index in chosen]
         tasks = np.concatenate([self.stream.tasks_of_batch(i) for i in chosen])
-        logits = self.network(torch.cat([p[0] for p in parts]).to(self.spec.device))
-        labels = torch.cat([p[1] for p in parts])
-        right = (
-            (logits.argmax(dim=1).cpu() == labels)
-            & torch.isfinite(logits).all(dim=1).cpu()
-        ).numpy()
+        right = self.correct(
+            predict, torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
+        )
         for task in np.unique(tasks):
             if int(task) not in wanted:
                 continue
@@ -267,8 +289,8 @@ class NetworkReader:
             result: The measurement to add to.
 
         Raises:
-            CheckpointError: The file breaks the checkpoint format or the
-                state allowance.
+            CheckpointError: The file exceeds the state allowance, or a
+                learner restored from it does not predict as required.
         """
         size = path.stat().st_size if path.is_file() else 0
         result.largest_checkpoint_bytes = max(result.largest_checkpoint_bytes, size)
@@ -276,11 +298,15 @@ class NetworkReader:
             raise CheckpointError(
                 f"Checkpoint is {size} bytes; the allowance is {self.spec.state_limit_bytes}"
             )
-        state = self.read_state(path)
-        self.predict_incoming(state, plan, batches, result)
+        predict = self.open_saved(path)
+        self.predict_incoming(predict, plan, batches, result)
         if batches in plan.earlier:
-            scores = [self.accuracy(state, task) for task in plan.earlier[batches]]
-            result.earlier_task_accuracy.append((batches, float(np.mean(scores))))
+            result.earlier_task_accuracy.append(
+                (
+                    batches,
+                    self.earlier_accuracy(predict, plan.earlier[batches], batches),
+                )
+            )
 
 
 def run_stream(
@@ -295,8 +321,9 @@ def run_stream(
 ) -> StreamMeasurement:
     """Run a learner over a whole stream in this process and measure it.
 
-    The learner is saved on a regular grid of batch counts. The network is
-    read from those files, never from the live learner.
+    The learner is saved on a regular grid of batch counts. Every prediction
+    that is measured comes from a second learner restored from the saved
+    file, never from the live one.
 
     Args:
         make_learner: Creates a learner from a specification and a seed.
@@ -311,19 +338,32 @@ def run_stream(
             from its file after every that many saves.
 
     Returns:
-        The measurements. Raises CheckpointError if a saved file breaks the
-        checkpoint format or the state allowance.
+        The measurements. Raises CheckpointError if a saved file exceeds the
+        state allowance or a restored learner does not predict as required.
     """
     spec = spec_for(stream, device)
     if current_tasks is None:
         current_tasks = stream.measured_tasks
     plan = plan_reads(stream, current_tasks)
     points = set(save_points(plan, stream.n_batches))
-    reader = NetworkReader(stream, spec)
     result = StreamMeasurement(
         time_limit_seconds=spec.time_limit_seconds,
         state_limit_bytes=spec.state_limit_bytes,
     )
+
+    def open_saved(saved: Path) -> Callable[[torch.Tensor], torch.Tensor]:
+        restored = load_learner(saved, spec)
+
+        def predict(inputs: torch.Tensor) -> torch.Tensor:
+            started = time.perf_counter()
+            with torch.no_grad():
+                scores = restored.predict(inputs.to(device))
+            result.observe_seconds += time.perf_counter() - started
+            return scores
+
+        return predict
+
+    reader = SavedReader(stream, spec, open_saved)
     path = work_dir / "learner.pt"
     learner = make_learner(spec, seed)
     learner.save(path)

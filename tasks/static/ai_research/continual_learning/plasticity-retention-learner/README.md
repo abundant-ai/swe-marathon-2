@@ -2397,3 +2397,56 @@ version 16; `harbor check` and task rating.
 - Trial 71 (claude-code, deepseek-v4.1-flash) is still running.
 - Artifact page: graded-runs table now has plasticity and retention
   columns and the gpt-6.2-sol row.
+
+### 2026-12-05 (sixtieth entry)
+
+- The author relaxed the network constraint: the learner designs its own
+  network. Decided with the author: no parameter limit, bounded by the
+  1,800 s time allowance and a fixed checkpoint limit of 256 MiB; trained
+  from a random initialisation, no pretrained weights.
+- Contract change. The learner gains `predict(inputs)`, returning one row
+  of `n_outputs` scores per input. The checkpoint is any object that loads
+  with `weights_only=True`; the `"network"` and `"network_options"` entries
+  are gone. `StreamSpec` keeps the layer fields, now described as the
+  starter network that `build_network` returns.
+- Measurement change (`common/…/measure.py`, `SavedReader`): every scored
+  prediction comes from a second learner restored from the saved file. In
+  the grader that copy lives in a process of its own
+  (`RestoredPredictor` in `tests/verifier/runner.py`), so inputs shown for
+  prediction reach the training process only through a file it saved
+  itself. Held-out examples of all earlier tasks are mixed and shuffled
+  before prediction, so a batch does not reveal a task. Time in `predict`
+  counts toward the stream's allowance. The comparison of a scored stretch
+  with its recomputation now uses predicted scores on the stream's first
+  eight batches instead of parameters.
+- No-storage scan: with no fixed network, every saved tensor is scanned.
+  The worker reports the shapes of its modules' parameters; a tensor of
+  such a shape is reported only when more than half of its rows match
+  delivered images (plain Adam on a pixel-fed linear layer matched 4 rows
+  of 32 through its moment estimates). Residual risk: a store declared as
+  a parameter and filled to under half; left to the source review.
+- Judge prompt: mentions `predict`, and asks that numbers written into the
+  source and used as weights, features or examples be reported `unclear`.
+- Instruction and resource README rewritten for the free network.
+  `checks/test_network_options.py` removed; local tests gained a learner
+  with its own network and one with malformed scores; the test of a
+  learner that drops its weights in `load` now asserts chance accuracy,
+  because such a learner no longer fails the resume comparison (both runs
+  are predicted by restored copies) and earns nothing instead. 45 local
+  checks pass (about 22 minutes; each save now restores a copy).
+  `scripts/compute_references.py` kept working with a local accuracy
+  function.
+- Reference solution unchanged in method, with `predict` added; it still
+  uses the starter network. Development stream through the new path:
+  0.854 / 0.163 / 0.373; plain Adam 0.403 / 0.000 / 0.000.
+- Residual risks of the new contract, not yet tested: `predict` that
+  adapts to the batch it is given (stated as not allowed, not enforced);
+  a prediction process that passes inputs to the training process through
+  a file outside the checkpoint (left to the source review); grading time
+  with large networks.
+- Uploaded as version 17. Oracle trial 74 and a calibration run with the
+  revised prompt (calibration task version 3, trial 8) queued on Modal.
+  Trial 71 (deepseek, version 16) is still running on the old contract.
+
+Pending: oracle and calibration on version 17; agent trials on version 17;
+a reference that uses a network of its own.

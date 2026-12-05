@@ -46,13 +46,40 @@ from plasticity_retention_runtime import (
     run_stream,
     spec_for,
 )
-from plasticity_retention_runtime.measure import NetworkReader
 from verifier.panel import stream_config
 
 # Adam step sizes of the published baselines; the better one is the floor.
 ADAM_RATES = (1e-4, 1e-3)
 JOINT_RATES = (3e-4, 1e-3)
 JOINT_BATCH_CAP = 30_000
+
+
+@torch.no_grad()
+def held_out_accuracy(
+    spec: Any, stream: Any, state: dict[str, torch.Tensor], task: int
+) -> float:
+    """Return the held-out accuracy of the starter network with given weights.
+
+    Args:
+        spec: The stream's specification.
+        stream: The stream whose held-out set is classified.
+        state: A state_dict of the starter network.
+        task: Index of the task.
+
+    Returns:
+        The fraction of the task's held-out examples classified correctly.
+    """
+    network = build_network(spec)
+    network.load_state_dict(state)
+    network.eval()
+    inputs, labels = stream.test_set(task)
+    predicted = torch.cat(
+        [
+            network(inputs[start : start + 512].to(spec.device)).argmax(1).cpu()
+            for start in range(0, len(labels), 512)
+        ]
+    )
+    return float((predicted == labels).float().mean())
 
 
 def load_adam_learner() -> Any:
@@ -124,7 +151,6 @@ def retention_ceiling(
         The best mean over reads, the learning rate that gave it, and the
         mean for every learning rate tried.
     """
-    reader = NetworkReader(stream, spec)
     by_rate: dict[str, float] = {}
     for rate in JOINT_RATES:
         scores = []
@@ -136,7 +162,14 @@ def retention_ceiling(
             ]
             state = train(spec, stream, seen, min(point, JOINT_BATCH_CAP), rate, seed)
             scores.append(
-                float(np.mean([reader.accuracy(state, task) for task in earlier]))
+                float(
+                    np.mean(
+                        [
+                            held_out_accuracy(spec, stream, state, task)
+                            for task in earlier
+                        ]
+                    )
+                )
             )
         by_rate[str(rate)] = float(np.mean(scores))
     best = max(by_rate, key=by_rate.get)

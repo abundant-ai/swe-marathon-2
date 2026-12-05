@@ -45,7 +45,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
 
     Args:
         requests: Pipe carrying requests.
-        replies: Pipe receiving one JSON line per request.
+        replies: Pipe receiving one JSON line per request, followed by the
+            raw bytes of the scores when the request was a prediction.
         package: Importable name of the module that exports Learner.
     """
     learner: Any = None
@@ -54,6 +55,7 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
         header, payloads = read_request(requests)
         operation = header["op"]
         reply: dict[str, Any] = {"ok": True}
+        scores = b""
         try:
             if operation == "exit":
                 return
@@ -75,13 +77,36 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
                 learner.observe(inputs, labels)
                 if spec.device.startswith("cuda"):
                     torch.cuda.synchronize()
+            elif operation == "predict":
+                shape = tuple(header["shape"])
+                inputs = torch.from_numpy(
+                    np.frombuffer(payloads[0], dtype=np.float32).reshape(shape).copy()
+                ).to(spec.device)
+                with torch.no_grad():
+                    predicted = learner.predict(inputs)
+                if spec.device.startswith("cuda"):
+                    torch.cuda.synchronize()
+                predicted = predicted.detach().float().cpu()
+                reply["shape"] = list(predicted.shape)
+                scores = predicted.numpy().tobytes()
+                reply["payload"] = len(scores)
+            elif operation == "parameters":
+                modules = [
+                    value
+                    for value in [learner, *vars(learner).values()]
+                    if isinstance(value, torch.nn.Module)
+                ]
+                reply["shapes"] = sorted(
+                    {tuple(p.shape) for module in modules for p in module.parameters()}
+                )
             elif operation == "save":
                 learner.save(Path(header["path"]))
             else:
                 raise ValueError(f"Unknown request: {operation}")
         except Exception as error:  # noqa: BLE001 - reported to the caller, whatever its type
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"[:1000]}
-        replies.write((json.dumps(reply) + "\n").encode())
+            scores = b""
+        replies.write((json.dumps(reply) + "\n").encode() + scores)
         replies.flush()
 
 

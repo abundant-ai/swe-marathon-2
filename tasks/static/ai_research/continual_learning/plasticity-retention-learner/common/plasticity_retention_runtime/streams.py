@@ -12,11 +12,10 @@ from typing import Literal
 import numpy as np
 import torch
 
-from plasticity_retention_runtime.networks import build_network, network_bytes
 from plasticity_retention_runtime.spec import (
+    STATE_LIMIT_BYTES,
     NetworkFamily,
     StreamSpec,
-    state_limit_bytes,
 )
 
 StreamKind = Literal[
@@ -426,18 +425,6 @@ def spec_for(stream: Stream, device: str) -> StreamSpec:
     """
     config = stream.config
     input_shape = tuple(int(size) for size in stream.dataset.train_x.shape[1:])
-    draft = StreamSpec(
-        input_shape=input_shape,
-        n_outputs=stream.n_outputs,
-        family=config.family,
-        hidden_sizes=tuple(config.hidden_sizes),
-        conv_channels=tuple(config.conv_channels),
-        device="cpu",
-        state_limit_bytes=0,
-        time_limit_seconds=config.time_limit_seconds,
-        conv_kernel=config.conv_kernel,
-    )
-    size = network_bytes(build_network(draft))
     return StreamSpec(
         input_shape=input_shape,
         n_outputs=stream.n_outputs,
@@ -445,7 +432,7 @@ def spec_for(stream: Stream, device: str) -> StreamSpec:
         hidden_sizes=tuple(config.hidden_sizes),
         conv_channels=tuple(config.conv_channels),
         device=device,
-        state_limit_bytes=state_limit_bytes(size, input_shape),
+        state_limit_bytes=STATE_LIMIT_BYTES,
         time_limit_seconds=config.time_limit_seconds,
         conv_kernel=config.conv_kernel,
     )

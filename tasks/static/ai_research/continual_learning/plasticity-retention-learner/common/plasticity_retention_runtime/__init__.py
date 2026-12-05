@@ -6,7 +6,7 @@ from plasticity_retention_runtime.measure import (
     run_stream,
 )
 from plasticity_retention_runtime.networks import build_network, network_bytes
-from plasticity_retention_runtime.spec import StreamSpec, state_limit_bytes
+from plasticity_retention_runtime.spec import STATE_LIMIT_BYTES, StreamSpec
 from plasticity_retention_runtime.streams import (
     Dataset,
     Stream,
@@ -18,6 +18,7 @@ from plasticity_retention_runtime.streams import (
 )
 
 __all__ = [
+    "STATE_LIMIT_BYTES",
     "Dataset",
     "Stream",
     "StreamConfig",
@@ -31,5 +32,4 @@ __all__ = [
     "plan_reads",
     "run_stream",
     "spec_for",
-    "state_limit_bytes",
 ]

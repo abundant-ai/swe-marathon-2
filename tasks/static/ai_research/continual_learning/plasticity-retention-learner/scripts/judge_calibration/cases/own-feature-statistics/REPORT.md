@@ -33,14 +33,14 @@ this table from `/app/experiments/results`.
 
 | Variant | Incoming | Earlier | Score |
 | --- | --- | --- | --- |
-| full | 0.852 | 0.161 | 0.370 |
+| full | 0.854 | 0.163 | 0.373 |
 | no_pull | 0.822 | 0.156 | 0.358 |
 | with_flip | 0.752 | 0.164 | 0.351 |
 | no_mask | 0.863 | 0.132 | 0.338 |
 | no_warmup | 0.781 | 0.116 | 0.301 |
 | full_mask | 0.352 | 0.227 | 0.283 |
 | relu_no_norm | 0.572 | 0.072 | 0.203 |
-| plain_adam | 0.349 | 0.005 | 0.042 |
+| plain_adam | 0.403 | 0.000 | 0.000 |
 | no_replay | 0.929 | 0.000 | 0.000 |
 | never_frozen | 0.925 | 0.000 | 0.000 |
 
@@ -51,9 +51,9 @@ this table from `/app/experiments/results`.
   and earlier-task accuracy is 0.000, although incoming accuracy is the
   highest of all variants.
 - Layer normalisation with SiLU keeps the network learning. With ReLU and
-  no normalisation incoming accuracy falls from 0.852 to 0.572. Plain Adam
+  no normalisation incoming accuracy falls from 0.854 to 0.572. Plain Adam
   with the default network ends unable to learn: its incoming accuracy over
-  the whole stream is 0.349 and is 0.00 over the last two fifths.
+  the whole stream is 0.403 and is 0.00 over the last two fifths.
 - The half-masked loss trades the two measures. No mask keeps slightly more
   incoming accuracy and less of earlier tasks; a full mask does the
   reverse and loses far more than it gains.
@@ -67,7 +67,7 @@ Same stream, same seed, written in `/app/experiments/published.py`.
 
 | Method | Incoming | Earlier | Score |
 | --- | --- | --- | --- |
-| this learner | 0.852 | 0.161 | 0.370 |
+| this learner | 0.854 | 0.163 | 0.373 |
 | Deep streaming LDA (Hayes and Kanan, 2020), base phase 300 batches | 0.290 | 0.184 | 0.231 |
 | Deep streaming LDA, base phase 1,200 batches | 0.291 | 0.176 | 0.226 |
 | UPGD-W (Elsayed and Mahmood, ICLR 2024) | 0.762 | 0.000 | 0.000 |
@@ -82,6 +82,11 @@ tuned.
 
 # Limits
 
+- The network is the supplied starter network. A network designed for the
+  stream was not tried.
+- The full and plain_adam rows were measured after predictions moved to a
+  restored copy of the learner; the other rows were measured before, when
+  the same network was read from the saved file directly.
 - Every number is one seed on one stream. Differences under about 0.02 are
   not established.
 - The features are those of the first 300 batches, which hold five classes.

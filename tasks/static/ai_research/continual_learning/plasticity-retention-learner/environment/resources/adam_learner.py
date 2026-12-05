@@ -9,7 +9,7 @@ from plasticity_retention_runtime import StreamSpec, build_network
 
 
 class Learner:
-    """Trains the supplied network with one Adam step per mini-batch."""
+    """Trains the starter network with one Adam step per mini-batch."""
 
     def __init__(
         self, spec: StreamSpec, seed: int, learning_rate: float = 1e-3
@@ -34,6 +34,12 @@ class Learner:
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
         self.optimizer.step()
+
+    def predict(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Return the network's scores, one row of n_outputs per input."""
+        self.network.eval()
+        with torch.no_grad():
+            return self.network(inputs)
 
     def save(self, path: Path) -> None:
         """Write the network and the optimizer's running statistics."""

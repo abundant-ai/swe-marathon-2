@@ -193,6 +193,21 @@ class Learner:
         self.features = None
         self.steps += 1
 
+    def predict(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Return the network's scores for a batch of images.
+
+        Args:
+            inputs: Float images in [0, 1], shape (batch, C, H, W).
+
+        Returns:
+            Scores of shape (batch, n_outputs).
+        """
+        self.network.eval()
+        with torch.no_grad():
+            scores = self.network(inputs)
+        self.features = None
+        return scores
+
     def save(self, path: Path) -> None:
         """Write everything the learner carries to one file.
 
@@ -202,10 +217,6 @@ class Learner:
         torch.save(
             {
                 "network": self.network.state_dict(),
-                "network_options": {
-                    "activation": self.settings.activation,
-                    "normalization": self.settings.normalization,
-                },
                 "optimizer": self.optimizer.state_dict(),
                 "statistics": self.statistics.state(),
                 "seed": self.seed,

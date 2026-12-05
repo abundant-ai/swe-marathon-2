@@ -82,6 +82,12 @@ class StreamingLDA:
             self._set_head()
         self.steps += 1
 
+    def predict(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Return the network's scores, one row of n_outputs per input."""
+        self.network.eval()
+        with torch.no_grad():
+            return self.network(inputs)
+
     def save(self, path: Path) -> None:
         """Write the network, the statistics, and the step count.
 
@@ -91,7 +97,6 @@ class StreamingLDA:
         torch.save(
             {
                 "network": self.network.state_dict(),
-                "network_options": {"activation": "silu", "normalization": "layer"},
                 "optimizer": self.optimizer.state_dict()
                 if self.steps < self.base_batches
                 else None,
@@ -181,6 +186,12 @@ class UPGD:
                     (parameter.grad + noise) * (1.0 - scaled),
                     alpha=-2.0 * self.learning_rate,
                 )
+
+    def predict(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Return the network's scores, one row of n_outputs per input."""
+        self.network.eval()
+        with torch.no_grad():
+            return self.network(inputs)
 
     def save(self, path: Path) -> None:
         """Write the network, the utility traces, and the random state.

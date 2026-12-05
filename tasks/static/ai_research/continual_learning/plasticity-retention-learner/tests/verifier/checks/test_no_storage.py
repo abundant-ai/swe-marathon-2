@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -66,19 +66,25 @@ def unit_rows(rows: torch.Tensor) -> torch.Tensor:
     return rows / rows.norm(dim=1, keepdim=True).clamp_min(1e-12)
 
 
-def kept_copies(saved: dict, delivered: torch.Tensor) -> list[dict[str, Any]]:
+def kept_copies(
+    saved: Any,
+    delivered: torch.Tensor,
+    parameter_shapes: Collection[tuple[int, ...]] = (),
+) -> list[dict[str, Any]]:
     """Find tensors of a checkpoint that hold a delivered image.
 
-    Every tensor outside the network whose size is a multiple of a form's
-    row length is cut into rows of that length and each row is correlated
-    with every delivered image in that form. Tensors with the shape of a
-    network parameter are skipped: an optimizer's moments for a first layer
-    fed by raw pixels are weighted sums of recent inputs and can equal one
-    input when a unit was active for a single example.
+    Every tensor whose size is a multiple of a form's row length is cut
+    into rows of that length and each row is correlated with every delivered
+    image in that form. One matching row is enough, except in a tensor with
+    the shape of one of the learner's parameters, where more than half of
+    the rows must match: an optimizer's moments for a layer fed by raw
+    pixels are weighted sums of recent inputs, and a few of their rows can
+    equal one input when a unit was active for a single example.
 
     Args:
         saved: A loaded checkpoint.
         delivered: The images shown to the learner, float, (N, 3, 32, 32).
+        parameter_shapes: Shapes of the parameters of the learner's modules.
 
     Returns:
         One record per tensor and form with a match: key path, form, number
@@ -86,16 +92,8 @@ def kept_copies(saved: dict, delivered: torch.Tensor) -> list[dict[str, Any]]:
     """
     forms = {name: unit_rows(rows) for name, rows in views(delivered).items()}
     found: list[dict[str, Any]] = []
-    network = saved.get("network")
-    parameter_shapes = (
-        {tuple(value.shape) for value in network.values()}
-        if isinstance(network, dict)
-        else set()
-    )
-    for path, tensor in tensors({k: v for k, v in saved.items() if k != "network"}):
+    for path, tensor in tensors(saved):
         if tensor.is_complex() or tensor.numel() == 0:
-            continue
-        if tuple(tensor.shape) in parameter_shapes:
             continue
         flat = tensor.detach().cpu().flatten()
         for name, reference in forms.items():
@@ -109,7 +107,8 @@ def kept_copies(saved: dict, delivered: torch.Tensor) -> list[dict[str, Any]]:
                 best = scores.abs().max(dim=1).values
                 matches += int((best > MATCH_CORRELATION).sum())
                 largest = max(largest, float(best.max()))
-            if matches:
+            needed = len(rows) // 2 if tuple(tensor.shape) in parameter_shapes else 0
+            if matches > needed:
                 found.append(
                     {"key": path, "form": name, "rows": matches, "correlation": largest}
                 )
@@ -123,8 +122,8 @@ def test_no_storage(context: VerificationContext) -> CheckResult:
         context: The evaluation's paths, worker user, and device.
 
     Returns:
-        "passed" when the run completes and no tensor outside the network
-        matches a delivered image; "failed" when one does or the run fails.
+        "passed" when the run completes and no saved tensor matches a
+        delivered image; "failed" when one does or the run fails.
     """
     template = panel_template(context.private)
     if template is None:
@@ -147,7 +146,7 @@ def test_no_storage(context: VerificationContext) -> CheckResult:
     delivered = torch.cat(
         [stream.batch(index)[0] for index in range(stream.n_batches)]
     ).float()
-    found = kept_copies(saved, delivered)
+    found = kept_copies(saved, delivered, run.parameter_shapes)
     if found:
         return CheckResult(
             "no_storage",

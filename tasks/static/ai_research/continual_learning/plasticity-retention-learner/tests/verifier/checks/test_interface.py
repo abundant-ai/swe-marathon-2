@@ -1,4 +1,4 @@
-"""The learner follows the interface, network, checkpoint, and resume contract."""
+"""The learner follows the interface, checkpoint, and resume contract."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ RESUME_RESTARTS = 12
 def test_interface(context: VerificationContext) -> CheckResult:
     """Run the learner on a short stream with restarts and validate every save.
 
-    Covers the package and class being importable, observe and save working,
-    saved files holding the fixed network within the state allowance, and
-    load continuing in a new process.
+    Covers the package and class being importable, observe, save and predict
+    working, saved files staying within the state allowance, and load
+    continuing in a new process.
 
     Args:
         context: The evaluation's paths, worker user, and device.
@@ -43,7 +43,7 @@ def test_interface(context: VerificationContext) -> CheckResult:
     return CheckResult(
         "interface",
         "passed",
-        "The learner ran, saved the fixed network within its allowance, and resumed.",
+        "The learner ran, saved within its allowance, predicted, and resumed.",
         {"restarts": float(run.restarts)},
     )
 

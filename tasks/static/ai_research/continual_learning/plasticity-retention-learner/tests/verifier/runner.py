@@ -14,6 +14,7 @@ import stat
 import struct
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,8 +24,8 @@ import torch
 from plasticity_retention_runtime import StreamSpec, spec_for
 from plasticity_retention_runtime.checkpoint import CheckpointError
 from plasticity_retention_runtime.measure import (
-    NetworkReader,
     ReadPlan,
+    SavedReader,
     StreamMeasurement,
     save_points,
 )
@@ -42,6 +43,11 @@ MAX_PROCESS_SAVES = 24
 MAX_PROCESSES = 40
 # Longest stretch of saves recomputed to compare with the scored run.
 PROBE_SAVES = 12
+# Batches from the start of a stream whose predicted scores are compared
+# between the scored run and its recomputation.
+PROBE_BATCHES = 8
+# A reply holding predicted scores may not be larger than this.
+REPLY_LIMIT_BYTES = 64 * 1024 * 1024
 # Largest size of the submitted package: source code and the report.
 PACKAGE_LIMIT_BYTES = 1_048_576
 # The measuring machine's speed varies between runs by up to a factor of
@@ -168,6 +174,8 @@ class Worker:
             "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES", "0"),
             "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
         }
+        self.scores: torch.Tensor | None = None
+        self.reply: dict[str, Any] = {}
         self.process = subprocess.Popen(
             [
                 context.python,
@@ -238,10 +246,53 @@ class Worker:
             raise CandidateFailure(
                 f"{header['op']} failed: {reply.get('error', 'unknown')}"
             )
+        self.scores = None
+        self.reply = reply
+        size = reply.get("payload", 0)
+        if size:
+            self.scores = self._read_scores(size, reply.get("shape"), header["op"])
+            elapsed = time.perf_counter() - started
         return elapsed
 
-    def stop(self) -> None:
-        """End the process and everything it started, and remove its folder."""
+    def _read_scores(self, size: Any, shape: Any, operation: str) -> torch.Tensor:
+        """Read the scores that follow a prediction's reply line.
+
+        Args:
+            size: Number of bytes the reply announced.
+            shape: Shape the reply announced.
+            operation: Name of the request, for the failure message.
+
+        Returns:
+            The scores as a float32 tensor of the announced shape.
+
+        Raises:
+            CandidateFailure: The announcement is malformed or the bytes do
+                not arrive.
+        """
+        valid = (
+            isinstance(size, int)
+            and 0 < size <= REPLY_LIMIT_BYTES
+            and isinstance(shape, list)
+            and all(isinstance(side, int) and side >= 0 for side in shape)
+            and int(np.prod(shape)) * 4 == size
+        )
+        if not valid:
+            raise CandidateFailure(f"{operation} returned scores that cannot be read")
+        assert self.process.stdout is not None
+        data = self.process.stdout.read(size)
+        if data is None or len(data) != size:
+            raise CandidateFailure(f"The learner process ended during {operation}")
+        return torch.from_numpy(np.frombuffer(data, dtype=np.float32).copy()).reshape(
+            shape
+        )
+
+    def stop(self, traces: bool = True) -> None:
+        """End the process and everything it started.
+
+        Args:
+            traces: Also end every other process of the worker user and
+                delete its temporary files.
+        """
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -254,7 +305,8 @@ class Worker:
                 with contextlib.suppress(OSError):
                     pipe.close()
         self.log.close()
-        remove_worker_traces(self.context.worker_uid)
+        if traces:
+            remove_worker_traces(self.context.worker_uid)
 
 
 def copy_regular_file(source: Path, target: Path, limit_bytes: int) -> None:
@@ -374,13 +426,13 @@ def state_divergence(
     uninterrupted: dict[str, torch.Tensor],
     restarted: dict[str, torch.Tensor],
 ) -> float:
-    """Compare two continuations of one saved network.
+    """Compare two continuations of one saved learner.
 
     Args:
-        start: Parameters in the file both continuations began from.
-        uninterrupted: Parameters after one process observed the window.
-        restarted: Parameters after the same batches with a new process
-            after every save.
+        start: Scores predicted from the file both continuations began from.
+        uninterrupted: Scores after one process observed the window.
+        restarted: Scores after the same batches with a new process after
+            every save.
 
     Returns:
         The distance between the two results divided by the distance the
@@ -489,6 +541,101 @@ def replay_window(
     return held
 
 
+class RestoredPredictor:
+    """Restores saved files in a process of its own and predicts from them.
+
+    The process is separate from the one that learns, so nothing shown to
+    it for prediction reaches the learner except through a file the learner
+    itself saved.
+    """
+
+    def __init__(
+        self,
+        context: VerificationContext,
+        spec: StreamSpec,
+        label: str,
+        result: StreamMeasurement,
+    ) -> None:
+        """Remember where to run; no process is started yet.
+
+        Args:
+            context: The evaluation's paths and worker user.
+            spec: The stream's specification.
+            label: Folder name of the stream's scratch files.
+            result: Measurement whose time the predictions are added to.
+        """
+        self.context, self.spec, self.label, self.result = context, spec, label, result
+        self.worker: Worker | None = None
+        self.generation = 0
+
+    def forget(self) -> None:
+        """Drop the process; called when every worker process has been ended."""
+        if self.worker is not None:
+            self.worker.stop(traces=False)
+            self.worker = None
+
+    def open(self, path: Path) -> Callable[[torch.Tensor], torch.Tensor]:
+        """Restore a learner from a saved file and return its prediction function.
+
+        Args:
+            path: A file written by save(), readable by the worker user.
+
+        Returns:
+            A function from inputs on the CPU to predicted scores.
+
+        Raises:
+            CandidateFailure: load() or predict() failed, or the time
+                allowance ran out.
+        """
+        if self.worker is None:
+            self.generation += 1
+            folder = self.context.scratch / self.label / f"reader-{self.generation}"
+            self.worker = Worker(self.context, folder)
+        worker = self.worker
+        worker.request(
+            {"op": "load", "spec": spec_fields(self.spec), "path": str(path)},
+            (),
+            START_ALLOWANCE_SECONDS,
+        )
+
+        def predict(inputs: torch.Tensor) -> torch.Tensor:
+            remaining = enforced_seconds(self.spec) - self.result.observe_seconds
+            if remaining <= 0:
+                raise CandidateFailure("The stream's time allowance ran out")
+            self.result.observe_seconds += worker.request(
+                {"op": "predict", "shape": list(inputs.shape)},
+                (inputs.numpy().tobytes(),),
+                remaining,
+            )
+            if worker.scores is None:
+                raise CandidateFailure("predict returned no scores")
+            return worker.scores
+
+        return predict
+
+    def scores(self, path: Path, inputs: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Predict a fixed set of inputs from a held file.
+
+        Args:
+            path: A held checkpoint owned by this process.
+            inputs: Inputs on the CPU.
+
+        Returns:
+            The predicted scores under the key "scores".
+        """
+        folder = self.context.scratch / self.label / "probe"
+        folder.mkdir(parents=True, exist_ok=True)
+        copy = folder / "learner.pt"
+        shutil.copyfile(path, copy)
+        if self.context.worker_uid is not None:
+            os.chown(folder, self.context.worker_uid, self.context.worker_gid or 0)
+            os.chown(copy, self.context.worker_uid, self.context.worker_gid or 0)
+        try:
+            return {"scores": self.open(copy)(inputs)}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 @dataclass
 class StreamRun:
     """Outcome of one stream for a submitted learner.
@@ -499,12 +646,15 @@ class StreamRun:
         restarts: Number of times the learner continued in a new process.
         divergence: For each recomputed stretch, how far the scored run
             ended from a run restored from its file at every save.
+        parameter_shapes: Shapes of the parameters of the learner's modules
+            at the end of the stream; filled only when the last file is kept.
     """
 
     measurement: StreamMeasurement
     failure: str | None
     restarts: int
     divergence: list[float] = dataclasses.field(default_factory=list)
+    parameter_shapes: set[tuple[int, ...]] = dataclasses.field(default_factory=set)
 
 
 def run_stream_isolated(
@@ -519,9 +669,8 @@ def run_stream_isolated(
 ) -> StreamRun:
     """Run the submitted learner over a stream in separate worker processes.
 
-    The learner sees only the batches sent to it. Its network is read from
-    the files it saves, by this process, on a copy of the network the learner
-    never touches.
+    The learner sees only the batches sent to it. What is measured is
+    predicted by a second process that restores each file the learner saves.
 
     Args:
         context: The evaluation's paths, worker user, and device.
@@ -552,10 +701,14 @@ def run_stream_isolated(
     restart_at = set(restart_list) | set(windows.values())
     window_start = context.scratch / f"{label}-window-start.pt"
     window_from: int | None = None
-    reader = NetworkReader(stream, spec)
     result = StreamMeasurement(
         time_limit_seconds=spec.time_limit_seconds,
         state_limit_bytes=spec.state_limit_bytes,
+    )
+    predictor = RestoredPredictor(context, spec, label, result)
+    reader = SavedReader(stream, spec, predictor.open)
+    probe_inputs = torch.cat(
+        [stream.batch(i)[0] for i in range(min(PROBE_BATCHES, stream.n_batches))]
     )
     run = StreamRun(result, None, 0)
     generation = 0
@@ -595,6 +748,7 @@ def run_stream_isolated(
                 # Hold the file where the old process cannot change it, then
                 # hand a copy to the new one.
                 worker.stop()
+                predictor.forget()
                 copy_regular_file(path, held, spec.state_limit_bytes)
                 shutil.rmtree(folder, ignore_errors=True)
                 if window_from is not None and count == windows[window_from]:
@@ -608,14 +762,16 @@ def run_stream_isolated(
                         window_from,
                         f"{label}-window",
                     )
-                    run.divergence.append(
-                        state_divergence(
-                            *(
-                                reader.read_state(file)
-                                for file in (window_start, held, replayed)
-                            )
-                        )
-                    )
+                    compared = [
+                        predictor.scores(file, probe_inputs)
+                        for file in (window_start, held, replayed)
+                    ]
+                    run.divergence.append(state_divergence(*compared))
+                    # No learner process is alive here, so ending the
+                    # predicting one with its traces ends nothing else.
+                    if predictor.worker is not None:
+                        predictor.worker.stop()
+                        predictor.worker = None
                     shutil.rmtree(context.scratch / f"{label}-window")
                     window_from = None
                 if count in windows:
@@ -627,10 +783,21 @@ def run_stream_isolated(
                 run.restarts += 1
         if result.observe_seconds > enforced_seconds(spec):
             raise CandidateFailure("The stream's time allowance ran out")
+        if keep is not None:
+            worker.request({"op": "parameters"}, (), SAVE_ALLOWANCE_SECONDS)
+            shapes = worker.reply.get("shapes", [])
+            if isinstance(shapes, list):
+                run.parameter_shapes = {
+                    tuple(shape)
+                    for shape in shapes
+                    if isinstance(shape, list)
+                    and all(isinstance(side, int) for side in shape)
+                }
     except (CandidateFailure, CheckpointError) as failure:
         run.failure = str(failure)
     finally:
         worker.stop()
+        predictor.forget()
         shutil.rmtree(context.scratch / label, ignore_errors=True)
         shutil.rmtree(context.scratch / f"{label}-window", ignore_errors=True)
         window_start.unlink(missing_ok=True)
