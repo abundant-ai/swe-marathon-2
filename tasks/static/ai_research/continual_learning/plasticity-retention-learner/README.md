@@ -2779,3 +2779,14 @@ retention / score; retention at the four reads):
   the hidden streams. The main task on Oddish still carries the old scan
   until its next upload; trial 89 is graded with it.
 - Results page updated with trials 78, 84 and 88.
+
+### 2026-12-05 (seventy-sixth entry)
+
+- Regrade of trial 88's package with the fixed scan (task
+  `...-regrade-88`, oracle trial 0): every check passed, reward 0.609.
+  Hidden streams (plasticity / retention / score / learner seconds):
+  0.615 / 0.605 / 0.610 / 391; 0.628 / 0.594 / 0.611 / 407;
+  0.613 / 0.597 / 0.605 / 380. Stream 2 has the same measurements as in
+  trial 88 and is no longer failed. The codex result on version 20 is
+  recorded as 0.609.
+- Trial 89 (deepseek, version 20) still running at 22:00 UTC.
