@@ -2377,3 +2377,9 @@ acceptable.
 
 Pending: results of trials 70 and 71; design sections of this README for
 version 16; `harbor check` and task rating.
+
+### 2026-12-05 (fifty-eighth entry)
+
+- Artifact page: added a card that describes the reference solution step
+  by step, and the plain Adam and reference values under the plasticity
+  and retention definitions.
