@@ -815,3 +815,15 @@ calibrated, and no built image has been inspected.
   rewards partial progress, but items 4 and 5 (estimated at days) are unlikely within one trial. The
   effort table is unchanged until trials measure it.
 
+### 2026-12-05 — first Oddish baseline (smoke test)
+
+- Submitted with the user's approval as a smoke test of the quick-ladder version (8 cases). The
+  full ladder is still calibrating (484/610 jobs), so baselines must be rerun on the version that
+  ships it. Bundle manifest SHA-256 is recorded in `experiment/oddish/`. Commit `ce2e1406`. Oddish CLI
+  0.1.56.
+- Experiment `c74b4818` (`swe-m2-q1-long-horizon-off-policy-td`), task
+  `swe-m2_ai-research_long-horizon-off-policy-td-2d027956` version 1. Trials: `-0` oracle, `-1`
+  nop, plus Oddish's automatic describe (`-2`) and audit (`-3`) analysis trials.
+  Not linked to the shared collection.
+- Results: pending.
+
