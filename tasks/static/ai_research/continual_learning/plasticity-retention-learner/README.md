@@ -2607,3 +2607,18 @@ trials 77, 78, 71 (earlier versions, still running).
   (the first batch ended with the shell that started it).
 - Artifact page: trial 77 row, version 19 row, note on the plasticity
   measure.
+
+### 2026-12-05 (sixty-seventh entry)
+
+- The author asked whether the score should become retention only. Advice
+  given: wait for one agent run under held-out plasticity; if plasticity
+  still bunches, prefer held-out accuracy over all classes seen so far to
+  retention alone. The author chose to run the agents on version 19 first.
+- Agent trials queued on version 19, Modal, 13:41 UTC: trial 83 (codex,
+  gpt-6.2-sol) and trial 84 (claude-code, deepseek-v4.1-flash). The version
+  19 oracle (trial 80) was still in grading when they were queued, so the
+  two-user grader had not yet completed a run in the image.
+- Trial 71 (deepseek, version 16) finished after 6 h 13 min: every check
+  passed, reward 0.166. Hidden streams (plasticity / retention / score):
+  0.744 / 0.034 / 0.159; 0.726 / 0.046 / 0.183; 0.744 / 0.032 / 0.155.
+- Trial 82 is the service's own description trial, not a solver run.
