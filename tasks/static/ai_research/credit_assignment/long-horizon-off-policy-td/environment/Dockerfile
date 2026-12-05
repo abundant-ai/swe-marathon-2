@@ -20,7 +20,7 @@ RUN cd /opt/formal && elan toolchain install "$(cat lean-toolchain)" && elan def
     && lake update && lake exe cache get && lake build Spec \
     && chown -R root:root /opt/elan /opt/formal && chmod -R a+rX,go-w /opt/elan /opt/formal
 COPY credit_lab/ /app/credit_lab/
-RUN mkdir -p /app/td_learner /app/report/figures /app/experiments /app/dev /app/formal/.lake \
+RUN mkdir -p /app/td_learner /app/report/figures /app/experiments /app/dev /app/formal/.lake /app/formal/Claims \
     && cp /opt/formal/lakefile.toml /opt/formal/lean-toolchain /opt/formal/lake-manifest.json /opt/formal/Spec.lean \
         /opt/formal/Claims.lean /opt/formal/README.md /app/formal/ \
     && ln -s /opt/formal/.lake/packages /app/formal/.lake/packages \

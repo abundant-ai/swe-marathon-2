@@ -81,6 +81,9 @@ def test_stage_uses_trusted_template_files(tmp_path: Path) -> None:
     assert (dest / "Spec.lean").read_text() == "trusted Spec.lean"
     assert (dest / "Claims" / "Sub.lean").read_text() == "s"
     assert (dest / ".lake" / "packages").resolve() == (template / ".lake" / "packages").resolve()
+    only_root = tmp_path / "build-root"
+    stage(template, [("Claims.lean", "c")], only_root)
+    assert (only_root / "Claims").is_dir()
 
 
 def test_parse_and_classify() -> None:

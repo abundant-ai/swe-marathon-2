@@ -825,5 +825,16 @@ calibrated, and no built image has been inspected.
   `swe-m2_ai-research_long-horizon-off-policy-td-2d027956` version 1. Trials: `-0` oracle, `-1`
   nop, plus Oddish's automatic describe (`-2`) and audit (`-3`) analysis trials.
   Not linked to the shared collection.
-- Results: pending.
+- Results: all four trials succeeded and the gate passed. Oracle 0.3125, nop 0.0. The describe
+  and audit analysis trials both finished.
+- Oracle verifier details: contract passed; stability 8/10; tabular and accuracy failed (credit 0);
+  control passed (0.5); report passed. The theory judge rated tabular "gap", linear and control
+  "complete", credit "missing", the bound not acceptable, and code agreement "partial".
+- The formal check failed with `build_failed`: Lake's `Claims.+` glob lists the `Claims/`
+  directory, and the staged build had only `Claims.lean`. The image build ran only `lake build
+  Spec`, so it never hit this. Fixed: `stage()` now always creates `Claims/`, the agent image ships
+  an empty `/app/formal/Claims/`, and `checks/test_formal.py` covers it. The fix is not yet on
+  Oddish.
+- The full-ladder reference calibration hit its time limit at 484/610 jobs. Its cache
+  (`experiment/full/calibration_small.jsonl`) resumes from there.
 
