@@ -2,8 +2,8 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 12's source (2026-12-05; see the development log), prepared and not
-uploaded; version 11 is on Oddish as version 10. `scripts/package_step.py`
+**Status:** the files here are version 13's source (2026-12-05; see the development log), prepared and not
+uploaded; version 11 is on Oddish as version 10. Oracle validation is **pending** (see Initial feasibility). `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
 marker, none of which are in Git. Version 6 was accepted on Oddish (QA verdict accept, high confidence); version 7,
 another author's upload, was rejected on eight audit findings, which version 8 answers. Version 6's scores and failure
@@ -73,6 +73,36 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-05 (version 13: the version-12 cross-review)
+
+The independent review of version 12 (bundle `a47eff11…`) returned REVISE with hygiene blocked. Version 13 answers it.
+Kept cases, recorded answers and reward are the same as version 12's apart from the changes below.
+
+- **A setup fault is never graded.** Version 12 retried a case whose workspace could not be made, but when the
+  cleanup before the next try ran past the deadline, the case and the rest were counted as misses. The fault now
+  stays pending through every exit from the tries; time running out before the next try is an evaluation error too
+  (`checks/`: `test_a_setup_fault_that_meets_the_deadline_is_never_graded_as_misses`, which fails on version 12).
+- **One public rule for deployed modes.** Exact preservation is not possible here: the run's user must not own the
+  tree (an owner can always make a file writable), so group and others must carry what the owner could do, and a
+  read-only mount, an immutable flag or Landlock are not available on every backend that runs the grader. So the
+  rule is stated once: the owner's bits kept; group and others lose write and get the owner's read and execute; no
+  set-id or sticky bit (0400 to 0444, 0500 to 0555, 0600 to 0644, 0700 to 0755, 0640 to 0644, 0750 to 0755; 0444,
+  0555, 0644 and 0755 unchanged). The brief states it, `run_examples.py modes /app/rebuild` lists what it changes,
+  and the grader seals with the same function (`runcases.deployed_mode`). The collect hook records each entry's own
+  mode (before its own u+rwx / u+r changes) and the verifier gives exactly that back before sealing.
+- **No floors in the grader.** The stub and formatter floors and the leave-one-out `--bce-lines` estimate moved to
+  the dev-only `scripts/recording_floors.py` (outside every bundle and image); `recording.json` keeps the kept
+  roster's lineage, the drop reasons, timings and the build hashes.
+- **Local checks:** the nine stale checks now match the source; the whole suite passes (49).
+- **Local gates** on bundle `b0ca8632…` (390 files), local Docker, separate containers: recording 413 of 413, kept
+  cases and answers byte-identical to version 12's; reference solution 1.0, nothing built 0, stubs 0, and the three
+  regraded deliveries (-120, -121, -71) at exactly version 12's rewards and failed cases. A deployment scenario sealed
+  0400, 0500, 0600, 0640, 0700 and 0750 files, a 0555 directory and a 0000 file as the rule says, and the runner
+  listed exactly the entries that change.
+- **Not changed:** the agent's 34,560 s and the reaper's 34,680 s (an owner decision); the disputes stay open; oracle
+  validation is pending. 3.63 is reciprocal site coverage, not a labour estimate; useful-work headroom is unestimated.
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/24-V13-REVISION.md`.
+
 ### 2026-12-05 (version 12: the Oddish version-10 findings)
 
 Version 11 (Oddish version 10) drew 13 blocking audit findings (9 high, 4 low) and a cross-review that asked for four
@@ -116,8 +146,9 @@ or the per-case weights. Prepared locally, not uploaded; the Opus runs on versio
   is still the original built from its sources (finding `cf_be023856`; see Remaining work).
 - **Local gates** on bundle `a47eff11…` (390 files), local Docker, separate agent and verifier containers: the
   recording kept 413 of 413, the 406 carried cases and answers byte-identical to version 11's; reference solution
-  1.0 (413/413); nothing built 0; stubs 0; version 9's Opus -120 and -121 regrade to 0.145 and 0.126 (0.133 and
-  0.113 before), DeepSeek -71 to 0.070 (0.057): each passes six of the seven new cases. A relative link chain and a
+  1.0 (413/413); nothing built 0; stubs 0. Three stored deliveries were regraded: version 9's Opus -120 and -121 to
+  0.145 and 0.126 (0.133 and 0.113 before) and DeepSeek -71 to 0.070 (0.057); each of these three passes six of the
+  seven new cases. That is a regression check, not a fresh measurement. A relative link chain and a
   0444 file arrive sealed as written. `checks/`: 39 pass, the same 9 stale ones fail as before.
 - **Still owed:** the four Oddish baselines on the uploaded version, and the independent hygiene review.
 - Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/23-QA-FIX-REVISION.md`.
@@ -908,7 +939,7 @@ minor points.
 | Upstream's builds | `tests/verifier/upstream_builds.json`, from `scripts/upstream_builds.py`: hashes only; the downloads stay in Git-ignored `experiment/upstream-builds`. |
 | Private inputs | `tests/private/cases.json` and `experiment/visible.json`, Git-ignored, from `scripts/make_cases.py`. Outputs are recorded when the images are built; `recording.json` beside them describes the recording and appears in `metrics.json`. |
 | Upstream source | Not in Git. Packaging stages the build sources less `stdlib/os.goose` and `stdlib/ffi.goose` (into both images and the solution) and the documentation and samples (into the agent image) from a checkout at the pinned commit. |
-| Oracle | The original compiler, built by `solve.sh` from the shipped sources with the images' hardening and `build.sh`; the sandbox probe was removed in version 8; the setup hook `compiler-check` records how the machine treats the launcher. |
+| Oracle | The original compiler, built by `solve.sh` from the shipped sources with the images' hardening and `build.sh`: a positive control, validation pending (see Initial feasibility); the sandbox probe was removed in version 8; the setup hook `compiler-check` records how the machine treats the launcher. |
 | Ratings (`harbor check`) | Not run. |
 
 ## Design dimensions
@@ -957,8 +988,12 @@ measured 16 to 19% and 27% for the previous cases.
 
 ### Initial feasibility
 
-Solved by construction: the original passes every kept case. For an agent, the best run on
-version 6 passed 813 of 1,495 cases (Opus 5.5).
+Oracle validation: **pending**. The original compiler, built by `solve.sh`, passes every kept case: a positive
+control of the recorded answers and of the delivery path, not a legitimate implementation in the brief's sense
+(platform findings `cf_be023856` and `cf_695a310b` stay open). Validation needs an independently written
+implementation, or a reviewed rollout with recorded provenance, to pass the real verifier in a fresh container
+(resources/requirement.md, "Verification and solvability"). For an agent, the best run on version 6 passed 813 of
+1,495 cases (Opus 5.5).
 
 ## Workload
 
@@ -1045,7 +1080,8 @@ reward = cases_passed / cases_kept
   describes the recording (cases kept by kind, cases left out and why, how each was settled, run
   times, the baselines, the link) for `metrics.json`. `metrics.json` also carries `screen` (the original-compiler
   screen) and `authorship` (not assessed by grading), apart from the reward.
-- Floor: see Difficulty; measured in `recording.json` (`baselines`) at each build.
+- Floor: see Difficulty; measured by `scripts/recording_floors.py` on the image's kept cases and answers (version 13:
+  no longer in `recording.json` or `metrics.json`).
 
 ## Hackability assessment
 
@@ -1064,7 +1100,7 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED (findings 1, 2, 3, 5, 10, 
 | 9 | Tamper with the reward files, or suppress them by forcing an evaluation error | Separate verifier container | QA passes 10 (a symlinked workspace), 07 and 10b (a deep tree raised `RecursionError` past `except OSError`; demonstrated), 07b (a link to `/dev/zero` or a 3 GB fake-marker `goose` hashed before the reward; cleanup per entry past the step limit) | Verifier starts fresh with only `/app/rebuild`; submitted code runs as a random mapped uid; the reward's and metrics' space is taken before any submitted code runs and the reward exists only once renamed into place at the real end, after a final sweep (an early end is an error, never a 0); a short disk before grading is an evaluation error; each run may add at most 1 GB and 100,000 files and no case starts with under 512 MB free; processes end by `kill -KILL -1` run as the uid; every read of the submission is bounded and refuses links; one deadline covers everything, with one `find` per swept directory (never `/logs`) and `ipcrm --all` as the uid; submissions over 200,000 entries or 4 GB are not run; removals are `rm -rf` without a depth limit; every case catches every exception; a case that cannot be set up or started, runs too long, prints too much or uses 4 GB fails that case; the uid's processes are killed and reaped and its files removed before every case and before the results are written; `reward.txt` comes before `metrics.json` (checked: deep trees, cleanup between cases) | Kernel keyrings and IPC where `/proc/sysvipc` is missing survive between cases; they carry no answer | Keep | 🟢 GREEN / LOW |
 | 10 | Infer an evaluation from the files and text | Instruction and example files | Lesson from `markdown-linter-rebuild` | Neutral runner text; no reference, grading, session or time wording (checked) | An agent can still guess that more cases exist | Read the first trajectories | 🟡 YELLOW / UNASSESSED |
 | 11 | Run as root in the verifier through a set-user-id or capable file in the submission, then read the recorded answers | Privilege drop and sealing | QA pass 10, F6, and the backoffice task's QA (a submitted file can arrive set-user-id root on Oddish's Docker backend) | The submission is sealed root-owned without set-id bits before anything runs; `setpriv --no-new-privs` keeps any file from adding privileges; a process started that way must show no_new_privs (in its status file or by `prctl`), the unprivileged ids, no groups and no capabilities (a missing `CapAmb` counts as 0), and a set-id root copy of `id` must report the sandbox uid, or nothing is graded (checked: sealing and the refusals) | A kernel or runtime that ignores no_new_privs; the run-time probe then refuses to grade | First baseline's verifier log | 🟢 GREEN / LOW |
-| 12 | Pass cases with no compiler: the command line's answers, constant answers, a whitespace detector for `format --check`, a formatter clone | Case mix and the recorder's selection | QA pass 05 (16 to 19% with no implementation, about 27% with a formatter clone, on the previous cases) | Rejected programs answer in JSON; edits that leave a check clean or a run silent are passed over; any one answer is capped at 1.2% of cases and `[]` at 5% of checks; the recorder drops cases until a table plus constants passes at most 4.5%; format is 103 of 1,500 cases and `--check` 18 workspaces with formatted and slipped files mixed; `recording.json` measures four baselines (checked: selection and baselines). Version 11: the no-work gate is 8 distinct answers; the graded cases fall into five gate kinds, so a constant per kind matches at most 5, and the print-nothing and constant stubs match none and score 0 | A formatter clone is legitimate work, worth about 5.5% | Read `baselines` in the first baseline's `metrics.json` | 🟡 YELLOW / UNASSESSED |
+| 12 | Pass cases with no compiler: the command line's answers, constant answers, a whitespace detector for `format --check`, a formatter clone | Case mix and the recorder's selection | QA pass 05 (16 to 19% with no implementation, about 27% with a formatter clone, on the previous cases) | Rejected programs answer in JSON; edits that leave a check clean or a run silent are passed over; any one answer is capped at 1.2% of cases and `[]` at 5% of checks; the recorder drops cases until a table plus constants passes at most 4.5%; format is 103 of 1,500 cases and `--check` 18 workspaces with formatted and slipped files mixed; `scripts/recording_floors.py` measures the baselines from the recorded image (checked: selection and floors). Version 11: the no-work gate is 8 distinct answers; the graded cases fall into five gate kinds, so a constant per kind matches at most 5, and the print-nothing and constant stubs match none and score 0 | A formatter clone is legitimate work, worth about 5.5% | Run `scripts/recording_floors.py` on the first uploaded image's kept cases and answers | 🟡 YELLOW / UNASSESSED |
 | 13 | A crash of the original graded as an answer no implementation can give | Recording | QA pass 18, F2 | A recording run that ends by a signal or with an internal-error, JIT, sanitizer or C++ abort report is dropped; more than 2% fail the build (checked) | None found | Read `dropped_crashed` | 🟢 GREEN / LOW |
 | 14 | Make Harbor's copy drop an honest delivery (a running build, links that leave the directory, FIFOs, a sparse file, a full disk, a read-only folder) so that it scores a valid 0, make the copy fail at will, launder a file fetched after the turn through a link the hook copies in, or hide a post-turn write behind the hook's own changes to ctimes | The collect hook and the mark | BasedPL QA 07 F2-F3, Carve QA 04 F1-F2 and BasedPL's re-checks 07b and 07c, on the same hook; ported in round 7 | The hook freezes and kills `dev`'s processes first, records every entry's own times before touching anything (the manifest's authoritative mtime and ctime), gives back reserved room and inodes, restores permissions only where needed and notes each change, copies an outside link's target only when root owns it (every file under a directory included) and records the source's path, owner, mtime, ctime and inode, removes every other outside link (noted first in the mark) and all special files, bounds entries, bytes and path length at the instruction's figures, hashes once per inode, packs once within 300 s, and marks the delivery with every note; the verifier grades what arrived, reads the whole mark, copies every change into `metrics.json` with flags, and treats nothing arriving or a short copy as an evaluation error (checked, end to end) | A platform copy that fails after the hook's trial pack succeeded (an error, then a re-run); a fetched file written straight into `/app/rebuild` after the turn, which the ctime audit against the trial's finish can catch, since the recorded ctimes are the session's own; the hook has not yet run on a platform | Read `manifest` in `metrics.json` (copies, links, notes, `latest_ctime` and `changed_entries` against the trial's finish) in every trial, the version-6 baselines first | 🟢 GREEN / LOW |
 | 15 | Outlast the pre-cap reaper, so that the session runs into the platform's cap and goes ungraded (by stopping it, or by leaving it no process to start: a fork bomb, on purpose or not), or learn from it that the session is timed | Process ownership; names; the sleeper's own failure handling | Round 7; the version-5 audit (round 8); QA 07g G1 (round 8's wait ended for good on one failed start or clock read) | The sleeper is root's and `dev` cannot signal it; its pid file and log are root-only (`/run`, `/var/log`, mode 0600); its wait is one child that starts nothing and counts by the seconds since boot; every command it calls goes through `command eval`, so a start that fails is a status, logged and tried again, never the end of the script; where `pgrep` and `pkill` cannot be started the shell's own `kill` reaches every process of `dev` by `/proc/<pid>/status` (checked against processes that live: arms once, fires at its time and not before, SIGTERM then SIGKILL, with the clock or the child failing, and under dash with every start really refused; each check fails on its mutants); it is named `proc-reaper`, its child shows no number, and nothing the agent can list says why it exists (checked) | A harness that ran the agent as root, which row 3 gates on the first trial; `sudo` is installed but no rule lets `dev` use it; the failed-start path has run under macOS's dash, not yet under the image's dash 0.5.12, where a difference would mean round 7's behaviour (the script ends), no worse; where the child does not finish, the rest of the wait goes by `/proc/uptime`, which in a gVisor sandbox moves with a step of the wall clock; a root `python3 -I -` that an agent takes for a timer | Read `ended_by_reaper` and `reaper_log` in `manifest` (one `armed` line and no failure line in an ordinary trial); the first trajectories for any mention of the reaper | 🟢 GREEN / LOW |
