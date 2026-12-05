@@ -844,12 +844,11 @@ PROVENANCE_DECISIONS = ("enforced", "broken", "incomplete")
 def provenance(top: Path) -> dict:
     """The clean-room provenance decision, for metrics.json beside the reward and never part of it.
 
-    The brief requires clean-room work: no use of the compiler's source code or of its executable. The machine the
-    work is done on enforces that (environment/provenance): its image holds no compiler source file, the compiler is
-    executable only through a set-group-id launcher no user can bypass, and so can be run but not read, copied or
-    traced; the launcher refuses and goose-audit logs each start that would drop that. app-manifest, as root once the
-    user's processes have ended, checks that all of it still held and records the result: "enforced", "broken" or
-    "incomplete". Refused starts are recorded and never scored.
+    app-manifest records the local checks of the known source fingerprints, filesystem permissions, launcher,
+    group and setup probes after the user's processes have ended. The decision is "enforced", "broken" or
+    "incomplete" for those checks. The record preserves refused starts (which program sent a line is known only
+    where root may read the sender's executable link; elsewhere a line is unattributed) and the actual setup
+    trace-probe status. Independent authorship requires a separate review of the submitted work.
 
     Returns:
         The decision with the checks behind it and the refused starts; "not recorded" for a tree app-manifest refused
@@ -905,8 +904,11 @@ def provenance(top: Path) -> dict:
     checks = found.get("checks") if isinstance(found.get("checks"), dict) else {}
     decision = {
         "decision": found["decision"],
-        "enforced_by": "the machine the work was done on: no compiler source on it, and the compiler executable "
-        "only through its launcher, so run but never read, copied or traced",
+        "enforced_by": "local checks of known source fingerprints, compiler and launcher permissions, "
+        "group membership and setup observations",
+        "setup_trace_probe": checks["at_setup"].get("traced")
+        if isinstance(checks.get("at_setup"), dict)
+        else None,
         "checks": {
             name: bool(value.get("ok"))
             for name, value in checks.items()
@@ -916,13 +918,22 @@ def provenance(top: Path) -> dict:
         "incomplete": text("incomplete"),
         "refused_starts": refused.get("refused_starts"),
         "refused_starts_from_launcher": refused.get("from_launcher"),
+        "refused_starts_from_other_programs": refused.get("from_other_programs"),
         "refused_start_lines": [str(line)[:300] for line in refused.get("lines") or []][
             :10
         ],
         "audit_logger_running": refused.get("logger_running"),
         "sources_scan": {
             key: checks.get("sources", {}).get(key)
-            for key in ("complete", "files", "hashed", "found", "source_files")
+            for key in (
+                "complete",
+                "files",
+                "hashed",
+                "unreadable",
+                "vanished",
+                "found",
+                "source_files",
+            )
         }
         if isinstance(checks.get("sources"), dict)
         else None,
@@ -1366,15 +1377,12 @@ def final_cleanup(uid: int, until: float) -> None:
 def main() -> int:
     """Run one evaluation in this fresh container.
 
-    The reward measures behavior: the share of the private cases whose output matches. Two other
-    signals are recorded beside it in metrics.json and kept apart from it. `screen` says whether the
+    The reward measures behavior: the share of the private cases whose output matches. metrics.json
+    also includes review information outside the reward. `screen` says whether the
     submission holds the original compiler's marker or a published build. Such a match stops
-    grading. Matching help text is logged for review without affecting credit. `provenance` is the
-    clean-room decision: the machine the work was done on enforces it (no source of the compiler on
-    it, and an executable its user may run but not read, copy or trace), and app-manifest records,
-    once the user has finished, whether that enforcement still held. A broken enforcement, or a check
-    that could not decide, is an evaluation error and leaves no reward; refused attempts are
-    recorded, never scored.
+    grading. Matching help text is logged for review without affecting credit. `provenance` records
+    the local guard checks after the user finished. A broken or incomplete check leaves no reward.
+    The metrics leave independent authorship to a separate review of the submitted work.
 
     Returns:
         Zero for a completed evaluation, including a failed submission; one for
@@ -1432,8 +1440,7 @@ def main() -> int:
             manifest_notes(SUBMISSION, deploy=True),
             manifest_record(SUBMISSION),
         )
-        # The clean-room provenance decision, before any submitted code runs: an enforcement that was broken, or a
-        # check that could not decide, leaves no reward; an enforced one goes to metrics.json beside the reward.
+        # A broken or incomplete local guard check invalidates grading before any submitted code runs.
         clean_room = provenance(SUBMISSION)
         builds = upstream_builds()
         prefix, owner, limits = sandbox()
@@ -1513,6 +1520,7 @@ def main() -> int:
             metrics.update(
                 screen=screen,
                 provenance=clean_room,
+                authorship="requires separate review of the submitted work",
                 limits=limits,
                 submission=program,
                 host=recorder.host(),

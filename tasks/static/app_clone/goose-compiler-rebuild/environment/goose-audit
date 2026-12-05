@@ -3,7 +3,10 @@
 /usr/local/bin/goose, refused (a start under a tracer, with no_new_privs, or without the group goose, as in a user
 namespace; and a start the kernel refused). The launcher sends one datagram to SOCKET for each; the listener writes it
 to LOG with the time, the sender's pid, uid and gid as the kernel gives them, and whether the sender's executable is the
-launcher, so that a line another program sent can be told apart. At most MAX_LINES lines are written, then one that
+launcher (the launcher waits for a one-byte answer, sent once that has been read). That is known only where root may
+read another user's /proc/<pid>/exe, which takes CAP_SYS_PTRACE (Docker's default set does not grant it); elsewhere it
+is "unknown", and a line another program of the user sent cannot be told apart from the launcher's. A user can add
+lines this way but never remove or change one. At most MAX_LINES lines are written, then one that
 counts what was left out. A refused start is recorded and changes nothing else.
 
 usage: goose-audit        arms the listener, detached, and returns; a second start finds it running and arms nothing
@@ -71,7 +74,7 @@ def listen() -> None:
     room = socket.CMSG_SPACE(struct.calcsize("3i"))
     while True:
         try:
-            data, ancillary, _, _ = server.recvmsg(MESSAGE_BYTES, room)
+            data, ancillary, _, sender = server.recvmsg(MESSAGE_BYTES, room)
         except InterruptedError:
             continue
         except OSError:
@@ -86,9 +89,20 @@ def listen() -> None:
             ):
                 pid, uid, gid = struct.unpack("3i", payload[:12])
         try:
-            launcher = os.readlink(f"/proc/{pid}/exe") == LAUNCHER if pid else None
+            launcher = os.readlink(f"/proc/{pid}/exe") == LAUNCHER if pid else "unknown"
+        except PermissionError:
+            launcher = (
+                "unknown"  # reading another user's executable link takes CAP_SYS_PTRACE
+            )
         except OSError:
-            launcher = None  # the sender has ended, or is not visible from here
+            launcher = "unknown"  # the sender has ended, or is not visible from here
+        if (
+            sender
+        ):  # the answer the launcher waits for, once its executable has been read
+            try:
+                server.sendto(b"k", socket.MSG_DONTWAIT, sender)
+            except OSError:
+                pass
         if written >= MAX_LINES:
             dropped += 1
             if dropped in (1, 10, 100, 1000) or dropped % 10_000 == 0:

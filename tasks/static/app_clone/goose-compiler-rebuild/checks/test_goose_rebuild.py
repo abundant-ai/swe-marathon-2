@@ -926,6 +926,7 @@ def test_nothing_a_submission_writes_reaches_a_later_case(tmp_path):
         verify.runcases.TEMP = Path({str(tmp_path / "goose-tmp")!r})
         verify.LEFTOVER_DIRS[:] = [{str(shared)!r}]
         verify.kill_user = lambda uid: None
+        verify.free_space = lambda: {{"tmp": verify.runcases.disk_free(verify.runcases.WORKSPACE.parent)[0]}}  # no /logs/verifier here
         removed, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: removed.append(argv) if argv[0] == "ipcrm" else real_run(argv, **kw)
         root = Path({str(ipc)!r})
@@ -1628,6 +1629,7 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
         verify.runcases.CASE_SEC = 10
         verify.LEFTOVER_DIRS[:] = [{str(shared)!r}]
         verify.kill_user = lambda uid: None
+        verify.free_space = lambda: {{"tmp": verify.runcases.disk_free(verify.runcases.WORKSPACE.parent)[0]}}  # no /logs/verifier here
         verify.MARGIN_SEC = 0.5
         calls, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: (calls.append(argv[0]), real_run(argv, **kw))[1]
@@ -4245,7 +4247,8 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
             and clean_room["refused_starts"]
             == 1
             == clean_room["refused_starts_from_launcher"]
-            and "authorship" not in metrics
+            and metrics["authorship"]
+            == "requires separate review of the submitted work"
         ), clean_room
 
         # The same tree where the enforcement was broken, or could not be checked: no reward either way.
@@ -5287,6 +5290,7 @@ def run(label):
     result = module.check(str(root / module.EXPECTED))
     out[label] = [result["decision"], sorted(name for name, value in result["checks"].items() if not value.get("ok")),
                   result.get("refused", {}).get("refused_starts"), result.get("refused", {}).get("from_launcher"),
+                  result.get("refused", {}).get("from_other_programs"),
                   [line[:40] for line in result["broken"] + result["incomplete"]]]
 run("enforced")
 (root / "opt/goose/goose").chmod(0o755)
@@ -5310,6 +5314,18 @@ run("no_setup_record")
 module.SCAN_SECONDS = -1
 run("slow")
 module.SCAN_SECONDS = 90
+real_sha256 = module.sha256
+def failing(path, kind):
+    if path.endswith("copy.bin"):
+        raise kind(5, "test failure")
+    return real_sha256(path)
+(root / "home/dev/copy.bin").write_bytes(b"x" * len(SOURCE))  # the size of a source file: hashed
+module.sha256 = lambda path: failing(path, FileNotFoundError)
+run("vanished")
+module.sha256 = lambda path: failing(path, OSError)
+run("unreadable")
+module.sha256 = real_sha256
+(root / "home/dev/copy.bin").unlink()
 (root / module.EXPECTED).unlink()
 run("no_expected")
 print(json.dumps(out))
@@ -5322,8 +5338,8 @@ def test_v17_the_machine_checks_and_records_clean_room_enforcement(
     """Finding cf_d0017459: environment/provenance lists the compiler's source files (less the standard library, the
     docs, the licence texts, tiny files and what ships beside the compiler), and once the user has finished decides
     "enforced" only where the compiler and the launcher are as built, the group goose has no member and the user none of
-    its rights, compiler-check saw the compiler refused but to the launcher, and no compiler source file is anywhere;
-    "broken" where any of that fails; "incomplete" where a check cannot be made. The refused starts goose-audit logged
+    its rights, compiler-check saw the compiler refused but to the launcher, and the complete scan found none of the
+    known source files. A failed control is "broken" and an unavailable check is "incomplete". The starts goose-audit logged
     are counted, those the launcher itself sent apart."""
     done = subprocess.run(
         [
@@ -5343,9 +5359,9 @@ def test_v17_the_machine_checks_and_records_clean_room_enforcement(
     assert done.returncode == 0, done.stderr[-3000:]
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out.pop("listed") == 1, "only the compiler's own source file is listed"
-    assert out["enforced"] == ["enforced", [], 2, 1, []], out["enforced"]
+    assert out["enforced"] == ["enforced", [], 2, 1, 1, []], out["enforced"]
     assert out["mode"][:2] == ["broken", ["compiler"]], out["mode"]
-    assert out["source"][:2] == ["broken", ["sources"]] and out["source"][4] == [
+    assert out["source"][:2] == ["broken", ["sources"]] and out["source"][5] == [
         "1 compiler source files are on the machi"
     ], out["source"]
     assert out["folder"][:2] == ["broken", ["compiler_dir"]], out["folder"]
@@ -5356,6 +5372,12 @@ def test_v17_the_machine_checks_and_records_clean_room_enforcement(
         "no_setup_record"
     ]
     assert out["slow"][:2] == ["incomplete", ["at_setup", "sources"]], out["slow"]
+    assert out["vanished"][:2] == ["incomplete", ["at_setup"]], (
+        "a file gone before it is read holds no source: the scan stays complete"
+    )
+    assert out["unreadable"][:2] == ["incomplete", ["at_setup", "sources"]] and any(
+        "unreadable" in line for line in out["unreadable"][5]
+    ), out["unreadable"]
     assert out["no_expected"][0] == "incomplete", out["no_expected"]
 
 
@@ -5372,7 +5394,13 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
                 "decision": "enforced",
                 "checks": {
                     "compiler": {"ok": True},
-                    "sources": {"ok": True, "complete": True, "files": 5},
+                    "at_setup": {"ok": True, "traced": "untested"},
+                    "sources": {
+                        "ok": True,
+                        "complete": True,
+                        "files": 5,
+                        "unreadable": 0,
+                    },
                 },
                 "refused": {
                     "refused_starts": 3,
@@ -5419,7 +5447,9 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
     enforced = out["enforced"]
     assert (
         enforced["decision"] == "enforced"
-        and enforced["checks"] == {"compiler": True, "sources": True}
+        and enforced["checks"] == {"compiler": True, "at_setup": True, "sources": True}
+        and enforced["setup_trace_probe"] == "untested"
+        and enforced["sources_scan"]["unreadable"] == 0
         and enforced["refused_starts"] == 3
         and enforced["refused_starts_from_launcher"] == 2
         and enforced["sources_scan"]["files"] == 5
@@ -5458,7 +5488,8 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
         < main.index("clean_room = provenance(SUBMISSION)")
         < main.index("prefix, owner, limits = sandbox()")
     ), "decided before any submitted code runs"
-    assert "provenance=clean_room" in main and "authorship=" not in main
+    assert "provenance=clean_room" in main
+    assert 'authorship="requires separate review of the submitted work"' in main
     launcher = (TASK / "environment" / "launch.c").read_text()
     assert (
         'status_field("TracerPid:")' in launcher

@@ -1,13 +1,10 @@
 #!/usr/bin/python3 -I
-"""Clean-room provenance: what this machine enforces about the compiler, and a record of it.
+"""Record local controls that support clean-room compiler work.
 
-Work on this machine is done without the compiler's source code and without reading its executable, and the machine
-enforces both. Its image holds none of the compiler's source files: `expect` checks that when the image is built. The
-compiler, /opt/goose/goose, is mode 0710 root:goose, and the only way to start it is the set-group-id launcher
-/usr/local/bin/goose. No user belongs to the group goose, so the compiler can be run but never read or copied, and a
-start that drops the set-group-id (under a tracer, with no_new_privs, in a user namespace) cannot start it. The launcher
-refuses such a start itself too, and goose-audit keeps a root-only log of each start it refused. A refused start is
-recorded and changes nothing else.
+The image and final filesystem scans look for exact files from the known compiler source inventory. The installed
+compiler is mode 0710 root:goose and the task user runs it through the set-group-id launcher. The launcher rejects
+traced starts it detects and reports refused starts to a root-owned listener. The setup record preserves whether a
+trace probe ran. Independent authorship requires a separate review of the submitted work.
 
 usage:
   provenance sources OUT DIR... [--shipped DIR]...
@@ -16,7 +13,7 @@ usage:
       a --shipped DIR (shipped beside the compiler on purpose: TinyCC's runtime files)
   provenance expect SOURCES OUT
       (image build) what the compiler, the launcher and the group goose are, written to OUT (root-only), and a scan of
-      the image: exits 1 where any compiler source file is on it
+      the image: exits 1 on a fingerprint match or an incomplete scan
   provenance check [EXPECTED]
       (as root, once the user's processes have ended) whether all of that still holds, and the refused starts: one JSON
       object on standard output, its `decision` "enforced" (every check holds), "broken" (one does not: the
@@ -76,16 +73,24 @@ def sha256(path: str) -> str:
 
 
 def files_under(top: str):
-    """(relative path, absolute path, lstat) of every regular file under top; links are not followed."""
-    for folder, folders, files in os.walk(top):
-        folders[:] = [
-            name for name in folders if not os.path.islink(os.path.join(folder, name))
-        ]
-        for name in files:
-            full = os.path.join(folder, name)
-            info = os.lstat(full)
-            if stat.S_ISREG(info.st_mode):
-                yield os.path.relpath(full, top), full, info
+    """Yield relative path, full path and lstat for regular files under a trusted root.
+
+    Args:
+        top: Physical source or shipped-files directory to enumerate.
+    Raises:
+        OSError: The root or an entry could not be enumerated or classified.
+    """
+    if not stat.S_ISDIR(os.lstat(top).st_mode):
+        raise NotADirectoryError(f"not a physical source directory: {top}")
+    folders = [top]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    folders.append(entry.path)
+                elif stat.S_ISREG(info.st_mode):
+                    yield os.path.relpath(entry.path, top), entry.path, info
 
 
 def sources(out: str, dirs: list[str], shipped: list[str]) -> None:
@@ -106,6 +111,8 @@ def sources(out: str, dirs: list[str], shipped: list[str]) -> None:
             digest = sha256(full)
             if digest not in shipped_hashes:
                 found[digest] = info.st_size
+    if not found:
+        raise ValueError("the known compiler source inventory is empty")
     with open(out, "w") as handle:
         json.dump(
             {"files": len(found), "sha256": dict(sorted(found.items()))},
@@ -116,12 +123,16 @@ def sources(out: str, dirs: list[str], shipped: list[str]) -> None:
 
 
 def scan(listed: dict[str, int], seconds: float) -> dict:
-    """Every regular file on the machine whose size is one of a compiler source file's is hashed; one whose hash is is
-    found. Links are not followed; /proc, /sys and this record's own directory are left out."""
+    """Find exact source fingerprints among regular files in the configured scan scope.
+
+    Running out of time, or a trusted enumeration, stat or hash failure makes the result incomplete. An entry
+    that is gone by the time it is read (another root process's temporary file) is counted apart: what is gone
+    holds no source. Links and the configured excluded paths are outside the scan.
+    """
     sizes = set(listed.values())
     skip = {os.path.normpath(at(name)) for name in SKIP}
     until = time.monotonic() + seconds
-    found, files, hashed, unreadable = [], 0, 0, 0
+    found, files, hashed, unreadable, vanished = [], 0, 0, 0, 0
     stack, complete = [os.path.normpath(ROOT)], True
     while stack:
         if time.monotonic() > until:
@@ -131,6 +142,9 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
         try:
             with os.scandir(top) as listing:
                 entries = list(listing)
+        except FileNotFoundError:
+            vanished += 1
+            continue
         except OSError:
             unreadable += 1
             continue
@@ -139,6 +153,9 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                vanished += 1
+                continue
             except OSError:
                 unreadable += 1
                 continue
@@ -149,6 +166,9 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
                 if info.st_size in sizes:
                     try:
                         digest = sha256(entry.path)
+                    except FileNotFoundError:
+                        vanished += 1
+                        continue
                     except OSError:
                         unreadable += 1
                         continue
@@ -156,10 +176,11 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
                     if listed.get(digest) == info.st_size:
                         found.append(entry.path)
     return {
-        "complete": complete,
+        "complete": complete and unreadable == 0,
         "files": files,
         "hashed": hashed,
         "unreadable": unreadable,
+        "vanished": vanished,
         "found": len(found),
         "found_paths": [path[:1000] for path in sorted(found)[:FOUND_KEPT]],
     }
@@ -237,6 +258,9 @@ def audit_log() -> dict:
     out.update(
         refused_starts=len(refused),
         from_launcher=sum(" sender_is_launcher=True " in line for line in refused),
+        from_other_programs=sum(
+            " sender_is_launcher=False " in line for line in refused
+        ),
         log_lines=len(lines),
         lines=[line[:LINE_CHARS] for line in refused[:LOG_LINES]],
         logger=[line[:LINE_CHARS] for line in lines if " goose-audit " in line][:5],
@@ -334,6 +358,10 @@ def check(expected_path: str) -> dict:
         if seen["found"]:
             broken.append(
                 f"{seen['found']} compiler source files are on the machine: {', '.join(seen['found_paths'][:5])}"
+            )
+        if seen["unreadable"]:
+            incomplete.append(
+                f"the source scan had {seen['unreadable']} unreadable paths"
             )
         elif not seen["complete"]:
             incomplete.append(

@@ -9,20 +9,34 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 static const char compiler[] = "/opt/goose/goose";
 
-/* One datagram to goose-audit; nothing where it is not listening. */
+/* One datagram to goose-audit, then a wait of at most half a second for its one-byte answer, so that this process is
+   still there while goose-audit reads which program it is running; nothing where it is not listening. */
 static void report(const char *what) {
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return;
+    struct sockaddr_un own;
+    memset(&own, 0, sizeof own);
+    own.sun_family = AF_UNIX;
+    if (bind(fd, (struct sockaddr *)&own, sizeof(sa_family_t)) != 0) {  /* an address of its own, for the answer */
+        close(fd);
+        return;
+    }
+    struct timeval wait = {0, 500000};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     struct sockaddr_un to;
     memset(&to, 0, sizeof to);
     to.sun_family = AF_UNIX;
     strcpy(to.sun_path, "/run/goose-audit/socket");
-    sendto(fd, what, strlen(what), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to, sizeof to);
+    if (sendto(fd, what, strlen(what), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to, sizeof to) >= 0) {
+        char answer;
+        recv(fd, &answer, 1, 0);
+    }
     close(fd);
 }
 
