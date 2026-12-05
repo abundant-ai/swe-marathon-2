@@ -2679,3 +2679,24 @@ plasticity (CPU, one seed; plasticity / retention / score):
   With two classes per task from the start, learned features have nothing
   to beat random ones with.
 - Trials 84 (deepseek, version 19) and 78 (deepseek, version 18) running.
+
+### 2026-12-05 (seventy-first entry)
+
+The author chose a larger first task, so that learned features have
+something to beat random ones with (trials 77 and 83 won without training a
+shared network). Work in progress; `instruction.md` and the resources README
+hold the placeholders `P_FIRST`, `P_LAST` and `P_EARLIER` until plain Adam
+has been measured.
+
+- `StreamConfig.first_task_classes`: the first task of a class-incremental
+  stream has that many classes; its length and its number of distinct images
+  grow in the same proportion (`streams.py` `class_counts`,
+  `first_task_scale`). New local check.
+- Development and hidden streams: 20 classes first, then two per task for 40
+  tasks (41 tasks, about 78,000 batches as before). On the development
+  stream the first task is 18,359 batches from 4,000 images; retention is
+  read at four points, over 9, 19, 20 and 20 earlier tasks.
+- Reference: `warmup_batches` 300 -> 8000, so the extractor trains on the
+  20-class task before it is frozen and the class statistics of those
+  classes are collected in the rest of that task.
+- Baselines and the reference are being measured on CPU.

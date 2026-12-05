@@ -153,6 +153,27 @@ def test_class_pattern_cycles_and_single_class_tasks_are_not_measured(
     assert stream.n_outputs == 9
 
 
+def test_a_larger_first_task_is_longer_in_proportion(patterns: Dataset) -> None:
+    """A first task with more classes gets as many images and passes per class."""
+    stream = build_stream(
+        config(
+            "class_incremental",
+            n_tasks=4,
+            class_pattern=(2,),
+            first_task_classes=4,
+            images_per_task=64,
+            length_jitter=0.0,
+        ),
+        patterns,
+    )
+    sizes = [int((task.label_map >= 0).sum()) for task in stream.tasks]
+    assert sizes == [4, 2, 2, 2]
+    lengths = [task.end_example - task.first_example for task in stream.tasks]
+    assert lengths[0] == 2 * lengths[1] == 2 * lengths[3]
+    assert len(stream._pool(0)) == 2 * len(stream._pool(1)) == 128
+    assert sorted(set(stream.batch(0)[1].tolist())) == [0, 1, 2, 3]
+
+
 def test_current_task_accuracy_is_read_from_saved_networks(
     patterns: Dataset, tmp_path: Path
 ) -> None:

@@ -72,6 +72,11 @@ class StreamConfig:
             classes drawn per task for "label_reassignment"; ignored otherwise.
         class_pattern: For "class_incremental", the number of new classes in
             successive tasks, repeated in a cycle; overrides classes_per_task.
+        first_task_classes: For "class_incremental", the number of classes in
+            the first task when it is larger than the others; zero leaves the
+            first task to class_pattern. The first task's length and its
+            number of distinct images grow in the same proportion, so every
+            class gets the same number of images and passes.
         images_per_task: Number of distinct training images a task draws
             from; examples_per_task above this means several passes. Zero
             means every image of the task's classes.
@@ -96,6 +101,7 @@ class StreamConfig:
     length_jitter: float = 0.3
     classes_per_task: int = 2
     class_pattern: tuple[int, ...] = ()
+    first_task_classes: int = 0
     images_per_task: int = 0
     conv_kernel: int = 3
     n_outputs: int = 0
@@ -148,6 +154,23 @@ def load_dataset(path: Path) -> Dataset:
         )
 
 
+def class_counts(config: StreamConfig) -> list[int]:
+    """Return the number of new classes in each task of a class-incremental stream."""
+    pattern = config.class_pattern or (config.classes_per_task,)
+    sizes = [pattern[task % len(pattern)] for task in range(config.n_tasks)]
+    if config.first_task_classes:
+        sizes[0] = config.first_task_classes
+    return sizes
+
+
+def first_task_scale(config: StreamConfig) -> float:
+    """Return how many times larger the first task is than a regular one."""
+    if config.kind != "class_incremental" or not config.first_task_classes:
+        return 1.0
+    pattern = config.class_pattern or (config.classes_per_task,)
+    return config.first_task_classes / pattern[0]
+
+
 def task_lengths(config: StreamConfig) -> np.ndarray:
     """Draw the number of training examples in each task.
 
@@ -156,13 +179,15 @@ def task_lengths(config: StreamConfig) -> np.ndarray:
 
     Returns:
         One length per task, each at least one batch long, drawn uniformly
-        within length_jitter of examples_per_task.
+        within length_jitter of examples_per_task; a larger first task is
+        longer in proportion to its classes.
     """
     rng = np.random.default_rng([config.seed, 1])
     low = config.examples_per_task * (1 - config.length_jitter)
     high = config.examples_per_task * (1 + config.length_jitter)
-    lengths = rng.uniform(low, high, size=config.n_tasks).round().astype(np.int64)
-    return np.maximum(lengths, config.batch_size)
+    lengths = rng.uniform(low, high, size=config.n_tasks)
+    lengths[0] *= first_task_scale(config)
+    return np.maximum(lengths.round().astype(np.int64), config.batch_size)
 
 
 def task_label_maps(config: StreamConfig, n_classes: int) -> tuple[np.ndarray, int]:
@@ -190,8 +215,7 @@ def task_label_maps(config: StreamConfig, n_classes: int) -> tuple[np.ndarray, i
         needed = config.n_outputs or n_classes
         maps[:] = 0
     elif config.kind == "class_incremental":
-        pattern = config.class_pattern or (config.classes_per_task,)
-        sizes = [pattern[task % len(pattern)] for task in range(config.n_tasks)]
+        sizes = class_counts(config)
         needed = sum(sizes)
         if needed > n_classes:
             raise ValueError("Not enough classes for a class-incremental stream")
@@ -279,6 +303,8 @@ class Stream:
         task = self.tasks[task_index]
         pool = np.flatnonzero(task.label_map[self.dataset.train_y] >= 0)
         limit = self.config.images_per_task
+        if task_index == 0:
+            limit = round(limit * first_task_scale(self.config))
         if not limit or limit >= len(pool):
             return pool
         key = [7] if self.config.kind == "random_label" else [7, task_index]

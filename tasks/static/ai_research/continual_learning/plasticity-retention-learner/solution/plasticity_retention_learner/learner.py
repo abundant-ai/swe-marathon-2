@@ -39,7 +39,7 @@ class Settings:
     activation: str = "silu"
     normalization: str = "layer"
     learning_rate: float = 1e-3
-    warmup_batches: int = 300
+    warmup_batches: int = 8000
     pull_strength: float = 1e-4
     replay_batch: int = 96
     minimum_count: int = 16
