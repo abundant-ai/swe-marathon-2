@@ -2739,3 +2739,12 @@ retention / score; retention at the four reads):
   The uploaded bundle carries the reference report as it was before this
   entry's rewrite; the reference learner itself is unchanged since upload.
 - Trials 78 and 84 (deepseek, versions 18 and 19) still running.
+
+### 2026-12-05 (seventy-fourth entry)
+
+- Oracle trial 87 on version 20 (Modal): every check passed, 55 minutes,
+  reward 0.362. Hidden streams (plasticity / retention / score / learner
+  seconds): 0.672 / 0.211 / 0.377 / 560; 0.673 / 0.207 / 0.373 / 570;
+  0.709 / 0.161 / 0.338 / 557.
+- Agent trials 88 (codex) and 89 (deepseek) on version 20 started 17:27
+  UTC. Trials 84 and 78 (deepseek, versions 19 and 18) still running.
