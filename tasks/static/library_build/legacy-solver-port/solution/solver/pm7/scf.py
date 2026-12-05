@@ -153,6 +153,14 @@ def _density(c, nocc, occ):
     return occ * (cc @ cc.T)
 
 
+def _density_open(c, nclose, nopen, fract):
+    """RHF density with half-filled levels (DENSIT): 2 electrons in each of the first nclose levels and
+    fract electrons in each of the levels nclose+1 .. nopen."""
+    cc = c[:, :nclose]
+    co = c[:, nclose:nopen]
+    return 2.0 * (cc @ cc.T) + fract * (co @ co.T)
+
+
 def run_scf(
     ham,
     el,
@@ -175,6 +183,13 @@ def run_scf(
     enuclr = ham.enuclr
     uhf = el.uhf
     nclose, nopen, nalpha, nbeta = el.nclose, el.nopen, el.nalpha, el.nbeta
+    halfe = getattr(
+        el, "halfe", False
+    )  # half-filled levels in an RHF system (iter.F90 "halfe")
+    ci_job = getattr(
+        el, "has_ci", False
+    )  # the keyword C.I. is present ("ci" of iter.F90)
+    fract = getattr(el, "fract", 0.0)
     ihomo = max(1, nclose + nalpha)
     ihomob = max(1, nclose + nbeta)
     na2el = nclose
@@ -264,6 +279,8 @@ def run_scf(
     if last:
         st.newdg = False
     gs = not force
+    if gs:
+        gs = not halfe and not ci_job
     selcon = scfcrt
     if gs:
         selcon = min(min(scfcrt * 100.0, 0.1), max(scfcrt * gnorm**3, scfcrt))
@@ -310,7 +327,7 @@ def run_scf(
             # ---- Fock matrix (one-electron part, with level shift)
             if abs(shift) > 1.0e-10 and bshift != 0.0:
                 if niter > 1:
-                    if newdg:
+                    if newdg and not halfe:
                         if diff > 0.0:
                             shift = 1.0
                             if diff > 1:
@@ -383,6 +400,8 @@ def run_scf(
         else:
             ee = ee * 2.0
         scorr = 0.0
+        if not uhf and bshift != 0.0:
+            scorr = shift * (nopen - nclose) * enrgy * 0.25 * (fract * (2.0 - fract))
         escf = (ee + enuclr) * enrgy + atheat + scorr
         rebuild = False
         diff = escf - eold
@@ -402,7 +421,7 @@ def run_scf(
             rebuild = True
             continue
         # ---- limscf: fast exit when the energy is consistently below/above the best so far
-        if limscf and emin != 0.0:
+        if limscf and emin != 0.0 and not (ci_job or halfe):
             exit_now = False
             if escf < emin:
                 iemax = 0
@@ -443,6 +462,8 @@ def run_scf(
         # ---- diagonalise, new density
         eigs, c = _diag(fa)
         pnew = _density(c, na2el if not uhf else nalpha, 2.0 if not uhf else 1.0)
+        if halfe:
+            pnew = _density_open(c, na2el, na1el, fract)
         if not uhf:
             pl = _cnvg(pnew, pold, pold2, niter, rhfuhf)
             p = pnew
@@ -467,7 +488,7 @@ def run_scf(
         ee = ee + _helect(pb, h, fb)
     else:
         ee = ee * 2.0
-    if full_exit_diag and (st.nscf == 0 or last):
+    if full_exit_diag and (st.nscf == 0 or last or ci_job or halfe):
         eigs, c = _diag(fa)
         if uhf:
             eigb, cb = _diag(fb)

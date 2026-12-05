@@ -195,6 +195,117 @@ def test_d_area_has_its_own_tolerances(tmp_path):
     assert verify_core.DOPT["geometry"] == verify_core.OPT["geometry"]
 
 
+CI_ANSWER = {
+    **ANSWER,
+    "state_energy": 0.5,
+    "excitation_energy": 1.5,
+    "state_energies": [0.0, 1.5, 3.2],
+    "state_multiplicities": [1, 3, 1],
+    "n_configurations": 9,
+}
+
+
+def _ci_area_score(tmp_path, change):
+    """Score of area 8 (kind ci) for a solver that returns the reference after `change` (python statements on the dict v)."""
+    refs = tmp_path / "refs"
+    for step in range(
+        1, 9
+    ):  # areas 1..7 are plain single points that the solver answers exactly
+        name = "cicase" if step == 8 else f"plain{step}"
+        d = refs / f"step{step}" / "hidden" / name
+        d.mkdir(parents=True)
+        answer = CI_ANSWER if step == 8 else ANSWER
+        (d / f"{name}.mop").write_text(
+            f"PM7 1SCF\n{name}\nanswer: {json.dumps(answer)}\n"
+        )
+        kind = "ci" if step == 8 else "sp"
+        (d / f"{name}.json").write_text(json.dumps({"kind": kind, **answer}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        GOOD.replace(
+            "json.dump(v,", f"if 'cicase' in sys.argv[1]:\n    {change}\njson.dump(v,"
+        )
+    )
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        ["--step", "8", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+    )
+    return json.loads(out.read_text())["step8_score"]
+
+
+def test_ci_area_compares_the_spectrum_and_the_integers(tmp_path):
+    assert _ci_area_score(tmp_path / "a", "pass") == 1.0
+    # the heat limit is 2e-3, the limit on the energies 5e-4 eV (inclusive)
+    assert _ci_area_score(tmp_path / "b", "v['heat_of_formation'] += 1.5e-3") == 1.0
+    assert _ci_area_score(tmp_path / "c", "v['heat_of_formation'] += 2.5e-3") == 0.0
+    assert _ci_area_score(tmp_path / "d", "v['state_energies'][2] += 5e-4") == 1.0
+    assert _ci_area_score(tmp_path / "e", "v['state_energies'][2] += 5.1e-4") == 0.0
+    assert _ci_area_score(tmp_path / "f", "v['excitation_energy'] += 6e-4") == 0.0
+    # multiplicities and the number of configurations have to be equal
+    assert _ci_area_score(tmp_path / "g", "v['state_multiplicities'][1] = 1") == 0.0
+    assert _ci_area_score(tmp_path / "h", "v['n_configurations'] = 10") == 0.0
+    # a solver without C.I. support does not write the fields at all
+    assert _ci_area_score(tmp_path / "i", "del v['state_energies']") == 0.0
+    assert (
+        _ci_area_score(tmp_path / "j", "v['state_multiplicities'] = [1.0, 3.0, 'x']")
+        == 0.0
+    )
+    assert verify_core.CI["state_multiplicities"] == 0
+
+
+POPT_ANSWER = {
+    "heat_of_formation": -100.0,
+    "optimized_geometry": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+}
+
+
+def _popt_area_score(tmp_path, change):
+    """Score of area 9 (kind popt) for a solver that returns the reference after `change` (python statements on v)."""
+    refs = tmp_path / "refs"
+    for step in range(1, 10):  # areas 1..8 are plain single points answered exactly
+        name = "poptcase" if step == 9 else f"plain{step}"
+        d = refs / f"step{step}" / "hidden" / name
+        d.mkdir(parents=True)
+        answer = POPT_ANSWER if step == 9 else ANSWER
+        (d / f"{name}.mop").write_text(
+            f"PM7 CYCLES=3\n{name}\nanswer: {json.dumps(answer)}\n"
+        )
+        kind = "popt" if step == 9 else "sp"
+        (d / f"{name}.json").write_text(json.dumps({"kind": kind, **answer}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        GOOD.replace(
+            "json.dump(v,", f"if 'poptcase' in sys.argv[1]:\n    {change}\njson.dump(v,"
+        )
+    )
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        ["--step", "9", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+    )
+    return json.loads(out.read_text())["step9_score"]
+
+
+def test_popt_area_compares_the_heat_and_the_distances(tmp_path):
+    assert _popt_area_score(tmp_path / "a", "pass") == 1.0
+    # heat limit 0.5 kcal/mol, inclusive
+    assert _popt_area_score(tmp_path / "b", "v['heat_of_formation'] += 0.5") == 1.0
+    assert _popt_area_score(tmp_path / "c", "v['heat_of_formation'] += 0.6") == 0.0
+    # distances 3e-3 A, inclusive: moving atom 2 along x changes the distances to atoms 1 and 3 by at most that much
+    shift = "v['optimized_geometry'][3] += {}"
+    assert _popt_area_score(tmp_path / "d", shift.format("3e-3")) == 1.0
+    assert _popt_area_score(tmp_path / "e", shift.format("3.1e-3")) == 0.0
+    # a rotation of the whole geometry does not matter (distances are compared)
+    rot = "g = v['optimized_geometry']; v['optimized_geometry'] = [g[i // 3 * 3 + (i % 3 + 1) % 3] for i in range(9)]"
+    assert _popt_area_score(tmp_path / "f", rot) == 1.0
+    # the geometry is a flat list of numbers and has to be there
+    assert _popt_area_score(tmp_path / "g", "del v['optimized_geometry']") == 0.0
+    nested = "v['optimized_geometry'] = [v['optimized_geometry'][0:3], v['optimized_geometry'][3:6], v['optimized_geometry'][6:9]]"
+    assert _popt_area_score(tmp_path / "h", nested) == 0.0
+    assert verify_core.TIMEOUT["popt"] == 1800
+
+
 def with_output(heat="v['heat_of_formation']", extra=""):
     return GOOD.replace(
         "json.dump(v,", f"v['heat_of_formation'] = {heat}\n{extra}json.dump(v,"

@@ -7,5 +7,5 @@ WORKDIR /workspace
 # MOPAC 23.2.5 source (openmopac/mopac, Apache-2.0, commit 5bbea09). No MOPAC binary and no Fortran compiler in this image.
 COPY mopac-src /workspace/mopac-src
 RUN mkdir -p /workspace/solver
-# Example inputs with reference outputs (named after the area they belong to; FORCE examples are force_*).
+# Example inputs with reference outputs (named after the area they belong to; FORCE examples are force_*, d-element examples d_*, configuration-interaction examples ci_*).
 COPY examples /workspace/examples

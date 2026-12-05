@@ -9,8 +9,11 @@ REFS layout (private, made with the original MOPAC, never shipped to the solver)
   REFS/step4/...                                            format references (kind = fmt)
   REFS/step5/, step6/                                       COSMO references (kind = cosmo | cosmograd)
   REFS/step7/...                                            elements with d orbitals (kind = dsp | dopt)
-Area N scores the areas 1..N (named step1..step7 in the references: PM7 points and optimization, FORCE, protein scale,
-input formats, COSMO, COSMO gradients, elements with d orbitals). Only hidden cases count toward the reward; the denominator of each area is its
+  REFS/step8/...                                            configuration interaction and excited states (kind = ci)
+  REFS/step9/...                                            protein optimization with a fixed number of cycles (kind = popt)
+Area N scores the areas 1..N (named step1..step9 in the references: PM7 points and optimization, FORCE, protein scale,
+input formats, COSMO, COSMO gradients, elements with d orbitals, configuration interaction, protein optimization with a
+fixed number of cycles). Only hidden cases count toward the reward; the denominator of each area is its
 number of hidden cases (fixed, no matter how many jobs crash). Visible cases are reported only. Reward mode `pooled`:
 hidden cases passed over all hidden cases; `mean`: the mean of the per-area scores, so that an area with few cases
 (protein scale: 5) weighs as much as one with many (input formats: 75).
@@ -69,6 +72,27 @@ DSP = {
     "dipole": 1e-3,
 }
 DOPT = dict(OPT)
+# Configuration interaction and excited states (area 8): single points with C.I.=, OPEN(m,n), EXCI or BIRAD. The original's
+# own value moves by up to CI_SPREAD (see scripts/make_step8.py) when the input is only rotated; the limits are set from that.
+# The multiplicities and the number of configurations are integers and must be equal.
+CI = {
+    "heat_of_formation": 2e-3,
+    "atom_charges": 5e-4,
+    "ionization_potential": 5e-4,
+    "dipole": 2e-3,
+    "state_energy": 5e-4,
+    "excitation_energy": 5e-4,
+    "state_energies": 5e-4,
+    "state_multiplicities": 0,
+    "n_configurations": 0,
+}
+# Protein geometry optimization with a fixed number of cycles (area 9): the original's own result moves when the input is only
+# rotated and translated (its SCF stops early far from a minimum and the optimizer amplifies the stop error through the first
+# quasi-Newton step). scripts/make_step9.py keeps a case only if, for its n, the heat moves by less than half of the limit
+# (0.5 kcal/mol) and every interatomic distance by less than half of the limit (3e-3 A) between the input and rotated copies
+# or a run with one thread; the kept cases move by up to 0.23 kcal/mol and 1.2e-3 A. More than two thirds of the 240 windows of
+# bacteriorhodopsin that were tried move by more than 1e-2 A and are not used (scripts/refs_excluded/step9_candidates.txt).
+POPT = {"heat_of_formation": 0.5, "geometry": 3e-3}
 # The solver is the candidate's code: when the verifier runs as root it is executed as this unprivileged user, so it
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
@@ -85,6 +109,8 @@ TIMEOUT = {
     "cosmograd": 900,
     "dsp": 900,
     "dopt": 900,
+    "ci": 900,
+    "popt": 1800,
 }
 
 
@@ -143,6 +169,10 @@ def tolerances(ref):
         return DSP
     if k == "dopt":
         return DOPT
+    if k == "ci":
+        return CI
+    if k == "popt":
+        return POPT
     if k == "cosmo":
         return COSMO
     if k == "cosmograd":
@@ -195,8 +225,19 @@ def check_schema(got, fields):
         "zero_point_energy",
         "area",
         "volume",
+        "state_energy",
+        "excitation_energy",
+        "n_configurations",
     )
-    flat = ("gradients", "atom_charges", "optimized_geometry", "frequencies", "dipole")
+    flat = (
+        "gradients",
+        "atom_charges",
+        "optimized_geometry",
+        "frequencies",
+        "dipole",
+        "state_energies",
+        "state_multiplicities",
+    )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
             raise ValueError(k)

@@ -46,6 +46,7 @@ class Job:
     rsolv: float = None
     nspa: int = None
     disex: float = None
+    ci: dict = None  # configuration-interaction / half-electron request (ci.parse_ci), None: plain SCF
 
     @property
     def z(self):
@@ -78,6 +79,7 @@ def parse_keywords(line):
     job["gnorm"] = float(m.group(1)) if m else 1.0
     job["rhf"] = " RHF " in kw
     job["force"] = " FORCE " in kw
+    job["ci"] = parse_ci_keywords(kw)
     job["nosym"] = " NOSYM" in kw
     for key, name in (
         ("eps", "EPS"),
@@ -88,6 +90,46 @@ def parse_keywords(line):
         m = re.search(r" " + name + r"=([-+0-9.eEdD]+)", kw)
         job[key] = float(m.group(1).replace("D", "E")) if m else None
     return job
+
+
+def parse_ci_keywords(kw):
+    """Keywords that switch on the RHF half-electron / configuration-interaction path (moldat, meci), or None.
+
+    kw is the upper-cased keyword line with a blank on both sides."""
+    has_ci = " C.I." in kw
+    m_open = re.search(r"OPEN\((\d+),(\d+)\)", kw)
+    exci = " EXCI" in kw
+    birad = " BIRAD" in kw
+    if not (has_ci or m_open or exci or birad or " RHF " in kw):
+        return None
+    spec = {
+        "ci": has_ci,
+        "exci": exci,
+        "birad": birad,
+        "open": (int(m_open.group(1)), int(m_open.group(2))) if m_open else None,
+        "nmos": None,
+        "ndoubl": None,
+        "root": 2 if exci else 1,
+        "geook": " GEO-OK" in kw,
+        "rhf": True,
+    }
+    m = re.search(r"C\.I\.=\((\d+),(\d+)\)", kw)
+    if m:
+        spec["nmos"], spec["ndoubl"] = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.search(r"C\.I\.=(\d+)", kw)
+        if m:
+            spec["nmos"] = int(m.group(1))
+    m = re.search(r" ROOT=(\d+)", kw)
+    if m:
+        spec["root"] = int(m.group(1))
+    spec["smult"] = -1
+    if " SING" in kw or exci or birad:
+        spec["smult"] = 1
+    for name, v in (("DOUB", 2), ("TRIP", 3), ("QUAR", 4), ("QUIN", 5), ("SEXT", 6)):
+        if " " + name in kw:
+            spec["smult"] = v
+    return spec
 
 
 def mopac_number(tok):
@@ -180,6 +222,7 @@ def read_mop(path):
         rsolv=k["rsolv"],
         nspa=None if k["nspa"] is None else int(round(k["nspa"])),
         disex=k["disex"],
+        ci=k["ci"],
     )
     for z in job.z:
         if z not in SUPPORTED:
@@ -188,9 +231,14 @@ def read_mop(path):
 
 
 class Electrons:
-    """Electron counting (moldat): nelecs, nclose, nalpha, nbeta, pdiag."""
+    """Electron counting (moldat): nelecs, nclose, nalpha, nbeta, pdiag.
 
-    def __init__(self, z, charge, uhf, msdel):
+    With ``ci`` (the dict of ``parse_ci_keywords``) the system is a restricted (RHF) one with half-filled levels:
+    ``OPEN(m,n)``, a radical with an odd number of electrons, ``EXCI`` / ``BIRAD`` or a configuration interaction.
+    Then ``nclose`` doubly occupied levels are followed by ``nopen - nclose`` levels that hold ``fract`` electrons
+    each (MOPAC's variable names: ``nopen`` counts the closed levels too)."""
+
+    def __init__(self, z, charge, uhf, msdel, ci=None):
         self.z = list(z)
         self.charge = charge
         self.natorb = [ELEMENTS[zz].natorb for zz in z]
@@ -198,25 +246,65 @@ class Electrons:
         elecs = -charge + sum(ELEMENTS[zz].tore for zz in z)
         self.nelecs = int(round(max(elecs, 0.0)))
         odd = self.nelecs % 2 != 0
-        if not uhf and (odd or (msdel not in (None, 0))):
+        self.ci = ci
+        self.halfe = False
+        if ci is not None:
+            uhf = False
+        elif not uhf and (odd or (msdel not in (None, 0))):
             # MOPAC would use RHF + half-electron/C.I. for a triplet without UHF; not ported,
             # an unrestricted determinant is used instead (documented in NOTES.md)
             uhf = True
         self.uhf = uhf
         if msdel is None:
-            msdel = 0 if not odd else 1
+            msdel = 0 if (not odd or ci is not None) else 1
         self.msdel = msdel
         if uhf:
             self.nbeta = (self.nelecs - msdel) // 2
             self.nalpha = self.nelecs - self.nbeta
             self.nclose = 0
             self.nopen = 0
+        elif ci is not None:
+            # moldat, RHF branch
+            ielec = nmo = 0
+            if ci["exci"] or ci["birad"]:
+                ielec, nmo = 2, 2
+            elif odd:
+                ielec, nmo = 1, 1
+            if ci["open"] is not None:
+                ielec, nmo = ci["open"]
+            self.nclose = self.nelecs // 2
+            self.nopen = self.nelecs - self.nclose * 2
+            fract = 0.0
+            if ielec != 0:
+                if (self.nelecs % 2 == 0) != (ielec % 2 == 0):
+                    raise ValueError("IMPOSSIBLE NUMBER OF OPEN SHELL ELECTRONS")
+                self.nclose -= ielec // 2
+                self.nopen = nmo
+                if self.nclose + self.nopen > self.norbs or nmo == 0 or self.nclose < 0:
+                    raise ValueError("IMPOSSIBLE OPEN SHELL SPECIFICATION")
+                fract = ielec / nmo
+            self.nopen += self.nclose
+            self.nalpha = 0
+            self.nbeta = 0
+            self.fract = fract
+            # the iterator's own test (iter.F90): half-filled levels with an occupancy strictly between 0 and 2
+            self.halfe = (
+                self.nopen != self.nclose
+                and abs(fract - 2.0) > 1e-20
+                and abs(fract) > 1e-20
+            )
         else:
             self.nclose = self.nelecs // 2
             self.nopen = self.nclose  # nopen = nopen + nclose of moldat (closed shell)
             self.nalpha = 0
             self.nbeta = 0
-        self.fract = 0.0
+        if ci is None or uhf:
+            self.fract = 0.0
+        # a C.I. keyword, or half-filled levels, make the original call MECI after the SCF; otherwise it is a plain
+        # closed-shell job (RHF alone)
+        self.has_ci = bool(ci is not None and ci["ci"])
+        if ci is not None and not (self.has_ci or self.halfe):
+            self.ci = None
         yy = charge / (self.norbs + 1e-10)
         pdiag = np.zeros(self.norbs)
         off = 0

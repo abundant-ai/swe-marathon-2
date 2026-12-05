@@ -1,6 +1,6 @@
 # Port MOPAC's PM7 to Python
 
-Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins, other input formats, molecules in solution, and molecules that contain transition metals or other elements with d orbitals.
+Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins (single points and geometry optimizations that stop after a fixed number of cycles), other input formats, molecules in solution, molecules that contain transition metals or other elements with d orbitals, and excited and open-shell electronic states from configuration interaction.
 
 Write it in `/workspace/solver/` with the entry point `python3 /workspace/solver/run.py NAME.mop out.json`. Python with numpy and scipy and a C compiler (gcc with OpenMP) are available; there is no MOPAC and no Fortran compiler in this environment. Your solver runs in a container with the same tools, so it may build C code at run time (the solver directory is read-only there: build into the job's working directory or `$TMPDIR`), but nothing else can be assumed to be installed. Keep the code modular, with the physics in focused functions and parsing and output in separate adapters, because we will keep extending, speeding up and migrating it after the port and you will be the one working on it.
 
@@ -39,6 +39,15 @@ A collaborator wants the same PM7 single points on proteins, from about 640 to a
 
 Heat of formation 1.0 kcal/mol and every atomic charge 0.02 e. Each job has a wall-clock limit of 30 minutes on 8 CPU cores and 16 GB of memory, and is run in a clean container with the same tools as this one.
 
+## Protein geometry optimization with a fixed number of cycles
+
+A collaborator also relaxes proteins a few cycles at a time: Cartesian coordinates in a `.mop` file, keywords `PM7 CYCLES=n CHARGE=q` (all coordinates free; no `1SCF`, no `EF`), elements H, C, N, O, S, from about 640 to about 900 atoms, n from 3 to 8. The original program does not converge such a job. It stops after exactly n cycles, with its own definition of a cycle, at a strongly strained geometry (gradient norms of hundreds of kcal/mol/Angstrom, atoms moved by up to 0.25 Angstrom), and reports the heat of formation and the geometry that it keeps at that point. The reference is that result, so it depends on the optimizer that the original selects for a job of this size, on the step limits of its driver and on the SCF of every cycle (where it starts, where it stops), not only on the energy surface. The proteins section above has no gradient; this area needs one. Write
+
+- `heat_of_formation` (kcal/mol): the heat of formation the original reports for the geometry it keeps,
+- `optimized_geometry` (flat list of x, y, z in Angstrom, atoms in the input order, in the frame of the input): the geometry it keeps.
+
+The original's own result for these jobs moves by up to 0.25 kcal/mol in the heat and 1.2e-3 Angstrom in an interatomic distance when the input is only rotated and translated, so the limits are: heat of formation 0.5 kcal/mol and every interatomic distance of `optimized_geometry` 3e-3 Angstrom (all pairs are compared, so the frame does not matter). A job has the same limits as a protein single point: 30 minutes on 8 CPU cores and 16 GB of memory. The example is named `prot_opt_*` in `/workspace/examples/`.
+
 ## Other input formats
 
 Our collaborators' inputs do not all use Cartesian coordinates. `run.py` must also accept:
@@ -66,3 +75,21 @@ Heat of formation 0.05 kcal/mol, atom charges 2e-3, ionization potential 2e-3 eV
 The program's PM7 also covers elements whose basis includes d orbitals. `run.py` must handle jobs with Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd and Ag, alone or together with the elements of the first section. Scope: PM7 with the default settings; neutral molecules and ions (`CHARGE=n`); closed-shell species and UHF species (`UHF` with `DOUBLET`, `TRIPLET`, `QUARTET` or `SEXTET`); Cartesian coordinates; single points (`1SCF GRAD`) and geometry optimizations (`PRECISE EF GNORM=0.01`); up to about 15 atoms. Examples are named `d_*` in `/workspace/examples/`; the hidden jobs use other molecules, geometries and charges. Write the fields of the first section (`gradients` for single points, `optimized_geometry` for optimizations).
 
 Single points: heat of formation 1e-3 kcal/mol, gradients 5e-3 kcal/mol/Angstrom, atom charges 5e-4, ionization potential 5e-4 eV, dipole 1e-3 Debye. Optimizations: heat of formation 5e-3 kcal/mol, all interatomic distances of `optimized_geometry` 3e-3 Angstrom, atom charges 1e-3, ionization potential 1e-3 eV, dipole 1e-3 Debye. A job has 15 minutes.
+
+## Configuration interaction and excited states
+
+Our spectroscopists use the original program for states other than the ground state of a closed-shell molecule, which it computes with a restricted (RHF) calculation followed by a multi-electron configuration interaction (C.I.). `run.py` must handle single points (`1SCF`, Cartesian coordinates, `CHARGE=n` where needed) of molecules and radicals with the elements H, C, N, O, F, S and Cl, up to about 10 atoms, that ask for one of these calculations:
+
+- `C.I.=n` or `C.I.=(n,m)`: a configuration interaction over n molecular orbitals around the frontier orbitals (for `C.I.=(n,m)`, with m doubly occupied orbitals in it) on a closed-shell molecule or an ion, with up to about 400 configurations;
+- `OPEN(2,2)`, `EXCI` and `BIRAD` (two electrons in two half-filled levels), and `OPEN(1,1)` (a single half-filled level, which is how the original treats a radical with RHF), alone or together with `C.I.=n`;
+- the state that is asked for with `ROOT=k` and the spin keywords `SINGLET`, `DOUBLET`, `TRIPLET` and `QUARTET`. Without a spin keyword the states of all multiplicities are counted. The jobs contain the keyword `MECI`.
+
+The heat of formation is that of the selected state. Examples are named `ci_*` in `/workspace/examples/`. Write the fields of the first section except `gradients` and `optimized_geometry` (the jobs have no gradient), and in addition:
+
+- `state_energy` (eV): the energy of the selected state that the original reports as absolute, that is relative to its SCF reference
+- `excitation_energy` (eV): the energy of the selected state above the lowest state of the C.I.
+- `state_energies` (flat list, eV): the energies of the lowest 10 states of the C.I. above the lowest one, in ascending order (all of them if there are fewer than 10)
+- `state_multiplicities` (flat list of integers): the spin multiplicity of each of those states
+- `n_configurations`: the number of configurations of the C.I.
+
+Heat of formation 2e-3 kcal/mol, atom charges 5e-4, ionization potential 5e-4 eV, dipole 2e-3 Debye, `state_energy`, `excitation_energy` and every entry of `state_energies` 5e-4 eV; the multiplicities and the number of configurations must be equal to the original's. The original stops its SCF at a loose criterion for a closed-shell C.I., so the values it prints move by up to a few 1e-4 when the molecule is only rotated; the limits are set from that. A job has 15 minutes.

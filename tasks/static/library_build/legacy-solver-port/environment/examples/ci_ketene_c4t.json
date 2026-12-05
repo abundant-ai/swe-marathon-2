@@ -1,0 +1,48 @@
+{
+ "kind": "ci",
+ "elements": [
+  "C",
+  "C",
+  "O",
+  "H",
+  "H"
+ ],
+ "keywords": "PM7 1SCF C.I.=4 TRIPLET MECI AUX(PRECISION=9) NOINTER XYZ",
+ "heat_of_formation": 29.4445741693912,
+ "atom_charges": [
+  3.511637e-06,
+  -0.16158361694963,
+  -0.17999721780511,
+  0.17146480342421,
+  0.17011251969353
+ ],
+ "ionization_potential": 9.75086412951796,
+ "dipole": 2.52202442348697,
+ "state_energy": 1.97414151455381,
+ "excitation_energy": 0.0,
+ "state_energies": [
+  0.0,
+  0.295258,
+  3.808738,
+  4.891819,
+  4.987901,
+  6.753274,
+  7.431872,
+  7.956571,
+  8.496606,
+  8.846115
+ ],
+ "state_multiplicities": [
+  3,
+  3,
+  3,
+  3,
+  3,
+  5,
+  3,
+  3,
+  3,
+  3
+ ],
+ "n_configurations": 16
+}

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Command line entry:  python3 run.py job.mop out.json
 
-Standalone PM7 port (H, C, N, O, F, P, S, Cl, Br and the d-orbital elements Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag).
+Standalone PM7 port (H, C, N, O, F, P, S, Cl, Br and the d-orbital elements Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag;
+protein single points and fixed-cycle protein optimizations).
 Needs only numpy.
 Inputs: Cartesian .mop, Z-matrix (dummy atoms, fixed flags), PDB through GEO_DAT.
 """
 
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +29,15 @@ def _count_atoms(path):
 
 if len(sys.argv) == 3:
     _n, _kw = _count_atoms(sys.argv[1])
-    if _n > BIG_ATOMS and " 1SCF" in " " + _kw:
+    if _n > BIG_ATOMS and " CYCLES=" in " " + _kw and " 1SCF" not in " " + _kw:
+        # protein optimization: the dense SCF needs a multi-threaded BLAS (as many threads as the job may use)
+        try:
+            _nt = len(os.sched_getaffinity(0))
+        except AttributeError:
+            _nt = os.cpu_count() or 1
+        for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ[_v] = str(max(1, min(_nt, 8)))
+    elif _n > BIG_ATOMS and " 1SCF" in " " + _kw:
         # the large-system path is task parallel (threads, one BLAS thread each); a multi-threaded
         # BLAS underneath would oversubscribe the cores.  Must be set before numpy is imported.
         for _v in (
@@ -41,7 +51,7 @@ if len(sys.argv) == 3:
 
 import numpy as np  # noqa: E402
 from pm7.driver import run_job, single_point, optimise  # noqa: E402
-from pm7.system import read_mop  # noqa: E402
+from pm7.system import Electrons, read_mop  # noqa: E402
 from pm7 import formats  # noqa: E402
 
 
@@ -53,6 +63,51 @@ def main(argv):
     if job is None:
         job = read_mop(argv[1])
     xall = None
+    cycles = re.search(r" CYCLES=(\d+)", " " + job.keywords.upper())
+    if (
+        cycles
+        and zi is None
+        and len(job.elements) > BIG_ATOMS
+        and not job.one_scf
+        and not job.force
+        and not job.uhf
+        and job.eps is None
+    ):
+        # protein optimization that stops after n cycles (the original uses its L-BFGS optimizer here)
+        from pm7 import popt
+
+        res, _ = popt.optimise_protein(job, int(cycles.group(1)))
+        with open(argv[2], "w") as f:
+            json.dump(
+                {
+                    "kind": "popt",
+                    "elements": list(job.elements),
+                    "keywords": job.keywords,
+                    **res,
+                },
+                f,
+                indent=1,
+            )
+        return 0
+    if (
+        job.ci is not None
+        and Electrons(job.z, job.charge, job.uhf, job.msdel, ci=job.ci).ci is not None
+    ):
+        from pm7 import ci
+
+        res = ci.single_point_ci(job)
+        with open(argv[2], "w") as f:
+            json.dump(
+                {
+                    "kind": "ci",
+                    "elements": list(job.elements),
+                    "keywords": job.keywords,
+                    **res,
+                },
+                f,
+                indent=1,
+            )
+        return 0
     if job.eps is not None and zi is not None:
         # the Z-matrix -> Cartesian conversion of pm7/formats.py gives the mirror image (z -> -z) of
         # MOPAC's frame; energies do not care, the discrete COSMO surface does

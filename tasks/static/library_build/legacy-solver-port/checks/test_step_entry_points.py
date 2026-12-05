@@ -1,4 +1,4 @@
-"""The single entry point must score all seven areas with the mean reward, and the bundle layout must be single-step."""
+"""The single entry point must score all nine areas with the mean reward, and the bundle layout must be single-step."""
 
 import tomllib
 from pathlib import Path
@@ -6,9 +6,10 @@ from pathlib import Path
 TASK = Path(__file__).resolve().parents[1]
 
 
-def test_entry_point_scores_all_six_areas_with_the_mean_reward():
+def test_entry_point_scores_all_nine_areas_with_the_mean_reward():
     text = (TASK / "tests" / "verify.py").read_text()
-    assert '"--step",\n        "7"' in text
+    assert '"--step",\n        "9"' in text
+    assert '"35,32,5,75,34,34,37,36,6"' in text
     assert '"--reward-mode",\n        "mean"' in text
 
 
@@ -31,11 +32,13 @@ def test_examples_do_not_collide_and_cover_every_area():
         "cosmo_water.mop",
         "cosmo_grad_water.mop",
         "d_sih4.mop",
+        "ci_water_c4.mop",
+        "prot_opt_crambin_1cbn_c6.mop",
     ):
         assert needed in names, needed
 
 
-def test_packager_stages_all_seven_areas():
+def test_packager_stages_all_nine_areas():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
@@ -43,4 +46,4 @@ def test_packager_stages_all_seven_areas():
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.AREAS == 7
+    assert module.AREAS == 9

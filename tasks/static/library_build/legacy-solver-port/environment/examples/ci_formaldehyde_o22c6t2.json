@@ -1,0 +1,46 @@
+{
+ "kind": "ci",
+ "elements": [
+  "C",
+  "O",
+  "H",
+  "H"
+ ],
+ "keywords": "PM7 1SCF OPEN(2,2) C.I.=6 TRIPLET ROOT=2 MECI AUX(PRECISION=9) NOINTER XYZ",
+ "heat_of_formation": 102.982900148519,
+ "atom_charges": [
+  -0.1294515735729,
+  -0.10965461561593,
+  0.12724540785342,
+  0.11186078133541
+ ],
+ "ionization_potential": 3.28822944237806,
+ "dipole": 1.01611731721863,
+ "state_energy": -1.71763128091233,
+ "excitation_energy": 3.35768978265311,
+ "state_energies": [
+  0.0,
+  3.35769,
+  3.490393,
+  4.151328,
+  4.897889,
+  6.694838,
+  6.87871,
+  7.31001,
+  7.705139,
+  8.151939
+ ],
+ "state_multiplicities": [
+  3,
+  3,
+  3,
+  3,
+  3,
+  3,
+  3,
+  3,
+  3,
+  3
+ ],
+ "n_configurations": 225
+}

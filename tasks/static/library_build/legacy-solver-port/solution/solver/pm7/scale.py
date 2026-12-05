@@ -728,8 +728,8 @@ class BigCalc:
 
     # ------------------------------------------------------------------ SCF
     def _pulay(self, hin, hres, P, res, alpha, up, from_up):
-        hin.append(P[up].astype(np.float32))
-        hres.append(res[up].astype(np.float32))
+        hin.append(P[up].astype(self.hdtype))
+        hres.append(res[up].astype(self.hdtype))
         if len(hin) > self.hist:
             hin.pop(0)
             hres.pop(0)
@@ -767,13 +767,19 @@ class BigCalc:
         hist=6,
         kT=0.05,
         max_big=4,
+        stall=None,
+        guess=None,
     ):
         """small_buffer: if given (< buffer), SCF is converged with the cheap partition and the
         large-buffer density enters through a frozen correction Delta = D_big(F) - D_small(F)."""
         alpha = float(os.environ.get("PM7_ALPHA", alpha))
         maxit = int(os.environ.get("PM7_MAXIT", maxit))
         self.hist = hist
-        self.stall_dE = float(os.environ.get("PM7_STALL", "0.03"))
+        # the mixing history is kept in single precision (memory) unless the density is converged tightly
+        self.hdtype = np.float64 if tol < 1e-5 else np.float32
+        self.stall_dE = (
+            float(os.environ.get("PM7_STALL", "0.03")) if stall is None else stall
+        )
         self.deadline = float(os.environ.get("PM7_DEADLINE", "1300"))
         self.pulay_dE = float(os.environ.get("PM7_PDE", "100"))
         self.kt_fac = float(os.environ.get("PM7_KTFAC", "0"))
@@ -784,6 +790,8 @@ class BigCalc:
         nhalf = self.nel / 2.0
         P = np.zeros(self.nnz)
         P[self.diagpos] = self.el.pdiag * 0.5
+        if guess is not None:
+            P = guess
         up = np.nonzero(self.rows_ <= self.indices)[0]
         low = np.nonzero(self.rows_ > self.indices)[0]
         low_src = self.tperm[low]

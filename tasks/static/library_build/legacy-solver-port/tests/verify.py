@@ -1,6 +1,6 @@
-"""Harbor entry point: scores the solver written in the agent container (artifact /workspace/solver) on all seven areas.
+"""Harbor entry point: scores the solver written in the agent container (artifact /workspace/solver) on all nine areas.
 
-The reward is the mean of the seven per-area scores; each area score is the fraction of its hidden cases that pass.
+The reward is the mean of the nine per-area scores; each area score is the fraction of its hidden cases that pass.
 """
 
 import sys
@@ -11,7 +11,7 @@ import verify_core
 verify_core.main(
     [
         "--step",
-        "7",
+        "9",
         "--solver",
         "/workspace/solver",
         "--refs",
@@ -21,6 +21,6 @@ verify_core.main(
         "--reward-mode",
         "mean",
         "--expected-hidden",
-        "35,32,5,75,34,34,37",
+        "35,32,5,75,34,34,37,36,6",
     ]
 )
