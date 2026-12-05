@@ -124,9 +124,20 @@ def random_groups(num_states: int, alias_fraction: float, rng: np.random.Generat
     return groups
 
 
+MAX_FEATURE_DIM = 50_000
+
+
+def default_tiles(budget: int, coords_dim: int, cap: int = 16) -> int:
+    """Largest grid resolution up to ``cap`` with ``resolution ** coords_dim <= budget``."""
+    tiles = cap
+    while tiles > 2 and tiles ** coords_dim > budget:
+        tiles -= 1
+    return tiles
+
+
 def state_action_features(kind: FeatureKind, num_actions: int, terminal: np.ndarray,
                           coords: np.ndarray, rng: np.random.Generator, *,
-                          tilings: int = 8, tiles_per_dim: int = 16, random_dim: int = 32,
+                          tilings: int = 8, tiles_per_dim: int | None = None, random_dim: int = 32,
                           alias_groups: np.ndarray | None = None) -> FeatureMap:
     """Build one of the standard per-action-block feature maps.
 
@@ -139,7 +150,9 @@ def state_action_features(kind: FeatureKind, num_actions: int, terminal: np.ndar
         coords: ``(S, c)`` state coordinates in [0, 1], used by tile coding.
         rng: Source of randomness for tile offsets and random features.
         tilings: Tile coding tilings.
-        tiles_per_dim: Tile coding resolution.
+        tiles_per_dim: Tile coding resolution. By default the largest value up
+            to 16 that keeps the full dimension A × tilings × tiles^c within
+            ``MAX_FEATURE_DIM``.
         random_dim: Dimension of random features (at most 64).
         alias_groups: ``(S,)`` partition for aliased features; required for
             ``"aliased"``.
@@ -154,6 +167,8 @@ def state_action_features(kind: FeatureKind, num_actions: int, terminal: np.ndar
     if kind == "one_hot":
         idx, val, dim = one_hot_state(S)
     elif kind == "tile":
+        if tiles_per_dim is None:
+            tiles_per_dim = default_tiles(MAX_FEATURE_DIM // (num_actions * tilings), coords.shape[1])
         idx, val, dim = tile_state(coords, tilings, tiles_per_dim, rng)
     elif kind == "random":
         if random_dim > 64:

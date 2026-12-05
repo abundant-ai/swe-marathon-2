@@ -1,0 +1,136 @@
+"""Verifier records. Submitted code never imports this module."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+
+class CandidateFailure(Exception):
+    """The submission did not meet a declared requirement."""
+
+
+class EvaluationError(Exception):
+    """Evaluation could not finish; no valid reward may be published."""
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """One requirement's outcome and its measurements.
+
+    Attributes:
+        requirement: Registered check name.
+        status: ``passed``, ``failed``, or ``skipped`` (a prerequisite failed).
+        explanation: Short human-readable reason.
+        metrics: Numeric measurements, including the component score the
+            check contributes, under ``score`` when it has one.
+        details: Per-case records for ``metrics.json``.
+    """
+
+    requirement: str
+    status: Literal["passed", "failed", "skipped"]
+    explanation: str
+    metrics: Mapping[str, float] = field(default_factory=dict)
+    details: Any = None
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """A completed evaluation.
+
+    Attributes:
+        passed: Whether every mandatory condition held.
+        checks: Every registered check's result, in registry order.
+        metrics: Component scores and the reward.
+    """
+
+    passed: bool
+    checks: tuple[CheckResult, ...]
+    metrics: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Resource limits applied to the submission.
+
+    Attributes:
+        memory_bytes: Address-space limit of the learner process.
+        update_seconds_per_kstep: Allowed seconds per thousand transitions in
+            one ``update`` call, before ``slack``.
+        slack: Multiplier on time limits, covering grading-machine variance.
+        min_call_seconds: Floor on any call's time limit.
+        workers: Parallel runs.
+    """
+
+    memory_bytes: int
+    update_seconds_per_kstep: float
+    slack: float
+    min_call_seconds: float
+    workers: int
+
+
+@dataclass(frozen=True)
+class ScoringConfig:
+    """Published reward weights and thresholds (author-only)."""
+
+    weights: Mapping[str, float]
+    judge_weights: Mapping[str, float]
+    parity_tolerance: float
+    parity_floor: float
+    full_credit_log2: float
+    stability_factor: float
+    stability_floor: float
+    tabular_threshold: float
+    control_min_gap: float
+    adversarial_count: int
+    adversarial_budget: int
+
+
+@dataclass
+class VerificationContext:
+    """Trusted paths, inputs, and limits for one evaluation.
+
+    Attributes:
+        app: Submitted workspace, containing ``td_learner/``.
+        library: Directory containing the trusted ``credit_lab`` package.
+        worker: Path of the sandbox worker script.
+        private: Private inputs: ladder and reference results.
+        output: Result directory.
+        scratch: Writable scratch directory for the sandbox.
+        sandbox_user: User the submission runs as, or ``None`` to run as the
+            current user (local development only).
+        limits: Resource limits.
+        scoring: Reward configuration.
+        salt: Per-evaluation random salt for adversarial and probe seeds.
+        quick: Run a reduced subset (author checks only).
+        ladder: Graded cases by check, from ``private/ladder.json``.
+        references: Calibrated reference results by case id.
+        completed: Results of checks already run, by name.
+    """
+
+    app: Path
+    library: Path
+    worker: Path
+    private: Path
+    output: Path
+    scratch: Path
+    sandbox_user: str | None
+    limits: Limits
+    scoring: ScoringConfig
+    salt: int
+    quick: bool = False
+    ladder: dict[str, Any] = field(default_factory=dict)
+    references: dict[str, Any] = field(default_factory=dict)
+    completed: dict[str, CheckResult] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RegisteredCheck:
+    """A requirement check and the checks it depends on."""
+
+    name: str
+    run: Callable[[VerificationContext], CheckResult]
+    prerequisites: tuple[str, ...] = ()
+    mandatory: bool = False

@@ -1,0 +1,75 @@
+"""Verifier entry point: build the context, run the checks, write the report.
+
+Exit status 0 means a valid reward was written. Any evaluation error exits
+with status 2 and leaves no reward file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import secrets
+import sys
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and run the evaluation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, default=Path("/app"))
+    parser.add_argument("--library", type=Path, required=True, help="directory containing trusted credit_lab")
+    parser.add_argument("--worker", type=Path, default=HERE / "verifier" / "worker.py",
+                        help="worker script readable by the sandbox user")
+    parser.add_argument("--private", type=Path, default=HERE / "private")
+    parser.add_argument("--output", type=Path, default=Path("/logs/verifier"))
+    parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--sandbox-user", default="nobody", help="'' runs the learner as the current user")
+    parser.add_argument("--salt", type=int, default=None)
+    parser.add_argument("--quick", action="store_true", help="skip the fresh counterexample screen")
+    args = parser.parse_args(argv)
+    sys.path[:0] = [str(args.library), str(HERE)]
+
+    from verifier.config import load_config
+    from verifier.contracts import EvaluationError, VerificationContext
+    from verifier.ladder import load_ladder, load_references
+    from verifier.registry import CHECKS
+    from verifier.reporting import clear_rewards, write_report
+    from verifier.runner import run_checks
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    clear_rewards(args.output)
+    try:
+        scoring, limits = load_config()
+        ladder = load_ladder(args.private / "ladder.json")
+        references = load_references(args.private / "reference_results.json", ladder)
+        args.scratch.mkdir(parents=True, exist_ok=True)
+        os.chmod(args.scratch, 0o711)
+        context = VerificationContext(
+            app=args.app.resolve(), library=args.library.resolve(), worker=args.worker.resolve(),
+            private=args.private, output=args.output, scratch=args.scratch.resolve(),
+            sandbox_user=args.sandbox_user or None, limits=limits, scoring=scoring,
+            salt=args.salt if args.salt is not None else secrets.randbits(31), quick=args.quick,
+            ladder=ladder, references=references)
+        result = run_checks(context, CHECKS)
+        write_report(args.output, result, judges_pending=True)
+    except EvaluationError as exc:
+        clear_rewards(args.output)
+        (args.output / "evaluation_error.txt").write_text(f"{exc}\n{traceback.format_exc()}")
+        print(f"evaluation error: {exc}", file=sys.stderr)
+        return 2
+    except Exception:
+        clear_rewards(args.output)
+        (args.output / "evaluation_error.txt").write_text(traceback.format_exc())
+        traceback.print_exc()
+        return 2
+    print(f"reward {result.metrics['reward']:.4f} passed={result.passed}")
+    for check in result.checks:
+        print(f"  {check.requirement}: {check.status} - {check.explanation[:200]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

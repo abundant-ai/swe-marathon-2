@@ -1,0 +1,156 @@
+"""Generate the hidden ladder (``tests/private/ladder.json``) from a secret seed.
+
+Run locally by the task author; never shipped. The same seed always gives
+the same ladder. ``--scale quick`` writes a small ladder for end-to-end
+checks of the verifier.
+
+    uv run --frozen python ../scripts/make_ladder.py --seed SECRET --out ../tests/private/ladder.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests")]
+
+from verifier.ladder import Case, build  # noqa: E402
+
+FEATURES = ("tile", "random", "aliased")
+MAX_DIM = 50_000
+# Tier ranges: (corridor length, chain delay, random-MDP states, gamma, epsilon, noise scale, budget).
+TIERS = {
+    1: dict(length=(30, 150), delay=(20, 100), states=(100, 500), gammas=(0.95, 0.98, 0.99),
+            epsilon=(0.1, 0.3), noise=0.3, budget=100_000),
+    2: dict(length=(150, 600), delay=(100, 400), states=(500, 2000), gammas=(0.99, 0.995),
+            epsilon=(0.3, 0.5), noise=0.7, budget=200_000),
+    3: dict(length=(600, 2000), delay=(400, 1000), states=(2000, 5000), gammas=(0.995, 0.999),
+            epsilon=(0.4, 0.6), noise=1.0, budget=400_000),
+}
+
+
+def _seed(rng: np.random.Generator) -> int:
+    return int(rng.integers(0, 2**31 - 1))
+
+
+def evaluation_params(rng: np.random.Generator, family: str, tier: int, feature: str) -> dict:
+    """Draw one instance's builder arguments from a tier's ranges."""
+    t = TIERS[tier]
+    common = {"gamma": float(rng.choice(t["gammas"])), "epsilon": round(float(rng.uniform(*t["epsilon"])), 3),
+              "feature": feature, "seed": _seed(rng)}
+    if feature == "random":
+        common["random_dim"] = int(rng.choice([16, 32, 64]))
+    if family == "key_door":
+        return {"length": int(rng.integers(*t["length"])), "n_distractors": int(rng.integers(1, 7)),
+                "noise": round(float(rng.uniform(0, t["noise"])), 3), **common}
+    if family == "umbrella":
+        return {"length": int(rng.integers(t["length"][0], min(t["length"][1], 1000) + 1)),
+                "n_distractors": int(rng.integers(1, 7)), "noise": round(float(rng.uniform(0, 2 * t["noise"])), 3),
+                **common}
+    if family == "discount_chain":
+        return {"n_chains": int(rng.integers(2, 9)), "max_delay": int(rng.integers(*t["delay"])),
+                "noise": round(float(rng.uniform(0, t["noise"])), 3), **common}
+    return {"num_states": int(rng.integers(*t["states"])), "num_actions": int(rng.integers(2, 7)),
+            "noise": round(float(rng.uniform(0, t["noise"])), 3), **common}
+
+
+def full_ladder(rng: np.random.Generator) -> list[Case]:
+    """The graded ladder: contract, stability, tabular, accuracy, and control cases."""
+    cases = [
+        Case("contract-tile", "contract", "key_door",
+             {"length": 40, "n_distractors": 2, "gamma": 0.99, "epsilon": 0.3, "feature": "tile", "seed": _seed(rng)},
+             "evaluation", 20_000, (_seed(rng),)),
+        Case("contract-wide", "contract", "key_door",
+             {"length": 1100, "n_distractors": 6, "noise": 0.5, "gamma": 0.999, "epsilon": 0.5, "feature": "random",
+              "random_dim": 64, "seed": _seed(rng)}, "evaluation", 40_000, (_seed(rng),)),
+        Case("contract-dim", "contract", "sparse_random",
+             {"num_states": 5000, "num_actions": 6, "feature": "one_hot", "seed": _seed(rng), "horizon": 300},
+             "evaluation", 20_000, (_seed(rng),)),
+        Case("contract-control", "contract", "key_door",
+             {"length": 20, "n_distractors": 2, "gamma": 0.99, "epsilon": 0.3, "feature": "one_hot"},
+             "control", 10_000, (_seed(rng),)),
+    ]
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    stability = [
+        ("baird", {"spokes": 6, "gamma": 0.99}), ("baird", {"spokes": 9, "gamma": 0.999, "scale": 2.0}),
+        ("two_state", {"gamma": 0.99}), ("two_state", {"gamma": 0.999, "leave": 0.002}),
+        ("kolter", {"gamma": 0.99}), ("kolter", {"gamma": 0.999, "ratio": 1.2}),
+        ("random_counterexample", {"seed": _seed(rng), "gamma": 0.99}),
+        ("random_counterexample", {"seed": _seed(rng), "gamma": 0.995}),
+    ]
+    cases += [Case(f"stability-{i:02d}-{f}", "stability", f, p, "evaluation", 60_000, seeds2())
+              for i, (f, p) in enumerate(stability)]
+    tabular = [
+        ("key_door", {"length": 60, "n_distractors": 3, "noise": 0.3, "gamma": 0.99, "epsilon": 0.5}),
+        ("umbrella", {"length": 40, "n_distractors": 2, "noise": 1.0, "gamma": 0.98, "epsilon": 0.4}),
+        ("discount_chain", {"n_chains": 4, "max_delay": 50, "gamma": 0.98, "epsilon": 0.5}),
+        ("sparse_random", {"num_states": 150, "num_actions": 3, "gamma": 0.95, "epsilon": 0.6, "horizon": 400}),
+        ("key_door", {"length": 150, "n_distractors": 5, "gamma": 0.995, "epsilon": 0.6}),
+    ]
+    cases += [Case(f"tabular-{i:02d}-{f}", "tabular", f, {**p, "feature": "one_hot", "seed": _seed(rng)},
+                   "evaluation", 200_000, seeds2()) for i, (f, p) in enumerate(tabular)]
+    families = ("key_door", "umbrella", "discount_chain", "sparse_random")
+    for tier in (1, 2, 3):
+        for j in range(6):
+            family = families[(j + tier) % 4]
+            feature = FEATURES[(j + 2 * tier) % 3]
+            while True:  # redraw until the instance stays inside the published feature-dimension range
+                params = evaluation_params(rng, family, tier, feature)
+                case = Case(f"accuracy-t{tier}-{j:02d}-{family}-{feature}", "accuracy", family, params,
+                            "evaluation", TIERS[tier]["budget"], seeds2(), tier)
+                if build(case).features.dim <= MAX_DIM:
+                    break
+            cases.append(case)
+    control = [
+        ("key_door", {"length": 40, "n_distractors": 3, "gamma": 0.99, "epsilon": 0.2, "feature": "one_hot"}),
+        ("key_door", {"length": 80, "n_distractors": 2, "gamma": 0.99, "epsilon": 0.3, "feature": "tile"}),
+        ("discount_chain", {"n_chains": 5, "max_delay": 60, "gamma": 0.99, "epsilon": 0.2, "feature": "one_hot"}),
+        ("sparse_random", {"num_states": 200, "num_actions": 4, "gamma": 0.95, "epsilon": 0.2,
+                           "feature": "tile", "horizon": 300}),
+    ]
+    cases += [Case(f"control-{i:02d}-{f}", "control", f, {**p, "seed": _seed(rng)}, "control", 150_000, seeds2())
+              for i, (f, p) in enumerate(control)]
+    return cases
+
+
+def quick_ladder(rng: np.random.Generator) -> list[Case]:
+    """A small ladder with short budgets for verifier smoke tests."""
+    out = []
+    for case in full_ladder(rng):
+        keep = case.id in ("contract-tile", "contract-control", "stability-00-baird", "stability-02-two_state",
+                           "tabular-00-key_door") or case.id.startswith(("accuracy-t1-00", "accuracy-t1-01",
+                                                                           "control-00"))
+        if keep:
+            budget = min(case.budget, 30_000)
+            out.append(Case(case.id, case.group, case.family, case.params, case.mode, budget, case.seeds[:1],
+                            case.tier))
+    return out
+
+
+def main() -> int:
+    """Write the ladder and check every instance builds."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--scale", choices=("full", "quick"), default="full")
+    args = parser.parse_args()
+    rng = np.random.default_rng(args.seed)
+    cases = full_ladder(rng) if args.scale == "full" else quick_ladder(rng)
+    for case in cases:
+        inst = build(case)
+        print(f"{case.id:45s} S={inst.mdp.num_states:5d} A={inst.mdp.num_actions} d={inst.features.dim:6d} "
+              f"k={inst.features.max_active:2d} budget={case.budget}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({"version": 1, "scale": args.scale, "cases": [c.record() for c in cases]},
+                                   indent=1))
+    print(f"wrote {len(cases)} cases to {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

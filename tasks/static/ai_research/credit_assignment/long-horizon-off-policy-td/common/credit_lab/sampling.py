@@ -8,25 +8,21 @@ from .mdp import Instance
 from .types import Episode
 
 
-def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray | None,
-                    count: int, rng: np.random.Generator) -> list[Episode]:
-    """Generate ``count`` episodes in parallel.
+def sample_trajectories(instance: Instance, behavior: np.ndarray, count: int,
+                        rng: np.random.Generator) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """Generate ``count`` episodes as state indices, without expanding features.
 
-    Episodes start from the MDP's start distribution, follow ``behavior``,
-    and end at a terminal state or after ``instance.horizon`` transitions. A
-    truncated episode keeps discount gamma on its last step so learners
-    bootstrap from the final state.
+    Draws exactly the same random numbers as ``sample_episodes``.
 
     Args:
-        instance: Instance providing the MDP, features, gamma, and horizon.
+        instance: Instance providing the MDP, gamma, and horizon.
         behavior: ``(S, A)`` behavior policy.
-        target: ``(S, A)`` target policy to record in episodes, or ``None``
-            (control mode).
         count: Number of episodes.
         rng: Source of randomness; advanced by the call.
 
     Returns:
-        ``count`` episodes in generation order.
+        For each episode, ``(states, actions, rewards, discounts)`` with
+        shapes ``(T+1,)``, ``(T,)``, ``(T,)``, ``(T,)``.
     """
     mdp = instance.mdp
     S, A, _ = mdp.successors.shape
@@ -55,17 +51,42 @@ def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray
             break
     s_mat = np.stack(trace_s, 1)
     a_mat, r_mat, g_mat = (np.stack(x, 1) for x in (trace_a, trace_r, trace_g))
-    episodes = []
+    out = []
     for i in range(count):
         T = int(lengths[i])
-        st = s_mat[i, : T + 1]
+        out.append((s_mat[i, : T + 1], a_mat[i, :T].astype(np.int64), r_mat[i, :T], g_mat[i, :T]))
+    return out
+
+
+def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray | None,
+                    count: int, rng: np.random.Generator) -> list[Episode]:
+    """Generate ``count`` episodes in parallel.
+
+    Episodes start from the MDP's start distribution, follow ``behavior``,
+    and end at a terminal state or after ``instance.horizon`` transitions. A
+    truncated episode keeps discount gamma on its last step so learners
+    bootstrap from the final state.
+
+    Args:
+        instance: Instance providing the MDP, features, gamma, and horizon.
+        behavior: ``(S, A)`` behavior policy.
+        target: ``(S, A)`` target policy to record in episodes, or ``None``
+            (control mode).
+        count: Number of episodes.
+        rng: Source of randomness; advanced by the call.
+
+    Returns:
+        ``count`` episodes in generation order.
+    """
+    episodes = []
+    for st, actions, rewards, discounts in sample_trajectories(instance, behavior, count, rng):
         episodes.append(Episode(
             feature_index=instance.features.index[st],
             feature_value=instance.features.value[st],
             behavior_probs=behavior[st],
             target_probs=None if target is None else target[st],
-            actions=a_mat[i, :T].astype(np.int64),
-            rewards=r_mat[i, :T],
-            discounts=g_mat[i, :T],
+            actions=actions,
+            rewards=rewards,
+            discounts=discounts,
         ))
     return episodes

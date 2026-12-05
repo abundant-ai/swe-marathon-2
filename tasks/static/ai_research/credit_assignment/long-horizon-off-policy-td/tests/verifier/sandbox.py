@@ -1,0 +1,210 @@
+"""Run the submitted learner in an isolated, resource-limited process.
+
+``RemoteLearner`` implements the ``Learner`` protocol by forwarding calls to a
+worker process (``worker.py``) that runs as an unprivileged user in its own
+process group, with an address-space limit it sets on itself before
+importing the submission, and one thread per numerical library. Replies
+are parsed with ``allow_pickle=False`` and validated before use, so the
+submission cannot execute code in the verifier.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import pwd
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+from credit_lab.mdp import FeatureMap
+from credit_lab.types import EnvSpec, Mode
+
+from verifier.contracts import CandidateFailure, EvaluationError
+
+THREAD_ENV = {name: "1" for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                                     "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}
+MAX_REPLY_BYTES = 1 << 30
+
+
+def encode(meta: dict, arrays: dict[str, np.ndarray]) -> bytes:
+    """Frame a request: 8-byte little-endian length, then an ``.npz`` payload."""
+    buffer = io.BytesIO()
+    np.savez(buffer, meta=np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8), **arrays)
+    payload = buffer.getvalue()
+    return struct.pack("<Q", len(payload)) + payload
+
+
+def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
+                      behavior: np.ndarray, target: np.ndarray | None) -> dict[str, np.ndarray]:
+    """Concatenate state trajectories and attach the per-state policies."""
+    arrays = {
+        "lengths": np.array([len(t[1]) for t in trajectories], dtype=np.int64),
+        "states": np.concatenate([t[0] for t in trajectories]).astype(np.int64),
+        "actions": np.concatenate([t[1] for t in trajectories]).astype(np.int64),
+        "rewards": np.concatenate([t[2] for t in trajectories]).astype(np.float64),
+        "discounts": np.concatenate([t[3] for t in trajectories]).astype(np.float64),
+        "behavior": np.ascontiguousarray(behavior, dtype=np.float64),
+    }
+    if target is not None:
+        arrays["target"] = np.ascontiguousarray(target, dtype=np.float64)
+    return arrays
+
+
+class RemoteLearner:
+    """A ``Learner`` whose calls run in a sandboxed worker process.
+
+    Create one per run; call ``close`` when done. Every call has a time limit;
+    exceeding it, a crash, or an invalid reply raises ``CandidateFailure`` and
+    kills the worker.
+    """
+
+    def __init__(self, *, worker: Path, library: Path, app: Path, scratch: Path, user: str | None,
+                 memory_bytes: int) -> None:
+        """Start the worker.
+
+        Args:
+            worker: Path of ``worker.py``; must be readable by ``user``.
+            library: Directory containing the trusted ``credit_lab`` package.
+            app: Submitted workspace containing ``td_learner``.
+            scratch: Working directory for the worker; must be writable by ``user``.
+            user: Account to run as, or ``None`` for the current user.
+            memory_bytes: Address-space limit.
+
+        Raises:
+            EvaluationError: The worker could not be started.
+        """
+        to_child_r, to_child_w = os.pipe()
+        from_child_r, from_child_w = os.pipe()
+        ids = None
+        if user is not None:
+            entry = pwd.getpwnam(user)
+            ids = (entry.pw_uid, entry.pw_gid)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch),
+               "PYTHONDONTWRITEBYTECODE": "1", **THREAD_ENV}
+        identity = {} if ids is None else {"user": ids[0], "group": ids[1], "extra_groups": []}
+        try:
+            self.process = subprocess.Popen(
+                [sys.executable, "-I", "-B", str(worker), str(library), str(app),
+                 str(to_child_r), str(from_child_w), str(memory_bytes)],
+                pass_fds=(to_child_r, from_child_w), process_group=0, cwd=scratch, env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **identity)
+        except OSError as exc:
+            raise EvaluationError(f"could not start the learner process: {exc}") from exc
+        finally:
+            os.close(to_child_r)
+            os.close(from_child_w)
+        self.send_fd = to_child_w
+        self.recv_fd = from_child_r
+        self.alive = True
+
+    def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> dict[str, np.ndarray]:
+        """Send one request and wait for its reply within ``seconds``."""
+        if not self.alive:
+            raise CandidateFailure("learner process is not running")
+        try:
+            self._write_all(encode(meta, arrays))
+            head = self._read_exact(8, time.monotonic() + seconds)
+            (size,) = struct.unpack("<Q", head)
+            if size > MAX_REPLY_BYTES:
+                raise CandidateFailure("reply too large")
+            payload = self._read_exact(size, time.monotonic() + seconds)
+            with np.load(io.BytesIO(payload), allow_pickle=False) as archive:
+                reply = {k: archive[k] for k in archive.files}
+            header = json.loads(bytes(reply.pop("meta")).decode("utf-8"))
+        except CandidateFailure:
+            self.close()
+            raise
+        except (OSError, ValueError, KeyError, struct.error) as exc:
+            self.close()
+            raise CandidateFailure(f"learner process failed: {type(exc).__name__}") from exc
+        if not header.get("ok"):
+            self.close()
+            raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
+        return reply
+
+    def _write_all(self, data: bytes) -> None:
+        """Write a full request to the worker."""
+        view = memoryview(data)
+        while view:
+            written = os.write(self.send_fd, view)
+            view = view[written:]
+
+    def _read_exact(self, size: int, deadline: float) -> bytes:
+        """Read exactly ``size`` bytes before ``deadline`` or raise ``CandidateFailure``."""
+        chunks, remaining = [], size
+        while remaining:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.recv_fd], [], [], left)[0]:
+                raise CandidateFailure("learner call exceeded its time limit")
+            chunk = os.read(self.recv_fd, min(remaining, 1 << 22))
+            if not chunk:
+                raise CandidateFailure("learner process exited")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def init(self, spec: EnvSpec, mode: Mode, features: FeatureMap, seconds: float) -> None:
+        """Send the feature map and call ``make_learner(spec, mode)`` in the worker."""
+        spec_fields = {"num_actions": spec.num_actions, "feature_dim": spec.feature_dim,
+                       "max_active": spec.max_active, "gamma": spec.gamma, "seed": spec.seed}
+        self._call({"op": "init", "spec": spec_fields, "mode": mode},
+                   {"index": features.index.astype(np.int32), "value": features.value.astype(np.float64)},
+                   seconds)
+
+    def update(self, trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
+               behavior: np.ndarray, target: np.ndarray | None, seconds: float) -> float:
+        """Forward one ``update`` batch and return its wall-clock duration in seconds."""
+        start = time.perf_counter()
+        self._call({"op": "update"}, pack_trajectories(trajectories, behavior, target), seconds)
+        return time.perf_counter() - start
+
+    def q_all(self, shape: tuple[int, int], seconds: float) -> np.ndarray:
+        """Return ``q_values`` on the whole cached feature map, of shape ``(S, A)``."""
+        return self._checked(self._call({"op": "q_all"}, {}, seconds), shape)
+
+    def q_values(self, feature_index: np.ndarray, feature_value: np.ndarray, seconds: float) -> np.ndarray:
+        """Forward an explicit ``q_values`` call and validate the reply."""
+        reply = self._call({"op": "q_values"}, {"feature_index": feature_index.astype(np.int32),
+                                                 "feature_value": feature_value.astype(np.float64)}, seconds)
+        return self._checked(reply, feature_index.shape[:-1])
+
+    def _checked(self, reply: dict[str, np.ndarray], shape: tuple[int, ...]) -> np.ndarray:
+        """Validate a ``q_values`` reply's shape and type."""
+        q = reply.get("q")
+        if q is None or q.shape != tuple(shape) or q.dtype != np.float64:
+            self.close()
+            raise CandidateFailure(f"q_values returned shape {None if q is None else q.shape}, "
+                                   f"expected {tuple(shape)}")
+        return q
+
+    def close(self) -> None:
+        """Stop the worker and its process group."""
+        if not self.alive:
+            return
+        self.alive = False
+        for fd in (self.send_fd, self.recv_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        self.process.wait()
+
+    def __enter__(self) -> RemoteLearner:
+        """Return self; the worker stops on exit."""
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Stop the worker."""
+        self.close()

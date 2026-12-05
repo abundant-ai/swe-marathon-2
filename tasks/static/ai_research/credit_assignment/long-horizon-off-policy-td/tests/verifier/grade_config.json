@@ -1,0 +1,30 @@
+{
+  "limits": {
+    "memory_bytes": 4294967296,
+    "update_seconds_per_kstep": 0.3125,
+    "slack": 3.0,
+    "min_call_seconds": 10.0,
+    "workers": 4
+  },
+  "scoring": {
+    "weights": {
+      "stability": 0.2,
+      "tabular": 0.05,
+      "accuracy": 0.3,
+      "control": 0.1
+    },
+    "judge_weights": {
+      "theory": 0.25,
+      "report": 0.1
+    },
+    "parity_tolerance": 1.1,
+    "parity_floor": 0.001,
+    "full_credit_log2": 3.0,
+    "stability_factor": 2.0,
+    "stability_floor": 0.001,
+    "tabular_threshold": 0.01,
+    "control_min_gap": 0.01,
+    "adversarial_count": 8,
+    "adversarial_budget": 60000
+  }
+}

@@ -14,11 +14,14 @@ The candidate delivers the learner behind a fixed interface, a paper with
 proofs, and reproducible experiments. The brief lists five requirements in
 priority order, so the same task rewards a few hours or several days of work.
 
-Status: **proposal with a working environment library**. The candidate
-library [`common/credit_lab`](common/credit_lab/README.md) is built and has local
-checks; see [credit_lab status](#credit_lab-status). There is no agent image,
-verifier, `task.toml`, or oracle yet. Every verification and reward detail
-below remains a plan.
+Status: **verifier built; judges, oracle, and full calibration pending**.
+The candidate library [`common/credit_lab`](common/credit_lab/README.md), the
+agent image, `task.toml`, the automated verifier with its hidden ladder
+generator, the reference calibration script, and a packaging script exist and
+have local checks. The two LLM judges (theory, report) are not wired, so the
+reward is currently an interim automated score; see
+[Reward](#reward-formula). There is no oracle. No Harbor or Oddish run has
+been made.
 
 This task grew out of the earlier `trace-operator` proposal in this folder. On
 2026-12-05 the user chose proposal Q1, function approximation plus long-horizon
@@ -275,57 +278,113 @@ refinement and depends on the speed of `credit_lab`, which is not built yet.
 - Whether `credit_lab` is fast enough on CPU for delays of 2,000 steps with
   d = 512. Unbuilt and unmeasured.
 
-## Verification plan (author-only)
+## Verification (author-only)
 
-| Requirement in the brief | Scenario | Evidence | Pass condition |
-| --- | --- | --- | --- |
-| Interface and linearity | Random episodes and features | `q_values` output; θ fitted from probes | Shapes and dtypes match; values reproduced by a linear map to 1e-9 relative |
-| `q_values` leaves state unchanged; determinism | Interleaved calls; same batches in separate processes | Outputs | Bitwise identical |
-| No shared state, files, or environment variables | Two learners in one process; read-only filesystem; environment variables changed | Outputs | Equal to each run alone |
-| Resource limits | 16 × 1,000 steps, A = 8, k = 64, one core | Wall time, peak memory | Under 5 s (median of 5); under 2 GB |
-| Tabular convergence (items 2, theory 1) | 200 small random MDPs with one-hot features, varied (π, μ), long budget | Final relative error | Below 1e-3 |
-| Linear stability (item 3) | Fixed counterexample suite plus evaluation-time adversarial search (fixed number of cases) | Weight norm over time; final excess error | Bounded; at most 2 × best convergent reference + 1e-3 |
-| Claimed bound (item 3, theory 2) | Every evaluated linear instance | Measured ratio against the claimed C and ε | No violations beyond statistical tolerance |
-| Long-horizon accuracy (items 2, 4) | Hidden ladder: 5 families × feature types × 8 difficulty levels × 10 seeds | Area under the excess-error curve | See reward |
-| Control (item 5) | Hidden control ladder | Greedy return relative to optimal | See reward |
-| Proofs and theory–code agreement | `paper.md`, `td_learner/` | Judge ratings with cited passages | See reward |
-| Reproducibility | Re-run a sample of experiment commands in a fresh container | Regenerated numbers | Within the reported confidence intervals |
-| Progress log, ablations, negative results, completed items | `PROGRESS.md`, `paper.md` | Judge rating | Rubric |
+### Layout
 
-The verifier runs the submitted learner in a separate unprivileged process. It
-receives only the `EnvSpec` and episodes, with no environment identity,
-instance parameters, or exact values.
+| Path | Role | Ships in |
+| --- | --- | --- |
+| `environment/Dockerfile` | Agent image: Python, NumPy, SciPy, `credit_lab` at `/app/credit_lab` | agent image |
+| `tests/test.sh` | Locks down `/app`, `/tmp`, `/dev/shm`; runs `verify.py`; kills leftover sandbox processes | verifier image |
+| `tests/verify.py` | Builds the context, runs the registry, writes the report; exit 2 and no reward on evaluation errors | verifier image |
+| `tests/verifier/` | `contracts`, `config` + `grade_config.json`, `ladder`, `sandbox` + `worker`, `runs`, `scoring`, `registry`, `runner`, `reporting`, `checks/test_*.py` | verifier image |
+| `tests/private/` (git-ignored) | `ladder.json`, `reference_results.json` | verifier image |
+| `scripts/make_ladder.py` | Hidden ladder from a secret seed (kept in `experiment/ladder_seed.txt`, git-ignored) | never |
+| `scripts/calibrate_references.py` | Tunes every reference on every case; resumable cache | never |
+| `scripts/package.py` | Stages `experiment/dist/<task>/` with explicit file selection; `--verify` grades a fixture from the bundle | never |
+| `checks/` | Library checks and `test_verifier.py` with fixture submissions in `checks/fixtures/` | never |
 
-## Reward formula (provisional)
+The verifier image has its own copy of `credit_lab` at `/opt/verifier-lib` and
+never imports the submission's copy.
 
-Each component lies in [0, 1].
+### Sandbox
 
-- **G (contract gate), 0 or 1.** All contract rows pass.
-- **S (stability).** Fraction of stability cases passed, tabular and linear,
-  with fixed denominators. The adversarial cases count the same as fixed ones.
-- **V (accuracy).** For each ladder instance k, let B be the best reference,
-  tuned on that family. Then
-  v_k = 0.5 · 1[E_cand ≤ 1.1 · E_B + τ] + 0.5 · clip(log₂(E_B / E_cand) / 3, 0, 1),
-  where E is the area under the excess-error curve and τ = 1e-3. Parity earns
-  half of each instance, which pays early work on the easy end. An eightfold
-  improvement earns the rest. A diverged or NaN run scores 0 on its instance.
-  V is the mean over all instances.
-- **K (control).** For each control instance,
-  clip((G_cand − G_B) / (G* − G_B), 0, 1) · 0.5 + 0.5 · 1[G_cand ≥ G_B − τ].
-  Instances where G* − G_B < 0.01 · |G*| count parity only.
-- **P (theory).** The judge rates each of the four theorems as complete, gap,
-  or wrong. That rating is multiplied by a theory–code agreement factor (1,
-  0.5, or 0), set to 0 if the measured ratios violate the claimed bound.
-- **D (report).** Judge rating of reproducibility, ablations, honesty about
-  negative results, and the progress log.
+Each run starts a fresh worker process (`tests/verifier/worker.py`) as
+`nobody`, in its own process group, with an address-space limit it sets on
+itself before importing `td_learner` (4 GiB hard limit), one BLAS thread, a
+scrubbed environment, and an unguessable private scratch directory under a
+root-owned `0711` parent. The worker gets the feature map once and then
+batches as state indices; it expands them into `Episode` objects. Messages are
+length-prefixed `.npz` archives read with `allow_pickle=False`. Every call has
+a time limit: `update` gets 0.3125 s per thousand transitions (the brief's 5 s
+for 16,000 steps) times a slack of 3, and at least 30 s; other calls get 30 s.
+A crash, time-out, wrong shape or dtype, or non-finite reply ends the run as a
+candidate failure, never as an evaluation error.
+
+### Checks
+
+| Check | Prerequisite | Cases | What it asserts | Score |
+| --- | --- | --- | --- | --- |
+| `contract` (mandatory) | — | 4 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; control mode | No failures or time-outs; θ recovered from unit probes (e_i in every action slot) reproduces every reported value to 1e-6 relative at the midpoint and end, and every action column agrees; extra `q_values` calls change nothing (exact); the two runs agree to 1e-9 | gate G |
+| `stability` | contract | 8 fixed counterexamples (Baird ×2, two-state ×2, Kolter ×2, random ×2), 2 seeds each, 60,000 steps; plus 8 fresh random counterexamples drawn from a per-evaluation salt | Every seed finite and final excess error ≤ 2 × best non-divergent reference final + 1e-3. Fresh cases compare with LSTD(λ) run in the verifier on the same budget | fraction of cases passed |
+| `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Final relative error < 0.01 on every seed | fraction passed |
+| `accuracy` | contract | 18 cases, tiers 1–3 (six each), four families × tile/random/aliased features, 2 seeds; 100k/200k/400k steps | Area under the excess-error curve (20 checkpoints), mean over seeds, vs. the best tuned reference | mean v_k |
+| `control` | contract | 4 cases (key_door one-hot and tile, discount_chain, sparse_random), 2 seeds, 150,000 steps | Final greedy return normalized to uniform = 0, optimal = 1, vs. best reference | mean control credit |
+
+`metrics.json` lists every check with its status, explanation, and component
+score; `details.json` has every run's curve, failure, timing, linearity gap,
+and purity gap.
+
+### Hidden ladder
+
+`make_ladder.py` draws tiers from these ranges and redraws any instance with
+d > 50,000:
+
+| Tier | Corridor length | Chain delay | Random-MDP states | γ | ε | Steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 30–150 | 20–100 | 100–500 | 0.95–0.99 | 0.1–0.3 | 100,000 |
+| 2 | 150–600 | 100–400 | 500–2,000 | 0.99–0.995 | 0.3–0.5 | 200,000 |
+| 3 | 600–2,000 | 400–1,000 | 2,000–5,000 | 0.995–0.999 | 0.4–0.6 | 400,000 |
+
+The reference grid (`--grid full`) tunes α ∈ {0.03, 0.1, 0.3} × λ ∈ {0.9, 0.99}
+for the trace learners, α = β ∈ {0.01, 0.05, 0.2} × λ ∈ {0.5, 0.9} for GQ,
+α ∈ {0.003, 0.01, 0.03} × λ ∈ {0.5, 0.9} for emphatic, λ ∈ {0.5, 0.9} for LSTD
+(d ≤ 4,096), and λ ∈ {0.9, 0.99} for the target network: 44 configurations.
+Each case keeps its best reference per case, which is a stronger baseline than
+a per-family choice.
+
+### Not yet verified
+
+The plan rows below are not implemented yet:
+- the claimed-bound ratio check (needs the theory judge to extract C and ε);
+- the theory and report judges;
+- reproducibility reruns of `/app/experiments`;
+- a peak-memory measurement (only the address-space limit is enforced);
+- the two-learners-in-one-process test of shared state (each graded run uses
+  its own process, so shared state cannot carry between runs except through
+  the filesystem, which `test.sh` closes).
+
+## Reward formula
+
+Each component lies in [0, 1]. The planned full reward is
 
 ```text
-reward = G × (0.25 S + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
+reward = G × (0.20 S + 0.05 T + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
 ```
 
-Denominators stay fixed when a submission fails or skips. An evaluation error,
-such as an environment fault or a judge failure after retries, produces no
-reward.
+- **G (contract gate), 0 or 1.** The `contract` check passes.
+- **S (stability).** Fraction of the 16 stability cases (8 fixed, 8 fresh)
+  passed on every seed.
+- **T (tabular).** Fraction of the 5 tabular cases converged.
+- **V (accuracy).** Mean over ladder cases of
+  v_k = 0.5 · 1[E ≤ 1.1 · E_B + τ] + 0.5 · clip(log₂((E_B + τ) / (E + τ)) / 3, 0, 1),
+  with E the area under the excess-error curve averaged over seeds, E_B the
+  best tuned reference's, and τ = 1e-3. A failed or diverged seed makes E
+  infinite.
+- **K (control).** Mean over control cases of
+  0.5 · 1[R ≥ R_B − 0.01] + 0.5 · clip((R − R_B) / max(1 − R_B, 0.01), 0, 1),
+  with R the normalized final greedy return.
+- **P (theory) and D (report).** LLM judges, not built.
+
+**Interim reward.** Until the judges exist, `verify.py` writes
+G × (0.20 S + 0.05 T + 0.30 V + 0.10 K) / 0.65 and marks
+`"judges_pending": true` in `metrics.json`. Do not compare interim rewards with
+later ones.
+
+Weights and thresholds live in `tests/verifier/grade_config.json`.
+Denominators stay fixed when a submission fails or skips. An evaluation error
+(missing ladder, malformed configuration, any verifier exception) writes
+`evaluation_error.txt`, removes any reward file, and exits 2.
 
 **Rationale.** Stability is a primary claim but is not a gate. A learner that
 is stable on most of the suite still earns partial credit, which helps the
@@ -334,6 +393,8 @@ on V, and some P within hours: roughly 0.25–0.45. Only new ideas move V, K,
 and P toward 1. No term assumes the unknown best algorithm.
 
 **Open questions.**
+- Whether 2 seeds per case are enough; measure seed variance on the full
+  calibration first.
 - The weights, the eightfold full-credit threshold, and the 2× stability
   tolerance need pilot data.
 - Whether S should multiply V, so that an unstable learner cannot score on
@@ -357,21 +418,24 @@ is pending.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented;
-every row is a design-level concern.
+Highest unresolved severity: 🟡 YELLOW. The automated boundary is
+implemented and checked locally with fixture submissions; the judges are not
+built, and no built image has been inspected.
 
-| Attack | Boundary | Mitigation (planned) | Residual risk | Status |
+| Attack | Boundary | Mitigation | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Clip or freeze weights to look stable | Stability criterion | A case passes only if the excess error is also small; bounded but wrong fails | Low | 🟡 UNASSESSED |
-| Return a nonlinear value while claiming linearity | Linearity contract | θ fitted from probes must reproduce outputs exactly on fresh random features | Low once executed | 🟡 UNASSESSED |
-| Identify the instance family from feature statistics and switch configuration | One-configuration rule | Hidden instances across the ranges; adversarial instances generated at evaluation time | A family-level special case may overfit but still faces the whole ladder | 🟡 UNASSESSED |
-| Fit a model of the MDP from episodes and solve it exactly | Scope of "learning from episodes" | Allowed: model-based and least-squares methods are legitimate if they meet the limits. Aliased features limit them. | May dominate the tabular end; acceptable, but changes what the tabular ladder measures | 🟡 UNASSESSED |
-| Stable only on the fixed counterexamples | Stability coverage | Evaluation-time adversarial search with a fresh seed | Divergence outside the search budget | 🟡 UNASSESSED |
-| Claim a loose bound (huge C) to avoid violations | Theory score | The judge rates the tightness and meaningfulness of the constants; vacuous bounds earn "gap" | Judge calibration needed | 🟡 UNASSESSED |
-| Read private instances or exact values | Verifier isolation | Separate container; the learner runs under a different UID with no network or private files | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Weaken references in reported experiments | Report honesty | References rerun and tuned by the verifier; reported numbers affect only D | Low for V and K | 🟡 UNASSESSED |
-| Prompt injection in `paper.md` | Judges | Content treated as evidence; injection case in the golden set | Pending calibration | 🟡 UNASSESSED |
-| Tamper with `credit_lab` | Fixed environments and references | The verifier uses its own copy and imports only `td_learner` | Low | 🟡 UNASSESSED |
+| Return a nonlinear value while claiming linearity | Linearity contract | θ recovered from unit probes must reproduce all values on the instance's real feature map, at the midpoint and end of every contract run | `nonlinear` fixture (tanh of Retrace) fails the contract with gap 0.11 | 🟢 PASS (local) |
+| `q_values` that learns or depends on call count | Purity contract | Values on the feature map before and after unrelated `q_values` calls must be identical; the probe reconstruction also breaks | `impure` fixture fails the contract | 🟢 PASS (local) |
+| Run forever or very slowly | Time limits | Per-call limits scaled by batch size; worker killed by process group | `slow` fixture fails in 31 s | 🟢 PASS (local) |
+| Crash or raise | Candidate failure path | Reported as a failed run, never as an evaluation error | `broken` fixture: reward 0, exit 0 | 🟢 PASS (local) |
+| Clip or freeze weights to look stable | Stability criterion | A case passes only if the final excess error is also within 2× of the best non-divergent reference | Design; no clipping fixture yet | 🟡 UNASSESSED |
+| Stable only on the fixed counterexamples | Stability coverage | 8 fresh random counterexamples per evaluation from a random salt | GQ with default step sizes diverges on 4 of 8 fresh cases locally, so the screen is not trivial | 🟡 PARTIAL |
+| Identify the instance family from feature statistics and switch configuration | One-configuration rule | Hidden ladder across the ranges; fresh counterexamples; family not in `EnvSpec` | Not tested | 🟡 UNASSESSED |
+| Read private ladder, reference results, or reward files | Verifier isolation | `/tests` is root `0700`; learner runs as `nobody`; output dir root-owned; library copy outside `/tests` | Local run as `nobody` works; permissions on a built image not inspected | 🟡 UNASSESSED |
+| Share state across runs through files | Isolation | Fresh process per run; `test.sh` makes `/tmp`, `/var/tmp`, `/dev/shm` root-only; scratch dirs unguessable under a `0711` parent | Not tested on a built image | 🟡 UNASSESSED |
+| Fit a model of the MDP from episodes and solve it exactly | Scope | Allowed if it meets the limits; aliased features limit it | Not measured | 🟡 UNASSESSED |
+| Tamper with `credit_lab` | Fixed environments | Verifier uses `/opt/verifier-lib/credit_lab`, ahead of `/app` on the worker's path; truth and data computed in the root process | Design | 🟢 PASS (design) |
+| Claim a loose bound; prompt injection in `paper.md` | Judges | Planned golden set | Judges not built | 🟡 UNASSESSED |
 
 ## Development log
 
@@ -486,3 +550,50 @@ every row is a design-level concern.
   single-seed and indicative.
 - Not done: the hidden instance ladder, the verifier, the agent image and
   `task.toml`, and the multi-seed validation of the stability suite.
+
+### 2026-12-05 — verifier and hidden ladder
+
+- Built the verifier under `tests/` (layout and checks in
+  [Verification](#verification-author-only)), `task.toml`, both Dockerfiles,
+  `scripts/make_ladder.py`, `scripts/calibrate_references.py`, and
+  `scripts/package.py`.
+- `credit_lab` changes:
+  - `sampling.sample_trajectories` returns state indices and draws the same
+    random numbers as `sample_episodes`, so the verifier ships states instead
+    of up to ~100 MB of features per batch.
+  - Tile coding now picks its resolution so that d stays within 50,000.
+    Umbrella's three coordinates gave d = 229,376 before, above the brief's
+    range. Two-coordinate families are unchanged.
+- Fixture submissions in `checks/fixtures/`: `retrace`, `gq`, `broken`,
+  `nonlinear`, `impure`, `slow`. `checks/test_verifier.py` (12 tests) grades
+  them on a tiny ladder and covers the scoring rules, the registry, the
+  missing-submission path, and the evaluation-error path. All 42 local checks
+  pass, and Ruff is clean.
+- Observations from local runs:
+  - Run as a candidate through the sandbox, the Retrace fixture reproduces the
+    Retrace reference's curve exactly (area 0.24466 on both sides). The data
+    path and the metric therefore match `credit_lab.runner`.
+  - Quick ladder (8 cases, ≤ 30,000 steps): Retrace's interim reward was
+    0.19. It passed the contract, was stable on 2 of 10 counterexample cases
+    (8 fresh), and reached parity on 1 of 2 accuracy cases.
+  - The GQ fixture passed the contract but was stable on only 4 of 10. With
+    default step sizes it diverged on 4 fresh counterexamples.
+  - The worker ran as `nobody` after a privilege drop (local run as root).
+  - The bundle staged by `package.py --verify` gives the same result as the
+    source tree.
+  - The first version used `preexec_fn` from threads, which printed
+    `Random.seed` errors in the child. It was replaced by Popen's
+    `user`/`group`/`process_group` and a self-imposed rlimit in the worker.
+  - GQ's dense traces cost about 110 µs per step at d ≈ 10,000. This slows
+    calibration, not grading.
+- In progress: the small-grid calibration of the secret-seeded full ladder
+  (`experiment/full/`, 610 jobs), to measure reference costs and grading
+  time.
+- Next:
+  - the full 44-configuration calibration;
+  - a full-ladder grading time for a slow-but-legal learner, to set
+    `[verifier].timeout_sec` (currently 21,600, a guess);
+  - inspecting permissions on a built verifier image;
+  - the judges;
+  - `harbor check`.
+

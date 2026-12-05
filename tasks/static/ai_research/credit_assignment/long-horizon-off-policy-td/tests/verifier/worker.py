@@ -1,0 +1,110 @@
+"""Host process for a td_learner instance.
+
+Started as ``python -I -B worker.py <library> <app> <read_fd> <write_fd> <memory_bytes>``.
+It first caps its own address space (soft and hard limits, so the learner
+cannot raise them), then loads ``td_learner`` from the application directory
+and serves ``make_learner``, ``update``, and ``q_values`` requests over two
+pipe file descriptors. The feature map is sent once at start-up; batches
+arrive as state indices and are expanded into ``Episode`` objects here.
+Messages are length-prefixed NumPy ``.npz`` archives with a JSON header under
+the key ``meta``; nothing is pickled. Standard output and error are discarded.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import resource
+import struct
+import sys
+import traceback
+
+import numpy as np
+
+
+def read_message(stream: io.BufferedReader) -> tuple[dict, dict[str, np.ndarray]] | None:
+    """Read one framed message; return ``None`` at end of stream."""
+    head = stream.read(8)
+    if len(head) < 8:
+        return None
+    (size,) = struct.unpack("<Q", head)
+    data = stream.read(size)
+    with np.load(io.BytesIO(data), allow_pickle=False) as archive:
+        arrays = {k: archive[k] for k in archive.files}
+    meta = json.loads(bytes(arrays.pop("meta")).decode("utf-8"))
+    return meta, arrays
+
+
+def write_message(stream: io.BufferedWriter, meta: dict, arrays: dict[str, np.ndarray]) -> None:
+    """Write one framed message."""
+    buffer = io.BytesIO()
+    np.savez(buffer, meta=np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8), **arrays)
+    payload = buffer.getvalue()
+    stream.write(struct.pack("<Q", len(payload)) + payload)
+    stream.flush()
+
+
+def episodes_from(arrays: dict[str, np.ndarray], index: np.ndarray, value: np.ndarray,
+                  episode_type: type) -> list:
+    """Rebuild episodes from concatenated state trajectories and the cached feature map."""
+    behavior = arrays["behavior"]
+    target = arrays.get("target")
+    out, row, step = [], 0, 0
+    for T in arrays["lengths"].tolist():
+        states = arrays["states"][row:row + T + 1]
+        out.append(episode_type(
+            feature_index=index[states],
+            feature_value=value[states],
+            behavior_probs=behavior[states],
+            target_probs=None if target is None else target[states],
+            actions=arrays["actions"][step:step + T].copy(),
+            rewards=arrays["rewards"][step:step + T].copy(),
+            discounts=arrays["discounts"][step:step + T].copy(),
+        ))
+        row += T + 1
+        step += T
+    return out
+
+
+def main() -> int:
+    """Serve requests until the input stream closes."""
+    library, app, read_fd, write_fd = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    memory = int(sys.argv[5])
+    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    sys.path[:0] = [library, app]
+    reader = os.fdopen(read_fd, "rb")
+    writer = os.fdopen(write_fd, "wb")
+    from credit_lab.types import EnvSpec, Episode
+    learner, index, value = None, None, None
+    while True:
+        message = read_message(reader)
+        if message is None:
+            return 0
+        meta, arrays = message
+        try:
+            op = meta["op"]
+            if op == "init":
+                index, value = arrays["index"], arrays["value"]
+                import td_learner
+                learner = td_learner.make_learner(EnvSpec(**meta["spec"]), meta["mode"])
+                write_message(writer, {"ok": True}, {})
+            elif op == "update":
+                learner.update(episodes_from(arrays, index, value, Episode))
+                write_message(writer, {"ok": True}, {})
+            elif op == "q_all":
+                q = np.asarray(learner.q_values(index.copy(), value.copy()), dtype=np.float64)
+                write_message(writer, {"ok": True}, {"q": q})
+            elif op == "q_values":
+                q = np.asarray(learner.q_values(arrays["feature_index"], arrays["feature_value"]),
+                               dtype=np.float64)
+                write_message(writer, {"ok": True}, {"q": q})
+            else:
+                write_message(writer, {"ok": False, "error": "unknown request"}, {})
+        except BaseException:  # report the learner's failure and keep serving
+            write_message(writer, {"ok": False, "error": traceback.format_exc(limit=8)[-4000:]}, {})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
