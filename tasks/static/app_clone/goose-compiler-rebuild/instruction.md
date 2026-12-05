@@ -81,5 +81,6 @@ and no writable state survives from previous runs. The environment variables and
 are those applied by `/app/examples/run_examples.py`, including the 8 MB stack used by the
 sandboxed compiler.
 
-Each run finishes within 2 seconds, uses at most 4 GB of memory, and writes at most 1 GB and
-100,000 files.
+Each run finishes within 2 seconds, uses at most 4 GB of memory and 512 processes and threads,
+writes at most 1 GB and 100,000 files, and prints at most 1,000,000 bytes of standard output and
+1,000,000 bytes of `bce-line:` report lines.

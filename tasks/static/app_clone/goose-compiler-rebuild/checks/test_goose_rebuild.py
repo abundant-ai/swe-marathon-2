@@ -477,9 +477,9 @@ def test_run_and_check_cases_carry_variants_for_the_recorder(tmp_path):
         assert isinstance(plan["complete"], bool)
     broken = [case for case in private if case["kind"] == "check" and "record" in case]
     assert broken and all(case["record"]["want"] == "diagnostics" for case in broken)
-    assert all(
-        "upstream_messages" in case for case in private if case["kind"] == "rejected"
-    )
+    assert not any(
+        "upstream" in case or "upstream_messages" in case for case in private
+    ), "a case carries no record of the test it was built from"
     workspaces = [
         case
         for case in private + visible_cases
@@ -690,26 +690,69 @@ def test_many_slow_runs_do_not_stop_the_count(tmp_path):
     )
 
 
-def test_a_swapped_or_stuck_workspace_is_a_failed_case_not_an_evaluation_error(
-    tmp_path,
-):
+def test_a_swapped_workspace_is_replaced_and_never_written_through(tmp_path):
     target = tmp_path / "elsewhere"
     target.mkdir()
     script = textwrap.dedent(f"""\
         case "$1" in
           swap) mv "$PWD" "$PWD.moved" && ln -s {target} "$PWD";;
-          stuck) mkdir -p locked/inner && chmod 0 locked;;
         esac
         echo ok
     """)
-    cases, expected = plain_cases([["a"], ["swap"], ["b"], ["c"], ["stuck"], ["d"]])
+    cases, expected = plain_cases([["a"], ["swap"], ["b"], ["c"]])
     metrics = run_verifier(tmp_path, script, cases, expected)
-    assert metrics["cases_run"] == 6 and metrics["cases_passed"] == 5, metrics
-    assert metrics["setup_errors"] == 1 and list(target.iterdir()) == [], (
+    assert metrics["cases_run"] == 4 and metrics["cases_passed"] == 4, metrics
+    assert metrics["setup_retries"] == 0 and list(target.iterdir()) == [], (
         "the verifier wrote through the submission's link"
     )
-    for locked in tmp_path.rglob("locked"):
-        locked.chmod(0o755)
+
+
+def test_a_workspace_that_cannot_be_made_invalidates_the_evaluation(tmp_path):
+    """A case whose workspace cannot be made has not run: it is tried again after a cleanup, and
+    where it never can be, grading raises instead of scoring the case as the submission's miss. A
+    failure that clears on a later try costs nothing."""
+    program = tmp_path / "goose"
+    program.write_text("#!/bin/sh\necho ok\n")
+    program.chmod(0o755)
+    private = tmp_path / "private"
+    private.mkdir()
+    cases, expected = plain_cases([["a"], ["b"], ["c"]])
+    (private / "cases.json").write_text(json.dumps({"cases": cases}))
+    (private / "expected.json").write_text(json.dumps(expected))
+    (tmp_path / "tmp").mkdir()
+    report = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        import verify
+        runcases = verify.runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        real, calls = runcases.prepare, []
+        def flaky(case, owner):
+            calls.append(case["id"])
+            if case["id"] == "P1" and calls.count("P1") == 1:
+                raise OSError("EIO")
+            return real(case, owner)
+        runcases.prepare = flaky
+        out = {{"transient": verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], None)}}
+        def broken(case, owner):
+            if case["id"] == "P2":
+                raise OSError("EIO")
+            return real(case, owner)
+        runcases.prepare = broken
+        try:
+            verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], None)
+            out["persistent"] = "graded"
+        except verify.EvaluationError as exc:
+            out["persistent"] = str(exc)
+        print(json.dumps(out))
+    """)
+    )
+    transient = report["transient"]
+    assert transient["cases_passed"] == 3 and transient["setup_retries"] == 1, transient
+    assert report["persistent"].startswith("Case P2 could not be set up"), report
 
 
 def test_output_is_read_up_to_a_bound_and_compared_as_bytes(tmp_path):
@@ -1253,7 +1296,11 @@ def test_a_deep_tree_never_turns_grading_into_an_error(tmp_path):
     script = 'case "$1" in deep) i=0; while [ $i -lt 1500 ]; do mkdir d && cd d || break; i=$((i+1)); done;; esac\necho ok\n'
     cases, expected = plain_cases([["deep"], ["after"], ["deep"], ["last"]])
     metrics = run_verifier(tmp_path, script, cases, expected)
-    assert metrics["cases_run"] == 4 and metrics["setup_errors"] == 0, metrics
+    assert (
+        metrics["cases_run"] == 4
+        and metrics["setup_retries"] == 0
+        and metrics["start_errors"] == 0
+    ), metrics
     assert (
         metrics["by_kind"]["after"]["passed"] == 1
         and metrics["by_kind"]["last"]["passed"] == 1
@@ -1662,6 +1709,101 @@ def test_the_entry_cap_stops_the_walk(tmp_path):
     assert "more than 50 entries" in message and read <= 51, "the walk stops at the cap"
 
 
+def test_sealing_keeps_read_only_and_execute_modes_and_restores_recorded_ones(tmp_path):
+    tree = tmp_path / "rebuild"
+    (tree / "conf").mkdir(parents=True)
+    modes = {
+        "goose": 0o755,
+        "conf/settings": 0o444,
+        "conf/plain": 0o664,
+        "conf/tool": 0o555,
+        "conf/own": 0o600,
+    }
+    for name, mode in modes.items():
+        (tree / name).write_text(name)
+        (tree / name).chmod(mode)
+    (tree / "arrived").write_text("abc")
+    (tree / "arrived").chmod(0o644)
+    record = {
+        "entries": [
+            {"path": "arrived", "type": "file", "size": 3, "mode": 0o555},
+            {"path": "goose", "type": "file", "size": 99, "mode": 0o444},
+        ]
+    }
+    (tree / ".manifest.json").write_text(json.dumps(record))
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, stat
+        from pathlib import Path
+        import verify
+        top = Path({str(tree)!r})
+        notes = verify.restore_modes(top)
+        (top / ".manifest.json").unlink()
+        verify.seal(top, (os.getuid(), os.getgid()))
+        found = {{str(p.relative_to(top)): oct(stat.S_IMODE(p.stat().st_mode)) for p in sorted(top.rglob("*"))}}
+        print(json.dumps([notes, found]))
+    """)
+    )
+    notes, found = out
+    assert found["conf/settings"] == "0o444", "a read-only file stays read-only"
+    assert found["conf/tool"] == "0o555" and found["goose"] == "0o755"
+    assert found["conf/plain"] == "0o644" and found["conf/own"] == "0o644", (
+        "no write bit for anyone else; what its owner could read, the run can"
+    )
+    assert found["arrived"] == "0o555" and len(notes) == 1, (
+        "the recorded mode comes back: execute added, write taken away"
+    )
+    assert found["conf"] == "0o755"
+
+
+def test_a_report_is_read_from_the_whole_of_standard_error_and_bounded(tmp_path):
+    script = textwrap.dedent("""\
+        case "$1" in
+          late) head -c 3000000 /dev/zero | tr '\\0' 'x' >&2; echo >&2; echo "bce-line: main.goose:1: 1 elided, 0 kept" >&2;;
+          flood) i=0; while [ $i -lt 40 ]; do echo "bce-line: main.goose:$i: 1 elided, 0 kept" >&2; i=$((i+1)); done;;
+        esac
+        exit 0
+    """)
+    cases = [
+        {"id": "P0", "files": {}, "argv": ["late", "--bce-lines"], "stdin": None},
+        {"id": "P1", "files": {}, "argv": ["flood", "--bce-lines"], "stdin": None},
+    ]
+    expected = {
+        "P0": {
+            "exit": 0,
+            "stdout": "",
+            "report": "bce-line: main.goose:1: 1 elided, 0 kept\n",
+        },
+        "P1": {"exit": 0, "stdout": "", "report": ""},
+    }
+    program = tmp_path / "goose"
+    program.write_text("#!/bin/sh\n" + script)
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    got = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        runcases.REPORT_LIMIT = 1000
+        runcases.scan_report.__defaults__ = (runcases.REPORT_LIMIT,)
+        cases, expected = {cases!r}, {expected!r}
+        out = []
+        for case in cases:
+            got = runcases.run_case([{str(program)!r}], case)
+            out.append([got.get("error"), got.get("report"), runcases.matches(got, expected[case["id"]])])
+        print(json.dumps(out))
+    """)
+    )
+    assert got[0] == [None, expected["P0"]["report"], True], (
+        "a report after more than a megabyte of other output is compared whole"
+    )
+    assert got[1][0] == "report limit" and got[1][2] is False, got
+
+
 # ---------------------------------------------------------------- app-manifest (the collect hook) and proc-reaper
 
 DELIVERY = r"""
@@ -1900,6 +2042,65 @@ long_mark.mkdir(parents=True)
 out["long_mark"] = len(verify.manifest_notes(long_mark))
 print(json.dumps(out))
 """
+
+
+def test_the_collector_keeps_relative_links_inside_and_refuses_at_the_limits(tmp_path):
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    fixer = hook.split("<<'EOF'\n")[3].split("\nEOF\n", 1)[0]
+    measure = hook.split("<<'EOF'\n")[4].split("\nEOF\n", 1)[0]
+    root = tmp_path / "rebuild"
+    (root / "engine-v1").mkdir(parents=True)
+    (root / "engine-v1" / "conf").write_text("x")
+    (root / "current").symlink_to("engine-v1")
+    (root / "selected").symlink_to("current")
+    (root / "sub").mkdir()
+    (root / "sub" / "back").symlink_to("../selected")
+    (root / "absolute").symlink_to(root / "engine-v1")
+    (root / "climbs").symlink_to("../rebuild/engine-v1")
+    done = subprocess.run(
+        [sys.executable, "-I", "-", str(root), "200000", "4000000000"],
+        check=False,
+        input=fixer,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    links = {
+        name: os.readlink(root / name)
+        for name in ("current", "selected", "sub/back", "absolute", "climbs")
+    }
+    assert links == {
+        "current": "engine-v1",
+        "selected": "current",
+        "sub/back": "../selected",
+        "absolute": "engine-v1",
+        "climbs": "engine-v1",
+    }, links
+
+    def mark(name, files, entries, size):
+        top = tmp_path / name / "rebuild"
+        top.mkdir(parents=True)
+        for file_name, text in files.items():
+            (top / file_name).write_text(text)
+        state, archives = tmp_path / name / "state", tmp_path / name / "tmp"
+        state.mkdir()
+        archives.mkdir()
+        args = [str(top), str(entries), str(size), "1000", str(state), str(archives)]
+        subprocess.run(
+            [sys.executable, "-I", "-", *args, "60", "1", "0", "0", "0"],
+            check=False,
+            input=measure,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return (top / ".manifest").read_text().splitlines()[0]
+
+    assert mark("three", {"a": "", "b": "", "c": ""}, 3, 100) == "refused"
+    assert mark("two", {"a": "", "b": ""}, 3, 100).startswith("manifest 2 ")
+    assert mark("ten", {"a": "0123456789"}, 10, 10) == "refused"
+    assert mark("nine", {"a": "012345678"}, 10, 10) == "manifest 1 9"
 
 
 def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_as_it_arrives(
@@ -3707,9 +3908,7 @@ def test_the_recorder_renumbers_the_examples_it_keeps(tmp_path):
     )
 
 
-def test_the_recording_report_counts_upstream_answers_and_the_baselines(tmp_path):
-    digest = hashlib.sha256(b"6\n").hexdigest()
-    message = lambda text: hashlib.sha256(text.encode()).hexdigest()
+def test_the_recording_report_counts_kinds_drops_and_the_baselines(tmp_path):
     run = {"files": {"main.goose": ""}, "argv": ["run", "main.goose"], "stdin": None}
     check = {
         "files": {"main.goose": ""},
@@ -3717,20 +3916,10 @@ def test_the_recording_report_counts_upstream_answers_and_the_baselines(tmp_path
         "stdin": None,
     }
     kept = [
-        dict(run, id="P1", kind="run", upstream=digest),
-        dict(run, id="P2", kind="run", upstream=digest),
-        dict(
-            check,
-            id="P3",
-            kind="check",
-            upstream_messages=[message("unknown variable: a")],
-        ),
-        dict(
-            check,
-            id="P6",
-            kind="check",
-            upstream_messages=[message("unknown variable: a"), message("other")],
-        ),
+        dict(run, id="P1", kind="run"),
+        dict(run, id="P2", kind="run"),
+        dict(check, id="P3", kind="check"),
+        dict(check, id="P6", kind="check"),
         dict(run, id="P7", kind="run"),
         dict(run, id="P8", kind="run"),
         {"id": "P9", "kind": "format", "files": {}, "argv": ["format"], "stdin": "x\n"},
@@ -3794,18 +3983,10 @@ def test_the_recording_report_counts_upstream_answers_and_the_baselines(tmp_path
         timeout=60,
     )
     report = json.loads((tmp_path / "out.json").read_text())
-    assert (
-        report["run_cases_with_upstream_output"] == 2
-        and report["run_cases_printing_upstream_output"] == 1
+    assert not any("upstream" in name for name in report), (
+        "the record says nothing of the tests the cases were built from"
     )
-    assert (
-        report["error_cases_with_upstream_messages"] == 2
-        and report["error_cases_all_messages_verbatim"] == 1
-    )
-    assert (
-        report["error_cases_some_message_verbatim"] == 1
-        and report["build"]["link"] == "static"
-    )
+    assert report["build"]["link"] == "static"
     assert report["build"]["sha256_without_marker"] == "cd"
     assert report["empty_stdout_by_exit"] == {"1": 2} and report["kinds_kept"] == {
         "check": 2,

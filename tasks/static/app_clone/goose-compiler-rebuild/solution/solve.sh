@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# The reference: the original compiler, built from its own sources, hardened as the installed one is,
+# and installed in /app/rebuild as a submission is. It shows that the private answers are the
+# original's and that a complete implementation of them scores 1. It is not a model of the work, which
+# has none of these sources.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(mktemp -d)"
@@ -11,6 +15,10 @@ install -m 0755 "$build/goose" /app/rebuild/goose
 rm -rf /app/rebuild/tcclib
 cp -a "$build/tcclib" /app/rebuild/tcclib
 install -m 0644 "$src/LICENSE" /app/rebuild/LICENSE
+# The executable links TinyCC: its notice and its licence go with it.
+install -m 0644 "$here/NOTICE" /app/rebuild/NOTICE
+mkdir -p /app/rebuild/third_party/tinycc
+install -m 0644 "$src/third_party/tinycc/COPYING" "$src/third_party/tinycc/RELICENSING" /app/rebuild/third_party/tinycc/
 # The installed layout passes the same smoke test; the build's link and hashes (build.sh's build.txt)
 # and its log are kept under /logs/agent.
 bash "$here/hardening/smoke.sh" /app/rebuild/goose

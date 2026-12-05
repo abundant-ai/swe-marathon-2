@@ -22,6 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home dev && groupadd --system goose
 COPY --from=program /opt/goose /opt/goose
+COPY NOTICE /opt/goose/NOTICE
+COPY --from=program /src/LICENSE /opt/goose/LICENSE
+COPY --from=program /src/third_party/tinycc/COPYING /src/third_party/tinycc/RELICENSING /opt/goose/third_party/tinycc/
 COPY --from=program /usr/local/share/goose /usr/local/share/goose
 COPY --from=program /launch/goose /usr/local/bin/goose
 COPY docs/ /app/docs/
@@ -31,7 +34,8 @@ COPY --from=program /record/outputs.json /app/examples/outputs.json
 COPY fs-reserve app-manifest proc-reaper compiler-check /usr/local/sbin/
 RUN mkdir -p /app/rebuild && chown -R dev:dev /app \
     && chown root:root /app /app/rebuild && chmod 1777 /app && chmod 0777 /app/rebuild \
-    && chmod -R a+rX /usr/local/share/goose /opt/goose/tcclib && chmod 0755 /opt/goose \
+    && chmod -R a+rX /usr/local/share/goose /opt/goose/tcclib /opt/goose/NOTICE /opt/goose/LICENSE /opt/goose/third_party \
+    && chmod 0755 /opt/goose \
     && chown root:goose /opt/goose/goose && chmod 0710 /opt/goose/goose \
     && chown root:goose /usr/local/bin/goose && chmod 2755 /usr/local/bin/goose \
     && chown root:root /usr/local/sbin/fs-reserve /usr/local/sbin/app-manifest /usr/local/sbin/proc-reaper /usr/local/sbin/compiler-check \

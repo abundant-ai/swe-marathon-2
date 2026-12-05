@@ -9,11 +9,9 @@ wants is chosen. The settled case is run twice and a third time perturbed (`pert
 binary path, environment and stack placement, one CPU, glibc's baseline maths and no malloc cache),
 and kept if all three print the same and end normally (`crashed`), and the first two used at most
 KEEP_CPU seconds of CPU and KEEP_SEC of wall time each. Last, by rule and by id, `select` leaves out
-the cases whose answers take no compiler to give. A case whose "record" entry has "table" is
-run once and never kept: the `--bce-lines` cases among them are what the selection's table of
-report lines is built from (`bce_table`, the visible examples). `--keep` writes the cases kept, without their
-"record" entries (renumbered from 1 with `--renumber`), and `--report` how each run went and why
-cases were left out.
+the cases whose answers take no compiler to give. `--keep` writes the cases kept, each with only what
+a run needs (CASE_KEYS; renumbered from 1 with `--renumber`), and `--report` how each run went and
+why cases were left out.
 """
 
 from __future__ import annotations
@@ -38,9 +36,9 @@ try:  # run as a script beside runcases.py, or imported from the verifier packag
         REPORT_OPTION,
         clear_workspace,
         limit,
+        report_of,
         run_case,
     )
-    from runcases import report as report_lines
 except ImportError:
     from .runcases import (
         ENCODING,
@@ -48,9 +46,9 @@ except ImportError:
         REPORT_OPTION,
         clear_workspace,
         limit,
+        report_of,
         run_case,
     )
-    from .runcases import report as report_lines
 
 KEEP_SEC = 1.0  # wall time of each of the two runs, at most: generous, since a busy builder is slow
 KEEP_CPU = 0.4  # CPU time of each, at most, which a busy builder hardly changes: a fifth of the run limit
@@ -67,6 +65,7 @@ PAIR_SHARE = 0.012  # cases kept with any one (stdout, exit code), command-line 
 CHECK_EMPTY_SHARE = 0.05  # check cases kept that answer [], at most
 FLOOR_SHARE = 0.045  # cases a dispatcher with no compiler passes (free_cases), at most
 BCE_FREE_SHARE = 0.05  # --bce-lines cases kept whose report takes no analysis to give (bce_free), at most
+CASE_KEYS = ("id", "kind", "argv", "files", "stdin")  # what a kept case holds
 BCE_WORDS = {
     "fn",
     "let",
@@ -114,7 +113,7 @@ def outcome(case: dict, got: dict) -> tuple:
     return (
         got["exit"],
         got["stdout"],
-        report_lines(got.get("stderr")) if REPORT_OPTION in case["argv"] else "",
+        report_of(got) if REPORT_OPTION in case["argv"] else "",
     )
 
 
@@ -303,16 +302,13 @@ def bce_guess(
     return right, rows
 
 
-def bce_free(case: dict, output: dict, table: dict) -> bool:
+def bce_free(output: dict) -> bool:
     """A --bce-lines case whose report takes no analysis to give: every line of main.goose with
-    every check elided, or every line as the table of the visible examples has it (bce_guess)."""
+    every check elided."""
     rows = bce_rows(output.get("report", ""))
-    if not rows:
-        return False
-    if all(name == "main.goose" and kept == 0 for name, _, _, kept in rows):
-        return True
-    right, total = bce_guess(case, output["report"], table)
-    return right == total
+    return bool(rows) and all(
+        name == "main.goose" and kept == 0 for name, _, _, kept in rows
+    )
 
 
 def free_cases(cases: list[dict], outputs: dict, cli: set[str]) -> dict[str, list[str]]:
@@ -424,7 +420,7 @@ def fragments(stdout: str) -> set[str]:
 
 
 def select(
-    cases: list[dict], outputs: dict, cli: set[str], table: dict | None = None
+    cases: list[dict], outputs: dict, cli: set[str]
 ) -> tuple[list[dict], dict[str, list[str]]]:
     """The recorded cases less, in this order and each time by id: those with a comment quoting any
     run or check case's answer (a format answer is its input, and the command line's are its help);
@@ -487,9 +483,7 @@ def select(
     reports = [case for case in kept if REPORT_OPTION in case["argv"]]
     limit, free, cases, kept = max(1, int(BCE_FREE_SHARE * len(reports))), 0, kept, []
     for case in cases:
-        if REPORT_OPTION in case["argv"] and bce_free(
-            case, outputs[case["id"]], table or {}
-        ):
+        if REPORT_OPTION in case["argv"] and bce_free(outputs[case["id"]]):
             free += 1
             if free > limit:
                 dropped["--bce-lines report taking no analysis"].append(case["id"])
@@ -593,15 +587,9 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
         "host": host(),
     }
     elsewhere = relocated(program)
-    tables = []
     for case in cases:
         plan = case.get("record", {})
-        case = {key: value for key, value in case.items() if key != "record"}
-        if plan.get("table"):  # what the selection's table is built from, never kept
-            got = run_case([program], case, keep_stderr=True)
-            if not got.get("error") and REPORT_OPTION in case["argv"]:
-                tables.append((case, report_lines(got.get("stderr"))))
-            continue
+        case = {key: case[key] for key in CASE_KEYS if key in case}
         if plan.get("cli"):
             cli.add(case["id"])
         settled, how = settle(program, case, plan)
@@ -620,7 +608,7 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
                 "slow"
                 if "timeout" in errors
                 else "output_limit"
-                if "output limit" in errors
+                if errors & {"output limit", "report limit"}
                 else "memory_limit"
                 if "memory limit" in errors
                 else "disk_limit"
@@ -653,15 +641,13 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
                 "stdout": first["stdout"].decode(*ENCODING),
             }
             if REPORT_OPTION in settled["argv"]:
-                outputs[case["id"]]["report"] = report_lines(first.get("stderr"))
+                outputs[case["id"]]["report"] = report_of(first)
     shutil.rmtree(Path(elsewhere).parent.parent, ignore_errors=True)
-    report["table_cases"] = len(tables)
-    kept, dropped = select(finished, outputs, cli, bce_table(tables))
+    kept, dropped = select(finished, outputs, cli)
     report["bce_free"] = sorted(
         case["id"]
         for case in kept
-        if REPORT_OPTION in case["argv"]
-        and bce_free(case, outputs[case["id"]], bce_table(tables))
+        if REPORT_OPTION in case["argv"] and bce_free(outputs[case["id"]])
     )
     for reason, ids in dropped.items():
         report["dropped"].setdefault(reason, []).extend(ids)
@@ -681,12 +667,6 @@ def main() -> None:
     cases = json.loads(Path(cases_path).read_text(encoding="utf-8"))["cases"]
     kept, outputs, report = record(program, cases)
     clear_workspace()
-    tables = sum(1 for case in cases if case.get("record", {}).get("table"))
-    if (
-        report["table_cases"] != tables
-    ):  # the floor's table would be built from fewer cases than listed
-        raise SystemExit(f"recorded {report['table_cases']} of {tables} table cases")
-    cases = [case for case in cases if not case.get("record", {}).get("table")]
     if (
         len(report["unsteady"]) > 0.15 * len(cases)
         or len(report["crashed"]) > 0.02 * len(cases)

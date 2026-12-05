@@ -52,6 +52,7 @@ REWARD_FILES = ("reward.txt", "reward.json")
 # MARGIN_SEC included, starts when grading starts, after the sealing and the scans, and fits in the verifier's time
 # with the work before and after it.
 RESET_SEC = 0.5
+SETUP_TRIES = 3  # attempts to make a case's workspace, each after a full cleanup, before the evaluation is invalid
 MARGIN_SEC = 120  # no case starts when less than this is left of the budget
 # Files, directories and links in a submission, at most; more is not run: app-manifest's 200,000,
 # its own mark and record, the root, and some slack.
@@ -276,11 +277,21 @@ def sandbox() -> tuple[list[str], tuple[int, int], dict]:
     return prefix, owner, found
 
 
+def sealed_mode(mode: int) -> int:
+    """A file's or directory's permission bits once sealed: no set-user-id, set-group-id or sticky
+    bit, no write bit for group or others, and for group and others the read and execute bits its
+    owner had, which is what the unprivileged user who runs it then has. Nothing else changes: a
+    read-only file stays read-only and a file that is not executable stays so."""
+    mode = stat.S_IMODE(mode) & 0o777 & ~0o022
+    shared = (mode >> 6) & 0o5
+    return mode | (shared << 3) | shared
+
+
 def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
-    """Make the submission `owner`'s and read-only for anyone else, before any of it runs: no
-    set-user-id, set-group-id or sticky bit, executables 0755, other files 0644, directories 0755.
-    Links are left as they are and never followed; devices, pipes and sockets are removed. Entries
-    are counted as they are read, and the walk stops at MAX_ENTRIES.
+    """Make the submission `owner`'s and read-only for anyone else, before any of it runs: every
+    file and directory gets sealed_mode(), which keeps the modes it arrived with, less what would
+    let anyone but `owner` write. Links are left as they are and never followed; devices, pipes and
+    sockets are removed. Entries are counted as they are read, and the walk stops at MAX_ENTRIES.
 
     Raises:
         EvaluationError: The submission holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
@@ -288,10 +299,10 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
     """
     if not top.is_dir() or top.is_symlink():
         return
-    entries, size, seen, todo = [top], 0, set(), [top]
-    while todo:
+    entries, size, seen, stack = [top], 0, set(), [top]
+    while stack:
         try:
-            listing = os.scandir(todo.pop())
+            listing = os.scandir(stack.pop())
         except OSError:
             continue
         with listing:
@@ -306,7 +317,7 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
                 except OSError:
                     continue
                 if stat.S_ISDIR(info.st_mode):
-                    todo.append(Path(entry.path))
+                    stack.append(Path(entry.path))
                 elif (
                     stat.S_ISREG(info.st_mode)
                     and (info.st_dev, info.st_ino) not in seen
@@ -324,12 +335,7 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
                 os.lchown(path, *owner)
             elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
                 os.lchown(path, *owner)
-                os.chmod(
-                    path,
-                    0o755
-                    if stat.S_ISDIR(info.st_mode) or info.st_mode & 0o111
-                    else 0o644,
-                )
+                os.chmod(path, sealed_mode(info.st_mode))
             else:
                 os.unlink(path)
         except OSError as exc:
@@ -758,9 +764,10 @@ def manifest_record(top: Path) -> dict:
 
 
 def restore_modes(top: Path) -> list[str]:
-    """Give back the execute bits app-manifest recorded (its record lists every file's mode) to files that arrived
-    without them, as a copy that keeps no modes delivers them: only to a regular file inside `top`, not reached
-    through a link, of the recorded size, and never taking a bit away. Never raises; says what it restored."""
+    """Give back the read-only and execute modes app-manifest recorded (its record lists every file's mode) to files
+    that arrived otherwise, as a copy that keeps no modes delivers them: the execute bits recorded and missing are
+    added, and write bits present but not recorded are taken away; read bits are left as they arrived. Only for a
+    regular file inside `top`, not reached through a link, of the recorded size. Never raises; says what it restored."""
     try:
         path = top / MANIFEST_RECORD
         info = os.lstat(path)
@@ -775,7 +782,6 @@ def restore_modes(top: Path) -> list[str]:
                 not isinstance(item, dict)
                 or item.get("type") != "file"
                 or not isinstance(item.get("mode"), int)
-                or not item["mode"] & 0o111
                 or not isinstance(item.get("path"), str)
                 or os.path.isabs(item["path"])
             ):
@@ -789,16 +795,16 @@ def restore_modes(top: Path) -> list[str]:
                 now = os.lstat(target)
             except OSError:
                 continue
-            if (
-                stat.S_ISREG(now.st_mode)
-                and now.st_size == item.get("size")
-                and not now.st_mode & 0o111
-            ):
-                os.chmod(target, stat.S_IMODE(now.st_mode) | (item["mode"] & 0o111))
+            if not stat.S_ISREG(now.st_mode) or now.st_size != item.get("size"):
+                continue
+            arrived = stat.S_IMODE(now.st_mode)
+            wanted = (arrived | (item["mode"] & 0o111)) & ~(0o222 & ~item["mode"])
+            if wanted != arrived:
+                os.chmod(target, wanted)
                 restored += 1
         return (
             [
-                f"{restored} file(s) arrived without the execute bits app-manifest recorded; they were given back"
+                f"{restored} file(s) arrived with other execute or write bits than app-manifest recorded; they were given back"
             ]
             if restored
             else []
@@ -875,11 +881,17 @@ def grade(
     CASE_SEC and RESET_SEC for every case plus MARGIN_SEC): the cases left count as failed. The
     cleanup after the last case is the caller's.
 
-    A case that cannot be set up or started, runs too long or prints too much counts as failed:
-    what the submission does never makes the evaluation an error.
+    A case that runs too long, prints too much or passes a limit counts as failed, as does one the
+    submission's own program cannot start. A case whose workspace cannot be made, or whose run the
+    sandbox cannot start, has not run at all: it is tried again after a full cleanup, SETUP_TRIES
+    times in all, and past that the evaluation is invalid. So is a disk short of RESERVE_BYTES once
+    the cleanup has taken back everything the runs left, and any failure of the verifier's own steps
+    around a case: those are the machine's, not the submission's, and no reward is published for
+    them.
 
     Raises:
-        EvaluationError: Private inputs are unreadable.
+        EvaluationError: Private inputs are unreadable, a case could not be set up, or the disk
+            is short after a cleanup.
     """
     try:
         cases = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
@@ -901,7 +913,8 @@ def grade(
         "memory_limits": 0,
         "disk_limits": 0,
         "file_limits": 0,
-        "setup_errors": 0,
+        "setup_retries": 0,
+        "start_errors": 0,
         "seconds_total": 0.0,
         "seconds_max": 0.0,
         "stopped": None,
@@ -934,7 +947,7 @@ def grade(
         if time.monotonic() > deadline - MARGIN_SEC:
             metrics["stopped"] = "out of time; the remaining cases count as failed"
             break
-        try:  # whatever the submission did to this machine is its own case's failure, never an error
+        for attempt in range(1, SETUP_TRIES + 1):
             if owner is not None:
                 reset(owner[0])
                 if time.monotonic() > deadline - MARGIN_SEC:
@@ -942,21 +955,22 @@ def grade(
                         "out of time after a cleanup; the remaining cases count as failed"
                     )
                     break
-                if (
-                    low_on_disk()
-                ):  # what the runs left that the cleanup could not take back
-                    metrics["stopped"] = (
-                        "out of disk space after a cleanup; the remaining cases count as failed"
+                if low_on_disk():  # after a cleanup that took back all the runs left
+                    raise EvaluationError(
+                        f"Less than {RESERVE_BYTES} bytes free after a cleanup: {free_space()}"
                     )
-                    break
             got = runcases.run_case([str(program)], case, prefix=prefix, owner=owner)
-        except Exception as exc:  # noqa: BLE001
-            got = {
-                "exit": None,
-                "stdout": None,
-                "error": f"run: {type(exc).__name__}",
-                "seconds": 0.0,
-            }
+            if not got.get("setup"):
+                break
+            if attempt == SETUP_TRIES:
+                raise EvaluationError(
+                    f"Case {case['id']} could not be set up ({got['error']}) after {SETUP_TRIES} tries; "
+                    "nothing of it ran"
+                )
+            metrics["setup_retries"] += 1
+            runcases.clear_workspace()
+        if metrics["stopped"]:
+            break
         tally = metrics["by_kind"][kind(case)]
         metrics["cases_run"] += 1
         tally["run"] += 1
@@ -966,14 +980,14 @@ def grade(
         seconds.append(got["seconds"])
         if error == "timeout":
             metrics["timeouts"] += 1
-        elif error == "output limit":
+        elif error in ("output limit", "report limit"):
             metrics["output_limits"] += 1
         elif error == "memory limit":
             metrics["memory_limits"] += 1
         elif error in ("disk limit", "file limit"):
             metrics[error.replace(" ", "_") + "s"] += 1
         elif error:
-            metrics["setup_errors"] += 1
+            metrics["start_errors"] += 1
         if runcases.matches(got, expected[case["id"]]):
             metrics["cases_passed"] += 1
             tally["passed"] += 1
@@ -1066,6 +1080,15 @@ def final_cleanup(uid: int, until: float) -> None:
 def main() -> int:
     """Run one evaluation in this fresh container.
 
+    The reward measures behavior: the share of the private cases whose output matches. Two other
+    signals are recorded beside it in metrics.json and kept apart from it. `screen` says whether the
+    submission holds the original compiler (its build marker, a build upstream publishes, or
+    upstream's own help text in an executable); one that does is not graded, since none of it is
+    the submitter's work. `authorship` says what grading does not establish: that the work was done
+    clean-room. That is a condition on how the work is done, which the machine it is done on
+    enforces (no source of the compiler on it, and an executable its user may run but not read or
+    trace), and which only a review of the work itself can confirm.
+
     Returns:
         Zero for a completed evaluation, including a failed submission; one for
         an evaluation error, which leaves no reward file.
@@ -1148,6 +1171,11 @@ def main() -> int:
             if not refused
             else None
         )
+        screen = {
+            "ran": not refused,
+            "original_found": bool(found),
+            "detail": found,
+        }
         if found:  # the original compiler, left in place or fetched: nothing of it is the submitter's work
             refused = f"{found}: not graded"
         if refused:
@@ -1185,6 +1213,8 @@ def main() -> int:
         )  # every failed id is in the raw score; metrics.json keeps a sample
         try:
             metrics.update(
+                screen=screen,
+                authorship="not assessed by grading: the reward measures behavior only",
                 limits=limits,
                 submission=program,
                 host=recorder.host(),

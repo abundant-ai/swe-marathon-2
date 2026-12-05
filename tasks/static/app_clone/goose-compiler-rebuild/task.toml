@@ -8,7 +8,7 @@ authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-open_internet_justification = "The image builds have public egress, to install system packages; the original compiler is built from the source shipped with the task. The agent works without network access, and grading runs without network access."
+open_internet_justification = "Only the image builds have public egress, to install system packages from Ubuntu's archive; the original compiler is built from the source shipped with the task. The agent works without network access, and so does the separate environment that runs the rebuild afterwards."
 
 [agent]
 timeout_sec = 34560
@@ -56,7 +56,7 @@ user = "root"
 timeout_sec = 1200
 
 [verifier.environment]
-network_mode = "public"
+network_mode = "no-network"
 build_timeout_sec = 3600
 cpus = 4
 memory_mb = 8192

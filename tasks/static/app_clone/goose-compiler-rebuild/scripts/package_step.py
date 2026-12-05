@@ -12,10 +12,9 @@ compiler itself, each with the hardening in common/hardening (apply.sh before th
 smoke.sh after it); its documentation and samples go into the agent image. The verifier's and the
 solution's copies go as reproducible archives (tests/upstream.tar.gz, solution/upstream.tar.gz),
 so that no source file of the compiler lies in the grader's code; the solution's is hardened here,
-by apply.sh, so the solution only builds it. A private case whose "record" entry has "table" (the
-visible --bce-lines examples' inputs, which the recorder builds a table from and never keeps) is
-left out of the leak check. Its tests never
-leave this machine except as generated cases, and packaging stops if a private case has an input
+by apply.sh, so the solution only builds it. The notice of the TinyCC the compiler links (common/NOTICE)
+goes into the agent image beside the installed compiler and into the solution's delivery. Its tests
+never leave this machine except as generated cases, and packaging stops if a private case has an input
 that a shipped file or a visible case already holds.
 """
 
@@ -166,11 +165,7 @@ def collect() -> dict[str, bytes]:
     import seeds
 
     found = make_cases.leaks(
-        [
-            case
-            for case in json.loads(HIDDEN.read_text(encoding="utf-8"))["cases"]
-            if not case.get("record", {}).get("table")
-        ],
+        json.loads(HIDDEN.read_text(encoding="utf-8"))["cases"],
         json.loads(VISIBLE.read_text(encoding="utf-8"))["cases"],
         make_cases.shipped_texts(checkout),
         make_cases.shared_modules(checkout),
@@ -202,6 +197,8 @@ def collect() -> dict[str, bytes]:
             ):
                 continue  # the solution's sources are hardened already
             content[f"{place}/hardening/{path.name}"] = path.read_bytes()
+    for place in ("environment", "solution"):
+        content[f"{place}/NOTICE"] = (TASK_ROOT / "common" / "NOTICE").read_bytes()
     # The build marker (scripts/seeds.py) goes into both images' builds of the original, never into
     # the solution's: the verifier refuses a submission that holds it.
     marker = str(seeds.value("marker")).encode() + b"\n"

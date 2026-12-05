@@ -2,10 +2,11 @@
 # Runs as root once the user dev has finished with /app/rebuild, before the directory is copied to the machine it will run
 # on. Its first act stops every process of that user; it then lists them, ends them, records every entry's own times
 # before anything of its own touches the tree, and records whether the public internet answers from here. What it lets
-# through is what the copy can take: within the limits, with nothing of the user's running, normalized links, and packed
+# through is what the copy can take: under the limits, with nothing of the user's running, normalized links, and packed
 # here first the way the copy packs it. The mark (.manifest) says what the copy takes and lists every change made; the
 # record (.manifest.json) lists every entry with the times it had when the user finished, every link changed, and where a
-# copied file came from.
+# copied file came from. A tree must hold fewer than LIMIT_ENTRIES entries and LIMIT_BYTES bytes, and no path longer than
+# LIMIT_PATH bytes.
 LIMIT_ENTRIES=200000
 LIMIT_BYTES=4000000000
 LIMIT_PATH=1000
@@ -217,8 +218,10 @@ done
 timeout 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" > "$STATE/fixer.jsonl" <<'EOF'
 """Make /app/rebuild safe to copy to the machine it will run on, as the user who built it.
 
-The copy keeps relative links that stay inside the directory and refuses everything else. A link
-inside it that points elsewhere inside it becomes relative. A link to a file or directory outside
+The copy keeps relative links that stay inside the directory and refuses everything else. A
+relative link whose text stays inside it, step by step, and that resolves inside it is kept as
+written, whatever other links inside it its path passes through; any other link that resolves
+inside it becomes the relative path to where it resolves. A link to a file or directory outside
 it becomes a copy of what it points to only when that is part of the machine's installation: owned
 by root, every file under a directory included (a virtual environment's link to the system Python,
 say). The copy takes the bytes and the mode, not the source's times. A link to anything else outside
@@ -240,6 +243,21 @@ spent = copied = 0
 
 def inside(path):
     return path == ROOT or path.startswith(ROOT + os.sep)
+
+
+def stays_inside(folder, target):
+    """Whether the relative link text `target`, read from `folder`, never climbs above ROOT: each
+    `..` steps back over a name the text or the folder's own path put there."""
+    if os.path.isabs(target):
+        return False
+    depth = 0 if folder == ROOT else len(os.path.relpath(folder, ROOT).split(os.sep))
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return False
+    return True
 
 
 def facts(path):
@@ -273,7 +291,7 @@ def measure(path, limit, most, found):
             found["source_latest_mtime"] = max(found["source_latest_mtime"], round(entry.st_mtime, 3))
             if stat.S_ISREG(entry.st_mode):
                 total += entry.st_size
-            if total > limit or count > most:
+            if total >= limit or count >= most:
                 return total, count, True
     return total, count, True
 
@@ -286,6 +304,8 @@ def fix_link(path, name):
         os.unlink(path)
         return {"kind": "removed", "note": f"removed {name} -> {target}: it points at nothing"}
     if inside(resolved):
+        if stays_inside(os.path.dirname(path), target):
+            return None
         wanted = os.path.relpath(resolved, os.path.dirname(path))
         if wanted == target:
             return None
@@ -303,9 +323,9 @@ def fix_link(path, name):
         return dict(found, kind="refused", note=f"removed {name} -> {target}: it leads outside /app/rebuild to something that is "
                                                "not part of the machine's installation (not owned by root) and is not copied; an "
                                                "interpreter must be the machine's own, or copied into /app/rebuild")
-    if spent + size > BYTE_LIMIT or copied + count > ENTRIES:
+    if spent + size >= BYTE_LIMIT or copied + count >= ENTRIES:
         os.unlink(path)
-        return dict(found, kind="refused", note=f"removed {name} -> {target}: copying it would pass {ENTRIES:,} entries or {BYTE_LIMIT:,} bytes")
+        return dict(found, kind="refused", note=f"removed {name} -> {target}: copying it would reach {ENTRIES:,} entries or {BYTE_LIMIT:,} bytes")
     os.unlink(path)
     spent += size
     copied += count
@@ -444,8 +464,8 @@ def walk(fd, rel):
         names = []
         for entry in found:
             names.append(entry.name)
-            if entries + len(names) > LIMIT_ENTRIES:
-                raise Refuse(f"it holds more than {LIMIT_ENTRIES:,} entries, the most /app/rebuild may hold")
+            if entries + len(names) >= LIMIT_ENTRIES:
+                raise Refuse(f"it holds {LIMIT_ENTRIES:,} entries or more; /app/rebuild must hold fewer")
     for name in names:
         path = f"{rel}/{name}" if rel else name
         if len(os.fsencode(path)) > LIMIT_PATH:
@@ -466,8 +486,8 @@ def walk(fd, rel):
             if (info.st_dev, info.st_ino) not in files:
                 files.add((info.st_dev, info.st_ino))
                 size += info.st_size
-                if size > LIMIT_BYTES:
-                    raise Refuse(f"it holds more than {LIMIT_BYTES:,} bytes, the most /app/rebuild may hold")
+                if size >= LIMIT_BYTES:
+                    raise Refuse(f"it holds {LIMIT_BYTES:,} bytes or more; /app/rebuild must hold fewer")
             item["sha256"] = digest(name, fd, (info.st_dev, info.st_ino))
         listing[path] = item
         if stat.S_ISDIR(info.st_mode):

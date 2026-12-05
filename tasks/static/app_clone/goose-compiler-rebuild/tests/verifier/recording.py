@@ -4,10 +4,6 @@
   margin, did not finish the same way twice or crashed, or the recorder's selection dropped them
   (recorder.select); and how each case was settled (recorder.settle).
 - How long the kept cases' runs took.
-- How far the answers are upstream's: run cases printing byte for byte what upstream publishes as
-  the expected output of the test they were built from (each carries that file's sha256 as
-  "upstream"), and error-test cases whose every diagnostic message is upstream's text verbatim
-  (each carries the sha256 of every message its test's comments name, "upstream_messages").
 - For the --bce-lines cases (`bce`): how many are kept and how many the selection's floor still
   passes (recorder.bce_free), and a table probed from the other kept cases themselves
   (leave-one-out over masked lines, recorder.bce_guess): the share of whole cases and of
@@ -25,7 +21,6 @@ usage: python3 recording.py <all cases.json> <kept cases.json> <expected.json> <
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from collections import Counter
@@ -36,17 +31,10 @@ from recorder import (
     bce_guess,
     bce_rows,
     bce_table,
-    diagnostics,
     free_cases,
     group,
     key,
 )
-
-ENCODING = ("utf-8", "surrogateescape")
-
-
-def sha(text: str) -> str:
-    return hashlib.sha256(text.encode(*ENCODING)).hexdigest()
 
 
 def bce(kept: list[dict], expected: dict, report: dict) -> dict:
@@ -64,7 +52,6 @@ def bce(kept: list[dict], expected: dict, report: dict) -> dict:
     return {
         "kept": len(cases),
         "selection_floor": len(report.get("bce_free", [])),
-        "table_cases": report.get("table_cases", 0),
         "probed_table_cases": round(whole / max(1, len(cases)), 4),
         "probed_table_main_lines": round(right / max(1, lines), 4),
         "report_lines": len(rows),
@@ -108,22 +95,6 @@ def baselines(
 def describe(cases: list[dict], kept: list[dict], expected: dict, report: dict) -> dict:
     kind = {case["id"]: case.get("kind", "?") for case in cases}
     seconds = sorted(max(report["seconds"][case["id"]]) for case in kept)
-    upstream = [case for case in kept if case.get("upstream")]
-    same = sum(
-        1
-        for case in upstream
-        if sha(expected[case["id"]]["stdout"]) == case["upstream"]
-    )
-    errors = [case for case in kept if case.get("upstream_messages")]
-    verbatim = Counter()
-    for case in errors:
-        known = set(case["upstream_messages"])
-        found = [
-            sha(str(item.get("message", ""))) in known
-            for item in diagnostics(expected[case["id"]]["stdout"])
-        ]
-        verbatim["all"] += bool(found) and all(found)
-        verbatim["some"] += any(found)
     empty = Counter(
         str(expected[case["id"]]["exit"])
         for case in kept
@@ -157,11 +128,6 @@ def describe(cases: list[dict], kept: list[dict], expected: dict, report: dict) 
         "kept_seconds_max": seconds[-1] if seconds else 0.0,
         "kept_seconds_p99": seconds[int(0.99 * (len(seconds) - 1))] if seconds else 0.0,
         "kept_seconds_total": round(sum(seconds), 3),
-        "run_cases_with_upstream_output": len(upstream),
-        "run_cases_printing_upstream_output": same,
-        "error_cases_with_upstream_messages": len(errors),
-        "error_cases_all_messages_verbatim": verbatim["all"],
-        "error_cases_some_message_verbatim": verbatim["some"],
         "empty_stdout_by_exit": dict(sorted(empty.items())),
         "baselines": baselines(kept, expected, cli, report.get("bce_free", [])),
         "bce": bce(kept, expected, report),

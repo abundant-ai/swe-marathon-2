@@ -18,7 +18,15 @@ usage: python3 <this file> check <program> <cases.json> <outputs.json> [-v]
 A case passes when the program's exit code and the bytes of its standard output equal the expected
 ones, and, for a case run with --bce-lines, the lines of its standard error that start with
 "bce-line:" (the report) equal the expected report; the outputs file holds standard output as text,
-invalid UTF-8 as surrogate escapes, and a report as text the same way.
+invalid UTF-8 as surrogate escapes, and a report as text the same way. The report is taken from the
+whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
+prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
+its outcome.
+
+The process limit counts every process and thread of the user a run starts as. Root starts each run
+as a user of its own, so RLIMIT_NPROC bounds the run alone; a user's own shell has other processes
+of that user, so there the run's limit is set to those it finds plus RLIMIT_NPROC's value, which
+leaves the run the same number of processes and threads of its own.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ HOME = Path("/tmp/goose-home")  # HOME and TMPDIR of a run, new and empty for ea
 TEMP = Path("/tmp/goose-tmp")
 CASE_SEC = 2
 OUTPUT_LIMIT = 1_000_000  # bytes of standard output read at most; more fails the run
+REPORT_LIMIT = OUTPUT_LIMIT  # bytes of report lines kept at most; more fails the run
 MEMORY_LIMIT = (
     4 << 30
 )  # bytes of memory in use (resident, and shared memory) by a run's processes at most
@@ -72,13 +81,34 @@ REPORT_PREFIX = b"bce-line:"
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
+def own_tasks() -> int:
+    """The processes and threads of this process's user, this one included, as /proc lists them
+    (what RLIMIT_NPROC counts); -1 where /proc cannot tell."""
+    uid, count = os.getuid(), 0
+    try:
+        entries = [entry for entry in os.listdir("/proc") if entry.isdigit()]
+    except OSError:
+        return -1
+    for pid in entries:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid == uid:
+                count += len(os.listdir(f"/proc/{pid}/task"))
+        except OSError:
+            continue
+    return count
+
+
 def limit() -> None:
     """In a child about to run a case: the resource limits, the same for every run, and the first
-    claim on the out-of-memory killer. The process count only bounds runs that root starts: in a
-    user's own shell the user's other processes count too."""
+    claim on the out-of-memory killer. Started by root, the run's user has no other process, and
+    the process count holds as it is; in a user's own shell, the user's other processes and threads
+    are added to it, so that the run has as many of its own (none added where /proc cannot tell)."""
     for which, value in LIMITS.items():
         if which == resource.RLIMIT_NPROC and os.geteuid() != 0:
-            continue
+            others = own_tasks() - 1
+            if others < 0:
+                continue
+            value += others
         try:
             resource.setrlimit(which, (value, value))
         except (
@@ -139,7 +169,11 @@ def clear_workspace() -> None:
 
 def prepare(case: dict, owner: tuple[int, int] | None) -> None:
     """A new workspace holding the case's files and a new empty HOME and TMPDIR, all owned by
-    `owner` (user and group ids) where given."""
+    `owner` (user and group ids) where given.
+
+    Raises:
+        OSError: The workspace could not be made; nothing of the case has run.
+    """
     clear_workspace()
     for path in (WORKSPACE, HOME, TEMP):
         path.mkdir(parents=True)
@@ -276,6 +310,35 @@ def read_output(
     return b"".join(chunks), None
 
 
+def scan_report(stream, limit: int = REPORT_LIMIT) -> str | None:
+    """The report (as report() gives it) of everything left in `stream`, read 1 MB at a time, so that
+    no more than one chunk and the report itself is held at once; None where the report's lines pass
+    `limit` bytes."""
+    kept, size, carry, skipping = [], 0, b"", False
+    while True:
+        chunk = stream.read(1 << 20)
+        lines = (carry + chunk).splitlines(keepends=True)
+        carry = b""
+        # The first line may be the rest of one already known not to be part of the report.
+        if skipping and lines:
+            skipping = not lines.pop(0).endswith((b"\n", b"\r"))
+        if chunk and lines and not lines[-1].endswith((b"\n", b"\r")):
+            carry = lines.pop()  # a line the next chunk goes on with
+            if len(carry) >= len(REPORT_PREFIX) and not carry.startswith(REPORT_PREFIX):
+                carry, skipping = b"", True
+            elif len(carry) > limit:
+                return None
+        for line in lines:
+            if line.startswith(REPORT_PREFIX):
+                line = line if line.endswith(b"\n") else line + b"\n"
+                size += len(line)
+                if size > limit:
+                    return None
+                kept.append(line)
+        if not chunk:
+            return b"".join(kept).decode(*ENCODING)
+
+
 def stop(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -294,10 +357,13 @@ def run_case(
     preexec=None,
 ) -> dict:
     """Run one case: its exit code, its standard output as bytes, how long it took and the CPU time
-    it used, and with `keep_stderr` the first 64 KB of its standard error. `env` adds environment
+    it used, with `keep_stderr` the first 64 KB of its standard error, and for a case run with
+    REPORT_OPTION its report (scan_report: the whole of standard error read). `env` adds environment
     variables and `preexec` replaces `limit` in the child. A case that cannot be set up or started,
-    runs past CASE_SEC, prints more than OUTPUT_LIMIT bytes or passes a limit of `over_limit` has
-    no exit code and an "error" instead."""
+    runs past CASE_SEC, prints more than OUTPUT_LIMIT bytes, has a report of more than REPORT_LIMIT
+    bytes or passes a limit of `over_limit` has no exit code and an "error" instead. "setup" marks an
+    error that came before anything of the case ran: its workspace could not be made, or, started
+    through `prefix`, the prefix itself could not be started."""
     try:
         prepare(case, owner)
     except OSError as exc:
@@ -305,6 +371,7 @@ def run_case(
             "exit": None,
             "stdout": None,
             "error": f"workspace: {type(exc).__name__}",
+            "setup": True,
             "seconds": 0.0,
             "cpu": 0.0,
         }
@@ -331,6 +398,7 @@ def run_case(
             "exit": None,
             "stdout": None,
             "error": "could not start",
+            "setup": bool(prefix),
             "seconds": 0.0,
             "cpu": 0.0,
         }
@@ -359,10 +427,15 @@ def run_case(
     seconds = round(time.monotonic() - started, 4)
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 4)
-    stderr = b""
+    stderr, found = b"", None
     if errors:
         errors.seek(0)
         stderr = errors.read(OUTPUT_LIMIT if reported else 1 << 16)
+        if reported and problem is None:
+            errors.seek(0)
+            found = scan_report(errors)
+            if found is None:
+                problem = "report limit"
         errors.close()
     if problem:
         return {
@@ -373,13 +446,16 @@ def run_case(
             "cpu": cpu,
             "stderr": stderr,
         }
-    return {
+    done = {
         "exit": proc.returncode,
         "stdout": out,
         "seconds": seconds,
         "cpu": cpu,
         "stderr": stderr,
     }
+    if reported:
+        done["report"] = found
+    return done
 
 
 def report(stderr: bytes | None) -> str:
@@ -394,6 +470,12 @@ def report(stderr: bytes | None) -> str:
     ).decode(*ENCODING)
 
 
+def report_of(got: dict) -> str:
+    """A run's report: the one run_case took from the whole of standard error, else the report of
+    the standard error kept."""
+    return got["report"] if got.get("report") is not None else report(got.get("stderr"))
+
+
 def matches(got: dict, want: dict) -> bool:
     """A run printed the expected answer: the same exit code and the same bytes on standard output,
     and where the answer has a report, the same report."""
@@ -401,7 +483,7 @@ def matches(got: dict, want: dict) -> bool:
         got["exit"] is not None
         and got["exit"] == want["exit"]
         and got["stdout"] == want["stdout"].encode(*ENCODING)
-        and ("report" not in want or report(got.get("stderr")) == want["report"])
+        and ("report" not in want or report_of(got) == want["report"])
     )
 
 
