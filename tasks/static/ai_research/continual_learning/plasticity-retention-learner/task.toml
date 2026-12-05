@@ -42,7 +42,7 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 user = "root"
-timeout_sec = 14400
+timeout_sec = 28800
 network_mode = "allowlist"
 allowed_hosts = ["api.openai.com"]
 

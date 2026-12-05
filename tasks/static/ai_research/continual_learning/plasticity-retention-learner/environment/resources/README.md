@@ -13,19 +13,19 @@ and your experiments in `/app/experiments`.
 
 ## The example stream
 
-`cifar100-incremental` is a class-incremental stream on CIFAR-100. Its class
-schedule is that of Dohare et al., "Loss of plasticity in deep continual
-learning" (Nature, 2024): five new classes per task for 20 tasks. A task
-delivers only its own five classes. The classes are taken in an order drawn
-from the stream's seed, and the classes of task *k* are numbered 5*k* to
-5*k*+4 of the 100.
+`cifar100-incremental` is a class-incremental stream on CIFAR-100, built on
+the experiment of Dohare et al., "Loss of plasticity in deep continual
+learning" (Nature, 2024), two new classes per task for 50 tasks. A task
+delivers only its own two classes. The classes are taken in an order drawn
+from the stream's seed, and the classes of task *k* are numbered 2*k* and
+2*k*+1 of the 100.
 
-Each task is about 1,560 batches of 32, drawn from 500 of the 2,250 training
-images of its classes, so every image is seen about 100 times; task lengths
-vary by up to 30%. On this stream the supplied Adam learner's accuracy on
-incoming examples falls to almost nothing after about ten tasks, with nearly
-every unit of its last hidden layer inactive, while a network started fresh
-on any single task reaches about 0.8. That learner uses the starter
+Each task is about 1,560 batches of 32, drawn from 400 of the 900 training
+images of its classes, so every image is seen about 125 times; task lengths
+vary by up to 30%. The whole stream is about 78,000 batches. On it the
+supplied Adam learner's accuracy on incoming examples is about 0.75 over the
+first ten tasks and about 0.42 over the last ten, and its held-out accuracy
+on earlier tasks is 0.00 at every read. That learner uses the starter
 network, which has two 5×5 convolutions with 16 channels, each followed by 2×2 max pooling, then
 two layers of 100 units and 100 outputs. `build_network` takes the activation
 and normalisation as arguments; the defaults are ReLU without normalisation.
@@ -89,8 +89,8 @@ config = StreamConfig(
     name="my-stream",
     dataset="cifar100",
     kind="class_incremental",
-    n_tasks=20,
-    class_pattern=(5,),
+    n_tasks=50,
+    class_pattern=(2,),
     n_outputs=100,
     examples_per_task=49920,
     batch_size=32,
