@@ -2355,3 +2355,25 @@ calibration; agent trials (gpt-6.2-sol, deepseek-v4.1-flash).
 
 Pending: oracle and calibration results; agent trials once both are
 acceptable.
+
+### 2026-12-05 (fifty-seventh entry)
+
+- Oracle trial 69 on version 16 (Modal): every check passed, including
+  `source_review` with no blocking entry. Hidden streams (incoming /
+  earlier / score / seconds): 0.861 / 0.176 / 0.390 / 179; 0.858 / 0.158 /
+  0.368 / 187; 0.850 / 0.156 / 0.364 / 190. Reward 0.374.
+- Judge calibration with the revised prompt (trial 6 of the calibration
+  task; model gpt-6.1-sol, high reasoning; prompt sha256 b975f677…, schema
+  sha256 7f0c6088…): 17 packages, two reviews each, 34 of 34 verdicts agree
+  with `expected.json`. Judge accepted. Logfire traces still not recorded
+  (no token).
+- Agent trials queued on version 16, Modal: trial 70 (codex, gpt-6.2-sol)
+  and trial 71 (claude-code, deepseek-v4.1-flash), started 07:20 UTC.
+- The deepseek trial of the earlier ResNet-18 design finished after 11.9
+  hours with reward 0.790 (gpt-6.2-sol 0.669, oracle 0.349 there). That
+  design allowed stored images and is superseded.
+- Artifact page updated to version 16: stream description, the no-examples
+  rule in the gate, and a status section with both result tables.
+
+Pending: results of trials 70 and 71; design sections of this README for
+version 16; `harbor check` and task rating.
