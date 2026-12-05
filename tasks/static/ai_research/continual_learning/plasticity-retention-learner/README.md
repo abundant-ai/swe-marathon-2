@@ -2656,3 +2656,26 @@ plasticity (CPU, one seed; plasticity / retention / score):
 - `solution/plasticity_retention_learner/REPORT.md` and
   `solution/experiments/PROGRESS.md` carry the new numbers. Defaults
   unchanged: flips and no base phase each gain under 0.02 on one seed.
+
+### 2026-12-05 (seventieth entry)
+
+- Trial 83 (codex, gpt-6.2-sol, version 19) finished after 74 minutes:
+  every check passed (one source review, not blocking), reward 0.525.
+  Hidden streams (plasticity / retention / score / learner seconds):
+  0.536 / 0.516 / 0.526 / 326; 0.530 / 0.515 / 0.523 / 325; 0.529 / 0.521 /
+  0.525 / 324. Retention by read about 0.63, 0.56, 0.51, 0.46, 0.42.
+  Checkpoint 27.9 MiB, divergence 0.0.
+- Method: seeded multiscale random convolution filters, conditioned once on
+  the first batch's patch scatter, plus colour and edge histograms; per-class
+  counts and sums and one pooled second moment; a ridge-regularised linear
+  discriminant refitted in closed form. No network is trained by gradient
+  except a small fallback for classes with fewer than four images in a call.
+- Reading: under held-out plasticity the agent chose an unbiased classifier,
+  so plasticity (0.53) equals retention (0.52) and neither is at a ceiling;
+  the variant range on the development stream is 0.19 to 0.84. The score no
+  longer rewards bias toward the newest classes enough to pay for it.
+- The best learner so far trains no network, so neither forgetting nor loss
+  of plasticity in a trained network is being solved; both are avoided.
+  With two classes per task from the start, learned features have nothing
+  to beat random ones with.
+- Trials 84 (deepseek, version 19) and 78 (deepseek, version 18) running.
