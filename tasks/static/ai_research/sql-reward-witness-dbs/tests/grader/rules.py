@@ -458,6 +458,42 @@ class Database:
                 return False, "table %s: %s" % (t, str(e).splitlines()[0][:200])
         return True, ""
 
+    def replay_reference(
+        self,
+        bound: dict[str, list[tuple[int | str | bool | None, ...]]],
+        order: str | tuple[str, int],
+        query: str,
+        validated: Result,
+        ordered: bool,
+    ) -> Result:
+        """Reload an already validated order and reproduce its reference answer.
+
+        Call after check_database accepts these rows under every requested order.
+        Native engine failures propagate to the caller.
+
+        Args:
+            bound: Validated table rows, with values in schema column order.
+            order: Given, reverse or a seeded shuffle from the validated orders.
+            query: Reference SQL used in the successful validation pass.
+            validated: Successful reference result from that pass.
+            ordered: Compare in sequence for outer ORDER BY, otherwise as multisets.
+
+        Returns:
+            The fresh result on the reloaded database for comparison with targets.
+
+        Raises:
+            RuntimeError: The reload fails or the reference no longer agrees.
+        """
+        loaded, why = self.load(bound, order)
+        if not loaded:
+            raise RuntimeError(f"previously valid load failed at {order!r}: {why}")
+        repeated = self.run(query)
+        if not results_match(validated, repeated, ordered):
+            raise RuntimeError(
+                f"validated reference did not reproduce at {order!r} ({repeated.status})"
+            )
+        return repeated
+
     def assertions_hold(self):
         for name, q in self.schema.assertions:
             r = self.run(q)
@@ -551,13 +587,14 @@ def judge(schema, query, objs, queries, orders):
     db = Database(schema)
     try:
         for n, obj in enumerate(objs):
-            valid, why, _, _, bound = check_database(schema, query, obj, orders, db=db)
+            valid, why, reference, _, bound = check_database(
+                schema, query, obj, orders, db=db
+            )
             if not valid:
                 return False, "db%d: %s" % (n + 1, why), [False] * len(queries)
             same = [False] * len(queries)
             for o in orders:
-                db.load(bound, o)
-                r0 = db.run(query)
+                r0 = db.replay_reference(bound, o, query, reference, ordered)
                 for i, q in enumerate(queries):
                     if (
                         not apart[i]

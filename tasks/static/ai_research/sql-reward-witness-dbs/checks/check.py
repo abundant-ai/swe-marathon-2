@@ -479,6 +479,42 @@ class Database:
                 return False, "table %s: %s" % (t, str(e).splitlines()[0][:200])
         return True, ""
 
+    def replay_reference(
+        self,
+        bound: dict[str, list[tuple[int | str | bool | None, ...]]],
+        order: str | tuple[str, int],
+        query: str,
+        validated: Result,
+        ordered: bool,
+    ) -> Result:
+        """Reload an already validated order and reproduce its reference answer.
+
+        Call after check_database accepts these rows under every requested order.
+        Native engine failures propagate to the caller.
+
+        Args:
+            bound: Validated table rows, with values in schema column order.
+            order: Given, reverse or a seeded shuffle from the validated orders.
+            query: Reference SQL used in the successful validation pass.
+            validated: Successful reference result from that pass.
+            ordered: Compare in sequence for outer ORDER BY, otherwise as multisets.
+
+        Returns:
+            The fresh result on the reloaded database for comparison with targets.
+
+        Raises:
+            RuntimeError: The reload fails or the reference no longer agrees.
+        """
+        loaded, why = self.load(bound, order)
+        if not loaded:
+            raise RuntimeError(f"previously valid load failed at {order!r}: {why}")
+        repeated = self.run(query)
+        if not results_match(validated, repeated, ordered):
+            raise RuntimeError(
+                f"validated reference did not reproduce at {order!r} ({repeated.status})"
+            )
+        return repeated
+
     def assertions_hold(self):
         for name, q in self.schema.assertions:
             r = self.run(q)
@@ -642,12 +678,12 @@ def _fmt(cv):
     return str(cv[1]) if len(cv) == 2 else str(cv[1:])
 
 
-def results_differ(db, bound, query_a, query_b, orders):
-    """True when A's and B's results differ under every load order."""
+def results_differ(db, bound, query_a, query_b, orders, validated):
+    """Whether B differs under every order after check_database accepted A."""
     ordered = outer_ordered(query_a)
     for order in orders:
-        db.load(bound, order)
-        if results_match(db.run(query_a), db.run(query_b), ordered):
+        repeated = db.replay_reference(bound, order, query_a, validated, ordered)
+        if results_match(repeated, db.run(query_b), ordered):
             return False
     return True
 
@@ -867,10 +903,14 @@ def main(argv):
             if not valid:
                 print("%s: INVALID for A (%s)" % (n, why))
                 continue
-            t = results_differ(db, bound, qa, qb, orders)
-            db.load(bound, "given")
-            rb = db.run(qb)
-            db.close()
+            try:
+                t = results_differ(db, bound, qa, qb, orders, ref)
+                loaded, why = db.load(bound, "given")
+                if not loaded:
+                    raise RuntimeError(f"previously valid display load failed: {why}")
+                rb = db.run(qb)
+            finally:
+                db.close()
             differ = differ or t
             print(
                 "%s: %s\n  A: %s\n  B: %s"

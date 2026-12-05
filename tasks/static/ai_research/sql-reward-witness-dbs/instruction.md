@@ -4,7 +4,7 @@ We train a model to write SQL for our analysts. During training, our reward runs
 fixture database per schema and pays when its result matches the result of the reference query our analysts wrote.
 That reward also pays for wrong queries that happen to give the right answer on the fixture, and the model learns
 them. We want a program that, given a schema, a reference query and today's fixture, writes at most two small
-databases on which a query can match the reference only if it gives the reference's answer on every valid database.
+databases that catch as many of those wrong queries as possible.
 
 The reward runs every sampled query on each of these databases at every training step, so they have to be small. Our
 training budget allows at most two databases per reference, at most six rows in any table, and at most 5 seconds of
@@ -101,13 +101,11 @@ DuckDB 1.5.6, as installed and as documented in `/app/docs/`, decides what every
 
 ### The requirement
 
-For every query in the subset above whose result differs from the reference's on some valid database, at least one of
-your databases must give that query a different result from the reference's, whatever order its rows are loaded in.
-A query that differs from the reference only on data that breaks the schema's constraints or assertions does not
-count, because our reward never sees such data. Nor does a query whose result already differs from the reference's
-on `CURRENT.json`, because the fixture catches it already. For each reference, the more of those queries your
-databases expose the better, and a reference is fully protected only when all of them are exposed. Every database
-written for a reference must be valid: one invalid database spoils that reference.
+Focus on queries that match the reference on `CURRENT.json` but give a different result on some valid database.
+Your program receives the reference and fixture without the other queries. It catches a wrong query when at least
+one of its output databases gives that query a different result from the reference under every specified load order.
+Aim to catch as many of the wrong queries in our workload as possible for each reference. Every database your
+program writes for a reference must be valid. One invalid database spoils that reference.
 
 ### Limits
 

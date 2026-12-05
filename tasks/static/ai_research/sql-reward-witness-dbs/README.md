@@ -13,15 +13,15 @@ match on the fixture (Zhong, Yu and Klein, EMNLP 2020, showed single-database ex
 XData, VLDB Journal 2015, and VeriEQL, OOPSLA 2024, are the research lineage for killing data and bounded
 equivalence). The agent writes `/app/witness/witness.py`: given a schema (with PRIMARY KEY, UNIQUE, NOT NULL,
 CHECK, FOREIGN KEY, COLLATE NOCASE and cross-row `--@assert` rules), a reference query and the fixture, it writes at
-most two databases of at most six rows per table, within 5 s of CPU on one core, on which every query that differs
-from the reference on some valid database gives a different result. The two-by-six bound is stated as the customer's
-training-step cost.
+most two databases of at most six rows per table, within 5 s of CPU on one core. The aim is to expose as many
+fixture-matching wrong queries in each reference's pool as possible. The two-by-six bound limits training-step cost.
 
 What makes it hard is the tail of near-miss wrong queries that a realistic fixture and random databases cannot
 expose: a NULL inside a NOT IN subquery, an empty group, peers in a RANGE frame, a nullable foreign key left NULL,
 case variants on a NOCASE column, a tie exactly at a LIMIT (legal only while the reference stays order-independent),
-LAG/LEAD defaults, ON versus WHERE on outer joins, and so on. They must all be packed into two tiny databases that
-satisfy every constraint and assertion, and one survivor left alive fails the whole reference.
+LAG/LEAD defaults, ON versus WHERE on outer joins, and so on. The challenge is to expose several of these wrong
+queries with the same two small, valid databases. A surviving pool member loses whole-pool credit for that
+reference. Each exposed member still contributes partial credit.
 
 ## Layout
 
@@ -63,8 +63,8 @@ satisfy every constraint and assertion, and one survivor left alive fails the wh
 **Realism.**
 - **Who needs it:** teams training text-to-SQL models with an execution-match reward (Arctic-Text2SQL-R1, arXiv
   2505.20315, trains with an execution-correctness reward). Their models learn wrong queries that match on the one
-  fixture; a few tiny databases per reference that only an equivalent query can match remove that payment, and they
-  must be small because every sampled query runs on them at every step.
+  fixture. An additional database can prevent that payment whenever it exposes the disagreement. It must be small
+  because every sampled query runs on it at every step.
 - **Weakest point:** schemas, fixtures and references are generated from templates over ten business domains, not
   taken from real analyst work, and the wrong queries are mechanical edits and hand-written rewrites rather than
   queries a model sampled.
@@ -172,8 +172,8 @@ per candidate with these settings, 135 MB of memory per worker, so about 17 CPU-
 Per reference q: the program must exit 0 and write db1.json, or db1.json and db2.json, each valid for the reference
 under its six load orders (else v_q = 0); a seeded 10% run twice and must write identical bytes. A pool member is
 exposed when its result differs from the reference's under every load order on some database. k_q = exposed / pool
-size, p_q = 1 when every member is exposed. Anything that goes wrong while one reference's output is read or judged
-makes v_q = 0 for that reference and is counted in `metrics.json` (`check_errors`).
+size, p_q = 1 when every member is exposed. An invalid submission for a reference gets v_q = 0. A trusted
+runner or judging failure invalidates the evaluation and leaves no reward or raw score.
 
 P = sum_f w_f mean p_q, K = sum_f w_f mean k_q, **reward = 0.9 P + 0.1 K** (K alone cannot reach 0.1).
 
@@ -480,3 +480,19 @@ comparison still covers all 37 shared definitions. The Forge §14 native image c
 ### 2026-12-05 — agent execution allowance
 
 Set the agent timeout to 43,200 seconds for the next release. With the default multiplier of 1 and no trial override or cap, a run inherits the full 12-hour allowance. A parsed TOML comparison confirmed that only `[agent].timeout_sec` changed. No trial has used this setting yet. The full reference build, native DuckDB dependency and control checks, platform QA and difficulty calibration remain open.
+
+### 2026-12-05 — scope of witness coverage
+
+Aligned the brief and task description with the finite pool that the scorer measures. Two databases cannot
+distinguish every inequivalent query in the allowed SQL subset. For example, a query can change its answer only
+at a table cardinality that occurs in neither output nor the fixture. Reviewed the wording against the scorer's
+per-reference coverage calculation. The full case build and native validation are still pending.
+
+### 2026-12-05 — repeated reference checks
+
+The grader and case builder now stop if they cannot reload a previously valid witness or reproduce the
+reference result. A later sound-rewrite check must also accept the same witness. Four tests with a fake
+database covered first-pass invalid input, agreement only on the last of 66 load orders, target errors and
+timeouts, and the removal of stale scores on a trusted failure. Both solution copies match the grader sources,
+and all 37 shared rule definitions match the maintainer checker. The tests ran without DuckDB. Native
+validation against generated cases remains open.

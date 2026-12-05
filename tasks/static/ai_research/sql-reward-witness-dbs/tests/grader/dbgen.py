@@ -736,19 +736,19 @@ class Evaluator:
 
     def full_check(self, obj, alive_idx):
         """Validity over every load order, and the queries whose result differs under every order."""
-        valid, _why, _ref, _db, bound = rules.check_database(
+        valid, _why, reference, _db, bound = rules.check_database(
             self.schema, self.ref, obj, orders=self.orders, db=self.db
         )
         if not valid:
             return False, set()
         apart = set(alive_idx)
-        refs = []
         for o in self.orders:
-            self.db.load(bound, o)
-            refs.append(self.db.run(self.ref))
+            repeated = self.db.replay_reference(
+                bound, o, self.ref, reference, self.ordered
+            )
             for i in list(apart):
                 if rules.results_match(
-                    refs[-1], self.db.run(self.queries[i]), self.ordered
+                    repeated, self.db.run(self.queries[i]), self.ordered
                 ):
                     apart.discard(i)
         return True, apart

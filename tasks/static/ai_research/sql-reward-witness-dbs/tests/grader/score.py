@@ -103,6 +103,38 @@ def _row(q, r=None):
     }
 
 
+def rewrite_exposure(
+    schema: "rules.Schema",
+    query: str,
+    objs: list[dict[str, list[dict[str, int | str | bool | None]]]],
+    rewrites: list[dict[str, str | bool]],
+    orders: tuple[str | tuple[str, int], ...],
+) -> list[bool]:
+    """Recheck sound rewrites after the witness passes the pool comparison.
+
+    Args:
+        schema: Parsed DDL used by the live grader or gold-case checker.
+        query: Reference SQL that already ran successfully on these witnesses.
+        objs: Validated witness databases mapping table names to row objects.
+        rewrites: Sound rewrite records with a SQL string under sql. Generated
+            records also carry the name and a Boolean constraint_dependent flag.
+        orders: Same row-insertion orders used for the pool comparison.
+
+    Returns:
+        One flag in rewrite order. True means some witness distinguished the
+        rewrite from the reference under every requested load order.
+
+    Raises:
+        RuntimeError: A previously accepted witness fails repeat validation.
+    """
+    valid, why, apart = rules.judge(
+        schema, query, objs, [rewrite["sql"] for rewrite in rewrites], orders
+    )
+    if not valid:
+        raise RuntimeError(f"validated witness failed sound-rewrite check: {why}")
+    return apart
+
+
 def score_one(job):
     q, sch, prog, twice = job["q"], job["schema"], job["program"], job["twice"]
     orders = _orders(q)
@@ -133,9 +165,7 @@ def score_one(job):
         return out
     eqs = q.get("eq", [])
     if eqs:
-        _, _, eq_apart = rules.judge(
-            schema, q["query"], r["objs"], [e["sql"] for e in eqs], orders
-        )
+        eq_apart = rewrite_exposure(schema, q["query"], r["objs"], eqs, orders)
         out["eq_defects"] = [e["name"] for e, a in zip(eqs, eq_apart) if a]
     out["v"] = 1
     out["exposed_members"] = sum(apart)
@@ -308,9 +338,7 @@ def _check_one(job):
     if not all(apart):
         return q["qid"] + ": %d pool members not exposed" % apart.count(False)
     if q.get("eq"):
-        _, _, eq_apart = rules.judge(
-            schema, q["query"], gold, [e["sql"] for e in q["eq"]], orders
-        )
+        eq_apart = rewrite_exposure(schema, q["query"], gold, q["eq"], orders)
         if any(eq_apart):
             return q["qid"] + ": a sound rewrite differs on a reference database"
     return ""

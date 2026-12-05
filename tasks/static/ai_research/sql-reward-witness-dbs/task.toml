@@ -3,7 +3,7 @@ artifacts = ["/app/witness", "/var/lib/witness-collect/out"]
 
 [task]
 name = "abundant/swe-m2_ai-research_sql-reward-witness-dbs"
-description = "Write a program that, for a schema, a reference SQL query and a fixture, writes at most two tiny valid databases on which every wrong query that the fixture lets through gives a different result from the reference, so an execution-match reward for text-to-SQL training stops paying for wrong queries."
+description = "Write a program that uses a schema, a reference SQL query and a fixture to construct at most two tiny valid databases that expose as many fixture-matching wrong queries as possible in a text-to-SQL training workload."
 authors = [{ name = "Neel Harsola" }]
 
 [metadata]
