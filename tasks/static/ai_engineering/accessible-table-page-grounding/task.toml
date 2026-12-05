@@ -1,0 +1,44 @@
+schema_version = "1.4"
+artifacts = ["/var/lib/table-handoff"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_accessible-table-page-grounding"
+description = "Build a page-grounded technical table navigator using the source edition and its page renditions."
+authors = [{name = "Neel Harsola"}]
+
+[metadata]
+category = "ai-engineering"
+reward_type = "continuous"
+tags = ["document-understanding", "accessibility", "PDF"]
+
+[agent]
+timeout_sec = 43200
+network_mode = "no-network"
+user = "operator"
+
+[environment]
+build_timeout_sec = 600
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+user = "root"
+timeout_sec = 1800
+
+[[verifier.collect]]
+command = "/usr/local/bin/python3 -I -B /usr/local/lib/table-hooks/collect.py"
+user = "root"
+timeout_sec = 300
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+gpus = 0
