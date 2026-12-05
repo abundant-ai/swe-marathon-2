@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Record cases from the gold OpenSCAD.
+
+Each group runs twice, each time in a fresh {OUT} folder and a fresh copy of the
+data tree. Per step it keeps the exit code, stdout, stderr (paths replaced by
+placeholders, timing lines dropped) and every file the step wrote, and whether
+the two runs agreed. Files a step reads from {OUT} that an earlier step (or the
+test driver) wrote are saved as that step's fixtures, so the verifier can replay
+any step alone.
+
+usage: record.py cases.jsonl OUTDIR [--openscad BIN] [--jobs N] [--limit N]
+  --data DIR --examples DIR   source trees (default /src/tests/data, /src/examples)
+  --extra-data DIR            overlay on the data tree (default /bc/tests/data if present)
+writes OUTDIR/records.jsonl and OUTDIR/files/<group>/<run>/...
+"""
+import argparse
+import concurrent.futures as cf
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+TIMING = re.compile(r"^(Total rendering time|Rendering finished|   Total rendering time).*$", re.M)
+TIMEOUT = 120
+XFAIL = b"Unable to open a connection to the X server"
+# message lines: what a user reads in the console (the rest is statistics)
+MESSAGE = re.compile(r"^(ECHO|WARNING|ERROR|TRACE|DEPRECATED|FONT-WARNING|UI-WARNING|EXPORT-WARNING|EXPORT-ERROR|PARSER-ERROR):")
+
+
+TEXT_EXT = {"echo", "ast", "csg", "term", "deps", "svg", "dxf", "off", "obj", "wrl", "pov", "json",
+            "param", "scad", "stl", "amf", "txt"}
+
+
+def normalise(b, name, unfill):
+    """Text outputs: paths -> placeholders; summary JSON: drop timings."""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in TEXT_EXT and name != "stdout":
+        return b
+    try:
+        t = b.decode("utf-8")
+    except UnicodeDecodeError:
+        return b  # binary STL and friends
+    t = unfill(t)
+    if '"summary"' in t or '"time"' in t:
+        try:
+            j = json.loads(t)
+
+            def strip(o):
+                if isinstance(o, dict):
+                    return {k: strip(v) for k, v in o.items() if k != "time"}
+                if isinstance(o, list):
+                    return [strip(v) for v in o]
+                return o
+            t = json.dumps(strip(j), indent=1, sort_keys=True)
+        except ValueError:
+            pass
+    return t.encode()
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()[:16]
+
+
+def build_tree(base, data, extra, examples, gen=None):
+    os.makedirs(base)
+    if gen:
+        shutil.copytree(gen, f"{base}/gen", symlinks=True)
+    shutil.copytree(data, f"{base}/data", symlinks=True)
+    if extra and os.path.isdir(extra):
+        shutil.copytree(extra, f"{base}/data", symlinks=True, dirs_exist_ok=True)
+    shutil.copytree(examples, f"{base}/examples", symlinks=True)
+    os.makedirs(f"{base}/libraries")
+
+
+def snapshot(root):
+    snap = {}
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            snap[p] = (st.st_size, st.st_mtime_ns)
+    return snap
+
+
+def run_group(case, args, run_idx, master):
+    # fixed paths: outputs that embed a path (PDF file names, deps files) do not vary
+    work = os.path.join(args.tmp or "/tmp", "cases", case["group"])
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    tree = f"{work}/tree"
+    shutil.copytree(master, tree, symlinks=True)
+    out = f"{work}/out"
+    home = f"{work}/home"
+    os.makedirs(out)
+    os.makedirs(home)
+    ph = {"{DATA}": f"{tree}/data", "{EXAMPLES}": f"{tree}/examples",
+          "{LIBRARIES}": f"{tree}/libraries", "{GEN}": f"{tree}/gen", "{OUT}": out}
+
+    def fill(s):
+        for k, v in ph.items():
+            s = s.replace(k, v)
+        return s
+
+    def unfill(s):
+        for k, v in sorted(ph.items(), key=lambda kv: -len(kv[1])):
+            s = s.replace(v, k)
+        return s
+
+    keep = f"{args.outdir}/files/{case['group']}/{run_idx}"
+    steps = []
+    for si, st in enumerate(case["steps"]):
+        argv = [fill(a) for a in st["argv"]] + list(args.append)
+        fixtures = []
+        # inputs the case writes itself (an import wrapper with options, ...)
+        for wpath, body in st.get("write", {}).items():
+            wp = fill(wpath)
+            os.makedirs(os.path.dirname(wp), exist_ok=True)
+            with open(wp, "w") as f:
+                f.write(fill(body))
+        # files the step reads from {OUT}: earlier outputs, or the driver's import wrapper
+        outs = {st["argv"][i + 1] for i, x in enumerate(st["argv"]) if x == "-o" and i + 1 < len(st["argv"])}
+        for a, raw in zip(argv, st["argv"]):
+            if not raw.startswith("{OUT}/") or raw in outs:
+                continue
+            if not os.path.exists(a) and a.endswith(".scad"):
+                os.makedirs(os.path.dirname(a), exist_ok=True)
+                target = os.path.basename(a)[:-len(".scad")]
+                with open(a, "w") as f:
+                    f.write(f'import("{target}");\n')
+            if os.path.exists(a):
+                fixtures.append(raw)
+                # an import wrapper's target is a fixture too
+                if a.endswith(".scad"):
+                    txt = open(a, errors="replace").read()
+                    for m in re.finditer(r'import\("([^"]+)"\)', txt):
+                        tp = os.path.join(os.path.dirname(a), m.group(1))
+                        if os.path.exists(tp):
+                            fixtures.append(unfill(tp))
+        # csg export-import: step 2 reads a .csg written next to the model in {DATA}
+        for a, raw in zip(argv, st["argv"]):
+            if raw.startswith(("{DATA}/", "{GEN}/")) and si > 0 and os.path.exists(a) and not os.path.exists(
+                    a.replace(tree, master)):
+                fixtures.append(raw)
+        fixtures = sorted(set(fixtures))
+        for fx in fixtures:
+            src = fill(fx)
+            dst = f"{keep}/{si}/fixtures/{fx}"
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": home, "LC_ALL": "C.UTF-8",
+               "LANG": "C.UTF-8", "DISPLAY": os.environ.get("DISPLAY", ":7")}
+        env.update({k: fill(v) for k, v in st.get("env", {}).items()})
+        stdin = open(fill(st["stdin"]), "rb") if st.get("stdin") else subprocess.DEVNULL
+        before = snapshot(work)
+        for attempt in range(3):
+            if attempt:
+                if hasattr(stdin, "seek"):
+                    stdin.seek(0)
+                time.sleep(1)
+            t0 = time.time()
+            try:
+                p = subprocess.run([args.openscad] + argv, cwd=out, env=env, stdin=stdin,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+                rc, so, se = p.returncode, p.stdout, p.stderr
+            except subprocess.TimeoutExpired as e:
+                rc, so, se = "timeout", e.stdout or b"", e.stderr or b""
+            dt = time.time() - t0
+            if XFAIL not in se:  # Xvfb refused a connection: run again
+                break
+        err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
+        err = re.sub(r"\n{2,}", "\n", err)
+        after = snapshot(work)
+        written = sorted(p for p, v in after.items()
+                         if before.get(p) != v and not p.startswith(home))
+        files = {}
+        for pth in written:
+            rel = unfill(pth)
+            b = normalise(open(pth, "rb").read(), pth, unfill)
+            files[rel] = {"sha": sha(b), "size": len(b)}
+            dst = f"{keep}/{si}/outputs/{rel}"
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(b)
+        os.makedirs(f"{keep}/{si}", exist_ok=True)
+        so = normalise(so, "stdout", unfill)
+        open(f"{keep}/{si}/stdout", "wb").write(so)
+        open(f"{keep}/{si}/stderr", "w").write(err)
+        steps.append({"rc": rc, "time": round(dt, 3), "stdout": sha(so), "stdout_size": len(so),
+                      "stderr": sha(err.encode()),
+                      "messages": sha("\n".join(l for l in err.splitlines() if MESSAGE.match(l)).encode()),
+                      "files": files, "fixtures": fixtures})
+    shutil.rmtree(work, ignore_errors=True)
+    return steps
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cases")
+    ap.add_argument("outdir")
+    ap.add_argument("--openscad", default="/opt/openscad/bin/openscad")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--data", default="/src/tests/data")
+    ap.add_argument("--extra-data", default="/bc/tests/data")
+    ap.add_argument("--examples", default="/src/examples")
+    ap.add_argument("--gen", default=None, help="generated inputs, available as {GEN}")
+    ap.add_argument("--tmp", default=None)
+    ap.add_argument("--append", action="append", default=[], help="extra argument for every call (calibration)")
+    ap.add_argument("--runs", type=int, default=2, help="1 = coverage replay, no stability check")
+    args = ap.parse_args()
+    cases = [json.loads(l) for l in open(args.cases, encoding="utf-8")]
+    if args.limit:
+        cases = cases[:args.limit]
+    os.makedirs(args.outdir, exist_ok=True)
+    master = tempfile.mkdtemp(prefix="master-", dir=args.tmp)
+    shutil.rmtree(master)
+    build_tree(master, args.data, args.extra_data, args.examples, args.gen)
+
+    def one(case):
+        r1 = run_group(case, args, 1, master)
+        if args.runs == 1:
+            return dict(case, record=r1)
+        r2 = run_group(case, args, 2, master)
+        for a, b in zip(r1, r2):
+            a["stable"] = {
+                "rc": a["rc"] == b["rc"],
+                "stdout": a["stdout"] == b["stdout"],
+                "stderr": a["stderr"] == b["stderr"],
+                "messages": a["messages"] == b["messages"],
+                "files": {k: (k in b["files"] and b["files"][k]["sha"] == v["sha"])
+                          for k, v in a["files"].items()},
+                "same_file_set": sorted(a["files"]) == sorted(b["files"]),
+            }
+        # keep run 1's files; run 2 only served the comparison
+        shutil.rmtree(f"{args.outdir}/files/{case['group']}/2", ignore_errors=True)
+        return dict(case, record=r1)
+
+    t0 = time.time()
+    done = 0
+    with open(f"{args.outdir}/records.jsonl", "w", encoding="utf-8") as fo, \
+            cf.ThreadPoolExecutor(args.jobs) as ex:
+        for rec in ex.map(one, cases):
+            fo.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            done += 1
+            if done % 200 == 0:
+                print(f"{done}/{len(cases)} {time.time() - t0:.0f}s", flush=True)
+    print(f"recorded {done} groups in {time.time() - t0:.0f}s")
+    shutil.rmtree(master, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
