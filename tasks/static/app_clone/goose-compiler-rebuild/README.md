@@ -74,6 +74,9 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ### 2026-12-05 (version 11)
 
+Version 10 was a registered step that failed its own projection line and was never uploaded, so this is the next
+upload after version 9: Oddish numbers it version 10.
+
 - **Why:** version 9's Opus 5.5 runs read 0.359, 0.334 and 0.326 (mean 0.340), against a target of 0.01-0.30. They
   implement about a quarter of the type checker's reachable diagnostic sites exactly, and a site-uniform set of
   single-error cases (a step registered as version 10, never uploaded) still read 0.26-0.31 on their deliveries.
