@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c1) AS d FROM (SELECT course_id, COUNT(*) FROM enrollments WHERE grade > 14 AND enrolled_on <> DATE '2026-03-18' GROUP BY course_id HAVING COUNT(*) >= 2) AS q(c1, c2)

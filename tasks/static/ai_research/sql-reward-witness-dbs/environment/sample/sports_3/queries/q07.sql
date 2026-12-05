@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c3) AS d FROM (SELECT COUNT(*), MIN(capacity), MAX(capacity), AVG(capacity) FROM venues WHERE (capacity <= 27070 AND name = 'Elm' OR indoor = FALSE)) AS q(c1, c2, c3, c4)
