@@ -113,9 +113,13 @@ def snapshot(top: Path) -> dict | None:
     if not stat.S_ISDIR(info.st_mode):
         return found
     try:
-        for root, directories, files in os.walk(top, onerror=_raise):
-            for name in directories + files:
-                path = Path(root, name)
+        pending = [top]
+        while pending:
+            root = pending.pop()
+            with os.scandir(root) as entries:
+                names = [entry.name for entry in entries]
+            for name in names:
+                path = root / name
                 info = os.lstat(path)
                 item = (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode))
                 if stat.S_ISREG(info.st_mode):
@@ -126,14 +130,12 @@ def snapshot(top: Path) -> dict | None:
                     item += (info.st_size, digest.hexdigest())
                 elif stat.S_ISLNK(info.st_mode):
                     item += (os.readlink(path),)
+                elif stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
                 found[str(path.relative_to(top))] = item
     except OSError:
         return None
     return found
-
-
-def _raise(exc: OSError) -> None:
-    raise exc
 
 
 def deployed_mode(mode: int) -> int:
