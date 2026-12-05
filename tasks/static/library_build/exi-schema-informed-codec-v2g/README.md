@@ -81,8 +81,9 @@ algorithmic, so a full solution is feasible; the difficulty is in getting all of
 Reward = Σ over families of weight × (Σ case scores ÷ fixed case count). Per case:
 - **Encode, bit-packed or byte-aligned:** the header bits must match, or the case scores 0.
   Otherwise the score is k ÷ E, where E is the number of events and k the number of events whose
-  bits all lie before the first differing bit (padding after the last event is not compared, but
-  the length must match; all bits right with a different length gives E − 1).
+  bits all lie before the first differing bit. Ordinary unused terminal padding is not compared.
+  Canonical terminal padding must be zero. All event bits right with a different length or
+  nonzero canonical terminal padding gives E − 1 before the partial-credit rules below.
 - **Encode with pre-compression:** the body is cut at the expected channels' lengths; the score is
   the number of leading channels that match, ÷ the number of channels.
 - **Encode with compression:** the body is read as consecutive raw DEFLATE streams, each inflated
@@ -295,3 +296,9 @@ post-hoc score adjustment or a claim that the run satisfies this task.
 - Published a 1.5 GiB shared address-space bound for one process with up to 64 threads. Extended the inherited affinity guard to refuse process creation and return ENOSYS for clone3 so libc can use its thread fallback. An unexplained SIGKILL is infrastructure failure; the verifier's measured time limit remains a candidate zero.
 - Removed the attempted privileged negative OOM adjustment. The checker records its current adjustment and initially gives each run +1000; the run may be able to restore its inherited minimum. This preference is not an isolation or memory-cap proof. Four lanes' 6 GiB address-space arithmetic does not include tmpfs, memfd, file cache or kernel allocations.
 - The resource author's audited inert runtime suite passed 26 checks and killed six BPF mutations. Native probe source is under `checks/native_resource_probe.c` and `.py`, excluded from all runtime packages. It has not been compiled or executed. Exact-image native validation, the full integrated suite, independent review, corrected staging and current platform baselines remain pending.
+
+### 2026-12-05 — canonical terminal padding
+
+- Corrected bit scoring to enforce the zero padding required by Canonical EXI §4.1. When all event bits match but canonical terminal padding is nonzero, the scorer uses the existing E − 1 completion cap and applies the existing short-case and real-size rules. Ordinary terminal padding, byte-aligned streams, event units and family weights retain their prior treatment.
+- Canonical mode comes from each baked `options.json` Boolean, defaulting to false. Missing, unreadable or malformed options are grading infrastructure errors; no family-name heuristic selects the mode.
+- Thirteen pure synthetic checks in `checks/test_canonical_padding.py` passed, including all 247 nonzero terminal-fill patterns, ordinary/default routing, byte alignment, the 40/100-event thresholds and the 2,000-event boundary. The checks evaluate selected scorer definitions and use in-memory options; they do not read private cases or run a codec. Ruff and diff checks passed. Independent review, exact-source image validation and current platform baselines remain pending; existing staged and packaged evidence was preserved.

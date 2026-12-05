@@ -37,6 +37,7 @@ import time
 import traceback
 import zlib
 from contextlib import ExitStack
+from typing import Any
 
 TESTS = "/tests"
 CASES = os.path.join(TESTS, "cases")
@@ -1165,7 +1166,24 @@ def credit(k, n, gold):
     return p
 
 
-def score_bits(out, gold):
+def score_bits(out: bytes, gold: dict[str, Any], *, canonical: bool = False) -> float:
+    """Score the matching event prefix, including canonical stream completion.
+
+    Called by score for bit-packed and byte-aligned encodings. This function
+    performs no I/O and does not mutate its arguments.
+
+    Args:
+        out: Submitted encoded bytes.
+        gold: Trusted base64 bytes, header bit count, event-end bit bounds and
+            event count, with an optional exact-only threshold.
+        canonical: Whether the supplied options require Canonical EXI.
+
+    Returns:
+        Credit in [0, 1]. Matching events with a wrong length or nonzero
+        canonical terminal padding retain at most all but the last event,
+        subject to the existing short-case and real-size partial-credit rules.
+        Ordinary unused terminal bits do not affect credit.
+    """
     g = base64.b64decode(gold["bytes"])
     hb = gold["hdr_bits"]
     bounds = gold["bounds"]
@@ -1175,7 +1193,9 @@ def score_bits(out, gold):
     d = first_diff(out, g, hb, end)
     n = len(bounds)
     if d is None:
-        if len(out) == len(g):
+        if len(out) == len(g) and (
+            not canonical or not any(bit(out, i) for i in range(end, len(out) * 8))
+        ):
             return 1.0
         k = n - 1
     else:
@@ -1324,7 +1344,20 @@ def score_error(out, gold):
     return 1.0 if obj.get("error") == gold["error"] else 0.5
 
 
-def score(case, out):
+def score(case: dict[str, Any], out: bytes | None) -> float:
+    """Dispatch a trusted case and optional output to its pure scoring rule.
+
+    Args:
+        case: Direction, family, gold record and the canonical flag loaded from
+            the trusted options file by load_cases.
+        out: Submitted bytes, or None for a missing or unusable output.
+
+    Returns:
+        Case credit in [0, 1], without changing the case or its gold record.
+
+    Raises:
+        GradingError: The trusted gold record names an unsupported output kind.
+    """
     if out is None:
         return 0.0
     gold = dict(case["gold"])
@@ -1335,7 +1368,7 @@ def score(case, out):
     if kind == "error":
         return score_error(out, gold)
     if kind == "bits":
-        return score_bits(out, gold)
+        return score_bits(out, gold, canonical=case.get("canonical", False))
     if kind == "channels":
         return score_channels(out, gold)
     if kind == "streams":
@@ -1346,7 +1379,17 @@ def score(case, out):
 # ---------------------------------------------------------------------------------------------
 
 
-def load_cases():
+def load_cases() -> tuple[list[dict[str, Any]], frozenset[bytes]]:
+    """Load trusted cases and bind canonical mode to each case's options.
+
+    Called before grade; reads only the baked case store and checks its roster.
+
+    Returns:
+        Case records with Boolean canonical flags and protected token bytes.
+
+    Raises:
+        GradingError: Trusted input files, options or fixed roster are invalid.
+    """
     try:
         with open(os.path.join(TESTS, "cases.jsonl"), encoding="utf-8") as f:
             cases = [json.loads(line) for line in f if line.strip()]
@@ -1359,6 +1402,19 @@ def load_cases():
         counts[c["family"]] = counts.get(c["family"], 0) + 1
         if not os.path.isdir(os.path.join(CASES, c["id"])):
             raise GradingError("case folder missing: " + c["id"])
+        try:
+            with open(
+                os.path.join(CASES, c["id"], "options.json"), encoding="utf-8"
+            ) as f:
+                options = json.load(f)
+        except (OSError, ValueError) as exc:
+            raise GradingError("the case options are missing or unreadable") from exc
+        if (
+            not isinstance(options, dict)
+            or type(options.get("canonical", False)) is not bool
+        ):
+            raise GradingError("the canonical option must be Boolean")
+        c["canonical"] = options.get("canonical", False)
     if counts != COUNTS:
         raise GradingError(
             f"case counts differ from the fixed denominators: {counts!r}"
