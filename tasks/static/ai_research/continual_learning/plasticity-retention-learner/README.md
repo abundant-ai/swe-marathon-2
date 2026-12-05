@@ -2496,3 +2496,42 @@ Pending: oracle on version 18; agent trials on version 18; trial 71
 
 Pending: trials 77, 78 and 71; the author's answer on plasticity severity;
 a reference with a network of its own; design sections of this README.
+
+### 2026-12-05 (sixty-third entry)
+
+Four independent reviews of version 18, requested by the author. Nothing in
+the task was changed; the findings below wait for the author's choice.
+
+- Research design. Plasticity is measured on images already seen about 125
+  times, so it saturates at 0.88 to 0.95 for any learner with normalisation
+  and a frozen extractor; the score is close to 0.95 times the square root
+  of retention. Frozen random features beat the trained base phase (0.345
+  against 0.326), so plasticity loss can be sidestepped by not training.
+  No joint-training ceiling or fresh-network floor has been measured.
+  Suggested: plasticity on held-out images of the current task, a late-stream
+  plasticity term relative to a fresh network, floor and ceiling baselines
+  over three seeds, and five or more classes per task.
+- Results. Trial 70 (codex, version 16) built the same family as the
+  reference; its own ablation with a random frozen encoder matched its
+  shipped retention (9.64% against 9.62%). It stopped after 24 minutes once
+  about ten retention variants failed. Retention is bounded by weak features
+  first (streaming LDA 0.21 on the same features) and recency bias second.
+  Trial 77 (codex, version 18) also stopped after 22 minutes.
+- Grader audit. Reported as critical: the training and predicting processes
+  share a user and `/home/learner` survives restarts, so state and examples
+  can be kept outside the saved file; the storage scan runs only on a marker
+  stream that is detectable (batch 16, 300 s, noise) and misses byte strings,
+  padded or permuted tensors. Reported as high: `save` and `load` time is not
+  counted; `predict` on single-task batches allows a batch-majority shortcut;
+  the source review passes an empty state list; the probe divergence divides
+  by a denominator that is tiny for stable learners (1e-4 noise gave 1.41
+  against the 0.3 limit); the source review rejects 400 KB of text and
+  unlisted file suffixes although the instruction allows 1 MiB.
+- Learner-readable materials. Leftovers of the fixed network in
+  `networks.py`, `streams.py`, `spec.py` and `task.toml`; the README recipe
+  for building a stream omits `images_per_task` and `time_limit_seconds`;
+  baseline numbers differ between the instruction and the README; batch size
+  and stream length generality is not stated; the sentence about official
+  test images tells the reader what is held back.
+
+Pending: the author's choice among the proposed changes; trials 77, 78, 71.
