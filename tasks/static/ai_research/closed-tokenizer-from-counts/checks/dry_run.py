@@ -682,10 +682,11 @@ def failing(v):
 
 
 def resident_records(v):
-    """A process's resident memory is its status's VmRSS, read whole: a process that ended (or a
-    zombie with no live thread) holds nothing; a main thread that ended while other threads run is
-    read through a live thread; a live process without a well-formed VmRSS, a record cut short or
-    a status that cannot be read is a failed reading, never a zero."""
+    """A process's resident memory is its status's VmRSS, read whole: a process that ended, a
+    zombie with no live thread, or one on its way out whose status has no memory lines (seen on
+    the platform at a batch's end) holds nothing; a main thread that ended while other threads run
+    is read through a live thread; a malformed VmRSS, a record cut short or a status that cannot
+    be read is a failed reading, never a zero."""
     import errno as _errno
     import io
 
@@ -721,14 +722,14 @@ def resident_records(v):
             {"/proc/11/task/11/stat": b"11 (x) Z 1"},
             0,
         ),
-        "live without VmRSS": (
+        "on its way out, memory already given back": (
             {
                 "/proc/11/status": status("R (running)"),
                 "/proc/11/task/11/status": status("R (running)"),
             },
             ["11"],
             {"/proc/11/task/11/stat": b"11 (x) R 1"},
-            "raise",
+            0,
         ),
         "malformed VmRSS": (
             {"/proc/11/status": status("R (running)", " 12x kB")},
@@ -927,6 +928,7 @@ def storage_boundaries():
                             keep_dirs.append(name)
                     dirnames[:] = keep_dirs
             st = os.lstat(out)
+            names += 1  # the output is a name of its own
             if (st.st_dev, st.st_ino) not in seen:
                 space += st.st_blocks * 512
             return space, names
@@ -934,10 +936,10 @@ def storage_boundaries():
         space, names = independent()
         got = v._batch_files(me, str(tmp), str(out))
         check(
-            got == (space, names) and names == 12 + 1 + 12 + 1,
+            got == (space, names) and names == 12 + 1 + 12 + 1 + 1,
             f"the batch's disk use: every name under its temporary directory (a hard link a "
-            f"name of its own, its space once; names deeper than PATH_MAX included) and its "
-            f"entries in the closed shared places, with its output's space ({got})",
+            f"name of its own, its space once; names deeper than PATH_MAX included), its "
+            f"entries in the closed shared places, and its output, a name too ({got})",
         )
         check(
             v._batch_files(me + 1, str(tmp), str(out))[1] == names - 1,
@@ -970,6 +972,35 @@ def storage_boundaries():
             },
             f"the name limit and the byte limit each pass at their figure and stop one past it, "
             f"each with the other far off ({results})",
+        )
+        many = root / "many"
+        many.mkdir()
+        for k in range(30):
+            sub = many / f"d{k}"
+            sub.mkdir()
+            for j in range(999):
+                (sub / f"f{j}").write_bytes(b"")
+        link = root / "shm-link"
+        os.symlink(places[1], link)
+        (places[1] / "via-link").write_bytes(b"l" * 4096)
+        real = load(f"verify_disk_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        real.CLOSED_PLACES = (str(link),)
+        t0 = time.monotonic()
+        _space_many, names_many = real._batch_files(me, str(many), str(out))
+        took = time.monotonic() - t0
+        check(
+            names_many == 30 * 1000 + 1 + 1 and took < 3.0,
+            f"30,000 names under the batch's directory (and a closed place reached through a "
+            f"link the system made) are counted in {took:.2f} s, far inside one look's bound "
+            f"({real.WALK_BOUND} s): the count grows with the names, not their square",
+        )
+        t = real.Tally()
+        st = os.lstat(out)
+        t.add(st)
+        t.add(st)
+        check(
+            t.space == st.st_blocks * 512 and t.names == 2,
+            "a file met twice counts its space once and each of its names",
         )
         shutil.rmtree(tmp)
         try:
@@ -1447,6 +1478,43 @@ def sweep_hard_links():
             "another name" in (m["refused"] or ""),
             "every name of a file that has another name counts toward the limit (4 names > 3)",
         )
+
+
+def sweep_shared_left_out():
+    """Names of files that have another name count toward the 1,000 wherever they are in the
+    tree, inside a directory moved out for its depth too, before anything is pruned: 1,000 names
+    are copied and 1,001 refused, with or without one of them below a 65-level directory."""
+    results = {}
+    for label, total, aside in (
+        ("1,000 at ordinary paths", 1000, False),
+        ("1,001 at ordinary paths", 1001, False),
+        ("1,000, one below 65 levels", 1000, True),
+        ("1,001, one below 65 levels", 1001, True),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            (tree / "data").mkdir()
+            (tree / "data" / "n0").write_bytes(b"x")
+            for k in range(1, total - (1 if aside else 0)):
+                os.link(tree / "data" / "n0", tree / "data" / f"n{k}")
+            if aside:
+                fd = nest(tree, [f"d{k}" for k in range(65)])
+                os.link(tree / "data" / "n0", "alias", dst_dir_fd=fd)
+                os.close(fd)
+            sw = sweep_module(base)
+            m = run_sweep(sw, base)
+            results[label] = "another name" in (m["refused"] or "")
+    check(
+        results
+        == {
+            "1,000 at ordinary paths": False,
+            "1,001 at ordinary paths": True,
+            "1,000, one below 65 levels": False,
+            "1,001, one below 65 levels": True,
+        },
+        f"the 1,000-name limit counts names inside what is moved out too ({results})",
+    )
 
 
 def sweep_link_paths():
@@ -2748,6 +2816,7 @@ def watch_before_counter():
                 events.append("starting figures read")
                 events.append(("watched", tmp, out_path))
                 self.reason, self.lost, self.seen = None, lost, {}
+                self.cut = None
                 self.done = _types.SimpleNamespace(set=lambda: None)
 
             def watch(self, pgid):
@@ -2963,6 +3032,7 @@ def batch_end():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
+            self.cut = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -3080,6 +3150,7 @@ def launch_clock():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
+            self.cut = None
             self.done = threading.Event()
 
         def watch(self, pgid):
@@ -3193,6 +3264,164 @@ def launch_clock():
     )
 
 
+def late_lines():
+    """Only what a batch printed by its stop is read: at the 240 s (scaled here to 2 s) the
+    output's length is taken, and lines printed after it earn nothing, even when the processes
+    end before the checker sees them and when the kill comes late; lines printed in time keep
+    their counts. A batch stopped by the watch is read to its length at the stop, and a line that
+    length leaves without its line end has no count."""
+    import threading
+    import types as _types
+
+    check(
+        [
+            parsing_of(b"1\n2\n3", None),
+            parsing_of(b"1\n2\n3", 4),
+            parsing_of(b"1\n2\n3", 5),
+            parsing_of(b"1\n2\n3\n", 6),
+        ]
+        == [[1, 2, 3], [1, 2, None], [1, 2, None], [1, 2, 3]],
+        "the output read to a length: whole lines inside it count, a line it cuts has no "
+        "count, and without a length the last line may end without its line end",
+    )
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen, self.cut = None, None, {}, None
+            self.done = threading.Event()
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    results = {}
+    with tempfile.TemporaryDirectory() as d:
+        for case, script in (
+            (
+                "leader leaves, child prints late",
+                (
+                    "#!/bin/sh\nread a; read b; read c\necho 7\n"
+                    "( sleep 0.5; echo 7; sleep 2; echo 7 ) &\nexit 0\n"
+                ),
+            ),
+            ("all in time", "#!/bin/sh\nwhile read l; do echo 7; done\n"),
+        ):
+            counter = Path(d) / f"tokcount-{len(results)}"
+            counter.write_text(script)
+            counter.chmod(0o755)
+            v = load(f"verify_late_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+            v.WALL_SECONDS, v.LAUNCH_SECONDS = 2.0, 3.0
+            v.READ_PAUSE, v.READ_BOUND = 0.0, 0.3
+            v.Watch = W
+            groups = []
+
+            def recording(groups):
+                class Recording(subprocess.Popen):
+                    def __init__(self, *a, **k):
+                        super().__init__(*a, **k)
+                        groups.append(self.pid)
+
+                return Recording
+
+            def alive(uid, strict=False, groups=groups):
+                try:
+                    os.killpg(groups[-1], 0)
+                    return [groups[-1]]
+                except (OSError, IndexError):
+                    return []
+
+            v.subprocess = _types.SimpleNamespace(
+                Popen=recording(groups),
+                TimeoutExpired=subprocess.TimeoutExpired,
+                DEVNULL=subprocess.DEVNULL,
+                SubprocessError=subprocess.SubprocessError,
+                run=subprocess.run,
+            )
+            v.tasks_of = alive
+            real_kill = v.kill_batch
+
+            def slow_kill(proc, uid, real_kill=real_kill):
+                time.sleep(1.5)  # the kill lands after the late line
+                return real_kill(proc, uid)
+
+            v.kill_batch = slow_kill
+            v.kill_user = lambda *a, **k: 0
+            v.remove_left_files = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: 0
+            v.launch_command = lambda uid, gid, c=counter, v=v: [
+                "/bin/sh",
+                "-c",
+                'printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
+                str(c),
+                v.LAUNCH_MARK.decode("ascii"),
+            ]
+            work = Path(d) / f"work-{len(results)}"
+            (work / "run").mkdir(parents=True)
+            v.WORK = str(work)
+            got, info = v.run_batch(
+                0,
+                [{"messages": [{"role": "user", "content": "x"}]}] * 3,
+                os.getuid(),
+                os.getgid(),
+            )
+            printed = (work / "run" / "00" / "out").read_bytes()
+            results[case] = (got, info["status"], info["output_read_to"], printed)
+    got, status, read_to, printed = results["leader leaves, child prints late"]
+    check(
+        got == [7, 7, None]
+        and status == "timeout"
+        and read_to == 4
+        and printed == b"7\n" * 3,
+        f"a launcher that leaves its child running: the child's line printed before the wall "
+        f"counts, its line printed after it (and before the late kill) does not ({got}, "
+        f"{status}, read to {read_to} of {len(printed)} bytes)",
+    )
+    got, status, read_to, printed = results["all in time"]
+    check(
+        got == [7, 7, 7] and status == 0 and read_to is None,
+        "a batch that ends in time is read whole",
+    )
+    v = load(f"verify_cut_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    readings(v)
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "out"
+        out.write_bytes(b"7\n7\n7\n")
+        w = v.Watch(99999, d, str(out))
+        v.tasks_of = lambda uid, strict=False: []
+        w.stop()
+        out.write_bytes(b"7\n7\n7\n7\n")
+        w.stop()
+        cut = w.cut
+        out.unlink()
+        w2 = v.Watch.__new__(v.Watch)
+        w2.cut, w2.lost, w2.out_path, w2.pgid, w2.uid = (
+            None,
+            None,
+            str(out),
+            None,
+            99999,
+        )
+        w2.stop()
+    check(
+        cut == 6 and w2.lost and "length could not be read" in w2.lost,
+        "a batch the watch stops is read to its output's length at the first stop; an output "
+        "whose length cannot be read at the stop leaves the run unjudged",
+    )
+
+
+def parsing_of(data, limit):
+    v = load(f"verify_parse_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "out"
+        p.write_bytes(data)
+        return v.read_counts(str(p), 3, limit)
+
+
 def cleanup_bounds():
     """Every step after a batch is bounded and none takes an unknown for a pass: processes of
     the account left after the kills, or a list of them that cannot be completed, leave the run
@@ -3205,6 +3434,7 @@ def cleanup_bounds():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
+            self.cut = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -3241,12 +3471,10 @@ def cleanup_bounds():
         "none left": batch_with(),
     }
     results["output read hangs"] = batch_with(
-        OUTPUT_READ_SECONDS=0.2, read_counts=lambda path, n: time.sleep(1.0)
+        OUTPUT_READ_SECONDS=0.2, read_counts=lambda *a: time.sleep(1.0)
     )
     results["output unreadable"] = batch_with(
-        read_counts=lambda path, n: (_ for _ in ()).throw(
-            OSError(_errno.EIO, "injected")
-        )
+        read_counts=lambda *a: (_ for _ in ()).throw(OSError(_errno.EIO, "injected"))
     )
     results["clean-up hangs"] = batch_with(
         CLEANUP_BOUND=0.1, READ_BOUND=0.1, remove_left_files=lambda *a: time.sleep(1.0)
@@ -3377,13 +3605,25 @@ def closed_places():
         a = Path(d) / "tmp"
         a.mkdir()
         a.chmod(0o1777)
-        v.CLOSED_PLACES = (str(a), str(Path(d) / "absent"))
+        b = Path(d) / "lock-target"
+        b.mkdir()
+        b.chmod(0o1777)
+        os.symlink(b, Path(d) / "lock")
+        v.CLOSED_PLACES = (str(a), str(Path(d) / "lock"), str(Path(d) / "absent"))
         done = v.close_places()
         mode = stat.S_IMODE(a.stat().st_mode)
+        mode_b = stat.S_IMODE(b.stat().st_mode)
     check(
-        done == {str(a): "closed", str(Path(d) / "absent"): "absent"} and mode == 0o755,
+        done
+        == {
+            str(a): "closed",
+            str(Path(d) / "lock"): "closed",
+            str(Path(d) / "absent"): "absent",
+        }
+        and mode == 0o755
+        and mode_b == 0o755,
         f"the shared places are closed to the counter's account before the first batch "
-        f"(1777 -> {mode:o})",
+        f"(1777 -> {mode:o}; a place the system made a link is closed where it leads)",
     )
 
 
@@ -3791,6 +4031,7 @@ def main():
     sweep_room_anywhere()
     sweep_room_in_time()
     sweep_hard_links()
+    sweep_shared_left_out()
     sweep_foreign_owners()
     sweep_link_paths()
     sweep_whole_tree()
@@ -3810,6 +4051,7 @@ def main():
     watch_before_counter()
     batch_end()
     launch_clock()
+    late_lines()
     cleanup_bounds()
     closed_places()
     room_unreadable()

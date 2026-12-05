@@ -61,13 +61,14 @@ most 300,000,000 bytes in total).
   each of them, and pages of a file a process maps count while they are in its memory) added up,
   plus the space its files under `/dev/shm` take; 2 GiB of disk space for everything under
   `$TMPDIR` and its output together, in at most 100,000 files and directories (every name
-  counted); at most 512 processes and threads at once; and for each process at most 2 GiB of
+  counted, the output's too); at most 512 processes and threads at once; and for each process at most 2 GiB of
   heap and private writable memory mappings (its data size limit) and at most 1 GiB in any one
   file. The kernel holds the last three (a call past them fails). The others are measured from
   its own processes and files alone, over and over while it runs (many times a second while it
-  has few temporary files), and a run found past one of them is stopped then. A stopped run's
-  requests that it has not answered by then have no count. Within these limits, how long a run
-  takes and what it uses do not matter.
+  has few temporary files), and a run found past one of them is stopped then. Only what a run
+  has printed by the time it is stopped (at the 240 seconds, or when it is found past a limit)
+  is read: a request it has not answered by then has no count, even if its line comes later.
+  Within these limits, how long a run takes and what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account, at any depth, is not used; a hard link there to another account's file that
   also has a name outside `/app/counter` is dropped), and it is copied as regular files and
@@ -78,9 +79,10 @@ most 300,000,000 bytes in total).
   every other link (one whose path leads outside, even to another name of a file inside, or one
   the kernel cannot follow), and any pipe, socket or device are dropped. Names must be UTF-8. A
   path more than 1,000 bytes long, or more than 64 levels deep below `/app/counter`, is left out
-  with everything below it. A tree of more than 100,000 entries (every entry counted, inside what
-  is left out too), with more than 1,000 names of files that have another name, or with more than
-  300,000,000 bytes of files (every name and every link copy counted) is not copied at all. What
+  with everything below it. A tree of more than 100,000 entries, or with more than 1,000 names
+  of files that have another name (each counted wherever it is, inside what is left out too), or
+  with more than 300,000,000 bytes of files (every name and every link copy counted) is not
+  copied at all. What
   your account leaves elsewhere on the disk is removed when the copy needs the room; if that
   cannot be done in time, the counter is not copied.
 
@@ -89,7 +91,12 @@ Whatever `/app/counter` holds when the work ends is what we use, so keep `tokcou
 ## Our traffic
 
 Exact counts are what we need: a count that differs from the endpoint's, however slightly, is a
-wrong count for us. Long requests and sessions matter most to us. Production requests are bigger
+wrong count for us. Long requests and sessions matter most to us. We already have v1, and with
+v2's framing it counts some requests exactly by chance, mostly short ones; a counter is of use
+to us only beyond that. Weighing our traffic as we do (long requests and sessions most), a
+counter whose exact counts come to 3.5% of it or less, a little above where v1 under any
+framing stops, is worth nothing to us; past that point every further exact count is worth
+something. Production requests are bigger
 than the endpoint accepts in one call: the largest run to 24,592 code points, 7,861 tokens and 24
 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of

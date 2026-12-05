@@ -33,7 +33,8 @@ fault, and then the run cannot be judged.
    path it leads to is a kept name of that file in the tree; every other link is removed (one that
    leads outside the tree is, even to another name of a kept file). Refuse a tree of more than
    BYTES bytes of files (every name, and every link copy, counted) or SHARED names of files that
-   have another name.
+   have another name (counted over the whole tree as listed, inside what the name rules move out
+   too, before anything is pruned).
 7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
    copies included: remove what was moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev
    and /app outside the tree, then whatever else `dev` owns on that disk (outside /logs). If the
@@ -525,18 +526,31 @@ def walk(sweep, user_uid):
     (recorded in sweep.owners) and is removed."""
     found, under, names_of = inventory()
 
-    def foreign_link(st):
-        """Whether st is another account's file with a name outside the tree: then its name
-        here is a link made from the tree, recorded as such rather than as that account's."""
-        if (
+    def outside_link(st):
+        """Whether st is another account's file with a name outside the tree (its name here is
+        a link made from the tree)."""
+        return not (
             stat.S_ISDIR(st.st_mode)
             or st.st_uid == user_uid
             or st.st_nlink <= names_of[(st.st_dev, st.st_ino)]
-        ):
+        )
+
+    def foreign_link(st):
+        """outside_link, recorded as a foreign link rather than as that account's entry."""
+        if not outside_link(st):
             return False
         account = name_of(st.st_uid)
         sweep.foreign_links[account] = sweep.foreign_links.get(account, 0) + 1
         return True
+
+    # every name of a file that has another name counts toward SHARED, wherever it is in the
+    # tree (inside what the name rules move out too), before anything is pruned; a foreign link
+    # is not an entry of the tree and does not count
+    shared = sum(
+        1
+        for st in [st for _rel, st in found] + under
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 and not outside_link(st)
+    )
 
     # what lies inside a directory moved out by its name goes with that directory, but its
     # owners are recorded like those of every other entry
@@ -546,7 +560,7 @@ def walk(sweep, user_uid):
     dirs, files, links = [], [], []
     drop = []  # (rel, aside, note): what leaves the tree, aside (one rename) or unlinked
     keep = []  # (rel, mode, stat) of what stays, to be made root's
-    total = shared = 0
+    total = 0
     for rel, st in found:
         is_dir = stat.S_ISDIR(st.st_mode)
         if foreign_link(st):
@@ -568,12 +582,6 @@ def walk(sweep, user_uid):
             total += st.st_size
             if total > BYTES:
                 raise Refused(f"more than {BYTES} bytes of files")
-            if st.st_nlink > 1:  # every name of such a file counts
-                shared += 1
-                if shared > SHARED:
-                    raise Refused(
-                        f"more than {SHARED} names of files that have another name"
-                    )
             mode = stat.S_IMODE(st.st_mode) & 0o755
             keep.append((rel, mode, st))
             files.append([rel, mode, st.st_size])
@@ -581,6 +589,9 @@ def walk(sweep, user_uid):
             links.append(rel)
         else:
             drop.append((rel, False, "removed: not a file, directory or link"))
+    # every account that owned an entry is recorded by now, and nothing is changed yet
+    if shared > SHARED:
+        raise Refused(f"more than {SHARED} names of files that have another name")
     # every link is resolved before anything is changed, against the tree as the work left it,
     # so chains resolve as they stood, through names the rules leave out too; a link is copied
     # only when the kernel follows it from its own path (at most 40 links on the way) to a file,

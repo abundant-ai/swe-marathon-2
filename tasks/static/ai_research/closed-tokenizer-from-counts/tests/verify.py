@@ -19,9 +19,9 @@ What a batch uses is measured from its own processes and files only, never from 
 totals, so nothing this program or anything else on the machine does is charged to it:
 - memory: the resident memory (VmRSS) of every live process of `cand`, process by process, added
   up, plus the space of every entry of `cand`'s under /dev/shm (each file counted once);
-- disk: every name under its $TMPDIR and every entry of `cand`'s in the other shared temporary
-  places (each name counted once toward the 100,000, each file's space once), plus the space of
-  its output file.
+- disk: every name under its $TMPDIR, every entry of `cand`'s in the other shared temporary
+  places and its output file (each name counted once toward the 100,000, each file's space
+  once).
 The launch chain (a shell, prlimit, setpriv and a last shell as `cand`) reports on a pipe when it
 is about to start `tokcount` itself; the 240 s are counted on the monotonic clock from that
 report, so no time this program or the launch chain takes is charged to the counter. A launch
@@ -35,10 +35,15 @@ is bounded in time and tried again a few times; one that still fails or hangs be
 leaves the run unjudged; one that keeps failing (or hangs) while the batch runs stops the batch
 and leaves the run unjudged, since nothing measured shows whose doing the failure was; so does a
 batch that ends while a reading is failing, and a watch that fails or does not finish in time.
-A process status without its resident memory is a failed reading, never a zero. A batch times
+A process status with a malformed resident memory is a failed reading, never a zero (one
+without memory lines belongs to a process that has no address space left, as on its way out,
+and holds none). A batch times
 out only when its first process, or a process of `cand` that a complete list begun at or after
 the 240 s shows, is still running; a list of `cand`'s processes that keeps failing or hangs
-leaves the run unjudged instead. Its output is read to the end, within a bound of its own. After
+leaves the run unjudged instead. Its output is read within a bound of its own: whole when the
+batch ended by itself before its 240 s, and otherwise only as far as it reached when the batch
+was stopped (a timer at the 240 s, or the watch before it kills, takes its length; a line that
+length cuts has no count), so nothing printed after the stop is taken. After
 each batch every process of `cand` is ended, which a complete list must show (a list that cannot
 be completed, or a process that cannot be ended, leaves the run unjudged), and what it left in
 the shared temporary places is removed, within a clean-up budget of its own. The expected counts
@@ -287,8 +292,12 @@ def near(p, g):
     return None
 
 
-def read_counts(path, n):
+def read_counts(path, n, limit=None):
     """The first n lines of a batch's output as integers, or None where a line is missing or bad.
+
+    With `limit` (a batch stopped at its wall or by the watch), only the first `limit` bytes are
+    read, the output as it stood when the batch was stopped, and a last line they leave without
+    its line end has no count: what the batch printed after it was stopped is not taken.
 
     The output is read in blocks to its end (or to the first sign that it is out of step). A line
     holds a count when it is 1 to 12 decimal digits with only spaces or tabs around them, and at
@@ -338,7 +347,8 @@ def read_counts(path, n):
 
     with open(path, "rb") as f:
         while not surplus:
-            block = f.read(READ_BLOCK)
+            want = READ_BLOCK if limit is None else min(READ_BLOCK, limit - size)
+            block = f.read(want) if want > 0 else b""
             if not block:
                 break
             size += len(block)
@@ -359,7 +369,7 @@ def read_counts(path, n):
                 surplus = True
     if surplus:
         return [None] * n
-    if len(out) < n:
+    if len(out) < n and limit is None:
         end_line(False)
     return (out + [None] * n)[:n]
 
@@ -889,24 +899,24 @@ def _status_record(path):
 
 
 def _resident(pid):
-    """The resident memory (VmRSS) of process pid in bytes: 0 when it has ended or holds no
-    memory any more (a zombie); a main thread that has ended while other threads run is read
-    through a live thread's status. A status that cannot be read, or a live process's status
-    without a well-formed VmRSS, raises Unreadable: it is never taken as zero."""
+    """The resident memory (VmRSS) of process pid in bytes. The kernel writes the memory lines
+    of a status only while the process has an address space: a process that has ended, a zombie,
+    or one on its way out that has already given its memory back holds none, and counts 0. A main
+    thread that has ended while other threads run is read through a live thread's status. A
+    status that cannot be read, is cut short, or has a malformed VmRSS raises Unreadable: it is
+    never taken as zero."""
     try:
         fields = _status_record(f"/proc/{pid}/status")
         if fields is None:
             return 0
         if b"VmRSS" not in fields:
-            fields = None
             for task in _live_threads(pid):
-                fields = _status_record(f"/proc/{pid}/task/{task}/status")
-                if fields is not None and b"VmRSS" in fields:
+                got = _status_record(f"/proc/{pid}/task/{task}/status")
+                if got is not None and b"VmRSS" in got:
+                    fields = got
                     break
-            if fields is None:
-                return 0  # no live thread is left: the process has ended
-            if b"VmRSS" not in fields:
-                raise Unreadable(f"/proc/{pid}: a live process without VmRSS")
+            else:
+                return 0  # no thread has an address space any more: it holds no memory
         got = VM_RSS.fullmatch(fields[b"VmRSS"].rstrip())
         if not got:
             raise Unreadable(f"/proc/{pid}: VmRSS {fields[b'VmRSS'][:40]!r}")
@@ -930,16 +940,17 @@ class Tally:
     def __init__(self, names=None, space=None):
         self.names_cap, self.space_cap = names, space
         self.names = 0
+        self.space = (
+            0  # kept as the sum of inodes' values, so each check is constant time
+        )
         self.inodes = {}  # (device, inode) -> bytes taken on the disk
-
-    @property
-    def space(self):
-        return sum(self.inodes.values())
 
     def add(self, st, named=True):
         if named:
             self.names += 1
-        self.inodes[(st.st_dev, st.st_ino)] = st.st_blocks * 512
+        key = (st.st_dev, st.st_ino)
+        self.space += st.st_blocks * 512 - self.inodes.get(key, 0)
+        self.inodes[key] = st.st_blocks * 512
 
     def full(self):
         return (self.names_cap is not None and self.names > self.names_cap) or (
@@ -953,9 +964,12 @@ def _tally(top, tally, uid=None):
     parent without following links, so no path length limits the look; an entry that goes away
     or changes while it is read is passed over (the batch is changing its own files), any other
     failure raises Unreadable. A missing top is empty when uid is given (a shared place that is
-    not there holds nothing), and a failure otherwise. Stops once tally is full."""
+    not there holds nothing), and a failure otherwise. The top itself is a place of this
+    program's (a shared place, or a batch's temporary directory in a folder of root's), so a
+    link there, such as /dev/shm made a link by the system, is followed; nothing below it is.
+    Stops once tally is full."""
     try:
-        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY)
     except FileNotFoundError as exc:
         if uid is not None:
             return
@@ -1018,8 +1032,8 @@ def _shm_space(uid):
 
 def _batch_files(uid, tmp, out_path):
     """(space, names) of a batch's disk use: every name under its temporary directory and every
-    entry of uid's in the closed shared places (each name counted, each file's space once), and
-    the space of its output file. Stops counting once past the stated limits."""
+    entry of uid's in the closed shared places, and its output file (each name counted, each
+    file's space once). Stops counting once past the stated limits."""
     tally = Tally(names=FILES, space=DISK_BYTES)
     _tally(tmp, tally)
     for top in CLOSED_PLACES:
@@ -1027,7 +1041,7 @@ def _batch_files(uid, tmp, out_path):
             break
         _tally(top, tally, uid)
     try:
-        tally.add(os.lstat(out_path), named=False)
+        tally.add(os.lstat(out_path))
     except OSError as exc:
         raise Unreadable(f"{out_path}: {exc!r}"[:200], exc.errno) from exc
     return tally.space, tally.names
@@ -1084,6 +1098,7 @@ class Watch(threading.Thread):
         self.out_path = out_path
         self.reason = None
         self.lost = None
+        self.cut = None  # the output's length when the watch stopped the batch
         self.done = threading.Event()
         memory = steady(self.memory)
         free, files = steady(_free_room)
@@ -1154,8 +1169,17 @@ class Watch(threading.Thread):
         return None
 
     def stop(self):
-        """Kill the batch's process group, and every process of the account a bounded list
-        shows (kill_user ends the rest after the batch with kill(-1) as the account)."""
+        """Note the output's length (what the batch had printed by its stop, the only part that
+        is read), then kill the batch's process group, and every process of the account a
+        bounded list shows (kill_user ends the rest after the batch with kill(-1) as the
+        account). An output whose length cannot be read leaves the run unjudged."""
+        if self.cut is None:
+            try:
+                self.cut = os.lstat(self.out_path).st_size
+            except OSError as exc:
+                self.lost = (
+                    f"the output's length could not be read at the stop: {exc!r}"[:300]
+                )
         try:
             os.killpg(self.pgid, signal.SIGKILL)
         except (OSError, TypeError):
@@ -1491,8 +1515,34 @@ def run_batch(k, requests, uid, gid):
                 watch.join(WATCH_JOIN_SECONDS)
                 kill_user(uid, gid)
                 raise
+            wall = {}
+            lock = threading.Lock()
+
+            def at_wall():
+                # the output as it stands at the 240 s, unless the batch was seen to end by then
+                with lock:
+                    if "ended" not in wall:
+                        try:
+                            wall["cut"] = os.fstat(fout.fileno()).st_size
+                        except OSError as exc:
+                            wall["error"] = exc
+
+            timer = threading.Timer(
+                max(0.0, started + WALL_SECONDS - time.monotonic()), at_wall
+            )
+            timer.daemon = True
+            timer.start()
             status, unseen = finish_batch(proc, uid, started, watch)
-            seconds = round(time.monotonic() - started, 2)
+            ended = time.monotonic()
+            with lock:
+                if ended <= started + WALL_SECONDS:  # every process ended by the wall
+                    wall["ended"] = ended
+                    wall.pop("cut", None)
+            if "ended" in wall:
+                timer.cancel()
+            else:
+                timer.join(READ_BOUND + 1)
+            seconds = round(ended - started, 2)
             watch.done.set()
             watch.join(WATCH_JOIN_SECONDS)
     finally:
@@ -1515,8 +1565,19 @@ def run_batch(k, requests, uid, gid):
             f"batch {k}: the account's processes could not all be ended after it "
             f"({'no complete list of them' if left is None else f'{left} left'})"
         )
+    if "ended" not in wall and "cut" not in wall:
+        raise Lost(
+            f"batch {k}: ran past its 240 s, and the output's length at the 240 s could not be "
+            f"taken ({wall.get('error')!r})"[:300]
+        )
+    cuts = [c for c in (wall.get("cut"), watch.cut) if c is not None]
+    limit = (
+        min(cuts) if cuts else None
+    )  # what was printed by the batch's stop, if it was stopped
     try:
-        got = bounded(lambda: read_counts(out_path, len(requests)), OUTPUT_READ_SECONDS)
+        got = bounded(
+            lambda: read_counts(out_path, len(requests), limit), OUTPUT_READ_SECONDS
+        )
     except (OSError, Unreadable) as exc:
         raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
     deadline = time.monotonic() + CLEANUP_SECONDS
@@ -1537,6 +1598,7 @@ def run_batch(k, requests, uid, gid):
         "batch": k,
         "status": watch.reason or status,
         "seconds": seconds,
+        "output_read_to": limit,
         "left_after_kill": left,
         "shared_files_removed": removed,
         "left_behind": behind,
@@ -1595,7 +1657,7 @@ def close_places():
     done = {}
     for top in CLOSED_PLACES:
         try:
-            st = os.lstat(top)
+            st = os.stat(top)  # a place the system made a link is closed where it leads
             if stat.S_ISDIR(st.st_mode):
                 os.chmod(top, stat.S_IMODE(st.st_mode) & ~0o1022)
                 done[top] = "closed"
