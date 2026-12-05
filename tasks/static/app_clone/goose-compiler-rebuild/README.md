@@ -129,6 +129,13 @@ unchanged except for the five help cases that finding `cf_f2d5a049` requires.
       start is refused either way.
     - The saved tracer and no_new_privs refusals were real, but both audit lines are "unknown". They do not show
       which program sent them.
+    - Gates on bundle `1eb6a605…`:
+      - Recording 427/427, identical to the earlier runs.
+      - Reference solution 1.0. Nothing built 0. Stubs 0.
+      - Regrades: -120 0.166, -121 0.155, -71m 0.082. No carried case changed against version 16.
+      - `refused`: enforced, with 2 unattributed reports. `tamper` and `source`: evaluation errors.
+      - A launcher whose receive timeout cannot be set exits in 60 ms without waiting; the shipped one in 584 ms.
+      - Suite: 69 passed.
 - **The gate sentence** (`cf_e85c89ae`): removed from the brief ("Below eight, nothing it matches counts; from eight
   on, every exact match counts, those included."). The eight-result product requirement stays, and so do
   GATE_DISTINCT and its mechanics.
