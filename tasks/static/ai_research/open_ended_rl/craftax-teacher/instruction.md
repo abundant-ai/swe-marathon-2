@@ -22,11 +22,11 @@ Implement both functions in `/app/teacher/teacher.py`. The signatures and docstr
 
 ```python
 @jax.jit
-def score(params, stats: LevelStats, ctx: Context) -> tuple[Array, Array]: ...
+def score(params, rollout: Rollout, levels: EnvState, record: LevelRecord, ctx: Context) -> Array: ...
 
 
 @jax.jit
-def generate(params, key, parent, levels: LevelSpec, stats: LevelStats, ctx: Context) -> LevelSpec: ...
+def generate(params, key, parent: EnvState, record: LevelRecord, ctx: Context) -> EnvState: ...
 ```
 
 Both functions are pure JAX under `jax.jit`, as shown. Each is compiled once per training run, so neither can call Python code that is not JAX. Explore the code base to understand how they are used and consumed. Any expectations we've got should be self-explanatory.
