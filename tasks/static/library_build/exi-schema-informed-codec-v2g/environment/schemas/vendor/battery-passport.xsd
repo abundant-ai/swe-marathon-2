@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A battery passport record as exchanged with the pack supplier. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:example:battery:passport:2" targetNamespace="urn:example:battery:passport:2"
+           elementFormDefault="qualified">
+  <xs:simpleType name="ChemistryType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="NMC811"/>
+      <xs:enumeration value="NMC622"/>
+      <xs:enumeration value="LFP"/>
+      <xs:enumeration value="NCA"/>
+      <xs:enumeration value="LMFP"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PercentType">
+    <xs:restriction base="xs:byte">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="100"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="SerialType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9A-F]{4}-[0-9A-F]{8}"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="ModuleType">
+    <xs:sequence>
+      <xs:element name="Serial" type="SerialType"/>
+      <xs:element name="Cells" type="xs:unsignedShort"/>
+      <xs:element name="Capacity" type="xs:double"/>
+    </xs:sequence>
+    <xs:attribute name="position" type="xs:unsignedByte" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="HealthType">
+    <xs:sequence>
+      <xs:element name="StateOfHealth" type="PercentType"/>
+      <xs:element name="Cycles" type="xs:unsignedInt"/>
+      <xs:element name="Measured" type="xs:date"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="Passport">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="PackSerial" type="SerialType"/>
+        <xs:element name="Chemistry" type="ChemistryType"/>
+        <xs:element name="NominalVoltage" type="xs:decimal"/>
+        <xs:element name="Manufactured" type="xs:gYearMonth"/>
+        <xs:element name="Module" type="ModuleType" minOccurs="1" maxOccurs="24"/>
+        <xs:element name="Health" type="HealthType" minOccurs="0"/>
+        <xs:element name="CarbonFootprint" type="xs:decimal" minOccurs="0"/>
+        <xs:element name="Recycled" type="xs:boolean" minOccurs="0"/>
+        <xs:element name="Signature" type="xs:base64Binary" minOccurs="0"/>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

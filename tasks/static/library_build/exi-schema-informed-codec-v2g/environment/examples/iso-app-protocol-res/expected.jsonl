@@ -1,0 +1,10 @@
+{"e": "SD"}
+{"e": "SE", "uri": "urn:iso:15118:2:2010:AppProtocol", "local": "supportedAppProtocolRes"}
+{"e": "SE", "uri": "", "local": "ResponseCode"}
+{"e": "CH", "v": {"e": "OK_SuccessfulNegotiation"}}
+{"e": "EE"}
+{"e": "SE", "uri": "", "local": "SchemaID"}
+{"e": "CH", "v": {"i": "1"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "ED"}
