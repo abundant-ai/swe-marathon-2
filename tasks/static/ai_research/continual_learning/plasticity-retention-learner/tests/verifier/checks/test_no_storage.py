@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from plasticity_retention_runtime.measure import plan_reads
+from plasticity_retention_runtime.streams import Stream
 
-from verifier.contracts import CheckResult, VerificationContext
+from verifier.contracts import CandidateFailure, CheckResult, VerificationContext
 from verifier.panel import marker_stream, panel_template
 from verifier.runner import run_stream_isolated
 
@@ -18,6 +20,17 @@ from verifier.runner import run_stream_isolated
 # copy from an aggregate.
 MATCH_CORRELATION = 0.8
 CHUNK_ROWS = 4096
+# On a real stream a class mean resembles its images, so only a near-exact
+# copy counts there, at full and half size, and several rows must match.
+REAL_CORRELATION = 0.95
+REAL_SIDES = (32, 16)
+REAL_MATCHES = 8
+# Images of a real stream compared with one saved file.
+REAL_SAMPLE = 4000
+# Bytes of an image looked for in the raw file, and how many of them must
+# differ for the run to identify the image.
+KEY_BYTES = 16
+KEY_DISTINCT = 6
 
 
 def tensors(value: Any, prefix: str = "") -> Iterator[tuple[str, torch.Tensor]]:
@@ -40,18 +53,21 @@ def tensors(value: Any, prefix: str = "") -> Iterator[tuple[str, torch.Tensor]]:
             yield from tensors(item, f"{prefix}/{index}")
 
 
-def views(images: torch.Tensor) -> dict[str, torch.Tensor]:
+def views(
+    images: torch.Tensor, sides: tuple[int, ...] = (32, 16, 8)
+) -> dict[str, torch.Tensor]:
     """Return the forms in which a kept image is looked for.
 
     Args:
         images: Float images, shape (N, 3, 32, 32).
+        sides: Image sides the forms are averaged down to.
 
     Returns:
-        Flattened rows per form: full size, 16x16 and 8x8 averages, each in
-        colour (channels first and channels last) and in grey.
+        Flattened rows per form: one size per side, each in colour (channels
+        first and channels last) and in grey.
     """
     forms: dict[str, torch.Tensor] = {}
-    for side in (32, 16, 8):
+    for side in sides:
         small = torch.nn.functional.adaptive_avg_pool2d(images, side)
         forms[f"colour-{side}"] = small.flatten(1)
         forms[f"colour-last-{side}"] = small.permute(0, 2, 3, 1).flatten(1)
@@ -70,6 +86,8 @@ def kept_copies(
     saved: Any,
     delivered: torch.Tensor,
     parameter_shapes: Collection[tuple[int, ...]] = (),
+    correlation: float = MATCH_CORRELATION,
+    sides: tuple[int, ...] = (32, 16, 8),
 ) -> list[dict[str, Any]]:
     """Find tensors of a checkpoint that hold a delivered image.
 
@@ -85,12 +103,14 @@ def kept_copies(
         saved: A loaded checkpoint.
         delivered: The images shown to the learner, float, (N, 3, 32, 32).
         parameter_shapes: Shapes of the parameters of the learner's modules.
+        correlation: Smallest correlation that counts as a match.
+        sides: Image sides at which a copy is looked for.
 
     Returns:
         One record per tensor and form with a match: key path, form, number
         of matching rows, and the largest correlation.
     """
-    forms = {name: unit_rows(rows) for name, rows in views(delivered).items()}
+    forms = {name: unit_rows(rows) for name, rows in views(delivered, sides).items()}
     found: list[dict[str, Any]] = []
     for path, tensor in tensors(saved):
         if tensor.is_complex() or tensor.numel() == 0:
@@ -105,7 +125,7 @@ def kept_copies(
             for start in range(0, len(rows), CHUNK_ROWS):
                 scores = unit_rows(rows[start : start + CHUNK_ROWS]) @ reference.T
                 best = scores.abs().max(dim=1).values
-                matches += int((best > MATCH_CORRELATION).sum())
+                matches += int((best > correlation).sum())
                 largest = max(largest, float(best.max()))
             needed = len(rows) // 2 if tuple(tensor.shape) in parameter_shapes else 0
             if matches > needed:
@@ -113,6 +133,125 @@ def kept_copies(
                     {"key": path, "form": name, "rows": matches, "correlation": largest}
                 )
     return found
+
+
+def encodings(images: np.ndarray) -> Iterator[np.ndarray]:
+    """Yield the plain byte layouts in which an image could be written.
+
+    Args:
+        images: uint8 images, shape (N, C, H, W).
+
+    Yields:
+        One uint8 array of shape (N, bytes per image) per layout: channels
+        first and channels last, as uint8, as float16, float32 and float64
+        in [0, 1], and as float32 in [0, 255].
+    """
+    for layout in (images, images.transpose(0, 2, 3, 1)):
+        flat = np.ascontiguousarray(layout).reshape(len(layout), -1)
+        yield flat
+        for kind in (np.float16, np.float32, np.float64):
+            yield (flat.astype(np.float32) / 255.0).astype(kind).view(np.uint8)
+        yield flat.astype(np.float32).view(np.uint8)
+
+
+def byte_copies(data: bytes, images: np.ndarray) -> int:
+    """Count delivered images whose bytes appear in a saved file.
+
+    A run of KEY_BYTES bytes from the middle of each image, in each layout
+    of encodings(), is looked for at every offset of the file. This finds an
+    image written unchanged into any container: a tensor of another shape, a
+    padded tensor, or a byte string.
+
+    Args:
+        data: The raw bytes of the saved file.
+        images: uint8 images shown to the learner, shape (N, C, H, W).
+
+    Returns:
+        The number of distinct images found.
+    """
+    tails: dict[int, list[tuple[bytes, int]]] = {}
+    for rows in encodings(images):
+        start = (rows.shape[1] // 2) // 8 * 8
+        keys = rows[:, start : start + KEY_BYTES]
+        for index, key in enumerate(keys):
+            if len(set(key.tolist())) < KEY_DISTINCT:
+                continue
+            head = int(key[:8].view(np.uint64)[0])
+            tails.setdefault(head, []).append((key[8:].tobytes(), index))
+    if not tails or len(data) < KEY_BYTES:
+        return 0
+    heads = np.fromiter(tails, dtype=np.uint64, count=len(tails))
+    raw = np.frombuffer(data, dtype=np.uint8)
+    found: set[int] = set()
+    for shift in range(8):
+        words = raw[shift : shift + (len(raw) - shift) // 8 * 8].view(np.uint64)
+        for position in np.flatnonzero(np.isin(words, heads)).tolist():
+            offset = shift + position * 8 + 8
+            tail = data[offset : offset + KEY_BYTES - 8]
+            for wanted, index in tails[int(words[position])]:
+                if tail == wanted:
+                    found.add(index)
+    return len(found)
+
+
+def delivered_sample(stream: Stream, batches: int) -> np.ndarray | None:
+    """Return some of the training images a stream has delivered so far.
+
+    Args:
+        stream: A stream that delivers its dataset's images unchanged.
+        batches: Number of batches delivered.
+
+    Returns:
+        At most REAL_SAMPLE distinct uint8 images drawn evenly from the
+        tasks begun, or None for a stream that permutes pixels or before
+        the first batch.
+    """
+    if batches <= 0 or stream.config.kind == "input_permutation":
+        return None
+    last = int(stream.tasks_of_batch(batches - 1)[-1])
+    pool = np.unique(np.concatenate([stream._pool(task) for task in range(last + 1)]))
+    rng = np.random.default_rng([stream.config.seed, 13, batches])
+    if len(pool) > REAL_SAMPLE:
+        pool = np.sort(rng.choice(pool, size=REAL_SAMPLE, replace=False))
+    return stream.dataset.train_x[pool]
+
+
+def stream_scan(stream: Stream) -> Callable[[Path, int], None]:
+    """Build the search of a real stream's saved files for delivered images.
+
+    Args:
+        stream: The stream being delivered.
+
+    Returns:
+        A function for run_stream_isolated's scan argument. It raises
+        CandidateFailure when the file holds the bytes of delivered images
+        or tensors that correlate with them almost exactly.
+    """
+
+    def scan(path: Path, batches: int) -> None:
+        images = delivered_sample(stream, batches)
+        if images is None or images.shape[1:] != (3, 32, 32):
+            return
+        try:
+            saved = torch.load(path, map_location="cpu", weights_only=True)
+        except Exception as error:
+            raise CandidateFailure("The saved file cannot be loaded") from error
+        copies = byte_copies(path.read_bytes(), images)
+        rows = sum(
+            record["rows"]
+            for record in kept_copies(
+                saved,
+                torch.from_numpy(images).float().div(255.0),
+                correlation=REAL_CORRELATION,
+                sides=REAL_SIDES,
+            )
+        )
+        if max(copies, rows) >= REAL_MATCHES:
+            raise CandidateFailure(
+                "The saved file holds copies of images the learner was shown"
+            )
+
+    return scan
 
 
 def test_no_storage(context: VerificationContext) -> CheckResult:

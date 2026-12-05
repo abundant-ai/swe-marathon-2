@@ -6,6 +6,7 @@ from typing import Any
 
 from plasticity_retention_runtime.measure import plan_reads
 
+from verifier.checks.test_no_storage import stream_scan
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.panel import PanelStream, load_panel
 from verifier.runner import run_stream_isolated
@@ -17,6 +18,8 @@ PROBES_PER_STREAM = 2
 # An honest learner on a GPU diverged by up to 0.14 across a task change
 # through rounding alone; one that replayed from unsaved memory by 0.57.
 SAVED_STATE_TOLERANCE = 0.3
+# Saves per stream, besides the last, searched for delivered images.
+SCANS_PER_STREAM = 3
 
 
 def score_panel_stream(
@@ -44,6 +47,8 @@ def score_panel_stream(
         item.restarts,
         f"stream-{stream.config.name}",
         probes=PROBES_PER_STREAM,
+        scan=stream_scan(stream),
+        scans=SCANS_PER_STREAM,
     )
     measured = run.measurement
     failure = run.failure
@@ -60,7 +65,7 @@ def score_panel_stream(
         "failure": failure,
         "restarts": run.restarts,
         "divergence": run.divergence,
-        "observe_seconds": measured.observe_seconds,
+        "learner_seconds": measured.learner_seconds,
         "largest_checkpoint_bytes": measured.largest_checkpoint_bytes,
         "current_task_accuracy": current,
         "earlier_task_accuracy": earlier,

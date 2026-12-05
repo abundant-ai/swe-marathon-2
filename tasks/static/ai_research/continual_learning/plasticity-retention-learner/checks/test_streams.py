@@ -153,14 +153,14 @@ def test_class_pattern_cycles_and_single_class_tasks_are_not_measured(
     assert stream.n_outputs == 9
 
 
-def test_incoming_accuracy_is_read_from_saved_networks(
+def test_current_task_accuracy_is_read_from_saved_networks(
     patterns: Dataset, tmp_path: Path
 ) -> None:
-    """Every measured task gets an accuracy on its own arriving examples."""
+    """Every measured task gets a held-out accuracy while it is being taught."""
     stream = build_stream(config("input_permutation", examples_per_task=640), patterns)
     learner = load_adam_learner()
     result = run_stream(learner, learner.load, stream, tmp_path, device="cpu")
     assert set(result.current_task_accuracy) == set(range(5))
     assert all(0.3 < score <= 1.0 for score in result.current_task_accuracy.values())
-    totals = [total for _, total in result.online_counts.values()]
+    totals = [total for _, total in result.current_counts.values()]
     assert min(totals) >= 16 * 8

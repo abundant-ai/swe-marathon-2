@@ -14,7 +14,7 @@ def stream_score(
     """Score one stream from its measurements.
 
     Args:
-        current: Accuracy on each measured task's examples as they arrive.
+        current: Held-out accuracy on each measured task while it is taught.
             A task that was not measured must be supplied as 0.
         earlier: Mean accuracy on earlier tasks at each retention read. A
             read that was not taken must be supplied as 0. Empty for a
@@ -23,7 +23,7 @@ def stream_score(
         failed: The learner broke the stream's contract.
 
     Returns:
-        "raw_plasticity" (mean accuracy on incoming examples),
+        "raw_plasticity" (mean held-out accuracy on tasks while taught),
         "raw_retention" (mean accuracy on earlier tasks, or None without a
         retention term) and "score": their geometric mean, or raw_plasticity
         alone without a retention term, and 0 for a failed stream. The score

@@ -28,7 +28,7 @@ def main() -> int:
     for score, name, incoming, earlier, result in sorted(rows, reverse=True):
         print(
             f"| {name} | {incoming:.3f} | {earlier:.3f} | {score:.3f} "
-            f"| {result['observe_seconds']:.0f} ({result['device']}) |"
+            f"| {result['learner_seconds']:.0f} ({result['device']}) |"
         )
     return 0
 

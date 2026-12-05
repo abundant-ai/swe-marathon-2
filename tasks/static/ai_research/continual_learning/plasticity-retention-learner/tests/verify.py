@@ -18,6 +18,7 @@ from verifier.registry import REGISTRY
 from verifier.scoring import final_reward
 
 WORKER_USER = "learner"
+READER_USER = "reader"
 # The reward is 0 unless every one of these requirements passes.
 GATE = ("interface", "resume", "no_storage", "source_review")
 
@@ -33,10 +34,14 @@ def default_context() -> VerificationContext:
     """Build the context for a run inside the verifier image.
 
     Returns:
-        Paths under /app, /tests, and /logs, the unprivileged worker user,
-        and the GPU when one is attached.
+        Paths under /app, /tests, and /logs, the two unprivileged worker
+        users, and the GPU when one is attached.
     """
     user = pwd.getpwnam(WORKER_USER)
+    reader = pwd.getpwnam(READER_USER)
+    # The restored workspace is for this process only; the learner reads
+    # the copy of its package and nothing else of it.
+    os.chmod("/app", 0o700)
     return VerificationContext(
         submission=Path("/app/plasticity_retention_learner"),
         experiments=Path("/app/experiments"),
@@ -49,6 +54,8 @@ def default_context() -> VerificationContext:
         device="cuda" if torch.cuda.is_available() else "cpu",
         python=sys.executable,
         worker_script=Path("/opt/worker/worker_main.py"),
+        reader_uid=reader.pw_uid,
+        reader_gid=reader.pw_gid,
     )
 
 

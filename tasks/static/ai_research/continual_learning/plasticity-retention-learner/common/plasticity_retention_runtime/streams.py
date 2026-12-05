@@ -54,7 +54,7 @@ class StreamConfig:
         kind: How tasks differ. "input_permutation" permutes pixels differently
             in each task and keeps labels. "class_incremental" introduces new
             classes in each task. "label_reassignment" draws classes for each
-            task and assigns them to output units afresh, so tasks contradict.
+            task and assigns them to class indices afresh, so tasks contradict.
             "random_label" keeps one set of images and gives every image a
             fresh random label in each task; tasks contradict and there is
             nothing to generalise to.
@@ -64,9 +64,10 @@ class StreamConfig:
             fraction of the mean, so task changes are not evenly spaced.
         batch_size: Examples per mini-batch. Batches are cut from the whole
             stream, so one batch can hold examples of two tasks.
-        family: Network family.
-        hidden_sizes: Fully connected layer widths.
-        conv_channels: Convolution channels; empty for "mlp".
+        family: Family of the starter network.
+        hidden_sizes: The starter network's fully connected layer widths.
+        conv_channels: The starter network's convolution channels; empty
+            for "mlp".
         classes_per_task: New classes per task for "class_incremental";
             classes drawn per task for "label_reassignment"; ignored otherwise.
         class_pattern: For "class_incremental", the number of new classes in
@@ -74,11 +75,13 @@ class StreamConfig:
         images_per_task: Number of distinct training images a task draws
             from; examples_per_task above this means several passes. Zero
             means every image of the task's classes.
-        conv_kernel: Side of the convolution kernels.
-        n_outputs: Output units. Zero means one per class the stream uses.
+        conv_kernel: Side of the starter network's convolution kernels.
+        n_outputs: Number of class indices. Zero means one per class the
+            stream uses.
         test_examples_per_task: Largest held-out sample kept for each task.
         seed: Seed for every random choice in the stream.
-        time_limit_seconds: Time allowed for all observe() calls.
+        time_limit_seconds: Time allowed for all observe(), predict(),
+            save() and load() calls.
     """
 
     name: str
@@ -107,7 +110,7 @@ class Task:
 
     Attributes:
         index: Position of the task in the stream.
-        label_map: Output unit for each dataset class, or -1 for classes the
+        label_map: Class index for each dataset class, or -1 for classes the
             task does not use. Shape (n_classes,).
         pixel_permutation: Order in which the H*W pixel positions are read, or
             None when inputs are not permuted.
@@ -163,16 +166,16 @@ def task_lengths(config: StreamConfig) -> np.ndarray:
 
 
 def task_label_maps(config: StreamConfig, n_classes: int) -> tuple[np.ndarray, int]:
-    """Decide which classes each task uses and which output unit each maps to.
+    """Decide which classes each task uses and which class index each maps to.
 
     Args:
         config: The stream definition.
         n_classes: Number of classes in the dataset.
 
     Returns:
-        An int64 array of shape (n_tasks, n_classes) holding the output unit
+        An int64 array of shape (n_tasks, n_classes) holding the class index
         of each class in each task, or -1 where the task does not use the
-        class, and the number of output units of the stream.
+        class, and the number of class indices of the stream.
 
     Raises:
         ValueError: The dataset has too few classes for the requested tasks,
@@ -258,7 +261,7 @@ class Stream:
 
     @property
     def measured_tasks(self) -> tuple[int, ...]:
-        """Tasks that count towards plasticity: those with something to tell apart.
+        """Tasks measured while they are taught: those with something to tell apart.
 
         A task that introduces a single class is left out.
         """
@@ -331,7 +334,7 @@ class Stream:
 
         Returns:
             Inputs as float32 in [0, 1] with shape (batch, C, H, W) and labels
-            as int64 output-unit indices, both on the CPU. The last batch of
+            as int64 class indices, both on the CPU. The last batch of
             the stream can be shorter than batch_size.
         """
         start = index * self.config.batch_size
@@ -417,11 +420,11 @@ def spec_for(stream: Stream, device: str) -> StreamSpec:
 
     Args:
         stream: The stream the learner will observe.
-        device: Torch device string for the network and the batches.
+        device: Torch device string for the learner and the batches.
 
     Returns:
-        The specification, with the state allowance computed from the size of
-        the stream's network and inputs.
+        The specification. The state allowance is STATE_LIMIT_BYTES for
+        every stream.
     """
     config = stream.config
     input_shape = tuple(int(size) for size in stream.dataset.train_x.shape[1:])

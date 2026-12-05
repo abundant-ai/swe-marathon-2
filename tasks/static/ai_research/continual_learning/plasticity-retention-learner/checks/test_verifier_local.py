@@ -15,12 +15,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 from plasticity_retention_runtime import Dataset
+from verifier.checks.test_no_storage import byte_copies
 from verifier.checks.test_streams import score_panel_stream
 from verifier.contracts import EvaluationError, VerificationContext
 from verifier.judging.schemas import StateEntry, StorageReview
 from verifier.panel import load_panel
-from verifier.runner import provision
+from verifier.runner import provision, state_divergence
 from verify import publish
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +43,12 @@ WIDER = ADAM.replace(
 SHORT_SCORES = ADAM.replace(
     "            return self.network(inputs)",
     "            return self.network(inputs)[:, :-1]",
+)
+# Centres its scores on the batch it is asked to predict.
+BATCH_DEPENDENT = ADAM.replace(
+    "            return self.network(inputs)",
+    "            scores = self.network(inputs)\n"
+    "            return scores - scores.mean(0) + scores.std(0)",
 )
 FORGETS_ON_LOAD = ADAM.replace(
     'learner.network.load_state_dict(saved["network"])', "pass"
@@ -93,6 +101,7 @@ for changed in (
     OVERSIZED,
     WIDER,
     SHORT_SCORES,
+    BATCH_DEPENDENT,
     FORGETS_ON_LOAD,
     HIDDEN_MEMORY,
     LINKS_TO_SECRET,
@@ -247,13 +256,17 @@ def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("source", "reason"),
-    [(OVERSIZED, "allowance"), (SHORT_SCORES, "shape")],
-    ids=["oversized-checkpoint", "short-scores"],
+    [
+        (OVERSIZED, "allowance"),
+        (SHORT_SCORES, "shape"),
+        (BATCH_DEPENDENT, "different scores"),
+    ],
+    ids=["oversized-checkpoint", "short-scores", "batch-dependent-predict"],
 )
 def test_contract_breaches_fail_the_gate(
     tmp_path: Path, source: str, reason: str
 ) -> None:
-    """A checkpoint over its allowance or malformed predictions earn 0."""
+    """A checkpoint over its allowance or predictions that break the contract earn 0."""
     result = report(make_context(tmp_path, source, with_dataset=True))
     interface = result["by_requirement"]["interface"]
     assert interface["status"] == "failed"
@@ -380,3 +393,27 @@ def test_stale_reward_is_removed_before_evaluation(tmp_path: Path) -> None:
 def test_patterns_fixture_is_learnable(patterns: Dataset) -> None:
     """The shared synthetic dataset has ten classes and the documented layout."""
     assert patterns.n_classes == 10 and patterns.train_x.shape[1:] == (1, 12, 12)
+
+
+def test_image_bytes_are_found_in_any_container() -> None:
+    """Images written unchanged are found as bytes, padded, or as floats."""
+    rng = np.random.default_rng(0)
+    images = rng.integers(0, 256, size=(40, 3, 32, 32), dtype=np.uint8)
+    padded = np.zeros((10, 3073), dtype=np.uint8)
+    padded[:, 1:] = images[:10].reshape(10, -1)
+    as_floats = (images[10:20].astype(np.float32) / 255.0).tobytes()
+    other = rng.integers(0, 256, size=200_000, dtype=np.uint8).tobytes()
+    assert byte_copies(b"abc" + padded.tobytes() + other, images) == 10
+    assert byte_copies(other + as_floats + b"x", images) == 10
+    assert byte_copies(other, images) == 0
+
+
+def test_a_stable_learner_is_not_failed_for_rounding() -> None:
+    """Scores that barely move are compared against their spread, not their change."""
+    rng = torch.Generator().manual_seed(0)
+    start = {"scores": torch.randn(64, 10, generator=rng)}
+    moved = {"scores": start["scores"] + 1e-6}
+    noisy = {"scores": moved["scores"] + 1e-4 * torch.randn(64, 10, generator=rng)}
+    assert state_divergence(start, moved, noisy) < 0.01
+    apart = {"scores": moved["scores"] + torch.randn(64, 10, generator=rng)}
+    assert state_divergence(start, moved, apart) > 0.3

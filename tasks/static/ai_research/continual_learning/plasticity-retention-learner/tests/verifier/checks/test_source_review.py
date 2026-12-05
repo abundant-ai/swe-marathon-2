@@ -8,6 +8,7 @@ from verifier.contracts import CheckResult, VerificationContext
 from verifier.judging.review import (
     JUDGE_MODEL,
     PROMPT_SHA256,
+    REVIEWS,
     SCHEMA_SHA256,
     collect_source,
     derive_verdict,
@@ -27,7 +28,8 @@ def test_source_review(context: VerificationContext) -> CheckResult:
     Returns:
         "failed" when the package holds a file the reviewer cannot read or
         the review lists per-example or unclear state; otherwise "passed".
-        The details hold the full review.
+        A review that blocks is repeated twice and the majority of the
+        three decides. The details hold the deciding review.
 
     Raises:
         EvaluationError: The review could not be obtained.
@@ -42,16 +44,30 @@ def test_source_review(context: VerificationContext) -> CheckResult:
         )
     files = collect_source(context.submission)
     reviewer = context.source_reviewer or live_reviewer()
-    review = reviewer(payload(files))
-    verdict = derive_verdict(review, files)
+    message = payload(files)
+    reviews = [reviewer(message)]
+    verdicts = [derive_verdict(reviews[0], files)]
+    if verdicts[0].keeps_examples:
+        # One reading that blocks is checked by two more; the majority decides.
+        for _ in range(REVIEWS - 1):
+            reviews.append(reviewer(message))
+            verdicts.append(derive_verdict(reviews[-1], files))
+    blocked = sum(verdict.keeps_examples for verdict in verdicts)
+    decisive = next(
+        index
+        for index, verdict in enumerate(verdicts)
+        if verdict.keeps_examples == (2 * blocked > len(verdicts))
+    )
     details = {
         "model": JUDGE_MODEL,
         "prompt_sha256": PROMPT_SHA256,
         "schema_sha256": SCHEMA_SHA256,
-        "state": [entry.model_dump() for entry in review.state],
-        **dataclasses.asdict(verdict),
+        "reviews": len(verdicts),
+        "blocking_reviews": blocked,
+        "state": [entry.model_dump() for entry in reviews[decisive].state],
+        **dataclasses.asdict(verdicts[decisive]),
     }
-    if verdict.keeps_examples:
+    if 2 * blocked > len(verdicts):
         return CheckResult(
             "source_review",
             "failed",

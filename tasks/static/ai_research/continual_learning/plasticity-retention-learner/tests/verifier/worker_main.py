@@ -59,6 +59,14 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
         try:
             if operation == "exit":
                 return
+            if operation == "ready":
+                # Start the GPU before any timed request arrives.
+                if torch.cuda.is_available():
+                    torch.zeros(1, device="cuda")
+                    torch.cuda.synchronize()
+                replies.write((json.dumps(reply) + "\n").encode())
+                replies.flush()
+                continue
             if operation in ("create", "load"):
                 spec = make_spec(header["spec"])
                 learner_class = importlib.import_module(package).Learner
@@ -66,6 +74,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
                     learner = learner_class(spec, header["seed"])
                 else:
                     learner = learner_class.load(Path(header["path"]), spec)
+                if spec.device.startswith("cuda"):
+                    torch.cuda.synchronize()
             elif operation == "observe":
                 shape = tuple(header["shape"])
                 inputs = torch.from_numpy(
@@ -100,6 +110,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
                     {tuple(p.shape) for module in modules for p in module.parameters()}
                 )
             elif operation == "save":
+                if spec is not None and spec.device.startswith("cuda"):
+                    torch.cuda.synchronize()
                 learner.save(Path(header["path"]))
             else:
                 raise ValueError(f"Unknown request: {operation}")

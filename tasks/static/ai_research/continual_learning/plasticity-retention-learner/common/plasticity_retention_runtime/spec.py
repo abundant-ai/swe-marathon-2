@@ -28,7 +28,8 @@ class StreamSpec:
             are not padded.
         device: Torch device string the learner and the batches live on.
         state_limit_bytes: Largest allowed size of a file written by save().
-        time_limit_seconds: Total wall-clock time allowed for all observe() calls.
+        time_limit_seconds: Total wall-clock time allowed for all observe(),
+            predict(), save() and load() calls of the stream.
     """
 
     input_shape: tuple[int, int, int]

@@ -32,7 +32,7 @@ def entry(name: str, kind: str, quote: str) -> StateEntry:
         (("network", "optimizer", "aggregate", "bookkeeping"), False),
         (("aggregate", "per_example"), True),
         (("unclear",), True),
-        ((), False),
+        ((), True),
     ],
 )
 def test_only_per_example_and_unclear_state_block(

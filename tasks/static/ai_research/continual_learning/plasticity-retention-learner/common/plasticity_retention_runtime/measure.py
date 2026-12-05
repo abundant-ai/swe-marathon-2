@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import torch
@@ -35,6 +35,14 @@ OpenSaved = Callable[[Path], Callable[[torch.Tensor], torch.Tensor]]
 PREDICT_BATCH = 256
 
 
+# A repeated prediction may differ from the first by this share of the
+# spread of the scores, plus REPEAT_FLOOR per score, before it counts as a
+# prediction that depends on its batch or on earlier calls.
+REPEAT_TOLERANCE = 0.02
+REPEAT_FLOOR = 1e-4
+REPEAT_INPUTS = 32
+
+
 @dataclass(frozen=True)
 class ReadPlan:
     """When the learner is saved and what is measured at each save.
@@ -43,17 +51,19 @@ class ReadPlan:
         save_every: The learner is saved before the first batch, after every
             save_every batches, and after the last batch. The interval does
             not depend on where tasks change.
-        current: Tasks whose accuracy on incoming examples is reported.
-        online_batches: Largest number of upcoming batches a learner restored
-            from a save is asked to predict.
+        current: Tasks whose held-out accuracy while they are being taught
+            is reported.
         earlier: For a number of batches observed, the completed tasks whose
             held-out accuracy is measured as retained knowledge.
+        other_tasks: Number of other tasks whose held-out examples are mixed
+            into a prediction of the current task, so that a batch does not
+            show which task is being taught.
     """
 
     save_every: int
     current: tuple[int, ...]
     earlier: dict[int, tuple[int, ...]]
-    online_batches: int = 8
+    other_tasks: int = 3
 
 
 @dataclass
@@ -62,24 +72,24 @@ class StreamMeasurement:
 
     Attributes:
         current_task_accuracy: For each measured task, the accuracy on its
-            training examples as they arrive: a learner restored from each
-            save predicts a sample of the batches delivered before the next
-            save.
-        online_counts: Correct and total predictions behind each entry.
+            held-out examples while the task is being taught: the mean over
+            the saves made during the task of what a learner restored from
+            the save predicts.
+        current_counts: Correct and total predictions behind each entry.
         earlier_task_accuracy: For each retention read, the batch count and
             the mean held-out accuracy over the earlier tasks measured there.
             Empty for streams whose tasks contradict each other.
-        observe_seconds: Total wall-clock time spent in observe() and in
-            predict().
+        learner_seconds: Total wall-clock time spent in observe(), predict(),
+            save() and load().
         largest_checkpoint_bytes: Size of the largest file save() wrote.
         time_limit_seconds: The stream's allowance for that time.
         state_limit_bytes: The stream's state allowance.
     """
 
     current_task_accuracy: dict[int, float] = field(default_factory=dict)
-    online_counts: dict[int, list[int]] = field(default_factory=dict)
+    current_counts: dict[int, list[int]] = field(default_factory=dict)
     earlier_task_accuracy: list[tuple[int, float]] = field(default_factory=list)
-    observe_seconds: float = 0.0
+    learner_seconds: float = 0.0
     largest_checkpoint_bytes: int = 0
     time_limit_seconds: float = 0.0
     state_limit_bytes: int = 0
@@ -104,7 +114,7 @@ def plan_reads(
 
     Args:
         stream: The stream to be observed.
-        current_tasks: Tasks whose accuracy on incoming examples is reported.
+        current_tasks: Tasks whose accuracy while being taught is reported.
         saves_per_task: Approximate number of saves during an average task.
         retention_reads: Number of evenly spaced reads of earlier tasks.
         earlier_tasks_per_read: Largest number of earlier tasks measured at
@@ -165,28 +175,24 @@ class SavedReader:
         self.spec = spec
         self.open_saved = open_saved
 
-    def correct(
-        self,
-        predict: Callable[[torch.Tensor], torch.Tensor],
-        inputs: torch.Tensor,
-        labels: torch.Tensor,
-    ) -> np.ndarray:
-        """Return which inputs a restored learner classifies correctly.
+    def scores(
+        self, predict: Callable[[torch.Tensor], torch.Tensor], inputs: torch.Tensor
+    ) -> torch.Tensor:
+        """Return the scores a restored learner predicts for inputs.
 
         Args:
             predict: Prediction function of a restored learner.
             inputs: Inputs on the CPU.
-            labels: Their classes.
 
         Returns:
-            One boolean per input. Scores that are not finite count as wrong.
+            Float scores on the CPU, shape (len(inputs), n_outputs).
 
         Raises:
             CheckpointError: predict returned something other than one row
                 of n_outputs scores per input.
         """
-        right = []
-        for start in range(0, len(labels), PREDICT_BATCH):
+        rows = []
+        for start in range(0, len(inputs), PREDICT_BATCH):
             part = inputs[start : start + PREDICT_BATCH]
             scores = predict(part)
             if not isinstance(scores, torch.Tensor) or tuple(scores.shape) != (
@@ -196,12 +202,40 @@ class SavedReader:
                 raise CheckpointError(
                     f"predict must return scores of shape (batch, {self.spec.n_outputs})"
                 )
-            scores = scores.detach().float().cpu()
-            finite = torch.isfinite(scores).all(dim=1)
-            right.append(
-                (scores.argmax(dim=1) == labels[start : start + PREDICT_BATCH]) & finite
-            )
-        return torch.cat(right).numpy()
+            rows.append(scores.detach().float().cpu())
+        return torch.cat(rows)
+
+    @staticmethod
+    def right(scores: torch.Tensor, labels: torch.Tensor) -> np.ndarray:
+        """Return which rows of scores name their label; non-finite rows are wrong."""
+        finite = torch.isfinite(scores).all(dim=1)
+        return ((scores.argmax(dim=1) == labels) & finite).numpy()
+
+    def mixed(
+        self, tasks: Sequence[int], key: Sequence[int]
+    ) -> tuple[torch.Tensor, torch.Tensor, np.ndarray]:
+        """Mix and shuffle the held-out examples of several tasks.
+
+        Args:
+            tasks: The tasks whose held-out examples are wanted.
+            key: Integers that seed the shuffle together with the stream's seed.
+
+        Returns:
+            Inputs, labels, and the task each example belongs to.
+        """
+        sets = [self.stream.test_set(task) for task in tasks]
+        owner = np.concatenate(
+            [
+                np.full(len(part[1]), task)
+                for task, part in zip(tasks, sets, strict=True)
+            ]
+        )
+        order = np.random.default_rng([self.stream.config.seed, *key]).permutation(
+            len(owner)
+        )
+        inputs = torch.cat([part[0] for part in sets])[order]
+        labels = torch.cat([part[1] for part in sets])[order]
+        return inputs, labels, owner[order]
 
     def earlier_accuracy(
         self,
@@ -223,59 +257,85 @@ class SavedReader:
         Returns:
             The mean over tasks of the fraction classified correctly.
         """
-        sets = [self.stream.test_set(task) for task in tasks]
-        inputs = torch.cat([part[0] for part in sets])
-        labels = torch.cat([part[1] for part in sets])
-        owner = np.concatenate(
-            [
-                np.full(len(part[1]), task)
-                for task, part in zip(tasks, sets, strict=True)
-            ]
-        )
-        order = np.random.default_rng(
-            [self.stream.config.seed, 8, batches]
-        ).permutation(len(labels))
-        right = self.correct(predict, inputs[order], labels[order])
-        owner = owner[order]
+        inputs, labels, owner = self.mixed(tasks, (8, batches))
+        right = self.right(self.scores(predict, inputs), labels)
         return float(np.mean([right[owner == task].mean() for task in tasks]))
 
-    def predict_incoming(
+    def predict_current(
         self,
         predict: Callable[[torch.Tensor], torch.Tensor],
         plan: ReadPlan,
         batches: int,
         result: StreamMeasurement,
-    ) -> None:
-        """Score a restored learner on batches it has not seen yet.
+    ) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """Score a restored learner on held-out examples of the task being taught.
 
-        The batches are a regular sample of those delivered between this
-        save and the next one. Each prediction is counted for the task its
-        example belongs to.
+        The task is the one the last observed example belongs to. Its
+        held-out examples are mixed with those of a few other tasks, which
+        are not counted.
 
         Args:
             predict: Prediction function of a restored learner.
             plan: The stream's read plan.
             batches: Number of batches observed when the file was written.
             result: The measurement to add to.
+
+        Returns:
+            A few of the predicted inputs with their scores, for
+            check_repeat, or None when nothing was predicted.
         """
-        last = min(batches + plan.save_every, self.stream.n_batches)
-        if last <= batches:
-            return
-        count = min(plan.online_batches, last - batches)
-        chosen = sorted({int(i) for i in np.linspace(batches, last - 1, count)})
-        wanted = set(plan.current)
-        parts = [self.stream.batch(index) for index in chosen]
-        tasks = np.concatenate([self.stream.tasks_of_batch(i) for i in chosen])
-        right = self.correct(
-            predict, torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
-        )
-        for task in np.unique(tasks):
-            if int(task) not in wanted:
-                continue
-            counts = result.online_counts.setdefault(int(task), [0, 0])
-            counts[0] += int(right[tasks == task].sum())
-            counts[1] += int((tasks == task).sum())
-            result.current_task_accuracy[int(task)] = counts[0] / counts[1]
+        if batches == 0 or self.stream.config.kind == "random_label":
+            return None
+        task = int(self.stream.tasks_of_batch(batches - 1)[-1])
+        if task not in plan.current:
+            return None
+        rng = np.random.default_rng([self.stream.config.seed, 9, batches])
+        others = [t.index for t in self.stream.tasks if t.index != task]
+        count = min(plan.other_tasks, len(others))
+        chosen = sorted(rng.choice(others, size=count, replace=False).tolist())
+        inputs, labels, owner = self.mixed([task, *chosen], (10, batches))
+        scores = self.scores(predict, inputs)
+        mine = owner == task
+        right = self.right(scores, labels)[mine]
+        counts = result.current_counts.setdefault(task, [0, 0])
+        counts[0] += int(right.sum())
+        counts[1] += int(mine.sum())
+        result.current_task_accuracy[task] = counts[0] / counts[1]
+        return inputs[:REPEAT_INPUTS], scores[:REPEAT_INPUTS]
+
+    def check_repeat(
+        self,
+        predict: Callable[[torch.Tensor], torch.Tensor],
+        inputs: torch.Tensor,
+        first: torch.Tensor,
+    ) -> None:
+        """Predict a few inputs again, in another batch, and compare.
+
+        Args:
+            predict: Prediction function of a restored learner.
+            inputs: Inputs predicted earlier as part of a larger batch.
+            first: The scores they received then.
+
+        Raises:
+            CheckpointError: The scores differ by more than rounding, so
+                predict depends on the other inputs of a call or on earlier
+                calls.
+        """
+        again = self.scores(predict, inputs.flip(0)).flip(0)
+        both = torch.isfinite(first) & torch.isfinite(again)
+        if not bool((torch.isfinite(first) == torch.isfinite(again)).all()):
+            raise CheckpointError(
+                "predict gave different scores for the same inputs in another call"
+            )
+        first = torch.where(both, first, torch.zeros_like(first)).double()
+        again = torch.where(both, again, torch.zeros_like(again)).double()
+        apart = float((first - again).norm())
+        spread = float((first - first.mean()).norm())
+        allowed = REPEAT_TOLERANCE * spread + REPEAT_FLOOR * first.numel() ** 0.5
+        if apart > allowed:
+            raise CheckpointError(
+                "predict gave different scores for the same inputs in another call"
+            )
 
     def read(
         self, path: Path, plan: ReadPlan, batches: int, result: StreamMeasurement
@@ -290,7 +350,8 @@ class SavedReader:
 
         Raises:
             CheckpointError: The file exceeds the state allowance, or a
-                learner restored from it does not predict as required.
+                learner restored from it does not predict as required, or
+                predicts the same inputs differently in another call.
         """
         size = path.stat().st_size if path.is_file() else 0
         result.largest_checkpoint_bytes = max(result.largest_checkpoint_bytes, size)
@@ -299,7 +360,7 @@ class SavedReader:
                 f"Checkpoint is {size} bytes; the allowance is {self.spec.state_limit_bytes}"
             )
         predict = self.open_saved(path)
-        self.predict_incoming(predict, plan, batches, result)
+        shown = self.predict_current(predict, plan, batches, result)
         if batches in plan.earlier:
             result.earlier_task_accuracy.append(
                 (
@@ -307,6 +368,8 @@ class SavedReader:
                     self.earlier_accuracy(predict, plan.earlier[batches], batches),
                 )
             )
+        if shown is not None:
+            self.check_repeat(predict, *shown)
 
 
 def run_stream(
@@ -323,7 +386,8 @@ def run_stream(
 
     The learner is saved on a regular grid of batch counts. Every prediction
     that is measured comes from a second learner restored from the saved
-    file, never from the live one.
+    file, never from the live one. The time of every observe, predict, save
+    and load call counts towards the stream's allowance.
 
     Args:
         make_learner: Creates a learner from a specification and a seed.
@@ -332,7 +396,7 @@ def run_stream(
         work_dir: Existing directory for the saved file.
         device: Torch device string for the learner and the measurement.
         seed: Seed passed to make_learner.
-        current_tasks: Tasks whose accuracy on incoming examples is reported.
+        current_tasks: Tasks whose accuracy while being taught is reported.
             Defaults to every task that has more than one class.
         reload_every_saves: If positive, the learner is discarded and restored
             from its file after every that many saves.
@@ -351,33 +415,39 @@ def run_stream(
         state_limit_bytes=spec.state_limit_bytes,
     )
 
+    def timed(call: Callable[[], Any]) -> Any:
+        """Run a learner call and add its wall-clock time to the measurement."""
+        if device.startswith("cuda"):
+            torch.cuda.synchronize()
+        started = time.perf_counter()
+        value = call()
+        if device.startswith("cuda"):
+            torch.cuda.synchronize()
+        result.learner_seconds += time.perf_counter() - started
+        return value
+
     def open_saved(saved: Path) -> Callable[[torch.Tensor], torch.Tensor]:
-        restored = load_learner(saved, spec)
+        restored = timed(lambda: load_learner(saved, spec))
 
         def predict(inputs: torch.Tensor) -> torch.Tensor:
-            started = time.perf_counter()
             with torch.no_grad():
-                scores = restored.predict(inputs.to(device))
-            result.observe_seconds += time.perf_counter() - started
-            return scores
+                return timed(lambda: restored.predict(inputs.to(device)))
 
         return predict
 
     reader = SavedReader(stream, spec, open_saved)
     path = work_dir / "learner.pt"
     learner = make_learner(spec, seed)
-    learner.save(path)
+    timed(lambda: learner.save(path))
     reader.read(path, plan, 0, result)
     saves = 0
     for count, (inputs, labels) in enumerate(stream.batches(), start=1):
         inputs, labels = inputs.to(device), labels.to(device)
-        started = time.perf_counter()
-        learner.observe(inputs, labels)
-        result.observe_seconds += time.perf_counter() - started
+        timed(lambda: learner.observe(inputs, labels))  # noqa: B023 - called at once
         if count in points:
-            learner.save(path)
+            timed(lambda: learner.save(path))  # noqa: B023 - called at once
             saves += 1
             reader.read(path, plan, count, result)
             if reload_every_saves and saves % reload_every_saves == 0:
-                learner = load_learner(path, spec)
+                learner = timed(lambda: load_learner(path, spec))
     return result

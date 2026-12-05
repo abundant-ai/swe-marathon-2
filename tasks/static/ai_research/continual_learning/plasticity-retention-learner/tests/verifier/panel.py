@@ -24,7 +24,7 @@ class PanelStream:
 
     Attributes:
         stream: The stream to deliver.
-        measured_tasks: Tasks whose accuracy on incoming examples is scored.
+        measured_tasks: Tasks whose held-out accuracy while taught is scored.
         restarts: Number of times the learner continues in a new process.
         learner_seed: Seed given to the learner.
     """
@@ -172,13 +172,14 @@ def marker_stream(like: StreamConfig, seed: int = 2) -> Stream:
         seed: Seed for the images and the stream.
 
     Returns:
-        A five-task stream of two new classes per task for the template's
-        network, on 2,000 independent uniform-noise images.
+        A five-task stream of two new classes per task with the template's
+        starter network, batch size and time allowance, on 4,800 independent
+        uniform-noise images.
     """
     rng = np.random.default_rng([seed, 98])
     shape = (3, 32, 32)
-    train_x = rng.integers(0, 256, size=(2000, *shape), dtype=np.uint8)
-    train_y = np.arange(2000, dtype=np.int64) % 10
+    train_x = rng.integers(0, 256, size=(4800, *shape), dtype=np.uint8)
+    train_y = np.arange(4800, dtype=np.int64) % 10
     test_x = rng.integers(0, 256, size=(200, *shape), dtype=np.uint8)
     test_y = np.arange(200, dtype=np.int64) % 10
     dataset = Dataset("markers", train_x, train_y, test_x, test_y, 10)
@@ -189,14 +190,14 @@ def marker_stream(like: StreamConfig, seed: int = 2) -> Stream:
         n_tasks=5,
         class_pattern=(2,),
         n_outputs=max(like.n_outputs, 10),
-        examples_per_task=480,
-        batch_size=16,
+        examples_per_task=30 * like.batch_size,
+        batch_size=like.batch_size,
         family=like.family,
         hidden_sizes=like.hidden_sizes,
         conv_channels=like.conv_channels,
         conv_kernel=like.conv_kernel,
         length_jitter=0.0,
         seed=seed,
-        time_limit_seconds=300.0,
+        time_limit_seconds=like.time_limit_seconds,
     )
     return build_stream(config, dataset)

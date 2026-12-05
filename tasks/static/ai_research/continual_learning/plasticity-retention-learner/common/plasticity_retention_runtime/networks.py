@@ -1,4 +1,4 @@
-"""The networks that learners train: fixed layer sizes, chosen activation and normalisation."""
+"""The starter networks: layer sizes from the specification, chosen activation and normalisation."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ NORMALIZATIONS = ("none", "layer", "batch")
 
 
 def check_options(activation: str, normalization: str) -> None:
-    """Refuse an activation or normalisation that is not on the menu.
+    """Refuse an activation or normalisation that is not offered.
 
     Args:
         activation: A key of ACTIVATIONS.
@@ -171,13 +171,11 @@ class Cnn(nn.Module):
 def build_network(
     spec: StreamSpec, activation: str = "relu", normalization: str = "none"
 ) -> nn.Module:
-    """Create the network a learner trains for a stream.
+    """Create the starter network for a stream.
 
-    Called once by a learner's constructor. The result uses PyTorch's default
-    initialisation under the current random seed and lives on spec.device.
-    The layer sizes and the single head are fixed by spec. The learner picks
-    the activation and the normalisation, and keeps them for the whole
-    stream.
+    A learner may use it, change it, or build a network of its own. The
+    result uses PyTorch's default initialisation under the current random
+    seed and lives on spec.device. Its layer sizes come from spec.
 
     Args:
         spec: The stream's specification.
@@ -192,7 +190,7 @@ def build_network(
 
     Raises:
         ValueError: spec.family is neither "mlp" nor "cnn", or a name is not
-            on the menu.
+            offered.
     """
     if spec.family == "mlp":
         channels, height, width = spec.input_shape

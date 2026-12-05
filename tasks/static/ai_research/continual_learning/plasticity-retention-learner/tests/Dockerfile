@@ -14,9 +14,12 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never \
 RUN uv pip install --python /opt/venv/bin/python --no-cache \
     "pydantic-ai-slim[openai]==2.68.0" "openai==3.49.0"
 COPY private/plasticity_retention_runtime/ /opt/venv/lib/python3.12/site-packages/plasticity_retention_runtime/
-# The learner runs as this user. It can read the worker script and the copy of
-# the submitted package, and write only in the folder it is given.
-RUN useradd --uid 10002 --create-home learner \
+# The learner runs as one of these users and the process that predicts from
+# its saved files as the other. Each can read the worker script and the copy
+# of the submitted package, and write only in the folder it is given; neither
+# has a home folder.
+RUN useradd --uid 10002 --no-create-home --home-dir /nonexistent learner \
+    && useradd --uid 10003 --no-create-home --home-dir /nonexistent reader \
     && mkdir -p /opt/worker /opt/submission /var/lib/learner /app /logs/verifier \
     && chmod 711 /var/lib/learner && chmod 700 /logs/verifier
 COPY verifier/worker_main.py /opt/worker/worker_main.py

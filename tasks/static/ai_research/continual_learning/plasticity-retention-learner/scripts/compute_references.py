@@ -9,8 +9,8 @@ For every stream it runs three things that do not depend on any submitted method
 - retention ceiling: a network trained jointly on every task seen so far, at
   each retention read.
 
-Plasticity is the accuracy on each task's examples as they arrive, as in
-Kumar, Marklund and Van Roy (arXiv 2308.11958). Results go to
+Plasticity is the held-out accuracy on each task while it is taught.
+Results go to
 experiment/references/{development,private}.json, which scripts/prepare.py
 stages into the images. Needs one GPU. Example:
 
@@ -230,7 +230,7 @@ def continual_run(
         rates: Step sizes to try.
 
     Returns:
-        Mean accuracy on the incoming examples of the measured tasks, mean
+        Mean held-out accuracy on the measured tasks while taught, mean
         accuracy on earlier tasks over the retention reads (None when the
         stream has none), observe time, the step size used, and the accuracy
         on every measured task for every step size tried.
@@ -251,7 +251,7 @@ def continual_run(
         entry = {
             "plasticity": float(np.mean(list(result.current_task_accuracy.values()))),
             "retention": float(np.mean(earlier)) if earlier else None,
-            "observe_seconds": result.observe_seconds,
+            "learner_seconds": result.learner_seconds,
             "learning_rate": rate,
         }
         by_rate[str(rate)] = {

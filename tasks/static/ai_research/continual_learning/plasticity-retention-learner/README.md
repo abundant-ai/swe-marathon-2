@@ -2535,3 +2535,33 @@ the task was changed; the findings below wait for the author's choice.
   test images tells the reader what is held back.
 
 Pending: the author's choice among the proposed changes; trials 77, 78, 71.
+
+### 2026-12-05 (sixty-fourth entry)
+
+Work in progress on the author's choice: grader fixes, wording clean-up and
+held-out plasticity. Tests and baseline re-measurements are still running,
+and `instruction.md` and the resources README hold the placeholders
+`P_FIRST` and `P_LAST` until plain Adam has been re-measured.
+
+- Plasticity is now the held-out accuracy on the task being taught, averaged
+  over the saves made during the task; held-out images of three other tasks
+  are mixed into each prediction and not counted (`measure.py`
+  `predict_current`). Fields renamed `current_counts`, `learner_seconds`.
+- A few inputs of each read are predicted again in another call; different
+  scores fail the learner (`check_repeat`).
+- The learner and the predicting process run as two users without home
+  folders. Each is suspended while the other runs; world-writable folders
+  and System V IPC are swept. Held-out images of earlier tasks go to a fresh
+  predicting process that is ended afterwards. Every read works from a
+  root-held copy of the saved file.
+- Saved files of the real streams (three random saves and the last) are
+  searched for delivered images: raw bytes in seven layouts, and tensors
+  correlating above 0.95 at 32 and 16 pixels. The marker stream takes the
+  real batch size and time allowance.
+- `save` and `load` time counts towards the allowance; enforcement is at
+  1.5 times the stated allowance. Divergence has a floor of 2% of the spread
+  of the scores.
+- Source review: an empty state list blocks; a blocking review is repeated
+  twice and the majority decides; dot-files are neither copied to the
+  learner nor reviewed; package limit 400 kB of text.
+- Known gap left open: sockets between the two processes are not blocked.

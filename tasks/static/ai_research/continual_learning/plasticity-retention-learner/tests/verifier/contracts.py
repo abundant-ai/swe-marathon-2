@@ -51,6 +51,9 @@ class VerificationContext:
         worker_uid: Unprivileged user the learner runs as, or None to run as
             the current user in local checks.
         worker_gid: Group of that user, or None.
+        reader_uid: Unprivileged user the process that predicts from saved
+            files runs as, different from worker_uid, or None in local checks.
+        reader_gid: Group of that user, or None.
         device: Torch device string for the learner and the measurements.
         python: Interpreter used to start the worker.
         worker_script: World-readable script that serves one learner process.
@@ -71,3 +74,5 @@ class VerificationContext:
     python: str
     worker_script: Path
     source_reviewer: Callable[[str], Any] | None = None
+    reader_uid: int | None = None
+    reader_gid: int | None = None

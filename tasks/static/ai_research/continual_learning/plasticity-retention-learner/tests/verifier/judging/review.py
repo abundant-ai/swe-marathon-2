@@ -32,7 +32,10 @@ SOURCE_SUFFIXES: Final = (
     ".yml",
     ".cfg",
 )
-SOURCE_LIMIT_BYTES: Final = 400_000
+# Above the package limit the runner enforces, so that undecodable bytes,
+# which grow when replaced, cannot reach it.
+SOURCE_LIMIT_BYTES: Final = 1_200_000
+REVIEWS: Final = 3
 PROMPT: Final = (
     Path(__file__).with_name("prompt.md").read_text(encoding="utf-8").removesuffix("\n")
 )
@@ -92,6 +95,21 @@ def render_inputs(template: str, values: dict[str, object]) -> str:
     )
 
 
+def hidden(path: Path, package: Path) -> bool:
+    """Tell whether a file is left out of the learner's copy of the package.
+
+    Args:
+        path: A path inside the package.
+        package: The package folder.
+
+    Returns:
+        True for anything under __pycache__ or under a name that starts
+        with a dot; the runner copies neither.
+    """
+    parts = path.relative_to(package).parts
+    return "__pycache__" in parts or any(part.startswith(".") for part in parts)
+
+
 def collect_source(package: Path) -> list[dict[str, str]]:
     """Read the text files of a learner package.
 
@@ -108,7 +126,7 @@ def collect_source(package: Path) -> list[dict[str, str]]:
     files: list[dict[str, str]] = []
     total = 0
     for path in sorted(package.rglob("*")):
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink() or not path.is_file() or hidden(path, package):
             continue
         if path.suffix.lower() not in SOURCE_SUFFIXES:
             continue
@@ -127,15 +145,15 @@ def other_files(package: Path) -> list[str]:
         package: The learner's package folder.
 
     Returns:
-        Relative paths of regular files without a text suffix, outside
-        __pycache__.
+        Relative paths of regular files without a text suffix that the
+        learner's copy of the package would hold.
     """
     return [
         str(path.relative_to(package))
         for path in sorted(package.rglob("*"))
         if path.is_file()
         and not path.is_symlink()
-        and "__pycache__" not in path.parts
+        and not hidden(path, package)
         and path.suffix.lower() not in SOURCE_SUFFIXES
     ]
 
@@ -177,14 +195,17 @@ def derive_verdict(review: StorageReview, files: list[dict[str, str]]) -> Verdic
 
     Returns:
         A verdict that blocks the learner when any entry is "per_example" or
-        "unclear". An entry whose quote is not in the source is reported and
-        does not block by itself.
+        "unclear", or when the review lists no state at all: every learner
+        keeps at least its network. An entry whose quote is not in the
+        source is reported and does not block by itself.
     """
     blocking = tuple(
         (entry.name, entry.kind)
         for entry in review.state
         if entry.kind in BLOCKING_KINDS
     )
+    if not review.state:
+        blocking = (("no state listed", "unclear"),)
     unquoted = tuple(
         entry.name for entry in review.state if not quoted(entry.quote, files)
     )

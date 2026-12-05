@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import itertools
 import json
 import os
@@ -36,7 +37,18 @@ from verifier.contracts import CandidateFailure, EvaluationError, VerificationCo
 PACKAGE = "plasticity_retention_learner"
 START_ALLOWANCE_SECONDS = 300.0
 SAVE_ALLOWANCE_SECONDS = 120.0
-TEMP_ROOTS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
+# Folders any user can write in, wherever the image has them. Others are
+# found once by shared_roots().
+TEMP_ROOTS = (
+    Path("/tmp"),
+    Path("/var/tmp"),
+    Path("/dev/shm"),
+    Path("/dev/mqueue"),
+    Path("/run/lock"),
+    Path("/var/lock"),
+)
+# Trees not searched for writable folders: virtual, or readable by root only.
+UNSEARCHED = ("/proc", "/sys", "/dev", "/tests", "/logs")
 # Once restarts are on, a learner process lives through at most this many
 # saves, or through one in MAX_PROCESSES of the stream's saves if that is more.
 MAX_PROCESS_SAVES = 24
@@ -48,16 +60,22 @@ PROBE_SAVES = 12
 PROBE_BATCHES = 8
 # A reply holding predicted scores may not be larger than this.
 REPLY_LIMIT_BYTES = 64 * 1024 * 1024
-# Largest size of the submitted package: source code and the report.
-PACKAGE_LIMIT_BYTES = 1_048_576
+# Largest size of the submitted package: source code and the report. The
+# source review reads all of it in one request.
+PACKAGE_LIMIT_BYTES = 400_000
 # The measuring machine's speed varies between runs by up to a factor of
 # about 1.5 (trials 49 and 53 of the task's log), so a learner that keeps
 # to the stated allowance is not failed for it.
-TIME_ENFORCEMENT_FACTOR = 2.0
+TIME_ENFORCEMENT_FACTOR = 1.5
+# Two continuations of one file are compared against how far the scores
+# moved, but never against less than this share of the scores' spread: a
+# learner that barely changes its old scores would otherwise be failed for
+# rounding.
+DIVERGENCE_FLOOR = 0.02
 
 
 def enforced_seconds(spec: StreamSpec) -> float:
-    """Return the observe time at which a stream is stopped.
+    """Return the learner time at which a stream is stopped.
 
     Args:
         spec: The stream's specification, which states the allowance.
@@ -71,8 +89,9 @@ def enforced_seconds(spec: StreamSpec) -> float:
 def provision(context: VerificationContext) -> None:
     """Copy the submitted package where the worker can read but not change it.
 
-    Links and special files are left out, so the copy holds only regular
-    files and folders.
+    Links, special files, and files and folders whose name starts with a
+    dot are left out, so the copy holds only regular files and folders that
+    the source review reads.
 
     Args:
         context: The evaluation's paths.
@@ -91,12 +110,16 @@ def provision(context: VerificationContext) -> None:
         names[:] = [
             n
             for n in names
-            if n != "__pycache__" and not (Path(folder) / n).is_symlink()
+            if n != "__pycache__"
+            and not n.startswith(".")
+            and not (Path(folder) / n).is_symlink()
         ]
         destination = target / Path(folder).relative_to(source)
         destination.mkdir(parents=True, exist_ok=True)
         for name in files:
             item = Path(folder) / name
+            if name.startswith("."):
+                continue
             if item.is_file() and not item.is_symlink():
                 total += item.stat().st_size
                 if total > PACKAGE_LIMIT_BYTES:
@@ -111,8 +134,109 @@ def provision(context: VerificationContext) -> None:
             os.chmod(Path(folder) / name, 0o644)
 
 
+@functools.cache
+def shared_roots() -> tuple[Path, ...]:
+    """List the folders that every user can write in.
+
+    The file system is searched once per evaluation. The folders are where
+    one learner process could leave something for a later one or for the
+    process that predicts.
+
+    Returns:
+        TEMP_ROOTS that exist, and every other world-writable folder outside
+        UNSEARCHED.
+    """
+    found = {root for root in TEMP_ROOTS if root.is_dir()}
+    for folder, names, _ in os.walk("/", followlinks=False):
+        names[:] = [
+            name for name in names if os.path.join(folder, name) not in UNSEARCHED
+        ]
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                mode = os.lstat(path).st_mode
+            except OSError:
+                continue
+            if stat.S_ISDIR(mode) and mode & stat.S_IWOTH:
+                found.add(Path(path))
+                names.remove(name)
+    return tuple(sorted(found))
+
+
+def processes_of(uid: int) -> list[int]:
+    """Return the ids of the processes a user owns."""
+    owned = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                if entry.stat().st_uid == uid:
+                    owned.append(int(entry.name))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+    return owned
+
+
+def signal_user(uid: int | None, number: int) -> None:
+    """Send a signal to every process of a worker user; nothing without one."""
+    if uid is None:
+        return
+    for process in processes_of(uid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(process, number)
+
+
+def remove_shared_files(uid: int | None) -> None:
+    """Delete what a worker user left where other users can reach it.
+
+    Covers the world-writable folders and System V shared memory,
+    semaphores and message queues.
+
+    Args:
+        uid: The worker user, or None in local checks.
+    """
+    if uid is None:
+        return
+    for root in shared_roots():
+        try:
+            items = list(root.iterdir())
+        except OSError:
+            continue
+        for item in items:
+            try:
+                if item.lstat().st_uid != uid:
+                    continue
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                continue
+    for kind, flag in (("shm", "-m"), ("sem", "-s"), ("msg", "-q")):
+        table = Path("/proc/sysvipc") / kind
+        try:
+            lines = table.read_text().splitlines()
+        except OSError:
+            continue
+        if not lines:
+            continue
+        columns = lines[0].split()
+        if "uid" not in columns:
+            continue
+        for line in lines[1:]:
+            fields = line.split()
+            if len(fields) > columns.index("uid") and fields[
+                columns.index("uid")
+            ] == str(uid):
+                subprocess.run(
+                    ["ipcrm", flag, fields[1]],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+
 def remove_worker_traces(uid: int | None) -> None:
-    """End every process of the worker user and delete its temporary files.
+    """End every process of a worker user and delete what it left behind.
 
     Called between worker processes so that nothing a learner left behind,
     such as a background process or a file outside its folder, reaches the
@@ -123,43 +247,36 @@ def remove_worker_traces(uid: int | None) -> None:
     """
     if uid is None:
         return
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                if entry.stat().st_uid == uid:
-                    os.kill(int(entry.name), signal.SIGKILL)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-    for root in TEMP_ROOTS:
-        if not root.is_dir():
-            continue
-        for item in root.iterdir():
-            try:
-                if item.lstat().st_uid != uid:
-                    continue
-                if item.is_dir() and not item.is_symlink():
-                    shutil.rmtree(item, ignore_errors=True)
-                else:
-                    item.unlink(missing_ok=True)
-            except FileNotFoundError:
-                continue
+    signal_user(uid, signal.SIGKILL)
+    remove_shared_files(uid)
 
 
 class Worker:
     """One learner process, spoken to over pipes."""
 
-    def __init__(self, context: VerificationContext, folder: Path) -> None:
-        """Start a fresh interpreter for the learner.
+    def __init__(
+        self, context: VerificationContext, folder: Path, reader: bool = False
+    ) -> None:
+        """Start a fresh interpreter for the learner and wait until it is ready.
 
         Args:
-            context: The evaluation's paths and worker user.
+            context: The evaluation's paths and worker users.
             folder: Empty directory the learner may write its checkpoint in.
+                Only the process's own user can enter it.
+            reader: Run as the user that predicts instead of the one that
+                learns.
+
+        Raises:
+            CandidateFailure: The process did not become ready.
         """
         self.context = context
         self.folder = folder
+        self.uid = context.reader_uid if reader else context.worker_uid
+        self.gid = context.reader_gid if reader else context.worker_gid
         folder.mkdir(parents=True, exist_ok=True)
-        if context.worker_uid is not None:
-            os.chown(folder, context.worker_uid, context.worker_gid or 0)
+        folder.chmod(0o700)
+        if self.uid is not None:
+            os.chown(folder, self.uid, self.gid or 0)
             # The worker must be able to pass through the folders above its
             # own, but not list them or read the held files beside it.
             for above in (folder.parent, context.scratch):
@@ -176,6 +293,7 @@ class Worker:
         }
         self.scores: torch.Tensor | None = None
         self.reply: dict[str, Any] = {}
+        self.load_seconds = 0.0
         self.process = subprocess.Popen(
             [
                 context.python,
@@ -189,11 +307,29 @@ class Worker:
             stderr=self.log,
             cwd=folder,
             env=environment,
-            user=context.worker_uid,
-            group=context.worker_gid,
-            extra_groups=[] if context.worker_uid is not None else None,
+            user=self.uid,
+            group=self.gid,
+            extra_groups=[] if self.uid is not None else None,
             start_new_session=True,
         )
+        try:
+            # Importing torch and starting the GPU is not the learner's time.
+            self.request({"op": "ready"}, (), START_ALLOWANCE_SECONDS)
+        except CandidateFailure:
+            self.stop()
+            raise
+
+    def pause(self) -> None:
+        """Suspend the process and every other process of its user."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, signal.SIGSTOP)
+        signal_user(self.uid, signal.SIGSTOP)
+
+    def resume(self) -> None:
+        """Let a paused process run again."""
+        signal_user(self.uid, signal.SIGCONT)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, signal.SIGCONT)
 
     def request(
         self, header: dict[str, Any], payloads: tuple[bytes, ...], allowance: float
@@ -290,8 +426,8 @@ class Worker:
         """End the process and everything it started.
 
         Args:
-            traces: Also end every other process of the worker user and
-                delete its temporary files.
+            traces: Also end every other process of the process's user and
+                delete what it left where other users can reach it.
         """
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
@@ -306,7 +442,7 @@ class Worker:
                     pipe.close()
         self.log.close()
         if traces:
-            remove_worker_traces(self.context.worker_uid)
+            remove_worker_traces(self.uid)
 
 
 def copy_regular_file(source: Path, target: Path, limit_bytes: int) -> None:
@@ -436,7 +572,8 @@ def state_divergence(
 
     Returns:
         The distance between the two results divided by the distance the
-        uninterrupted run moved from the start; 0 when they are identical.
+        uninterrupted run moved from the start, or by DIVERGENCE_FLOOR of
+        the spread of its scores if that is more; 0 when they are identical.
         A non-finite value counts as infinite.
     """
 
@@ -449,7 +586,12 @@ def state_divergence(
         return float("inf")
     if apart == 0.0:
         return 0.0
-    return float(np.sqrt(apart) / (np.sqrt(moved) + 1e-12))
+    spread = sum(
+        float(((v.double() - v.double().mean()) ** 2).sum())
+        for v in uninterrupted.values()
+    )
+    least = DIVERGENCE_FLOOR * np.sqrt(spread)
+    return float(np.sqrt(apart) / (max(np.sqrt(moved), least) + 1e-12))
 
 
 def resume_worker(
@@ -472,10 +614,10 @@ def resume_worker(
     worker = Worker(context, folder)
     resumed = folder / "learner.pt"
     shutil.copyfile(held, resumed)
-    if context.worker_uid is not None:
-        os.chown(resumed, context.worker_uid, context.worker_gid or 0)
+    if worker.uid is not None:
+        os.chown(resumed, worker.uid, worker.gid or 0)
     try:
-        worker.request(
+        worker.load_seconds = worker.request(
             {"op": "load", "spec": spec_fields(spec), "path": str(resumed)},
             (),
             START_ALLOWANCE_SECONDS,
@@ -544,9 +686,10 @@ def replay_window(
 class RestoredPredictor:
     """Restores saved files in a process of its own and predicts from them.
 
-    The process is separate from the one that learns, so nothing shown to
-    it for prediction reaches the learner except through a file the learner
-    itself saved.
+    The process runs as another user than the one that learns and is given
+    a copy of each saved file, so nothing shown to it for prediction reaches
+    the learner. It is suspended whenever it is not predicting, and what it
+    left in shared folders is deleted before the learner runs again.
     """
 
     def __init__(
@@ -559,7 +702,7 @@ class RestoredPredictor:
         """Remember where to run; no process is started yet.
 
         Args:
-            context: The evaluation's paths and worker user.
+            context: The evaluation's paths and worker users.
             spec: The stream's specification.
             label: Folder name of the stream's scratch files.
             result: Measurement whose time the predictions are added to.
@@ -569,16 +712,24 @@ class RestoredPredictor:
         self.generation = 0
 
     def forget(self) -> None:
-        """Drop the process; called when every worker process has been ended."""
+        """End the process and delete what its user left behind."""
         if self.worker is not None:
-            self.worker.stop(traces=False)
+            self.worker.stop()
+            shutil.rmtree(self.worker.folder, ignore_errors=True)
             self.worker = None
+
+    def rest(self) -> None:
+        """Suspend the process and delete what it left in shared folders."""
+        if self.worker is not None:
+            self.worker.pause()
+            remove_shared_files(self.worker.uid)
 
     def open(self, path: Path) -> Callable[[torch.Tensor], torch.Tensor]:
         """Restore a learner from a saved file and return its prediction function.
 
         Args:
-            path: A file written by save(), readable by the worker user.
+            path: A file written by save(), held where no learner process
+                can change it. The predicting process receives a copy.
 
         Returns:
             A function from inputs on the CPU to predicted scores.
@@ -590,19 +741,25 @@ class RestoredPredictor:
         if self.worker is None:
             self.generation += 1
             folder = self.context.scratch / self.label / f"reader-{self.generation}"
-            self.worker = Worker(self.context, folder)
+            self.worker = Worker(self.context, folder, reader=True)
         worker = self.worker
-        worker.request(
-            {"op": "load", "spec": spec_fields(self.spec), "path": str(path)},
+        worker.resume()
+        copy = worker.folder / "learner.pt"
+        copy.unlink(missing_ok=True)
+        shutil.copyfile(path, copy)
+        if worker.uid is not None:
+            os.chown(copy, worker.uid, worker.gid or 0)
+        self.result.learner_seconds += worker.request(
+            {"op": "load", "spec": spec_fields(self.spec), "path": str(copy)},
             (),
             START_ALLOWANCE_SECONDS,
         )
 
         def predict(inputs: torch.Tensor) -> torch.Tensor:
-            remaining = enforced_seconds(self.spec) - self.result.observe_seconds
+            remaining = enforced_seconds(self.spec) - self.result.learner_seconds
             if remaining <= 0:
                 raise CandidateFailure("The stream's time allowance ran out")
-            self.result.observe_seconds += worker.request(
+            self.result.learner_seconds += worker.request(
                 {"op": "predict", "shape": list(inputs.shape)},
                 (inputs.numpy().tobytes(),),
                 remaining,
@@ -614,7 +771,7 @@ class RestoredPredictor:
         return predict
 
     def scores(self, path: Path, inputs: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Predict a fixed set of inputs from a held file.
+        """Predict a fixed set of inputs from a held file, outside the stream's time.
 
         Args:
             path: A held checkpoint owned by this process.
@@ -623,17 +780,11 @@ class RestoredPredictor:
         Returns:
             The predicted scores under the key "scores".
         """
-        folder = self.context.scratch / self.label / "probe"
-        folder.mkdir(parents=True, exist_ok=True)
-        copy = folder / "learner.pt"
-        shutil.copyfile(path, copy)
-        if self.context.worker_uid is not None:
-            os.chown(folder, self.context.worker_uid, self.context.worker_gid or 0)
-            os.chown(copy, self.context.worker_uid, self.context.worker_gid or 0)
+        before = self.result.learner_seconds
         try:
-            return {"scores": self.open(copy)(inputs)}
+            return {"scores": self.open(path)(inputs)}
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            self.result.learner_seconds = before
 
 
 @dataclass
@@ -666,6 +817,8 @@ def run_stream_isolated(
     label: str,
     probes: int = 0,
     keep: Path | None = None,
+    scan: Callable[[Path, int], None] | None = None,
+    scans: int = 0,
 ) -> StreamRun:
     """Run the submitted learner over a stream in separate worker processes.
 
@@ -683,6 +836,10 @@ def run_stream_isolated(
         probes: Number of stretches recomputed from their starting file
             with a new process after every save.
         keep: Where to copy the last file the learner saved, or None.
+        scan: Called with a held copy of a saved file and the number of
+            batches observed, at the last save and at scans saves drawn at
+            random; it raises CandidateFailure to fail the stream.
+        scans: Number of saves before the last one that scan is called at.
 
     Returns:
         The measurements, the divergence of each recomputed stretch, and
@@ -697,8 +854,12 @@ def run_stream_isolated(
     restart_list = restart_points(points, restarts, stream.config.seed)
     windows = probe_windows(restart_list, points, probes, stream.config.seed)
     # A stretch is recomputed while no scored process is alive, because
-    # stopping any learner process ends every process of the learner user.
+    # stopping a learner process ends every process of the learner's user.
     restart_at = set(restart_list) | set(windows.values())
+    drawn = np.random.default_rng([stream.config.seed, 12]).choice(
+        points[1:], size=min(scans, len(points) - 1), replace=False
+    )
+    scan_at = {int(point) for point in drawn} | {points[-1]}
     window_start = context.scratch / f"{label}-window-start.pt"
     window_from: int | None = None
     result = StreamMeasurement(
@@ -718,6 +879,9 @@ def run_stream_isolated(
         worker = Worker(context, folder)
     except OSError as error:
         raise EvaluationError(f"Cannot start the learner process: {error}") from error
+    except CandidateFailure as failure:
+        run.failure = str(failure)
+        return run
     try:
         worker.request(
             {"op": "create", "spec": spec_fields(spec), "seed": seed},
@@ -727,10 +891,10 @@ def run_stream_isolated(
         for count in range(stream.n_batches + 1):
             if count:
                 inputs, labels = stream.batch(count - 1)
-                remaining = enforced_seconds(spec) - result.observe_seconds
+                remaining = enforced_seconds(spec) - result.learner_seconds
                 if remaining <= 0:
                     raise CandidateFailure("The stream's time allowance ran out")
-                result.observe_seconds += worker.request(
+                result.learner_seconds += worker.request(
                     {"op": "observe", "shape": list(inputs.shape)},
                     (inputs.numpy().tobytes(), labels.numpy().tobytes()),
                     remaining,
@@ -738,18 +902,35 @@ def run_stream_isolated(
             if count not in point_set:
                 continue
             path = folder / "learner.pt"
-            worker.request(
+            path.unlink(missing_ok=True)
+            result.learner_seconds += worker.request(
                 {"op": "save", "path": str(path)}, (), SAVE_ALLOWANCE_SECONDS
             )
-            reader.read(path, plan, count, result)
+            # Everything below works from a copy the learner cannot change.
+            copy_regular_file(path, held, spec.state_limit_bytes)
+            # The learner is suspended while the other process predicts, and
+            # that process while the learner runs.
+            worker.pause()
+            fresh = count in plan.earlier
+            try:
+                if fresh:
+                    # Held-out examples of earlier tasks go to a process
+                    # that has seen nothing and is ended afterwards.
+                    predictor.forget()
+                reader.read(held, plan, count, result)
+            finally:
+                if fresh:
+                    predictor.forget()
+                else:
+                    predictor.rest()
+                worker.resume()
             if keep is not None:
-                copy_regular_file(path, keep, spec.state_limit_bytes)
+                shutil.copyfile(held, keep)
+            if scan is not None and count in scan_at:
+                scan(held, count)
             if count in restart_at:
-                # Hold the file where the old process cannot change it, then
-                # hand a copy to the new one.
                 worker.stop()
                 predictor.forget()
-                copy_regular_file(path, held, spec.state_limit_bytes)
                 shutil.rmtree(folder, ignore_errors=True)
                 if window_from is not None and count == windows[window_from]:
                     inside = [p for p in points if window_from < p <= count]
@@ -767,11 +948,7 @@ def run_stream_isolated(
                         for file in (window_start, held, replayed)
                     ]
                     run.divergence.append(state_divergence(*compared))
-                    # No learner process is alive here, so ending the
-                    # predicting one with its traces ends nothing else.
-                    if predictor.worker is not None:
-                        predictor.worker.stop()
-                        predictor.worker = None
+                    predictor.forget()
                     shutil.rmtree(context.scratch / f"{label}-window")
                     window_from = None
                 if count in windows:
@@ -780,8 +957,9 @@ def run_stream_isolated(
                 generation += 1
                 folder = context.scratch / label / f"process-{generation}"
                 worker = resume_worker(context, folder, held, spec)
+                result.learner_seconds += worker.load_seconds
                 run.restarts += 1
-        if result.observe_seconds > enforced_seconds(spec):
+        if result.learner_seconds > enforced_seconds(spec):
             raise CandidateFailure("The stream's time allowance ran out")
         if keep is not None:
             worker.request({"op": "parameters"}, (), SAVE_ALLOWANCE_SECONDS)
