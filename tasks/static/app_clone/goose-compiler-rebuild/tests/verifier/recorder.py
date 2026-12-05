@@ -533,7 +533,7 @@ REQUIRED_OPERATIONS = (
         "formatting standard input",
         lambda case, answer: (
             case["argv"][0] == "format"
-            and "--check" not in case["argv"]
+            and all(arg == "-" for arg in case["argv"][1:])
             and case.get("stdin") is not None
             and answer["exit"] == 0
             and bool(answer["stdout"].strip())
@@ -543,7 +543,11 @@ REQUIRED_OPERATIONS = (
     (
         "format --check on files that are there",
         lambda case, answer: (
-            case["argv"][0] == "format" and "--check" in case["argv"] and _present(case)
+            case["argv"][0] == "format"
+            and "--check" in case["argv"]
+            and not {"--help", "-h"}.intersection(case["argv"])
+            and answer["exit"] in (0, 1)
+            and _present(case)
         ),
     ),
     (
