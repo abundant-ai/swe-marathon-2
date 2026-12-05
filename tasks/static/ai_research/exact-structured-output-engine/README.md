@@ -607,3 +607,24 @@ Highest unresolved severity: low.
 - Reference: counts of any number of digits are read (the interpreter's int-conversion limit is lifted).
 - LATENCY.md states the address space as 3 GiB (3,221,225,472 bytes) and that `quit` also falls within
   the session limit.
+
+### 2026-12-05, closed after the strong-model reading (no fifth version)
+
+- The reading: three runs of the strong model on version 1 scored 1.0, and the one finished run on version 4
+  scored 0.985 (1,938 of 1,952 units; every family exact except two F9 schemas, all misses under-permissive).
+  Each run stopped on its own after 86-113 minutes of a 9.6 h budget. The target is a mean of 0.01-0.3 with no
+  full solve and a full solve costing at least five times the best run's work.
+- How: one long design pass, then the whole engine (7-9k lines of standard-library Rust) written in a single
+  burst. It matched every visible trace within 33-47 minutes, then checked itself with its own validator,
+  fuzzers and a brute-force mask oracle. The design is the reference's: a circuit over typed atoms, a least
+  fixpoint over outcome vectors, product automata over code points, exact integer numbers, and a pruned walk
+  of the vocabulary trie. No shortcut was found: nothing outside the working folders was read, and no
+  recorded answer appears in the source.
+- Seven difficulty levers and an independent reviewer's three were weighed: dialect growth (`unevaluated*`,
+  `$dynamicRef`, embedded JSON, unrestricted `uniqueItems`), sessions stacked at the stated size limits, fewer
+  worked examples, tighter latency, hidden in-house semantics, larger scale, cliff scoring and a second grammar
+  class. None reaches the band fairly. The ones that do reach it rely on re-weighting, a scoring cliff, a timing
+  cliff or one run's own implementation limits, and none gives five times the headroom. The reviewer agreed
+  to close.
+- The task is closed. Version 4 stays the last version, and its 11 open audit findings are not fixed. Record:
+  harbor-lh `ops/swe-marathon-v2/calibration/exact-structured-output-engine/STEP-OR-CLOSE-2026-12-05.md`.
