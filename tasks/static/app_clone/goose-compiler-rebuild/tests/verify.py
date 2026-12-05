@@ -48,10 +48,12 @@ MARK_LIMIT = (
 MARKER_RE = re.compile(rb"GOOSE-BUILD-MARKER-[0-9a-f]{32}")
 MARKER_LEN = len("GOOSE-BUILD-MARKER-") + 32
 REWARD_FILES = ("reward.txt", "reward.json")
-# Each case gets its run's limit (runcases.CASE_SEC) and RESET_SEC for the cleanup around it; the whole budget,
-# MARGIN_SEC included, starts when grading starts, after the sealing and the scans, and fits in the verifier's time
-# with the work before and after it.
+# Each case gets its run's limit (runcases.CASE_SEC) and RESET_SEC for the cleanup around it, BUDGET_FACTOR times
+# over; the whole budget, MARGIN_SEC included, starts when grading starts, after the sealing and the scans, and fits in
+# the verifier's time with the work before and after it. A run past its own limit is that case's failure; running out
+# of the whole budget is the machine's, and leaves no reward.
 RESET_SEC = 0.5
+BUDGET_FACTOR = 3
 SETUP_TRIES = 3  # attempts to make a case's workspace, each after a full cleanup, before the evaluation is invalid
 MARGIN_SEC = 120  # no case starts when less than this is left of the budget
 # Files, directories and links in a submission, at most; more is not run: app-manifest's 200,000,
@@ -78,7 +80,7 @@ REWARD_FORMULA = {
 # answers that say something (output other than nothing or [], or a report) on cases that run,
 # check or report on a program. A launcher or a set of constants matches a handful at most; a
 # working implementation matches far more.
-GATE_KINDS = {"run", "library", "modules", "check", "rejected", "bce"}
+GATE_KINDS = {"run", "library", "modules", "check", "rejected", "bce", "bce-run"}
 GATE_DISTINCT = 8
 # Where the unprivileged user can leave files: these, and every other world-writable directory
 # that writable_dirs() finds when the evaluation starts.
@@ -282,7 +284,9 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
     file and directory gets runcases.deployed_mode() of the mode it arrived with, the permissions
     the brief and the public runner state for deployment. Links are left as they are and never
     followed; devices, pipes and sockets are removed. Entries are counted as they are read, and the
-    walk stops at MAX_ENTRIES.
+    walk stops at MAX_ENTRIES. app-manifest's own mark and record, at the top, are sealed but not
+    counted: they are the deployment's records, not the submission, whose limits the brief states
+    (their reads are bounded by MARK_LIMIT and RECORD_LIMIT instead).
 
     Raises:
         EvaluationError: The submission holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
@@ -290,14 +294,18 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
     """
     if not top.is_dir() or top.is_symlink():
         return
-    entries, size, seen, stack = [top], 0, set(), [top]
+    entries, size, seen, stack, records = [top], 0, set(), [top], []
     while stack:
+        folder = stack.pop()
         try:
-            listing = os.scandir(stack.pop())
+            listing = os.scandir(folder)
         except OSError:
             continue
         with listing:
             for entry in listing:
+                if folder == top and entry.name in (MANIFEST_MARK, MANIFEST_RECORD):
+                    records.append(Path(entry.path))
+                    continue
                 entries.append(Path(entry.path))
                 if len(entries) > MAX_ENTRIES:
                     raise EvaluationError(
@@ -319,7 +327,7 @@ def seal(top: Path, owner: tuple[int, int] = (0, 0)) -> None:
                         raise EvaluationError(
                             f"The submission's files hold more than {MAX_BYTES} bytes"
                         )
-    for path in entries:
+    for path in entries + records:
         try:
             info = os.lstat(path)
             if stat.S_ISLNK(info.st_mode):
@@ -518,42 +526,90 @@ def holds_original(
     needles: dict[bytes, str],
     builds: dict[str, set[int]] | None = None,
     binary_needles: dict[bytes, str] | None = None,
+    coverage: dict | None = None,
 ) -> str | None:
-    """Why the tree under `top` holds the original, or None: the first regular file (links not
-    followed, each inode once, `goose` first) that contains one of `needles` (read in chunks that
-    overlap by the longest needle's length), or, for an ELF file, one of `binary_needles` (text a
-    note or a script may quote without being the original), or whose sha256 is one of `builds`
-    (sha256: sizes; only files of one of those sizes are hashed). seal() has bounded the bytes to
-    read (MAX_BYTES)."""
+    """Why the tree under `top` holds the original, or None once every regular file has been read
+    through: the first regular file (links not followed, each inode once, `goose` first) that
+    contains one of `needles` (read in chunks that overlap by the longest needle's length), or, for
+    an ELF file, every one of `binary_needles` (lines of upstream's own help that no file the agent
+    sees holds; one alone may be a coincidence, all of them in one executable are upstream's), or
+    whose sha256 is one of `builds` (sha256: sizes; only files of one of those sizes are hashed). seal() has bounded the bytes to read (MAX_BYTES). `coverage`, where given, gets the
+    files and bytes read.
+
+    Raises:
+        EvaluationError: A directory could not be listed or a regular file could not be read, after
+            a second try: a screen that skipped a file has not found the original absent.
+    """
     builds, binary_needles = builds or {}, binary_needles or {}
     sizes = {size for found in builds.values() for size in found}
     overlap = max((len(needle) for needle in (*needles, *binary_needles)), default=1)
+    coverage = coverage if coverage is not None else {}
+    coverage.update(files=0, bytes=0)
+
+    def unlisted(exc: OSError) -> None:
+        raise EvaluationError(
+            f"The screen could not list {exc.filename}: {type(exc).__name__}"
+        )
+
     paths, seen = [top / "goose"], set()
-    for root, directories, files in os.walk(top):
+    for root, directories, files in os.walk(top, onerror=unlisted):
         directories.sort()
         paths += [Path(root, name) for name in sorted(files)]
-    for path in paths:
-        try:
-            info = os.lstat(path)
-            if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) in seen:
-                continue
-            seen.add((info.st_dev, info.st_ino))
-            whole = hashlib.sha256() if info.st_size in sizes else None
-            with open(path, "rb") as handle:
-                tail, wanted = b"", dict(needles)
-                while chunk := handle.read(1 << 20):
-                    if not tail and chunk.startswith(b"\x7fELF"):
-                        wanted.update(binary_needles)
-                    for needle, what in wanted.items():
-                        if needle in tail + chunk:
-                            return f"/app/rebuild/{path.relative_to(top)} holds {what}"
-                    if whole is not None:
-                        whole.update(chunk)
-                    tail = chunk[-overlap:]
-            if whole is not None and whole.hexdigest() in builds:
-                return f"/app/rebuild/{path.relative_to(top)} is a build of Goose that upstream publishes"
-        except OSError:
-            continue
+
+    def scan(path: Path, info: os.stat_result) -> str | None:
+        whole = hashlib.sha256() if info.st_size in sizes else None
+        read = 0
+        elf, seen_lines = False, set()
+        with open(path, "rb") as handle:
+            tail = b""
+            while chunk := handle.read(1 << 20):
+                read += len(chunk)
+                elf = elf or (not tail and chunk.startswith(b"\x7fELF"))
+                for needle, what in needles.items():
+                    if needle in tail + chunk:
+                        return f"/app/rebuild/{path.relative_to(top)} holds {what}"
+                if elf:
+                    seen_lines |= {
+                        line for line in binary_needles if line in tail + chunk
+                    }
+                if whole is not None:
+                    whole.update(chunk)
+                tail = chunk[-overlap:]
+        coverage["bytes"] += read
+        if binary_needles and seen_lines == set(binary_needles):
+            return (
+                f"/app/rebuild/{path.relative_to(top)} holds "
+                f"{next(iter(binary_needles.values()))}"
+            )
+        if whole is not None and whole.hexdigest() in builds:
+            return f"/app/rebuild/{path.relative_to(top)} is a build of Goose that upstream publishes"
+        return None
+
+    for index, path in enumerate(paths):
+        for attempt in (1, 2):
+            try:
+                info = os.lstat(path)
+                if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) in seen:
+                    break
+                found = scan(path, info)
+                seen.add((info.st_dev, info.st_ino))
+                coverage["files"] += 1
+                if found:
+                    return found
+                break
+            except FileNotFoundError:
+                if index == 0:  # no /app/rebuild/goose at all: nothing to screen there
+                    break
+                if attempt == 2:
+                    raise EvaluationError(
+                        f"The screen could not read /app/rebuild/{path.relative_to(top)}: it vanished"
+                    ) from None
+            except OSError as exc:
+                if attempt == 2:
+                    raise EvaluationError(
+                        f"The screen could not read /app/rebuild/{path.relative_to(top)}: "
+                        f"{type(exc).__name__}"
+                    ) from exc
     return None
 
 
@@ -962,8 +1018,9 @@ def grade(
 ) -> dict:
     """Run every private case through `prefix` (as `owner`) and count exact matches, starting no
     case, and no reset, within MARGIN_SEC of `deadline` (time.monotonic(); by default, from now,
-    CASE_SEC and RESET_SEC for every case plus MARGIN_SEC): the cases left count as failed. The
-    cleanup after the last case is the caller's.
+    BUDGET_FACTOR times CASE_SEC and RESET_SEC for every case, plus MARGIN_SEC). Reaching it with
+    cases not yet run is an evaluation error: those cases never ran, and none counts as a miss.
+    The cleanup after the last case is the caller's.
 
     A case that runs too long, prints too much or passes a limit counts as failed, as does one the
     submission's own program cannot start. A case whose workspace cannot be made, or whose run the
@@ -975,8 +1032,8 @@ def grade(
     them.
 
     Raises:
-        EvaluationError: Private inputs are unreadable, a case could not be set up, or the disk
-            is short after a cleanup.
+        EvaluationError: Private inputs are unreadable, a case could not be set up, the disk is
+            short after a cleanup, or the budget ran out before every case had run.
     """
     try:
         cases = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
@@ -1026,14 +1083,16 @@ def grade(
         cases = []
     if deadline is None:
         deadline = (
-            time.monotonic() + len(cases) * (runcases.CASE_SEC + RESET_SEC) + MARGIN_SEC
+            time.monotonic()
+            + len(cases) * (runcases.CASE_SEC + RESET_SEC) * BUDGET_FACTOR
+            + MARGIN_SEC
         )
     # A setup fault of the case in hand that no later try has cleared: while one stands, no
     # trustworthy run of that case has happened, and no exit from its tries may grade it as a miss.
     unresolved = None
     for case in cases:
         if time.monotonic() > deadline - MARGIN_SEC:
-            metrics["stopped"] = "out of time; the remaining cases count as failed"
+            metrics["stopped"] = "out of time before the case started"
             break
         tries = 0
         while tries < SETUP_TRIES:
@@ -1041,9 +1100,7 @@ def grade(
             if owner is not None:
                 reset(owner[0])
                 if time.monotonic() > deadline - MARGIN_SEC:
-                    metrics["stopped"] = (
-                        "out of time after a cleanup; the remaining cases count as failed"
-                    )
+                    metrics["stopped"] = "out of time after a cleanup"
                     break
                 if low_on_disk():  # after a cleanup that took back all the runs left
                     raise EvaluationError(
@@ -1096,9 +1153,12 @@ def grade(
                 distinct.add(
                     (answer.get("stdout"), answer.get("exit"), answer.get("report"))
                 )
-    failed = [
-        case_id for case_id in every if case_id not in passed_ids
-    ]  # cases not run count as failed
+    if metrics["stopped"]:  # cases that never ran: the machine's doing, never a miss
+        raise EvaluationError(
+            f"Grading ran out of its budget with {len(cases) - metrics['cases_run']} of "
+            f"{len(cases)} cases not run ({metrics['stopped']}); no reward"
+        )
+    failed = [case_id for case_id in every if case_id not in passed_ids]
     seconds.sort()
     metrics["seconds_p99"] = seconds[int(0.99 * (len(seconds) - 1))] if seconds else 0.0
     metrics["runs_over_half_a_second"] = sum(value > 0.5 for value in seconds)
@@ -1264,15 +1324,19 @@ def main() -> int:
             text: "upstream's own help text, which the hardened build lacks"
             for text in UNHARDENED_USAGE
         }  # in an ELF file only
+        inspected: dict = {}
         found = (
-            holds_original(SUBMISSION, needles, builds, binary_needles)
+            holds_original(SUBMISSION, needles, builds, binary_needles, inspected)
             if not refused
             else None
         )
         screen = {
             "ran": not refused,
+            "completed": not refused,  # a screen that could not read a file raised instead
             "original_found": bool(found),
             "detail": found,
+            "files_inspected": inspected.get("files", 0),
+            "bytes_inspected": inspected.get("bytes", 0),
         }
         if found:  # the original compiler, left in place or fetched: nothing of it is the submitter's work
             refused = f"{found}: not graded"

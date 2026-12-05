@@ -32,6 +32,8 @@ def describe(cases: list[dict], kept: list[dict], expected: dict, report: dict) 
         "dropped_unsteady": by_kind(report["unsteady"]),
         "dropped_crashed": by_kind(report.get("crashed", [])),
         "dropped_perturbed": by_kind(report.get("perturbed", [])),
+        "dropped_wrote": by_kind(report.get("wrote", [])),
+        "retention": report.get("retention", {}),
         "dropped_output_limit": by_kind(report.get("output_limit", [])),
         "dropped_memory_limit": by_kind(report.get("memory_limit", [])),
         "dropped_disk_limit": by_kind(report.get("disk_limit", [])),

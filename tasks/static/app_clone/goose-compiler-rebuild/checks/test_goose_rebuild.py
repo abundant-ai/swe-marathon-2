@@ -1300,7 +1300,8 @@ def test_the_shipped_runner_only_runs_and_compares():
 def test_a_setup_fault_that_meets_the_deadline_is_never_graded_as_misses(tmp_path):
     """A case whose workspace failed, and whose next try is cut off by the deadline during the
     cleanup, never ran: grading raises rather than counting it, and the cases after it, as missed.
-    The deadline alone, with no setup fault pending, still ends grading with the rest as misses."""
+    The deadline alone, with no setup fault pending, raises too: cases that never ran are no
+    misses of the submission's."""
     program = tmp_path / "goose"
     program.write_text("#!/bin/sh\necho ok\n")
     program.chmod(0o755)
@@ -1352,17 +1353,20 @@ def test_a_setup_fault_that_meets_the_deadline_is_never_graded_as_misses(tmp_pat
             if len(ran) == 2:
                 clock[0] = 1000.0  # time runs out before the second case, with no fault pending
         verify.reset = plain_reset
-        metrics = verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], owner, deadline=1000.0)
-        out["deadline"] = [metrics["cases_passed"], metrics["cases_total"], metrics["stopped"]]
+        try:
+            verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], owner, deadline=1000.0)
+            out["deadline"] = "graded"
+        except verify.EvaluationError as exc:
+            out["deadline"] = str(exc)
         print(json.dumps(out))
     """)
     )
     assert report["fault"].startswith("Case P1 could not be set up") and (
         "before time ran out" in report["fault"]
     ), report
-    assert (
-        report["deadline"][:2] == [1, 3] and "out of time" in report["deadline"][2]
-    ), report
+    assert report["deadline"].startswith(
+        "Grading ran out of its budget with 2 of 3 cases not run"
+    ), report  # no fault pending: still no grade, since two cases never ran
 
 
 def test_a_deep_tree_never_turns_grading_into_an_error(tmp_path):
@@ -1408,6 +1412,13 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
         b"\x7fELF"
         + b"y" * ((1 << 20) - 12)
         + b"goose help c covers writing the C yourself (goose -o out.c), and"
+        + b"z" * 100
+        + b"Writes the program's C, for a build of your own or a C host"
+    )
+    one_line = tmp_path / "one-line"
+    one_line.mkdir()
+    (one_line / "goose").write_bytes(
+        b"\x7fELF stub: goose help c covers writing the C yourself (goose -o out.c)"
     )
     quoted = tmp_path / "quoted"
     quoted.mkdir()
@@ -1445,7 +1456,8 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
                           verify.holds_original(Path({str(usage)!r}), marker_only, builds, binary),
                           len(shipped), min(size for sizes in shipped.values() for size in sizes),
                           verify.holds_original(Path({str(quoted)!r}), marker_only, builds, binary),
-                          verify.holds_original(Path({str(usage)!r}), marker_only, builds)]))
+                          verify.holds_original(Path({str(usage)!r}), marker_only, builds),
+                          verify.holds_original(Path({str(one_line)!r}), marker_only, builds, binary)]))
     """)
     )
     assert found[0] == "/app/rebuild/goose holds the marker" and found[1] is None, (
@@ -1467,6 +1479,9 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
     )
     assert found[8] is None and found[9] is None, (
         "the usage text in a note or a script is no fetched build; nor is an ELF file checked without it"
+    )
+    assert found[10] is None, (
+        "one line of it alone, which an independent help text could match, is no proof"
     )
     shipped = json.loads(
         (STEP / "tests" / "verifier" / "upstream_builds.json").read_text()
@@ -1533,7 +1548,7 @@ def test_the_original_is_refused_by_its_marker_a_published_build_or_upstreams_he
         .split("hardening/build.sh", 1)[0]
     )
     assert verify.index(
-        "holds_original(SUBMISSION, needles, builds, binary_needles)"
+        "holds_original(SUBMISSION, needles, builds, binary_needles, inspected)"
     ) < verify.index("metrics = grade(")
     assert (
         'raise EvaluationError("The original\'s build marker is missing or malformed")'
@@ -1588,7 +1603,8 @@ def test_hashing_a_submission_is_bounded_and_never_raises(tmp_path):
 
 def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
     """A run that leaves 20,000 directories in a swept directory: each sweep is one find, and grading
-    stops at its deadline, so the whole evaluation stays within it plus a small constant."""
+    stops at its deadline, so the whole evaluation stays within it plus a small constant; the cases
+    that never ran make it an evaluation error, not misses."""
     shared = tmp_path / "shared"
     shared.mkdir()
     program = tmp_path / "goose"
@@ -1616,15 +1632,24 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
         calls, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: (calls.append(argv[0]), real_run(argv, **kw))[1]
         started = time.monotonic()
-        metrics = verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()),
-                               time.monotonic() + 8)
-        print(json.dumps([time.monotonic() - started, metrics, calls]))
+        try:
+            verify.grade(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()),
+                         time.monotonic() + 8)
+            outcome = "graded"
+        except verify.EvaluationError as exc:
+            outcome = str(exc)
+        print(json.dumps([time.monotonic() - started, outcome, calls]))
     """)
     )
-    assert metrics["stopped"] and metrics["cases_run"] < 50, metrics
+    found = re.match(
+        r"Grading ran out of its budget with (\d+) of 50 cases not run", metrics
+    )
+    assert found, metrics
+    ran = 50 - int(found[1])
+    assert 0 < ran < 50, metrics
     assert elapsed < 8 + 10, elapsed
-    assert calls.count("find") <= metrics["cases_run"] + 1, "one find per sweep"
-    assert calls.count("rm") <= 3 * (metrics["cases_run"] + 1), (
+    assert calls.count("find") <= ran + 1, "one find per sweep"
+    assert calls.count("rm") <= 3 * (ran + 1), (
         "rm for the run's own three directories, never per leftover"
     )
 
@@ -1892,6 +1917,93 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
         "runcases.deployed_mode(info.st_mode)"
         in (STEP / "tests" / "verify.py").read_text()
     ), "the grader seals by the public runner's own rule"
+
+
+def test_v14_grader_fixes_records_screen_read_only_and_retention(tmp_path):
+    """The collector's records count toward no submission limit; a screen that cannot read a file
+    raises instead of reporting the original absent, and says what it read; a `format --check`
+    run that changes its files fails its case; a recording that keeps too few cases of a required
+    kind is refused; the brief states the eight-answer rule the grader applies."""
+    tree = tmp_path / "rebuild"
+    tree.mkdir()
+    (tree / "goose").write_bytes(b"x" * 90)
+    (tree / ".manifest.json").write_bytes(b"{" + b" " * 60 + b"}")
+    (tree / ".manifest").write_text("manifest 1 90\n")
+    (tree / "data").write_bytes(b"plain")
+    format_case = {
+        "id": "P1",
+        "argv": ["format", "--check", "a.goose"],
+        "files": {"a.goose": "fn  main() {}\n"},
+        "stdin": None,
+    }
+    honest, rewriting = tmp_path / "honest", tmp_path / "rewriting"
+    honest.write_text("#!/bin/sh\necho a.goose\nexit 1\n")
+    rewriting.write_text(
+        '#!/bin/sh\nprintf "fn main() {}\\n" > a.goose\necho a.goose\nexit 1\n'
+    )
+    for script in (honest, rewriting):
+        script.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import builtins, errno, json, os
+        from pathlib import Path
+        import verify
+        from verifier import recorder, runcases
+        top = Path({str(tree)!r})
+        verify.MAX_BYTES = 100
+        try:
+            verify.seal(top, (os.getuid(), os.getgid()))
+            sealed = "sealed"
+        except verify.EvaluationError as exc:
+            sealed = str(exc)
+        seen = {{}}
+        clean = verify.holds_original(top, {{b"MARKER": "the marker"}}, None, None, seen)
+        real_open = builtins.open
+        def failing(path, *args, **kwargs):
+            if str(path).endswith("/data"):
+                raise OSError(errno.EIO, "I/O error")
+            return real_open(path, *args, **kwargs)
+        builtins.open = failing
+        try:
+            verify.holds_original(top, {{b"MARKER": "the marker"}})
+            unread = "reported clean"
+        except verify.EvaluationError as exc:
+            unread = str(exc)
+        builtins.open = real_open
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        case = {format_case!r}
+        want = {{"exit": 1, "stdout": "a.goose\\n"}}
+        checks = []
+        for program in ({str(honest)!r}, {str(rewriting)!r}):
+            got = runcases.run_case([program], case)
+            checks.append([got.get("files_changed"), runcases.matches(got, want)])
+        cases = [{{"id": f"B{{i}}", "kind": "bce"}} for i in range(12)] + [{{"id": "R1", "kind": "run"}}]
+        kept_most = [case for case in cases if case["id"] not in ("B0", "B1", "B2")]
+        kept_few = [case for case in cases if case["kind"] != "bce"]
+        print(json.dumps([sealed, clean, seen, unread, checks,
+                          recorder.retention(cases, kept_most), recorder.retention(cases, kept_few)]))
+    """)
+    )
+    sealed, clean, seen, unread, checks, most, few = out
+    assert sealed == "sealed", (
+        "the 62-byte record is not the submission's: 95 of 100 bytes"
+    )
+    assert clean is None and seen == {"files": 4, "bytes": 171}, (
+        seen
+    )  # every regular file read
+    assert unread.startswith("The screen could not read /app/rebuild/data"), unread
+    assert checks == [[False, True], [True, False]], (
+        "a format --check that rewrites a file it lists fails, though it prints the answer"
+    )
+    assert most == [{"bce": [9, 12], "run": [1, 1]}, []]
+    assert few[1] == ["bce 0 of 12"], few
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    verify_text = (STEP / "tests" / "verify.py").read_text()
+    assert "at least eight different results exactly" in brief
+    assert "GATE_DISTINCT = 8" in verify_text and '"bce-run"' in verify_text
 
 
 def test_a_report_is_read_from_the_whole_of_standard_error_and_bounded(tmp_path):
@@ -2197,6 +2309,9 @@ def test_the_collector_keeps_relative_links_inside_and_refuses_at_the_limits(tmp
     (root / "sub" / "back").symlink_to("../selected")
     (root / "absolute").symlink_to(root / "engine-v1")
     (root / "climbs").symlink_to("../rebuild/engine-v1")
+    (root / "config").mkdir()
+    (root / "config" / "backend").symlink_to("native")  # read as data: names nothing
+    (root / "nowhere").symlink_to("/nonexistent/target")
     done = subprocess.run(
         [sys.executable, "-I", "-", str(root), "200000", "4000000000"],
         check=False,
@@ -2208,7 +2323,14 @@ def test_the_collector_keeps_relative_links_inside_and_refuses_at_the_limits(tmp
     assert done.returncode == 0, done.stderr
     links = {
         name: os.readlink(root / name)
-        for name in ("current", "selected", "sub/back", "absolute", "climbs")
+        for name in (
+            "current",
+            "selected",
+            "sub/back",
+            "absolute",
+            "climbs",
+            "config/backend",
+        )
     }
     assert links == {
         "current": "engine-v1",
@@ -2216,7 +2338,9 @@ def test_the_collector_keeps_relative_links_inside_and_refuses_at_the_limits(tmp
         "sub/back": "../selected",
         "absolute": "engine-v1",
         "climbs": "engine-v1",
+        "config/backend": "native",
     }, links
+    assert not os.path.lexists(root / "nowhere"), "a dangling link out of the tree goes"
 
     def mark(name, files, entries, size):
         top = tmp_path / name / "rebuild"
@@ -4514,9 +4638,10 @@ def test_every_run_fits_inside_the_step_verifier_time():
     )
     reset = float(re.search(r"^RESET_SEC = ([\d.]+)", verify_text, re.MULTILINE)[1])
     margin = int(re.search(r"^MARGIN_SEC = (\d+)", verify_text, re.MULTILINE)[1])
-    assert flat("len(cases) * (runcases.CASE_SEC + RESET_SEC) + MARGIN_SEC") in flat(
-        verify_text
-    )
+    factor = int(re.search(r"^BUDGET_FACTOR = (\d+)", verify_text, re.MULTILINE)[1])
+    assert flat(
+        "len(cases) * (runcases.CASE_SEC + RESET_SEC) * BUDGET_FACTOR + MARGIN_SEC"
+    ) in flat(verify_text)
     toml = (TASK / "task.toml").read_text()
     config = tomllib.loads(toml)
     step_verifier = config["verifier"]["timeout_sec"]
@@ -4524,7 +4649,7 @@ def test_every_run_fits_inside_the_step_verifier_time():
     cases = (
         len(json.loads(private.read_text())["cases"]) if private.is_file() else 1_500
     )
-    assert cases * (per_run + reset) + margin < step_verifier / 2, (
+    assert cases * (per_run + reset) * factor + margin < step_verifier / 2, (
         "room for the sealing, the scans and the cleanup as well"
     )
     agent = config["agent"]["timeout_sec"]

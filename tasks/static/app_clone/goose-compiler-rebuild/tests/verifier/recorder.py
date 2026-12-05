@@ -66,6 +66,10 @@ CHECK_EMPTY_SHARE = 0.05  # check cases kept that answer [], at most
 FLOOR_SHARE = 0.045  # cases a dispatcher with no compiler passes (free_cases), at most
 BCE_FREE_SHARE = 0.05  # --bce-lines cases kept whose report takes no analysis to give (bce_free), at most
 CASE_KEYS = ("id", "kind", "argv", "files", "stdin")  # what a kept case holds
+# Of the cases of each kind ("kind": an operation the brief requires: runs, checks, check and run reports, formatting,
+# the command line), the share the recording must keep, and at least one: else the build fails, rather than grade
+# without that operation.
+RETAIN_SHARE = 0.75
 PERTURBED_ENV = {
     "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4:glibc.malloc.tcache_count=0",
     "GOOSE_PERTURBED_PADDING": "p" * 4096,
@@ -413,6 +417,21 @@ def select(
     return kept, dict(dropped)
 
 
+def retention(cases: list[dict], kept: list[dict]) -> tuple[dict, list[str]]:
+    """For each kind among `cases`, how many were kept of how many; and the kinds that kept fewer
+    than RETAIN_SHARE of their cases, or none."""
+    totals = Counter(case["kind"] for case in cases if case.get("kind"))
+    kinds_kept = Counter(case.get("kind") for case in kept)
+    short = [
+        f"{kind} {kinds_kept[kind]} of {total}"
+        for kind, total in sorted(totals.items())
+        if kinds_kept[kind] < max(1, int(RETAIN_SHARE * total))
+    ]
+    return {
+        kind: [kinds_kept[kind], total] for kind, total in sorted(totals.items())
+    }, short
+
+
 def perturbed_limits() -> None:
     """`limit`, then a stack 256 KB smaller (another stack placement) and one CPU."""
     limit()
@@ -495,6 +514,7 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
         "memory_limit": [],
         "disk_limit": [],
         "perturbed": [],
+        "wrote": [],
         "settled": {},
         "dropped": {},
         "host": host(),
@@ -528,6 +548,10 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
                 if errors & {"disk limit", "file limit"}
                 else "unsteady"
             ].append(case["id"])
+        elif first.get("files_changed") or second.get("files_changed"):
+            report["wrote"].append(
+                case["id"]
+            )  # a read-only command that changed its files
         elif outcome(settled, first) != outcome(settled, second):
             report["unsteady"].append(case["id"])
         elif crashed(first) or crashed(second):
@@ -585,6 +609,12 @@ def main() -> None:
             f"kept {len(kept)} of {len(cases)} cases: {len(report['unsteady'])} did not finish the same "
             f"way twice, {len(report['crashed'])} crashed, {len(report['perturbed'])} changed when "
             f"perturbed, {len(report['slow'])} were slow"
+        )
+    report["retention"], short = retention(cases, kept)
+    if short:  # an operation the grade would silently lose
+        raise SystemExit(
+            f"the recording kept too few cases of a required kind (at least {RETAIN_SHARE:.0%} and "
+            f"one of each): {', '.join(short)}"
         )
     if option("--renumber"):
         renamed = {

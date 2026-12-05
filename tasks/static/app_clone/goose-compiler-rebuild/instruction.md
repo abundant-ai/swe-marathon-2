@@ -39,6 +39,11 @@ kernel's report with the sandboxed build's, so it must match line for line. The 
 `goose run` and `goose check` accept `export fn` declarations and apply their rules; nothing links
 them into C.
 
+An implementation is of no use to us until it reproduces at least eight different results exactly
+among program runs (`goose run`, or `goose file.goose`), `goose check` and `--bce-lines` reports,
+counting only results that say something: output other than nothing or `[]`, or a `bce-line:`
+report. Below that, nothing else it matches counts.
+
 Out of scope, their help text aside: `goose build` and its options (`--shared`), `--cc` wherever it
 appears, writing C (`-o`, `--jit`, `--emit-runtime`, `--header`, `--include`, `--standalone`, the
 `--<package>-link` options), `-D`, `--stdlib`, `goose fetch` and packages (`--offline`, `--update`), `goose lsp`, `goose toolchain`, the options that

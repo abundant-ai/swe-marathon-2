@@ -22,7 +22,8 @@ ones, and, for a case run with --bce-lines, the lines of its standard error that
 invalid UTF-8 as surrogate escapes, and a report as text the same way. The report is taken from the
 whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
 prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
-its outcome.
+its outcome. `goose format --check` writes nothing, as its documentation says: such a run passes only
+if the case's files are as they were when it started (read_only, snapshot).
 
 Where the program runs, the directory it is deployed from belongs to another user, and each file
 and directory in it has the permissions deployed_mode() gives: its own, less group's and others'
@@ -38,6 +39,7 @@ leaves the run the same number of processes and threads of its own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import resource
@@ -86,6 +88,40 @@ REPORT_OPTION = (
 )
 REPORT_PREFIX = b"bce-line:"
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+
+
+def read_only(case: dict) -> bool:
+    """Whether a case runs `goose format --check`, which must leave its files as they are."""
+    words = [arg for arg in case["argv"] if not arg.startswith("-")]
+    return bool(words) and words[0] == "format" and "--check" in case["argv"]
+
+
+def snapshot(top: Path) -> dict | None:
+    """Every entry under `top`, links not followed: its type and mode, and a file's size and sha256
+    or a link's target; None where the tree cannot be read through."""
+    found = {}
+    try:
+        for root, directories, files in os.walk(top, onerror=_raise):
+            for name in directories + files:
+                path = Path(root, name)
+                info = os.lstat(path)
+                item = (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode))
+                if stat.S_ISREG(info.st_mode):
+                    digest = hashlib.sha256()
+                    with open(path, "rb") as handle:
+                        while chunk := handle.read(1 << 20):
+                            digest.update(chunk)
+                    item += (info.st_size, digest.hexdigest())
+                elif stat.S_ISLNK(info.st_mode):
+                    item += (os.readlink(path),)
+                found[str(path.relative_to(top))] = item
+    except OSError:
+        return None
+    return found
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
 
 
 def deployed_mode(mode: int) -> int:
@@ -406,6 +442,7 @@ def run_case(
             "cpu": 0.0,
         }
     reported = REPORT_OPTION in case["argv"]
+    files_before = snapshot(WORKSPACE) if read_only(case) else None
     errors = tempfile.TemporaryFile() if keep_stderr or reported else None  # noqa: SIM115 - The stream stays open for the owning process.
     free = disk_free()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -485,6 +522,10 @@ def run_case(
     }
     if reported:
         done["report"] = found
+    if read_only(case):  # unreadable before or after counts as changed
+        done["files_changed"] = (
+            files_before is None or snapshot(WORKSPACE) != files_before
+        )
     return done
 
 
@@ -508,12 +549,14 @@ def report_of(got: dict) -> str:
 
 def matches(got: dict, want: dict) -> bool:
     """A run printed the expected answer: the same exit code and the same bytes on standard output,
-    and where the answer has a report, the same report."""
+    where the answer has a report, the same report, and for a read-only command, its files as they
+    were."""
     return (
         got["exit"] is not None
         and got["exit"] == want["exit"]
         and got["stdout"] == want["stdout"].encode(*ENCODING)
         and ("report" not in want or report_of(got) == want["report"])
+        and not got.get("files_changed")
     )
 
 

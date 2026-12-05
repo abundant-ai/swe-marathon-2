@@ -221,8 +221,9 @@ timeout 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/b
 
 The copy keeps relative links that stay inside the directory and refuses everything else. A
 relative link whose text stays inside it, step by step, and that resolves inside it is kept as
-written, whatever other links inside it its path passes through; any other link that resolves
-inside it becomes the relative path to where it resolves. A link to a file or directory outside
+written, whatever other links inside it its path passes through, and whether or not what it names
+exists (a program may read a link's text as data); any other link that resolves inside it becomes
+the relative path to where it resolves. A link to a file or directory outside
 it becomes a copy of what it points to only when that is part of the machine's installation: owned
 by root, every file under a directory included (a virtual environment's link to the system Python,
 say). The copy takes the bytes and the mode, not the source's times. A link to anything else outside
@@ -301,12 +302,12 @@ def fix_link(path, name):
     global spent, copied
     target = os.readlink(path)
     resolved = os.path.realpath(path)
+    if inside(resolved) and stays_inside(os.path.dirname(path), target):
+        return None  # kept as written, even where it names nothing
     if not os.path.exists(resolved):
         os.unlink(path)
         return {"kind": "removed", "note": f"removed {name} -> {target}: it points at nothing"}
     if inside(resolved):
-        if stays_inside(os.path.dirname(path), target):
-            return None
         wanted = os.path.relpath(resolved, os.path.dirname(path))
         if wanted == target:
             return None
