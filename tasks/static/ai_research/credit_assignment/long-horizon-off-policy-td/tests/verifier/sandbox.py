@@ -2,8 +2,10 @@
 
 ``RemoteLearner`` implements the ``Learner`` protocol by forwarding calls to a
 worker process (``worker.py``) that runs as an unprivileged user in its own
-process group, with an address-space limit it sets on itself before
-importing the submission, and one thread per numerical library. Replies
+process group, under the solver image's Python environment, pinned to one
+core, with an address-space limit it sets on itself before importing the
+submission, and one thread per numerical library. Peak resident memory
+above the published limit fails the run. Replies
 are parsed with ``allow_pickle=False`` and validated before use, so the
 submission cannot execute code in the verifier.
 """
@@ -67,7 +69,7 @@ class RemoteLearner:
     """
 
     def __init__(self, *, worker: Path, library: Path, app: Path, scratch: Path, user: str | None,
-                 memory_bytes: int) -> None:
+                 memory_bytes: int, rss_bytes: int, python: Path | None = None, cpu: int = -1) -> None:
         """Start the worker.
 
         Args:
@@ -77,6 +79,9 @@ class RemoteLearner:
             scratch: Working directory for the worker; must be writable by ``user``.
             user: Account to run as, or ``None`` for the current user.
             memory_bytes: Address-space limit.
+            rss_bytes: Peak resident memory above which a call fails the run.
+            python: Interpreter for the worker; defaults to the verifier's own.
+            cpu: Core to pin the worker to, or -1 for none.
 
         Raises:
             EvaluationError: The worker could not be started.
@@ -92,8 +97,8 @@ class RemoteLearner:
         identity = {} if ids is None else {"user": ids[0], "group": ids[1], "extra_groups": []}
         try:
             self.process = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(worker), str(library), str(app),
-                 str(to_child_r), str(from_child_w), str(memory_bytes)],
+                [str(python or sys.executable), "-I", "-B", str(worker), str(library), str(app),
+                 str(to_child_r), str(from_child_w), str(memory_bytes), str(cpu)],
                 pass_fds=(to_child_r, from_child_w), process_group=0, cwd=scratch, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **identity)
         except OSError as exc:
@@ -104,6 +109,9 @@ class RemoteLearner:
         self.send_fd = to_child_w
         self.recv_fd = from_child_r
         self.alive = True
+        self.rss_bytes = rss_bytes
+        self.peak_rss = 0
+        self.last_seconds = 0.0
 
     def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> dict[str, np.ndarray]:
         """Send one request and wait for its reply within ``seconds``."""
@@ -119,15 +127,24 @@ class RemoteLearner:
             with np.load(io.BytesIO(payload), allow_pickle=False) as archive:
                 reply = {k: archive[k] for k in archive.files}
             header = json.loads(bytes(reply.pop("meta")).decode("utf-8"))
+            if not isinstance(header, dict) or not isinstance(header.get("rss", 0), int) \
+                    or not isinstance(header.get("seconds", 0.0), (int, float)):
+                raise CandidateFailure("learner process sent a malformed reply")
         except CandidateFailure:
             self.close()
             raise
-        except (OSError, ValueError, KeyError, struct.error) as exc:
+        except (OSError, ValueError, KeyError, TypeError, struct.error) as exc:
             self.close()
             raise CandidateFailure(f"learner process failed: {type(exc).__name__}") from exc
-        if not header.get("ok"):
+        if header.get("ok") is not True:
             self.close()
             raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
+        self.peak_rss = max(self.peak_rss, int(header.get("rss", 0)))
+        if self.peak_rss > self.rss_bytes:
+            self.close()
+            raise CandidateFailure(f"learner process used {self.peak_rss / 2**30:.2f} GiB of memory, above the "
+                                   f"{self.rss_bytes / 2**30:.0f} GiB limit")
+        self.last_seconds = float(header.get("seconds", 0.0))
         return reply
 
     def _write_all(self, data: bytes) -> None:
@@ -161,20 +178,23 @@ class RemoteLearner:
 
     def update(self, trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
                behavior: np.ndarray, target: np.ndarray | None, seconds: float) -> float:
-        """Forward one ``update`` batch and return its wall-clock duration in seconds."""
-        start = time.perf_counter()
+        """Forward one ``update`` batch; return the seconds spent inside ``learner.update``."""
         self._call({"op": "update"}, pack_trajectories(trajectories, behavior, target), seconds)
-        return time.perf_counter() - start
+        return self.last_seconds
 
     def q_all(self, shape: tuple[int, int], seconds: float) -> np.ndarray:
         """Return ``q_values`` on the whole cached feature map, of shape ``(S, A)``."""
         return self._checked(self._call({"op": "q_all"}, {}, seconds), shape)
 
     def q_values(self, feature_index: np.ndarray, feature_value: np.ndarray, seconds: float) -> np.ndarray:
-        """Forward an explicit ``q_values`` call and validate the reply."""
+        """Forward an explicit ``q_values`` call; the reply must be finite."""
         reply = self._call({"op": "q_values"}, {"feature_index": feature_index.astype(np.int32),
                                                  "feature_value": feature_value.astype(np.float64)}, seconds)
-        return self._checked(reply, feature_index.shape[:-1])
+        q = self._checked(reply, feature_index.shape[:-1])
+        if not np.all(np.isfinite(q)):
+            self.close()
+            raise CandidateFailure("q_values returned non-finite values for a probe")
+        return q
 
     def _checked(self, reply: dict[str, np.ndarray], shape: tuple[int, ...]) -> np.ndarray:
         """Validate a ``q_values`` reply's shape and type."""

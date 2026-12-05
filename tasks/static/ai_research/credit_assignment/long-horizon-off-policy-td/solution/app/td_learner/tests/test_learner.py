@@ -50,3 +50,15 @@ def test_q_values_is_pure_and_deterministic():
     r1 = runner.run(inst, make_learner, "evaluation", step_budget=5_000, seed=0)
     r2 = runner.run(inst, make_learner, "evaluation", step_budget=5_000, seed=0)
     assert np.array_equal(r1.metric, r2.metric)
+
+
+def test_regularization_bias_vanishes():
+    """The solve's error against the exact fixed point shrinks as eta / n does (Lemma 2)."""
+    from td_learner.lstd import solve
+    rng = np.random.default_rng(0)
+    A = -np.eye(6) + 0.3 * rng.normal(size=(6, 6))
+    b = rng.normal(size=6)
+    exact = np.linalg.solve(A, -b)
+    errors = [np.linalg.norm(solve(A, b, 1.0 / n, 2) - exact) for n in (1, 10, 100, 1000)]
+    assert all(later < earlier for earlier, later in zip(errors, errors[1:]))
+    assert errors[-1] < 1e-4 * errors[0]

@@ -29,8 +29,10 @@ To run your own learner, pass `td_learner.make_learner` (or any callable `(spec,
 | `credit_lab.features` | One-hot, tile-coded, random, and aliased feature constructions. |
 | `credit_lab.exact` | Exact Q^π, Q*, greedy policies, the behavior occupancy, the best linear fit, the off-policy TD(0) system, and excess error. |
 | `credit_lab.sampling` | `sample_episodes`, which generates episodes from an instance and a behavior policy. |
-| `credit_lab.runner` | `run`, which trains a fresh learner and records its learning curve. |
+| `credit_lab.runner` | `run`, which trains a fresh learner and records its learning curve at 20 evenly spaced checkpoints, and `divergent`, its divergence rule. |
 | `credit_lab.references` | Reference learners behind the same interface. |
+
+A run stops as divergent when the learner's values on the feature map become non-finite, or when, after any `update`, the largest |Q| exceeds 10^6 times the value scale: max(‖Q^π‖_μ, 1) in evaluation, and the largest of 1 and the absolute optimal and uniform-policy returns in control. The values before the first update may be any finite numbers.
 
 ## Features
 

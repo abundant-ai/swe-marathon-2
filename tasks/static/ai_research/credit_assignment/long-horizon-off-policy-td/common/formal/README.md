@@ -28,10 +28,13 @@ lake build
   modules only. They may not contain `axiom`, `unsafe`, `implemented_by`,
   `extern`, `set_option debug…`, `#eval`, `run_cmd`, `run_elab`, `run_meta`,
   `elab`, `macro`, `syntax`, `initialize`, or new notation (`notation`,
-  `infix`, `prefix`, `postfix`, unexpanders, delaborators).
+  `infix`, `prefix`, `postfix`, unexpanders, delaborators). These words are
+  checked in code only; comments and string literals may contain them.
+- `Claims.lean` and the files under `Claims/` may hold at most 150,000
+  characters in total, comments included. A larger project is not built.
 - A claim says only what its statement says, read with the definitions it
   uses. A theorem about an operator you define in `Claims` supports the paper
   only as far as that operator is the one the paper and `/app/td_learner`
   describe. Give each claim a docstring naming the paper's theorem it
   formalizes, and say in the paper which claims formalize which results.
-- Building may take at most 30 minutes and 12 GB of memory on one machine.
+- Building may take at most 30 minutes and 12 GiB of memory on one machine.

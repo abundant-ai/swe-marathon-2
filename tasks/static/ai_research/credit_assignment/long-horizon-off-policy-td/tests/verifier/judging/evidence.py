@@ -16,12 +16,21 @@ from pathlib import Path
 from typing import Any
 
 from verifier.contracts import CheckResult
+from verifier.formal import SOURCE_CHARS
 
 PAPER_CHARS = 150_000
 CODE_CHARS = 120_000
 EXPERIMENTS_CHARS = 30_000
+EXPERIMENT_FILES_CHARS = 80_000
+EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".yaml", ".yml", ".toml", ".json", ".csv", ".tsv", ".txt", ".md", ".cfg")
+FIGURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp"}
+FIGURES = 8
+FIGURE_BYTES = 2 << 20
+SVG_CHARS = 60_000
 PROGRESS_CHARS = 40_000
-FORMAL_CHARS = 60_000
+# Equal to the published source cap, so every accepted Lean project is shown in full.
+FORMAL_CHARS = SOURCE_CHARS
 SPEC_CHARS = 20_000
 LISTING_FILES = 300
 
@@ -44,12 +53,28 @@ class Document:
 
 
 @dataclass(frozen=True)
+class Figure:
+    """One image given to a judge.
+
+    Attributes:
+        path: Path relative to ``/app``.
+        media_type: MIME type.
+        data: Image bytes.
+    """
+
+    path: str
+    media_type: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class Dossier:
     """Everything one judge sees."""
 
     documents: tuple[Document, ...]
     measurements: str
     notes: tuple[str, ...] = field(default_factory=tuple)
+    figures: tuple[Figure, ...] = ()
 
     def render(self) -> str:
         """Lay the documents out with explicit boundaries."""
@@ -73,6 +98,7 @@ class Dossier:
         return {"documents": {d.path: {"sha256": d.sha256, "chars": len(d.text), "truncated": d.truncated}
                               for d in self.documents},
                 "measurements_sha256": hashlib.sha256(self.measurements.encode()).hexdigest(),
+                "figures": {f.path: hashlib.sha256(f.data).hexdigest() for f in self.figures},
                 "notes": list(self.notes)}
 
 
@@ -145,6 +171,62 @@ def experiments_listing(app: Path) -> str:
     return "\n".join(rows[:LISTING_FILES]) + extra if rows else "(experiments directory is empty)"
 
 
+def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[list[Document], list[str]]:
+    """Text files under ``experiments/`` other than its README: scripts and configurations first, then data."""
+    root = app / "experiments"
+    if not root.is_dir() or root.is_symlink():
+        return [], []
+    files = [str(p.relative_to(app)) for p in sorted(root.rglob("*"))
+             if p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES and "__pycache__" not in p.parts]
+    files = [f for f in files if f != "experiments/README.md" and _safe_file(app, f) is not None]
+    data = (".json", ".csv", ".tsv", ".txt")
+    files.sort(key=lambda f: (Path(f).suffix.lower() in data, f))
+    docs, notes, budget = [], [], cap
+    for relative in files:
+        if budget <= 0:
+            notes.append(f"{relative} omitted: experiments size cap reached")
+            continue
+        doc = read_document(app, relative, budget)
+        if doc is not None:
+            docs.append(doc)
+            budget -= len(doc.text)
+    return docs, notes
+
+
+def figure_files(app: Path) -> tuple[list[Figure], list[Document], list[str]]:
+    """Figures under ``report/figures``.
+
+    Raster images (up to ``FIGURES`` of at most ``FIGURE_BYTES`` each) are
+    shown as images; SVG files are shown as text documents within a shared
+    cap. Anything else is named in the notes.
+    """
+    root = app / "report" / "figures"
+    if not root.is_dir() or root.is_symlink():
+        return [], [], ["report/figures is missing"]
+    out, svgs, notes, budget = [], [], [], SVG_CHARS
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        relative = str(path.relative_to(app))
+        media = FIGURE_TYPES.get(path.suffix.lower())
+        if _safe_file(app, relative) is None:
+            continue
+        if path.suffix.lower() == ".svg":
+            doc = read_document(app, relative, budget) if budget > 0 else None
+            if doc is None:
+                notes.append(f"{relative} is not shown: SVG size cap reached")
+            else:
+                svgs.append(doc)
+                budget -= len(doc.text)
+        elif media is None:
+            notes.append(f"{relative} is not a PNG, JPEG, GIF, WebP, or SVG image and is not shown")
+        elif path.stat().st_size > FIGURE_BYTES:
+            notes.append(f"{relative} is larger than {FIGURE_BYTES >> 20} MiB and is not shown")
+        elif len(out) >= FIGURES:
+            notes.append(f"{relative} is not shown: at most {FIGURES} figures are shown")
+        else:
+            out.append(Figure(relative, media, path.read_bytes()))
+    return out, svgs, notes
+
+
 def measurements(completed: Mapping[str, CheckResult]) -> str:
     """Summarize the automated results in plain terms, without private instance parameters."""
     lines = ["Results measured independently on instances the authors of the documents did not see.",
@@ -203,7 +285,11 @@ def formal_summary(completed: Mapping[str, CheckResult]) -> tuple[str, tuple[str
 
 
 def formal_documents(app: Path) -> list[Document]:
-    """The submission's Lean claim files, within a shared cap."""
+    """The submission's Lean claim files, within a shared cap equal to the published source limit.
+
+    A project within the limit is shown whole. Anything cut is named in a
+    final note document, so the judge knows what it cannot see.
+    """
     root = app / "formal"
     if not root.is_dir() or root.is_symlink():
         return []
@@ -211,14 +297,21 @@ def formal_documents(app: Path) -> list[Document]:
     nested = []
     if claims.is_dir() and not claims.is_symlink():
         nested = sorted(str(p.relative_to(root)) for p in claims.rglob("*.lean") if not p.is_symlink())
-    docs, budget = [], FORMAL_CHARS
+    docs, budget, omitted = [], FORMAL_CHARS, []
     for relative in ["Claims.lean", *nested]:
         if budget <= 0:
-            break
+            omitted.append(relative)
+            continue
         doc = read_document(app, f"formal/{relative}", budget)
         if doc is not None:
             docs.append(doc)
             budget -= len(doc.text)
+            if doc.truncated:
+                omitted.append(f"{relative} (cut)")
+    if omitted:
+        text = ("These Lean files exceed the published size limit and are not shown, so claims that depend "
+                "on them cannot be checked against their definitions: " + ", ".join(omitted))
+        docs.append(Document("formal/omitted", text, False, hashlib.sha256(text.encode()).hexdigest()))
     return docs
 
 
@@ -236,7 +329,7 @@ def theory_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier |
 
 
 def report_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier | None:
-    """Paper, experiments README and listing, and progress log, or ``None`` when there is no paper."""
+    """Paper, experiments README, listing, scripts and data, progress log, and figures; ``None`` with no paper."""
     paper = read_document(app, "report/paper.md", PAPER_CHARS)
     if paper is None or not paper.text.strip():
         return None
@@ -250,10 +343,13 @@ def report_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier |
     listing = experiments_listing(app)
     docs.append(Document("experiments (file listing)", listing, False,
                          hashlib.sha256(listing.encode()).hexdigest()))
-    figures = app / "report" / "figures"
-    count = sum(1 for p in figures.rglob("*") if p.is_file()) if figures.is_dir() and not figures.is_symlink() else 0
-    notes.append(f"report/figures contains {count} files (images are not shown)")
-    return Dossier(tuple(docs), measurements(completed), tuple(notes))
+    scripts, more = experiment_documents(app)
+    docs += scripts
+    notes += more
+    figures, svgs, more = figure_files(app)
+    docs += svgs
+    notes += more
+    return Dossier(tuple(docs), measurements(completed), tuple(notes), tuple(figures))
 
 
 def dump(value: Any) -> str:

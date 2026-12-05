@@ -1,6 +1,10 @@
 {
   "limits": {
     "memory_bytes": 4294967296,
+    "rss_bytes": 2147483648,
+    "benchmark_seconds": 5.0,
+    "benchmark_slack": 1.5,
+    "unit_test_seconds": 900,
     "update_seconds_per_kstep": 0.3125,
     "slack": 3.0,
     "min_call_seconds": 10.0,
@@ -17,7 +21,6 @@
       "theory": 0.25,
       "report": 0.1
     },
-    "parity_tolerance": 1.1,
     "parity_floor": 0.001,
     "full_credit_log2": 3.0,
     "stability_factor": 2.0,
@@ -26,7 +29,8 @@
     "control_min_gap": 0.01,
     "adversarial_count": 8,
     "adversarial_budget": 60000,
-    "formal_lemma_floor": 0.6
+    "formal_lemma_floor": 0.6,
+    "formal_full_floor": 0.8
   },
   "judge": {
     "model": "gpt-6.1-sol",

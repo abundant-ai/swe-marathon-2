@@ -16,6 +16,27 @@ BATCH_EPISODES = 16
 DIVERGENCE_LIMIT = 1e6
 
 
+def divergent(q: np.ndarray, scale: float, *, updated: bool = True) -> bool:
+    """Whether values count as divergent.
+
+    Non-finite values always do. After at least one ``update``, so do values
+    with ``max |Q|`` above ``DIVERGENCE_LIMIT`` times ``scale``. The initial
+    values may be any finite numbers.
+    """
+    if not np.all(np.isfinite(q)):
+        return True
+    return updated and float(np.abs(q).max(initial=0.0)) > DIVERGENCE_LIMIT * scale
+
+
+def value_scale(truth: exact.EvaluationTruth | None, returns: tuple[float, float] | None) -> float:
+    """Scale of the true values: ``max(||Q^pi||_mu, 1)`` in evaluation, the largest of 1 and the
+    absolute optimal and uniform returns in control."""
+    if truth is not None:
+        return truth.scale
+    assert returns is not None
+    return max(1.0, abs(returns[0]), abs(returns[1]))
+
+
 @dataclass(frozen=True)
 class RunResult:
     """A learning curve.
@@ -24,8 +45,9 @@ class RunResult:
         steps: ``(n,)`` environment steps consumed at each checkpoint.
         metric: ``(n,)`` excess error (evaluation) or greedy return
             (control) at each checkpoint. ``inf`` or ``nan`` after divergence.
-        diverged: True if values became non-finite or exceeded
-            ``DIVERGENCE_LIMIT`` times the value scale; the run stops there.
+        diverged: True if values became non-finite, or after an update
+            exceeded ``DIVERGENCE_LIMIT`` times the value scale (see
+            ``divergent``); the run stops there.
         reference_returns: In control, ``(optimal, uniform)`` returns for
             normalization; ``None`` in evaluation.
         seconds: Wall-clock time of the run.
@@ -80,29 +102,29 @@ def run(instance: Instance, factory: LearnerFactory, mode: Mode, step_budget: in
         returns = (exact.policy_return(instance.mdp, exact.greedy(exact.q_star(instance.mdp, instance.gamma)),
                                        instance.gamma),
                    exact.policy_return(instance.mdp, np.full((S, A), 1.0 / A), instance.gamma))
+    scale = value_scale(truth, returns)
     marks = np.linspace(step_budget / checkpoints, step_budget, checkpoints).astype(np.int64)
     steps_done, next_mark = 0, 0
     out_steps, out_metric = [], []
-    diverged = False
-    while next_mark < checkpoints:
-        q = learner.q_values(feats.index, feats.value)
-        if not np.all(np.isfinite(q)) or np.abs(q).max() > DIVERGENCE_LIMIT * (truth.scale if truth else 1.0):
-            diverged = True
-            break
+    q = learner.q_values(feats.index, feats.value)
+    diverged = divergent(q, scale, updated=False)
+    while not diverged and next_mark < checkpoints:
         if mode == "evaluation":
             batch = sample_episodes(instance, instance.behavior(), instance.target, BATCH_EPISODES, rng)
         else:
             batch = sample_episodes(instance, instance.behavior(exact.greedy(q)), None, BATCH_EPISODES, rng)
         learner.update(batch)
         steps_done += sum(ep.length for ep in batch)
+        q = learner.q_values(feats.index, feats.value)
+        if divergent(q, scale):
+            diverged = True
+            break
         while next_mark < checkpoints and steps_done >= marks[next_mark]:
-            q = learner.q_values(feats.index, feats.value)
             if mode == "evaluation":
                 assert truth is not None
                 out_metric.append(exact.excess_error(q, truth))
             else:
-                out_metric.append(exact.policy_return(instance.mdp, exact.greedy(q), instance.gamma)
-                                  if np.all(np.isfinite(q)) else float("nan"))
+                out_metric.append(exact.policy_return(instance.mdp, exact.greedy(q), instance.gamma))
             out_steps.append(steps_done)
             next_mark += 1
     if diverged:

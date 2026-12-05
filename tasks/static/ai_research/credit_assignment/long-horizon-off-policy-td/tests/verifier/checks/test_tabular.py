@@ -1,13 +1,15 @@
 """Requirement: with one-hot features the learner converges to Q^π.
 
-A case passes when every seed ends with relative error below the
-configured threshold within the case's step budget.
+A case passes when, for every seed, the relative error stays below the
+configured threshold at each of the last checkpoints of the case's step
+budget.
 """
 
 from __future__ import annotations
 
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.runs import run_cases
+from verifier.scoring import tail_error
 
 
 def test_tabular(context: VerificationContext) -> CheckResult:
@@ -17,7 +19,7 @@ def test_tabular(context: VerificationContext) -> CheckResult:
     threshold = context.scoring.tabular_threshold
     passed, details = 0, []
     for case in cases:
-        ok = all(r.ok and r.final() < threshold for r in runs[case.id])
+        ok = all(r.ok and tail_error(r.metric) < threshold for r in runs[case.id])
         passed += ok
         details.append({"case": case.id, "params": dict(case.params), "passed": ok,
                         "runs": [r.record() for r in runs[case.id]]})

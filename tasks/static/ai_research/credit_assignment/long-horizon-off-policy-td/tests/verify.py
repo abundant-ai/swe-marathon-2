@@ -31,6 +31,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quick", action="store_true", help="skip the fresh counterexample screen")
     parser.add_argument("--formal-template", type=Path, default=Path("/opt/formal"),
                         help="trusted Lean project with Spec.lean and prebuilt Mathlib")
+    parser.add_argument("--formal-user", default="leanbuild", help="user for the Lean build; '' builds as the "
+                        "current user")
+    parser.add_argument("--learner-python", type=Path, default=Path("/opt/learner-env/bin/python"),
+                        help="solver-image Python environment for the learner and its tests")
     parser.add_argument("--elan-home", type=Path, default=Path("/opt/elan"))
     parser.add_argument("--no-judges", action="store_true", help="skip the LLM judges; only with --quick")
     args = parser.parse_args(argv)
@@ -55,6 +59,10 @@ def main(argv: list[str] | None = None) -> int:
             spans = configure(args.output)
         ladder = load_ladder(args.private / "ladder.json")
         references = load_references(args.private / "reference_results.json", ladder)
+        if args.sandbox_user and args.formal_user == args.sandbox_user:
+            raise EvaluationError("the Lean build user must differ from the learner sandbox user")
+        if args.sandbox_user and not args.learner_python.is_file():
+            raise EvaluationError(f"learner environment {args.learner_python} is missing")
         args.scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(args.scratch, 0o711)
         context = VerificationContext(
@@ -65,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
             judge=judge, judges_enabled=not args.no_judges,
             formal_template=args.formal_template if args.formal_template.is_dir() else None,
             elan_home=args.elan_home,
+            formal_user=(args.formal_user or None) if args.sandbox_user else None,
+            learner_python=args.learner_python if args.learner_python.is_file() else None,
             ladder=ladder, references=references)
         result = run_checks(context, CHECKS)
         if spans is not None:

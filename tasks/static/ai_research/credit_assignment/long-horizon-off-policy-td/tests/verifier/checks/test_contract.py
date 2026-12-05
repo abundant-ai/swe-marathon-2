@@ -1,9 +1,13 @@
 """Requirement: the learner honors the functional contract.
 
-Covers import and construction in both modes, completed runs within the time
-and memory limits, linearity of ``q_values`` in the features (recovered
-weights reproduce every reported value), ``q_values`` leaving the learner's
-state unchanged, and identical values when a run is repeated.
+Covers import and construction in both modes; the published ``update``
+benchmark (16 episodes of 1,000 steps, A = 8, k = 64, on one core, under the
+time limit); the submitted unit tests, which must exist and pass; completed
+runs within the time and memory limits; linearity of ``q_values`` in the
+features (recovered weights reproduce reported values on the feature map and
+on random feature combinations); and identical values at every checkpoint
+when a run is repeated, once with extra ``q_values`` calls interleaved and
+once without, which also shows that ``q_values`` leaves the state unchanged.
 """
 
 from __future__ import annotations
@@ -11,32 +15,56 @@ from __future__ import annotations
 import numpy as np
 
 from verifier.contracts import CheckResult, VerificationContext
-from verifier.runs import parallel, run_case
+from verifier.runs import parallel, run_benchmark, run_case, run_unit_tests
 
 DETERMINISM_RTOL = 1e-9
+COUNTEREXAMPLES = ("baird", "two_state", "kolter", "random_counterexample")
+
+
+def repeat_problem(first, second) -> str | None:
+    """Why two runs of one case with the same updates disagree, or ``None``."""
+    if first.failure is not None or second.failure is not None:
+        return None
+    if first.diverged != second.diverged or len(first.checkpoint_q) != len(second.checkpoint_q):
+        return "repeated run diverged differently"
+    for i, (a, b) in enumerate(zip(first.checkpoint_q, second.checkpoint_q, strict=True)):
+        if a.shape != b.shape or not np.allclose(a, b, rtol=DETERMINISM_RTOL, atol=DETERMINISM_RTOL):
+            return f"repeated run gave different values at checkpoint {i + 1}"
+    return None
 
 
 def test_contract(context: VerificationContext) -> CheckResult:
-    """Run each contract case twice with probes and compare the repeats."""
+    """Run the benchmark and unit tests, then each contract case twice and compare."""
+    problems = []
+    bench = run_benchmark(context)
+    if bench["failure"] is not None:
+        problems.append(f"benchmark: {bench['failure']}")
+    tests = run_unit_tests(context)
+    if tests["failure"] is not None:
+        problems.append(f"unit tests: {tests['failure']}")
     cases = context.ladder["contract"]
     jobs = [(c, c.seeds[0], repeat) for c in cases for repeat in (0, 1)]
-    runs = parallel(context, [lambda c=c, s=s, r=r: run_case(context, c, s, probe=r == 0, purity=r == 0)
+    runs = parallel(context, [lambda c=c, s=s, r=r: run_case(context, c, s, probe=r == 0, purity=r == 0,
+                                                            keep_checkpoints=True)
                               for c, s, r in jobs])
-    problems, details = [], []
+    details = {"benchmark": bench, "unit_tests": tests, "cases": []}
     for index, case in enumerate(cases):
         first, second = runs[2 * index], runs[2 * index + 1]
-        details.append({"case": case.id, "runs": [first.record(), second.record()]})
+        details["cases"].append({"case": case.id, "runs": [first.record(), second.record()]})
         for run in (first, second):
             if run.failure is not None:
                 problems.append(f"{case.id}: {run.failure.splitlines()[-1] if run.failure else ''}")
-            elif run.diverged and case.family not in ("baird", "two_state", "kolter", "random_counterexample"):
+            elif run.diverged and case.family not in COUNTEREXAMPLES:
                 problems.append(f"{case.id}: values diverged")
-        if first.final_q is not None and second.final_q is not None and not np.allclose(
-                first.final_q, second.final_q, rtol=DETERMINISM_RTOL, atol=DETERMINISM_RTOL):
-            problems.append(f"{case.id}: repeated run gave different values")
+        problem = repeat_problem(first, second)
+        if problem is not None:
+            problems.append(f"{case.id}: {problem}")
     slowest = max((r.slowest_ms_per_kstep for r in runs), default=0.0)
-    metrics = {"cases": float(len(cases)), "slowest_ms_per_kstep": slowest, "problems": float(len(problems))}
+    metrics = {"cases": float(len(cases)), "slowest_ms_per_kstep": slowest, "problems": float(len(problems)),
+               "benchmark_seconds": float(bench["seconds"]),
+               "peak_rss_bytes": float(max([bench["peak_rss"], *(r.peak_rss for r in runs)]))}
     if problems:
         return CheckResult("contract", "failed", "; ".join(sorted(set(problems)))[:2000], metrics, details)
-    return CheckResult("contract", "passed", f"{len(cases)} cases ran twice with identical, linear values",
-                       metrics, details)
+    return CheckResult("contract", "passed",
+                       f"benchmark {bench['seconds']:.2f}s per batch; unit tests passed; {len(cases)} cases ran "
+                       "twice with identical, linear values", metrics, details)

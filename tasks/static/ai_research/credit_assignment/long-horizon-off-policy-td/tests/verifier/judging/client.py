@@ -21,7 +21,7 @@ from typing import Any, TypeVar
 
 import logfire
 from pydantic import BaseModel
-from pydantic_ai import Agent, ModelRetry, NativeOutput, RunContext
+from pydantic_ai import Agent, BinaryContent, ModelRetry, NativeOutput, RunContext
 from pydantic_ai.models import Model
 
 from verifier.contracts import EvaluationError, JudgeSettings
@@ -51,7 +51,19 @@ def provenance(judge: str, settings: JudgeSettings, output_type: type[BaseModel]
             "prompt_sha256": hashlib.sha256(prompt_text(judge).encode()).hexdigest(),
             "schema_sha256": hashlib.sha256(schema.encode()).hexdigest(),
             "instructions": INSTRUCTIONS, "repair_retries": settings.repair_retries,
-            "request_retries": settings.request_retries}
+            "request_retries": settings.request_retries, "request_timeout_sec": settings.request_timeout_sec,
+            "max_output_tokens": settings.max_output_tokens}
+
+
+def user_prompt(dossier: Dossier) -> str | list[Any]:
+    """The rendered documents, followed by each figure under its path."""
+    if not dossier.figures:
+        return dossier.render()
+    parts: list[Any] = [dossier.render()]
+    for figure in dossier.figures:
+        parts += [f'<figure path="{figure.path}">', BinaryContent(figure.data, media_type=figure.media_type),
+                  "</figure>"]
+    return parts
 
 
 def openai_model(settings: JudgeSettings) -> Model:
@@ -136,17 +148,35 @@ def run_judge(judge: str, dossier: Dossier, output_type: type[Output],
                               "evidence": dossier.record()}
     with logfire.span(trace_name(judge)) as span:
         try:
-            result = asyncio.run(agent.run(dossier.render()))
+            result = asyncio.run(agent.run(user_prompt(dossier)))
         except Exception as exc:
             record.update(ok=False, error=f"{type(exc).__name__}: {exc}"[:2000], seconds=time.time() - started)
             _append(audit, record)
             raise EvaluationError(f"{judge} judge failed: {type(exc).__name__}: {exc}") from exc
         context = span.get_span_context() if hasattr(span, "get_span_context") else None
+        response = result.response
         record.update(ok=True, seconds=time.time() - started, output=result.output.model_dump(mode="json"),
-                      usage=_usage(result), messages=json.loads(result.all_messages_json()),
+                      usage=_usage(result), messages=_messages(result),
+                      served_model=getattr(response, "model_name", None),
+                      provider_response_id=getattr(response, "provider_response_id", None),
                       trace_id=f"{context.trace_id:032x}" if context else None)
     _append(audit, record)
     return result.output
+
+
+def _messages(result: Any) -> Any:
+    """The message history with image bytes replaced by their digests, to keep the audit log small."""
+    def strip(value: Any) -> Any:
+        if isinstance(value, dict):
+            if value.get("kind") == "binary" and "data" in value:
+                raw = str(value["data"]).encode()
+                return {**{k: v for k, v in value.items() if k != "data"},
+                        "data_sha256_of_encoding": hashlib.sha256(raw).hexdigest()}
+            return {k: strip(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+    return strip(json.loads(result.all_messages_json()))
 
 
 def _usage(result: Any) -> dict[str, Any]:

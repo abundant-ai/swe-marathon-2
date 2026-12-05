@@ -9,5 +9,6 @@ python3 -I -B /tests/verify.py --app /app --library /opt/verifier-lib --worker /
     --scratch /var/lib/td-scratch --output /logs/verifier --sandbox-user nobody
 status=$?
 pkill -KILL -u nobody 2>/dev/null || true
+pkill -KILL -u leanbuild 2>/dev/null || true
 chmod -R a+rX /logs/verifier 2>/dev/null || true
 exit "$status"

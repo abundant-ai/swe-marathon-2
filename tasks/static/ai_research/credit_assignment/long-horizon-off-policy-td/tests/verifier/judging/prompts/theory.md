@@ -89,7 +89,8 @@ that is not verified gives no support, whatever its source looks like.
   different algorithm, or unrelated to the result.
 
 Formal support does not change how you rate the written proof: rate the paper
-as written, and record the Lean evidence separately. A result cannot be rated
+as written, and record the Lean evidence separately. A result whose written
+proof is absent is `missing` even when a verified claim states it. A result cannot be rated
 wrong and fully supported at once; if a verified claim proves the stated
 result, re-examine your objection.
 

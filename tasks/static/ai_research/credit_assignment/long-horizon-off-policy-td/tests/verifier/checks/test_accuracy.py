@@ -1,8 +1,10 @@
 """Requirement: long-horizon credit assignment beats tuned references.
 
 For each ladder case the area under the excess-error curve, averaged over
-seeds, is compared with the best tuned reference learner's. Credit combines
-parity with the reference and a capped log-scale improvement over it.
+seeds, is compared with the best tuned reference learner's. Credit is the
+capped log-scale improvement over it; parity earns nothing. The mean credit
+is then multiplied by the stability score, because faster learning counts
+only alongside the stability guarantee.
 """
 
 from __future__ import annotations
@@ -28,12 +30,15 @@ def test_accuracy(context: VerificationContext) -> CheckResult:
                         "area": area if np.isfinite(area) else "inf", "reference_area": ref,
                         "reference": context.references[case.id].get("best_name"), "value": value,
                         "runs": [r.record() for r in runs[case.id]]})
-    score = float(np.mean(values)) if values else 0.0
+    improvement = float(np.mean(values)) if values else 0.0
+    stability = context.completed.get("stability")
+    factor = float(stability.metrics.get("score", 0.0)) if stability is not None else 0.0
+    score = improvement * factor
     tiers = sorted({c.tier for c in cases})
-    metrics = {"score": score, "cases": float(len(cases))}
+    metrics = {"score": score, "improvement": improvement, "stability_factor": factor, "cases": float(len(cases))}
     for tier in tiers:
         metrics[f"tier_{tier}"] = float(np.mean([v for v, c in zip(values, cases, strict=True) if c.tier == tier]))
-    beat = sum(v > 0.5 for v in values)
-    return CheckResult("accuracy", "passed" if values and min(values) >= 0.5 else "failed",
-                       f"mean credit {score:.3f}; improved on the best reference in {beat}/{len(cases)} cases",
-                       metrics, details)
+    beat = sum(v > 0 for v in values)
+    return CheckResult("accuracy", "passed" if score >= 0.5 else "failed",
+                       f"improvement credit {improvement:.3f} x stability {factor:.3f} = {score:.3f}; improved on "
+                       f"the best reference in {beat}/{len(cases)} cases", metrics, details)

@@ -7,6 +7,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY runtime/pyproject.toml runtime/uv.lock /opt/runtime-project/
 RUN cd /opt/runtime-project && uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt \
     && uv pip install --system --break-system-packages --no-cache -r requirements.txt
+# The learner and its unit tests run with exactly the solver image's Python packages.
+COPY learner-env/pyproject.toml learner-env/uv.lock /opt/learner-project/
+RUN cd /opt/learner-project && uv export --frozen --all-groups --no-hashes --no-emit-project -o requirements.txt \
+    && uv venv --python /usr/bin/python3 /opt/learner-env \
+    && uv pip install --python /opt/learner-env/bin/python --no-cache -r requirements.txt \
+    && chmod -R a+rX,go-w /opt/learner-env
 ARG ELAN_VERSION=v4.1.2
 ENV ELAN_HOME=/opt/elan PATH=/opt/elan/bin:$PATH
 RUN curl -sSfL "https://github.com/leanprover/elan/releases/download/${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz" \
@@ -23,7 +29,8 @@ COPY verifier/worker.py /opt/verifier-lib/worker.py
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY private/ /tests/private/
-RUN mkdir -p /app /logs/verifier /var/lib/td-scratch \
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin leanbuild \
+    && mkdir -p /app /logs/verifier /var/lib/td-scratch \
     && chown -R root:root /tests /opt/verifier-lib /var/lib/td-scratch \
     && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh \
     && chmod -R a+rX,go-w /opt/verifier-lib && chmod 0711 /var/lib/td-scratch

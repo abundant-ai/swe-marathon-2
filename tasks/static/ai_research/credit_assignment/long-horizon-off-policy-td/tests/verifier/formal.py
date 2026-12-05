@@ -3,10 +3,14 @@
 The trusted template (``/opt/formal`` in the verifier image) holds the pinned
 toolchain files, ``Spec.lean``, the lake manifest, and prebuilt Mathlib. Only
 ``Claims.lean`` and ``Claims/**/*.lean`` are taken from the submission. They
-are scanned for forbidden constructs, built as the sandbox user with time and
-memory limits, and then a generated Lean file lists every theorem in a
-``Claims`` module with the axioms it depends on. A claim is verified when its
-name has a known prefix and its axioms are within the standard three.
+are scanned for forbidden constructs (in code only, not in comments or string
+literals), then built with time and memory limits as a dedicated build user,
+after every learner process has been stopped. The trusted files and the
+generated check file are owned by root and read-only to that user, which can
+write only the ``.lake`` build outputs. A generated Lean file then lists every
+theorem in a ``Claims`` module with the axioms it depends on. A claim is
+verified when its name has a known prefix and its axioms are within the
+standard three.
 """
 
 from __future__ import annotations
@@ -32,7 +36,9 @@ FORBIDDEN = re.compile(
     r"macro_rules|elab_rules|notation|infix|infixl|infixr|prefix|postfix)\b|\binitialize\b|"
     r"\bbuiltin_initialize\b|app_unexpander|\bdelab\b|\bdelaborator\b", re.MULTILINE)
 IMPORT = re.compile(r"^\s*import\s+(\S+)", re.MULTILINE)
-SOURCE_CHARS = 400_000
+# Published in /app/formal/README.md; the theory judge sees every accepted source in full.
+SOURCE_CHARS = 150_000
+OUTPUT_BYTES = 64 << 20
 CHECK_TEMPLATE = """import Lean
 import Claims
 
@@ -104,15 +110,96 @@ def claim_sources(app: Path) -> list[tuple[str, str]]:
     return [(str(p.relative_to(root)), p.read_text(encoding="utf-8", errors="replace")) for p in files]
 
 
+def _ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch in "_'!?" or ("\u2080" <= ch <= "\u209c") or ch in "\u1d62\u1d63\u1d64\u1d65\u2c7c"
+
+
+def code_only(text: str) -> str:
+    """``text`` with comments and string and character literals blanked out, as Lean's lexer reads them.
+
+    Block comments nest. Interpolated strings (``s!"…{e}…"`` and the like)
+    keep the code inside their braces. Raw strings ``r"…"`` and ``r#"…"#``
+    are blanked whole. Newlines are kept so line anchors still work.
+    Anything the lexer cannot classify stays as code, so a misread can only
+    add a false rejection, never hide code.
+    """
+    out: list[str] = []
+    i, n = 0, len(text)
+
+    def blank(segment: str) -> None:
+        out.append("".join("\n" if c == "\n" else " " for c in segment))
+
+    while i < n:
+        ch = text[i]
+        if text.startswith("--", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            blank(text[i:end])
+            i = end
+        elif text.startswith("/-", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/-", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("-/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(text[i:j])
+            i = j
+        elif ch == "r" and (i == 0 or not _ident_char(text[i - 1])) and re.match(r'r#*"', text[i:]):
+            hashes = len(re.match(r"r(#*)\"", text[i:]).group(1))
+            close = '"' + "#" * hashes
+            end = text.find(close, i + 2 + hashes)
+            end = n if end < 0 else end + len(close)
+            blank(text[i:end])
+            i = end
+        elif ch == '"':
+            interpolated = i > 0 and text[i - 1] == "!"
+            j, depth = i + 1, 0
+            out.append(" ")
+            while j < n:
+                c = text[j]
+                if depth == 0 and c == "\\":
+                    blank(text[j:j + 2])
+                    j += 2
+                    continue
+                if depth == 0 and c == '"':
+                    break
+                if interpolated and c == "{" and depth == 0:
+                    depth = 1
+                    out.append(" ")
+                elif interpolated and depth:
+                    depth += (c == "{") - (c == "}")
+                    out.append(" " if depth == 0 else c)
+                else:
+                    out.append("\n" if c == "\n" else " ")
+                j += 1
+            out.append(" ")
+            i = j + 1
+        elif ch == "'" and (i == 0 or not _ident_char(text[i - 1])):
+            match = re.match(r"'(\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'", text[i:])
+            if match:
+                blank(match.group(0))
+                i += len(match.group(0))
+            else:
+                out.append(ch)
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def scan(sources: list[tuple[str, str]]) -> list[str]:
-    """Forbidden constructs and imports in the submission's Lean files."""
+    """Forbidden constructs and imports in the code of the submission's Lean files."""
     problems = []
     total = sum(len(text) for _, text in sources)
     if total > SOURCE_CHARS:
-        problems.append(f"Claims sources are {total} characters; the limit is {SOURCE_CHARS}")
+        problems.append(f"Claims sources are {total} characters in total, comments included; "
+                        f"the limit is {SOURCE_CHARS}")
     for path, text in sources:
-        stripped = re.sub(r"/-.*?-/", " ", text, flags=re.DOTALL)
-        stripped = re.sub(r"--[^\n]*", " ", stripped)
+        stripped = code_only(text)
         for match in FORBIDDEN.finditer(stripped):
             problems.append(f"{path}: forbidden construct {match.group(0).strip()!r}")
         for module in IMPORT.findall(stripped):
@@ -122,7 +209,11 @@ def scan(sources: list[tuple[str, str]]) -> list[str]:
 
 
 def stage(template: Path, sources: list[tuple[str, str]], dest: Path) -> None:
-    """Build directory: trusted template files, the submission's Claims files, shared packages."""
+    """Build directory: trusted template files, the submission's Claims files, shared packages.
+
+    Everything is owned by the caller and read-only to others; ``prepare_build_user``
+    then hands only ``.lake`` to the build user.
+    """
     dest.mkdir(parents=True)
     for name in TEMPLATE_FILES:
         shutil.copy2(template / name, dest / name)
@@ -136,10 +227,32 @@ def stage(template: Path, sources: list[tuple[str, str]], dest: Path) -> None:
     (dest / ".lake" / "packages").symlink_to(template / ".lake" / "packages")
 
 
+def prepare_build_user(build: Path, user: str) -> None:
+    """Make ``build`` readable to ``user`` and only its ``.lake`` build outputs writable."""
+    for path in [build, *build.rglob("*")]:
+        if path.is_symlink():
+            continue
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    lake = build / ".lake"
+    shutil.chown(lake, user=user, group=pwd.getpwnam(user).pw_gid)
+    lake.chmod(0o755)
+
+
+def stop_processes(user: str | None) -> None:
+    """Kill every process of ``user`` (the learner sandbox) so none outlives the numerical checks."""
+    if user is not None and shutil.which("pkill"):
+        subprocess.run(["pkill", "-KILL", "-u", user], check=False, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+
+
 def _run(cmd: list[str], cwd: Path, user: str | None, elan_home: Path, seconds: float,
          memory: int) -> tuple[int | None, str]:
-    """Run a command as ``user`` with limits; return (exit code or None on time-out, output tail)."""
-    env = {"PATH": f"{elan_home}/bin:/usr/bin:/bin", "ELAN_HOME": str(elan_home), "HOME": str(cwd),
+    """Run a command as ``user`` with limits; return (exit code or None on time-out, full output).
+
+    The output is kept whole, up to ``OUTPUT_BYTES``, so structured records
+    are parsed before any diagnostic tail is cut.
+    """
+    env = {"PATH": f"{elan_home}/bin:/usr/bin:/bin", "ELAN_HOME": str(elan_home), "HOME": str(cwd / ".lake"),
            "LAKE_NO_CACHE": "1", "MATHLIB_NO_CACHE_ON_UPDATE": "1"}
     identity: dict[str, Any] = {}
     if user is not None:
@@ -155,7 +268,7 @@ def _run(cmd: list[str], cwd: Path, user: str | None, elan_home: Path, seconds: 
         os.killpg(process.pid, signal.SIGKILL)
         output, _ = process.communicate()
         code = None
-    return code, output.decode("utf-8", errors="replace")[-20_000:]
+    return code, output[-OUTPUT_BYTES:].decode("utf-8", errors="replace")
 
 
 def parse_claims(output: str, nonce: str) -> list[dict[str, Any]] | None:
@@ -190,8 +303,18 @@ def classify(raw: list[dict[str, Any]]) -> tuple[Claim, ...]:
 
 
 def check_formal(app: Path, template: Path, elan_home: Path, scratch: Path, user: str | None,
-                 build_seconds: float, memory_bytes: int) -> FormalResult:
+                 build_seconds: float, memory_bytes: int, sandbox_user: str | None = None) -> FormalResult:
     """Build the submission's claims against the trusted template and classify them.
+
+    Args:
+        app: Submitted workspace.
+        template: Trusted Lean project.
+        elan_home: Lean toolchain.
+        scratch: Directory for the build.
+        user: Dedicated build user, or ``None`` to build as the current user.
+        build_seconds: Time limit of ``lake build``.
+        memory_bytes: Address-space limit of the build.
+        sandbox_user: Learner sandbox user whose processes are stopped first.
 
     Candidate problems (absent project, forbidden constructs, failed build,
     time-out) are results, not errors.
@@ -202,14 +325,13 @@ def check_formal(app: Path, template: Path, elan_home: Path, scratch: Path, user
     problems = scan(sources)
     if problems:
         return FormalResult("rejected", "; ".join(problems)[:2000], sources=tuple(sources))
+    stop_processes(sandbox_user)
     build = scratch / ("formal-" + secrets.token_hex(12))
     stage(template, sources, build)
     nonce = "CLAIMS_" + secrets.token_hex(16)
     (build / "Check.lean").write_text(CHECK_TEMPLATE.replace("NONCE", nonce), encoding="utf-8")
     if user is not None:
-        for path in [build, *build.rglob("*")]:
-            if not path.is_symlink():
-                shutil.chown(path, user=user)
+        prepare_build_user(build, user)
     try:
         code, log = _run(["lake", "build", "Claims"], build, user, elan_home, build_seconds, memory_bytes)
         if code != 0:

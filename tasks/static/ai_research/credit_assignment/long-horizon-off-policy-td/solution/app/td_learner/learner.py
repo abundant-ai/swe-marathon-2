@@ -18,7 +18,9 @@ class Config:
     """One fixed configuration for every instance.
 
     Step sizes are divided by the squared feature norm seen in the first batch, so the same values
-    apply to one-hot, tile, random, and counterexample features.
+    apply to one-hot, tile, random, and counterexample features. The least-squares solve uses the
+    relative regularization ``eta / n`` after the n-th batch (``eta_schedule="vanishing"``), so its
+    bias vanishes; ``"fixed"`` keeps ``eta`` and exists for the ablation.
     """
 
     lam: float = 0.8
@@ -28,6 +30,7 @@ class Config:
     max_ls_dim: int = 2560
     eta: float = 1e-8
     refinements: int = 4
+    eta_schedule: str = "vanishing"
 
 
 class GTBLearner:
@@ -51,6 +54,7 @@ class GTBLearner:
             self.A = np.zeros((spec.feature_dim, spec.feature_dim))
             self.b = np.zeros(spec.feature_dim)
             self.steps = 0
+            self.batches = 0
 
     def q_values(self, feature_index: np.ndarray, feature_value: np.ndarray) -> np.ndarray:
         return np.einsum("...k,...k->...", self.theta[feature_index], feature_value)
@@ -66,6 +70,7 @@ class GTBLearner:
             self._episode(ep)
 
     def _least_squares(self, episodes: Sequence[Episode]) -> None:
+        self.batches += 1
         for ep in episodes:
             local = localize(ep.feature_index, ep.feature_value)
             if local.support.size == 0 or ep.actions.size == 0:
@@ -78,7 +83,8 @@ class GTBLearner:
             seen = np.flatnonzero(np.any(self.A != 0, axis=0) | np.any(self.A != 0, axis=1))
             A, b = self.A[np.ix_(seen, seen)] / self.steps, self.b[seen] / self.steps
             self.theta = np.zeros_like(self.theta)
-            self.theta[seen] = solve(A, b, self.config.eta, self.config.refinements)
+            eta = self.config.eta / self.batches if self.config.eta_schedule == "vanishing" else self.config.eta
+            self.theta[seen] = solve(A, b, eta, self.config.refinements)
 
     def _episode(self, ep: Episode) -> None:
         cfg = self.config
@@ -114,3 +120,9 @@ class GTBLearner:
 def make_learner(spec: EnvSpec, mode: str) -> GTBLearner:
     """Create a fresh learner for one environment instance."""
     return GTBLearner(spec, mode)
+
+
+def variant(**overrides: object):
+    """A factory for a learner with some ``Config`` fields changed, for ablations."""
+    config = Config(**overrides)  # type: ignore[arg-type]
+    return lambda spec, mode: GTBLearner(spec, mode, config)

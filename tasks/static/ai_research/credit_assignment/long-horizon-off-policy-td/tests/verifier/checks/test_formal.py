@@ -20,7 +20,8 @@ def test_formal(context: VerificationContext) -> CheckResult:
         raise EvaluationError("trusted Lean template is missing")
     limits = context.limits
     result = check_formal(context.app, context.formal_template, context.elan_home, context.scratch,
-                          context.sandbox_user, limits.formal_build_seconds, limits.formal_memory_bytes)
+                          context.formal_user, limits.formal_build_seconds, limits.formal_memory_bytes,
+                          sandbox_user=context.sandbox_user)
     metrics = {"claims": float(len(result.claims)), "verified": float(len(result.verified))}
     details = {"status": result.status, "claims": [c.record() for c in result.claims],
                "files": [path for path, _ in result.sources], "log_tail": result.log_tail,

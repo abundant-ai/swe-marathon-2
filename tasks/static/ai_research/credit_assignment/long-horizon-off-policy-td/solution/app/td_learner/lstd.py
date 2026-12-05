@@ -6,15 +6,15 @@ equal the forward-view sums A = sum_s phi_s z_s^T and b = sum_s phi_s y_s with
 z_s = u_s + c_{s+1} z_{s+1} and y_s = r_s + c_{s+1} y_{s+1}. The forward view costs O(k m) per
 step for k active features and m episode features, because phi_s is sparse.
 
-Solve. theta approximates the minimum-norm least-squares solution of A_n theta = -b_n for the
-per-step averages A_n, b_n by iterated Tikhonov regularization (see ``solve``). It converges to the
-tree-backup projected fixed point A theta = -b whenever A is nonsingular.
+Solve. theta solves A_n theta = -b_n for the per-step averages A_n, b_n by iterated Tikhonov
+regularization (see ``solve``) with a regularization weight that vanishes as batches accumulate, so
+the limit is the tree-backup projected fixed point A theta = -b exactly whenever A is nonsingular.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg import LinAlgError, cho_factor, cho_solve
 
 from .episode import LocalEpisode, expected_next
 
@@ -50,12 +50,17 @@ def solve(A: np.ndarray, b: np.ndarray, eta: float, refinements: int) -> np.ndar
     theta <- theta + G^{-1}(-A^T b - A^T A theta) shrinks the error along a singular direction with
     value sigma^2 by eta s / (sigma^2 + eta s). Well-determined directions become exact after a few
     refinements and poorly determined ones stay near zero, without the bias of a single ridge solve
-    and at the cost of one Cholesky factorization.
+    and at the cost of one Cholesky factorization. If the factorization fails because eta is below
+    what the numerically singular gram matrix allows, the minimum-norm least-squares solution is
+    returned instead.
     """
     gram = A.T @ A
     rhs = -A.T @ b
     s = float(np.mean(np.diag(gram))) or 1.0
-    factor = cho_factor(gram + eta * s * np.eye(gram.shape[0]), lower=True, check_finite=False)
+    try:
+        factor = cho_factor(gram + eta * s * np.eye(gram.shape[0]), lower=True, check_finite=False)
+    except LinAlgError:  # eta too small for a numerically singular gram: take the minimum-norm solution
+        return np.linalg.lstsq(A, -b, rcond=None)[0]
     theta = np.zeros_like(rhs)
     for _ in range(refinements):
         theta += cho_solve(factor, rhs - gram @ theta, check_finite=False)

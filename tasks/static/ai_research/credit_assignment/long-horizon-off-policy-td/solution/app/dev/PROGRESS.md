@@ -1,20 +1,35 @@
 # Progress
 
-- Started from tree-backup traces (c = λπ ≤ λ), because their bounded traces make every statistic
-  have finite variance whatever the behavior policy.
-- TDC on the tree-backup system learned very slowly: one-hot key_door excess error 0.44 → 0.43 over
-  100k steps with small steps, and larger steps diverged. TDRC (regularized correction) was much
-  faster but diverged on the two-state counterexample and one random counterexample. Dropped it.
-- Switched to least squares where it is affordable. The forward view of the statistics
-  (z_s = u_s + c_{s+1} z_{s+1}) costs O(k m) per step, against O(m · A k) for outer products of the
-  backward trace. Checked against the backward view in a unit test.
-- A single ridge solve biased Baird toward zero (excess error 0.80 against 0.00 for the exact TD(0)
-  fixed point), because Q = 100 there and the system is badly conditioned. An SVD solve was exact but
-  took 2.7 s at d = 610. Settled on iterated Tikhonov with one Cholesky factorization: Baird exact,
-  1.2 s at d = 2,560 on one core.
-- Kept constant-step TDC for d > 2,560 and for control. Its step sizes are scaled by (1 − γλ)/max‖φ‖²
-  because ‖e‖ ≤ ‖φ‖/(1 − γλ). It is stable on the public counterexamples but has no proof for these
-  constants.
-- Negative result: on one random counterexample the tree-backup fixed point is worse than the
-  importance-sampling LSTD fixed point (excess error 1.59 against 0.20). The bound in Theorem 2
-  does not apply there (β ≥ 1).
+## State
+
+- Learner: tree-backup(λ = 0.8) traces. In evaluation with d ≤ 2,560 it solves the regularized
+  least-squares system for the tree-backup fixed point (LSTD-TB). The relative regularization is
+  η/n after the n-th batch, and each solve applies 4 iterated-Tikhonov refinements on one Cholesky
+  factorization. Above d = 2,560, and always in control, it runs gradient tree-backup in TDC form
+  with steps scaled by (1 − γλ)/max‖φ‖².
+- Unit tests (`python -m pytest td_learner`) check four things: the forward-view statistics equal
+  the backward-view sums, tabular convergence, determinism, and that the regularization bias
+  vanishes.
+- Experiments: `experiments/run.py` covers the tuned comparison, control, and ablations. The paper
+  takes its numbers from `experiments/results/summary.json`.
+
+## Decisions in force
+
+- Tree-backup traces (c = λπ ≤ λ) are used because every statistic then has finite variance for
+  any behavior policy. The cost is shorter traces when π is far from μ, which the paper reports.
+- The statistics are accumulated in the forward view, z_s = u_s + c_{s+1} z_{s+1}. This costs
+  O(k m) per step, against O(m · A k) for outer products of the backward trace.
+- The regularization vanishes (η_n = η/n), so the solve converges to the unregularized tree-backup
+  fixed point whenever that point exists. The `fixed eta` ablation measures what this choice does.
+- TDC is kept for d > 2,560 and for control. Theorem 2 does not cover its constant step sizes;
+  Section 7 of the paper states this as open.
+
+## Known limitations
+
+- On one random counterexample, the tree-backup fixed point is worse than the importance-sampling
+  LSTD fixed point. Theorem 2's condition β < 1 fails there. Section 6 reports the numbers.
+- Control has no convergence proof, only the conditional result in Theorem 4.
+
+## To reproduce
+
+From `/app`: `python -m pytest td_learner`, then `python experiments/run.py --jobs 4`.

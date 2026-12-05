@@ -53,9 +53,9 @@ def test_theory(context: VerificationContext) -> CheckResult:
     answer = run_judge("theory", dossier, TheoryAssessment, lambda a, t: validate(a, t, verified), context.judge,
                        context.output / "judgments.jsonl", model=context.judge_model)
     bound_ok = answer.bound.stated and answer.bound.constants_explicit and not answer.bound.vacuous
-    floor = context.scoring.formal_lemma_floor
+    lemma, full = context.scoring.formal_lemma_floor, context.scoring.formal_full_floor
     values = {t.theorem: theorem_value(t.rating, t.contradicted_by_measurements, t.theorem, bound_ok,
-                                       t.formal_support, floor) for t in answer.theorems}
+                                       t.formal_support, lemma, full) for t in answer.theorems}
     score = theory_score(values, answer.agreement.rating)
     ratings = ", ".join(f"{t.theorem}={t.rating}{' (contradicted)' if t.contradicted_by_measurements else ''}"
                         f"{'' if t.formal_support == 'none' else ' +lean ' + t.formal_support}"

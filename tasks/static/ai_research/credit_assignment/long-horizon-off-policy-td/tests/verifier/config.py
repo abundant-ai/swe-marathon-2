@@ -32,16 +32,19 @@ def load_config(path: Path = CONFIG_PATH) -> tuple[ScoringConfig, Limits, JudgeS
         judge = JudgeSettings(**raw["judge"])
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise EvaluationError(f"invalid grading configuration: {exc}") from exc
-    numbers = [*scoring.weights.values(), scoring.parity_tolerance,
-               scoring.parity_floor, scoring.full_credit_log2, scoring.stability_factor,
+    numbers = [*scoring.weights.values(), scoring.parity_floor, scoring.full_credit_log2, scoring.stability_factor,
                scoring.stability_floor, scoring.tabular_threshold, scoring.control_min_gap,
-               limits.update_seconds_per_kstep, limits.slack, limits.min_call_seconds]
+               limits.update_seconds_per_kstep, limits.slack, limits.min_call_seconds,
+               limits.benchmark_seconds, limits.benchmark_slack, limits.unit_test_seconds]
     if not all(math.isfinite(x) and x >= 0 for x in numbers) or limits.workers < 1 \
             or scoring.adversarial_count < 0 or scoring.adversarial_budget < 1:
         raise EvaluationError("grading configuration has invalid values")
     if set(scoring.weights) != {"stability", "tabular", "accuracy", "control", "theory", "report"}:
         raise EvaluationError("scoring weights must cover stability, tabular, accuracy, control, theory, and report")
-    if not (0 <= scoring.formal_lemma_floor <= 1) or limits.formal_build_seconds <= 0 \
+    if not (2**30 <= limits.rss_bytes <= limits.memory_bytes) or limits.benchmark_slack < 1 \
+            or limits.benchmark_seconds <= 0 or limits.unit_test_seconds <= 0:
+        raise EvaluationError("resource limits have invalid values")
+    if not (0 <= scoring.formal_lemma_floor <= scoring.formal_full_floor <= 1) or limits.formal_build_seconds <= 0 \
             or limits.formal_memory_bytes < 2**30:
         raise EvaluationError("formal check settings have invalid values")
     if judge.request_retries < 0 or judge.repair_retries < 0 or judge.max_output_tokens < 1:

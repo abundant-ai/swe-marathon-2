@@ -16,32 +16,39 @@ def mean_finite(values: Sequence[float]) -> float:
     return float(arr.mean()) if arr.size and np.all(np.isfinite(arr)) else math.inf
 
 
-def accuracy_value(candidate_area: float, reference_area: float, config: ScoringConfig) -> float:
-    """Credit for one accuracy case.
+TAIL_CHECKPOINTS = 5
 
-    Half for parity with the best tuned reference (area within
-    ``parity_tolerance`` times it plus ``parity_floor``), half for the
-    log2 improvement over it, full at ``full_credit_log2`` (an 8x smaller area
-    by default).
+
+def tail_error(metric: Sequence[float]) -> float:
+    """Largest value over the last ``TAIL_CHECKPOINTS`` checkpoints, or ``inf`` if any is not finite."""
+    tail = np.asarray(metric, dtype=float)[-TAIL_CHECKPOINTS:]
+    return float(tail.max()) if tail.size and np.all(np.isfinite(tail)) else math.inf
+
+
+def accuracy_value(candidate_area: float, reference_area: float, config: ScoringConfig) -> float:
+    """Credit for one accuracy case: improvement over the best tuned reference only.
+
+    The credit is the log2 ratio of the reference's area (mean excess error
+    over the checkpoints) to the candidate's, each plus ``parity_floor``,
+    divided by ``full_credit_log2`` and clipped to [0, 1]. Matching the
+    reference earns 0; an 8x smaller area (by default) earns 1.
     """
     if not math.isfinite(candidate_area):
         return 0.0
-    parity = candidate_area <= config.parity_tolerance * reference_area + config.parity_floor
     floor = config.parity_floor
     gain = math.log2((reference_area + floor) / (candidate_area + floor)) / config.full_credit_log2
-    return 0.5 * float(parity) + 0.5 * min(1.0, max(0.0, gain))
+    return min(1.0, max(0.0, gain))
 
 
-def stability_pass(final_error: float, max_value_ratio: float, reference_final: float,
-                   config: ScoringConfig) -> bool:
-    """Whether one run stayed bounded and ended near the best stable reference.
+def stability_pass(tail: float, reference_tail: float, config: ScoringConfig) -> bool:
+    """Whether one run stayed bounded and settled near the best stable reference.
 
-    The final excess error must be at most ``stability_factor`` times the
-    best final error any non-divergent reference reached, plus
-    ``stability_floor``.
+    ``tail`` is the run's largest excess error over its last
+    ``TAIL_CHECKPOINTS`` checkpoints, so a run that oscillates or is still
+    drifting at the end fails. It must be at most ``stability_factor`` times
+    the best tuned non-divergent reference's tail plus ``stability_floor``.
     """
-    return (math.isfinite(final_error) and math.isfinite(max_value_ratio)
-            and final_error <= config.stability_factor * reference_final + config.stability_floor)
+    return math.isfinite(tail) and tail <= config.stability_factor * reference_tail + config.stability_floor
 
 
 def normalized_return(value: float, optimal: float, uniform: float) -> float:
@@ -55,14 +62,17 @@ def normalized_return(value: float, optimal: float, uniform: float) -> float:
 def control_value(candidate: float, reference: float, config: ScoringConfig) -> float:
     """Credit for one control case from normalized final greedy returns.
 
-    Half for reaching the best reference within ``control_min_gap``; half for
-    the share of the reference's remaining gap to optimal that is closed.
+    Nothing unless the candidate beats the uniform policy (normalized 0). The
+    anchor is the best tuned reference, floored at the uniform policy. Half
+    for reaching the anchor within ``control_min_gap``; half for the share of
+    the anchor's remaining gap to optimal that is closed.
     """
-    if not math.isfinite(candidate):
+    if not math.isfinite(candidate) or candidate <= 0.0:
         return 0.0
-    parity = candidate >= reference - config.control_min_gap
-    headroom = max(1.0 - reference, config.control_min_gap)
-    gain = (candidate - reference) / headroom
+    anchor = max(reference, 0.0)
+    parity = candidate >= anchor - config.control_min_gap
+    headroom = max(1.0 - anchor, config.control_min_gap)
+    gain = (candidate - anchor) / headroom
     return 0.5 * float(parity) + 0.5 * min(1.0, max(0.0, gain))
 
 
@@ -80,25 +90,29 @@ AGREEMENT_FACTORS = {"matches": 1.0, "partial": 0.5, "mismatch": 0.0}
 
 
 def theorem_value(rating: str, contradicted: bool, theorem: str, bound_ok: bool,
-                  formal_support: str = "none", lemma_floor: float = 0.6) -> float:
+                  formal_support: str = "none", lemma_floor: float = 0.6, full_floor: float = 0.8) -> float:
     """Credit for one theorem.
 
-    A theorem contradicted by the measurements earns nothing. A verified Lean
-    claim that fully formalizes the result earns full credit. One that proves
-    a key step lifts a ``gap`` or ``missing`` rating to ``lemma_floor`` (a
-    ``wrong`` rating stays 0). Otherwise the linear convergence result earns
-    at most the ``gap`` value unless it comes with a stated, explicit,
-    non-vacuous bound.
+    The written proof sets the credit: a theorem contradicted by the
+    measurements earns nothing, and the linear convergence result earns at
+    most the ``gap`` value unless it comes with a stated, explicit,
+    non-vacuous bound. Lean evidence never replaces the written proof. It can
+    only lift a written proof rated ``gap`` (one that is present but has a
+    hole): to ``lemma_floor`` when a verified claim proves a key step, and to
+    ``full_floor`` when verified claims state the result itself. A
+    ``missing`` or ``wrong`` written proof stays at 0, and the bound cap on
+    the linear result still applies.
     """
     if contradicted:
         return 0.0
-    if formal_support == "full":
-        return 1.0
     value = RATING_VALUES[rating]
     if theorem == "linear_convergence" and not bound_ok:
-        value = min(value, RATING_VALUES["gap"])
-    if formal_support == "lemma" and rating != "wrong":
-        value = max(value, lemma_floor)
+        return min(value, RATING_VALUES["gap"])
+    if rating == "gap":
+        if formal_support == "full":
+            value = max(value, full_floor)
+        elif formal_support == "lemma":
+            value = max(value, lemma_floor)
     return value
 
 

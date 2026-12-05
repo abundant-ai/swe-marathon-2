@@ -163,6 +163,42 @@ def test_report_score(tmp_path: Path) -> None:
     assert calls[0] == 1 and result.metrics["score"] == pytest.approx(2 / 16)
 
 
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+
+
+def test_report_judge_sees_scripts_results_and_figures(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    (app / "experiments" / "run.py").write_text("print(compare(['retrace', 'mine'], seeds=5))\n")
+    (app / "experiments" / "results.json").write_text('{"mine": 0.12}\n')
+    (app / "report" / "figures").mkdir()
+    (app / "report" / "figures" / "curve.png").write_bytes(PNG)
+    (app / "report" / "figures" / "curve.pdf").write_bytes(b"%PDF")
+    (app / "report" / "figures" / "bars.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>retrace 0.4</text></svg>')
+    seen: list = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.extend(part for m in messages for part in getattr(m, "parts", []))
+        answer = {"criteria": [{"criterion": c, "score": 2 if c == "reproducibility" else 0,
+                                "citations": [{"source": "experiments/run.py", "quote": "print(compare(['retrace', 'mine'], seeds=5))"}]
+                                if c == "reproducibility" else [], "explanation": "e"} for c in REPORT_CRITERIA],
+                  "claimed_items": [1], "instructions_in_submission": False, "summary": "s"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, json.dumps(answer))])
+
+    result = report_check(context(app, tmp_path / "out", FunctionModel(respond)))
+    assert result.metrics["score"] == pytest.approx(2 / 16)
+    prompt = next(p for p in seen if getattr(p, "part_kind", "") == "user-prompt").content
+    assert any(getattr(item, "media_type", None) == "image/png" for item in prompt)
+    text = prompt[0]
+    assert '<document path="experiments/run.py">' in text and '<document path="experiments/results.json">' in text
+    assert text.index('<document path="experiments/run.py">') < text.index('<document path="experiments/results.json">')
+    assert "curve.pdf is not a PNG" in text and '<document path="report/figures/bars.svg">' in text
+    record = json.loads((tmp_path / "out" / "judgments.jsonl").read_text().splitlines()[-1])
+    assert record["max_output_tokens"] == JUDGE.max_output_tokens and "request_timeout_sec" in record
+    assert "report/figures/curve.png" in record["evidence"]["figures"]
+    assert "served_model" in record
+
+
 def test_missing_credential_is_an_evaluation_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     dossier = theory_dossier(make_app(tmp_path), {})
@@ -186,7 +222,7 @@ def test_formal_support_lifts_scores_and_is_validated(tmp_path: Path) -> None:
     model, calls = scripted(theory_answer(support=bogus), theory_answer(support=support))
     result = theory_check(context(app, tmp_path / "out", model, done))
     assert calls[0] == 2
-    expected = 0.20 * 1.0 + 0.35 * 0.4 + 0.25 * SCORING.formal_lemma_floor + 0.20 * 1.0
+    expected = 0.20 * 1.0 + 0.35 * 0.4 + 0.25 * SCORING.formal_lemma_floor + 0.20 * SCORING.formal_full_floor
     assert result.metrics["score"] == pytest.approx(expected)
 
 
@@ -204,10 +240,13 @@ def test_scoring_caps() -> None:
     assert theory_score(full, "matches") == pytest.approx(1.0)
     assert theory_score(full, "partial") == pytest.approx(0.5)
     assert theory_score(full, "mismatch") == 0.0
-    assert theorem_value("gap", False, "linear_convergence", False, "full", 0.6) == 1.0
-    assert theorem_value("missing", False, "credit_assignment", True, "lemma", 0.6) == pytest.approx(0.6)
-    assert theorem_value("wrong", False, "control", True, "lemma", 0.6) == 0.0
-    assert theorem_value("complete", True, "control", True, "full", 0.6) == 0.0
+    # Lean evidence lifts only a written proof rated gap, and never past the linear bound cap.
+    assert theorem_value("gap", False, "linear_convergence", False, "full", 0.6, 0.8) == pytest.approx(0.4)
+    assert theorem_value("gap", False, "linear_convergence", True, "full", 0.6, 0.8) == pytest.approx(0.8)
+    assert theorem_value("gap", False, "credit_assignment", True, "lemma", 0.6, 0.8) == pytest.approx(0.6)
+    assert theorem_value("missing", False, "credit_assignment", True, "full", 0.6, 0.8) == 0.0
+    assert theorem_value("wrong", False, "control", True, "lemma", 0.6, 0.8) == 0.0
+    assert theorem_value("complete", True, "control", True, "full", 0.6, 0.8) == 0.0
 
 
 def test_trace_name_uses_repository_convention() -> None:

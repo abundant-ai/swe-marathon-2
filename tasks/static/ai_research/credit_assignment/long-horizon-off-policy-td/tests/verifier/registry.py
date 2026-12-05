@@ -16,6 +16,7 @@ CHECKS: tuple[RegisteredCheck, ...] = (
     RegisteredCheck("contract", test_contract, (), mandatory=True),
     RegisteredCheck("stability", test_stability, ("contract",)),
     RegisteredCheck("tabular", test_tabular, ("contract",)),
+    # Accuracy credit is scaled by the stability score, so stability runs first.
     RegisteredCheck("accuracy", test_accuracy, ("contract",)),
     RegisteredCheck("control", test_control, ("contract",)),
     RegisteredCheck("formal", test_formal, ("contract",)),

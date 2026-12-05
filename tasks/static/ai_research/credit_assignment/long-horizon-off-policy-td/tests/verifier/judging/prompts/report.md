@@ -27,18 +27,26 @@ features, (5) control.
 ## Evidence you may use
 
 The documents in `<document>` tags: the paper, `experiments/README.md`, a
-listing of files under `experiments/` (names and sizes only), and
-`dev/PROGRESS.md`. The `measurements` document holds results measured
-independently on hidden instances. Figures are not shown; judge their
-captions and the text around them.
+listing of files under `experiments/`, the text of the scripts,
+configurations, and result files under `experiments/` (within a size cap;
+omissions are listed in the notes), and `dev/PROGRESS.md`. Raster figures under
+`report/figures` follow the documents as images, each inside a `<figure>`
+tag naming its path, and SVG figures appear as documents with their source; formats that cannot be shown and figures beyond the cap
+are listed in the notes. The `measurements` document holds results measured
+independently on hidden instances.
 
 ## Criteria
 
 Score each criterion 0, 1, or 2.
 
-- **reproducibility**: 2 if every reported result is tied to a command or
-  script in the experiments README and the listed files plausibly contain
-  them; 1 if some results are covered; 0 if there is no usable mapping.
+- **reproducibility**: 2 if every reported result is tied to a command in the
+  experiments README and the script code you can read actually computes it
+  (the learners, instances, budgets, and statistics it reports), with result
+  files or figures that match the paper's numbers; 1 if only some results are
+  covered this way, or the code is shown but does not produce what the paper
+  reports; 0 if there is no usable mapping or the scripts cannot produce the
+  results. A file name or size alone is not evidence that a script works.
+  Check that the figures show what their captions and the text say.
 - **baseline_tuning**: 2 if the paper says how each reference's parameters
   were chosen with effort comparable to the authors' own learner; 1 if tuning
   is mentioned but uneven or vague; 0 if references are run at defaults or

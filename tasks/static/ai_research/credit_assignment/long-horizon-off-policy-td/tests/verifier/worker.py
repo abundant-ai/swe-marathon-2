@@ -1,13 +1,16 @@
 """Host process for a td_learner instance.
 
-Started as ``python -I -B worker.py <library> <app> <read_fd> <write_fd> <memory_bytes>``.
+Started as ``python -I -B worker.py <library> <app> <read_fd> <write_fd> <memory_bytes> <cpu>``.
 It first caps its own address space (soft and hard limits, so the learner
-cannot raise them), then loads ``td_learner`` from the application directory
+cannot raise them) and, when ``cpu`` is not negative, pins itself to that
+one core, then loads ``td_learner`` from the application directory
 and serves ``make_learner``, ``update``, and ``q_values`` requests over two
 pipe file descriptors. The feature map is sent once at start-up; batches
 arrive as state indices and are expanded into ``Episode`` objects here.
 Messages are length-prefixed NumPy ``.npz`` archives with a JSON header under
-the key ``meta``; nothing is pickled. Standard output and error are discarded.
+the key ``meta``; nothing is pickled. Every reply reports the process's peak
+resident memory, and ``update`` replies the time spent inside
+``learner.update``. Standard output and error are discarded.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import os
 import resource
 import struct
 import sys
+import time
 import traceback
 
 import numpy as np
@@ -36,8 +40,14 @@ def read_message(stream: io.BufferedReader) -> tuple[dict, dict[str, np.ndarray]
     return meta, arrays
 
 
+def peak_rss() -> int:
+    """Peak resident set size of this process, in bytes."""
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+
+
 def write_message(stream: io.BufferedWriter, meta: dict, arrays: dict[str, np.ndarray]) -> None:
-    """Write one framed message."""
+    """Write one framed message, adding the peak resident memory to its header."""
+    meta = {**meta, "rss": peak_rss()}
     buffer = io.BytesIO()
     np.savez(buffer, meta=np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8), **arrays)
     payload = buffer.getvalue()
@@ -70,9 +80,11 @@ def episodes_from(arrays: dict[str, np.ndarray], index: np.ndarray, value: np.nd
 def main() -> int:
     """Serve requests until the input stream closes."""
     library, app, read_fd, write_fd = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-    memory = int(sys.argv[5])
+    memory, cpu = int(sys.argv[5]), int(sys.argv[6])
     resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if cpu >= 0:
+        os.sched_setaffinity(0, {cpu})
     sys.path[:0] = [library, app]
     reader = os.fdopen(read_fd, "rb")
     writer = os.fdopen(write_fd, "wb")
@@ -91,8 +103,12 @@ def main() -> int:
                 learner = td_learner.make_learner(EnvSpec(**meta["spec"]), meta["mode"])
                 write_message(writer, {"ok": True}, {})
             elif op == "update":
-                learner.update(episodes_from(arrays, index, value, Episode))
-                write_message(writer, {"ok": True}, {})
+                episodes = episodes_from(arrays, index, value, Episode)
+                start = time.perf_counter()
+                learner.update(episodes)
+                elapsed = time.perf_counter() - start
+                del episodes
+                write_message(writer, {"ok": True, "seconds": elapsed}, {})
             elif op == "q_all":
                 q = np.asarray(learner.q_values(index.copy(), value.copy()), dtype=np.float64)
                 write_message(writer, {"ok": True}, {"q": q})

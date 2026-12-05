@@ -66,6 +66,9 @@ def stage(dest: Path) -> list[str]:
     (tests / "runtime").mkdir()
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copy2(ROOT / "verifier-env" / name, tests / "runtime" / name)
+    (tests / "learner-env").mkdir()
+    for name in ("pyproject.toml", "uv.lock"):
+        shutil.copy2(ROOT / "environment" / name, tests / "learner-env" / name)
     shutil.copytree(ROOT / "common" / "credit_lab", tests / "credit_lab", ignore=IGNORE)
     shutil.copytree(ROOT / "common" / "formal", tests / "formal", ignore=IGNORE)
     (tests / ".dockerignore").write_text(DOCKERIGNORE)

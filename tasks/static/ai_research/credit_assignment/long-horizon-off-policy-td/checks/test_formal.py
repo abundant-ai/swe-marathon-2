@@ -20,11 +20,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests")]
 
 from verifier.formal import (
+    SOURCE_CHARS,
     TEMPLATE_FILES,
     check_formal,
     claim_sources,
     classify,
+    code_only,
     parse_claims,
+    prepare_build_user,
     scan,
     stage,
 )
@@ -68,7 +71,32 @@ def test_scan_rejects_forbidden_constructs_but_not_comments(tmp_path: Path) -> N
                  "@[app_unexpander CreditLab.bellman] def u : Lean.PrettyPrinter.Unexpander := fun _ => throw ()",
                  "infixl:65 \" +++ \" => HAdd.hAdd", "local notation \"Q\" => True"]:
         assert scan([("Claims.lean", line + "\n")]), line
-    assert scan([("Claims.lean", "x" * 400_001)])
+    assert scan([("Claims.lean", "x" * (SOURCE_CHARS + 1))])
+    assert not scan([("Claims.lean", "-- " + "x" * (SOURCE_CHARS - 10))])
+
+
+def test_scan_ignores_strings_but_not_code_around_them() -> None:
+    ok = ['def diagnostic : String := "unsafe"\n', 'def c : Char := \'"\'\ntheorem tabular_x : True := trivial\n',
+          'def r : String := r#"#eval "notation" "#\n', "def x' : Nat := 1\ndef y := x'\n",
+          "/- outer /- nested -/ still comment unsafe -/\ndef z := 1\n", 'def e := "a\\"#eval"\n']
+    for text in ok:
+        assert scan([("Claims.lean", text)]) == [], text
+    bad = ['def c : Char := \'"\'\nunsafe def f : Nat := 1\n', 'def s := "x"\n#eval 1\n',
+           's!"{(unsafeBaseIO (pure 1))} unsafe"\nunsafe def g := 1\n',
+           "/- a /- b -/ -/ unsafe def h := 1\n", 'def q := "open"\nlocal notation "Q" => True\n',
+           "def x'' := 1\nunsafe def k := 1\n"]
+    for text in bad:
+        assert scan([("Claims.lean", text)]), text
+    assert code_only('a "b\nc" d').count("\n") == 1
+
+
+def test_claim_records_are_parsed_before_any_cut() -> None:
+    nonce = "CLAIMS_long"
+    raw = [{"name": f"Claims.helper_{i}", "module": "Claims", "axioms": [], "statement": "s" * 500}
+           for i in range(60)]
+    line = f"{nonce} {json.dumps(raw)}"
+    assert len(line) > 20_000
+    assert parse_claims("warning: x\n" * 5000 + line + "\n", nonce) == raw
 
 
 def test_stage_uses_trusted_template_files(tmp_path: Path) -> None:
@@ -81,6 +109,10 @@ def test_stage_uses_trusted_template_files(tmp_path: Path) -> None:
     assert (dest / "Spec.lean").read_text() == "trusted Spec.lean"
     assert (dest / "Claims" / "Sub.lean").read_text() == "s"
     assert (dest / ".lake" / "packages").resolve() == (template / ".lake" / "packages").resolve()
+    if os.geteuid() == 0:
+        prepare_build_user(dest, "nobody")
+        assert (dest / ".lake").owner() == "nobody" and (dest / "Spec.lean").owner() == "root"
+        assert (dest / "Spec.lean").stat().st_mode & 0o022 == 0 and (dest / "Claims").owner() == "root"
     only_root = tmp_path / "build-root"
     stage(template, [("Claims.lean", "c")], only_root)
     assert (only_root / "Claims").is_dir()

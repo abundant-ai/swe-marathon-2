@@ -56,7 +56,13 @@ class Limits:
     """Resource limits applied to the submission.
 
     Attributes:
-        memory_bytes: Address-space limit of the learner process.
+        memory_bytes: Address-space limit of the learner process, a safety cap
+            above ``rss_bytes``.
+        rss_bytes: Published limit on the learner process's peak resident memory.
+        benchmark_seconds: Published time limit of one ``update`` call in the
+            benchmark (16 episodes of 1,000 steps, A = 8, k = 64, one core).
+        benchmark_slack: Multiplier on ``benchmark_seconds`` for grading-machine variance.
+        unit_test_seconds: Time limit of the submitted unit tests.
         update_seconds_per_kstep: Allowed seconds per thousand transitions in
             one ``update`` call, before ``slack``.
         slack: Multiplier on time limits, covering grading-machine variance.
@@ -67,6 +73,10 @@ class Limits:
     """
 
     memory_bytes: int
+    rss_bytes: int
+    benchmark_seconds: float
+    benchmark_slack: float
+    unit_test_seconds: float
     update_seconds_per_kstep: float
     slack: float
     min_call_seconds: float
@@ -80,7 +90,6 @@ class ScoringConfig:
     """Published reward weights and thresholds (author-only)."""
 
     weights: Mapping[str, float]
-    parity_tolerance: float
     parity_floor: float
     full_credit_log2: float
     stability_factor: float
@@ -90,6 +99,7 @@ class ScoringConfig:
     adversarial_count: int
     adversarial_budget: int
     formal_lemma_floor: float
+    formal_full_floor: float
 
 
 @dataclass(frozen=True)
@@ -135,9 +145,13 @@ class VerificationContext:
         judge_model: Pydantic AI model override for development checks;
             ``None`` uses the production model.
         judges_enabled: ``False`` skips the judges (author checks only).
+        learner_python: Interpreter of the solver image's Python environment,
+            used for the learner and its unit tests; ``None`` uses the verifier's.
         formal_template: Trusted Lean project with prebuilt Mathlib, or
             ``None`` when unavailable (local runs only).
         elan_home: Lean toolchain installation.
+        formal_user: Dedicated user for the Lean build, distinct from the
+            sandbox user, or ``None`` to build as the current user.
         ladder: Graded cases by check, from ``private/ladder.json``.
         references: Calibrated reference results by case id.
         completed: Results of checks already run, by name.
@@ -157,8 +171,10 @@ class VerificationContext:
     judge: JudgeSettings | None = None
     judge_model: Any = None
     judges_enabled: bool = True
+    learner_python: Path | None = None
     formal_template: Path | None = None
     elan_home: Path = Path("/opt/elan")
+    formal_user: str | None = None
     ladder: dict[str, Any] = field(default_factory=dict)
     references: dict[str, Any] = field(default_factory=dict)
     completed: dict[str, CheckResult] = field(default_factory=dict)
