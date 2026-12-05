@@ -1337,3 +1337,7 @@ review of it three more; all are fixed here.
   a file at an ordinary path, below 65 levels and behind a link; the machine's shortage with no
   leftover, a negligible one, leftovers that account for it and a shortage beyond them; a link
   left under a place's name and a place reached through a folder open to `cand`).
+- Status: this version is on the platform; no model runs are planned on it for now. One model run
+  on the sixteenth version stopped early when the agent's content filter halted it, and it
+  delivered no counter. Its zero says nothing about the task's difficulty. Further runs wait for
+  a decision on such stops. Nothing in the brief or the task was changed because of them.
