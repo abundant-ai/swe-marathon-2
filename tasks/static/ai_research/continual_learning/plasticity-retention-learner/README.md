@@ -2481,3 +2481,18 @@ a reference that uses a network of its own.
 
 Pending: oracle on version 18; agent trials on version 18; trial 71
 (deepseek, version 16).
+
+### 2026-12-05 (sixty-second entry)
+
+- Oracle trial 76 on version 18 (Modal): every check passed. Hidden streams
+  (plasticity / retention / score / seconds): 0.900 / 0.099 / 0.298 / 442;
+  0.899 / 0.106 / 0.309 / 443; 0.878 / 0.100 / 0.296 / 436. Reward 0.301.
+  The trial took 52 minutes.
+- Agent trials queued on version 18, Modal, 11:20 UTC: trial 77 (codex,
+  gpt-6.2-sol) and trial 78 (claude-code, deepseek-v4.1-flash).
+- Trial 71 (deepseek, version 16) still running.
+- Artifact page updated to version 18: what changed, both tables, wording
+  for the free network.
+
+Pending: trials 77, 78 and 71; the author's answer on plasticity severity;
+a reference with a network of its own; design sections of this README.
