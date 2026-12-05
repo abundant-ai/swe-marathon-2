@@ -32,10 +32,10 @@ MEMORY_REASONING: Final = "medium"
 MEMORY_PARALLEL_REQUESTS: Final = 8
 """complete() requests answered at once within one recall or observe. More can
 be made from other threads; they wait their turn."""
-MEMORY_REQUEST_SECONDS: Final = 120
+MEMORY_REQUEST_SECONDS: Final = 90
 """Seconds one attempt at a complete() request may take before it is tried again."""
-MEMORY_REQUEST_ATTEMPTS: Final = 3
-"""Attempts made at one complete() request: the first and two retries."""
+MEMORY_REQUEST_ATTEMPTS: Final = 2
+"""Attempts made at one complete() request: the first and one retry."""
 
 
 class Record(BaseModel):

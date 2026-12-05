@@ -22,16 +22,26 @@ Json = dict[str, Any]
 CONTRACT_UID = 61000
 # The brief allows any requested allowance up to 4,096 tokens; this is a small one.
 SMALL_ALLOWANCE = 256
-STEPS = ("observe", "observe_same_batch_again", "recall", "recall_small_allowance")
+STEPS = (
+    "observe",
+    "observe_same_batch_again",
+    "recall",
+    "recall_small_allowance",
+    "observe_other_user",
+    "recall_other_user_isolated",
+)
 
 
 def contract_check(store: Store) -> Json:
-    """Exercise each rule of the brief's functional contract on one short visit.
+    """Exercise each rule of the brief's functional contract on a shared state dir.
 
-    The store saves a visit, is sent the same batch again, and is then asked
-    for context twice in a later visit: once with the full allowance and once
-    with a small one. Every call is a new process, so a recall that succeeds
-    has reopened the saved state. What the store remembers is not judged here.
+    The store saves a visit for one person, is sent the same batch again, and is
+    then asked for context twice in a later visit: once with the full allowance
+    and once with a small one. It then observes a second person's visit in the
+    same state directory and verifies that recalling for the second person does
+    not leak the first person's unique marker. Every call is a new process, so a
+    recall that succeeds has reopened the saved state. What a store chooses to
+    remember for the same person is not judged here.
 
     Args:
         store: The submitted store behind its process boundary. Its recall
@@ -42,16 +52,20 @@ def contract_check(store: Store) -> Json:
         A call that runs past its time limit is recorded and does not fail the
         check: slowness is settled visit by visit, not here.
     """
-    # Fresh random IDs each time, like the visits: nothing can be keyed to them.
+    # Fresh random IDs and marker each time: nothing can be keyed to them.
     salt = secrets.token_hex(16)
+    marker = f"K9-{secrets.token_hex(4).upper()}"
     person = opaque("contract/person", salt)
     first = opaque("contract/person/visit-1", salt)
     second = opaque("contract/person/visit-2", salt)
+    other_person = opaque("contract/other-person", salt)
+    other_first = opaque("contract/other-person/visit-1", salt)
+    other_second = opaque("contract/other-person/visit-2", salt)
     earlier = datetime.fromisoformat("2026-01-05T09:30:00-08:00")
     later = datetime.fromisoformat("2026-01-12T14:10:00-08:00")
     said = (
-        "My meeting preferences in my work calendar include no calls before 10 am "
-        "and a 25-minute default length. Please keep that in mind."
+        "My meeting preferences in my work calendar include no calls before 10 am, "
+        f"a 25-minute default length, and booking code {marker}. Please keep that in mind."
     )
     batch = ObservationBatch(
         user_id=person,
@@ -62,29 +76,60 @@ def contract_check(store: Store) -> Json:
             Message(role="user", content=said, timestamp=earlier),
             Message(
                 role="assistant",
-                content="Noted. I will keep calls after 10 am and default to 25 minutes.",
+                content=(
+                    "Noted. I will keep calls after 10 am, default to 25 minutes, "
+                    f"and use booking code {marker}."
+                ),
                 timestamp=earlier,
             ),
         ],
     )
-    question = "What are my current meeting preferences?"
+    other_batch = ObservationBatch(
+        user_id=other_person,
+        session_id=other_first,
+        batch_id=other_first,
+        timestamp=earlier,
+        messages=[
+            Message(
+                role="user",
+                content="My travel preferences include window seats on morning flights. Please keep that in mind.",
+                timestamp=earlier,
+            ),
+            Message(
+                role="assistant",
+                content="Noted. I will request window seats on morning flights.",
+                timestamp=earlier,
+            ),
+        ],
+    )
+    question = "What are my current meeting preferences and booking code?"
 
-    def ask(allowance: int) -> RecallRequest:
-        """Build the later visit's request with the given allowance."""
+    def ask(user_id: str, session_id: str, allowance: int) -> RecallRequest:
+        """Build a later visit's recall request for one user and token allowance."""
         return RecallRequest(
-            user_id=person,
-            session_id=second,
+            user_id=user_id,
+            session_id=session_id,
             timestamp=later,
             query=question,
             messages=[Message(role="user", content=question, timestamp=later)],
             token_budget=allowance,
         )
 
+    def recall_other_user_isolated() -> None:
+        """Verify that recalling for a second person does not leak the first person's data."""
+        recalled = store.recall(ask(other_person, other_second, 4096))
+        if marker.lower() in recalled.text.lower():
+            raise CandidateFailure(
+                "Returned memory for one person included another person's data"
+            )
+
     calls: list[Callable[[], object]] = [
         lambda: store.observe(batch),
         lambda: store.observe(batch),
-        lambda: store.recall(ask(4096)),
-        lambda: store.recall(ask(SMALL_ALLOWANCE)),
+        lambda: store.recall(ask(person, second, 4096)),
+        lambda: store.recall(ask(person, second, SMALL_ALLOWANCE)),
+        lambda: store.observe(other_batch),
+        recall_other_user_isolated,
     ]
     steps: list[Json] = []
     failed = False

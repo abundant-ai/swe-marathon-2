@@ -11,28 +11,52 @@ from verifier.checks.support import passed, require
 from verifier.contracts import CheckResult, VerificationContext
 
 __test__ = False
+TOP_K = 5
+
+
+def ordered_corpus(
+    documents: list[dict[str, str]], target_ids: set[str]
+) -> list[dict[str, str]]:
+    """Place target documents away from both ends so unranked dumps miss top-k.
+
+    Deterministic across retrieval modes: distractors fill the first and last
+    positions, and supporting documents sit in the middle of the 20-document
+    fixture so neither forward nor reverse ingestion order puts them in top-k.
+
+    Args:
+        documents: Reviewed fixture corpus records.
+        target_ids: Supporting document IDs referenced by the test cases.
+
+    Returns:
+        A reordered copy of ``documents`` containing the exact same records.
+    """
+    targets = [row for row in documents if row["doc_id"] in target_ids]
+    distractors = [row for row in documents if row["doc_id"] not in target_ids]
+    split = len(distractors) // 2
+    return [*distractors[:split], *targets, *distractors[split:]]
 
 
 def check_retrieval_behavior(
     context: VerificationContext, method: Literal["bm25", "embed", "hybrid"]
 ) -> CheckResult:
-    """Retrieve the reviewed supporting document from a corpus with close distractors.
+    """Retrieve the reviewed supporting document in top-k from a corpus with distractors.
 
     Args:
         context: Submitted application and isolated scratch inputs.
         method: Public retrieval method to exercise.
 
     Returns:
-        A passing contract check only when every query returns a passage from its
-        supporting document. Quotes are not compared with the source text. This
-        does not prescribe an algorithm.
+        A passing contract check only when every query ranks a passage from its
+        supporting document within ``TOP_K``. Quotes are not compared with the
+        source text. This does not prescribe an algorithm.
 
     Raises:
         CandidateFailure: A method returns no passages, an unknown document, an
-            empty quote, or misses the supporting document.
+            empty quote, or fails to rank the supporting document within top-k.
     """
     data = json.loads((Path(__file__).parent / "data/retrieval.json").read_text())
-    documents = data["documents"]
+    target_ids = {case["doc_id"] for case in data["cases"]}
+    documents = ordered_corpus(data["documents"], target_ids)
     context.app.clear_state()
     corpus = context.app.write_json(f"{method}-behavior-corpus.json", documents)
     context.app.cli("ingest", "--path", str(corpus), "--refresh")
@@ -56,14 +80,15 @@ def check_retrieval_behavior(
             )
             validate_citations(result["passages"], sources, required=True)
             # Quotes need not copy the source exactly, so relevance is judged
-            # by document: the reviewed supporting document must be returned.
+            # by document within the top-k ranked passages.
+            top_passages = result["passages"][:TOP_K]
             require(
-                any(row["doc_id"] == case["doc_id"] for row in result["passages"]),
-                f"{method}/{case['id']}/{field}: missing supporting evidence",
+                any(row["doc_id"] == case["doc_id"] for row in top_passages),
+                f"{method}/{case['id']}/{field}: missing supporting evidence in top {TOP_K}",
             )
     return passed(
         f"retrieval_{method}_behavior",
-        f"{method} retrieved the supporting document for {len(data['cases']) * len(fields)} reviewed queries",
+        f"{method} ranked the supporting document in top {TOP_K} for {len(data['cases']) * len(fields)} reviewed queries",
     )
 
 

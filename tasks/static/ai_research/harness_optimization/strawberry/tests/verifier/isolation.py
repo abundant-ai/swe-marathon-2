@@ -9,26 +9,21 @@ from pathlib import Path
 
 from sessions.visits import CandidateFailure
 
-# The development record under /app/strawberry/dev/ (RECORD_FOLDER) is the
-# solver's own notes and test data. The store does not run from it, so it
-# never enters the jail.
-from verifier.reward_rule import RECORD_FOLDER
-
 
 def provision(code: Path, jail: Path) -> list[str]:
     """Copy regular submitted files into a root-owned read-only application directory.
 
     Links and special files are left out, never followed or opened: a link could
     point at private files this privileged process can read, and a named pipe
-    would block it. Leaving one out does not fail the submission. The top-level
-    dev/ folder is left out whole.
+    would block it. Leaving one out does not fail the submission. Regular files
+    stay read-only to the worker (0o444), preserving execute permission (0o555)
+    for executable scripts.
 
     Args:
         code: Restored Harbor submission package.
         jail: Dedicated filesystem that contains only the worker interpreter and SDK.
     Returns:
-        Paths left out, relative to the package: "dev" when that folder exists,
-        then each link or special file found elsewhere.
+        Paths left out, relative to the package: each link or special file found.
     Raises:
         CandidateFailure: The package or its memory.py is missing, or is a link.
     """
@@ -46,9 +41,6 @@ def provision(code: Path, jail: Path) -> list[str]:
     # os.walk lists a linked folder among the folder names but does not enter it.
     for folder, names, files in os.walk(code):
         here = Path(folder)
-        if here == code and RECORD_FOLDER in names:
-            names.remove(RECORD_FOLDER)
-            skipped.append(RECORD_FOLDER)
         for name in sorted(names):
             if (here / name).is_symlink():
                 names.remove(name)
@@ -59,12 +51,13 @@ def provision(code: Path, jail: Path) -> list[str]:
             item.chmod(0o755)
         for name in sorted(files):
             path = here / name
-            if not stat.S_ISREG(path.lstat().st_mode):
+            mode = path.lstat().st_mode
+            if not stat.S_ISREG(mode):
                 skipped.append(str(path.relative_to(code)))
                 continue
             item = dest / path.relative_to(code)
             shutil.copyfile(path, item, follow_symlinks=False)
-            item.chmod(0o444)
+            item.chmod(0o555 if (mode & 0o111) else 0o444)
     state = jail / "state"
     state.mkdir(exist_ok=True)
     # Workers may pass through to their own directory but not list others'.
@@ -139,6 +132,9 @@ def fresh_scratch(jail: Path, uid: int) -> None:
 def copy_state(source: Path, destination: Path, uid: int | None = None) -> None:
     """Copy durable worker files without following links across the trust boundary.
 
+    Regular files are kept owner-only (0o600), preserving execute permission
+    (0o700) when the source file is executable.
+
     Args:
         source: Previously committed checkpoint, or the finished worker directory.
         destination: New empty state tree.
@@ -156,7 +152,7 @@ def copy_state(source: Path, destination: Path, uid: int | None = None) -> None:
             copy_state(path, target, uid)
         elif stat.S_ISREG(mode):
             shutil.copyfile(path, target)
-            target.chmod(0o600)
+            target.chmod(0o700 if (mode & 0o111) else 0o600)
             if uid is not None:
                 os.chown(target, uid, uid)
         elif stat.S_ISLNK(mode):

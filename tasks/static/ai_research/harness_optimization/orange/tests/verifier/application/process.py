@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from verifier.contracts import CandidateFailure
+from verifier.contracts import CandidateFailure, CommandTimeout
 
 MAX_BYTES = 30_000_000
 
@@ -102,7 +102,7 @@ def run_process(
         try:
             while process.poll() is None:
                 if time.monotonic() > deadline:
-                    raise CandidateFailure(f"Command exceeded {timeout} seconds")
+                    raise CommandTimeout(f"Command exceeded {timeout} seconds")
                 if (
                     os.fstat(out.fileno()).st_size + os.fstat(err.fileno()).st_size
                     > MAX_BYTES

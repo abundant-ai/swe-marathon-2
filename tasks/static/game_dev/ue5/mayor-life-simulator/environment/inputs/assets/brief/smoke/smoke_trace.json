@@ -1,0 +1,1 @@
+[ {"frame": 450, "shot": "smoke_city"}, {"wait": 2, "key": "W", "event": "press"}, {"wait": 90, "key": "W", "event": "release"}, {"wait": 30, "shot": "smoke_walk"}, {"wait": 30, "quit": true} ]

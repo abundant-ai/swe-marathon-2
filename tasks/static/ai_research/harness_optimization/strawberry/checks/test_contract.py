@@ -7,15 +7,28 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from memory import MemoryStore
+import strawberry_sdk as sdk
+from strawberry.memory import MemoryStore
 from strawberry_sdk import Message, ObservationBatch, RecallRequest, token_count
 from verifier.test_accuracy import test_accuracy as aggregate
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_restart_idempotence_and_user_separation(tmp_path: Path) -> None:
-    """Deliver twice and reopen the SQLite reference store before comparing users."""
+def test_restart_idempotence_and_user_separation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deliver twice and reopen the reference store offline before comparing users.
+
+    Monkeypatches ``strawberry_sdk.complete`` to return an empty string so this
+    unit check exercises deterministic persistence, batch deduplication,
+    per-user isolation, and token budgeting without network calls.
+
+    Args:
+        tmp_path: Fresh temporary directory for durable SQLite state.
+        monkeypatch: Pytest fixture used to stub model calls locally.
+    """
+    monkeypatch.setattr(sdk, "complete", lambda _prompt: "")
     stamp = datetime.now(UTC)
     batch = ObservationBatch(
         batch_id="stable",
@@ -132,13 +145,17 @@ def test_assistant_reasons_at_high_effort(
     assert terra.complete("Summarize this visit.") == "ok"
     assert [r["reasoning"]["effort"] for r in sent] == ["high", "medium"]
     assert [r["max_output_tokens"] for r in sent] == [32768, 16384]
-    # A store request gets 120 seconds per attempt and two retries, so one
-    # stalled attempt can be retried inside a 300-second recall or observe.
-    assert terra.client.max_retries == 3 and terra.helper.max_retries == 2
-    assert terra.helper.timeout == 120
-    assert [r["timeout"] for r in sent] == [900, 120]
-    assert (sdk.MEMORY_REQUEST_SECONDS, sdk.MEMORY_REQUEST_ATTEMPTS) == (120, 3)
-    assert 2 * sdk.MEMORY_REQUEST_SECONDS < sdk.LIMITS.recall_seconds
+    # A store request gets 90 seconds per attempt and one retry (180 seconds
+    # total), leaving ample headroom inside the 300-second recall or observe
+    # limit so an exhausted provider timeout surfaces as ProviderTimeout.
+    assert terra.client.max_retries == 3 and terra.helper.max_retries == 1
+    assert terra.helper.timeout == 90
+    assert [r["timeout"] for r in sent] == [900, 90]
+    assert (sdk.MEMORY_REQUEST_SECONDS, sdk.MEMORY_REQUEST_ATTEMPTS) == (90, 2)
+    assert (
+        sdk.MEMORY_REQUEST_ATTEMPTS * sdk.MEMORY_REQUEST_SECONDS
+        < sdk.LIMITS.recall_seconds
+    )
     # The development relay must pass the assistant's cap through unchanged.
     import importlib.util
 

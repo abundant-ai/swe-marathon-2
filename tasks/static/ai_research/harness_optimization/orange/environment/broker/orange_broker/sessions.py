@@ -26,6 +26,60 @@ class Session:
     seen: set[str] = field(default_factory=set)
     events: list[dict[str, Any]] = field(default_factory=list)
     lock: threading.RLock = field(default_factory=threading.RLock)
+    in_flight: int = 0
+    condition: threading.Condition = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Bind the dispatch-drain condition variable to this session's lock."""
+        self.condition = threading.Condition(self.lock)
+
+    def root(self) -> Session:
+        """Return the top-level CLI command session that owns this capability.
+
+        Returns:
+            The root session whose lifecycle governs dispatch draining.
+        """
+        owner = self
+        while owner.parent is not None:
+            owner = owner.parent
+        return owner
+
+    @contextmanager
+    def dispatching(self) -> Iterator[None]:
+        """Track an active broker dispatch so command teardown waits for it to unwind.
+
+        Yields:
+            Nothing while the dispatch is executing on a broker handler thread.
+        """
+        owner = self.root()
+        with owner.condition:
+            owner.in_flight += 1
+        try:
+            yield
+        finally:
+            with owner.condition:
+                owner.in_flight -= 1
+                if owner.in_flight == 0:
+                    owner.condition.notify_all()
+
+    def wait_for_dispatches(self, timeout: float = 30.0) -> bool:
+        """Wait until every in-flight dispatch for this command has recorded its outcome.
+
+        Called by ``Broker.command`` after setting ``active = False`` so callers
+        inspecting ``session.events`` after context exit observe final provider
+        or infrastructure failure events without racing handler threads.
+
+        Args:
+            timeout: Maximum seconds to wait for active dispatches to finish.
+
+        Returns:
+            True when all in-flight dispatches drained; False if the wait timed out.
+        """
+        owner = self.root()
+        with owner.condition:
+            return owner.condition.wait_for(
+                lambda: owner.in_flight == 0, timeout=timeout
+            )
 
     def alive(self) -> bool:
         """Report whether this capability and its parent can still own workers.

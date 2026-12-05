@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""ue-match: run several copies of the game in one room, each with its own input trace.
+
+  ue-match --project /workspace/exports/project/UEGame.uproject --seats seats.json --out ./match-out
+           [--scenario scenario.json] [--max-seconds 600] [--res 1280x720] [--port 7777]
+
+seats.json is a JSON array, one entry per copy of the game. The first entry hosts the room
+(/Game/Maps/Arena?listen); the others join it at 127.0.0.1. Each gets its name as the PlayerName option.
+  {"name": "Rowan",  "trace": "rowan.json",  "render": true}     rendered offscreen, screenshots available
+  {"name": "Morgan", "trace": "morgan.json", "render": false}    no rendering (-nullrhi): same game, no pictures
+A seat without "trace" just sits in the room. Traces use the ue-playtest format (ue-playtest --help).
+Copies run in real time, capped at 30 frames a second, so frame N of a trace is about N/30 seconds in.
+A scenario file is a JSON object of the keys in brief/contract/scenario.md; it is given to the host.
+
+Outputs in --out, one folder per seat named after it:
+  observe.jsonl (reported state, events, engine-side state), shots/*.png, game.log
+and summary.json for the whole match (exit codes, frames, error lines, screenshots per seat).
+The match ends when the host's trace quits, when every copy has exited, or at --max-seconds.
+"""
+import argparse, json, os, re, signal, subprocess, sys, time
+
+UE = os.environ.get("UE_ROOT", "/opt/unreal")
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("--project", required=True)
+ap.add_argument("--seats", required=True)
+ap.add_argument("--out", required=True)
+ap.add_argument("--scenario", default="")
+ap.add_argument("--map", default="/Game/Maps/Arena")
+ap.add_argument("--max-seconds", type=int, default=600)
+ap.add_argument("--res", default="1280x720")
+ap.add_argument("--port", type=int, default=7777)
+ap.add_argument("--join-delay", type=float, default=2.0, help="seconds between starting joining copies")
+ap.add_argument("--extra", default="", help="extra engine args for every copy")
+a = ap.parse_args()
+
+seats = json.load(open(a.seats))
+if not isinstance(seats, list) or not seats:
+    sys.exit("seats.json must be a non-empty JSON array")
+names = [re.sub(r"[^A-Za-z0-9_-]", "_", str(s.get("name") or f"seat{i + 1}"))[:16] for i, s in enumerate(seats)]
+if len(set(names)) != len(names):
+    sys.exit("seat names must be different from each other")
+out = os.path.abspath(a.out)
+rx, ry = a.res.split("x")
+editor = f"{UE}/Engine/Binaries/Linux/UnrealEditor"
+project = os.path.abspath(a.project)
+
+
+def command(index):
+    """Build the command line for one copy of the game: the host for index 0, a joining copy otherwise."""
+    seat, name = seats[index], names[index]
+    folder = f"{out}/{name}"
+    os.makedirs(folder + "/shots", exist_ok=True)
+    for stale in ("observe.jsonl", "game.log"):
+        if os.path.exists(f"{folder}/{stale}"):
+            os.remove(f"{folder}/{stale}")
+    url = f"{a.map}?listen?PlayerName={name}" if index == 0 else f"127.0.0.1:{a.port}?PlayerName={name}"
+    cmd = [editor, project, url, "-game", "-unattended", "-nosplash", "-nop4", f"-port={a.port}",
+           f"-GameObserveOut={folder}/observe.jsonl", f"-GameShotDir={folder}/shots",
+           f"-abslog={folder}/game.log", "-ExecCmds=DisableAllScreenMessages,t.MaxFPS 30"]
+    if seat.get("trace"):
+        cmd.append(f"-GameInputTrace={os.path.abspath(seat['trace'])}")
+    if index == 0 and a.scenario:
+        cmd.append(f"-GameScenario={os.path.abspath(a.scenario)}")
+    if seat.get("render"):
+        cmd += ["-RenderOffscreen", "-windowed", f"-ResX={rx}", f"-ResY={ry}", "-AudioMixer"]
+    else:
+        cmd += ["-nullrhi", "-NoSound"]
+    return cmd + a.extra.split()
+
+
+def host_is_up(log):
+    """True once the host's log shows its world is running and can accept joining copies."""
+    try:
+        text = open(log, errors="replace").read()
+    except OSError:
+        return False
+    return "Bringing World" in text or "Game Engine Initialized" in text
+
+
+running = []
+t0 = time.time()
+running.append(subprocess.Popen(command(0), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+while time.time() - t0 < 300 and running[0].poll() is None and not host_is_up(f"{out}/{names[0]}/game.log"):
+    time.sleep(1)
+for i in range(1, len(seats)):
+    if running[0].poll() is not None:
+        break
+    running.append(subprocess.Popen(command(i), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+    time.sleep(a.join_delay)
+
+timed_out = False
+while running[0].poll() is None and any(p.poll() is None for p in running):
+    if time.time() - t0 > a.max_seconds:
+        timed_out = True
+        break
+    time.sleep(1)
+exit_codes = [p.poll() for p in running]
+for wanted in (signal.SIGTERM, signal.SIGKILL):
+    for p in running:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, wanted)
+            except (ProcessLookupError, PermissionError):
+                pass
+    deadline = time.time() + 15
+    while time.time() < deadline and any(p.poll() is None for p in running):
+        time.sleep(0.5)
+
+NOISE = re.compile(r"LogPython|\[AssetLog\]|LogLinker|LogBlueprint|LogWebMMoviePlayer|LogUIActionRouter|LogStreaming|LogShaderCompilers")
+report = {"wall_seconds": round(time.time() - t0, 1), "timed_out": timed_out, "seats": {}}
+for i, name in enumerate(names):
+    folder = f"{out}/{name}"
+    errors, fatal, joined = [], False, False
+    if os.path.exists(f"{folder}/game.log"):
+        for line in open(f"{folder}/game.log", errors="replace"):
+            if "Fatal error" in line or "Assertion failed" in line:
+                fatal = True
+            if "Welcomed by server" in line or "Join succeeded" in line:
+                joined = True
+            if re.search(r"\bError:", line) and not NOISE.search(line):
+                errors.append(line.strip()[:300])
+    frames, keys = 0, set()
+    if os.path.exists(f"{folder}/observe.jsonl"):
+        for line in open(f"{folder}/observe.jsonl", errors="replace"):
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if row.get("t") == "obs":
+                frames = max(frames, int(row.get("frame", 0)))
+                keys.update((row.get("reported") or {}).keys())
+    report["seats"][name] = {
+        "role": "host" if i == 0 else "joined",
+        "started": i < len(running),
+        "exit_code": exit_codes[i] if i < len(exit_codes) else None,
+        "crashed": fatal,
+        "connected_to_host": joined if i else None,
+        "frames_observed": frames,
+        "reported_keys": sorted(keys),
+        "error_lines": len(errors),
+        "first_errors": errors[:10],
+        "shots": sorted(os.listdir(f"{folder}/shots")) if os.path.isdir(f"{folder}/shots") else [],
+    }
+json.dump(report, open(f"{out}/summary.json", "w"), indent=1)
+print(json.dumps(report, indent=1))
+sys.exit(0 if not timed_out and not any(s["crashed"] for s in report["seats"].values()) else 1)

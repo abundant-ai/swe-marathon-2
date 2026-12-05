@@ -47,7 +47,7 @@ def test_complete_bundle_round_trip(
         assert all(not name.endswith(".env") for name in names)
         assert all(not name.endswith(".jsonl") for name in names)
         archive.extractall(extracted, filter="data")
-    root = extracted / "swe-m2-airesearch-harnesopt-orange"
+    root = extracted / "swe-m2_ai-research_harnesopt-orange"
     assert Path(result["task_path"]).name == root.name
     assert {path.name for path in root.iterdir()} == {
         "task.toml",
@@ -61,7 +61,7 @@ def test_complete_bundle_round_trip(
     assert record["sha256"] == result["content_sha256"]
     assert len(record["files"]) == result["files"]
     task = Task(root)
-    assert task.config.task.name == "abundant/swe-m2-airesearch-harnesopt-orange"
+    assert task.config.task.name == "abundant/swe-m2_ai-research_harnesopt-orange"
     assert task.config.task.name.rsplit("/", 1)[-1] == root.name
     assert task.config.metadata["reward_type"] == "continuous"
     assert not task.has_steps
@@ -255,7 +255,7 @@ def test_application_and_judge_credentials_do_not_collide_with_harnesses() -> No
 def test_step_timeouts_match_declared_execution_budgets() -> None:
     """Check the root agent and verifier timeouts used for the single step."""
     task = Task(TASK_ROOT)
-    assert task.config.agent.timeout_sec == 4 * 60 * 60
+    assert task.config.agent.timeout_sec == 12 * 60 * 60
     assert task.config.verifier.timeout_sec == 36 * 60 * 60
     assert not task.has_steps
 

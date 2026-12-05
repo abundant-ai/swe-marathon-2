@@ -1,6 +1,6 @@
 ---
 name: instruction-writing
-description: Write or revise candidate instructions as realistic professional requests with clear requirements, modular code deliverables, and no disclosed grading mechanics.
+description: Write or revise candidate instructions as realistic professional requests with clear requirements, modular code deliverables, and no disclosed grading mechanics. Use it for every edit to an `instruction.md`, however small, and for the docstrings of functions the candidate must implement, since those are read as part of the instruction. It also holds the author's house style - a short brief that states the goal and leaves detail to readable code - and the rules for editing a brief the author words by hand.
 ---
 
 # V2 candidate instructions
@@ -57,6 +57,83 @@ perform development experiments or keep progress records; those requests are
 part of the work. Choose records and paths appropriate to the task without
 explaining the final grader. Preserve necessary attribution and let installed
 tools be discoverable instead of listing inventories.
+
+## Let readable code carry the detail
+
+Some tasks ship fixed code the candidate can read: an environment, a training
+loop, an interface file. That code already says how its functions are called, in
+what order and within what limits. Do not repeat it in the brief. A second copy
+drifts the moment a rule changes, and the author then finds a brief that
+contradicts the code. Reading the code is also work a researcher or engineer
+would do anyway.
+
+For such a task the brief can be short. This is the shape the author settled on
+for the [curriculum research task](../../../tasks/static/ai_research/open_ended_rl/craftax-teacher/instruction.md):
+
+- **Goal.** The role, the ambition, the time budget in bold, and what counts as
+  good work. There: beat the known methods and value novelty over replication.
+  State the goal. Never state how the outcome is measured.
+- **Context.** Where the fixed code lives, the one command that runs it, and the
+  budget a final run uses.
+- **Functional contract.** The signatures in a code block, written exactly as
+  they must appear, decorators included, with the statement that they cannot
+  change. One sentence sends the reader to the code and docstrings for the rest.
+- **Deliverables.** The path, the size limit, what must not be copied there, and
+  that whatever is there when the time ends is the result.
+
+Three things still belong in the brief or in an interface docstring, because no
+amount of reading reveals them:
+
+- A rule that is enforced only on the trusted side, such as "a submission that
+  takes no part counts as no result". Say it once in plain words, without
+  describing the check.
+- What the candidate may configure and what is fixed: a step budget it may lower
+  but not exceed, or the one model it may call. Name that model exactly and
+  never name its provider.
+- Limits on the deliverable itself.
+
+When no readable code defines the behaviour, as with a product built from
+nothing, the sections above apply in full: spell the behaviour out.
+
+## Interface docstrings are part of the instruction
+
+The docstring of a function the candidate must implement is read as closely as
+the brief. Write it in Google style and keep it to three things:
+
+- One line that says what the function is for.
+- Two or three sentences of framing: which decision the function embodies and
+  what is open about it. For a research task, name the known starting points and
+  say that a better answer is the open question.
+- `Args` and `Returns` that give the meaning of each value. Describe the returns
+  in detail: each element separately, its shape and range, what a higher value
+  means, and what a boundary value such as 0 does.
+
+Leave out how the surrounding loop samples, schedules, times or isolates calls.
+The candidate can read that in the code, and the author removes it when it
+appears. Make an argument optional in the signature when the function can do
+without it. [`teacher_api.py`](../../../tasks/static/ai_research/open_ended_rl/craftax-teacher/common/craftax_teacher/teacher_api.py)
+shows the result.
+
+Packaging scans match forbidden words as substrings. "preference" contains
+"reference"; read the scan's list before choosing words.
+
+## The brief is the author's to word
+
+The author edits `instruction.md` by hand, often while other work is going on.
+
+- Read the file from disk immediately before each edit. A copy read earlier may
+  be stale, and writing it back undoes the author's changes.
+- Change only the sentence a decision touches. Do not restore text the author
+  removed, tidy their phrasing, or add context they did not ask for. If a
+  removal leaves an enforced rule unstated, say so in the reply and let them
+  decide.
+- Use the author's names. Once they have named a function, a parameter or a
+  quantity, a synonym reads as a different thing and has to be corrected again.
+- When a rule changes, change the brief, the interface docstring, the code and
+  the checks in one pass, then tell the author which sentences changed. The
+  complaint to avoid is that the prompt and the verifier do not agree.
+- Do not write author-side checks that look for particular sentences in the
+  brief. They fail each time the author rewords it. Check what the code does.
 
 ## Review the instruction
 

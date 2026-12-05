@@ -11,7 +11,12 @@ from typing import Any
 from verifier.application.client import ApplicationClient
 from verifier.checks.accuracy_inputs import AccuracyAnswers, validate_accuracy_answers
 from verifier.config import GenerationConfig
-from verifier.contracts import CandidateFailure, ProviderFailure, VerificationContext
+from verifier.contracts import (
+    CandidateFailure,
+    CommandTimeout,
+    ProviderFailure,
+    VerificationContext,
+)
 
 AnswerCallback = Callable[[int, AccuracyAnswers], None]
 
@@ -68,7 +73,8 @@ def generate_question(
         except ProviderFailure as exc:
             api_failure = str(exc)
         except CandidateFailure as exc:
-            api_failure = None
+            if not (api_failure and isinstance(exc, CommandTimeout)):
+                api_failure = None
             failure = f"Answer generation failed: {exc}"
     if api_failure:
         return AccuracyAnswers({}, {}, 0, {index: api_failure}, {index: attempts})

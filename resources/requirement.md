@@ -297,10 +297,13 @@ boundary acceptable. Keep the assessment author-only.
 
 ## Skills to use
 
+- Use [local-qa](skills/local-qa/SKILL.md) before uploading a task version, or when
+  the author asks for a local pre-trial review or an attack on a grader.
 - Use [multi-turn-task-structure](skills/multi-turn-task-structure/SKILL.md) when organizing
   environments, step inputs, verifier and oracle files, or their Python entry points.
 - Use [instruction-writing](skills/instruction-writing/SKILL.md) when drafting or
-  editing a step instruction.
+  editing a step instruction, or the docstring of a function the candidate must
+  implement.
 - Use [declarative-task-design](skills/declarative-task-design/SKILL.md) when
   initially designing a task, assessing its design dimensions, or changing its
   acceptance criteria, rubrics, or verifiers.

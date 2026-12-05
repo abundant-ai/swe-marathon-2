@@ -1,0 +1,28 @@
+{
+  "weapons": {
+    "ar": {"name": "Assault rifle", "ammo": "ammo_rifle", "magazine": 30, "fire_modes": ["semi", "auto"], "rounds_per_minute": 600, "projectiles": 1, "damage": 24, "muzzle_speed_m_s": 700, "reload_s": 2.2, "takes_scope": true},
+    "sr": {"name": "Sniper rifle", "ammo": "ammo_rifle", "magazine": 5, "fire_modes": ["bolt"], "seconds_between_shots": 1.6, "projectiles": 1, "damage": 75, "muzzle_speed_m_s": 800, "reload_s": 3.0, "takes_scope": true},
+    "sg": {"name": "Shotgun", "ammo": "ammo_shell", "magazine": 2, "fire_modes": ["single"], "seconds_between_shots": 0.4, "projectiles": 8, "cone_degrees": 3, "damage": 11, "muzzle_speed_m_s": 350, "reload_s": 2.4, "takes_scope": false}
+  },
+  "ammo": {
+    "ammo_rifle": {"name": "Rifle rounds", "box": 30, "carry_limit": 180},
+    "ammo_shell": {"name": "Shells", "box": 10, "carry_limit": 40}
+  },
+  "equipment": {
+    "scope4": {"name": "4x scope", "fits": ["ar", "sr"], "fov_degrees": 22.5},
+    "helmet1": {"name": "Helmet (level 1)", "covers": "head", "reduction": 0.30},
+    "helmet2": {"name": "Helmet (level 2)", "covers": "head", "reduction": 0.40},
+    "vest1": {"name": "Vest (level 1)", "covers": "torso", "reduction": 0.30},
+    "vest2": {"name": "Vest (level 2)", "covers": "torso", "reduction": 0.40},
+    "kit": {"name": "First-aid kit", "use_s": 4, "heals_to": 75, "carry_limit": 5}
+  },
+  "combat": {"head_multiplier": 2.0, "gravity_m_s2": 9.8, "fov_degrees": {"normal": 90, "aiming": 60, "scope4": 22.5}},
+  "placement": {
+    "each_start_site": {"ar": 2, "sg": 1, "ammo_rifle": 3, "ammo_shell": 2, "helmet1": 2, "vest1": 2, "kit": 2},
+    "Farm": {"sr": 1, "scope4": 1, "helmet2": 2, "vest2": 2, "ammo_rifle": 2, "kit": 2},
+    "Village": {"ar": 2, "scope4": 2, "helmet2": 2, "vest2": 2, "ammo_rifle": 4, "ammo_shell": 2, "kit": 3},
+    "Depot": {"sr": 1, "sg": 2, "helmet2": 2, "vest2": 2, "ammo_rifle": 3, "ammo_shell": 3, "kit": 2},
+    "Ridge": {"sr": 2, "scope4": 1, "ammo_rifle": 2, "kit": 1},
+    "Quarry": {"sr": 1, "scope4": 1, "helmet2": 2, "vest2": 2, "ammo_rifle": 2, "kit": 2}
+  }
+}

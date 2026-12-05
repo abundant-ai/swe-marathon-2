@@ -169,16 +169,13 @@ def test_end_group_ends_a_child_and_its_own_children() -> None:
 
 
 def test_reward_rule() -> None:
-    """Gate on the interface, and cost at most a tenth for a missing record."""
-    assert reward.final_reward(0.8, False, 1.0) == 0.0
-    assert reward.final_reward(0.8, True, 1.0) == 0.8
-    assert reward.final_reward(0.8, True, 0.0) == pytest.approx(0.72)
-    assert reward.final_reward(0.8, True, 0.5) == pytest.approx(0.76)
-    assert reward.final_reward(0.0, True, 1.0) == 0.0
-    assert (reward.RECORD_FOLDER, reward.PROGRESS_FILE) == ("dev", "PROGRESS.MD")
-    for quality, share in ((1.2, 1.0), (-0.1, 1.0), (0.5, 1.5)):
+    """Gate on the interface and return measured quality unchanged when it holds."""
+    assert reward.final_reward(0.8, False) == 0.0
+    assert reward.final_reward(0.8, True) == 0.8
+    assert reward.final_reward(0.0, True) == 0.0
+    for quality in (1.2, -0.1):
         with pytest.raises(ValueError):
-            reward.final_reward(quality, True, share)
+            reward.final_reward(quality, True)
 
 
 def test_every_copy_matches_its_original() -> None:

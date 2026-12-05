@@ -1,4 +1,4 @@
-"""Reward = interface x accuracy x (0.9 + 0.1 x development record)."""
+"""Reward = interface x accuracy."""
 
 from __future__ import annotations
 
@@ -48,19 +48,16 @@ def submission(tmp_path: Path, source: str) -> Path:
     return tmp_path / "app"
 
 
-def test_final_reward_gates_on_interface_and_discounts_a_missing_record() -> None:
-    """A broken interface is 0; a missing record costs at most a tenth."""
+def test_final_reward_gates_on_interface() -> None:
+    """A broken interface is 0; a passing interface returns accuracy unchanged."""
     from verifier.reward_rule import final_reward
 
     accuracy = 59 / 96
-    assert final_reward(accuracy, True, 1.0) == accuracy
-    assert final_reward(accuracy, True, 0.5) == pytest.approx(accuracy * 0.95)
-    assert final_reward(accuracy, True, 0.0) == pytest.approx(accuracy * 0.9)
-    assert final_reward(accuracy, False, 1.0) == 0.0
-    # The record earns nothing without accuracy.
-    assert final_reward(0.0, True, 1.0) == 0.0
+    assert final_reward(accuracy, True) == accuracy
+    assert final_reward(accuracy, False) == 0.0
+    assert final_reward(0.0, True) == 0.0
     with pytest.raises(ValueError, match="out of range"):
-        final_reward(1.2, True, 1.0)
+        final_reward(1.2, True)
 
 
 def test_contract_passes_a_store_that_follows_the_brief(tmp_path: Path) -> None:
@@ -76,8 +73,8 @@ def test_contract_passes_a_store_that_follows_the_brief(tmp_path: Path) -> None:
     assert result["passed"] is True
     assert [s["step"] for s in result["steps"]] == list(STEPS)
     assert {s["outcome"] for s in result["steps"]} == {"passed"}
-    # The same batch delivered twice left one saved copy.
-    assert len(list((tmp_path / "state").glob("*.json"))) == 1
+    # Two users were observed; the first user's repeated batch left one copy.
+    assert len(list((tmp_path / "state").glob("*.json"))) == 2
 
 
 @pytest.mark.parametrize(
@@ -104,6 +101,13 @@ def test_contract_passes_a_store_that_follows_the_brief(tmp_path: Path) -> None:
             .replace("REPEAT", "1")
             .replace("LIMIT", "request.token_budget"),
             "recall",
+        ),
+        # Mixes different people's memories inside one shared state directory.
+        (
+            GOOD.replace("REPEAT", "1")
+            .replace("LIMIT", "request.token_budget")
+            .replace('request.user_id + "-*.json"', '"*.json"'),
+            "recall_other_user_isolated",
         ),
         # Cannot be loaded at all.
         ("class Other: pass\n", "observe"),
@@ -156,6 +160,8 @@ def test_slow_call_does_not_fail_the_contract() -> None:
         "passed",
         "passed",
         "passed",
+        "passed",
+        "passed",
     ]
 
 
@@ -163,15 +169,13 @@ def run_verify(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     interface: bool,
-    record: str,
 ) -> tuple[dict, dict, list[int]]:
-    """Run verify() with one passed visit per user, a set contract verdict and record.
+    """Run verify() with one passed visit per user and a set contract verdict.
 
     Args:
         tmp_path: Stand-in for the verifier's output, jail and package paths.
         monkeypatch: Replaces the session run and the sandbox; no model call.
         interface: Verdict the contract check returns.
-        record: "none", "dev_only" or "full".
     Returns:
         The report, the published reward file, and how often the panel ran.
     """
@@ -207,11 +211,6 @@ def run_verify(
     code = tmp_path / "app" / "strawberry"
     code.mkdir(parents=True)
     (code / "memory.py").write_text("class MemoryStore: pass\n")
-    if record != "none":
-        (code / "dev" / "v1").mkdir(parents=True)
-        (code / "dev" / "v1" / "visits.json").write_text("[]")
-    if record == "full":
-        (code / "dev" / "PROGRESS.MD").write_text("Version 1 built.")
     out = tmp_path / "logs"
     assert verify.verify(ROOT / "tests/private", out, tmp_path / "jail", code) == 0
     return (
@@ -221,49 +220,38 @@ def run_verify(
     )
 
 
-@pytest.mark.parametrize(
-    ("record", "share", "factor"),
-    [("full", 1.0, 1.0), ("dev_only", 0.5, 0.95), ("none", 0.0, 0.9)],
-)
-def test_published_reward_discounts_a_missing_record(
-    record: str,
-    share: float,
-    factor: float,
+def test_published_reward_equals_accuracy_when_contract_holds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Publish accuracy x (0.9 + 0.1 x record share) when the contract holds.
+    """Publish accuracy directly when the contract holds.
 
     Args:
-        record: How much of the development record the submission kept.
-        share: Expected record share.
-        factor: Expected multiplier on accuracy.
         tmp_path: Stand-in for the verifier's paths.
         monkeypatch: Replaces the session run and the sandbox.
     """
-    report, reward, ran = run_verify(tmp_path, monkeypatch, True, record)
+    report, reward, ran = run_verify(tmp_path, monkeypatch, True)
     assert ran == [1]
     assert report["accuracy"] == 4 / 96 and report["passed"] == 4
-    assert report["development_record"]["share"] == share
+    assert "development_record" not in report
     assert report["interface"]["passed"] is True
     assert reward == {"reward": report["reward"]}
-    assert reward["reward"] == pytest.approx(4 / 96 * factor)
+    assert reward["reward"] == pytest.approx(4 / 96)
 
 
 def test_broken_contract_scores_zero_without_running_any_visit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Publish 0 for a store that breaks the contract, even with a full record.
+    """Publish 0 for a store that breaks the contract.
 
     Args:
         tmp_path: Stand-in for the verifier's paths.
         monkeypatch: Replaces the session run and the sandbox.
     """
-    report, reward, ran = run_verify(tmp_path, monkeypatch, False, "full")
+    report, reward, ran = run_verify(tmp_path, monkeypatch, False)
     assert ran == []
     assert reward == {"reward": 0.0}
     assert report["accuracy"] == 0.0 and report["interface"]["passed"] is False
-    assert report["development_record"]["share"] == 1.0
     assert report["submission_error"] == "The store does not follow the contract"
 
 
@@ -283,24 +271,11 @@ def test_candidate_failure_is_the_only_failure_the_contract_absorbs() -> None:
     assert issubclass(MemoryTimeout, CandidateFailure)
 
 
-def test_reference_solution_keeps_a_complete_development_record(tmp_path: Path) -> None:
-    """Install the reference solution as solve.sh does and score its record in full.
-
-    Args:
-        tmp_path: Stand-in for /app/strawberry.
-    """
-    import shutil
-
-    import verify
-
+def test_reference_solution_installs_memory_module() -> None:
+    """Verify solve.sh installs the full reference package without dev notes."""
     script = (ROOT / "solution/solve.sh").read_text()
-    assert "cp /solution/memory.py /app/strawberry/memory.py" in script
-    assert "cp -R /solution/dev /app/strawberry/dev" in script
-    code = tmp_path / "strawberry"
-    code.mkdir()
-    shutil.copyfile(ROOT / "solution/memory.py", code / "memory.py")
-    shutil.copytree(ROOT / "solution/dev", code / "dev")
-    record = verify.development_record(code)
-    assert record["passed"] is True and record["share"] == 1.0
-    # The record is notes only; the store's code stays in memory.py.
-    assert not list((ROOT / "solution/dev").rglob("*.py"))
+    package = ROOT / "solution/strawberry"
+    assert (package / "memory.py").is_file()
+    assert "cp /solution/strawberry/*.py /app/strawberry/" in script
+    assert "solution/dev" not in script
+    assert not (ROOT / "solution/dev").exists()
