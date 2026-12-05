@@ -2319,3 +2319,15 @@ design sections of this README for version 15; Logfire traces.
 
 Pending: retry the oracle and the calibration when Oddish admits GPU
 trials again; then the agent trials.
+
+### 2026-12-05 (fifty-fifth entry)
+
+- Oracle retries on version 15 at 00:49, 01:39, 02:44 and 04:19 UTC
+  (trials 61 to 64) all failed at start with the same Oddish admission
+  error. Seven GPU trials in a row have been refused since 00:06 UTC.
+  Retries stopped; the platform's operators have to restore GPU admission.
+- The ResNet-18 deepseek trial of the earlier design (`…-2dfe55eb-2`) still
+  shows as running after 10.5 hours.
+
+Pending, in order, once Oddish admits trials: oracle on version 15; judge
+calibration; agent trials (gpt-6.2-sol, deepseek-v4.1-flash).
