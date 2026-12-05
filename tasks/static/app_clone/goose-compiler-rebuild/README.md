@@ -72,6 +72,17 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-05 (version 9)
+
+- **Why:** version 8's Opus 5.5 runs read 0.593 and 0.594, against a target of 0.01-0.3.
+  - Pass rates by family: `--bce-lines` 0.77-1.00, format and command line 0.96-1.00, the injected-rule checker cases 0.61-0.77, run, modules and library 0.48-0.77.
+  - Only the upstream-derived checker cases were hard: check 0.30-0.33, rejected 0.12-0.13.
+- **What changed:** version 9 grades the same task, brief and examples with the weight on those cases. It keeps suite A's check and rejected cases, at most 3 per diagnostic template (705 cases), plus 81 coverage cases so that every feature the brief names still has cases.
+  - CI and the editor plugin replay recorded diagnostics, so exact checker output carries most of the grade.
+  - Execution, formatting, `--bce-lines` and the command line are covered by fixed strata.
+  - The no-work gate is rescaled to 15 distinct answers.
+  - Recorded in the D21 amendment and Addendum 5, in harbor-lh `ops/swe-marathon-v2`.
+
 ### 2026-12-04 (version 8)
 
 - **Decision D21** (2026-12-04, harbor-lh `ops/swe-marathon-v2/decisions/2026-12-04-D21-goose-DECISION.md`): version 8 ships the registered case set unchanged (2,669 kept), with no call budget, under a reading registered before upload: Opus x3 mean in [0.10, 0.50] with no run at 1.0, and DeepSeek x1 at least 0.10. The levers gate read MARGINAL (Opus -70 projected 0.480 against 0.45).
@@ -97,7 +108,7 @@ could not assess another (DeepSeek 60); neither changed the verdict.
   - Now `/opt/goose/goose` is 0710 `root:goose`, and the static set-group-id launcher `/usr/local/bin/goose` starts it.
   - A setup hook records whether `dev` can run it that way. Unless every baseline reads `launcher ok`, `direct refused`, `no_new_privs refused` and `traced refused` (or `untested`), no model trial runs.
 - **N lost 51 cases.** P06042 is a renamed visible example, and 50 slips sit one edit from a shipped program; both break the rule that no hidden program comes from a shipped file.
-- **No reward without real work.** The reward is 0 unless at least 40 distinct answers that say something are matched on run, check or report cases; `score_raw.json` keeps the plain fraction.
+- **No reward without real work.** The reward is 0 unless at least 15 distinct answers (40 in version 8) that say something are matched on run, check or report cases; `score_raw.json` keeps the plain fraction.
 - **The brief** names its requesters again (playground, CI, editor plugin, clean-room lawyers) and why exact diagnostics and `bce-line:` reports matter. It also states that `goose run` and `goose check` apply the `export fn` rules, and that the arguments after `--` are out of scope.
 
 - **The eight open v7 audit findings.** F1: the case budget is sized from the kept cases, and its clock starts when
@@ -947,7 +958,7 @@ reward = cases_passed / cases_kept
   upstream's builds missing or malformed; less than 512 MB free at the start; nothing arrived, or
   the copy was cut short; the verifier ending before the real end. A submission that cannot be
   sealed gets reward 0 with a note.
-- The reward is 0 unless at least 40 distinct answers that say something (output other than nothing or `[]`, or a report) are matched on run, check or report cases, so a launcher or a set of constants earns nothing (formula version 2).
+- The reward is 0 unless at least 15 distinct answers (40 in version 8) that say something (output other than nothing or `[]`, or a report) are matched on run, check or report cases, so a launcher or a set of constants earns nothing (formula version 2).
 - `/logs/verifier/score_raw.json`, beside every published reward: `score_raw` (the same fraction), passed and total
   per kind of case, every failed case's id, and the formula's name and version (`fraction of private cases passed, 0 below GATE_DISTINCT distinct answers matched`, version 2). A submission refused before grading has `graded: false`.
 - One step; `multi_step_reward_strategy = "final"`.
