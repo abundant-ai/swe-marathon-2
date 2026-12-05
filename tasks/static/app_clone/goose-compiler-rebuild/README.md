@@ -2,7 +2,7 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 15's source (2026-12-05; see the development log), prepared and not
+**Status:** the files here are version 16's source (2026-12-05; see the development log), prepared and not
 uploaded. Version 13 is on Oddish as version 11, version 11 as version 10. Oracle validation is **pending** (see
 Initial feasibility). `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
@@ -73,6 +73,22 @@ found one agent wondering whether the work was graded on the examples file (Deep
 could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
+
+### 2026-12-05 (version 16: the version-15 integration review)
+
+- **Snapshot traversal** (session-b's patch r1, applied as written): the `format --check` snapshot walks by
+  `scandir` and `lstat`. `os.walk` sorted entries by `DirEntry.is_dir`, and an EIO there hid a directory's contents,
+  which could cost an untouched workspace its credit.
+- **Recording faults:** a runner setup fault in any run of the original (settling, the first two draws or the
+  perturbed third) fails the build (`RecordingFault`) instead of dropping the case as unsteady or perturbed.
+- **Exact witnesses:** a JSON check's stdout must be a non-empty JSON array of diagnostics; a report must parse line
+  by line, count a check and take analysis; stdin formatting must succeed and change the text; a `format --check`
+  target must reach a `.goose` file. The version-15 recording meets all of them with the same counts; no candidate
+  threshold changed.
+- **Local gates** on bundle `1e001bf7…`: recording 422 of 422 with every operation witnessed; kept cases and answers
+  byte-identical to version 15's; reference solution 1.0, nothing built 0, stubs 0, and -120, -121 and -71m
+  identical to version 15 down to the failed ids. Local suite: 61 passed (saved output in the evidence folder).
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/27-V16-REVISION.md`.
 
 ### 2026-12-05 (version 15: the version-14 review)
 
