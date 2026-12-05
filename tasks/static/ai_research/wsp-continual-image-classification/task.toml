@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_continual"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-continual-image-classification"
+description = "Zero-gradient Weight-Space Programming for 10-stage continual streaming image classification and visual inspection rule editing on an 11.2M-parameter CIFARResNet18."
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai_research"
+tags = ["weight-space-programming", "continual-learning", "test-time-adaptation", "vision", "gpu"]
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200.0
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900.0
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
