@@ -189,6 +189,8 @@ class Learner:
         self.optimizer.step()
         if self.frozen:
             self.statistics.update(features, labels)
+        # Activations of this batch are not carried to the next call.
+        self.features = None
         self.steps += 1
 
     def save(self, path: Path) -> None:

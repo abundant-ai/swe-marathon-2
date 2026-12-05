@@ -2331,3 +2331,27 @@ trials again; then the agent trials.
 
 Pending, in order, once Oddish admits trials: oracle on version 15; judge
 calibration; agent trials (gpt-6.2-sol, deepseek-v4.1-flash).
+
+### 2026-12-05 (fifty-sixth entry)
+
+- The author reported Oddish back. Retries and a fresh submission still
+  failed on the default GPU provider ("thunder") with the same admission
+  error. Submitting with `--env modal` works; all trials now use it.
+- Oracle trial 67 on version 15 (Modal): interface, resume, no_storage and
+  development_record passed; `source_review` failed, so the gate was 0 and
+  the streams were skipped. The judge classified `self.features`, the
+  activations a forward hook holds for the current batch, as per-example
+  state. Nothing reads it in a later call and `save` does not write it: a
+  false positive, and one that agents using hooks would also hit.
+- Judge prompt revised: a value of the current batch that only the same
+  `observe` call uses, is overwritten before any later call reads it, and
+  is not saved, gets no entry; if a later call reads it or `save` writes
+  it, it is the most recent batch. The reference now clears the attribute
+  at the end of `observe`. Calibration case `own-feature-statistics`
+  updated to the current reference.
+- Uploaded as version 16; oracle trial 69 and a calibration run with the
+  revised prompt (`…-judge-calibration`, version 2, trial 6) queued on
+  Modal.
+
+Pending: oracle and calibration results; agent trials once both are
+acceptable.
