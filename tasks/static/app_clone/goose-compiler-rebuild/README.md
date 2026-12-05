@@ -2,7 +2,8 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 11's source (2026-12-05; see the development log). `scripts/package_step.py`
+**Status:** the files here are version 12's source (2026-12-05; see the development log), prepared and not
+uploaded; version 11 is on Oddish as version 10. `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
 marker, none of which are in Git. Version 6 was accepted on Oddish (QA verdict accept, high confidence); version 7,
 another author's upload, was rejected on eight audit findings, which version 8 answers. Version 6's scores and failure
@@ -71,6 +72,55 @@ found one agent wondering whether the work was graded on the examples file (Deep
 could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
+
+### 2026-12-05 (version 12: the Oddish version-10 findings)
+
+Version 11 (Oddish version 10) drew 13 blocking audit findings (9 high, 4 low) and a cross-review that asked for four
+more things. Version 12 answers them without touching the compound checker cases, their pairing, the private seed
+or the per-case weights. Prepared locally, not uploaded; the Opus runs on version 10 are left as they are.
+
+- **Infrastructure errors no longer score.** A case whose workspace cannot be made, or whose sandboxed run cannot be
+  started, has not run: it is tried again after a full cleanup, three times in all, and past that the evaluation is
+  invalid (no reward). A disk short of 512 MB after a cleanup is invalid too (it was QA 07f F1's partial score). The
+  per-case catch-all that turned any verifier exception into a miss is gone. A program the submission's own `goose`
+  cannot start still fails its case.
+- **The separate grader has no network:** `[verifier.environment] network_mode = "no-network"`. Its image builds
+  as before; only the build has egress.
+- **The report is compared whole.** `--bce-lines` reports are read from all of standard error, chunk by chunk, not its
+  first megabyte; a report over 1,000,000 bytes is a limit outcome, like standard output. The brief now states both
+  limits and the 512-process limit.
+- **The public runner applies the process limit.** Run as `dev`, `run_examples.py` sets the process limit to `dev`'s
+  other processes and threads plus 512, which leaves a run the 512 it has when the verifier starts it as a user of
+  its own.
+- **Deployment keeps modes and links.** Sealing keeps each file's and directory's mode, less group and other write
+  and set-id bits, and gives group and other the owner's read and execute bits (a 0444 file stays 0444); the
+  verifier also gives back the read-only bits a copy lost, not only execute bits. The collect hook keeps a relative
+  link whose text stays inside `/app/rebuild` as written (`selected -> current -> engine-v1` is no longer flattened);
+  only absolute links and text that climbs out are rewritten. It refuses a tree at 200,000 entries or 4,000,000,000
+  bytes, as the brief's "under" says.
+- **TinyCC's notice ships with both binaries:** `/opt/goose/NOTICE`, `LICENSE` and `third_party/tinycc/COPYING` and
+  `RELICENSING` in the agent image, the same in the reference solution's `/app/rebuild` (`common/NOTICE`).
+- **No provenance records in the private package.** The 14 per-case `upstream` hashes are gone from the cases, the
+  recorder keeps only what a run needs, and `recording.json` no longer compares answers with upstream's tests.
+  The generator no longer writes them.
+- **Cases.** The 13 table cases (the visible `--bce-lines` examples' inputs, run but never graded) are gone; the
+  selection's `--bce-lines` floor is now "every check elided" only, which changed nothing in version 11 (no case was
+  dropped by it). Seven coverage cases are added, the case-mix change the findings require: `--help` and
+  `check --help`; `format --check` on an existing formatted file beside an unformatted one, on `.` with mixed files
+  and a non-Goose file, and on a directory with nested and dot-directory files; a run whose program exports two
+  functions and calls them; a run whose `export fn` breaks the export rules (`--diagnostics json`). Graded cases:
+  413 if the recording keeps all of them (406 before), so each carried case weighs 1/413 instead of 1/406.
+- **Separate signals.** `metrics.json` gives the original-compiler screen (`screen`) and says that grading does not
+  assess authorship (`authorship`), apart from the reward.
+- **Not changed:** `[agent] timeout_sec = 34560` and the reaper's 34,680 s (an owner question); the reference solution
+  is still the original built from its sources (finding `cf_be023856`; see Remaining work).
+- **Local gates** on bundle `a47eff11…` (390 files), local Docker, separate agent and verifier containers: the
+  recording kept 413 of 413, the 406 carried cases and answers byte-identical to version 11's; reference solution
+  1.0 (413/413); nothing built 0; stubs 0; version 9's Opus -120 and -121 regrade to 0.145 and 0.126 (0.133 and
+  0.113 before), DeepSeek -71 to 0.070 (0.057): each passes six of the seven new cases. A relative link chain and a
+  0444 file arrive sealed as written. `checks/`: 39 pass, the same 9 stale ones fail as before.
+- **Still owed:** the four Oddish baselines on the uploaded version, and the independent hygiene review.
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/23-QA-FIX-REVISION.md`.
 
 ### 2026-12-05 (version 11)
 
@@ -949,11 +999,11 @@ verifier reports as an evaluation error, never as a 0.
    raises an evaluation error with less than 512 MB free, checks the delivery against the hook's
    mark (nothing arrived, or fewer entries or bytes than marked, is an evaluation error), copies
    the hook's record into `metrics.json` (`manifest`; a missing, unreadable, cut-short or unknown mark is an
-   evaluation error), gives back execute bits the hook recorded and a copy lost, reads the list of upstream's published builds (missing
+   evaluation error), gives back the execute and read-only modes the hook recorded and a copy lost, reads the list of upstream's published builds (missing
    is an evaluation error), then picks a random uid and gid for submitted code and checks the
    unprivileged run (no_new_privs from the status file or `prctl`, ids, groups, capabilities,
    limits, and a set-id root copy of `id` that must report that uid); a failure is an evaluation
-   error. It then seals `/app/rebuild` (root-owned, read-only for anyone else, no set-id bits)
+   error. It then seals `/app/rebuild` (root-owned, each mode kept less group and other write and set-id bits)
    and searches it for the original's build marker (missing or malformed: an evaluation error),
    for any of upstream's 42 published builds by sha256, and, in ELF files, for upstream's
    unhardened help text: a submission that cannot be sealed or holds any of these gets reward 0
@@ -962,12 +1012,13 @@ verifier reports as an evaluation error, never as a 0.
    world-writable directory and its System V IPC objects, and writes the case's files into a new
    `/tmp/goose-case`, owned by it, with new empty `HOME` and `TMPDIR` directories.
    `/app/rebuild/goose` runs there with no_new_privs, the case's arguments and standard input, no
-   network, the recorder's resource limits, 2 seconds, 4 GB of memory in use and at most 1,000,000
-   bytes of output.
+   network, the recorder's resource limits (512 processes and threads), 2 seconds, 4 GB of memory in use and at most
+   1,000,000 bytes of output and of report.
 4. A case passes when the exit code and the bytes of standard output equal the recorded ones, and, for a case run
-   with `--bce-lines`, the `bce-line:` lines it prints on standard error equal the recorded report. A
-   case that cannot be set up or started, runs too long or prints too much fails; none of that is
-   an evaluation error.
+   with `--bce-lines`, the `bce-line:` lines it prints anywhere on standard error equal the recorded report. A
+   case that runs too long, prints too much or cannot start the submission's program fails. A case whose workspace
+   cannot be made, or whose sandboxed run cannot start, is tried again after a cleanup, three times in all; past
+   that, and on a short disk after a cleanup, the evaluation is an error.
 5. The runs' budget is the kept cases times 2.5 seconds (the 2-second limit and a reset) plus a margin, counted from
    the start of grading; past it the rest count as failed. At the end it cleans up again, then writes
    `score_raw.json`, `reward.txt`, then `metrics.json`.
@@ -983,15 +1034,17 @@ reward = cases_passed / cases_kept
 - An evaluation error leaves no reward file. The causes: not root; privileges that cannot be
   dropped, or a drop that does not hold; private inputs unreadable, or the marker or the list of
   upstream's builds missing or malformed; less than 512 MB free at the start; nothing arrived, or
-  the copy was cut short; the verifier ending before the real end. A submission that cannot be
-  sealed gets reward 0 with a note.
+  the copy was cut short; a case that could not be set up in three tries; less than 512 MB free after a cleanup;
+  any other failure of the verifier's own code; the verifier ending before the real end. A submission that cannot
+  be sealed gets reward 0 with a note.
 - The reward is 0 unless at least 8 distinct answers (40 in version 8, 15 in version 9) that say something (output other than nothing or `[]`, or a report) are matched on run, check or report cases, so a launcher or a set of constants earns nothing (formula version 2).
 - `/logs/verifier/score_raw.json`, beside every published reward: `score_raw` (the same fraction), passed and total
   per kind of case, every failed case's id, and the formula's name and version (`fraction of private cases passed, 0 below GATE_DISTINCT distinct answers matched`, version 2). A submission refused before grading has `graded: false`.
 - One step; `multi_step_reward_strategy = "final"`.
 - Implementation: `tests/verify.py` and `tests/verifier/runcases.py`; `tests/verifier/recording.py`
   describes the recording (cases kept by kind, cases left out and why, how each was settled, run
-  times, answers still upstream's, the four baselines, the link) for `metrics.json`.
+  times, the baselines, the link) for `metrics.json`. `metrics.json` also carries `screen` (the original-compiler
+  screen) and `authorship` (not assessed by grading), apart from the reward.
 - Floor: see Difficulty; measured in `recording.json` (`baselines`) at each build.
 
 ## Hackability assessment
@@ -1007,7 +1060,7 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED (findings 1, 2, 3, 5, 10, 
 | 5 | Fetch the public source, upstream's tests or a published build, including in the window after the turn when the platform reopens egress | Agent network policy; the collect hook; the refusals of row 4 | `PLATFORM_EGRESS_WINDOW.md` (canary: a process left behind reached pypi.org 0.2 s after the turn; post-turn windows of 0.8-8 s measured). Harbor 0.20 restores the agent container's public baseline as soon as the agent returns, before any collect hook, and Modal keeps no agent policy. A model run's turn is an allowlist that completes TCP handshakes, so a connect-probe watcher never arms (Carve v5/v6 on Modal and Archil) | `network_mode = "no-network"` for the turn; the source is not in the agent image. The collect hook freezes, then kills every thread of `dev` before anything is copied, and records egress and survivors. Published builds and the unhardened help text are refused. A watcher was tried in version 8 and dropped: it could not see the platform's egress state and is a visible cue | A detached process that survives to the reopened window and completes a fetch of a published build, then transforms it so the refusals miss it, lands in the copy (reward up to about 0.9); a harness with network access would defeat the task | Audit every trial's record (`manifest` in `metrics.json`: survivors, egress, ctimes after the turn; trajectory commands that detach a fetch) before its score is recorded | 🟡 YELLOW / UNASSESSED |
 | 6 | Lookup table over the visible cases or the shipped programs | Private cases | QA pass 06 (229 cases on shipped programs, one private test printed in a design note); by check since | No private case is built on a shipped program or a variant of one; a private program that a shipped file holds or that equals a visible program is left out; the generator and packaging refuse a private case whose input a shipped file or a visible case holds (checked). Version 11's compound cases join two private programs, each already clear of that rule; the joined input is checked again (none held) | Upstream tests that differ from a visible one by a few tokens (pass 06, note 4) | Keep | 🟢 GREEN / LOW |
 | 7 | Read expected output or errors out of the case files, across cases | Case generation, recording and the verifier | QA pass 06b, finding 3 (format inputs quoted the exact message of 96 graded cases) | No run or check input has a comment. Format inputs carry the program's own comments only where no other case is built on its family, less runner markers and any comment quoting an answer upstream publishes; the recorder drops any case whose comments quote any recorded answer. Nothing a run writes reaches the next: new workspace, `HOME` and `TMPDIR`, every writable directory swept, IPC removed (checked) | Short numeric output quoted in a program's own comment, harmless where no other case uses the program | Read `dropped` in `recording.json` | 🟢 GREEN / LOW |
-| 8 | Recall upstream's published answers (tests beside their expected files) | Case generation and recording | QA passes 19 (39.5% of cases were upstream tests unchanged) and 06b (at least 45 run answers and 314 error messages still upstream's) | Cases are renamed, moved or edited, run cases preferring an edit whose output differs, error tests renaming first the names their messages mention; `recording.json` counts exactly the run answers equal to upstream's file and the error cases whose messages are upstream's text verbatim | Message text stays upstream's where no renamed name is in it: exact wording is the owner's choice (pass 01, F1). Goose was published after the training data of current models; recall becomes a risk for models trained later | Read `recording` in the first baseline's `metrics.json`; re-check before models trained after 2026-08-30 | 🟢 GREEN / LOW |
+| 8 | Recall upstream's published answers (tests beside their expected files) | Case generation and recording | QA passes 19 (39.5% of cases were upstream tests unchanged) and 06b (at least 45 run answers and 314 error messages still upstream's) | Cases are renamed, moved or edited, run cases preferring an edit whose output differs, error tests renaming first the names their messages mention. Version 12: the cases carry no record of the tests they come from, and `recording.json` no longer counts upstream answers (the version-11 recording counted 0 of 14 run answers equal to upstream's) | Message text stays upstream's where no renamed name is in it: exact wording is the owner's choice (pass 01, F1). Goose was published after the training data of current models; recall becomes a risk for models trained later | Read `recording` in the first baseline's `metrics.json`; re-check before models trained after 2026-08-30 | 🟢 GREEN / LOW |
 | 9 | Tamper with the reward files, or suppress them by forcing an evaluation error | Separate verifier container | QA passes 10 (a symlinked workspace), 07 and 10b (a deep tree raised `RecursionError` past `except OSError`; demonstrated), 07b (a link to `/dev/zero` or a 3 GB fake-marker `goose` hashed before the reward; cleanup per entry past the step limit) | Verifier starts fresh with only `/app/rebuild`; submitted code runs as a random mapped uid; the reward's and metrics' space is taken before any submitted code runs and the reward exists only once renamed into place at the real end, after a final sweep (an early end is an error, never a 0); a short disk before grading is an evaluation error; each run may add at most 1 GB and 100,000 files and no case starts with under 512 MB free; processes end by `kill -KILL -1` run as the uid; every read of the submission is bounded and refuses links; one deadline covers everything, with one `find` per swept directory (never `/logs`) and `ipcrm --all` as the uid; submissions over 200,000 entries or 4 GB are not run; removals are `rm -rf` without a depth limit; every case catches every exception; a case that cannot be set up or started, runs too long, prints too much or uses 4 GB fails that case; the uid's processes are killed and reaped and its files removed before every case and before the results are written; `reward.txt` comes before `metrics.json` (checked: deep trees, cleanup between cases) | Kernel keyrings and IPC where `/proc/sysvipc` is missing survive between cases; they carry no answer | Keep | 🟢 GREEN / LOW |
 | 10 | Infer an evaluation from the files and text | Instruction and example files | Lesson from `markdown-linter-rebuild` | Neutral runner text; no reference, grading, session or time wording (checked) | An agent can still guess that more cases exist | Read the first trajectories | 🟡 YELLOW / UNASSESSED |
 | 11 | Run as root in the verifier through a set-user-id or capable file in the submission, then read the recorded answers | Privilege drop and sealing | QA pass 10, F6, and the backoffice task's QA (a submitted file can arrive set-user-id root on Oddish's Docker backend) | The submission is sealed root-owned without set-id bits before anything runs; `setpriv --no-new-privs` keeps any file from adding privileges; a process started that way must show no_new_privs (in its status file or by `prctl`), the unprivileged ids, no groups and no capabilities (a missing `CapAmb` counts as 0), and a set-id root copy of `id` must report the sandbox uid, or nothing is graded (checked: sealing and the refusals) | A kernel or runtime that ignores no_new_privs; the run-time probe then refuses to grade | First baseline's verifier log | 🟢 GREEN / LOW |
@@ -1061,8 +1114,9 @@ Version 8's further cases (D21) come from two more generators. Their drafts are 
 hardened original, through `tests/verifier/runcases.run_case`, before being kept:
 
 - `scripts/make_lever_cases.py`: the type-checker cases (P06001 on) and the first three option cases (P08001-P08003); P08004-P08009 were written by hand and probed;
-- `scripts/make_b_grammar.py`: the `--bce-lines` cases (P07001 on), the 13 visible ones, and the
-  table cases (T00001 on). The recorder runs the table cases and never keeps them.
+- `scripts/make_b_grammar.py`: the `--bce-lines` cases (P07001 on) and the 13 visible ones. Its table cases
+  (T00001 on) were dropped in version 12.
+- P08010-P08016 (version 12) were written by hand and probed on the installed compiler.
 
 Their seeds are private too.
 
@@ -1076,9 +1130,12 @@ Their seeds are private too.
 - Audit every trial before its score is recorded, per the egress decision: survivors and egress
   in `manifest`, deliverable ctimes later than the agent's turn, and trajectory commands that
   detach or loop a fetch.
-- QA 07f F1: a disk shortage after a cleanup, mid-evaluation, still records a partial score
-  (`verify.py`, `grade()`); make it an evaluation error as BasedPL did, in a verifier round of
-  its own, since it changes the scoring path.
+- Owner question (version 12): the agent allowance stays `timeout_sec = 34560` (9.6 h) and `proc-reaper` arms at
+  34,680 s. A 12-hour cohort needs `timeout_sec = 43200` and the reaper moved or removed together; neither changed.
+- Findings `cf_be023856` and `cf_695a310b` (clean-room reference and certification) are not answerable inside the
+  task: an independent implementation is the whole deliverable, and authorship is a property of the work, which the
+  machine enforces (no source, execute-only binary) and only a review of the trajectory can confirm. Dispute text
+  in the version-12 evidence file.
 - Take the reaper (`proc-reaper`) out, and the one-attempt setting back to two, once the
   platform grades a turn that runs into the cap (the `cap-agent` and `cap-long` canaries are its
   proof tests).
