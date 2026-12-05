@@ -760,7 +760,12 @@ calibrated, and no built image has been inspected.
   tasks. Oddish injects the key for the judges. Without it the verifier exits 2
   and writes no reward.
 - Draft sweep profiles: `scripts/oddish/nop.yaml` and `agents.yaml` (Opus 5.5
-  and GPT-6.2 Astra at max effort), both targeting collection `6d33bbbd`.
+  and GPT-6.2 Astra at max effort).
+- All Q1 experiments go into one Oddish experiment,
+  `swe-m2-q1-long-horizon-off-policy-td` (user decision, 2026-12-05). Both
+  profiles name it in `experiment_id`. Oddish creates it on the first run and
+  reuses it by name afterwards, across task versions. The name was unused when
+  checked.
   Nothing has been submitted. The user reviews every Oddish submission first.
 - No oracle yet. The judge golden-set base submission fails the contract
   (an update call exceeds the time limit), so it cannot serve as `solution/`

@@ -17,5 +17,5 @@ agents:
     n_trials: 1
     kwargs:
       reasoning_effort: max
-experiment_id: 6d33bbbd
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
 max_trial_attempts: 1
