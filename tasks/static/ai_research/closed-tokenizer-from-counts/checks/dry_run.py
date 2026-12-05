@@ -242,7 +242,7 @@ CELLS = (
 
 
 def floor(w):
-    return max(0.0, w - 0.01) / 0.99
+    return max(0.0, w - 0.035) / 0.965
 
 
 def weighting(v):
@@ -271,7 +271,7 @@ def weighting(v):
     )
     check(
         close(m[0], floor(0.08 * 0.55)) and close(m[1]["weighted"], 0.08 * 0.55),
-        "only English prose, long: W is 8% of 55%, the reward (W - 0.01) / 0.99",
+        "only English prose, long: W is 8% of 55%, the reward (W - 0.035) / 0.965",
     )
     m = v.aggregate(
         rows, only(lambda r: (r["family"], r["cls"]) == ("S", "long")), gold
@@ -326,12 +326,12 @@ def floor_is_smooth(v):
     for k in range(241):
         printed = {f"x{j}": 1000 for j in range(k)}
         reward, metrics = v.aggregate(rows, printed, gold)
-        if metrics["weighted"] <= 0.01 and reward != 0.0:
+        if metrics["weighted"] <= 0.035 and reward != 0.0:
             zero_below = False
-        if metrics["weighted"] > 0.01 and reward <= last:
+        if metrics["weighted"] > 0.035 and reward <= last:
             rising = False
         last = reward
-    check(zero_below, "at or under W = 0.01 the reward is 0")
+    check(zero_below, "at or under W = 0.035 the reward is 0")
     check(rising, "past the floor each further exact long request raises the reward")
 
 
@@ -348,7 +348,7 @@ def reward_from_raw(raw):
         for cls, weight in cw.items():
             c = raw["cells"][f"{fam}/{cls}"]
             w += kw / 100 * weight * c["passed"] / c["total"]
-    return max(0.0, w - 0.01) / 0.99
+    return max(0.0, w - 0.035) / 0.965
 
 
 def publish(judged, name):
@@ -401,8 +401,8 @@ def raw_matches(status, files, rows, want_raw, want_reward, what):
                     "within_twentieth_tier",
                 )
             )
-            and raw["formula"] == "exact-cellweighted-floor0.01"
-            and raw["formula_version"] == "v2"
+            and raw["formula"] == "exact-cellweighted-floor0.035"
+            and raw["formula_version"] == "v3"
             and abs(reward - want_reward) < 1e-6  # reward.txt has six decimals
             and abs(raw["reward"] - reward) < 1e-6
             and abs(reward_from_raw(raw) - reward) < 1e-6
@@ -568,6 +568,21 @@ def publication_faults():
 
 
 def staging(v):
+    table = {
+        0o755: 0o555,
+        0o644: 0o444,
+        0o700: 0o555,
+        0o600: 0o444,
+        0o711: 0o555,
+        0o744: 0o555,
+        0o300: 0o111,
+        0o000: 0o000,
+    }
+    check(
+        all(v.read_only(m) == want for m, want in table.items()),
+        "the copy's bits: the owner's read and execute bits for every account, no write bit "
+        "(0755 -> 0555, 0644 -> 0444, 0700 -> 0555, 0600 -> 0444)",
+    )
     with tempfile.TemporaryDirectory() as d:
         tree = Path(d) / "counter"
         (tree / "lib").mkdir(parents=True)
@@ -579,15 +594,25 @@ def staging(v):
             files.append([rel, mode, len(data), hashlib.sha256(data).hexdigest()])
         v.TREE = str(tree)
         dest = Path(d) / "work" / "counter"
-        why = v.stage_counter({"dirs": [["lib", 0o755]], "files": files}, str(dest))
+        manifest = {"dirs": [["lib", 0o755]], "files": files, "root_mode": 0o700}
+        why = v.stage_counter(manifest, str(dest))
         check(
             why is None and (dest / "lib" / "data.bin").read_bytes() == b"\x00\x01",
             "listed files are copied",
         )
+        v.settle_dirs(manifest, str(dest))
+        modes = {
+            rel: stat.S_IMODE((dest / rel).stat().st_mode)
+            for rel in ("tokcount", "lib/data.bin", "lib", ".")
+        }
         check(
-            stat.S_IMODE((dest / "tokcount").stat().st_mode) == 0o755,
-            "permission bits come from the manifest",
+            modes
+            == {"tokcount": 0o555, "lib/data.bin": 0o444, "lib": 0o555, ".": 0o555},
+            f"the staged copy is read-only to the counter's account: files and directories keep "
+            f"their owner's read and execute bits and lose every write bit ({modes})",
         )
+        for p in (dest, dest / "lib"):
+            p.chmod(0o755)
         bad = [files[0], ["tokcount", 0o755, 3, files[1][3]]]
         try:
             v.stage_counter({"dirs": [["lib", 0o755]], "files": bad}, str(dest))
@@ -603,6 +628,12 @@ def staging(v):
             {"dirs": [["lib", 0o755]], "files": [files[0]]}, str(dest)
         )
         check(why == "no /app/counter/tokcount", "no program: no counter")
+    src = (TASK / "tests" / "verify.py").read_text()
+    judge_src = src[src.index("def judge(") : src.index("def main(")]
+    check(
+        "os.chown" not in judge_src and "settle_dirs" in judge_src,
+        "judge never gives the copy to the counter's account (it stays root's)",
+    )
 
 
 def outputs(v):
@@ -633,12 +664,14 @@ def outputs(v):
         )
 
 
-def readings(v, memory=100 << 20, disk=10 << 30, files=3_000_000):
-    """Stand-ins for the checking program's readings of the machine (no pauses between tries)."""
+def readings(v, memory=100 << 20, free=10 << 30, files=3_000_000, used=(4096, 1)):
+    """Stand-ins for the checking program's readings (no pauses between tries): the batch's
+    memory, the machine's free room and the batch's files."""
     v.READ_PAUSE = 0.0
-    v._cgroup_memory = lambda: memory
-    v._free_disk = lambda: disk
-    v._free_files = lambda: files
+    v._memory_of = lambda uid: memory
+    v._shm_space = lambda uid: 0
+    v._free_room = lambda: (free, files)
+    v._batch_files = lambda uid, tmp, out: used
 
 
 def failing(v):
@@ -648,137 +681,362 @@ def failing(v):
     return read
 
 
-def cgroup_records(v):
-    """The cgroup's memory record is read whole and must hold each field it needs once, as a
-    non-negative decimal: an empty, cut-short, incomplete or malformed record is a failed
-    reading, never a zero."""
+def resident_records(v):
+    """A process's resident memory is its status's VmRSS, read whole: a process that ended (or a
+    zombie with no live thread) holds nothing; a main thread that ended while other threads run is
+    read through a live thread; a live process without a well-formed VmRSS, a record cut short or
+    a status that cannot be read is a failed reading, never a zero."""
+    import errno as _errno
     import io
 
-    v2 = "/sys/fs/cgroup/memory.stat"
-    v1 = "/sys/fs/cgroup/memory/memory.stat"
-    cases = {
-        "whole v2 record": ({v2: b"anon 4096\nfile 9\nshmem 1024\n"}, 5120),
-        "whole v1 record": ({v1: b"rss 1\ntotal_rss 4096\ntotal_shmem 0\n"}, 4096),
-        "no record": ({}, None),
-        "empty": ({v2: b""}, "raise"),
-        "no shmem": ({v2: b"anon 4096\nfile 9\n"}, "raise"),
-        "no anon": ({v2: b"shmem 4096\n"}, "raise"),
-        "cut short": ({v2: b"anon 4096\nshmem 10"}, "raise"),
-        "malformed": ({v2: b"anon 4x96\nshmem 10\n"}, "raise"),
-        "negative": ({v2: b"anon -4096\nshmem 10\n"}, "raise"),
-        "repeated": ({v2: b"anon 1\nshmem 2\nanon 3\n"}, "raise"),
-    }
-    real_open = getattr(v, "open", open)
-    for name, (files, want) in cases.items():
+    def status(state, rss=None, end=b"\n"):
+        text = f"Name:\tx\nState:\t{state}\nUid:\t5\t5\t5\t5\n"
+        if rss is not None:
+            text += f"VmRSS:\t{rss}"
+        return text.encode().rstrip(b"\n") + end if rss is not None else text.encode()
 
-        def fake_open(path, mode="r", *a, files=files, **k):
-            if path in files:
-                return io.BytesIO(files[path])
-            raise FileNotFoundError(2, path)
+    cases = {
+        "whole record": (
+            {"/proc/11/status": status("R (running)", "    2048 kB")},
+            ["11"],
+            {"/proc/11/task/11/stat": b"11 (x) R 1"},
+            2048 << 10,
+        ),
+        "main thread ended, a thread runs": (
+            {
+                "/proc/11/status": status("Z (zombie)"),
+                "/proc/11/task/12/status": status("R (running)", "    4096 kB"),
+            },
+            ["11", "12"],
+            {
+                "/proc/11/task/11/stat": b"11 (x) Z 1",
+                "/proc/11/task/12/stat": b"12 (x) R 1",
+            },
+            4096 << 10,
+        ),
+        "ended": ({"/proc/11/status": FileNotFoundError(2, "gone")}, ["11"], {}, 0),
+        "zombie, no thread left": (
+            {"/proc/11/status": status("Z (zombie)")},
+            ["11"],
+            {"/proc/11/task/11/stat": b"11 (x) Z 1"},
+            0,
+        ),
+        "live without VmRSS": (
+            {
+                "/proc/11/status": status("R (running)"),
+                "/proc/11/task/11/status": status("R (running)"),
+            },
+            ["11"],
+            {"/proc/11/task/11/stat": b"11 (x) R 1"},
+            "raise",
+        ),
+        "malformed VmRSS": (
+            {"/proc/11/status": status("R (running)", " 12x kB")},
+            ["11"],
+            {"/proc/11/task/11/stat": b"11 (x) R 1"},
+            "raise",
+        ),
+        "cut short": (
+            {"/proc/11/status": status("R (running)", "  2048 kB", end=b"")},
+            ["11"],
+            {"/proc/11/task/11/stat": b"11 (x) R 1"},
+            "raise",
+        ),
+        "unreadable": (
+            {"/proc/11/status": PermissionError(_errno.EACCES, "injected")},
+            ["11"],
+            {},
+            "raise",
+        ),
+    }
+    real_os = v.os
+    for name, (files, tasks, stats, want) in cases.items():
+        table = dict(files, **stats)
+
+        def fake_open(path, mode="r", *a, table=table, **k):
+            got = table.get(path)
+            if isinstance(got, BaseException):
+                raise got
+            if got is None:
+                raise FileNotFoundError(2, path)
+            return io.BytesIO(got)
+
+        class FakeOs:
+            def __getattr__(self, attr, tasks=tasks):
+                return getattr(os, attr)
+
+            def listdir(self, path, tasks=tasks):
+                if path == "/proc/11/task":
+                    return list(tasks)
+                raise FileNotFoundError(2, path)
 
         v.open = fake_open
+        v.os = FakeOs()
         try:
-            got = v._cgroup_memory()
+            got = v._resident(11)
         except v.Unreadable:
             got = "raise"
-        check(got == want, f"cgroup memory record, {name}: {want!r} (got {got!r})")
-    v.open = real_open
-    if real_open is open:
-        del v.open
+        check(got == want, f"resident memory, {name}: {want!r} (got {got!r})")
+    v.os = real_os
+    del v.open
+
+
+def fake_proc(v, procs):
+    """Make v read a /proc of procs {pid: (uid, VmRSS in kB)}, each a live one-thread process."""
+    import io
+
+    def fake_open(path, mode="r", *a, **k):
+        parts = path.split("/")
+        if len(parts) == 4 and parts[3] == "status" and int(parts[2]) in procs:
+            uid, rss = procs[int(parts[2])]
+            return io.BytesIO(
+                f"Name:\tx\nState:\tR (running)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
+                f"VmRSS:\t{rss:>9} kB\n".encode()
+            )
+        if len(parts) == 6 and parts[5] == "stat" and int(parts[2]) in procs:
+            return io.BytesIO(f"{parts[4]} (x) R 1 2 3".encode())
+        raise FileNotFoundError(2, path)
+
+    class FakeOs:
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+        def listdir(self, path):
+            if path == "/proc":
+                return [str(p) for p in procs] + ["self"]
+            parts = path.split("/")
+            if len(parts) == 4 and parts[3] == "task":
+                return [parts[2]]
+            return os.listdir(path)
+
+    v.open = fake_open
+    v.os = FakeOs()
+
+
+def memory_boundary():
+    """The batch's memory is its own processes' resident memory added up (and its /dev/shm
+    files): exactly 3 GiB is within the limit and 1 kB more is stopped, whatever the checking
+    program's own memory does meanwhile (its process is never counted)."""
+    v = load(f"verify_mem_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    gib = 1 << 20  # kB
+    procs = {1: (0, 0), 11: (5, 2 * gib), 12: (5, gib)}
+    fake_proc(v, procs)
+    v._shm_space = lambda uid: 0
+    v._free_room = lambda: (10 << 30, 3_000_000)
+    v._batch_files = lambda uid, tmp, out: (0, 0)
+    v.READ_PAUSE = 0.0
+    exact = v._memory_of(5) == 3 << 30
+    w = v.Watch(5, "x", "y")
+    at_limit = []
+    for verifier in (0, 1, 5 * gib, 64):
+        procs[1] = (0, verifier)
+        at_limit.append(w.over(w.reading(), (0, 0)))
+    procs[12] = (5, gib + 1)
+    past = []
+    for verifier in (5 * gib, 0):
+        procs[1] = (0, verifier)
+        past.append(w.over(w.reading(), (0, 0)))
+    check(
+        exact and at_limit == [None] * 4 and past == ["memory"] * 2,
+        "memory is the batch's processes' own (VmRSS added up): exactly 3 GiB passes and 3 GiB "
+        "+ 1 kB is stopped while the checking program's own process goes from 0 to 5 GiB and back",
+    )
+    procs.clear()
+    procs.update({11: (5, gib), 12: (5, gib)})
+    v._shm_space = lambda uid: (1 << 30) if uid == 5 else 0
+    w = v.Watch(5, "x", "y")
+    at = w.over(w.reading(), (0, 0))
+    v._shm_space = lambda uid: (1 << 30) + 4096 if uid == 5 else 0
+    check(
+        at is None and w.over(w.reading(), (0, 0)) == "memory",
+        "files under /dev/shm count with the processes: 2 GiB resident + 1 GiB there passes, "
+        "one more page is stopped",
+    )
+    v.os = os
+    del v.open
+    v = load(f"verify_shm_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    with tempfile.TemporaryDirectory() as d:
+        shm = Path(d) / "shm"
+        (shm / "sub").mkdir(parents=True)
+        (shm / "a").write_bytes(b"x" * 8192)
+        os.link(shm / "a", shm / "b")
+        (shm / "sub" / "c").write_bytes(b"y" * 4096)
+        v.SHM = str(shm)
+        me = os.getuid()
+        seen, want = set(), 0
+        for top, dirs, names in os.walk(shm):
+            for name in dirs + names:
+                st = os.lstat(os.path.join(top, name))
+                if (st.st_dev, st.st_ino) not in seen:
+                    seen.add((st.st_dev, st.st_ino))
+                    want += st.st_blocks * 512
+        check(
+            v._shm_space(me) == want and v._shm_space(me + 1) == 0,
+            f"/dev/shm: the account's entries, each file once ({want} bytes; another "
+            f"account's reading 0)",
+        )
+
+
+def storage_boundaries():
+    """The batch's disk use is the names and space under its temporary directory, its entries in
+    the closed shared places and its output's space; the byte limit and the name limit each hold
+    exactly at their figure and stop one past it, independently of each other."""
+    v = load(f"verify_disk_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    me = os.getuid()
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        tmp = root / "run" / "tmp"
+        tmp.mkdir(parents=True)
+        out = root / "run" / "out"
+        out.write_bytes(b"7\n" * 3000)
+        places = [root / "tmpA", root / "vartmp"]
+        for p in places:
+            p.mkdir()
+        v.CLOSED_PLACES = tuple(str(p) for p in places)
+        for k in range(12):
+            (tmp / f"f{k}").write_bytes(b"z" * 4096)
+        os.link(tmp / "f0", tmp / "f0-again")
+        fd = os.open(tmp, os.O_RDONLY)
+        for k in range(
+            12
+        ):  # past the macOS PATH_MAX of 1,024 bytes, made level by level
+            name = "d" * 120 + str(k)
+            os.mkdir(name, dir_fd=fd)
+            sub = os.open(name, os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = sub
+        os.close(fd)
+        (places[0] / "mine.bin").write_bytes(b"m" * 4096)
+
+        def independent():
+            """The same figures by os.fwalk (descriptor-based, so past PATH_MAX too)."""
+            seen, space, names = set(), 0, 0
+            for top, owner in ((tmp, None), (places[0], me), (places[1], me)):
+                for dirpath, dirnames, filenames, dirfd in os.fwalk(top):
+                    at_top = dirpath == str(top)
+                    keep_dirs = []
+                    for name in dirnames + filenames:
+                        st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+                        if at_top and owner is not None and st.st_uid != owner:
+                            continue
+                        names += 1
+                        if (st.st_dev, st.st_ino) not in seen:
+                            seen.add((st.st_dev, st.st_ino))
+                            space += st.st_blocks * 512
+                        if name in dirnames:
+                            keep_dirs.append(name)
+                    dirnames[:] = keep_dirs
+            st = os.lstat(out)
+            if (st.st_dev, st.st_ino) not in seen:
+                space += st.st_blocks * 512
+            return space, names
+
+        space, names = independent()
+        got = v._batch_files(me, str(tmp), str(out))
+        check(
+            got == (space, names) and names == 12 + 1 + 12 + 1,
+            f"the batch's disk use: every name under its temporary directory (a hard link a "
+            f"name of its own, its space once; names deeper than PATH_MAX included) and its "
+            f"entries in the closed shared places, with its output's space ({got})",
+        )
+        check(
+            v._batch_files(me + 1, str(tmp), str(out))[1] == names - 1,
+            "another account's entries in the closed shared places are not the batch's",
+        )
+        room = (10 << 30, 3_000_000)
+        results = {}
+        for label, files_cap, bytes_cap in (
+            ("names at the limit", names, 1 << 40),
+            ("names one past", names - 1, 1 << 40),
+            ("bytes at the limit", 1 << 30, space),
+            ("bytes one past", 1 << 30, space - 1),
+        ):
+            real = load(
+                f"verify_disk_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+            )
+            real.CLOSED_PLACES = v.CLOSED_PLACES
+            real.FILES, real.DISK_BYTES = files_cap, bytes_cap
+            used = real._batch_files(me, str(tmp), str(out))
+            readings(real)  # stand-ins for the watch's first figures only
+            w = real.Watch(me, str(tmp), str(out))
+            results[label] = w.over((0, room), used)
+        check(
+            results
+            == {
+                "names at the limit": None,
+                "names one past": "disk",
+                "bytes at the limit": None,
+                "bytes one past": "disk",
+            },
+            f"the name limit and the byte limit each pass at their figure and stop one past it, "
+            f"each with the other far off ({results})",
+        )
+        shutil.rmtree(tmp)
+        try:
+            v._batch_files(me, str(tmp), str(out))
+            raised = False
+        except v.Unreadable:
+            raised = True
+        check(
+            raised, "a batch directory that cannot be read is a failed reading, never 0"
+        )
 
 
 def watch(v):
-    """The batch watch stops a batch for its own memory or disk use, not for the disk's state;
-    a failed reading never passes a check."""
-    readings(v, memory=None)
-    try:
-        v.Watch(99999)
-        refused = False
-    except v.Unreadable:
-        refused = True
-    check(
-        refused,
-        "a machine without a cgroup memory record cannot measure the batch's memory once per "
-        "allocation: the watch is not made (the batch does not run)",
+    """The batch watch stops a batch for its own memory or disk use (read from its own processes
+    and files, never the machine's totals), and for the machine's shortage of room only as the
+    machine's; a failed reading never passes a check."""
+    resident_records(
+        load(f"verify_rss_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     )
-    cgroup_records(
-        load(f"verify_cg_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    )
+    memory_boundary()
+    storage_boundaries()
     readings(v)
-    w = v.Watch(99999)
-    w.base_disk = 10 << 30
-    v._free_disk = lambda: 300 << 20
-    check(w.over() == "disk", "a batch that wrote nearly 10 GiB is stopped for disk")
-    w.base_disk = 310 << 20
+    w = v.Watch(99999, "x", "y")
+    room = (10 << 30, 3_000_000)
     check(
-        w.over() is None, "a disk already nearly full before the batch does not stop it"
+        w.over((v.MEMORY_BYTES, room), (0, 0)) is None
+        and w.over((v.MEMORY_BYTES + 1024, room), (0, 0)) == "memory",
+        "exactly 3 GiB of memory is within the limit; 1 kB more is stopped",
     )
-    w.base_disk = 3 << 30
-    v._free_disk = lambda: 900 << 20
-    check(w.over() == "disk", "more than 2 GiB written in one batch is stopped")
-    v._free_disk = lambda: 3 << 30
-    w.base_memory = 100 << 20
-    v._cgroup_memory = lambda: (100 << 20) + (2 << 30)
     check(
-        w.over() is None,
-        "2 GiB over the machine's memory at the batch's start is allowed",
+        w.over((0, room), (v.DISK_BYTES, v.FILES)) is None
+        and w.over((0, room), (v.DISK_BYTES + 512, 1)) == "disk"
+        and w.over((0, room), (4096, v.FILES + 1)) == "disk",
+        "exactly 2 GiB in exactly 100,000 names is within the limits; one block more, or one "
+        "name more, is stopped",
     )
-    v._cgroup_memory = lambda: (100 << 20) + (4 << 30)
     check(
-        w.over() == "memory",
-        "4 GiB over the machine's memory at the batch's start is stopped",
+        w.over((0, (400 << 20, 3_000_000)), (600 << 20, 10)) == "room"
+        and w.over((0, (400 << 20, 3_000_000)), (10 << 20, 10)) is None,
+        "a batch within its own disk limit on a machine nearly out of room is stopped as the "
+        "machine's shortage (once it has written enough to be hit by it), not as the batch's",
     )
-    v._cgroup_memory = lambda: 100 << 20
-    w.base_files = 300_000
-    v._free_files = lambda: 199_999
-    check(w.over() == "disk", "more than 100,000 files made in one batch is stopped")
-    v._free_files = lambda: 200_000
-    check(w.over() is None, "100,000 files made in one batch are within its limit")
-    w.base_files = 150_000
-    v._free_files = lambda: 50_000
     check(
-        w.over() == "room",
-        "a batch within its own file count on a machine nearly out of files is stopped as "
-        "the machine's shortage, not the batch's",
+        w.over((0, (10 << 30, 50_000)), (4096, 50_000)) == "room"
+        and w.over((0, (10 << 30, 50_000)), (4096, 10)) is None
+        and w.over((0, (10 << 30, None)), (4096, 10)) is None,
+        "the same for files; a disk that keeps no count of files only gives the batch's own count",
     )
-    w.base_files = 3_000_000
-    v._free_files = lambda: 3_000_000
-    w.base_disk = 600 << 20
-    v._free_disk = lambda: 400 << 20
-    check(
-        w.over() == "room",
-        "a batch within its own disk room on a machine nearly out of room is stopped as the "
-        "machine's shortage",
-    )
-    w.base_disk = 3 << 30
-    v._free_disk = lambda: 3 << 30
-    w.base_files = 60_000
-    v._free_files = lambda: 55_000
-    check(
-        w.over() is None,
-        "a disk already short of files before the batch does not stop it",
-    )
-    v._cgroup_memory = lambda: None
-    try:
-        w.over()
-        gone = False
-    except v.Unreadable:
-        gone = True
-    check(
-        gone,
-        "a cgroup memory record that goes away during the batch is a failed reading",
-    )
-    v._cgroup_memory = lambda: 100 << 20
-    for name in ("_cgroup_memory", "_free_disk", "_free_files"):
+    for name in ("_memory_of", "_shm_space", "_free_room"):
         keep = getattr(v, name)
         setattr(v, name, failing(v))
         try:
-            w.over()
+            w.reading()
             raised = False
         except v.Unreadable:
             raised = True
         setattr(v, name, keep)
         check(raised, f"a failed reading ({name}) is never taken as a pass")
+    keep = v._batch_files
+    v._batch_files = failing(v)
+    try:
+        w.files()
+        raised = False
+    except v.Unreadable:
+        raised = True
+    v._batch_files = keep
+    check(raised, "a failed look through the batch's files is never taken as a pass")
 
 
 def make_tree(base):
@@ -1469,7 +1727,8 @@ def sweep_link_errors():
 
 def dir_modes_end_to_end():
     """The permission bits of the tree's directories, and of /app/counter itself, are recorded by
-    the collect step and given back to the copy the counter runs from (masked to 0755)."""
+    the collect step (masked to 0755) and given to the copy the counter runs from as their
+    read-only form: the owner's read and execute bits for every account, no write bit."""
     v = load(f"verify_modes_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     with tempfile.TemporaryDirectory() as d:
         base = Path(d)
@@ -1507,15 +1766,16 @@ def dir_modes_end_to_end():
             why is None
             and modes
             == {
-                ".": 0o700,
-                "data": 0o700,
-                "data/inner": 0o750,
-                "open": 0o755,
-                "sub": 0o755,
+                ".": 0o555,
+                "data": 0o555,
+                "data/inner": 0o555,
+                "open": 0o555,
+                "sub": 0o555,
             }
             and (dest / "data" / "inner" / "ranks").read_bytes() == b"ranks",
-            "the copy's directories get those bits back: a nested 0700 data directory stays "
-            "0700, the top 0700, set-id and write-for-others bits dropped",
+            "the copy's directories get the read-only form of those bits: a nested 0700 data "
+            "directory and the top 0700 become 0555 (the owner's r-x for every account), no "
+            "write bit anywhere, set-id bits dropped",
         )
         for d2 in (dest / "data" / "inner", dest / "data", dest):
             d2.chmod(0o755)
@@ -1957,25 +2217,34 @@ def time_bound(v):
     limit = tomllib.loads((TASK / "task.toml").read_text())["verifier"]["timeout_sec"]
     staging, final = v.STAGING_SECONDS, v.FINAL_SECONDS
     check(
-        staging + 10 * v.BATCH_BOUND <= v.JUDGE_SECONDS
+        staging + v.KILL_BOUND + 10 * v.BATCH_BOUND <= v.JUDGE_SECONDS
         and v.JUDGE_SECONDS + final <= limit,
-        f"10 x {v.BATCH_BOUND} s + {staging} s staging <= {v.JUDGE_SECONDS} s, and "
-        f"+ {final} s of final clean-up <= the step's {limit} s",
+        f"{staging} s staging + {v.KILL_BOUND} s ending the account + 10 x {v.BATCH_BOUND} s "
+        f"<= {v.JUDGE_SECONDS} s, and + {final} s of final clean-up <= the step's {limit} s",
     )
     check(
         v.STEADY_SECONDS
         == v.READ_TRIES * v.READ_BOUND + (v.READ_TRIES - 1) * v.READ_PAUSE
+        and v.WALK_STEADY_SECONDS
+        == v.READ_TRIES * v.WALK_BOUND + (v.READ_TRIES - 1) * v.READ_PAUSE
+        and v.WATCH_JOIN_SECONDS > v.TURN_BOUND == 2 * v.READ_BOUND + v.WALK_BOUND
         and v.BATCH_BOUND
-        >= 7 * v.STEADY_SECONDS
+        >= 5 * v.STEADY_SECONDS
+        + v.WALK_STEADY_SECONDS
+        + v.LAUNCH_SECONDS
         + v.WALL_SECONDS
         + v.READ_BOUND
         + v.REAP_SECONDS
         + v.WATCH_JOIN_SECONDS
         + v.KILL_BOUND
-        + v.CLEANUP_SECONDS,
-        f"the batch bound ({v.BATCH_BOUND} s) is worked out from every step's own bound: seven "
-        f"readings tried in full ({v.STEADY_SECONDS} s each), the wall, the kill, the wait for "
-        f"the watch, ending the account ({v.KILL_BOUND} s) and the clean-up",
+        + v.OUTPUT_READ_SECONDS
+        + v.CLEANUP_BOUND
+        + v.LEFT_SECONDS,
+        f"the batch bound ({v.BATCH_BOUND} s) is worked out from every step's own bound: five "
+        f"readings tried in full ({v.STEADY_SECONDS} s each), the look through the files "
+        f"({v.WALK_STEADY_SECONDS} s), the launch, the wall, the kill, the wait for the watch "
+        f"(longer than one turn, {v.TURN_BOUND} s), ending the account ({v.KILL_BOUND} s), the "
+        f"output, the clean-up and the count of what was left",
     )
     w = load(f"verify_steady_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     w.READ_TRIES, w.READ_BOUND, w.READ_PAUSE = 5, 0.2, 0.05
@@ -2000,44 +2269,15 @@ def time_bound(v):
     )
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        (root / "tests" / "private").mkdir(parents=True)
-        (root / "tests" / "private" / "requests.jsonl").write_text(
-            json.dumps(
-                {
-                    "id": "q1",
-                    "family": "P",
-                    "cls": "short",
-                    "request": {"messages": [{"role": "user", "content": "x"}]},
-                }
-            )
-            + "\n"
-        )
-        closed = {k: "closed" for k in v.SEAL_FILE_ROUTES + v.SEAL_PROCESS_ROUTES}
-        good = {"routes": closed, "open": [], "pid_found": True, "errors": {}}
-        for name, data in (
-            (
-                "manifest.json",
-                {
-                    "refused": None,
-                    "files": [],
-                    "dirs": [],
-                    "root_mode": 0o755,
-                    "owners": {"dev": 1},
-                    "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
-                },
-            ),
-            ("seal.json", good),
-            ("seal_end.json", good),
-        ):
-            (root / name).write_text(json.dumps(data))
-        v.MANIFEST, v.SEAL, v.SEAL_END = (
-            str(root / n) for n in ("manifest.json", "seal.json", "seal_end.json")
-        )
-        v.TESTS, v.WORK = str(root / "tests"), str(root / "work")
-        (root / "work" / "counter").mkdir(parents=True)
-        v.account = lambda: (os.getuid(), os.getgid())
-        v.stage_counter = lambda manifest, dest: None
-        v.kill_user = lambda *a, **k: 0
+        rows = [
+            {
+                "id": "q1",
+                "family": "P",
+                "cls": "short",
+                "request": {"messages": [{"role": "user", "content": "x"}]},
+            }
+        ]
+        judged_fixture(v, root, rows)
         ran = []
         v.run_batch = lambda *a, **k: ran.append(a) or ([None], {})
         v.STARTED = time.monotonic() - v.JUDGE_SECONDS
@@ -2056,52 +2296,20 @@ def room_shortage():
     """A batch stopped because the machine ran short of room leaves the run unjudged when nothing
     of the submission was left behind; when earlier batches left files behind, it is the
     submission's doing and the batch is scored as stopped for disk."""
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
     for earlier_left, want_lost in ((0, True), (9, False)):
         v = load(f"verify_room_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         v.BATCH = 10  # two batches over the 17 rows: the stop comes in the second
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "tests" / "private").mkdir(parents=True)
-            rows = [
-                {
-                    "id": f"q{k}",
-                    "family": f,
-                    "cls": c,
-                    "request": {"messages": [{"role": "user", "content": "x"}]},
-                }
-                for k, (f, c) in enumerate(CELLS)
-            ]
-            (root / "tests" / "private" / "requests.jsonl").write_text(
-                "".join(json.dumps(r) + "\n" for r in rows)
-            )
-            (root / "tests" / "private" / "gold.jsonl").write_text(
-                "".join(json.dumps({"id": r["id"], "gold": 3}) + "\n" for r in rows)
-            )
-            closed = {k: "closed" for k in v.SEAL_FILE_ROUTES + v.SEAL_PROCESS_ROUTES}
-            good = {"routes": closed, "open": [], "pid_found": True, "errors": {}}
-            manifest = {
-                "refused": None,
-                "files": [],
-                "dirs": [],
-                "root_mode": 0o755,
-                "owners": {"dev": 1},
-                "vendor_files": [["/opt/vendor", "vendor", "vendor", 0o700, "dir"]],
-            }
-            for name, data in (
-                ("manifest.json", manifest),
-                ("seal.json", good),
-                ("seal_end.json", good),
-            ):
-                (root / name).write_text(json.dumps(data))
-            v.MANIFEST, v.SEAL, v.SEAL_END = (
-                str(root / n) for n in ("manifest.json", "seal.json", "seal_end.json")
-            )
-            v.TESTS, v.WORK = str(root / "tests"), str(root / "work")
-            (root / "work" / "counter").mkdir(parents=True)
-            v.account = lambda: (os.getuid(), os.getgid())
-            v.stage_counter = lambda manifest, dest: None
-            v.kill_user = lambda *a, **k: 0
-            v.remove_left_files = lambda *a, **k: 0
+            judged_fixture(v, Path(d), rows)
             v.short_of_room = lambda: None
             v.CLEANUP_FAILURES[:] = ["rm /tmp/x: exit 1"]  # unrelated: never evidence
 
@@ -2135,7 +2343,8 @@ def room_shortage():
 
 
 def judged_fixture(v, root, rows):
-    """A checking program set up to judge rows with stand-ins for the copy and the batches."""
+    """A checking program set up to judge rows with stand-ins for the copy and the batches; the
+    shared places it closes and looks through are folders of its own under root."""
     (root / "tests" / "private").mkdir(parents=True)
     (root / "tests" / "private" / "requests.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in rows)
@@ -2164,6 +2373,12 @@ def judged_fixture(v, root, rows):
     )
     v.TESTS, v.WORK = str(root / "tests"), str(root / "work")
     (root / "work" / "counter").mkdir(parents=True)
+    places = root / "places"
+    for name in ("tmp", "var-tmp", "lock", "shm"):
+        (places / name).mkdir(parents=True)
+    v.CLOSED_PLACES = tuple(str(places / n) for n in ("tmp", "var-tmp", "lock"))
+    v.SHM = str(places / "shm")
+    v.SHARED_DIRS = v.CLOSED_PLACES + (v.SHM,)
     v.account = lambda: (os.getuid(), os.getgid())
     v.stage_counter = lambda manifest, dest: None
     v.kill_user = lambda *a, **k: 0
@@ -2174,17 +2389,16 @@ def room_before_batch():
     """Before each batch the machine must have room for the batch's stated limits: a shortage
     with nothing of earlier batches left behind leaves the run unjudged before the batch starts;
     after earlier leftovers the batch runs, its record saying the room was short. The watch keeps
-    the machine's free room at the start and the least seen."""
+    the batch's use at the start and the largest seen, and the machine's free room at the start
+    and the least seen."""
     v = load(f"verify_short_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    v._free_disk = lambda: v.DISK_BYTES + v.DISK_FLOOR
-    v._free_files = lambda: v.FILES + v.FILES_FLOOR
+    v._free_room = lambda: (v.DISK_BYTES + v.DISK_FLOOR, v.FILES + v.FILES_FLOOR)
     ok = v.short_of_room() is None
-    v._free_disk = lambda: v.DISK_BYTES + v.DISK_FLOOR - 1
+    v._free_room = lambda: (v.DISK_BYTES + v.DISK_FLOOR - 1, 10**7)
     ok = ok and "bytes free" in (v.short_of_room() or "")
-    v._free_disk = lambda: 10 << 30
-    v._free_files = lambda: v.FILES + v.FILES_FLOOR - 1
+    v._free_room = lambda: (10 << 30, v.FILES + v.FILES_FLOOR - 1)
     ok = ok and "files free" in (v.short_of_room() or "")
-    v._free_files = lambda: None
+    v._free_room = lambda: (10 << 30, None)
     ok = ok and v.short_of_room() is None
     check(
         ok,
@@ -2198,12 +2412,11 @@ def room_before_batch():
         tries.append(1)
         if len(tries) < 3:
             raise v.Unreadable("injected")
-        return 10 << 30
+        return 10 << 30, 500_000
 
-    v._free_disk = flaky
-    v._free_files = lambda: 500_000
+    v._free_room = flaky
     transient = v.short_of_room() is None and len(tries) == 3
-    v._free_disk = failing(v)
+    v._free_room = failing(v)
     try:
         v.short_of_room()
         raised = False
@@ -2263,31 +2476,31 @@ def room_before_batch():
                     "runs and its record says the room was short",
                 )
     v = load(f"verify_seen_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-    readings(v, memory=100 << 20, disk=5 << 30, files=500_000)
-    w = v.Watch(99999)
-    v._cgroup_memory = lambda: 600 << 20
-    v._free_disk = lambda: 4 << 30
-    v._free_files = lambda: 499_000
-    w.over()
-    v._free_disk = lambda: 9 << 29
-    w.over()
+    readings(v, memory=100 << 20, free=5 << 30, files=500_000, used=(4096, 1))
+    w = v.Watch(99999, "x", "y")
+    w.over((600 << 20, (4 << 30, 499_000)), (1 << 30, 1000))
+    w.over((300 << 20, (9 << 29, 499_500)), (512 << 20, 10))
     check(
-        w.seen["disk_free_at_start"] == 5 << 30
+        w.seen["memory_at_start"] == 100 << 20
+        and w.seen["disk_used_at_start"] == 4096
+        and w.seen["files_at_start"] == 1
+        and w.seen["disk_free_at_start"] == 5 << 30
         and w.seen["least_disk_free"] == 4 << 30
+        and w.seen["least_files_free"] == 499_000
         and w.seen["most_disk_used"] == 1 << 30
         and w.seen["most_files_made"] == 1000
-        and w.seen["most_memory"] == 500 << 20,
-        "the batch record keeps the machine's free room at the start, the least seen, and "
-        "the batch's largest use seen",
+        and w.seen["most_memory"] == 600 << 20,
+        "the batch record keeps the batch's use at the start and the largest seen, and the "
+        "machine's free room at the start and the least seen",
     )
 
 
 def watch_failed_readings():
     """While a batch runs: a reading that fails for a few turns and then works changes nothing;
     one that keeps failing WATCH_TRIES turns, whatever its error (an exhaustion such as ENFILE
-    included, and whether or not it works again after the stop), or that hangs once, stops the
-    batch and leaves the run unjudged ("lost"): nothing measured ties it to the submission. A
-    failure of the watch itself is lost too."""
+    included, and whether or not it works again after the stop), or that hangs once (the look
+    through the files included), stops the batch and leaves the run unjudged ("lost"): nothing
+    measured ties it to the submission. A failure of the watch itself is lost too."""
     import errno as _errno
 
     cases = {
@@ -2297,6 +2510,7 @@ def watch_failed_readings():
         "other error": (_errno.EIO, "until stopped"),
         "persistent": (_errno.ENFILE, "always"),
         "hangs": (None, "hang"),
+        "walk hangs": (None, "walk hang"),
         "watch fails": (None, "crash"),
         "ends failing": (_errno.EIO, "ends failing"),
     }
@@ -2305,13 +2519,14 @@ def watch_failed_readings():
         v = load(f"verify_wread_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         readings(v)
         v.READ_BOUND = 0.3
+        v.WALK_BOUND = 0.3
         v.tasks_of = lambda uid, strict=False: []
-        w = v.Watch(99999)
+        w = v.Watch(99999, "x", "y")
         stops = []
         w.stop = lambda stops=stops: stops.append(1)
         calls = {"n": 0}
 
-        def disk(code=code, mode=mode, stops=stops, calls=calls, v=v):
+        def room(code=code, mode=mode, stops=stops, calls=calls, v=v):
             calls["n"] += 1
             if mode == "crash":
                 raise RuntimeError("injected")
@@ -2325,9 +2540,15 @@ def watch_failed_readings():
                 raise v.Unreadable("injected", code)
             if mode == "ends failing" and calls["n"] >= 2:
                 raise v.Unreadable("injected", code)
-            return 10 << 30
+            return 10 << 30, 3_000_000
 
-        v._free_disk = disk
+        def files(uid, tmp, out, mode=mode, calls=calls):
+            if mode == "walk hang" and calls["n"] == 1:
+                time.sleep(1.0)
+            return 4096, 1
+
+        v._free_room = room
+        v._batch_files = files
         w.watch(None)
         if mode == "transient":
             deadline = time.monotonic() + 5
@@ -2365,18 +2586,19 @@ def watch_failed_readings():
             f"leaves the run unjudged: an error number and a later recovery do not show whose "
             f"doing it was",
         )
-    alive, reason, lost, stopped, seen, n = got["hangs"]
-    check(
-        not alive
-        and reason == "lost"
-        and lost
-        and "did not finish" in lost
-        and stopped
-        and n == 1
-        and seen["failed_readings"] == 1,
-        "a reading that hangs while the batch runs stops it at once (not tried again) and "
-        "leaves the run unjudged",
-    )
+    for case in ("hangs", "walk hangs"):
+        alive, reason, lost, stopped, seen, n = got[case]
+        check(
+            not alive
+            and reason == "lost"
+            and lost
+            and "did not finish" in lost
+            and stopped
+            and n == 1
+            and seen["failed_readings"] == 1,
+            f"a reading that hangs while the batch runs ({case}) stops it at once (not tried "
+            f"again) and leaves the run unjudged",
+        )
     alive, reason, lost, stopped, seen, _ = got["ends failing"]
     check(
         not alive
@@ -2478,44 +2700,53 @@ def readings_complete():
     )
 
 
+def fake_batch_module(name, events=None, popen=None):
+    """A checking program whose run_batch runs against stand-ins: Popen (`popen`, which reports
+    the launch chain's mark on the stderr it is given unless it is a custom one), the account's
+    processes (none), its ending (0 left) and the clean-up."""
+    import types as _types
+
+    v = load(f"{name}_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    events = [] if events is None else events
+
+    class Proc:
+        def __init__(self, cmd, *a, **k):
+            events.append("counter started")
+            events.append(("cwd", k.get("cwd"), cmd))
+            os.write(k["stderr"], v.LAUNCH_MARK)
+            self.pid = 424242
+
+        def wait(self, timeout=None):
+            return 0
+
+    v.subprocess = _types.SimpleNamespace(
+        Popen=popen or Proc,
+        TimeoutExpired=subprocess.TimeoutExpired,
+        DEVNULL=subprocess.DEVNULL,
+        SubprocessError=subprocess.SubprocessError,
+        run=subprocess.run,
+    )
+    v.kill_user = lambda *a, **k: events.append("account ended") or 0
+    v.tasks_of = lambda uid, strict=False: []
+    v.remove_within = lambda paths, deadline: 0
+    v.remove_left_files = lambda *a, **k: 0
+    v.left_behind = lambda *a, **k: 0
+    return v
+
+
 def watch_before_counter():
-    """run_batch reads the watch's starting figures before it starts the counter; a failure to
+    """run_batch reads the watch's first figures before it starts the counter; a failure to
     read them leaves the run unjudged without starting the counter, and a watch that lost the
     machine leaves the run unjudged after the batch."""
     import types as _types
 
-    def setup(watch_cls, events):
-        v = load(f"verify_order_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
-        v.Watch = watch_cls
-
-        class Proc:
-            def __init__(self, cmd, *a, **k):
-                events.append("counter started")
-                events.append(("cwd", k.get("cwd"), cmd[-1]))
-                self.pid = 424242
-
-            def wait(self, timeout=None):
-                return 0
-
-        v.subprocess = _types.SimpleNamespace(
-            Popen=Proc,
-            TimeoutExpired=subprocess.TimeoutExpired,
-            DEVNULL=subprocess.DEVNULL,
-            SubprocessError=subprocess.SubprocessError,
-            run=subprocess.run,
-        )
-        v.kill_user = lambda *a, **k: events.append("account ended") or 0
-        v.tasks_of = lambda uid, strict=False: []
-        v.remove_within = lambda paths, deadline: 0
-        v.remove_left_files = lambda *a, **k: 0
-        return v
-
     def make_watch(events, fail=False, lost=None, hung=False):
         class W:
-            def __init__(self, uid):
+            def __init__(self, uid, tmp, out_path):
                 if fail:
                     raise self.unreadable("injected")
                 events.append("starting figures read")
+                events.append(("watched", tmp, out_path))
                 self.reason, self.lost, self.seen = None, lost, {}
                 self.done = _types.SimpleNamespace(set=lambda: None)
 
@@ -2534,7 +2765,7 @@ def watch_before_counter():
     for case in ("order", "unreadable", "lost", "hung"):
         events = []
         with tempfile.TemporaryDirectory() as d:
-            v = setup(None, events)
+            v = fake_batch_module("verify_order", events)
             W = make_watch(
                 events,
                 fail=case == "unreadable",
@@ -2552,27 +2783,39 @@ def watch_before_counter():
             except v.Lost as exc:
                 lost = str(exc)
         if case == "order":
-            started = [e for e in events if isinstance(e, tuple)]
+            started = [e for e in events if isinstance(e, tuple) and e[0] == "cwd"]
+            watched = [e for e in events if isinstance(e, tuple) and e[0] == "watched"]
             check(
                 lost is None
                 and [e for e in events if not isinstance(e, tuple)][:3]
                 == ["starting figures read", "counter started", "watching"],
-                "the watch's starting figures are read before the counter starts",
+                "the watch's first figures are read before the counter starts",
             )
+            cmd = started[0][2] if started else []
             check(
                 len(started) == 1
-                and started[0][2] == os.path.join(d, "counter", "tokcount")
-                and started[0][1] == os.path.join(d, "run", "00", "tmp"),
-                "the counter is started by its absolute path from the batch's own temporary "
-                "directory, not from the directory that holds its data",
+                and os.path.join(d, "counter", "tokcount") in cmd
+                and cmd[:2] == ["/bin/sh", "-c"]
+                and "/usr/bin/setpriv" in cmd
+                and cmd.index("/usr/bin/setpriv")
+                < cmd.index(os.path.join(d, "counter", "tokcount"))
+                and started[0][1] == os.path.join(d, "run", "00", "tmp")
+                and watched[0][1:]
+                == (
+                    os.path.join(d, "run", "00", "tmp"),
+                    os.path.join(d, "run", "00", "out"),
+                ),
+                "the counter is started by its absolute path, as the account, from the batch's "
+                "own temporary directory (not the directory that holds its data); the watch looks "
+                "through that directory and the output file",
             )
         elif case == "unreadable":
             check(
                 lost is not None
                 and "could not be read before batch 0" in lost
                 and "counter started" not in events,
-                "starting figures that cannot be read: the run is unjudged and the counter "
-                "never starts",
+                "first figures that cannot be read: the run is unjudged and the counter never "
+                "starts",
             )
         elif case == "lost":
             check(
@@ -2718,7 +2961,7 @@ def batch_end():
     events = []
 
     class W:
-        def __init__(self, uid):
+        def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
             self.done = _types.SimpleNamespace(set=lambda: None)
 
@@ -2735,7 +2978,7 @@ def batch_end():
         pid = 424242
 
         def __init__(self, *a, **k):
-            pass
+            os.write(k["stderr"], v.LAUNCH_MARK)
 
         def wait(self, timeout=None):
             return 0
@@ -2799,9 +3042,348 @@ def batch_end():
     left = v.kill_user(os.getuid(), os.getgid(), seconds=0.3)
     took = time.monotonic() - t0
     check(
-        left is None and ran and len(lists) >= 2 and took < 0.3 + 2 * 0.2 + 1,
+        left is None and ran and len(lists) >= 2 and took < 0.3 + 4 * 0.2 + 1,
         "kill_user with a list of the account's processes that keeps failing: the kills go on, "
         "it ends within its bound, and says the count left is unknown (None), never 0",
+    )
+    v = load(f"verify_kill_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    v.READ_BOUND = 0.2
+    aimed = []
+
+    def partial(uid, strict=False):
+        # one process of the account cannot be read: a strict list fails, a plain one passes
+        # over it and shows nothing
+        if strict:
+            raise v.Unreadable("/proc/1234: EIO (injected)", _errno.EIO)
+        return []
+
+    v.tasks_of = partial
+    v.run_quietly = lambda cmd, seconds, failures, check_exit=False: aimed.append(
+        cmd[-1]
+    )
+    left = v.kill_user(os.getuid(), os.getgid(), seconds=0.3)
+    check(
+        left is None and aimed,
+        "kill_user when one live process cannot be read (a plain list shows none): the count "
+        "left is unknown (None), never 0, and kill(-1) as the account goes on",
+    )
+
+
+def launch_clock():
+    """The 240 s start when the launch chain reports that it is starting `tokcount` itself: a
+    chain that takes its time does not shorten the counter's run (a real chain and counter run
+    here, scaled: a 1.5 s chain and a counter that runs 0.9 s against a 2 s wall). A chain that
+    ends before it starts the counter, or does not reach it in time, leaves the run unjudged; a
+    counter that cannot be started after the report is the submission's failure, scored."""
+    import threading
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen = None, None, {}
+            self.done = threading.Event()
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    request = [{"messages": [{"role": "user", "content": "x"}]}] * 3
+    results = {}
+    with tempfile.TemporaryDirectory() as d:
+        counter = Path(d) / "tokcount"
+        counter.write_text("#!/bin/sh\nsleep 0.9\nwhile read l; do echo 7; done\n")
+        counter.chmod(0o755)
+        broken = Path(d) / "not-runnable"
+        broken.write_text("#!/bin/sh\necho 7\n")
+        broken.chmod(0o644)
+        for case, script, target in (
+            (
+                "slow chain",
+                'sleep 1.5; printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
+                counter,
+            ),
+            ("chain ends", "exit 3", counter),
+            ("chain hangs", "sleep 8", counter),
+            (
+                "counter not runnable",
+                'printf "%s" "$1" >&2 && exec "$0" 2>/dev/null',
+                broken,
+            ),
+        ):
+            v = load(
+                f"verify_clock_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+            )
+            v.WALL_SECONDS, v.LAUNCH_SECONDS = 2.0, 2.5
+            v.READ_PAUSE, v.READ_BOUND = 0.0, 0.3
+            v.Watch = W
+            v.tasks_of = lambda uid, strict=False: []
+            v.kill_user = lambda *a, **k: 0
+            v.remove_left_files = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: 0
+            v.launch_command = lambda uid, gid, script=script, target=target, v=v: [
+                "/bin/sh",
+                "-c",
+                script,
+                str(target),
+                v.LAUNCH_MARK.decode("ascii"),
+            ]
+            work = Path(d) / f"work-{len(results)}"
+            (work / "run").mkdir(parents=True)
+            v.WORK = str(work)
+            t0 = time.monotonic()
+            try:
+                got, info = v.run_batch(0, request, os.getuid(), os.getgid())
+                results[case] = (
+                    got,
+                    info["status"],
+                    info["seconds"],
+                    time.monotonic() - t0,
+                )
+            except v.Lost as exc:
+                results[case] = ("lost", str(exc), None, time.monotonic() - t0)
+    got, status, seconds, took = results["slow chain"]
+    check(
+        got == [7, 7, 7] and status == 0 and seconds < 2.0 and took > 2.0,
+        f"a launch chain that takes 1.5 s before the counter starts does not shorten the "
+        f"counter's 2 s: the counter ran {seconds} s and kept every line, {took:.2f} s after "
+        f"the chain began (its clock starts at the chain's report, on the monotonic clock)",
+    )
+    got, why, _s, took = results["chain ends"]
+    check(
+        got == "lost" and "ended before it started the counter" in why,
+        "a launch chain that ends before it starts the counter: the run is unjudged",
+    )
+    got, why, _s, took = results["chain hangs"]
+    check(
+        got == "lost" and "did not reach the counter" in why and took < 5,
+        "a launch chain that does not reach the counter within its bound: the run is unjudged",
+    )
+    got, status, _s, _t = results["counter not runnable"]
+    check(
+        got == [None, None, None] and status not in (0, "timeout"),
+        "a counter that cannot be started after the chain's report is the submission's "
+        "failure: its lines are missing and the batch is scored",
+    )
+    v = load(f"verify_cmd_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    cmd = v.launch_command(1234, 1234)
+    tail = cmd[cmd.index("--no-new-privs") + 1 :]
+    with tempfile.TemporaryDirectory() as d:
+        r, w = os.pipe()
+        out = subprocess.run(
+            [tail[0], tail[1], tail[2], "/usr/bin/true", tail[4]],
+            stderr=w,
+            stdout=subprocess.DEVNULL,
+            check=False,
+        )
+        os.close(w)
+        said = os.read(r, 4096)
+        os.close(r)
+    check(
+        tail[0] == "/bin/sh"
+        and tail[3] == os.path.join(v.WORK, "counter", "tokcount")
+        and tail[4].encode() == v.LAUNCH_MARK
+        and out.returncode == 0
+        and said == v.LAUNCH_MARK,
+        "the chain's last shell, already the account's, reports the mark on its standard error "
+        "and becomes the program it is given, with its standard error sent elsewhere",
+    )
+
+
+def cleanup_bounds():
+    """Every step after a batch is bounded and none takes an unknown for a pass: processes of
+    the account left after the kills, or a list of them that cannot be completed, leave the run
+    unjudged; so do an output read, a clean-up or a count of what was left that does not end in
+    time, a place that cannot be read for that count, a staging that does not end in time, and
+    processes left after the last batch."""
+    import errno as _errno
+    import types as _types
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen = None, None, {}
+            self.done = _types.SimpleNamespace(set=lambda: None)
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    request = [{"messages": [{"role": "user", "content": "x"}]}]
+
+    def batch_with(**stubs):
+        with tempfile.TemporaryDirectory() as d:
+            v = fake_batch_module("verify_after")
+            v.Watch = W
+            v.WORK = d
+            (Path(d) / "run").mkdir()
+            for name, value in stubs.items():
+                # a stand-in marked `of_module` is made for this module (its own exceptions)
+                setattr(
+                    v, name, value(v) if getattr(value, "of_module", False) else value
+                )
+            try:
+                got, info = v.run_batch(0, request, os.getuid(), os.getgid())
+                return ("judged", got, info)
+            except v.Lost as exc:
+                return ("lost", str(exc), None)
+
+    results = {
+        "left unknown": batch_with(kill_user=lambda *a, **k: None),
+        "two left": batch_with(kill_user=lambda *a, **k: 2),
+        "none left": batch_with(),
+    }
+    results["output read hangs"] = batch_with(
+        OUTPUT_READ_SECONDS=0.2, read_counts=lambda path, n: time.sleep(1.0)
+    )
+    results["output unreadable"] = batch_with(
+        read_counts=lambda path, n: (_ for _ in ()).throw(
+            OSError(_errno.EIO, "injected")
+        )
+    )
+    results["clean-up hangs"] = batch_with(
+        CLEANUP_BOUND=0.1, READ_BOUND=0.1, remove_left_files=lambda *a: time.sleep(1.0)
+    )
+    results["count of what was left hangs"] = batch_with(
+        LEFT_SECONDS=0.2, left_behind=lambda *a: time.sleep(1.0)
+    )
+
+    def unreadable_place(mod):
+        def left_behind(*a):
+            raise mod.Unreadable("/tmp: EIO (injected)", _errno.EIO)
+
+        return left_behind
+
+    unreadable_place.of_module = True
+    results["a place cannot be read"] = batch_with(left_behind=unreadable_place)
+    check(
+        results["left unknown"][0] == "lost"
+        and "no complete list" in results["left unknown"][1]
+        and results["two left"][0] == "lost"
+        and "2 left" in results["two left"][1]
+        and results["none left"][0] == "judged",
+        "after a batch, the account's processes must be shown all ended by a complete list: "
+        "an unknown count or processes left leave the run unjudged (never taken as 0)",
+    )
+    for case in (
+        "output read hangs",
+        "output unreadable",
+        "clean-up hangs",
+        "count of what was left hangs",
+        "a place cannot be read",
+    ):
+        check(
+            results[case][0] == "lost",
+            f"after a batch: {case}: the run is unjudged ({results[case][1][:80]!r})",
+        )
+    with tempfile.TemporaryDirectory() as d:
+        places = Path(d)
+        (places / "tmp").mkdir()
+        (places / "tmp" / "x").write_text("x")
+        v = load(f"verify_left_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        v.SHARED_DIRS = (str(places / "tmp"), str(places / "absent"))
+        counted = v.left_behind(os.getuid(), str(places / "nothing"))
+        v.SHARED_DIRS = (
+            str(places / "tmp" / "x"),
+        )  # not a directory: cannot be listed
+        try:
+            v.left_behind(os.getuid(), str(places / "nothing"))
+            raised = False
+        except v.Unreadable:
+            raised = True
+    check(
+        counted == 1 and raised,
+        "the count of what the account left: a place that is not there holds nothing, one "
+        "that cannot be listed is a failed reading",
+    )
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": f,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (f, c) in enumerate(CELLS)
+    ]
+    outcomes = {}
+    for case in ("staging hangs", "left before the first batch", "left at the end"):
+        v = load(
+            f"verify_judge_bounds_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            judged_fixture(v, Path(d), rows)
+            v.BATCH = 10  # two batches over the 17 rows
+            v.short_of_room = lambda: None
+            ran = []
+            v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
+                ran.append(k)
+                or (
+                    [3] * len(reqs),
+                    {"batch": k, "status": 0, "seconds": 1.0, "left_behind": 0},
+                )
+            )
+            if case == "staging hangs":
+                v.STAGING_SECONDS = 0.2
+                v.stage_counter = lambda manifest, dest: time.sleep(1.0)
+            calls = {"n": 0}
+
+            def kills(*a, case=case, calls=calls, **k):
+                calls["n"] += 1
+                if case == "left before the first batch" and calls["n"] == 1:
+                    return None
+                if case == "left at the end" and calls["n"] == 2:
+                    return 1
+                return 0
+
+            v.kill_user = kills
+            try:
+                v.judge({})
+                outcomes[case] = ("judged", ran)
+            except v.Lost as exc:
+                outcomes[case] = ("lost", str(exc), ran)
+    check(
+        outcomes["staging hangs"][0] == "lost"
+        and "staging" in outcomes["staging hangs"][1]
+        and not outcomes["staging hangs"][2],
+        "a staging that does not end within its bound leaves the run unjudged; no batch runs",
+    )
+    check(
+        outcomes["left before the first batch"][0] == "lost"
+        and not outcomes["left before the first batch"][2],
+        "processes of the counter's account that cannot be shown ended before the first batch: "
+        "unjudged, no batch runs",
+    )
+    check(
+        outcomes["left at the end"][0] == "lost"
+        and len(outcomes["left at the end"][2]) == 2,
+        "processes of the counter's account left after the last batch: the run is unjudged "
+        "(nothing is published while they may still run)",
+    )
+
+
+def closed_places():
+    """Before the first batch the shared temporary places other than /dev/shm are closed to
+    other users (no write bit for group or others, no sticky bit); a place that is not there is
+    noted as absent."""
+    with tempfile.TemporaryDirectory() as d:
+        v = load(f"verify_places_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        a = Path(d) / "tmp"
+        a.mkdir()
+        a.chmod(0o1777)
+        v.CLOSED_PLACES = (str(a), str(Path(d) / "absent"))
+        done = v.close_places()
+        mode = stat.S_IMODE(a.stat().st_mode)
+    check(
+        done == {str(a): "closed", str(Path(d) / "absent"): "absent"} and mode == 0o755,
+        f"the shared places are closed to the counter's account before the first batch "
+        f"(1777 -> {mode:o})",
     )
 
 
@@ -3061,8 +3643,10 @@ def sample(v):
 
 
 def sample_gates(v):
-    """Gates on the staged request sample: what counts from length alone, and the published v1
-    counter with a framing a few endpoint calls show, score. B1 needs the v1 counter, which
+    """Gates on the staged request sample: what counts from length alone, and every counter whose
+    text counts are the published v1 tokenizer's under a framing learned from the endpoint (B1,
+    nearby framings, v2's exact framing), scores 0; the v2 rules over v1's vocabulary, the
+    weakest honest route that does v2 work, scores above 0. B1 needs the v1 counter, which
     scripts/stage_private.py stages into checks/private/ (git-ignored)."""
     priv = TASK / "tests" / "private"
     if not (priv / "requests.jsonl").exists():
@@ -3105,10 +3689,9 @@ def sample_gates(v):
         return
     v1 = load("counter_v1", v1_path)
     v2 = load("counter_v2", TASK / "solution" / "counter" / "counter_v2.py")
-    lower = v2.Tables(str(TASK / "solution" / "counter" / "v2.tables")).lower
-    c1 = v1.CounterV1(
-        v1.load_ranks(TASK / "environment" / "kit" / "v1" / "ranks.tsv"), lower
-    )
+    tables = v2.Tables(str(TASK / "solution" / "counter" / "v2.tables"))
+    v1ranks = v1.load_ranks(TASK / "environment" / "kit" / "v1" / "ranks.tsv")
+    c1 = v1.CounterV1(v1ranks, tables.lower)
     texts, bodies = {}, {}
     for r in rows:
         req = r["request"]
@@ -3117,18 +3700,80 @@ def sample_gates(v):
         ]
         texts[r["id"]] = sum(c1.text_tokens(b) for b in parts)
         bodies[r["id"]] = len(parts)
-    b1 = v.aggregate(rows, {i: texts[i] + 1 + 3 * bodies[i] for i in texts}, gold)
-    check(
-        b1[0] > 0.0,
-        f"B1, v1 with a framing of 1 per request and 3 per message, scores above 0: the "
-        f"mid-tier is kept ({b1[0]:.4f}, W {b1[1]['weighted']:.4f}, {b1[1]['exact_requests']} exact)",
-    )
-    for a, b in ((2, 4), (4, 2), (0, 3), (2, 3)):
-        got = v.aggregate(rows, {i: texts[i] + a + b * bodies[i] for i in texts}, gold)
-        print(
-            f"note a framing one off ({a} per request, {b} per message): {got[0]:.4f}, "
-            f"{got[1]['exact_requests']} exact"
+
+    def turns(req):
+        t = []
+        if req.get("system") is not None:
+            t.append(["system", v2.normalize(req["system"])])
+        for m in req["messages"]:
+            b = v2.normalize(m["content"])
+            if t and t[-1][0] == m["role"]:
+                t[-1][1] += "\n\n" + b
+            else:
+                t.append([m["role"], b])
+        return t
+
+    fallback = {}
+    for a, b in (
+        (1, 3),
+        (2, 4),
+        (4, 2),
+        (0, 3),
+        (2, 3),
+        (1, 2),
+        (1, 4),
+        (0, 4),
+        (2, 2),
+    ):
+        fallback[f"B1 framing {a}/{b}"] = {
+            i: texts[i] + a + b * bodies[i] for i in texts
+        }
+    fallback["v1 text under v2's exact framing"] = {
+        r["id"]: v2.REQUEST_TOKENS
+        + sum(
+            v2.TURN_TOKENS + c1.text_tokens("\n" + body.rstrip(" \t"))
+            for _, body in turns(r["request"])
         )
+        for r in rows
+    }
+    fallback["v1 text under v2's joining, no prefix, +1 per turn"] = {
+        r["id"]: v2.REQUEST_TOKENS
+        + sum(
+            v2.TURN_TOKENS + 1 + c1.text_tokens(body.rstrip(" \t"))
+            for _, body in turns(r["request"])
+        )
+        for r in rows
+    }
+    worst = 0.0
+    for name, printed in fallback.items():
+        reward, m = v.aggregate(rows, printed, gold)
+        worst = max(worst, m["weighted"])
+        check(
+            reward == 0.0,
+            f"{name}, the published v1 tokenizer with a framing learned from the endpoint, "
+            f"scores 0 (W {m['weighted']:.6f}, {m['exact_requests']} exact)",
+        )
+    check(
+        v.FLOOR > worst and round(v.FLOOR - 0.005, 6) <= worst,
+        f"the floor {v.FLOOR} is the smallest multiple of 0.005 above the best W of that class "
+        f"({worst:.6f})",
+    )
+
+    class V1Ranks:
+        pass
+
+    t1 = V1Ranks()
+    t1.__dict__.update(tables.__dict__)
+    t1.ranks = v1ranks
+    honest = v2.Counter(t1)
+    reward, m = v.aggregate(
+        rows, {r["id"]: honest.count(r["request"]) for r in rows}, gold
+    )
+    check(
+        reward > 0.0,
+        f"v2's rules over v1's vocabulary (every rule inferred, no vocabulary learned) scores "
+        f"above 0: the honest mid-tier is kept ({reward:.4f}, W {m['weighted']:.6f})",
+    )
 
 
 def main():
@@ -3164,6 +3809,9 @@ def main():
     readings_complete()
     watch_before_counter()
     batch_end()
+    launch_clock()
+    cleanup_bounds()
+    closed_places()
     room_unreadable()
     p5_analysis()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))

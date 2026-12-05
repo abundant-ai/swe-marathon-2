@@ -23,11 +23,13 @@ RUN python3 -I -B /agree/oracle/agree.py /agree/oracle/v2.tables /agree/oracle/t
 
 # Root runs programs by name from its PATH while the check works and after it, so no directory on
 # that PATH, nothing in one and none of their parents may be writable by another user; the last
-# step checks it, and that nothing else on the disk is writable by every user.
+# step checks it, that nothing else on the disk is writable by every user, and that nothing on
+# the disk belongs to `cand` (it has no home): the counter can write only in its own temporary
+# directory and /dev/shm, the other shared temporary places being closed to it before it runs.
 FROM base
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN useradd --system --create-home --shell /usr/sbin/nologin cand
+RUN useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin cand
 COPY test.sh verify.py /tests/
 COPY private/requests.jsonl private/gold.jsonl /tests/private/
 COPY --from=agree /agree/agreed.json /tests/private/agreed.json
@@ -44,5 +46,8 @@ RUN set -eu; \
     if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi; \
     open=$(find / -xdev -perm -0002 ! -type l ! -path /tmp ! -path /var/tmp ! -path /run/lock ! -path /dev/shm -print); \
     if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi; \
+    find / -xdev \( -user cand -o -group cand \) -exec chown -h root:root {} +; \
+    owned=$(find / -xdev \( -user cand -o -group cand \) -print); \
+    if [ -n "$owned" ]; then echo "belongs to cand: $owned" >&2; exit 1; fi; \
     for t in /usr/bin/setpriv /usr/bin/prlimit /usr/bin/ipcrm /bin/rm /usr/local/bin/python3; do test -x "$t"; done
 WORKDIR /

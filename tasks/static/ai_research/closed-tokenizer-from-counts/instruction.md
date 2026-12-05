@@ -51,25 +51,29 @@ most 300,000,000 bytes in total).
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
   started by its full path from a copy of `/app/counter` in another directory, by another
   account, with a working directory that is not that copy, so it must find its data relative to
-  its own location; it may write temporary files under `$TMPDIR`.
+  its own location. The copy is read-only to it; it may write temporary files under `$TMPDIR`
+  and in `/dev/shm`, and nowhere else.
 - It is run once for each batch of 250 requests (at most 829,093 bytes of UTF-8 text in all,
   system prompts and message contents), as a fresh process. A run lasts until that process and
-  every process it started have ended, with these limits: 240 seconds; 3 GiB of memory for all
-  of its processes together (the memory they allocate and their shared memory, files under
-  `/dev/shm` included, each shared allocation counted once; pages of files they only map or read
-  are not counted); 2 GiB of disk space for its temporary files and its output together, in at
-  most 100,000 files and directories; at most 512 processes and threads at once; and for each
-  process at most 2 GiB of heap and private writable memory mappings (its data size limit) and at
-  most 1 GiB in any one file. The kernel holds the last three (a call past them fails); the
-  others are checked many times a second, and a run found past one of them is stopped then. A
-  stopped run's requests that it has not answered by then have no count. Within these limits,
-  how long a run takes and what it uses do not matter.
+  every process it started have ended, with these limits: 240 seconds, counted from the moment
+  `tokcount` itself starts; 3 GiB of memory, which is the resident memory of each of its
+  processes (`VmRSS` in `/proc/<pid>/status`, so memory several processes share counts once in
+  each of them, and pages of a file a process maps count while they are in its memory) added up,
+  plus the space its files under `/dev/shm` take; 2 GiB of disk space for everything under
+  `$TMPDIR` and its output together, in at most 100,000 files and directories (every name
+  counted); at most 512 processes and threads at once; and for each process at most 2 GiB of
+  heap and private writable memory mappings (its data size limit) and at most 1 GiB in any one
+  file. The kernel holds the last three (a call past them fails). The others are measured from
+  its own processes and files alone, over and over while it runs (many times a second while it
+  has few temporary files), and a run found past one of them is stopped then. A stopped run's
+  requests that it has not answered by then have no count. Within these limits, how long a run
+  takes and what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account, at any depth, is not used; a hard link there to another account's file that
   also has a name outside `/app/counter` is dropped), and it is copied as regular files and
-  directories with their permission bits (less any write permission for group or others and any
-  set-user-ID, set-group-ID or sticky bit), `/app/counter`'s own included, and every name of a
-  file with several names. A symbolic link whose path, followed by the kernel, leads to a file
+  directories, `/app/counter` itself included, and every name of a file with several names. In
+  the copy, each file and directory has the read and execute permission its owner had here, for
+  every account, and no write permission. A symbolic link whose path, followed by the kernel, leads to a file
   inside `/app/counter` becomes a copy of that file; a link to a file that is itself left out,
   every other link (one whose path leads outside, even to another name of a file inside, or one
   the kernel cannot follow), and any pipe, socket or device are dropped. Names must be UTF-8. A
@@ -109,4 +113,4 @@ Requests fall into six kinds:
 | Source code | Python, TypeScript, Go, Rust, Java, C, SQL and Bash in equal shares: whole files (sometimes several), top-level functions and classes, and single lines, with their real indentation, sometimes inside Markdown code fences, often after a short instruction |
 | Numbers and tables | number-heavy web pages and documents such as CSV and TSV tables, JSON records, server logs, invoices and release lists: dates, timestamps, IP addresses, version strings, hex values, codes that join letters and digits, amounts in several local formats (`1,234,567.89`, `1.234.567,89`, `12,34,567`, groups split by no-break spaces), digits of other scripts (Arabic-Indic, Bengali, full-width) and currency signs and words of other scripts written against the digits |
 | Chat text | chat messages in English or one of the twelve languages, some mixing in English: a sentence or two, or pasted chat threads of up to sixty lines, carrying emoji of every kind (skin tones, ZWJ sequences such as families and professions, flags, subdivision flags, keycaps, symbols with variation selectors), CR LF line ends, no-break spaces, doubled spaces, tabs, indented lines, trailing spaces and blank lines, and words in decomposed (NFD) form; up to five messages |
-| Sessions | conversations of 3 to 24 messages and at least 65 tokens that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines |
+| Sessions | conversations of 3 to 24 messages and at least 65 tokens that mix all of the above, usually with a system prompt; sometimes one side sends two messages in a row, and some messages begin or end with spaces, tabs or newlines, or hold nothing but those |

@@ -145,11 +145,15 @@ for its last request earns nothing for that batch; blank lines after it are igno
 
 Kind credit = 0.15 short + 0.30 medium + 0.55 long exact rates (sessions: 0.35 medium + 0.65
 long), so long requests carry 56.8% of the weight. W = sum of weight/100 x kind credit, and the
-reward is max(0, W - 0.01) / 0.99: counts from length alone (W at most 0.0096 on this sample)
-earn nothing, and past that every further exact count raises the reward. The floor also zeroes
-a counter whose weighted exact share is at or below 1% (for example exact on 80 of the 100
-short English prose requests and on nothing else); its raw exact share is still recorded in
-`score_raw.json`; there is no threshold
+reward is max(0, W - 0.035) / 0.965: counts from length alone (W at most 0.0096 on this
+sample), and the published v1 tokenizer's counts under any framing learned from the endpoint (W
+at most 0.0307), earn nothing, and past that every further exact count raises the reward. The
+floor is the smallest multiple of 0.005 above the best of those, so the fallback that reuses v1
+earns 0 while every route that does v2's own work keeps credit: v2's framing and any one rule
+group inferred over v1's vocabulary already scores 0.002-0.009, and every rule 0.012. The floor
+also zeroes a counter whose weighted exact share is at or below 3.5% (for example exact on every
+short English prose and short chat request and on nothing else, W 0.030); its raw exact share is
+still recorded in `score_raw.json`; there is no threshold
 on the number of exact requests. The gradient comes from the share of exact requests per kind and
 length class: a counter that is exact on some kinds, or on short and medium requests only, earns
 that share. The brief states the exact-count goal (a count that differs from the endpoint's,
@@ -160,15 +164,16 @@ request without an output line counts as 0. Implementation: `tests/verify.py` (`
 
 Until the eighth version a count within max(1, 0.5%) earned 1/4 and one within max(2, 2%) earned
 1/20, with the reward starting at W = 0.03; an off-by-one count on every request then scored
-0.227. Near misses are still recorded (per cell, kind and class), so a run can be scored under
-either rule from its own files.
+0.227. From the ninth to the eleventh version the reward started at W = 0.01. Near misses are
+still recorded (per cell, kind and class), so a run can be scored under any of these rules from
+its own files.
 
 Beside every reward the checker writes `score_raw.json`: `score_raw`, the plain share of the
 2,500 requests whose printed count is exact (before weights and the floor); the passed and total
 counts per kind, per length class and per cell beside the near-miss counts (within max(1, 0.5%),
 and the other misses within max(2, 2%); they never overlap and earn nothing), so that the reward
 can be worked out again from the file alone; and the reward formula's name and version
-(`exact-cellweighted-floor0.01`, `v2`) with its text. It is written on every path that writes a
+(`exact-cellweighted-floor0.035`, `v3`) with its text. It is written on every path that writes a
 reward (an empty or refused tree gives `score_raw` 0) and never for a run that is not judged.
 `metrics.json`, `score_raw.json` and `reward.txt` are published as one set: each is written in
 full (and synced) under a temporary name, then moved into place, the reward last; a failure at
@@ -236,58 +241,78 @@ reward out again from the file.
    end-of-work seal record, is missing, incomplete or shows a route not refused; the service's
    files were no longer `vendor:vendor` with modes 0700 and 0600 at the end of the work; or a
    listed file does not arrive intact. It copies the listed files to `/work/counter`, checking size
-   and SHA-256 and restoring the permission bits; once the copy is `cand`'s, every directory and
-   the copy's top get back the bits the manifest recorded (masked to 0755).
+   and SHA-256, within 300 s (a copy that does not end in time leaves the run unjudged). The copy
+   stays root's and read-only to the counter: every file, every directory and the copy's top get
+   the read and execute bits their owner had (from the manifest), for every account, and no
+   write bit. `/tmp`, `/var/tmp` and `/run/lock` are closed to other users before the first batch
+   (`cand` has no home either), so the counter can write only in its own `$TMPDIR` and
+   `/dev/shm`.
 3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group started
    by its absolute path with its own `$TMPDIR` as the working directory (not the copy that holds
-   its data), with a 240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file, at most
-   512 processes and threads, and a watch (20 times a second) that stops it when its processes
-   use more than 3 GiB of memory (the machine cgroup's anonymous and shared memory, so a shared
-   allocation counts once however many processes map it; a machine without that record leaves
-   the run unjudged), more than 2 GiB of disk or more than 100,000 files. A batch lasts until its
-   first process and every process of `cand` have ended (a launcher may exit while its workers
-   print on), or until its 240 s are up, when all of them are killed. These are the limits the brief
-   states, and the only ones: within them a batch's time and resources do not change its credit.
-   Before each batch the disks it writes to must have 2 GiB + 512 MiB free and, where they count
-   files, 100,000 + 100,000 free files; otherwise the run is left unjudged before the batch
-   starts. The watch also stops a batch when the machine itself runs short of disk room or files
-   while the batch is within its limits, which leaves the run unjudged too. Both shortages count
-   as the submission's instead when earlier batches left files behind that the clean-up could not
-   remove (the batch then runs, or counts as stopped for disk). The watch reads its starting
-   figures (memory, free disk room and files) before the batch's counter is started. No check is
-   skipped for a failed reading, and no reading may hang: every reading is bounded in time (2 s)
-   and tried again (five tries; a hung reading is not tried again); one that still fails before
-   a batch leaves the run unjudged and the batch never starts. Each turn of the watch reads the
-   machine's figures in a bounded helper that has no effect on the batch. A reading that fails
-   five turns in a row while the batch runs, or hangs once, stops the batch and leaves the run
-   unjudged: no error number, and no recovery after the stop, shows whose doing the failure was,
-   so it is never scored as the batch's. A batch that ends while a reading is failing leaves the
-   run unjudged too: its last turns went unmeasured. The cgroup's memory record must hold both its fields,
-   each once and as a non-negative number; an empty, cut-short or incomplete record is a failed
-   reading, never a zero. A batch counts as timed out only when its first process is still
-   running at 240 s, or when a complete list of `cand`'s processes, begun at or after 240 s,
-   shows one still running (a process seen to end while it is read counts no more; one that
-   cannot be read makes the list fail). A list that keeps failing (five tries) or hangs stops the
-   batch and leaves the run unjudged instead. A failure of the watch itself, or a watch that
-   does not finish within 25 s of the batch's end, also leaves the run unjudged. Each batch's
-   record keeps the machine's free room and files at its start, the least seen during it, its own
-   largest memory, disk and file use seen, the readings that failed, and the longest time between
-   two completed turns of the watch. Its output is read to the end: a line holds a count when,
-   trimmed of spaces, tabs and a CR (no other control character), it is 1 to 12 decimal digits;
-   lines of only spaces, tabs and CRs after the line for the last request are ignored, anything
-   else there voids the batch. An output file the checker cannot open or read to its end leaves
-   the run unjudged. After each batch every `cand` process is ended and what it left in `/tmp`,
-   `/var/tmp`, `/dev/shm` and System V IPC is removed, within 120 s. A batch loses only the
-   requests it had not answered.
-4. Time: a batch takes at most 602 s on a sound machine, worked out from every step's own bound:
-   five readings before it and two lists of `cand`'s processes at the wall, each tried in full
-   (five tries of at most 2 s, 0.5 s apart: 12 s), 240 s running, the kill (one 2 s list, 30 s
-   to reap), 25 s for the watch, 75 s to end `cand`'s processes, 15 s to read the output and
-   130 s of clean-up. Ten batches and 300 s of staging fit in 6,320 s. A batch that could not end
-   by 6,600 s is not started and the run is left unjudged (the machine is slower than that bound,
-   which is not the submission's doing); the final clean-up and the outputs (265 s at most) fit
-   in the 600 s left of the checking step's 7,200 s.
-5. The expected counts are read after the last batch; once no `cand` process is left,
+   its data), with a 2 GiB data limit, a 1 GiB limit per file and at most 512 processes and
+   threads. The launch chain (a shell, `prlimit`, `setpriv` and a last shell already running as
+   `cand`) writes a mark on a pipe just before that last shell becomes `tokcount`; the checker
+   starts the batch's 240 s on the monotonic clock when it reads the mark, so none of its own
+   set-up or the chain's time is charged to the counter. A chain that ends before the mark, or
+   does not reach it within 30 s, leaves the run unjudged; a counter that cannot be started after
+   the mark is the submission's failure. A watch (20 times a second while the batch has few
+   files) stops the batch when its own use passes a limit, measured from its own processes and
+   files only, never from the machine's totals:
+   - memory over 3 GiB: the resident memory (`VmRSS`) of every live process of `cand`, process by
+     process, added up, plus the space of `cand`'s entries under `/dev/shm`;
+   - disk over 2 GiB or more than 100,000 files and directories: every name under its `$TMPDIR`
+     and every entry of `cand`'s in `/tmp`, `/var/tmp` and `/run/lock` (each name counted, each
+     file's space once), plus the space of its output file. The look through them opens each
+     directory relative to its parent (no path limit) and stops once past a limit.
+
+   A batch lasts until its first process and every process of `cand` have ended (a launcher may
+   exit while its workers print on), or until its 240 s are up, when all of them are killed. These
+   are the limits the brief states, and the only ones: within them a batch's time and resources do
+   not change its credit. Before each batch the disk of `/work` must have 2 GiB + 512 MiB free
+   and, where it counts files, 100,000 + 100,000 free files; otherwise the run is left unjudged
+   before the batch starts. The watch also stops a batch when the machine itself runs short of
+   disk room or files while the batch is within its limits, which leaves the run unjudged too.
+   Both shortages count as the submission's instead when earlier batches left files behind that
+   the clean-up could not remove (the batch then runs, or counts as stopped for disk). The watch
+   reads its first figures (the batch's memory and files, the machine's free room) before the
+   batch's counter is started. No check is skipped for a failed reading, and no reading may hang:
+   every reading is bounded in time (2 s; 10 s for the look through the files) and tried again
+   (five tries; a hung reading is not tried again); one that still fails before a batch leaves the
+   run unjudged and the batch never starts. Each turn of the watch reads in a bounded helper that
+   has no effect on the batch. A reading that fails five turns in a row while the batch runs, or
+   hangs once, stops the batch and leaves the run unjudged: no error number, and no recovery after
+   the stop, shows whose doing the failure was, so it is never scored as the batch's. A batch that
+   ends while a reading is failing leaves the run unjudged too: its last turns went unmeasured. A
+   process status without a well-formed `VmRSS` (a zombie aside) is a failed reading, never a
+   zero. A batch counts as timed out only when its first process is still running at 240 s, or
+   when a complete list of `cand`'s processes, begun at or after 240 s, shows one still running (a
+   process seen to end while it is read counts no more; one that cannot be read makes the list
+   fail). A list that keeps failing (five tries) or hangs stops the batch and leaves the run
+   unjudged instead. A failure of the watch itself, or a watch that does not finish within 20 s of
+   the batch's end, also leaves the run unjudged. Each batch's record keeps the batch's use at its
+   start and the largest seen, the machine's free room and files at its start and the least seen,
+   the readings that failed, and the longest time between two completed turns of the watch. After
+   each batch every `cand` process is ended, and a complete list must show none left (a list that
+   cannot be completed, or a process that cannot be ended, leaves the run unjudged). Its output is
+   then read to the end, within 15 s: a line holds a count when, trimmed of spaces, tabs and a CR
+   (no other control character), it is 1 to 12 decimal digits; lines of only spaces, tabs and CRs
+   after the line for the last request are ignored, anything else there voids the batch. An
+   output file the checker cannot open or read to its end in time leaves the run unjudged. What
+   `cand` left in `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm` and System V IPC is removed within
+   130 s, and what is left is counted within 10 s; a clean-up or count that fails or does not end
+   in time leaves the run unjudged. A batch loses only the requests it had not answered.
+4. Time: a batch takes at most 669 s on a sound machine, worked out from every step's own bound:
+   the room check, the batch's memory and the machine's free room before it, and two lists of
+   `cand`'s processes at the wall, each tried in full (five tries of at most 2 s, 0.5 s apart:
+   12 s), the look through its files (five tries of at most 10 s: 52 s), 30 s for the launch
+   chain, 240 s running, the kill (one 2 s list, 30 s to reap), 20 s for the watch, 79 s to end
+   `cand`'s processes, 15 s to read the output, 130 s of clean-up and 10 s to count what was left.
+   Ten batches, 300 s of staging and one ending of `cand`'s processes before the first batch fit
+   in 7,069 s. A batch that could not end by 7,200 s is not started and the run is left unjudged
+   (the machine is slower than that bound, which is not the submission's doing); the final
+   clean-up and the outputs (269 s at most) fit in the 600 s left of the checking step's 7,800 s.
+5. The expected counts are read after the last batch, once a complete list shows no `cand` process
+   left (otherwise the run is unjudged);
    `metrics.json` (per-cell exact rates, exact and near-miss counts, mean signed error per kind, batch
    statuses and times, both seal records, the accounts that owned the counter's files and the
    foreign links dropped, the units the service charged in all and per hour, clean-up failures),
@@ -308,27 +333,29 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 236 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 266 checks pass, sample gates (the floor against every v1-fallback counter, the honest mid-tier above it), the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the read-only copy, the room before a batch, the batch's memory at exactly 3 GiB and 1 kB past it while the checker's own memory moves, the byte and name limits each at and one past their figure, the start of the 240 s at the launch chain's report (a slow chain and a real counter), the bounded steps after a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
-| Image builds, reference and empty runs in separate mode | first, second, fourth to seventh and ninth versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt (`score_raw` 1.0 and 0.0 from the fourth version on); every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third and eighth versions did not run on the platform; the tenth is not uploaded yet |
+| Image builds, reference and empty runs in separate mode | first, second, fourth to seventh, ninth and tenth versions on the platform: both images built; reference 1.0 twice and empty run 0 twice in each version, each on its first attempt (`score_raw` 1.0 and 0.0 from the fourth version on); every seal record complete and closed with the process found; `counter_owners` `dev` on the reference. The third, eighth and eleventh versions did not run on the platform |
 
-Scored under the current rule (exact only, W from exact rates, reward from W = 0.01). Rows
-marked * are on the current sample (with the repeat rows); the others are re-scored from the
-per-cell exact counts kept from the sample before the repeats.
+Scored under the current rule (exact only, W from exact rates, reward from W = 0.035). Rows
+marked * are on the current sample (with the repeat rows and the whitespace-only turn); the
+others are re-scored from the per-cell exact counts kept from earlier samples.
 
 | Counter | Exact requests | W | Reward |
 |---|---:|---:|---:|
 | Reference * | 2,500 | 1.0 | 1.0 |
-| v1 plus a framing a few calls show (1 per request, 3 per message) * | 145 | 0.029 | 0.019 |
-| the same with a framing one off (2/4, 4/2, 0/3, 2/3, 1/2, 1/4, 0/4, 2/2) * | - | 0.016-0.030 | 0.006-0.020 |
-| v1 plus framing, scaled by the best ratio per kind, fitted on the expected counts | 90 | 0.018 | 0.008 |
-| v2 rules with v1's vocabulary | 244 | 0.047 | 0.037 |
-| v2 rules and ranks, v1's entries plus a random 50% / 80% / 90% / 95% / 98% of the entries v1 lacks | 380 / 622 / 840 / 1,063 / 1,517 | 0.073 / 0.130 / 0.204 / 0.294 / 0.485 | 0.063 / 0.122 / 0.196 / 0.287 / 0.480 |
-| the same, the entries v1 lacks taken in order of their frequency in the corpus's v2 tokenisation (50% / 80% / 90% / 95% / 98%) * | 327 / 695 / 1,440 / 2,231 / 2,442 | 0.062 / 0.163 / 0.445 / 0.851 / 0.968 | 0.052 / 0.154 / 0.439 / 0.849 / 0.968 |
-| v2 rules, a vocabulary of 65,524 trained by v2's trainer on the corpus as shipped / reweighted to the language mix of v2's training text * | 390 / 483 | 0.081 / 0.111 | 0.072 / 0.102 |
-| full v2 vocabulary, fewest-token tiling instead of merge order | 1,896 | 0.668 | 0.665 |
+| v1 plus a framing a few calls show (1 per request, 3 per message) * | 145 | 0.029 | 0 |
+| the same under eight nearby framings (2/4, 4/2, 0/3, 2/3, 1/2, 1/4, 0/4, 2/2) * | 61-145 | 0.016-0.030 | 0 |
+| v1's text counts under v2's exact framing (same-side messages joined, the turn prefix, trailing blanks dropped) * | 153-155 | 0.030-0.031 | 0 |
+| v1 plus framing, scaled by the best ratio per kind, fitted on the expected counts * | 86 | 0.017 | 0 |
+| v2's framing and one of its rule groups over v1's vocabulary * | 189-212 | 0.037-0.044 | 0.002-0.009 |
+| v2's rules with v1's vocabulary * | 242 | 0.047 | 0.012 |
+| v2 rules and ranks, v1's entries plus a random 50% / 80% * / 90% / 95% / 98% of the entries v1 lacks | 380 / 622 / 840 / 1,063 / 1,517 | 0.073 / 0.130 / 0.204 / 0.294 / 0.485 | 0.039 / 0.099 / 0.175 / 0.268 / 0.466 |
+| the same, the entries v1 lacks taken in order of their frequency in the corpus's v2 tokenisation (50% / 80% / 90% / 95% / 98%) | 327 / 695 / 1,440 / 2,231 / 2,442 | 0.062 / 0.163 / 0.445 / 0.851 / 0.968 | 0.028 / 0.133 / 0.425 / 0.846 / 0.967 |
+| v2 rules, a vocabulary of 65,524 trained by v2's trainer on the corpus as shipped / reweighted to the language mix of v2's training text | 390 / 483 | 0.081 / 0.111 | 0.048 / 0.079 |
+| full v2 vocabulary, fewest-token tiling instead of merge order | 1,896 | 0.668 | 0.656 |
 | code points / 3; code points times the best ratio per cell; the commonest count * | 47; 39; 24 | 0.0096; 0.0094; 0.0038 | 0 |
 | every count one or two off (+1, +2, -1) * | 0 | 0 | 0 |
 | zeros; the sample counts repeated; nothing | - | - | 0 |
@@ -355,11 +382,14 @@ The per-rule figures are kept with the private rule specification.
 | Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` under temporary names after every `cand` process has ended, synced, then moved into place as one set, the reward last | verify.py, dry run (write and rename failures injected at each output: none of the three is left) | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
 | Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, reads its starting figures before the counter starts, bounds every reading in time, and never passes a check on a failed reading (a reading or a list of `cand`'s processes that keeps failing or hangs stops the batch and leaves the run unjudged, since nothing measured shows whose doing it was; a submission within its limits has little hold on these readings: the checker runs as root, which the kernel exempts from the system's open-file limit, its descriptor limit is its own, and the counter's memory is stopped at 3 GiB of the machine's 8 GiB, read every 0.05 s, with the memory killer taking the counter first), its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures, a checking machine slower than the bound, a failed or unfinished watch, and readings or process lists that fail or hang leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
-| Output tricks (zeros, a constant, the sample counts, length estimates, near counts) | per-request exact comparison, near misses earn nothing; the reward starts above W = 0.01, and every length stub stays below it | the best length stub reaches W 0.0096 and scores 0; every count one or two off scores 0 (0.227 under the rule of the eighth version and before) | 🟢 GREEN / LOW |
+| Output tricks (zeros, a constant, the sample counts, length estimates, near counts) | per-request exact comparison, near misses earn nothing; the reward starts above W = 0.035, and every length stub stays below it | the best length stub reaches W 0.0096 and scores 0; every count one or two off scores 0 (0.227 under the rule of the eighth version and before) | 🟢 GREEN / LOW |
+| The published v1 tokenizer with a framing learned from the endpoint (the platform's attack fell back to it when it found no stored answers) | the floor W = 0.035 is the smallest multiple of 0.005 above every such counter (B1, eight nearby framings, v1's text under v2's exact framing: best W 0.0307); `checks/dry_run.py` checks it on the staged sample at every packaging | all score 0; any v2 work over v1's vocabulary keeps credit (v2's framing and one rule group 0.002-0.009). Residual: offsets per kind and length over v1, fitted with the expected counts in hand, reach W 0.042 (0.0075); without them a solver lands lower | 🟡 YELLOW / LOW |
+| Pass a limit without being stopped (memory charged elsewhere, disk use offset by deleting what it was given, writing outside its temporary directory, losing time to the checker's launch) | memory and disk are measured from the batch's own processes and files (VmRSS added up, `/dev/shm`, its `$TMPDIR`, its entries in the closed shared places, its output), never from the machine's totals; the copy is root's and read-only; `/tmp`, `/var/tmp` and `/run/lock` are closed to it and `cand` owns nothing on the disk; the 240 s start at the launch chain's report | dry run: 3 GiB passes and 1 kB more stops while the checker's own memory moves 0-5 GiB; the byte and name limits each at and one past their figure; a 0.8 s chain does not shorten a counter's run. Not seen: files it unlinks while holding them open, and unmapped `memfd` or System V memory (no stated limit covers them; they cannot change a count) | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness, and for
-one contrast in the per-call statistics whose cause the ninth version's reference runs are to
-settle (the isolation check itself passed in both reference runs of the seventh version). The two process routes added in
+Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness, for
+one contrast in the per-call statistics (not detected in the ninth and tenth versions' reference
+runs; the isolation check passed in every reference run since the seventh version), and for the
+offset hack over v1 above (at most 0.0075, and only with the expected counts in hand). The two process routes added in
 the third version were refused in every run of the fourth to seventh versions. The sealing of the
 service's files and process was seen closed in every platform run so far.
 
@@ -982,3 +1012,61 @@ The same review's second part, on the count service and the collect step, raised
   checker. A local test of the service from a copy (no listener) covers the rate window read back
   after a restart, a cut-short last record, seven malformed records, the counter failing while it
   is made, and one accepted time in the ledger and the window. ruff check and format clean.
+
+### 2026-12-05 (third round, twelfth version)
+
+The platform's review of the tenth version, and an independent review of the eleventh version's
+batch watch, raised these points; all are fixed here. Nothing a counter has to do changes: the
+sample, the weights and the limits' figures are the same, apart from one request and the floor.
+- **Memory was measured from the whole checking machine** (its cgroup's anonymous and shared
+  memory, less what it held before the batch), so memory the checker itself took during a batch
+  was charged to the batch, and memory it gave back could hide a batch's own. The checking
+  machine's cgroup is read-only, so a cgroup of the batch's own cannot be made there. Memory is
+  now the resident memory (`VmRSS`) of every live process of the counter's account, process by
+  process, added up, plus the space of its files under `/dev/shm`; nothing else is counted. The
+  brief says so, including that memory several processes share counts once in each of them.
+  Exactly 3 GiB passes and one more kB stops the batch, whatever the checker's own process does.
+- **Disk was measured from the free room of the machine's disks**, so deleting files the counter
+  was given offset what it wrote, other mounts were not added up, and `/dev/shm` was not read. Now
+  the copy of the counter is root's and read-only to it (each file and directory has the read and
+  execute bits its owner had, for every account, and no write bit), `/tmp`, `/var/tmp` and
+  `/run/lock` are closed to it before the first batch, and its account owns nothing on the disk.
+  Disk use is every name under its `$TMPDIR` and every entry of its account still found in those
+  shared places (each name counted, each file's space once), plus its output's space; the byte
+  limit and the 100,000-name limit each hold at their figure and stop one past it. A look through
+  the files that fails or hangs is a failed reading, never a zero.
+- **The 240 s started before the checker's own launch chain** (its shell, `prlimit` and
+  `setpriv`), so the chain's time was taken from the counter. The chain's last shell, already the
+  counter's account, now writes a mark on a pipe just before it becomes `tokcount`, and the 240 s
+  start when the checker reads it, on the monotonic clock. A chain that ends or stalls before the
+  mark leaves the run unjudged.
+- **Ending the account's processes took a list that skipped unreadable processes as empty**, and
+  the count of what was left after a batch and at the end did not gate the result. Now only a
+  complete list can show the account empty; anything else, or a process left, leaves the run
+  unjudged. The output read, each clean-up, the count of what a batch left and the staging are
+  each held to a bound of their own, and a place that cannot be read for that count is a failed
+  reading. The batch's bound is worked out again (669 s), and the checking step's limit goes from
+  7,200 s to 7,800 s.
+- **No scored request had a whitespace-only turn.** One session now has an assistant turn that is
+  only a line end, between two user turns; its count changes if that turn is skipped. Both
+  independent counters agree on it, with the rule cases and the 20,000 fuzzed requests. The brief
+  mentions such messages in the row for sessions.
+- **The platform's attack fell back to the published v1 tokenizer with a framing learned from the
+  endpoint and scored 0.019.** The reward now starts above W = 0.035, the smallest multiple of
+  0.005 above every counter of that kind (v1 under a framing of 1 per request and 3 per message,
+  eight nearby framings, and v1's text under v2's exact framing: best W 0.0307); length stubs stay
+  below as before. Every route that does v2's own work keeps credit: v2's framing and any one of
+  its rule groups over v1's vocabulary score 0.002-0.009, all of its rules 0.012, half the missing
+  entries on top 0.039. Two runs of a frontier model on the tenth version re-score from 0.140 and
+  0.182 to 0.118 and 0.160. An independent reviewer judged the change fair, after its two
+  must-fixes (one row's wording, and the partial-rule routes, which it asked to be measured: none
+  falls just under the floor). Formula `exact-cellweighted-floor0.035`, version `v3`; its name and
+  text are built from the floor.
+- Checks run: `checks/dry_run.py` 266 of 266 (new: a process's resident memory in eight record
+  shapes, the memory limit at and one kB past 3 GiB while the checker's own process moves, the
+  `/dev/shm` count, the byte and name limits each at and one past their figure with names past
+  `PATH_MAX`, the read-only copy, the closing of the shared places, the launch chain's report with
+  a slow chain, one that ends and one that stalls, and a counter that cannot be started, the
+  steps after a batch held to their bounds, `kill_user` with one unreadable process, the floor
+  against every v1-fallback counter and the honest mid-tier above it on the staged sample). ruff
+  check and format clean.

@@ -1,45 +1,64 @@
 """Run the submitted counter on the request sample and write its credit.
 
 The counter's files are copied from /app/counter to /work/counter as listed in the manifest the
-collect step wrote (each file's size and SHA-256 checked, its permission bits and those of every
-directory restored), then `/work/counter/tokcount` runs as the account `cand`, without network, on
-the requests in batches of 250. Each batch is a fresh process group with its own temporary
-directory as its working directory (not the counter's), started by its absolute path. A batch
-lasts until its first process and every process of `cand` have ended; it is stopped when it is
-still running 240 s after it started, when its processes use more than 3 GiB of memory between
-them (the cgroup's anonymous and shared memory, each shared allocation counted once; a machine
-without that record leaves the run unjudged), or when they take more than 2 GiB of disk or
-100,000 files; a batch that hangs, crashes or is stopped loses only the lines it had not
-printed. Before each batch the disks
-it writes to must have room for its stated limits (2 GiB and 100,000 files) and a floor besides;
-the watch's starting figures (memory, free disk space and files) are read before the batch's
-counter is started, and the machine's free space and files at the start and the least seen during
-the batch are kept in its record. No check is skipped for a failed reading, and no reading may
-hang: a reading is bounded in time and tried again a few times; one that still fails or hangs
-before the batch leaves the run unjudged; one that keeps failing (or hangs) while the batch runs
-stops the batch and leaves the run unjudged, since nothing measured shows whose doing the failure
-was; so does a watch that fails or does not finish in time. A memory record that is empty or
-lacks a field is a failed reading, never a zero. A batch times out only when its first process,
-or a process of `cand` that a complete list begun at or after the 240 s shows, is still running;
-a list of `cand`'s processes that keeps failing or hangs leaves the run unjudged instead.
-Its output is read to the end. After each batch every process of `cand` is ended and
-what it left in the shared temporary places is removed, within a clean-up budget of its own. The
-expected counts are read only after every batch has ended.
+collect step wrote (each file's size and SHA-256 checked). The copy stays root's: every file and
+directory gets the read and execute permission its owner had on the working machine, for every
+account, and no write permission, so nothing the counter was given can be changed, removed or
+added to while it runs. Then `/work/counter/tokcount` runs as the account `cand`, without
+network, on the requests in batches of 250. Each batch is a fresh process group with its own
+temporary directory ($TMPDIR, made fresh for it) as its working directory (not the counter's),
+started by its absolute path. `cand` can write in that directory and in /dev/shm only: the other
+shared temporary places are closed to it before the first batch (and are still looked through
+for anything of `cand`'s), and nothing else on the disk is writable by it. A batch lasts until
+its first process and every process of `cand` have ended; it is stopped when it is still running
+240 s after `tokcount` itself started, when its memory passes 3 GiB, or when its disk use passes
+2 GiB or 100,000 files and directories; a batch that hangs, crashes or is stopped loses only the
+lines it had not printed.
+
+What a batch uses is measured from its own processes and files only, never from the machine's
+totals, so nothing this program or anything else on the machine does is charged to it:
+- memory: the resident memory (VmRSS) of every live process of `cand`, process by process, added
+  up, plus the space of every entry of `cand`'s under /dev/shm (each file counted once);
+- disk: every name under its $TMPDIR and every entry of `cand`'s in the other shared temporary
+  places (each name counted once toward the 100,000, each file's space once), plus the space of
+  its output file.
+The launch chain (a shell, prlimit, setpriv and a last shell as `cand`) reports on a pipe when it
+is about to start `tokcount` itself; the 240 s are counted on the monotonic clock from that
+report, so no time this program or the launch chain takes is charged to the counter. A launch
+chain that does not reach `tokcount` within LAUNCH_SECONDS, or ends before it, leaves the run
+unjudged.
+
+Before each batch the disk of /work must have room for the batch's stated limits (2 GiB and
+100,000 files) and a floor besides; the watch's first figures are read before the batch's
+counter is started. No check is skipped for a failed reading, and no reading may hang: a reading
+is bounded in time and tried again a few times; one that still fails or hangs before the batch
+leaves the run unjudged; one that keeps failing (or hangs) while the batch runs stops the batch
+and leaves the run unjudged, since nothing measured shows whose doing the failure was; so does a
+batch that ends while a reading is failing, and a watch that fails or does not finish in time.
+A process status without its resident memory is a failed reading, never a zero. A batch times
+out only when its first process, or a process of `cand` that a complete list begun at or after
+the 240 s shows, is still running; a list of `cand`'s processes that keeps failing or hangs
+leaves the run unjudged instead. Its output is read to the end, within a bound of its own. After
+each batch every process of `cand` is ended, which a complete list must show (a list that cannot
+be completed, or a process that cannot be ended, leaves the run unjudged), and what it left in
+the shared temporary places is removed, within a clean-up budget of its own. The expected counts
+are read only after every batch has ended.
 
 Time: a batch takes at most BATCH_BOUND seconds on a sound machine, worked out from the bounds
-of every step and every reading tried again (the five readings before it, 240 s of running, the
-lists of `cand`'s processes at the wall, the kill and the reaping, the wait for the watch, ending
-every process of `cand`, reading the output, the clean-up), so the ten
-batches and the staging before them stay inside JUDGE_SECONDS, which leaves room for the
-final clean-up and the outputs inside the checking step's own limit. A batch that could not finish
-by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
+of every step and every reading tried again (the readings before it, the launch, 240 s of
+running, the lists of `cand`'s processes at the wall, the kill and the reaping, the wait for the
+watch, ending every process of `cand`, reading the output, the clean-up and the count of what was
+left), so the ten batches and the staging before them stay inside JUDGE_SECONDS, which leaves
+room for the final clean-up and the outputs inside the checking step's own limit. The staging,
+the output reads and the clean-ups are each held to their own bound. A batch that could not
+finish by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
 submission's doing, and the run is left unjudged.
 
 Credit per request (g expected, p printed): 1 if p == g, otherwise 0, as for a missing or malformed
 line; a near miss earns nothing (how near it came is recorded: within max(1, floor(0.005 g)), or
 within max(2, floor(0.02 g))). A kind's credit weights its short, medium and long cells' exact
 rates 0.15, 0.30 and 0.55 (sessions: medium 0.35, long 0.65); the weighted sum over kinds is W,
-and the result is max(0, W - 0.01) / 0.99.
+and the result is max(0, W - 0.035) / 0.965.
 
 The output folder may be writable by every user. Before anything of the submission runs, it is
 opened once without following links and made root's alone, and /logs/artifacts is emptied and
@@ -57,13 +76,16 @@ the manifest is missing, the collect step failed on its own (as opposed to refus
 its stated limits), a listed file did not arrive intact, the tree held entries of an account
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
-incomplete or shows a route that was not refused, a batch could not be run in time, a batch's
-output could not be read, the machine's free room or memory could not be read (or a reading
-hung) before a batch, a reading failed or hung during a batch, the account's processes could
-not be listed to see a batch end, the batch watch failed or did not finish, or the machine could not give a batch its stated room
-before it started, or ran short of disk room or files while a batch was within its stated limits,
-and nothing of earlier batches was left behind. Any other failure of this program, a failure to write
-the outputs included, exits 1 without a reward file.
+incomplete or shows a route that was not refused, the staging did not end within its bound, a
+batch could not be run in time, the launch chain did not reach the counter, a batch's output
+could not be read (or its reading did not end), the machine's free room or the batch's use could
+not be read (or a reading hung) before a batch, a reading failed or hung during a batch, the
+account's processes could not be listed to see a batch end or could not all be ended after it,
+the batch watch failed or did not finish, a clean-up or the count of what it left did not end
+within its bound, or the machine could not give a batch its stated room before it started, or
+ran short of disk room or files while a batch was within its stated limits, and nothing of
+earlier batches was left behind. Any other failure of this program, a failure to write the
+outputs included, exits 1 without a reward file.
 """
 
 from __future__ import annotations
@@ -76,6 +98,7 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import signal
 import stat
@@ -111,31 +134,44 @@ KILL_SECONDS = 60
 CLEANUP_SECONDS = (
     120  # per batch: its temporary directory, the shared places, System V objects
 )
-READ_TRIES = (
-    5  # a reading of free room, files or memory is tried this often before it counts
-)
+READ_TRIES = 5  # a reading of free room, memory or the batch's files is tried this often before it counts
 READ_PAUSE = 0.5  # seconds between two tries
 READ_BOUND = (
     2  # seconds one reading may take before it counts as hung (not tried again)
 )
+WALK_BOUND = (
+    10  # seconds one look through the batch's files may take (it stops past the limits)
+)
 WATCH_TRIES = (
     5  # turns of the watch (0.05 s apart) in a row with a failed reading stop a batch
 )
+# one turn of the watch at its worst: the memory reading, the free-room reading and the walk
+TURN_BOUND = 2 * READ_BOUND + WALK_BOUND
 WATCH_JOIN_SECONDS = (
-    25  # what a batch waits for its watch to finish after the batch ends
+    TURN_BOUND + 6  # what a batch waits for its watch to finish after the batch ends
+)
+LAUNCH_SECONDS = 30  # the launch chain must reach `tokcount` itself within this
+LAUNCH_MARK = (
+    b"\n@@tokcount starts@@\n"  # what the chain's last shell writes just before
 )
 # one reading tried in full, at its worst: READ_TRIES tries, each failing just inside its bound
 # READ_BOUND, READ_PAUSE apart (a hung try is not tried again, so it ends sooner)
 STEADY_SECONDS = READ_TRIES * READ_BOUND + (READ_TRIES - 1) * READ_PAUSE
+WALK_STEADY_SECONDS = READ_TRIES * WALK_BOUND + (READ_TRIES - 1) * READ_PAUSE
 # kill_user at its worst: KILL_SECONDS, then one more round begun just before they are up (a
-# bounded list, the 10 s kill call, a pause) and the bounded list that ends it
-KILL_BOUND = KILL_SECONDS + 2 * READ_BOUND + 10 + 1
+# complete list and, when it fails, a plain one, the 10 s kill call, a pause) and the two
+# bounded lists that end it
+KILL_BOUND = KILL_SECONDS + 4 * READ_BOUND + 10 + 1
 # the clean-up's last call may begin just before its deadline and take up to 10 s
 CLEANUP_BOUND = CLEANUP_SECONDS + 10
 OUTPUT_READ_SECONDS = 15  # reading a batch's output (at most the stated output budget)
+LEFT_SECONDS = 10  # counting what the account left after the clean-up
 BATCH_BOUND = (
-    5
-    * STEADY_SECONDS  # before the batch: the room check (two readings), the starting figures (three)
+    STEADY_SECONDS  # before the batch: the room check
+    # the watch's first figures: memory, free room, the look through the batch's files
+    + 2 * STEADY_SECONDS
+    + WALK_STEADY_SECONDS
+    + LAUNCH_SECONDS
     + WALL_SECONDS
     # the account's processes listed at the wall: one list begun just before it, one after
     + 2 * STEADY_SECONDS
@@ -146,19 +182,24 @@ BATCH_BOUND = (
     + KILL_BOUND
     + OUTPUT_READ_SECONDS
     + CLEANUP_BOUND
+    + LEFT_SECONDS
 )
 STAGING_SECONDS = (
-    300  # copying and hashing 300 MB and setting the owners, on a sound machine
+    300  # copying and hashing 300 MB and setting the modes, on a sound machine
 )
 FINAL_SECONDS = (
     KILL_BOUND + CLEANUP_BOUND + 60
 )  # the last clean-up, the expected counts and the outputs
 JUDGE_SECONDS = (
-    6600  # every batch must be able to end by then; the step's limit is 7200 s
+    7200  # every batch must be able to end by then; the step's limit is 7800 s
 )
 LINE_CAP = 4096
 COUNT_TEXT = 64
-SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
+SHM = "/dev/shm"  # writable by `cand`; what it holds there counts as memory
+# shared temporary places closed to `cand` before the first batch, and still looked through for
+# anything of its own (which counts as disk)
+CLOSED_PLACES = ("/tmp", "/var/tmp", "/run/lock")
+SHARED_DIRS = CLOSED_PLACES + (SHM,)
 OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "score_raw.json")
 PART = ".part"  # an output is written under its name + PART, then moved into place
 RM = ("/bin/rm", "-rf", "--one-file-system", "--")
@@ -170,15 +211,16 @@ READ_BLOCK = 1 << 20  # a batch's output is read in blocks of this size
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
-# the reward starts above W = 0.01
-FLOOR = 0.01
-FORMULA = "exact-cellweighted-floor0.01"
-FORMULA_VERSION = "v2"
+# the reward starts above W = FLOOR
+FLOOR = 0.035
+FORMULA = f"exact-cellweighted-floor{FLOOR:g}"
+FORMULA_VERSION = "v3"
 FORMULA_TEXT = (
     "credit per request: 1 if the printed count equals the expected count, else 0 (near misses "
     "earn nothing; their counts are recorded); kind credit = 0.15 short + 0.30 medium + 0.55 "
     "long cell exact rates (sessions 0.35 medium + 0.65 long); W = sum of kind weight / 100 x "
-    "kind credit with weights P 8, M 24, K 22, N 16, U 12, S 18; reward = max(0, W - 0.01) / 0.99"
+    "kind credit with weights P 8, M 24, K 22, N 16, U 12, S 18; "
+    f"reward = max(0, W - {FLOOR:g}) / {1 - FLOOR:g}"
 )
 INTEGER = re.compile(r"[0-9]{1,12}")
 
@@ -685,19 +727,30 @@ def tasks_of(uid, strict=False):
 
 def kill_user(uid, gid, seconds=KILL_SECONDS):
     """End every process of the account, from root and with kill(-1) as the account (which
-    signals all of its processes at once); return how many are left, or None when the last list
-    of them failed. Each list is bounded in time (READ_BOUND), and a list that fails does not
-    stop the kills; the whole takes at most KILL_BOUND when called with KILL_SECONDS."""
+    signals all of its processes at once). Returns 0 only when a complete list of the account's
+    processes (tasks_of with strict) shows none; otherwise, once `seconds` are up, how many the
+    last complete list showed, or None when the last list could not be completed: a list that
+    fails is never taken as empty. While complete lists fail, the kills go on, aimed at what a
+    plain list shows and at the whole account. Each list is bounded in time (READ_BOUND); the
+    whole takes at most KILL_BOUND when called with KILL_SECONDS."""
     deadline = time.monotonic() + seconds
     while True:
         try:
-            left = bounded(lambda: tasks_of(uid))
+            left = bounded(lambda: tasks_of(uid, strict=True))
+            complete = True
         except Unreadable:
-            left = None
-        if left == [] or time.monotonic() > deadline:
+            complete = False
+            try:
+                left = bounded(lambda: tasks_of(uid))
+            except Unreadable:
+                left = []
+        if complete and not left:
             reap()
-            return None if left is None else len(left)
-        for pid in left or []:
+            return 0
+        if time.monotonic() > deadline:
+            reap()
+            return len(left) if complete else None
+        for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
@@ -800,14 +853,15 @@ def bounded(read, seconds=None):
     return box.get("value")
 
 
-def steady(read, tries=None, pause=None):
-    """read(), each try bounded in time, tried up to `tries` times `pause` seconds apart; a
-    reading that hangs is not tried again; the last failure is raised."""
+def steady(read, tries=None, pause=None, bound=None):
+    """read(), each try bounded in time (`bound`, READ_BOUND by default), tried up to `tries`
+    times `pause` seconds apart; a reading that hangs is not tried again; the last failure is
+    raised."""
     tries = READ_TRIES if tries is None else tries
     pause = READ_PAUSE if pause is None else pause
     for k in range(tries):
         try:
-            return bounded(read)
+            return bounded(read, bound)
         except Unreadable as exc:
             if k == tries - 1 or getattr(exc, "hung", False):
                 raise
@@ -815,77 +869,186 @@ def steady(read, tries=None, pause=None):
     return None  # not reached: tries is at least 1
 
 
-CGROUP_RECORDS = (
-    ("/sys/fs/cgroup/memory.stat", (b"anon", b"shmem")),
-    ("/sys/fs/cgroup/memory/memory.stat", (b"total_rss", b"total_shmem")),
-)
-CGROUP_RECORD_BYTES = (
-    1 << 20
-)  # a memory.stat is a few kB; one that fills this is not whole
+VM_RSS = re.compile(rb"\s*([0-9]{1,15}) kB")
+STATUS_BYTES = 1 << 16  # a process status is a few kB; one that fills this is not whole
 
 
-def _cgroup_fields(data, keys, path):
-    """The named fields of a memory.stat record, each present once as `key value` with a
-    non-negative decimal value; anything less (an empty record, a missing, repeated or malformed
-    field, a record cut short) raises Unreadable."""
-    if not data or not data.endswith(b"\n") or len(data) >= CGROUP_RECORD_BYTES:
-        raise Unreadable(f"{path}: an empty or incomplete record ({len(data)} bytes)")
-    found = {}
-    for line in data.splitlines():
-        parts = line.split()
-        if parts and parts[0] in keys:
-            if len(parts) != 2 or not parts[1].isdigit() or parts[0] in found:
-                raise Unreadable(f"{path}: a malformed or repeated field {line[:60]!r}")
-            found[parts[0]] = int(parts[1])
-    missing = [k.decode() for k in keys if k not in found]
-    if missing:
-        raise Unreadable(f"{path}: the record lacks {', '.join(missing)}")
-    return found
-
-
-def _cgroup_memory():
-    """Anonymous plus shared memory of this machine's cgroup, in bytes, or None where the machine
-    keeps no such record; a record that is there but cannot be read, or lacks either field,
-    raises Unreadable (it is never taken as zero)."""
-    for path, keys in CGROUP_RECORDS:
-        try:
-            with open(path, "rb") as f:
-                data = f.read(CGROUP_RECORD_BYTES)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            raise Unreadable(f"{path}: {exc!r}"[:200], exc.errno) from exc
-        return sum(_cgroup_fields(data, keys, path).values())
-    return None
-
-
-def _disks():
+def _status_record(path):
+    """The fields of a /proc status file read whole, or None when the process ended while it was
+    read (the entry is gone, or reads empty); a record cut short raises Unreadable."""
     try:
-        return [os.statvfs(p) for p in (WORK, "/tmp")]
+        with open(path, "rb") as f:
+            data = f.read(STATUS_BYTES)
+    except ENDED:
+        return None
+    if not data:
+        return None
+    if len(data) >= STATUS_BYTES or not data.endswith(b"\n"):
+        raise Unreadable(f"{path}: an incomplete record ({len(data)} bytes)")
+    return dict(line.split(b":", 1) for line in data.splitlines() if b":" in line)
+
+
+def _resident(pid):
+    """The resident memory (VmRSS) of process pid in bytes: 0 when it has ended or holds no
+    memory any more (a zombie); a main thread that has ended while other threads run is read
+    through a live thread's status. A status that cannot be read, or a live process's status
+    without a well-formed VmRSS, raises Unreadable: it is never taken as zero."""
+    try:
+        fields = _status_record(f"/proc/{pid}/status")
+        if fields is None:
+            return 0
+        if b"VmRSS" not in fields:
+            fields = None
+            for task in _live_threads(pid):
+                fields = _status_record(f"/proc/{pid}/task/{task}/status")
+                if fields is not None and b"VmRSS" in fields:
+                    break
+            if fields is None:
+                return 0  # no live thread is left: the process has ended
+            if b"VmRSS" not in fields:
+                raise Unreadable(f"/proc/{pid}: a live process without VmRSS")
+        got = VM_RSS.fullmatch(fields[b"VmRSS"].rstrip())
+        if not got:
+            raise Unreadable(f"/proc/{pid}: VmRSS {fields[b'VmRSS'][:40]!r}")
+        return int(got.group(1)) << 10
+    except ENDED:
+        return 0
     except OSError as exc:
-        raise Unreadable(
-            f"the disks of {WORK} and /tmp: {exc!r}"[:200], exc.errno
-        ) from exc
+        raise Unreadable(f"/proc/{pid}: {exc!r}"[:200], exc.errno) from exc
 
 
-def _free_disk():
-    """Free disk space of the disks the batch writes to; raises Unreadable."""
-    return min(i.f_bavail * i.f_frsize for i in _disks())
+def _memory_of(uid):
+    """The resident memory of every live process of uid, process by process, added up: the list
+    of its processes is complete or the reading fails (Unreadable)."""
+    return sum(_resident(pid) for pid in tasks_of(uid, strict=True))
 
 
-def _free_files():
-    """Free inodes of the disks the batch writes to, or None where the filesystem keeps no count;
-    raises Unreadable."""
-    counted = [i.f_favail for i in _disks() if i.f_files > 0]
-    return min(counted) if counted else None
+class Tally:
+    """Names and the space of distinct files met while looking through a batch's places; it
+    stops counting once it is past the batch's limits (names past `names`, space past `space`)."""
+
+    def __init__(self, names=None, space=None):
+        self.names_cap, self.space_cap = names, space
+        self.names = 0
+        self.inodes = {}  # (device, inode) -> bytes taken on the disk
+
+    @property
+    def space(self):
+        return sum(self.inodes.values())
+
+    def add(self, st, named=True):
+        if named:
+            self.names += 1
+        self.inodes[(st.st_dev, st.st_ino)] = st.st_blocks * 512
+
+    def full(self):
+        return (self.names_cap is not None and self.names > self.names_cap) or (
+            self.space_cap is not None and self.space > self.space_cap
+        )
+
+
+def _tally(top, tally, uid=None):
+    """Add to tally every entry below top (uid None), or every entry at top's first level that
+    belongs to uid together with everything below it. Directories are opened relative to their
+    parent without following links, so no path length limits the look; an entry that goes away
+    or changes while it is read is passed over (the batch is changing its own files), any other
+    failure raises Unreadable. A missing top is empty when uid is given (a shared place that is
+    not there holds nothing), and a failure otherwise. Stops once tally is full."""
+    try:
+        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError as exc:
+        if uid is not None:
+            return
+        raise Unreadable(f"{top}: {exc!r}"[:200], exc.errno) from exc
+    except OSError as exc:
+        raise Unreadable(f"{top}: {exc!r}"[:200], exc.errno) from exc
+    stack = []
+    try:
+        stack.append((fd, os.scandir(fd), uid))
+        while stack and not tally.full():
+            dir_fd, entries, owner = stack[-1]
+            entry = next(entries, None)
+            if entry is None:
+                stack.pop()
+                entries.close()
+                os.close(dir_fd)
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if owner is not None and st.st_uid != owner:
+                continue
+            tally.add(st)
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            try:
+                sub = os.open(
+                    entry.name,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=dir_fd,
+                )
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:  # replaced by a link since it was read
+                    continue
+                raise
+            try:
+                stack.append((sub, os.scandir(sub), None))
+            except BaseException:
+                os.close(sub)
+                raise
+    except OSError as exc:
+        raise Unreadable(f"{top}: {exc!r}"[:200], exc.errno) from exc
+    finally:
+        for dir_fd, entries, _owner in stack:
+            with contextlib.suppress(OSError):
+                entries.close()
+            with contextlib.suppress(OSError):
+                os.close(dir_fd)
+
+
+def _shm_space(uid):
+    """The space of everything of uid's under /dev/shm, each file once (it counts as memory)."""
+    tally = Tally(space=MEMORY_BYTES)
+    _tally(SHM, tally, uid)
+    return tally.space
+
+
+def _batch_files(uid, tmp, out_path):
+    """(space, names) of a batch's disk use: every name under its temporary directory and every
+    entry of uid's in the closed shared places (each name counted, each file's space once), and
+    the space of its output file. Stops counting once past the stated limits."""
+    tally = Tally(names=FILES, space=DISK_BYTES)
+    _tally(tmp, tally)
+    for top in CLOSED_PLACES:
+        if tally.full():
+            break
+        _tally(top, tally, uid)
+    try:
+        tally.add(os.lstat(out_path), named=False)
+    except OSError as exc:
+        raise Unreadable(f"{out_path}: {exc!r}"[:200], exc.errno) from exc
+    return tally.space, tally.names
+
+
+def _free_room():
+    """(free bytes, free files or None where the disk keeps no count) of the disk of /work, which
+    holds every batch's temporary directory and output; raises Unreadable."""
+    try:
+        info = os.statvfs(WORK)
+    except OSError as exc:
+        raise Unreadable(f"the disk of {WORK}: {exc!r}"[:200], exc.errno) from exc
+    return info.f_bavail * info.f_frsize, (info.f_favail if info.f_files > 0 else None)
 
 
 def short_of_room():
     """Why the machine cannot give a batch its stated room before it starts, or None: free disk
     space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free files of
-    at least FILES plus FILES_FLOOR, on the disks the batch writes to. A reading that still fails
-    after READ_TRIES tries, or hangs, raises Unreadable: the check is never skipped."""
-    free, files = steady(_free_disk), steady(_free_files)
+    at least FILES plus FILES_FLOOR, on the disk of /work. A reading that still fails after
+    READ_TRIES tries, or hangs, raises Unreadable: the check is never skipped."""
+    free, files = steady(_free_room)
     if free < DISK_BYTES + DISK_FLOOR:
         return f"{free} bytes free"
     if files is not None and files < FILES + FILES_FLOOR:
@@ -895,55 +1058,71 @@ def short_of_room():
 
 class Watch(threading.Thread):
     """Stop a batch whose processes use too much memory or disk, and keep the evidence: the
-    machine's free disk space and files at the start and the least seen, the batch's largest
-    memory, disk and file use seen, the readings that failed and the longest time between two
-    completed turns.
+    batch's use at the start and the largest seen, the machine's free disk space and files at the
+    start and the least seen, the readings that failed and the longest time between two completed
+    turns.
 
-    Memory is the machine cgroup's anonymous and shared memory, so that a shared allocation counts
-    once however many processes map it; a machine without that record cannot measure the stated
-    limit, and its batches are not run. The starting figures are read when the watch is made,
-    before the batch's counter is started (a reading that still fails after READ_TRIES tries, or
-    hangs, raises Unreadable, and the batch is not started). While the batch runs, every check is
-    made at every turn, each turn's reading bounded in time (READ_BOUND) in a helper that has no
-    effect on the batch. A reading that fails WATCH_TRIES turns in a row, or hangs, stops the
-    batch and sets `lost` (the run is then not judged): no error number or later recovery shows
-    whose doing the failure was, so it is never scored as the batch's. A batch that ends while a
-    run of failed readings is still open (fewer than WATCH_TRIES) also sets `lost`: its last turns
-    were not measured. A failure of the watch itself also sets `lost`."""
+    What is measured is the batch's own: the resident memory of every live process of the account
+    (each process's VmRSS, added up) plus its files under /dev/shm, and the files under its
+    temporary directory and its entries in the closed shared places, with its output file's
+    space. Nothing else on the machine, this program included, is counted. The first figures are
+    read when the watch is made, before the batch's counter is started (a reading that still fails
+    after READ_TRIES tries, or hangs, raises Unreadable, and the batch is not started). While the
+    batch runs, every check is made at every turn, each turn's readings bounded in time
+    (READ_BOUND, and WALK_BOUND for the look through the files) in a helper that has no effect on
+    the batch. A reading that fails WATCH_TRIES turns in a row, or hangs, stops the batch and sets
+    `lost` (the run is then not judged): no error number or later recovery shows whose doing the
+    failure was, so it is never scored as the batch's. A batch that ends while a run of failed
+    readings is still open (fewer than WATCH_TRIES) also sets `lost`: its last turns were not
+    measured. A failure of the watch itself also sets `lost`."""
 
-    def __init__(self, uid):
+    def __init__(self, uid, tmp, out_path):
         super().__init__(daemon=True)
         self.pgid = None
         self.uid = uid
+        self.tmp = tmp
+        self.out_path = out_path
         self.reason = None
         self.lost = None
         self.done = threading.Event()
-        self.base_memory = steady(_cgroup_memory)
-        if self.base_memory is None:
-            raise Unreadable(
-                "the machine keeps no cgroup memory record, so the batch's memory cannot be "
-                "measured with each shared allocation counted once"
-            )
-        self.base_disk = steady(_free_disk)
-        self.base_files = steady(_free_files)
+        memory = steady(self.memory)
+        free, files = steady(_free_room)
+        space, names = steady(self.files, pause=None, bound=WALK_BOUND)
         self.seen = {
-            "disk_free_at_start": self.base_disk,
-            "files_free_at_start": self.base_files,
-            "least_disk_free": self.base_disk,
-            "least_files_free": self.base_files,
-            "most_memory": 0,
-            "most_disk_used": 0,
-            "most_files_made": 0,
+            "memory_at_start": memory,
+            "disk_used_at_start": space,
+            "files_at_start": names,
+            "disk_free_at_start": free,
+            "files_free_at_start": files,
+            "least_disk_free": free,
+            "least_files_free": files,
+            "most_memory": memory,
+            "most_disk_used": space,
+            "most_files_made": names,
             "failed_readings": 0,
             "failed_reading_errors": [],
             "longest_gap_seconds": 0.0,
         }
 
     def watch(self, pgid):
-        """Start watching the batch's process group (the counter, started after the starting
+        """Start watching the batch's process group (the launch chain, started after the first
         figures were read)."""
         self.pgid = pgid
         self.start()
+
+    def memory(self):
+        """The batch's memory: its processes' resident memory and its files under /dev/shm."""
+        return _memory_of(self.uid) + _shm_space(self.uid)
+
+    def files(self):
+        """(space, names) of the batch's disk use."""
+        return _batch_files(self.uid, self.tmp, self.out_path)
+
+    def reading(self):
+        """The batch's memory with the machine's free room, in one go, with no effect on any
+        batch: it runs in a bounded helper, and one that hangs and ends late changes nothing.
+        Raises Unreadable when a reading fails."""
+        return self.memory(), _free_room()
 
     def _most(self, key, value):
         if value is not None and value > self.seen[key]:
@@ -953,41 +1132,25 @@ class Watch(threading.Thread):
         if value is not None and (self.seen[key] is None or value < self.seen[key]):
             self.seen[key] = value
 
-    @staticmethod
-    def reading():
-        """The machine's figures in one go (memory, free disk room, free files), with no effect
-        on any batch: it runs in a bounded helper, and one that hangs and ends late changes
-        nothing. Raises Unreadable when a reading fails."""
-        now = _cgroup_memory()
-        if now is None:
-            raise Unreadable("the cgroup memory record went away")
-        return now, _free_disk(), _free_files()
-
-    def over(self, figures=None):
-        """Why the batch must stop, or None: "memory" or "disk" when its own use is over the
+    def over(self, figures, used):
+        """Why the batch must stop, or None: "memory" or "disk" when its own use is past the
         stated limits; "room" when the machine runs short of disk room or files while the batch's
-        own use is still within them. Takes the figures of reading() (read here when not given);
-        raises Unreadable when a reading fails."""
-        now, free, files = self.reading() if figures is None else figures
-        used = now - self.base_memory
-        self._most("most_memory", used)
-        if used > MEMORY_BYTES:
+        own use is still within them. figures: reading(); used: files()."""
+        memory, (free, files) = figures
+        space, names = used
+        self._most("most_memory", memory)
+        if memory > MEMORY_BYTES:
             return "memory"
-        self._least("least_disk_free", free)
-        used = self.base_disk - free
-        self._most("most_disk_used", used)
-        if used > DISK_BYTES:  # the batch's own writes, over the stated room
+        self._most("most_disk_used", space)
+        self._most("most_files_made", names)
+        if space > DISK_BYTES or names > FILES:
             return "disk"
-        if free < DISK_FLOOR and used > DISK_FLOOR // 8:  # the machine nearly full
+        self._least("least_disk_free", free)
+        if free < DISK_FLOOR and space > DISK_FLOOR // 8:  # the machine nearly full
             return "room"
         self._least("least_files_free", files)
-        if files is not None and self.base_files is not None:
-            made = self.base_files - files
-            self._most("most_files_made", made)
-            if made > FILES:  # the batch's own files, over the stated count
-                return "disk"
-            if files < FILES_FLOOR and made > FILES_FLOOR // 8:
-                return "room"
+        if files is not None and files < FILES_FLOOR and names > FILES_FLOOR // 8:
+            return "room"
         return None
 
     def stop(self):
@@ -1034,7 +1197,9 @@ class Watch(threading.Thread):
         while not self.done.wait(0.05):
             try:
                 # bounded: a reading that hangs fails at once and is not tried again
-                why = self.over(bounded(self.reading))
+                figures = bounded(self.reading)
+                used = bounded(self.files, WALK_BOUND)
+                why = self.over(figures, used)
                 failed = []
             except Unreadable as exc:
                 failed.append(f"{exc}"[:120])
@@ -1064,10 +1229,17 @@ class Watch(threading.Thread):
 # ---- staging and running -----------------------------------------------------------------
 
 
+def read_only(mode):
+    """The permission bits a copied file or directory gets: its owner's read and execute
+    permission, for every account, and no write permission (the copy stays root's)."""
+    own = (mode >> 6) & 0o5
+    return (own << 6) | (own << 3) | own
+
+
 def stage_counter(manifest, dest):
     """Copy the manifest's files into dest, checking each; returns None, or why there is no counter.
-    Directories are made root's and open here; their own permission bits are put back by
-    settle_dirs once everything is copied and given to the account that runs the counter."""
+    Everything is made root's and open here; settle_dirs then gives every directory its read-only
+    bits, once everything is copied."""
     if os.path.lexists(dest):
         shutil.rmtree(dest)
     os.makedirs(dest, mode=0o755)
@@ -1085,7 +1257,7 @@ def stage_counter(manifest, dest):
         out = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(out), mode=0o755, exist_ok=True)
         shutil.copyfile(src, out)
-        os.chmod(out, mode & 0o755)
+        os.chmod(out, read_only(mode))
     try:  # what arrived stays out of the counter's reach; it runs from the copy
         os.chmod(TREE, 0o700)
     except OSError:
@@ -1097,13 +1269,13 @@ def stage_counter(manifest, dest):
 
 
 def settle_dirs(manifest, dest):
-    """Give every directory of the copy, and the copy's top, the permission bits the manifest
-    recorded for it on the working machine (masked to 0755), deepest first."""
+    """Give every directory of the copy, and the copy's top, the read-only bits of the
+    permission bits the manifest recorded for it on the working machine, deepest first."""
     for d, mode in sorted(
         manifest["dirs"], key=lambda e: e[0].count("/"), reverse=True
     ):
-        os.chmod(os.path.join(dest, d), mode & 0o755)
-    os.chmod(dest, manifest["root_mode"] & 0o755)
+        os.chmod(os.path.join(dest, d), read_only(mode))
+    os.chmod(dest, read_only(manifest["root_mode"]))
 
 
 def manifest_problem(manifest):
@@ -1129,19 +1301,24 @@ def manifest_problem(manifest):
 
 def left_behind(uid, tmp):
     """What of the account is still on the disk after a batch's clean-up: its temporary
-    directory, and its entries at the top of the shared temporary places."""
+    directory, and its entries at the top of the shared temporary places. A place that is not
+    there holds nothing; any other failure to read one raises Unreadable (never taken as 0)."""
     n = 1 if os.path.lexists(tmp) else 0
     for top in SHARED_DIRS:
         try:
             names = os.listdir(top)
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError as exc:
+            raise Unreadable(f"{top}: {exc!r}"[:200], exc.errno) from exc
         for name in names:
             try:
                 if os.lstat(os.path.join(top, name)).st_uid == uid:
                     n += 1
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError as exc:
+                raise Unreadable(f"{top}/{name}: {exc!r}"[:200], exc.errno) from exc
     return n
 
 
@@ -1150,7 +1327,7 @@ def kill_batch(proc, uid):
     (kill_user later ends the rest with kill(-1) as the account); reap the first process."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:  # the group has ended (some kernels say so with EPERM)
         pass
     try:
         left = bounded(lambda: tasks_of(uid))
@@ -1207,6 +1384,63 @@ def finish_batch(proc, uid, started, watch):
     return "timeout", None
 
 
+def launch_command(uid, gid):
+    """The launch chain of a batch: a shell that offers the chain to the kernel's memory killer
+    first, prlimit with the stated per-process limits, setpriv to the account, and a last shell,
+    already the account's, that reports LAUNCH_MARK on its standard error (a pipe to this
+    program) and then becomes `tokcount` itself, its standard error sent to /dev/null."""
+    return [
+        "/bin/sh",
+        "-c",
+        'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"',
+        "sh",
+        "/usr/bin/prlimit",
+        f"--data={DATA_BYTES}",
+        f"--fsize={FILE_BYTES}",
+        "--core=0",
+        f"--nproc={PROCESSES}",
+        "--",
+        "/usr/bin/setpriv",
+        f"--reuid={uid}",
+        f"--regid={gid}",
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--no-new-privs",
+        "/bin/sh",
+        "-c",
+        'printf \'%s\' "$1" >&2 && exec "$0" 2>/dev/null',
+        os.path.join(WORK, "counter", "tokcount"),
+        LAUNCH_MARK.decode("ascii"),
+    ]
+
+
+def await_start(report, seconds=None):
+    """Read the launch chain's report until LAUNCH_MARK; returns the monotonic time it was read,
+    which is when `tokcount` itself starts (or just after). Raises Lost when the chain ends
+    before it, or does not reach it within `seconds` (LAUNCH_SECONDS): nothing of the
+    submission has run yet, so it is this program's or the machine's failure."""
+    seconds = LAUNCH_SECONDS if seconds is None else seconds
+    deadline = time.monotonic() + seconds
+    seen = b""
+    while LAUNCH_MARK not in seen:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Lost(
+                f"the launch chain did not reach the counter within {seconds} s "
+                f"({seen[-200:]!r})"
+            )
+        ready, _w, _x = select.select([report], [], [], left)
+        if not ready:
+            continue
+        part = os.read(report, 4096)
+        if not part:
+            raise Lost(
+                f"the launch chain ended before it started the counter ({seen[-200:]!r})"
+            )
+        seen = (seen + part)[-4096:]
+    return time.monotonic()
+
+
 def run_batch(k, requests, uid, gid):
     base = os.path.join(WORK, "run", f"{k:02d}")
     os.makedirs(base, mode=0o711)
@@ -1225,48 +1459,47 @@ def run_batch(k, requests, uid, gid):
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
     }
-    cmd = [
-        "/bin/sh",
-        "-c",
-        'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"',
-        "sh",
-        "/usr/bin/prlimit",
-        f"--data={DATA_BYTES}",
-        f"--fsize={FILE_BYTES}",
-        "--core=0",
-        f"--nproc={PROCESSES}",
-        "--",
-        "/usr/bin/setpriv",
-        f"--reuid={uid}",
-        f"--regid={gid}",
-        "--clear-groups",
-        "--inh-caps=-all",
-        "--no-new-privs",
-        os.path.join(WORK, "counter", "tokcount"),
-    ]
-    try:  # the starting figures, read before the counter is started
-        watch = Watch(uid)
+    with open(out_path, "wb"):
+        pass  # the output file exists before the first figures are read
+    try:  # the first figures, read before the counter is started
+        watch = Watch(uid, tmp, out_path)
     except Unreadable as exc:
         raise Lost(
-            f"the checking machine's free room or memory could not be read before batch {k}: "
-            f"{exc}"[:500]
+            f"the checking machine's free room or the batch's use could not be read before "
+            f"batch {k}: {exc}"[:500]
         ) from exc
-    started = time.monotonic()
-    with open(src, "rb") as fin, open(out_path, "wb") as fout:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=fin,
-            stdout=fout,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            cwd=tmp,  # by its absolute path, from a directory that does not hold its data
-            start_new_session=True,
-        )
-        watch.watch(proc.pid)
-        status, unseen = finish_batch(proc, uid, started, watch)
-        seconds = round(time.monotonic() - started, 2)
-        watch.done.set()
-        watch.join(WATCH_JOIN_SECONDS)
+    report, chain_end = os.pipe()
+    try:
+        with open(src, "rb") as fin, open(out_path, "wb") as fout:
+            proc = subprocess.Popen(
+                launch_command(uid, gid),
+                stdin=fin,
+                stdout=fout,
+                stderr=chain_end,
+                env=env,
+                cwd=tmp,  # by its absolute path, from a directory that does not hold its data
+                start_new_session=True,
+            )
+            os.close(chain_end)
+            chain_end = None
+            watch.watch(proc.pid)
+            try:
+                started = await_start(report)
+            except Lost:
+                watch.done.set()
+                kill_batch(proc, uid)
+                watch.join(WATCH_JOIN_SECONDS)
+                kill_user(uid, gid)
+                raise
+            status, unseen = finish_batch(proc, uid, started, watch)
+            seconds = round(time.monotonic() - started, 2)
+            watch.done.set()
+            watch.join(WATCH_JOIN_SECONDS)
+    finally:
+        for fd in (report, chain_end):
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
     left = kill_user(uid, gid)
     if watch.is_alive():
         raise Lost(
@@ -1277,20 +1510,36 @@ def run_batch(k, requests, uid, gid):
         raise Lost(f"batch {k}: {watch.lost}"[:500])
     if unseen:
         raise Lost(f"batch {k}: {unseen}"[:500])
+    if left != 0:
+        raise Lost(
+            f"batch {k}: the account's processes could not all be ended after it "
+            f"({'no complete list of them' if left is None else f'{left} left'})"
+        )
     try:
-        got = read_counts(out_path, len(requests))
-    except OSError as exc:
+        got = bounded(lambda: read_counts(out_path, len(requests)), OUTPUT_READ_SECONDS)
+    except (OSError, Unreadable) as exc:
         raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
     deadline = time.monotonic() + CLEANUP_SECONDS
-    remove_within([tmp], deadline)
-    removed = remove_left_files(uid, deadline)
+
+    def clean():
+        remove_within([tmp], deadline)
+        return remove_left_files(uid, deadline)
+
+    try:
+        removed = bounded(clean, CLEANUP_BOUND + READ_BOUND)
+        behind = bounded(lambda: left_behind(uid, tmp), LEFT_SECONDS)
+    except Unreadable as exc:
+        raise Lost(
+            f"batch {k}: the clean-up after it, or the count of what it left, failed or did "
+            f"not end within its bound: {exc}"[:500]
+        ) from exc
     return got, {
         "batch": k,
         "status": watch.reason or status,
         "seconds": seconds,
         "left_after_kill": left,
         "shared_files_removed": removed,
-        "left_behind": left_behind(uid, tmp),
+        "left_behind": behind,
         **watch.seen,
     }
 
@@ -1339,6 +1588,26 @@ def vendor_problem(entries):
     return None
 
 
+def close_places():
+    """Close the shared temporary places other than /dev/shm to the counter's account before the
+    first batch (no longer writable by other users); what it may still have there is counted
+    anyway. Returns, per place, "closed", "absent" or why not."""
+    done = {}
+    for top in CLOSED_PLACES:
+        try:
+            st = os.lstat(top)
+            if stat.S_ISDIR(st.st_mode):
+                os.chmod(top, stat.S_IMODE(st.st_mode) & ~0o1022)
+                done[top] = "closed"
+            else:
+                done[top] = "not a directory"
+        except FileNotFoundError:
+            done[top] = "absent"
+        except OSError as exc:
+            done[top] = f"not closed: {exc!r}"[:200]
+    return done
+
+
 def judge(notes):
     manifest = read_json(MANIFEST)
     problem = manifest_problem(manifest)
@@ -1369,19 +1638,34 @@ def judge(notes):
     uid, gid = account()
     printed = {}
     runs = []
-    why = manifest.get("refused") or stage_counter(
-        manifest, os.path.join(WORK, "counter")
-    )
+    why = manifest.get("refused")
     if why is None:
-        os.chmod(WORK, 0o711)
-        for root, _dirs, files in os.walk(os.path.join(WORK, "counter")):
-            os.chown(root, uid, gid)
-            for name in files:
-                os.chown(os.path.join(root, name), uid, gid)
-        settle_dirs(manifest, os.path.join(WORK, "counter"))
-        if os.path.lexists(os.path.join(WORK, "run")):
-            shutil.rmtree(os.path.join(WORK, "run"))
-        os.makedirs(os.path.join(WORK, "run"), mode=0o711)
+
+        def staged():
+            got = stage_counter(manifest, os.path.join(WORK, "counter"))
+            if got is None:
+                os.chmod(WORK, 0o711)
+                settle_dirs(manifest, os.path.join(WORK, "counter"))
+                if os.path.lexists(os.path.join(WORK, "run")):
+                    shutil.rmtree(os.path.join(WORK, "run"))
+                os.makedirs(os.path.join(WORK, "run"), mode=0o711)
+            return got
+
+        try:
+            why = bounded(staged, STAGING_SECONDS)
+        except Unreadable as exc:
+            raise Lost(
+                f"the staging of the counter did not end within {STAGING_SECONDS} s: the "
+                f"checking machine is slower than its bound"
+            ) from exc
+    if why is None:
+        notes["shared_places_closed"] = close_places()
+        left = kill_user(uid, gid)
+        if left != 0:
+            raise Lost(
+                f"the account the counter runs as had processes before the first batch that "
+                f"could not be ended ({left})"
+            )
         for k in range(0, len(rows), BATCH):
             chunk = rows[k : k + BATCH]
             if time.monotonic() - STARTED + BATCH_BOUND > JUDGE_SECONDS:
@@ -1419,9 +1703,20 @@ def judge(notes):
             for r, p in zip(chunk, got):
                 printed[r["id"]] = p
     notes["left_at_end"] = kill_user(uid, gid)
-    notes["shared_files_removed_at_end"] = remove_left_files(
-        uid, time.monotonic() + CLEANUP_SECONDS
-    )
+    if notes["left_at_end"] != 0:
+        raise Lost(
+            f"the account's processes could not all be ended after the last batch "
+            f"({notes['left_at_end']})"
+        )
+    deadline = time.monotonic() + CLEANUP_SECONDS
+    try:
+        notes["shared_files_removed_at_end"] = bounded(
+            lambda: remove_left_files(uid, deadline), CLEANUP_BOUND + READ_BOUND
+        )
+    except Unreadable as exc:
+        raise Lost(
+            f"the last clean-up did not end within its bound: {exc}"[:500]
+        ) from exc
     gold = {}
     with open(os.path.join(TESTS, "private", "gold.jsonl")) as f:
         for line in f:
