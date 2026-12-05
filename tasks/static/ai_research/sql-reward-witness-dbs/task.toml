@@ -11,7 +11,7 @@ reward_type = "continuous"
 open_internet_justification = "No phase of the task has network access: the set-up, the work and the checking have none. Only the two image builds fetch their pinned inputs: the Python base image by digest and the DuckDB 1.5.6 wheel from PyPI by SHA-256."
 
 [agent]
-timeout_sec = 34560
+timeout_sec = 43200
 network_mode = "no-network"
 user = "dev"
 

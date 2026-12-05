@@ -476,3 +476,7 @@ comparison still covers all 37 shared definitions. The Forge §14 native image c
 ### 2026-12-04: external build inputs
 
 - Packaging requires an explicit private directory outside the task. It copies only the three checked case files into the grading bundle and the reference answers into the solution, excluding the key, statistics, build receipt and maintainer checker. Author and independent synthetic checks verified these boundaries, including stale task-local files and tampered inputs. Native image checks remain pending.
+
+### 2026-12-05 — agent execution allowance
+
+Set the agent timeout to 43,200 seconds for the next release. With the default multiplier of 1 and no trial override or cap, a run inherits the full 12-hour allowance. A parsed TOML comparison confirmed that only `[agent].timeout_sec` changed. No trial has used this setting yet. The full reference build, native DuckDB dependency and control checks, platform QA and difficulty calibration remain open.
