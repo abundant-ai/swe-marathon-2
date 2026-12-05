@@ -256,6 +256,44 @@ def test_cli_that_answers_without_an_index_fails(context: VerificationContext) -
         check_cli_file(context)
 
 
+def test_symlinked_orange_to_cli_passes_entry_point_check(tmp_path: Path) -> None:
+    """Accept an executable /app/orange that symlinks directly to /app/cli.py.
+
+    Args:
+        tmp_path: Test directory.
+    """
+    app = application(tmp_path)
+    cli = app / "cli.py"
+    cli.write_text("#!/usr/bin/env python3\n" + cli.read_text())
+    cli.chmod(0o755)
+    orange = app / "orange"
+    orange.unlink()
+    orange.symlink_to("cli.py")
+    before = entry_snapshot(cli)
+    result = check_entry_point(light_context(app))
+    assert result.status == "passed"
+    assert entry_snapshot(cli) == before
+
+
+def test_direct_exec_orange_to_cli_passes_entry_point_check(tmp_path: Path) -> None:
+    """Accept a shell wrapper /app/orange that directly execs /app/cli.py.
+
+    Args:
+        tmp_path: Test directory.
+    """
+    app = application(tmp_path)
+    cli = app / "cli.py"
+    cli.write_text("#!/usr/bin/env python3\n" + cli.read_text())
+    cli.chmod(0o755)
+    orange = app / "orange"
+    orange.write_text('#!/bin/sh\nexec "$(dirname "$0")/cli.py" "$@"\n')
+    orange.chmod(0o755)
+    before = entry_snapshot(cli)
+    result = check_entry_point(light_context(app))
+    assert result.status == "passed"
+    assert entry_snapshot(cli) == before
+
+
 def test_conforming_fixture_passes_the_direct_run_check(
     context: VerificationContext,
 ) -> None:

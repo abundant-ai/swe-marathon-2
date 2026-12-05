@@ -230,6 +230,80 @@ failure or skips. Evaluation errors invalidate the assessment rather than yield 
 score. Separate declared policy from implementation and keep final-evaluation
 details out of candidate-visible files.
 
+## Design rulings that recur
+
+These come from the author's decisions on Orange, Strawberry and the Craftax
+curriculum task. Each began as a correction. Apply them before being asked.
+
+**Gate first, then quality.** Reward is an interface gate times a quality
+measure. A missing, unimplemented or malformed interface scores 0 before any
+expensive work runs. So does a submission that runs but takes no part. An
+unreachable service or a missing calibration is an evaluation error with no
+reward, never a low score. Write each raw score to `raw_score.json` before any
+formula is applied, so the reward can be recomputed when a threshold or formula
+changes without new trials.
+
+**Take numbers from the source, and say when you did not.** When a task rebuilds
+a published method, read the paper before choosing any count, ratio or
+hyperparameter, and hard-code the paper's value wherever the paper fixes one.
+Keep a table of ours against the paper in the README. Label every default that
+is your own and give its reason. Expect "why this number?" for each constant.
+In the curriculum task two invented defaults, a replay draw of 819 levels and
+twelve parents per round, stood for a day because nothing marked them as
+invented.
+
+**The fixed code owns normalising and sampling.** A function the candidate
+writes returns values in a stated native range, and the loop turns them into
+chances. An out-of-range value raises an error. It is not clamped, because a
+clamp changes what a submission means without telling anyone.
+
+**Fixed means the candidate cannot change it.** For every limit, ask how the
+candidate could raise it and close that path: install the fixed package
+read-only under another owner, and have the evaluation use its own copy and its
+own private settings. Say in the brief what may be configured, such as a budget
+below the cap, and what may not. Add a check.
+
+**Smallest interface, simplest rule.** Do not add a field, an argument or a line
+of prompt text that no decision asked for. The author removes them. When two
+rules would do, choose the one a reader can state in a sentence: "every valid
+level is admitted" replaced "the first ten in call order". Make an optional
+thing optional in the signature and let the loop adapt to what the candidate
+declares.
+
+**Let the compiler check what it can.** If a function must be pure, require it
+to compile and treat a failed compile as a failed interface. That needs no
+inspector of your own. Compile such a function once per run. Do not time what
+the brief does not time.
+
+**Never substitute.** If a named model, dataset or service is unavailable, stop
+and report the blocker. A stand-in that works for now is a different task.
+
+**Fast for the candidate.** The candidate's experiments run on the same loop, so
+its speed is part of the task. Prefer designs that run side by side: twelve
+calls in parallel beat one call that does twelve things. Measure the cost of any
+change to the hot path on the target hardware.
+
+**Prove separations completely when that is cheap.** Where a held-out set must
+be disjoint from training (seeds, worlds, cases), enumerate both sides and test
+for overlap when that takes seconds. A probability argument is the fallback.
+
+**Exact means exact everywhere.** A claim that two things are identical has to
+hold on every kind of machine the code will meet. Run the comparison on many
+hosts at once, record each processor, and fix the cause. Do not loosen the check.
+
+### Working with the author's rulings
+
+- A reply that quotes one of your sentences is a ruling on that point. Apply it
+  everywhere it reaches, then report what changed.
+- The latest ruling wins. Record it in the task README's log, and in memory when
+  a later session will need it. Summaries lose naming decisions.
+- Explain with evidence the author can check: code citations, a side-by-side
+  table against the source, and a diagram when asked to explain a mechanism. Draw
+  two diagrams when two mechanisms differ.
+- After the result, list what you chose that the author did not specify.
+- Ask a question once. If it is passed over, do not repeat it unless what it
+  concerns has changed.
+
 Use `harbor check` during ideation and proposal. Use [Oddish](../../ODDISH.md)
 for preflight, trials, QA, analysis, and artifacts once the task is complete and
 during iteration. See [Harbor check and Oddish](../../requirement.md#review-and-execution).

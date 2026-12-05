@@ -1,0 +1,76 @@
+schema_version = "1.4"
+# The delivered project, collected by Harbor right after the agent phase (before grading) into the trial's
+# artifacts/game/UEGame/ (UEGame.uproject at a shallow depth, so Oddish's Unreal game capture / Play picks it up).
+artifacts = [{ source = "/workspace/exports/project", destination = "game/UEGame", exclude = ["Binaries", "Intermediate", "Saved", "DerivedDataCache"] }]
+
+[task]
+name = "abundant/lorne-scratch"
+version = "1.0.0"
+
+[metadata]
+# --- customer metadata (UE5 Game Development Benchmark, Batch 1) ---
+task_id = "lorne-from-scratch"
+instance_id = "lorne-from-scratch"
+author_name = "Abundant"
+author_email = "TODO"
+source_note = "Lorne is a stylized third-person open-world action RPG (island exploration, gliding, melee combat, crafting and progression), originally developed in Unreal Engine 5; the brief and the reference screenshots in inputs/assets/brief/reference/keyframes are taken from that original project. Selected because rebuilding a known, shipped game design from a written brief alone is a realistic studio deliverable (vertical slice / prototype from a design document): the agent must produce the whole playable game, its UI and its world in an empty UE 5.8 project with no game assets. Real-world deliverable: a buildable UE5 project with boot flow, menus, HUD, traversal, combat, progression and save/continue matching the design document."
+domain_knowledge = "Unreal Engine 5 gameplay programming (Blueprints and/or C++), Enhanced Input, UMG UI, character movement and animation, level design and world building with engine content, save games, third-person action-RPG design (stamina, combat, XP/levels, inventory, quests)."
+domain = "游戏开发"
+domain_l2 = "Unreal Engine 5 游戏开发"
+domain_l3 = "从零构建完整 3D 游戏"
+domain_l4 = "开放世界动作角色扮演游戏（风格化岛屿、近战战斗、成长系统）"
+category = "unreal"   # Oddish game-capture switch (customer literal: "unreal-engine")
+ue_version = "5.8.2"   # this image runs UE 5.8.4
+tags = ["ue5", "3d", "mcp"]
+capabilities = ["ue5-cpp", "blueprints", "level-design", "gameplay-systems", "umg-ui", "animation", "game-feel", "visual-self-verification", "long-horizon-planning"]
+vl_dependency = "是"
+difficulty = "A3"
+expert_time_minutes = "TODO"
+task_type = "game (detailed)"
+reward_type = "gradient"
+open_internet_justification = "Agent phase has no network. The verifier phase allows only the LLM judge API hosts (api.openai.com, *.openai.azure.com)."
+description = "Build the whole game Lorne (stylized open-world action RPG) from scratch in an empty Unreal Engine 5.8 project (/workspace/exports/project/UEGame.uproject) from a detailed design brief; graded by a hidden verifier that rebuilds the project, plays it with scripted keyboard/mouse input, checks reported vs. observed state and scores screenshot sequences with an LLM judge."
+
+[agent]
+timeout_sec = 28800
+user = "agent"
+
+[environment]
+build_timeout_sec = 7200
+# Prebuilt image (Ubuntu 22.04 + Unreal Engine 5.8.4, ~114 GB). Everything the agent can read in it except the engine is listed and
+# copied in environment/ (Dockerfile, inputs/, extra/) and tests/agent-image/ (README.md, image-contents.txt, files/).
+docker_image = "022499036267.dkr.ecr.us-east-1.amazonaws.com/unreal-engine/games/lorne/linux@sha256:06989f054079a5320ac36d9112bd3b36e9a0495b644599942fbb836ed1d9cb56"
+cpus = 16
+memory_mb = 65536
+storage_mb = 307200
+gpus = 1
+gpu_types = ["A10G"]
+workdir = "/workspace"
+network_mode = "no-network"
+
+[environment.env]
+# UE 5.8 UBT under gVisor: UBA process detouring kills Modal GPU sandboxes during C++ builds; this keeps the UBA executor without detouring
+UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor = "false"
+
+[verifier]
+user = "root"
+# Whole-verifier wall cap includes build, warmup, play and judging.
+# Canonical serial budget preserves every existing session and save dependency.
+timeout_sec = 33000
+# Shared mode: the verifier runs in the agent's container after the agent phase. tests/ (grader, hidden cases, reference, the
+# verifier's GameObserve) is uploaded to /tests only then; test.sh locks it to root, stops agent processes, grades
+# /workspace/exports/project against the pristine empty project (/opt/library/UEGame), archives the delivered project to
+# /logs/artifacts/game/ and deletes the hidden files again.
+environment_mode = "shared"
+network_mode = "allowlist"   # verifier phase only (the LLM judge); the agent phase stays no-network ([environment])
+allowed_hosts = ["api.openai.com", "*.openai.azure.com"]
+
+[verifier.env]
+# LLM judge for the Subjective criteria (judge.py): gpt-6-astra only, via Azure OpenAI or OpenAI (first that answers); no other-model fallback.
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+AZURE_OPENAI_API_KEY = "${AZURE_OPENAI_API_KEY:-}"
+AZURE_OPENAI_ENDPOINT = "${AZURE_OPENAI_ENDPOINT:-}"
+AZURE_OPENAI_API_VERSION = "${AZURE_OPENAI_API_VERSION:-}"
+JUDGE_MODEL = "gpt-6-astra"
+JUDGE_AZURE_DEPLOYMENT = "gpt-6-astra"
+JUDGE_PROVIDERS = "azure,openai"

@@ -464,17 +464,6 @@ def test_native_reward(
         (
             RegisteredCheck("holdout_accuracy", quality),
             RegisteredCheck("functional", functional),
-            # A complete development record, so only the gate decides the reward.
-            RegisteredCheck(
-                "development_artifacts",
-                lambda ctx: CheckResult(
-                    "development_artifacts", "passed", "controlled"
-                ),
-            ),
-            RegisteredCheck(
-                "progress_file",
-                lambda ctx: CheckResult("progress_file", "passed", "controlled"),
-            ),
         ),
     )
     result = verify.verify(context)

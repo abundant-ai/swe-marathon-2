@@ -32,7 +32,7 @@ def test_check_files_ship_only_inside_the_archive() -> None:
     assert sorted(m.name for m in members) == expected and len(expected) == 100
     assert all(m.isreg() and m.uid == 0 and m.mtime == 0 for m in members)
     assert not list((PRIVATE / "trajectories").rglob("*.py"))
-    bundle = ROOT / "dist/swe-m2-airesearch-harnesopt-strawberry/tests"
+    bundle = ROOT / "dist/swe-m2_ai-research_harnesopt-strawberry/tests"
     if bundle.exists():
         assert not list(bundle.rglob("assertions.py"))
     recipe = (ROOT / "tests/Dockerfile").read_text()

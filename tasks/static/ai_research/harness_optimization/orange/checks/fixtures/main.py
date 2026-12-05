@@ -109,8 +109,19 @@ async def retrieve(query: str, retrieval_method: RetrievalMethod) -> RetrievedIt
             data["ids"], data["documents"], data["metadatas"], strict=True
         )
     ]
-    selected = [row for row in rows if row["title"] in query]
-    selected += [row for row in rows if row not in selected]
+    query_terms = {
+        token for token in query.lower().replace("-", " ").split() if len(token) > 2
+    }
+
+    def overlap(row: dict[str, str]) -> tuple[bool, int]:
+        """Rank exact title matches first, then lexical term overlap."""
+        haystack = f"{row['title']} {row['content']}".lower().replace("-", " ")
+        return (
+            row["title"] in query,
+            sum(1 for term in query_terms if term in haystack),
+        )
+
+    selected = sorted(rows, key=overlap, reverse=True)
     return RetrievedItem(
         passages=[
             Passage(doc_id=row["doc_id"], quote=row["content"]) for row in selected[:20]

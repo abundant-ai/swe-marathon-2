@@ -1,4 +1,4 @@
-"""Publish K x Q x (0.9 + 0.1 x R): interface gate, Onyx quality, development record."""
+"""Publish K x Q: interface gate times Onyx answer quality."""
 
 from __future__ import annotations
 
@@ -8,11 +8,6 @@ from collections.abc import Sequence
 from verifier.config import ScoringConfig
 from verifier.contracts import CheckResult, EvaluationError, VerificationResult
 from verifier.reward_rule import final_reward
-
-# Functional checks on the development record under /app/dev. Missing ones lower
-# the reward; they do not set it to zero. Every other functional check is an
-# interface check and gates the reward.
-RECORD_CHECKS = ("development_artifacts", "progress_file")
 
 
 def aggregate_results(
@@ -31,11 +26,9 @@ def aggregate_results(
         config: Trusted settings; only min_coverage_percent matters here.
 
     Returns:
-        Reward K x Q x (0.9 + 0.1 x R). Q is Onyx overall / 100. K is 1 when
-        every interface check passes and 0 otherwise. R is the share of the
-        RECORD_CHECKS that passed, so a missing development record costs at
-        most a tenth of the score and earns nothing by itself. Raw answer
-        quality remains available in the metrics.
+        Reward K x Q. Q is Onyx overall / 100. K is 1 when every functional
+        check passes and 0 otherwise. Raw answer quality remains available in
+        the metrics.
 
     Raises:
         EvaluationError: A completed accuracy result lacks a valid native score,
@@ -76,19 +69,10 @@ def aggregate_results(
                 "the rest were excluded for API failures"
             )
     functional = [check for check in checks if check.requirement != "holdout_accuracy"]
-    interface = [
-        check for check in functional if check.requirement not in RECORD_CHECKS
-    ]
-    # K: a failed or skipped interface check withholds the whole reward.
-    contract_passed = bool(interface) and all(
-        check.status == "passed" for check in interface
+    # K: a failed or skipped functional check withholds the whole reward.
+    contract_passed = bool(functional) and all(
+        check.status == "passed" for check in functional
     )
-    # R: a record check that failed, was skipped or never ran counts as missing.
-    record_share = sum(
-        check.status == "passed"
-        for check in functional
-        if check.requirement in RECORD_CHECKS
-    ) / len(RECORD_CHECKS)
     metrics.update(
         {
             "functional_fraction": sum(check.status == "passed" for check in functional)
@@ -97,10 +81,9 @@ def aggregate_results(
             else 0.0,
             "raw_onyx_reward": score / 100,
             "contract_passed": float(contract_passed),
-            "record_share": record_share,
             "coverage_percent": 100 * scored / assigned if assigned else 0.0,
             # The rule this task shares with the other harness optimization task.
-            "reward": final_reward(score / 100, contract_passed, record_share),
+            "reward": final_reward(score / 100, contract_passed),
         }
     )
     return VerificationResult(

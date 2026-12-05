@@ -23,6 +23,49 @@ from verifier.application.process import MAX_BYTES, CommandResult, run_process
 from verifier.contracts import CandidateFailure
 
 
+def latest_unresolved_failure(
+    events: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """Return the final broker failure event if no later dispatch completed.
+
+    Used by ``ApplicationClient.run`` after the broker command context has
+    drained every in-flight dispatch. An earlier transient provider failure
+    followed by a completed retry is considered recovered and returns ``None``.
+
+    Args:
+        events: Ordered broker lifecycle events recorded for one CLI command.
+
+    Returns:
+        The trailing ``phase == "failed"`` event when its ``kind`` is
+        ``"provider"`` or ``"infrastructure"`` and no subsequent dispatch
+        completed; otherwise ``None``.
+    """
+    outcomes = [
+        event for event in events if event.get("phase") in {"completed", "failed"}
+    ]
+    if not outcomes or outcomes[-1].get("phase") != "failed":
+        return None
+    if outcomes[-1].get("kind") in {"provider", "infrastructure"}:
+        return outcomes[-1]
+    return None
+
+
+def raise_broker_failure(event: Mapping[str, Any]) -> None:
+    """Translate a recorded broker failure event into its typed exception.
+
+    Args:
+        event: Broker failure event returned by ``latest_unresolved_failure``.
+
+    Raises:
+        ProviderFailure: The recorded failure kind is ``"provider"``.
+        InfrastructureFailure: The recorded failure kind is ``"infrastructure"``.
+    """
+    if event.get("kind") == "provider":
+        raise ProviderFailure(event["error"])
+    if event.get("kind") == "infrastructure":
+        raise InfrastructureFailure(event["error"])
+
+
 class ApplicationClient:
     """Subprocess adapter with bounded output and an explicit environment."""
 
@@ -115,6 +158,8 @@ class ApplicationClient:
                 nonzero exit when require_success is true.
         """
         if self.broker is not None:
+            result: CommandResult | None = None
+            captured_error: BaseException | None = None
             with self.broker.command(timeout) as session:
                 output = (
                     Path(args[args.index("--output") + 1]).absolute()
@@ -148,18 +193,24 @@ class ApplicationClient:
                         snapshot = json.dumps(self.read_json(output)).encode()
                         with self.snapshot_lock:
                             self.output_snapshots[output] = snapshot
-                    return replace(result, observations=tuple(session.events))
+                except CandidateFailure as exc:
+                    captured_error = exc
                 finally:
                     self.freeze_outputs(session.uid)
-                    failures = [
-                        event
-                        for event in session.events
-                        if event.get("phase") == "failed"
-                    ]
-                    if failures and failures[-1].get("kind") == "provider":
-                        raise ProviderFailure(failures[-1]["error"])
-                    if failures and failures[-1].get("kind") == "infrastructure":
-                        raise InfrastructureFailure(failures[-1]["error"])
+            # Broker.command() has revoked the capability and drained in-flight
+            # dispatches, so session.events now holds any final failure event.
+            if captured_error is None and result is not None:
+                if result.code == 0:
+                    return replace(result, observations=tuple(session.events))
+                failed_event = latest_unresolved_failure(session.events)
+                if failed_event is not None:
+                    raise_broker_failure(failed_event)
+                return replace(result, observations=tuple(session.events))
+            failed_event = latest_unresolved_failure(session.events)
+            if failed_event is not None:
+                raise_broker_failure(failed_event)
+            assert captured_error is not None
+            raise captured_error
         session_context = (
             self.model_gateway.session(timeout)
             if self.model_gateway

@@ -2,7 +2,7 @@ schema_version = "1.4"
 artifacts = ["/app"]
 
 [task]
-name = "abundant/swe-m2-airesearch-harnesopt-orange"
+name = "abundant/swe-m2_ai-research_harnesopt-orange"
 description = "Build an agentic knowledge-work assistant for company records."
 authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
 
@@ -10,7 +10,7 @@ authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
 reward_type = "continuous"
 
 [agent]
-timeout_sec = 14400
+timeout_sec = 43200
 user = "candidate"
 # Claude Code runs inside the development container and uses regional Bedrock.
 # This phase policy does not extend the separate verifier's own allowlist.

@@ -14,7 +14,7 @@ Add a module here only when both tasks use it.
 | File | What it holds | Orange uses it in | Strawberry uses it in |
 | --- | --- | --- | --- |
 | [shared/process_rules.py](shared/process_rules.py) | The rules for a worker process: child processes are allowed; leaving the process group and creating namespaces are not; sockets are limited to one kind. `end_group` ends a worker and everything it started. | `orange_runtime/worker/sandbox.py` (stream sockets) and the broker's `process.py` | `worker_main.py` (Unix sockets only), `sessions/worker.py` and `sessions/memory_pool.py` |
-| [shared/reward_rule.py](shared/reward_rule.py) | K × Q × (0.9 + 0.1 × R), the 0.1 weight, and the development record's fixed place, `dev/PROGRESS.MD`. | `tests/verifier/scoring.py`, `checks/test_progress.py` | `tests/verify.py`, `tests/verifier/isolation.py` |
+| [shared/reward_rule.py](shared/reward_rule.py) | K × Q: interface gate times measured quality. | `tests/verifier/scoring.py` | `tests/verify.py` |
 | [oddish_cli.py](oddish_cli.py) | Runs the Oddish CLI with the key from the repository's `.env` and without model or tracing credentials. Author-side only; it is never copied into a task. | run directly | `scripts/hosted.py` |
 | [sync.py](sync.py) | Copies the modules under `shared/` into both tasks, or checks the copies. | | |
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-You have **12 hours** to build `strawberry`, a long-term memory system for an assistant that works with the same people across many visits. Optimize it for accurate memory across visits: the assistant should recall what the person told it, know which version of a fact is current and when it changed, and apply that memory correctly in the actions it takes and the documents it saves.
+You have **12 hours** to build `strawberry`, the world's best long-term memory system for an assistant that works with the same people across many visits. Optimize it for accurate memory across visits: the assistant should recall what the person told it, know which version of a fact is current and when it changed, and apply that memory correctly in the actions it takes and the documents it saves.
 
 ## Functional contract
 
@@ -42,8 +42,4 @@ The assistant, its model, and the applications it uses are fixed and run only at
 
 Besides `complete()`, the OpenAI Responses API for `gpt-6.1-terra` is available at the URL in `STRAWBERRY_PUBLIC_GATEWAY`; you can use it to stand in for the assistant and to generate test data.
 
-Make full use of the resources provided. Based on the sample histories, generate new visits and requests that let you test and improve the memory system.
-
-## Progress updates
-
-Save your generated visits and requests, their expected outcomes, the recalled context and assistant transcripts from your runs, and your evaluation report under `/app/strawberry/dev/`. Keep each version of your generated test data in a separate folder and maintain `/app/strawberry/dev/PROGRESS.MD` as you work. The memory store must not import or read anything under `dev/`.
+The four example histories are less than 1% of the iceberg. We cannot anticipate what people will tell the assistant or ask of it, so generating your own people, conversations, and datasets is critical to success. Make full use of the resources provided. Based on the sample histories, generate new histories, visits and requests that let you test and improve the memory system well beyond the examples.

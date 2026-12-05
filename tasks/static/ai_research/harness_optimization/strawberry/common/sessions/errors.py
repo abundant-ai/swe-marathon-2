@@ -11,17 +11,16 @@ class MemoryTimeout(CandidateFailure):
     """A recall or observe ran past its limit. The visit fails.
 
     The limit covers everything the call does, including model requests it
-    makes through the SDK. An unanswered request is sent again after
-    MEMORY_REQUEST_SECONDS, but a request that stays slow still counts here and
-    never as a ProviderTimeout.
+    makes through the SDK. A single model request that exhausts every retry
+    attempt raises ProviderTimeout instead of counting as a submission overrun.
     """
 
 
 class ProviderTimeout(RuntimeError):
-    """An assistant or judge request went unanswered on every allowed attempt.
+    """A model request went unanswered on every allowed attempt.
 
-    This is the provider's delay, not the submission's. The request has already
-    been retried, so the run ends here and reports the timeout; no visit is
-    marked failed and no reward is published. Requests made by the store are
-    not covered; see MemoryTimeout.
+    Covers assistant, judge, and memory-helper (complete()) requests. This is
+    the provider's delay, not the submission's. The request has already been
+    retried, so the run ends here and reports the timeout; no visit is marked
+    failed and no reward is published.
     """

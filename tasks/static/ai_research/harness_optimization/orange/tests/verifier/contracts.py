@@ -20,6 +20,15 @@ EvaluationError = errors.InfrastructureFailure
 ProviderFailure = errors.ProviderFailure
 
 
+class CommandTimeout(CandidateFailure):
+    """A candidate subprocess exceeded its wall-clock deadline.
+
+    Kept as a subclass of CandidateFailure so general callers treat it as a
+    candidate failure while question retry logic can avoid erasing a prior
+    confirmed ProviderFailure when a follow-up attempt runs out of time.
+    """
+
+
 class JudgeInputTooLarge(EvaluationError):
     """An answer and its cited documents do not fit in one judge request.
 

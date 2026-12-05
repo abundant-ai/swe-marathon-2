@@ -192,9 +192,8 @@ def run_user(
         memory call crashed or ran past its limit is committed as failed, scores
         zero, and the user moves on to the next visit.
     Raises:
-        ProviderTimeout: An assistant or judge request went unanswered on every
-            attempt. A slow request made by the store never raises this: it
-            uses up the store's own call time and fails that visit.
+        ProviderTimeout: An assistant, judge, or store complete() request went
+            unanswered on every attempt.
     """
     root = out / person["name"]
     root.mkdir(exist_ok=True)
@@ -314,12 +313,10 @@ def run_panel(
     Returns:
         Grade rows in manifest order. Any exhausted infrastructure failure raises.
     Raises:
-        ProviderTimeout: A request from the assistant or the judge went
-            unanswered on every attempt. Users stop before their next visit and
-            pending grading is dropped. The same early stop applies when one
-            user fails on infrastructure. A request made by the store has no
-            limit of its own, so a slow one cannot raise this: the recall or
-            observe that made it runs past its limit and that visit fails.
+        ProviderTimeout: A request from the assistant, judge, or store
+            complete() went unanswered on every attempt. Users stop before
+            their next visit and pending grading is dropped. The same early
+            stop applies when one user fails on infrastructure.
     """
     pin_run(
         out,

@@ -1,0 +1,11 @@
+# One nop trial on Modal, where the RTX PRO 6000 cards are. The sandbox lifetime is
+# stated as 24 hours, Harbor's default and the longest Oddish allows an attempt.
+agents:
+  - name: nop
+    n_trials: 1
+environment: modal
+max_trial_attempts: 1
+harbor:
+  environment:
+    kwargs:
+      sandbox_timeout_secs: 86400

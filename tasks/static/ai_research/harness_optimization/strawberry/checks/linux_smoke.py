@@ -31,8 +31,14 @@ class ControlledAssistant(Terra):
         self.meter = meter
 
     def complete(self, prompt: str) -> str:
-        """Fail if the deterministic reference unexpectedly asks for a model."""
-        raise AssertionError("Unexpected optional model call")
+        """Return an empty stub so offline smoke runs exercise fallback behavior.
+
+        Args:
+            prompt: Optional memory-model prompt sent by the reference store.
+        Returns:
+            Empty string, triggering the store's deterministic excerpt fallback.
+        """
+        return ""
 
     def answer(
         self, dialogue: list[Json], context: str, apps: Any, timestamp: datetime
@@ -107,6 +113,11 @@ class MemoryStore:
         def tools():
             for tool in ("git", "rg"):
                 subprocess.run([tool, "--version"], check=True, capture_output=True)
+            subprocess.run(
+                ["python3", "-c", "import strawberry_sdk, pydantic, tiktoken"],
+                check=True,
+                capture_output=True,
+            )
         for name, action in (
             # Ordinary process work, which must be available.
             ("subprocess", lambda: subprocess.run(["/bin/true"], check=True)),

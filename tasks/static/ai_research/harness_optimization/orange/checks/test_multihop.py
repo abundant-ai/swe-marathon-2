@@ -209,6 +209,62 @@ def test_unknown_document_or_empty_quote_fails(doc_id: str | None, quote: str) -
         check_retrieval_behavior(context, "bm25")
 
 
+def test_unranked_full_corpus_dump_and_below_top_k_fail() -> None:
+    """Reject unranked corpus dumps and supporting documents ranked past TOP_K."""
+    from verifier.checks.test_retrieval import TOP_K
+
+    class MultiPassageRetrieval(FixedRetrieval):
+        """Controlled retrieval double returning a list of passages per query."""
+
+        def __init__(self, passages_fn: Any) -> None:
+            """Bind a callable returning ordered passage dicts."""
+            super().__init__(passages_fn)
+
+        def probe(self, operation: str, payload: dict[str, Any]) -> dict[str, Any]:
+            """Return all passages produced by the configured ranking double."""
+            return {"value": {"passages": self.passage(self.records, payload)}}
+
+    def forward_dump(
+        records: list[dict[str, Any]], _payload: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        return [{"doc_id": r["doc_id"], "quote": r["content"][:40]} for r in records]
+
+    def reverse_dump(
+        records: list[dict[str, Any]], _payload: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        return [
+            {"doc_id": r["doc_id"], "quote": r["content"][:40]}
+            for r in reversed(records)
+        ]
+
+    def ranked_at(rank_index: int) -> Any:
+        def build(
+            records: list[dict[str, Any]], payload: dict[str, Any]
+        ) -> list[dict[str, str]]:
+            target_id = supporting_document(payload)
+            target = next(r for r in records if r["doc_id"] == target_id)
+            others = [r for r in records if r["doc_id"] != target_id]
+            ordered = [*others[:rank_index], target, *others[rank_index:]]
+            return [
+                {"doc_id": r["doc_id"], "quote": r["content"][:40]} for r in ordered
+            ]
+
+        return build
+
+    for bad in (forward_dump, reverse_dump, ranked_at(TOP_K)):
+        context = cast(
+            VerificationContext, SimpleNamespace(app=MultiPassageRetrieval(bad))
+        )
+        with pytest.raises(CandidateFailure, match=f"top {TOP_K}"):
+            check_retrieval_behavior(context, "bm25")
+
+    good_context = cast(
+        VerificationContext,
+        SimpleNamespace(app=MultiPassageRetrieval(ranked_at(TOP_K - 1))),
+    )
+    assert check_retrieval_behavior(good_context, "bm25").status == "passed"
+
+
 @pytest.mark.parametrize(
     "defect",
     ["none", "original", "extension", "family", "corpus", "missing", "sources"],

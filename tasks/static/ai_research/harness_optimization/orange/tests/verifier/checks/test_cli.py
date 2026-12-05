@@ -122,6 +122,7 @@ def entry_stand_in(nonce: str, marker_directory: Path) -> bytes:
         it, and exits 0. The digest exists only if this file is executed.
     """
     return (
+        "#!/usr/bin/env python3\n"
         "import hashlib, os, sys\n"
         f"digest = hashlib.sha256({nonce!r}.encode()).hexdigest()\n"
         "print(digest, flush=True)\n"

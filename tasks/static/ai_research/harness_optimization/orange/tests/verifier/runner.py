@@ -20,8 +20,7 @@ def verify(context: VerificationContext) -> VerificationResult:
 
     Returns:
         One result per registry entry and the reward. A failed or skipped
-        interface check gates the published reward to zero; a failed
-        development-record check lowers it by at most a tenth.
+        functional check gates the published reward to zero.
 
     Raises:
         EvaluationError: Infrastructure or judge failure. Completed records remain

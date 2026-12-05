@@ -349,3 +349,36 @@ def test_assistant_and_judge_timeouts_become_provider_timeouts(
     with pytest.raises(ProviderTimeout, match="Judge request .* 4 attempts"):
         judging.assess("recall", {"p0": "fact"}, {})
     assert not judging.timed_out(RuntimeError("other failure"))
+
+    monkeypatch.setattr(terra.helper.responses, "create", unanswered)
+    with pytest.raises(
+        ProviderTimeout, match="Memory model request .* 90 seconds on 2 attempts"
+    ):
+        terra.complete("Summarize this visit.")
+
+
+def test_complete_provider_timeout_propagates_through_worker(tmp_path: Path) -> None:
+    """Propagate an exhausted complete() provider timeout without blaming the store.
+
+    Exercises the real Worker relay when complete() raises ProviderTimeout so
+    the worker stops immediately and surfaces ProviderTimeout instead of
+    hanging until MemoryTimeout or misclassifying the call as CandidateFailure.
+
+    Args:
+        tmp_path: Temporary directory for the probe store and its state.
+    """
+    app = store(
+        tmp_path,
+        recall='return MemoryContext(text=sdk.complete("summarize"))',
+    )
+
+    def timed_out_complete(prompt: str) -> str:
+        """Simulate a memory-helper request whose attempts all timed out."""
+        raise ProviderTimeout(
+            "Memory model request was not answered within 90 seconds on 2 attempts"
+        )
+
+    worker = launch(app, complete=timed_out_complete)
+    with pytest.raises(ProviderTimeout, match="90 seconds on 2 attempts") as caught:
+        worker.recall(request())
+    assert not isinstance(caught.value, CandidateFailure)

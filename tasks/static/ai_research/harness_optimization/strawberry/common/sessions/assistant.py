@@ -31,11 +31,10 @@ HELPER_OUTPUT_TOKENS = 16384
 ASSISTANT_TIMEOUT_SEC = 900
 # A timed-out request is tried again this many times before the run ends.
 ASSISTANT_RETRIES = 3
-# Seconds allowed for one attempt at a memory model request, and how many times
-# an unanswered attempt is sent again. A provider that stalls once can therefore
-# still answer inside the 300-second recall or observe that is waiting on it.
-# Three full attempts would take 360 seconds, so the call's own limit ends a
-# request whose first two attempts both stall.
+# Seconds allowed for one attempt at a memory model request, and how many
+# retries an unanswered attempt gets. Two 90-second attempts total 180 seconds,
+# well inside the 300-second recall or observe limit, so an exhausted provider
+# timeout surfaces as ProviderTimeout rather than tripping the call's kill timer.
 MEMORY_REQUEST_TIMEOUT_SEC = MEMORY_REQUEST_SECONDS
 MEMORY_REQUEST_RETRIES = MEMORY_REQUEST_ATTEMPTS - 1
 # Usage rows are written whole, one at a time, across every visit's ledger.
@@ -157,11 +156,10 @@ class Terra:
         Called from several threads when a store makes requests in parallel.
 
         Raises:
-            TimeoutError: The provider did not answer on any attempt. The
-                memory worker lets the call run out its own limit, which fails
-                the visit as an overrun; this is never reported as a provider
-                timeout. Other provider failures propagate as infrastructure
-                errors.
+            ProviderTimeout: The provider did not answer on any attempt.
+                Propagates through the memory worker so the run ends without
+                blaming the submission or publishing a reward. Other provider
+                failures also propagate as infrastructure errors.
         """
         try:
             return self.response(
@@ -171,7 +169,10 @@ class Terra:
                 "memory",
             ).output_text
         except APITimeoutError as exc:
-            raise TimeoutError("Model request timed out") from exc
+            raise ProviderTimeout(
+                f"Memory model request was not answered within {MEMORY_REQUEST_TIMEOUT_SEC} "
+                f"seconds on {MEMORY_REQUEST_RETRIES + 1} attempts"
+            ) from exc
 
     def answer(
         self, dialogue: list[Json], context: str, apps: Any, timestamp: Any

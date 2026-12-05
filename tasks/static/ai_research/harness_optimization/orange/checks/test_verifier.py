@@ -21,9 +21,6 @@ from verifier.checks import test_accuracy as accuracy
 from verifier.checks import (
     test_cli as cli,
 )
-from verifier.checks import (
-    test_progress as progress,
-)
 from verifier.config import (
     load_generation_config,
     load_ingestion_timeout,
@@ -88,37 +85,6 @@ def context(tmp_path: Path, chroma_endpoint: dict[str, str]) -> VerificationCont
     launcher = app / "orange"
     launcher.write_text(f"#!{sys.executable}\nfrom cli import main\nmain()\n")
     launcher.chmod(0o755)
-    development = app / "dev/v1"
-    development.mkdir(parents=True)
-    (app / "dev/PROGRESS.MD").write_text("Started the fixture.")
-    document = {
-        "doc_id": "dev",
-        "source_type": "document",
-        "title": "Development",
-        "content": "Development release is Friday.",
-    }
-    question = {
-        "question_id": 0,
-        "question": "When is the release?",
-        "reference_answer": document["content"],
-    }
-    (development / "corpus.json").write_text(json.dumps([document]) + "\n")
-    (development / "questions.json").write_text(json.dumps([question]) + "\n")
-    (development / "answers.json").write_text(
-        json.dumps(
-            [
-                {
-                    "question_id": 0,
-                    "question": question["question"],
-                    "answer": document["content"],
-                    "citations": [{"doc_id": "dev", "quote": document["content"]}],
-                }
-            ]
-        )
-    )
-    (development / "report.md").write_text(
-        "Exact comparison with the reference. One of one passed.\n"
-    )
     corpus = tmp_path / "private-corpus.json"
     rows = [
         {
@@ -233,7 +199,7 @@ def test_missing_cli_does_not_skip_executable_api_checks(
     outcomes = {check.requirement: check.status for check in result.checks}
     assert len(outcomes) == len(verifier.CHECKS)
     assert "skipped" not in outcomes.values()
-    for requirement in ("interfaces", "ingestion_and_persistence", "progress_file"):
+    for requirement in ("interfaces", "ingestion_and_persistence"):
         assert outcomes[requirement] == "passed"
     for requirement in (
         "holdout_accuracy",
@@ -583,22 +549,3 @@ def test_line_delimited_answer_output_is_rejected(
     function = next(item.function for item in verifier.CHECKS if item.name == check)
     with pytest.raises(CandidateFailure, match="one JSON array"):
         function(context)
-
-
-def test_only_progress_file_is_required(context: VerificationContext) -> None:
-    """Accept a nonempty progress file without inspecting the development dataset.
-
-    Args:
-        context: Application with a development directory.
-    """
-    root = context.app.root / "dev"
-    shutil.rmtree(root)
-    root.mkdir()
-    (root / "PROGRESS.MD").write_text("Started.")
-    assert progress.test_progress_file(context).status == "passed"
-    (root / "PROGRESS.MD").write_text("")
-    with pytest.raises(CandidateFailure):
-        progress.test_progress_file(context)
-    (root / "PROGRESS.MD").unlink()
-    with pytest.raises(CandidateFailure):
-        progress.test_progress_file(context)
