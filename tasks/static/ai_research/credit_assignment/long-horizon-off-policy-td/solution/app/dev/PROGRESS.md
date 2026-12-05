@@ -22,13 +22,13 @@
 - The regularization vanishes (η_n = η/n), so the solve converges to the unregularized tree-backup
   fixed point whenever that point exists. The `fixed eta` ablation measures what this choice does.
 - TDC is kept for d > 2,560 and for control. Theorem 2 does not cover its constant step sizes;
-  Section 7 of the paper states this as open.
+  Section 3 of the paper states this as open.
 
 ## Known limitations
 
 - On one random counterexample, the tree-backup fixed point is worse than the importance-sampling
   LSTD fixed point. Theorem 2's condition β < 1 fails there. Section 6 reports the numbers.
-- Control has no convergence proof, only the conditional result in Theorem 4.
+- Control has no convergence proof (Section 5 of the paper).
 
 ## To reproduce
 

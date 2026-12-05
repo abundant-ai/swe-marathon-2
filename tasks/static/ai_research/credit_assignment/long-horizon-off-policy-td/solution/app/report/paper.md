@@ -1,9 +1,10 @@
 # Tree-backup least squares with a gradient fallback (TB-LS/TDC)
 
-This is a reference solution. It is meant to be correct and fast, not to beat the references at
-long-horizon credit assignment. It completes priority items 1 and 3 for d ≤ 2,560 in evaluation,
-item 2 in its least-squares regime (with the rate caveat in Section 2), and states items 4 and 5
-as open.
+This is a reference solution and a legitimate partial one. It is meant to be correct and fast,
+not to beat the references at long-horizon credit assignment. It completes priority item 1, item 2
+in its least-squares regime, and item 3 for d ≤ 2,560 in evaluation. It does not complete item 4:
+Section 6 reports where it does and does not beat the tuned references. For item 5 it measures the
+greedy return but proves nothing.
 
 ## 1. Algorithm
 
@@ -22,9 +23,11 @@ where z_s = u_s + c_{s+1} z_{s+1} and y_s = r_s + c_{s+1} y_{s+1}, run backward 
 episode with z_T = 0, y_T = 0. Then θ_n = θ^{(K)}, the K-th iterate of iterated Tikhonov on the
 features seen so far:
 
-  G = ÂᵀÂ + η s I,  s = mean diag(ÂᵀÂ),  θ^{(0)} = 0,  θ^{(k+1)} = θ^{(k)} + G⁻¹(−Âᵀ b̂ − ÂᵀÂ θ^{(k)}),
+  G = ÂᵀÂ + η_N s I,  s = mean diag(ÂᵀÂ),  θ^{(0)} = 0,  θ^{(k+1)} = θ^{(k)} + G⁻¹(−Âᵀ b̂ − ÂᵀÂ θ^{(k)}),
 
-with η = 10⁻⁸ and K = 4. Features never seen keep weight 0.
+with η_N = η/N after the N-th batch, η = 10⁻⁸, and K = 4. Features never seen keep weight 0. If the
+Cholesky factorization of G fails numerically, the solve returns the minimum-norm least-squares
+solution of Âθ = −b̂ instead.
 
 **Gradient regime** (control mode, or d > 2,560). Per transition, TDC applied to the tree-backup
 system (Sutton et al., 2009; Touati et al., 2018):
@@ -49,16 +52,16 @@ Both sums equal Σ_{s ≤ t} (Π_{s<j≤t} c_j) φ_s u_tᵀ. The same argument w
 the second identity. ∎
 
 **Lemma 2.** If Â is nonsingular with smallest singular value σ and θ* = −Â⁻¹b̂, then
-‖θ^{(K)} − θ*‖ ≤ (ηs / (σ² + ηs))^K ‖θ*‖.
+‖θ^{(K)} − θ*‖ ≤ (ηs / (σ² + ηs))^K ‖θ*‖ for any η > 0.
 
 *Proof.* ÂᵀÂ θ* = −Âᵀb̂, so θ^{(k+1)} − θ* = (I − G⁻¹ÂᵀÂ)(θ^{(k)} − θ*) = ηs G⁻¹ (θ^{(k)} − θ*). G is
 symmetric with eigenvalues at least σ² + ηs, so ‖ηs G⁻¹‖ ≤ ηs/(σ² + ηs). Iterate K times from
 θ^{(0)} − θ* = −θ*. ∎
 
 **Theorem 1.** Let features be one-hot, let every state-action pair have d_μ > 0, and let episode
-lengths have finite second moments. In evaluation mode with d ≤ 2,560, almost surely
-Â_n → A, b̂_n → b, and lim sup_n ‖θ_n − Q^π‖ ≤ (ηs/(σ_min(A)² + ηs))^4 ‖Q^π‖, with s the mean
-diagonal of AᵀA. T^λ is a contraction in the max norm with modulus at most γ.
+lengths have finite second moments. In evaluation mode with d ≤ 2,560, almost surely Â_n → A,
+b̂_n → b, and θ_n → Q^π. The underlying operator T^λ is a contraction in the max norm with modulus
+at most γ.
 
 *Proof.* Episodes are i.i.d. under μ. By Lemma 1 the per-episode sums equal the backward-view sums,
 and ‖e_t‖ ≤ max‖φ‖ Σ_k λ^k ≤ max‖φ‖/(1 − λ), so each episode's sum has a finite second moment when
@@ -66,32 +69,39 @@ episode lengths do. Then the strong law of large numbers, applied to sums over e
 total steps, gives Â_n → A and b̂_n → b. With Φ = I, A = D(L − I). By Munos et al. (2016,
 Theorem 1) with traces c = λπ ∈ [0, 1], ‖L‖_∞ ≤ γ < 1, so I − L is invertible. A is invertible
 because D is positive, and the unique solution of A q + b = 0 is the fixed point of T^λ, which is
-Q^π. Every pair is eventually seen, so the solve covers all coordinates. The map from (Â, b̂) to the
-K-th iterate is continuous at (A, b). Lemma 2 at the limit gives the bound. The contraction claim
-is Munos et al. (2016, Theorem 1). ∎
+Q^π. Every pair is eventually seen, so the solve covers all coordinates. For large n, Â_n is
+nonsingular with σ_min(Â_n) ≥ σ_min(A)/2 and s_n ≤ 2s, so by Lemma 2 the iterate is within
+(2η_N s/(σ_min(A)²/4))^K ‖−Â_n⁻¹ b̂_n‖ of −Â_n⁻¹ b̂_n. That factor goes to 0 because η_N = η/N → 0, and
+−Â_n⁻¹ b̂_n → −A⁻¹b = Q^π by continuity of the inverse. The contraction claim is Munos et al. (2016,
+Theorem 1). ∎
 
-The limit is Q^π up to a factor that is below 10⁻²⁰ whenever σ_min(A)² ≥ 10⁻³ s. This regime
-is a one-time solve, so the theorem gives no rate in n beyond that of the law of large numbers.
+**Rate.** The regularization error is O(N^{−K}) = O(N^{−4}) in the number of batches. The statistical
+error −Â_n⁻¹b̂_n + A⁻¹b is a smooth function of the sample averages, so by the central limit
+theorem and the delta method it is O_P(n^{−1/2}) in the number of transitions, with a constant
+governed by the trace variance, which Proposition 3 bounds. The statistical term dominates. The
+unit test `test_regularization_bias_vanishes` checks the O(N^{−K}) part on a fixed system with
+η = 1 and K = 2: the error falls at every step from N = 1 to 1,000, ending below 10⁻⁴ of its start.
 
 ## 3. Convergence with linear features and the bound
 
 Assumptions: (a) ΦᵀDΦ is nonsingular; (b) A is nonsingular; (c) episode lengths have finite second
 moments.
 
-**Theorem 2.** In the least-squares regime under (a)–(c), almost surely θ_n converges to a point
-within (ηs/(σ_min(A)² + ηs))^4 ‖θ*‖ of θ* = −A⁻¹b, and Φθ* = ΠT^λΦθ*, where Π is the D-orthogonal
-projection onto span(Φ). If moreover β := ‖ΠL‖_μ < 1, then
+**Theorem 2.** In the least-squares regime under (a)–(c), almost surely θ_n → θ* = −A⁻¹b, and
+Φθ* = ΠT^λΦθ*, where Π is the D-orthogonal projection onto span(Φ). If moreover
+β := ‖ΠL‖_μ < 1, then
 
   ‖Φθ* − Q^π‖_μ ≤ (1 − β²)^{−1/2} ‖Φθ̄ − Q^π‖_μ,
 
-so C = (1 − β²)^{−1/2} and ε = √λ_max(ΦᵀDΦ) (ηs/(σ_min(A)² + ηs))^4 ‖θ*‖.
+so C = (1 − β²)^{−1/2} and ε = 0 for the limit θ_∞ = θ*. After N batches the regularization adds
+at most √λ_max(ΦᵀDΦ) (2η s/(N σ_min(A)²/4))^4 ‖θ*‖ to the left side.
 
 *Proof.* Convergence follows as in Theorem 1, using (b) for the invertibility of A. At θ*,
 b + Aθ* = 0, which is ΦᵀD(T^λΦθ* − Φθ*) = 0, that is Φθ* = ΠT^λΦθ*. Write Q = Q^π = T^λ Q. Since
 Φθ* − ΠQ lies in span(Φ) and ΠQ − Q is D-orthogonal to it,
 ‖Φθ* − Q‖² = ‖Φθ* − ΠQ‖² + ‖ΠQ − Q‖². Also Φθ* − ΠQ = ΠT^λΦθ* − ΠT^λQ = ΠL(Φθ* − Q), so
-‖Φθ* − ΠQ‖ ≤ β‖Φθ* − Q‖. Combining, (1 − β²)‖Φθ* − Q‖² ≤ ‖ΠQ − Q‖², and ΠQ = Φθ̄. For ε,
-‖Φv‖_μ ≤ √λ_max(ΦᵀDΦ) ‖v‖, applied to v = θ_∞ − θ* with Lemma 2. ∎
+‖Φθ* − ΠQ‖ ≤ β‖Φθ* − Q‖. Combining, (1 − β²)‖Φθ* − Q‖² ≤ ‖ΠQ − Q‖², and ΠQ = Φθ̄. For the finite-N
+term, ‖Φv‖_μ ≤ √λ_max(ΦᵀDΦ) ‖v‖, applied to v = θ_n − θ* with Lemma 2. ∎
 
 `formal/Claims.lean` states the last step of this proof in Lean as
 `Claims.linear_bound_from_fixed_point`. Given the projected fixed-point inequality and the
