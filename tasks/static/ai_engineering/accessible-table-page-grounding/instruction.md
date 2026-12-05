@@ -1,0 +1,3 @@
+A technical publisher needs a table navigator for complete documents. When a reader selects a visible word in a cell, they need that cell's text, its source-supported column headings and its occurrence on the physical page. A table can continue across pages and repeat headings.
+
+Produce one navigation map per document in /app/submission, using the documents in /app/publications and the output contract in /app/FORMAT.md. You may use the source catalogue, PDF tags, the HTML edition, instrumented reprints, the tagged companion of a raster page, ordinary OCR and document-analysis tools. Provide an equivalent clickable region union for every text-bearing cell. The supplied reader and exporter are available in /app.
