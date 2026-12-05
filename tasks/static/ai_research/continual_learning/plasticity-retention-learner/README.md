@@ -2565,3 +2565,22 @@ and `instruction.md` and the resources README hold the placeholders
   twice and the majority decides; dot-files are neither copied to the
   learner nor reviewed; package limit 400 kB of text.
 - Known gap left open: sockets between the two processes are not blocked.
+
+### 2026-12-05 (sixty-fifth entry)
+
+- Local checks: 48 passed in 26 minutes, including a learner whose `predict`
+  centres scores on the batch (rejected with "different scores"), the byte
+  search, and the divergence floor.
+- Development stream, CPU, one seed, held-out plasticity: plain Adam 0.575
+  plasticity (0.705, 0.673, 0.600, 0.470, 0.426 by fifths of the stream) and
+  0.000 retention, 596 s; reference 0.710 plasticity (0.729, 0.660, 0.675,
+  0.706, 0.780) and 0.121 retention, score 0.293, 574 s. Plasticity is no
+  longer saturated: under the earlier measure the reference had 0.877.
+- `instruction.md` and the resources README now state 0.70 and 0.43 for
+  plain Adam.
+- Version 19 packaged and uploaded; oracle trial queued on Modal. The other
+  ablations are being re-measured on CPU.
+
+Pending: oracle result on version 19 (first run of the two-user grader in
+the image); remaining ablations; `REPORT.md` and `PROGRESS.md` numbers;
+trials 77, 78, 71 (earlier versions, still running).
