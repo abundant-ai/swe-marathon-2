@@ -18,6 +18,7 @@ hard-link rules are tried against the ownership changes the collect step really 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -681,137 +682,271 @@ def failing(v):
     return read
 
 
-def resident_records(v):
-    """A process's resident memory is its status's VmRSS, read whole: a process that ended, a
-    zombie with no live thread, or one on its way out whose status has no memory lines (seen on
-    the platform at a batch's end) holds nothing; a main thread that ended while other threads run
-    is read through a live thread; a malformed VmRSS, a record cut short or a status that cannot
-    be read is a failed reading, never a zero."""
-    import errno as _errno
-    import io
+def stat_rec(pid, state="R", start=100):
+    """A /proc stat record: state as field 3, start time as field 22."""
+    middle = " ".join(str(i) for i in range(4, 22))
+    return f"{pid} (x) {state} {middle} {start} 0 0\n".encode()
 
-    def status(state, rss=None, end=b"\n"):
-        text = f"Name:\tx\nState:\t{state}\nUid:\t5\t5\t5\t5\n"
-        if rss is not None:
-            text += f"VmRSS:\t{rss}"
-        return text.encode().rstrip(b"\n") + end if rss is not None else text.encode()
+
+def status_rec(pid, uid, state="R (running)", rss=None, tgid=None, size=None):
+    """A /proc status record of thread pid of process tgid (pid by default) for account uid,
+    with memory lines VmSize and VmRSS (rss, a text in kB) when given."""
+    text = (
+        f"Name:\tx\nUmask:\t0022\nState:\t{state}\nTgid:\t{tgid or pid}\nPid:\t{pid}\n"
+        f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
+    )
+    if size is not None:
+        text += f"VmSize:\t{size:>8} kB\n"
+    if rss is not None:
+        text += f"VmRSS:\t{rss}\n"
+    return (text + "Threads:\t1\n").encode()
+
+
+def one_thread(pid, uid, rss=None, state="R", start=100):
+    """The records of a live one-thread process."""
+    long_state = {"R": "R (running)", "Z": "Z (zombie)", "S": "S (sleeping)"}[state]
+    return {
+        "stat": stat_rec(pid, state, start),
+        "status": status_rec(pid, uid, long_state, rss),
+        "tasks": {
+            str(pid): {
+                "stat": stat_rec(pid, state, start),
+                "status": status_rec(pid, uid, long_state, rss),
+            }
+        },
+    }
+
+
+class FakeProc:
+    """A /proc made of records, read by the checking program through its own os calls (open with
+    dir_fd, read, listdir, close), so its own record readers run unchanged. `procs` maps a pid to
+    its records: "stat", "status", "tasks" ({tid: {"stat", "status"}}) and, optionally,
+    "task_error" (raised when its thread directory is listed). A record is bytes, None (gone), an
+    exception (raised when it is opened) or a callable giving one of those. A descriptor of a
+    process's directory is tied to the records it was opened on, as the kernel ties it to the
+    process: once that process is marked "ended", every read through it fails, even if its
+    number now holds another process."""
+
+    def __init__(self, procs):
+        self.procs = procs
+        self.handles = {}
+        self.next = 1 << 20
+        self.list_error = None
+
+    @staticmethod
+    def value(x):
+        x = x() if callable(x) else x
+        if isinstance(x, BaseException):
+            raise x
+        return x
+
+    def _handle(self, what):
+        self.next += 1
+        self.handles[self.next] = what
+        return self.next
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+    def listdir(self, path):
+        if path == "/proc":
+            if self.list_error is not None:
+                raise self.list_error
+            return [str(pid) for pid in self.procs] + ["self"]
+        _kind, spec = self.handles[path]
+        if spec.get("ended"):
+            raise FileNotFoundError(2, "gone")
+        if spec.get("task_error") is not None:
+            raise self.value(spec["task_error"])
+        spec["listed"] = self.value(
+            spec.get("tasks", {})
+        )  # the threads this look shows
+        return list(spec["listed"])
+
+    def open(self, path, flags, mode=0o777, *, dir_fd=None):
+        if dir_fd is None:
+            pid = int(path.rsplit("/", 1)[1])
+            spec = self.procs.get(pid)
+            if spec is None:
+                raise FileNotFoundError(2, path)
+            return self._handle(("dir", spec))
+        _kind, spec = self.handles[dir_fd]
+        if spec.get("ended"):
+            raise FileNotFoundError(2, path)
+        parts = path.split("/")
+        if parts[0] == "task" and len(parts) == 1:
+            if spec.get("task_error") is not None:
+                raise self.value(spec["task_error"])
+            return self._handle(("dir", spec))
+        if parts[0] == "task":
+            threads = spec.get("listed")
+            if threads is None:
+                threads = self.value(spec.get("tasks", {}))
+            thread = threads.get(parts[1])
+            data = None if thread is None else self.value(thread.get(parts[2]))
+        else:
+            data = self.value(spec.get(path))
+        if data is None:
+            raise FileNotFoundError(2, path)
+        return self._handle(("file", data))
+
+    def read(self, fd, n):
+        _kind, data = self.handles[fd]
+        return data[:n]
+
+    def close(self, fd):
+        if fd in self.handles:
+            del self.handles[fd]
+        else:
+            os.close(fd)
+
+
+def resident_records(v):
+    """A process's resident memory is its status's VmRSS, the account and the memory read from
+    the same record of that very process (through one descriptor of its /proc directory, pinned
+    to its start time): a process that ended, a zombie with no live thread, or one on its way out
+    whose status has no memory lines (seen on the platform at a batch's end) holds nothing; a main
+    thread that ended while other threads run is read through a live thread of the same process
+    and account; a malformed VmRSS, memory lines without VmRSS, a record cut short, a status that
+    cannot be read, a thread of another account or process, or a start time that changed is a
+    failed reading, never a zero; a process whose number is given to another account's process
+    while it is read is never charged with that process's memory."""
+    import errno as _errno
+
+    gib = 4 << 20  # 4 GiB in kB
+
+    def replaced(fake):
+        def status():
+            # the process ends as its status is read, and its number goes to root's 4 GiB process
+            fake.procs[11]["ended"] = True
+            fake.procs[11] = one_thread(11, 0, f"{gib} kB", start=500)
+            return status_rec(11, 5, "R (running)", "    2048 kB")
+
+        return status
+
+    starts = iter([100, 101])
+
+    def moving_start():
+        return stat_rec(11, "R", next(starts, 101))
+
+    def zombie_leader(thread):
+        return {
+            "stat": stat_rec(11, "Z"),
+            "status": status_rec(11, 5, "Z (zombie)"),
+            "tasks": {
+                "11": {"stat": stat_rec(11, "Z"), "status": status_rec(11, 5, "Z")},
+                "12": thread,
+            },
+        }
 
     cases = {
-        "whole record": (
-            {"/proc/11/status": status("R (running)", "    2048 kB")},
-            ["11"],
-            {"/proc/11/task/11/stat": b"11 (x) R 1"},
-            2048 << 10,
-        ),
+        "whole record": (one_thread(11, 5, "    2048 kB"), 2048 << 10),
         "main thread ended, a thread runs": (
-            {
-                "/proc/11/status": status("Z (zombie)"),
-                "/proc/11/task/12/status": status("R (running)", "    4096 kB"),
-            },
-            ["11", "12"],
-            {
-                "/proc/11/task/11/stat": b"11 (x) Z 1",
-                "/proc/11/task/12/stat": b"12 (x) R 1",
-            },
+            zombie_leader(
+                {
+                    "stat": stat_rec(12, "R"),
+                    "status": status_rec(12, 5, "R (running)", "4096 kB", tgid=11),
+                }
+            ),
             4096 << 10,
         ),
-        "ended": ({"/proc/11/status": FileNotFoundError(2, "gone")}, ["11"], {}, 0),
-        "zombie, no thread left": (
-            {"/proc/11/status": status("Z (zombie)")},
-            ["11"],
-            {"/proc/11/task/11/stat": b"11 (x) Z 1"},
-            0,
-        ),
-        "on its way out, memory already given back": (
-            {
-                "/proc/11/status": status("R (running)"),
-                "/proc/11/task/11/status": status("R (running)"),
-            },
-            ["11"],
-            {"/proc/11/task/11/stat": b"11 (x) R 1"},
-            0,
-        ),
-        "malformed VmRSS": (
-            {"/proc/11/status": status("R (running)", " 12x kB")},
-            ["11"],
-            {"/proc/11/task/11/stat": b"11 (x) R 1"},
-            "raise",
-        ),
+        "ended": ({"ended": True}, 0),
+        "zombie, no thread left": (one_thread(11, 5, None, "Z"), 0),
+        "on its way out, memory already given back": (one_thread(11, 5, None), 0),
+        "malformed VmRSS": (one_thread(11, 5, " 12x kB"), "raise"),
         "cut short": (
-            {"/proc/11/status": status("R (running)", "  2048 kB", end=b"")},
-            ["11"],
-            {"/proc/11/task/11/stat": b"11 (x) R 1"},
+            dict(
+                one_thread(11, 5, "2048 kB"),
+                status=status_rec(11, 5, rss="2048 kB").rstrip(b"\n"),
+            ),
             "raise",
         ),
         "unreadable": (
-            {"/proc/11/status": PermissionError(_errno.EACCES, "injected")},
-            ["11"],
-            {},
+            dict(
+                one_thread(11, 5, "2048 kB"),
+                status=PermissionError(_errno.EACCES, "injected"),
+            ),
+            "raise",
+        ),
+        "memory lines without VmRSS": (
+            dict(
+                one_thread(11, 5, None),
+                status=status_rec(11, 5, size=1024),
+            ),
+            "raise",
+        ),
+        "the live thread's record is another account's": (
+            zombie_leader(
+                {
+                    "stat": stat_rec(12, "R"),
+                    "status": status_rec(12, 0, rss=f"{gib} kB", tgid=11),
+                }
+            ),
+            "raise",
+        ),
+        "the live thread's record is another process's": (
+            zombie_leader(
+                {
+                    "stat": stat_rec(12, "R"),
+                    "status": status_rec(12, 5, rss="4096 kB", tgid=99),
+                }
+            ),
+            "raise",
+        ),
+        "a status of another account (the number given to root's 4 GiB process)": (
+            one_thread(11, 0, f"{gib} kB"),
+            0,
+        ),
+        "start time changed while read": (
+            dict(one_thread(11, 5, "2048 kB"), stat=moving_start),
             "raise",
         ),
     }
-    real_os = v.os
-    for name, (files, tasks, stats, want) in cases.items():
-        table = dict(files, **stats)
-
-        def fake_open(path, mode="r", *a, table=table, **k):
-            got = table.get(path)
-            if isinstance(got, BaseException):
-                raise got
-            if got is None:
-                raise FileNotFoundError(2, path)
-            return io.BytesIO(got)
-
-        class FakeOs:
-            def __getattr__(self, attr, tasks=tasks):
-                return getattr(os, attr)
-
-            def listdir(self, path, tasks=tasks):
-                if path == "/proc/11/task":
-                    return list(tasks)
-                raise FileNotFoundError(2, path)
-
-        v.open = fake_open
-        v.os = FakeOs()
+    for name, (spec, want) in cases.items():
+        fake = FakeProc({11: spec})
+        v.os = fake
         try:
-            got = v._resident(11)
+            got = v._memory_of(5)
         except v.Unreadable:
             got = "raise"
         check(got == want, f"resident memory, {name}: {want!r} (got {got!r})")
-    v.os = real_os
-    del v.open
+    fake = FakeProc({11: one_thread(11, 5, "2048 kB")})
+    fake.procs[11]["status"] = replaced(fake)
+    v.os = fake
+    try:
+        got = (v._memory_of(5), v.tasks_of(5, strict=True))
+    except v.Unreadable as exc:
+        got = f"raise {exc}"
+    check(
+        got == (0, []),
+        "a process that ends while it is read, its number given at once to root's 4 GiB "
+        f"process: nothing is charged and nothing listed (got {got!r})",
+    )
+    v.os = os
 
 
 def fake_proc(v, procs):
-    """Make v read a /proc of procs {pid: (uid, VmRSS in kB)}, each a live one-thread process."""
-    import io
+    """Make v read a /proc of procs {pid: (uid, VmRSS in kB)}, each a live one-thread process,
+    the records made from procs as they stand when read."""
 
-    def fake_open(path, mode="r", *a, **k):
-        parts = path.split("/")
-        if len(parts) == 4 and parts[3] == "status" and int(parts[2]) in procs:
-            uid, rss = procs[int(parts[2])]
-            return io.BytesIO(
-                f"Name:\tx\nState:\tR (running)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
-                f"VmRSS:\t{rss:>9} kB\n".encode()
-            )
-        if len(parts) == 6 and parts[5] == "stat" and int(parts[2]) in procs:
-            return io.BytesIO(f"{parts[4]} (x) R 1 2 3".encode())
-        raise FileNotFoundError(2, path)
+    class Live(dict):
+        def __init__(self, procs):
+            super().__init__()
+            self.source = procs
 
-    class FakeOs:
-        def __getattr__(self, attr):
-            return getattr(os, attr)
+        def get(self, pid, default=None):
+            if pid not in self.source:
+                return default
+            uid, rss = self.source[pid]
+            return one_thread(pid, uid, f"{rss:>9} kB")
 
-        def listdir(self, path):
-            if path == "/proc":
-                return [str(p) for p in procs] + ["self"]
-            parts = path.split("/")
-            if len(parts) == 4 and parts[3] == "task":
-                return [parts[2]]
-            return os.listdir(path)
+        def __iter__(self):
+            return iter(list(self.source))
 
-    v.open = fake_open
-    v.os = FakeOs()
+        def __contains__(self, pid):
+            return pid in self.source
+
+    v.os = FakeProc(Live(procs))
 
 
 def memory_boundary():
@@ -854,7 +989,6 @@ def memory_boundary():
         "one more page is stopped",
     )
     v.os = os
-    del v.open
     v = load(f"verify_shm_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     with tempfile.TemporaryDirectory() as d:
         shm = Path(d) / "shm"
@@ -2451,6 +2585,14 @@ def judged_fixture(v, root, rows):
     for r in rows:
         cells[(r["family"], r["cls"])] = cells.get((r["family"], r["cls"]), 0) + 1
     v.CELL_COUNTS = cells  # the fixture's own sample is the declared one here
+    v.SAMPLE_SHA256 = {  # and its files are the pinned release
+        name: hashlib.sha256(
+            (root / "tests" / "private" / name).read_bytes()
+        ).hexdigest()
+        for name in ("requests.jsonl", "gold.jsonl")
+    }
+    # the fixture's places are the dry run's own account's; closing them is checked apart
+    v.close_places = lambda uid: {top: "closed" for top in v.CLOSED_PLACES}
     v.account = lambda: (os.getuid(), os.getgid())
     v.stage_counter = lambda manifest, dest: None
     v.kill_user = lambda *a, **k: 0
@@ -2691,45 +2833,21 @@ def watch_failed_readings():
 def readings_complete():
     """A strict list of the account's processes is complete or fails: a process or thread seen
     to end while it is read is passed over, one that cannot be read fails the list, and so does a
-    /proc that cannot be listed (a plain list passes over what it cannot read); a reading that
-    hangs fails at once and is not tried again."""
+    /proc that cannot be listed (a plain list passes over what it cannot read). A process of the
+    account whose thread directory is gone, or whose every thread ends while read, is looked at
+    again: its status gone too, it has ended; its status still there, the strict list fails
+    rather than leave it out. A reading that hangs fails at once and is not tried again."""
     import errno as _errno
-    import io
 
     v = load(f"verify_complete_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v.READ_PAUSE = 0.0
-    files = {
-        "/proc/11/status": b"State:\tR (running)\nUid:\t5 5 5 5\n",
-        "/proc/11/task/11/stat": b"11 (tokcount) R 1 2 3",
-        "/proc/12/status": FileNotFoundError(_errno.ENOENT, "gone"),
-        "/proc/13/status": PermissionError(_errno.EACCES, "injected"),
-        "/proc/14/status": b"State:\tS (sleeping)\nUid:\t5 5 5 5\n",
-        "/proc/14/task/14/stat": b"14 (tokcount) Z 1 2 3",
+    procs = {
+        11: one_thread(11, 5, "100 kB"),
+        12: {"ended": True},
+        13: dict(one_thread(13, 5), status=PermissionError(_errno.EACCES, "injected")),
+        14: one_thread(14, 5, None, "Z"),
     }
-    listing = {"/proc": ["11", "12", "13", "14", "self"], "/proc/11/task": ["11"]}
-    listing["/proc/14/task"] = ["14"]
-
-    def fake_open(path, mode="r", *a, **k):
-        got = files.get(path)
-        if isinstance(got, BaseException):
-            raise got
-        if got is None:
-            raise FileNotFoundError(_errno.ENOENT, path)
-        return io.BytesIO(got)
-
-    class FakeOs:
-        fail_list = False
-
-        def __getattr__(self, attr):
-            return getattr(os, attr)
-
-        def listdir(self, path):
-            if self.fail_list and path == "/proc":
-                raise OSError(_errno.EMFILE, "injected")
-            return listing[path]
-
-    fake = FakeOs()
-    v.open = fake_open
+    fake = FakeProc(procs)
     v.os = fake
     plain = v.tasks_of(5)
     try:
@@ -2737,9 +2855,9 @@ def readings_complete():
         strict_partial = False
     except v.Unreadable as exc:
         strict_partial = exc.code == _errno.EACCES
-    files["/proc/13/status"] = FileNotFoundError(_errno.ENOENT, "gone")
+    procs[13] = {"ended": True}
     strict_ok = v.tasks_of(5, strict=True)
-    fake.fail_list = True
+    fake.list_error = OSError(_errno.EMFILE, "injected")
     try:
         v.tasks_of(5)
         unlisted = False
@@ -2750,6 +2868,54 @@ def readings_complete():
         "the account's processes: one seen to end and a zombie are passed over, one that cannot "
         "be read fails a strict list (a plain one passes over it), and /proc that cannot be "
         "listed fails either",
+    )
+    outcomes = {}
+    leader = status_rec(10, 5, "Z (zombie)")
+    gone_status = iter([leader])
+    vanishing = {"10": {"stat": None, "status": None}}
+    for case, spec in (
+        (
+            "thread directory gone, status there",
+            dict(
+                one_thread(10, 5), status=leader, task_error=FileNotFoundError(2, "x")
+            ),
+        ),
+        (
+            "thread directory gone, status gone too",
+            dict(
+                one_thread(10, 5),
+                status=lambda: next(gone_status, None),
+                task_error=FileNotFoundError(2, "x"),
+            ),
+        ),
+        (
+            "every thread ends while read, status there",
+            dict(one_thread(10, 5), tasks=vanishing),
+        ),
+    ):
+        fake = FakeProc({10: spec})
+        v.os = fake
+        try:
+            outcomes[case] = (v.tasks_of(5, strict=True), v.tasks_of(5))
+        except v.Unreadable as exc:
+            outcomes[case] = ("raise", str(exc))
+    looks = iter([vanishing, {"10": {"stat": stat_rec(10, "Z"), "status": leader}}])
+    fake = FakeProc({10: dict(one_thread(10, 5), tasks=lambda: next(looks))})
+    v.os = fake
+    try:
+        settled = v.tasks_of(5, strict=True)
+    except v.Unreadable as exc:
+        settled = f"raise {exc}"
+    v.os = os
+    check(
+        outcomes["thread directory gone, status there"][0] == "raise"
+        and outcomes["every thread ends while read, status there"][0] == "raise"
+        and outcomes["thread directory gone, status gone too"] == ([], [])
+        and settled == [],
+        "a process of the account whose thread directory is gone, or whose every thread ends "
+        "while read, while its status is still there: a strict list fails (unknown, never "
+        "empty); with its status gone too it has ended; a second look that shows only a zombie "
+        f"leader settles it ({outcomes}, {settled!r})",
     )
     v = load(f"verify_hang_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v.READ_BOUND, v.READ_PAUSE = 0.2, 0.0
@@ -2785,7 +2951,7 @@ def fake_batch_module(name, events=None, popen=None):
         def __init__(self, cmd, *a, **k):
             events.append("counter started")
             events.append(("cwd", k.get("cwd"), cmd))
-            os.write(k["pass_fds"][0], b"R")
+            os.write(k["pass_fds"][0], b"R" + time.monotonic_ns().to_bytes(8, "big"))
             self.pid = 424242
 
         def wait(self, timeout=None):
@@ -2820,7 +2986,7 @@ def watch_before_counter():
                 events.append("starting figures read")
                 events.append(("watched", tmp, out_path))
                 self.reason, self.lost, self.seen = None, lost, {}
-                self.cut = None
+                self.cut = self.cut_at = None
                 self.done = _types.SimpleNamespace(set=lambda: None)
 
             def watch(self, pgid):
@@ -3036,7 +3202,7 @@ def batch_end():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = None
+            self.cut = self.cut_at = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -3052,7 +3218,7 @@ def batch_end():
         pid = 424242
 
         def __init__(self, *a, **k):
-            os.write(k["pass_fds"][0], b"R")
+            os.write(k["pass_fds"][0], b"R" + time.monotonic_ns().to_bytes(8, "big"))
 
         def wait(self, timeout=None):
             return 0
@@ -3154,7 +3320,7 @@ def launch_clock():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = None
+            self.cut = self.cut_at = None
             self.done = threading.Event()
 
         def watch(self, pgid):
@@ -3256,20 +3422,209 @@ def launch_clock():
     ):
         r, w = os.pipe()
         stage = [sys.executable, *tail[1:-2], str(w), target]
+        before = time.monotonic_ns()
         proc = subprocess.Popen(stage, pass_fds=(w,), stdout=subprocess.DEVNULL)
         os.close(w)
         got = b""
         while part := os.read(r, 64):
             got += part
+        after = time.monotonic_ns()
         os.close(r)
-        said[name] = (got, proc.wait())
+        stamp = int.from_bytes(got[1:9], "big")
+        said[name] = (got[:1], got[9:], before <= stamp <= after, proc.wait())
     check(
         tail[0] == v.LAUNCH_PYTHON
         and tail[-1] == os.path.join(v.WORK, "counter", "tokcount")
         and tail[-2] == "9"
-        and said == {"runs": (b"R", 0), "absent": (b"RE", 127)},
-        f"the last stage, already the account's, writes R and becomes the program (its report "
-        f"ends at the exec boundary); one that is not there gets E and 127 ({said})",
+        and said == {"runs": (b"R", b"", True, 0), "absent": (b"R", b"E", True, 127)},
+        f"the last stage, already the account's, writes R and its clock reading and becomes the "
+        f"program (its report ends at the exec boundary); one that is not there gets E and 127 "
+        f"({said})",
+    )
+
+
+def launch_errors():
+    """The last stage tells the submission's failures to start apart from the machine's: a file
+    (or the interpreter it names) missing, not executable, not a program or with a path that
+    cannot be followed is reported "E" and scored; any other error of the exec, or /bin/sh failing
+    to start for a file without #!, is reported "I" with its number and leaves the run
+    unjudged. The checker takes the report's end only when it is seen within the launch's bound
+    (checked again after the read that sees it), and only a report its last stage writes, with
+    a time inside the launch."""
+    import ast
+    import errno as _errno
+    import types as _types
+
+    v = load(f"verify_exec_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    code = ast.parse(v.LAUNCH_CODE)
+    code.body = [n for n in code.body if not isinstance(n, ast.Import)]
+    code = compile(code, "<last stage>", "exec")
+
+    class Exit(Exception):
+        pass
+
+    def stage(errors):
+        """Run the last stage with execv failing with `errors` in turn (None: it starts)."""
+        errors = list(errors)
+        said, execs = [], []
+
+        def execv(path, argv):
+            execs.append(path)
+            err = errors.pop(0)
+            if err is None:
+                raise Exit("started")
+            raise OSError(err, os.strerror(err))
+
+        def _exit(code):
+            raise Exit(code)
+
+        fake = _types.SimpleNamespace(
+            set_inheritable=lambda fd, flag: None,
+            write=lambda fd, data: said.append(data) or len(data),
+            execv=execv,
+            _exit=_exit,
+        )
+        sys_ = _types.SimpleNamespace(argv=["-c", "7", "/work/counter/tokcount"])
+        try:
+            # the checker's own last stage, run with a stand-in os: nothing is started
+            exec(code, {"os": fake, "sys": sys_, "errno": _errno, "time": time})  # noqa: S102
+            end = None
+        except Exit as exc:
+            end = exc.args[0]
+        report = b"".join(said)
+        return report[:1], report[9:], end, execs
+
+    cases = {
+        "an input/output error": ([_errno.EIO], (b"R", b"I5", 125)),
+        "no memory": ([_errno.ENOMEM], (b"R", b"I12", 125)),
+        "a file without #!, /bin/sh failing with an input/output error": (
+            [_errno.ENOEXEC, _errno.EIO],
+            (b"R", b"I5", 125),
+        ),
+        "a file without #!, run by /bin/sh": (
+            [_errno.ENOEXEC, None],
+            (b"R", b"", "started"),
+        ),
+        "not executable": ([_errno.EACCES], (b"R", b"E", 126)),
+        "not there": ([_errno.ENOENT], (b"R", b"E", 127)),
+        "an interpreter loop": ([_errno.ELOOP], (b"R", b"E", 126)),
+        "a malformed program": ([_errno.EINVAL], (b"R", b"E", 126)),
+    }
+    got = {name: stage(errors)[:3] for name, (errors, _want) in cases.items()}
+    check(
+        all(got[name] == want for name, (_e, want) in cases.items()),
+        f"the last stage: a failure to start the submitted file is its own (E, 126/127); an "
+        f"input/output, memory or /bin/sh failure is the machine's (I and the error number) "
+        f"({got})",
+    )
+
+    def await_with(report, deadline_slip=0.0, stamp_shift=0):
+        """await_start on a real pipe holding `report` (R and a clock reading made now, shifted
+        by stamp_shift ns, then the rest); deadline_slip moves the clock past the launch bound
+        just as the end is read."""
+        w = load(f"verify_await_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        begun = time.monotonic_ns()
+        r, wfd = os.pipe()
+        os.write(
+            wfd, b"R" + (time.monotonic_ns() + stamp_shift).to_bytes(8, "big") + report
+        )
+        os.close(wfd)
+        if deadline_slip:
+            real_read = os.read
+
+            class SlowOs:
+                def __getattr__(self, attr):
+                    return getattr(os, attr)
+
+                def read(self, fd, n):
+                    data = real_read(fd, n)
+                    if not data:
+                        time.sleep(
+                            deadline_slip
+                        )  # the end is read just after the bound
+                    return data
+
+            w.os = SlowOs()
+        try:
+            return w.await_start(r, begun, seconds=0.3)
+        except w.Lost as exc:
+            return f"lost: {exc}"
+        finally:
+            os.close(r)
+
+    started = await_with(b"")
+    failed = await_with(b"E")
+    machine = await_with(b"I5")
+    late = await_with(b"", deadline_slip=0.5)
+    early_stamp = await_with(b"", stamp_shift=-(10**9))
+    odd = await_with(b"X")
+    check(
+        isinstance(started, tuple)
+        and started[0] <= started[1]
+        and started[2] is False
+        and isinstance(failed, tuple)
+        and failed[2] is True
+        and "reason of the checking machine" in str(machine)
+        and "after its" in str(late)
+        and "outside its launch" in str(early_stamp)
+        and "not its last stage's" in str(odd),
+        f"the launch report: started between its clock reading and its end ({started}); E is "
+        f"the submission's failure; I is the machine's and leaves the run unjudged ({machine}); "
+        f"an end read only after the launch bound ({late}), a time before the launch "
+        f"({early_stamp}) or a report the last stage does not write ({odd}) is never taken",
+    )
+    events = []
+
+    class Proc:
+        pid = 424242
+
+        def __init__(self, cmd, *a, **k):
+            os.write(
+                k["pass_fds"][0],
+                b"R" + time.monotonic_ns().to_bytes(8, "big") + b"I5",
+            )
+
+        def wait(self, timeout=None):
+            return 125
+
+    v = fake_batch_module("verify_exec_batch", events, popen=Proc)
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen = None, None, {}
+            self.cut = self.cut_at = None
+            self.done = _types.SimpleNamespace(set=lambda: None)
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    v.Watch = W
+    v.kill_batch = lambda proc, uid: True
+    with tempfile.TemporaryDirectory() as d:
+        v.WORK = d
+        (Path(d) / "run").mkdir()
+        try:
+            v.run_batch(
+                0,
+                [{"messages": [{"role": "user", "content": "x"}]}],
+                os.getuid(),
+                os.getgid(),
+            )
+            lost = None
+        except v.Lost as exc:
+            lost = str(exc)
+    check(
+        lost is not None
+        and "reason of the checking machine" in lost
+        and "account ended" in events,
+        f"a batch whose counter could not be started for the machine's reason: the account is "
+        f"ended and the run is unjudged, never scored ({lost})",
     )
 
 
@@ -3296,7 +3651,8 @@ def late_lines():
 
     class W:
         def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen, self.cut = None, None, {}, None
+            self.reason, self.lost, self.seen = None, None, {}
+            self.cut = self.cut_at = None
             self.done = threading.Event()
 
         def watch(self, pgid):
@@ -3420,6 +3776,107 @@ def late_lines():
     )
 
 
+def uncertain_wall():
+    """The moment a batch's 240 s are up is known only to lie between `early` (the last stage's
+    clock reading plus 240 s) and `late` (the moment the checker saw `tokcount` start plus 240
+    s). A line printed between the last length read by `early` and the first read at or after
+    `late` may or may not have come in time: it is never counted, and the run is unjudged rather
+    than the line kept or dropped on a guess; lines printed before `early` count. Scaled: a 2 s
+    wall, the uncertainty widened to 1 s by moving the last stage's reading back."""
+    import threading
+    import types as _types
+
+    class W:
+        def __init__(self, uid, tmp, out_path):
+            self.reason, self.lost, self.seen = None, None, {}
+            self.cut = self.cut_at = None
+            self.done = threading.Event()
+
+        def watch(self, pgid):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+
+    results = {}
+    with tempfile.TemporaryDirectory() as d:
+        for case, pause in (("inside the window", 1.5), ("before the window", 0.5)):
+            counter = Path(d) / f"tokcount-{len(results)}"
+            counter.write_text(
+                f"#!/bin/sh\nread a; read b; read c\necho 7\nsleep {pause}\necho 7\nsleep 5\n"
+            )
+            counter.chmod(0o755)
+            v = load(f"verify_edge_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+            v.WALL_SECONDS, v.LAUNCH_SECONDS = 2.0, 3.0
+            v.READ_PAUSE, v.READ_BOUND = 0.0, 0.3
+            v.Watch = W
+            groups = []
+
+            class Recording(subprocess.Popen):
+                def __init__(self, *a, groups=groups, **k):
+                    super().__init__(*a, **k)
+                    groups.append(self.pid)
+
+            def alive(uid, strict=False, groups=groups):
+                try:
+                    os.killpg(groups[-1], 0)
+                    return [groups[-1]]
+                except (OSError, IndexError):
+                    return []
+
+            v.subprocess = _types.SimpleNamespace(
+                Popen=Recording,
+                TimeoutExpired=subprocess.TimeoutExpired,
+                DEVNULL=subprocess.DEVNULL,
+                SubprocessError=subprocess.SubprocessError,
+                run=subprocess.run,
+            )
+            v.tasks_of = alive
+            v.kill_user = lambda *a, **k: 0
+            v.remove_left_files = lambda *a, **k: 0
+            v.left_behind = lambda *a, **k: 0
+            v.LAUNCH_PYTHON = sys.executable
+            v.launch_command = lambda uid, gid, fd, c=counter, v=v: v.exec_stage(
+                fd, str(c)
+            )
+            real = v.await_start
+
+            def widened(report, begun_ns, seconds=None, real=real):
+                handed, seen, not_started = real(report, begun_ns, seconds)
+                return handed - 1.0, seen, not_started
+
+            v.await_start = widened
+            work = Path(d) / f"work-{len(results)}"
+            (work / "run").mkdir(parents=True)
+            v.WORK = str(work)
+            try:
+                got, info = v.run_batch(
+                    0,
+                    [{"messages": [{"role": "user", "content": "x"}]}] * 3,
+                    os.getuid(),
+                    os.getgid(),
+                )
+                results[case] = (got, info["status"], info["output_read_to"])
+            except v.Lost as exc:
+                results[case] = ("lost", str(exc))
+            with contextlib.suppress(OSError):
+                os.killpg(groups[-1], 9)
+    check(
+        results["inside the window"][0] == "lost"
+        and "may already have been up" in results["inside the window"][1],
+        f"a line printed after the 240 s may have been up and before they surely were: never "
+        f"counted, the run is unjudged ({results['inside the window']})",
+    )
+    check(
+        results["before the window"] == ([7, 7, None], "timeout", 4),
+        f"lines printed before the 240 s can have been up count, the batch stopped at the latest "
+        f"moment they can be up ({results['before the window']})",
+    )
+
+
 def timely_end():
     """A batch whose processes all end before its wall is read whole, last count without a line
     end included, however long the checker then takes to see it: the subreaper having no child
@@ -3430,7 +3887,8 @@ def timely_end():
 
     class W:
         def __init__(self, uid, tmp, out_path):
-            self.reason, self.lost, self.seen, self.cut = None, None, {}, None
+            self.reason, self.lost, self.seen = None, None, {}
+            self.cut = self.cut_at = None
             self.done = threading.Event()
 
         def watch(self, pgid):
@@ -3488,7 +3946,7 @@ def timely_end():
     )
     check(
         results["no subreaper"][0] == "lost"
-        and "whether it ended in time is not known" in results["no subreaper"][1],
+        and "may already have been up" in results["no subreaper"][1],
         "the same without the subreaper's evidence, the end seen only after the wall: the run is "
         "not judged (the last count is neither dropped nor kept on a guess)",
     )
@@ -3514,7 +3972,7 @@ def cleanup_bounds():
     class W:
         def __init__(self, uid, tmp, out_path):
             self.reason, self.lost, self.seen = None, None, {}
-            self.cut = None
+            self.cut = self.cut_at = None
             self.done = _types.SimpleNamespace(set=lambda: None)
 
         def watch(self, pgid):
@@ -3678,8 +4136,14 @@ def cleanup_bounds():
 
 def closed_places():
     """Before the first batch the shared temporary places other than /dev/shm are closed to
-    other users (no write bit for group or others, no sticky bit); a place that is not there is
-    noted as absent."""
+    other users (no write bit for group or others, no sticky bit), each shown closed by its status
+    read again after the change, or absent from a parent the account cannot write in. A place
+    that cannot be shown either (the change fails, it is not a directory, the account owns it, or
+    it is missing from a parent open to the account) leaves the run unjudged before any batch."""
+    import errno as _errno
+    import types as _types
+
+    other = os.getuid() + 1  # the counter's account: not the owner of these folders
     with tempfile.TemporaryDirectory() as d:
         v = load(f"verify_places_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         a = Path(d) / "tmp"
@@ -3690,9 +4154,30 @@ def closed_places():
         b.chmod(0o1777)
         os.symlink(b, Path(d) / "lock")
         v.CLOSED_PLACES = (str(a), str(Path(d) / "lock"), str(Path(d) / "absent"))
-        done = v.close_places()
+        done = v.close_places(other)
         mode = stat.S_IMODE(a.stat().st_mode)
         mode_b = stat.S_IMODE(b.stat().st_mode)
+        owned = v.close_places(os.getuid())
+        f = Path(d) / "file"
+        f.write_text("x")
+        opened = Path(d) / "open"
+        opened.mkdir()
+        opened.chmod(0o777)
+        v.CLOSED_PLACES = (str(f), str(opened / "absent"))
+        odd = v.close_places(other)
+        opened.chmod(0o700)
+
+        class EIO:
+            def __getattr__(self, attr):
+                return getattr(os, attr)
+
+            def chmod(self, *a):
+                raise OSError(_errno.EIO, "injected")
+
+        v.os = EIO()
+        v.CLOSED_PLACES = (str(a),)
+        eio = v.close_places(other)
+        v.os = os
     check(
         done
         == {
@@ -3704,6 +4189,83 @@ def closed_places():
         and mode_b == 0o755,
         f"the shared places are closed to the counter's account before the first batch "
         f"(1777 -> {mode:o}; a place the system made a link is closed where it leads)",
+    )
+    check(
+        [how.split(" (")[0] for how in owned.values()]
+        == [
+            "not shown closed",
+            "not shown closed",
+            "not there, in a parent the account can write in",
+        ]
+        and odd
+        == {
+            str(f): "not a directory",
+            str(opened / "absent"): "not there, in a parent the account can write in",
+        }
+        and eio[str(a)].startswith("not closed"),
+        f"a place the account owns, one that is not a directory, one missing from a folder the "
+        f"account can write in, and one whose change fails are not shown closed ({owned}, {odd}, "
+        f"{eio})",
+    )
+    rows = [
+        {
+            "id": f"q{k}",
+            "family": fam,
+            "cls": c,
+            "request": {"messages": [{"role": "user", "content": "x"}]},
+        }
+        for k, (fam, c) in enumerate(CELLS)
+    ]
+    outcomes = {}
+    for case in ("closed", "change fails", "not a directory"):
+        v = load(
+            f"verify_places_judge_{time.monotonic_ns()}", TASK / "tests" / "verify.py"
+        )
+        own = v.close_places
+        with tempfile.TemporaryDirectory() as d:
+            judged_fixture(v, Path(d), rows)
+            v.close_places = own  # the program's own, on the fixture's places
+            v.account = lambda: (other, os.getgid())
+            v.short_of_room = lambda: None
+            ran = []
+            v.run_batch = lambda k, reqs, uid, gid, ran=ran: (
+                ran.append(k)
+                or (
+                    [3] * len(reqs),
+                    {"batch": k, "status": 0, "seconds": 1.0, "left_behind": 0},
+                )
+            )
+            if case == "change fails":
+                v.os = _types.SimpleNamespace(
+                    **{n: getattr(os, n) for n in dir(os) if not n.startswith("__")}
+                )
+
+                def chmod(path, mode, *a, v=v, **k):
+                    if path in v.CLOSED_PLACES:
+                        raise OSError(_errno.EIO, "injected")
+                    return os.chmod(path, mode, *a, **k)
+
+                v.os.chmod = chmod
+            if case == "not a directory":
+                top = Path(v.CLOSED_PLACES[1])
+                top.rmdir()
+                top.write_text("x")
+            try:
+                v.judge({})
+                outcomes[case] = ("judged", ran)
+            except v.Lost as exc:
+                outcomes[case] = ("lost", str(exc), ran)
+            v.os = os
+    check(
+        outcomes["closed"][0] == "judged"
+        and all(
+            outcomes[c][0] == "lost"
+            and "could not be shown closed" in outcomes[c][1]
+            and not outcomes[c][2]
+            for c in ("change fails", "not a directory")
+        ),
+        f"a shared place that cannot be shown closed leaves the run unjudged before any batch "
+        f"is started ({ {c: o[:2] for c, o in outcomes.items()} })",
     )
 
 
@@ -4188,7 +4750,7 @@ def sample_inventory():
         for k, (f, c) in enumerate(CELLS)
     ]
     outcomes = {}
-    for case in ("one row cut", "expected count missing"):
+    for case in ("one row cut", "expected count missing", "the same rows reversed"):
         v = load(f"verify_inv2_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
         with tempfile.TemporaryDirectory() as d:
             judged_fixture(v, Path(d), rows17)
@@ -4205,6 +4767,9 @@ def sample_inventory():
             if case == "one row cut":
                 lines = (private / "requests.jsonl").read_text().splitlines(True)
                 (private / "requests.jsonl").write_text("".join(lines[:-1]))
+            elif case == "the same rows reversed":
+                lines = (private / "requests.jsonl").read_text().splitlines(True)
+                (private / "requests.jsonl").write_text("".join(reversed(lines)))
             else:
                 lines = (private / "gold.jsonl").read_text().splitlines(True)
                 (private / "gold.jsonl").write_text("".join(lines[:-1]))
@@ -4222,6 +4787,28 @@ def sample_inventory():
         "a cut request sample leaves the run unjudged before any batch; expected counts that "
         "are not for exactly the sample's requests leave it unjudged before any reward",
     )
+    v = load(f"verify_inv3_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+    rev = outcomes["the same rows reversed"]
+    check(
+        rev[0] == "lost"
+        and "not the declared one" in rev[1]
+        and v.SAMPLE_RELEASE in rev[1]
+        and not rev[2]
+        and v.sample_problem(list(reversed(rows))) is None,
+        "the same declared rows in another order pass the shape gates but not the release's "
+        "pin (SHA-256 of the ordered file): the run is unjudged before any batch",
+    )
+    priv = TASK / "tests" / "private"
+    if (priv / "requests.jsonl").exists():
+        staged = {
+            name: hashlib.sha256((priv / name).read_bytes()).hexdigest()
+            for name in ("requests.jsonl", "gold.jsonl")
+        }
+        check(
+            staged == v.SAMPLE_SHA256,
+            f"the staged request sample and expected counts are the pinned release "
+            f"{v.SAMPLE_RELEASE}",
+        )
 
 
 def main():
@@ -4261,7 +4848,9 @@ def main():
     watch_before_counter()
     batch_end()
     launch_clock()
+    launch_errors()
     late_lines()
+    uncertain_wall()
     timely_end()
     cleanup_bounds()
     closed_places()

@@ -9,26 +9,38 @@ network, on the requests in batches of 250. Each batch is a fresh process group 
 temporary directory ($TMPDIR, made fresh for it) as its working directory (not the counter's),
 started by its absolute path. `cand` can write in that directory and in /dev/shm only: the other
 shared temporary places are closed to it before the first batch (and are still looked through
-for anything of `cand`'s), and nothing else on the disk is writable by it. A batch lasts until
-its first process and every process of `cand` have ended; it is stopped when it is still running
-240 s after `tokcount` itself started, when its memory passes 3 GiB, or when its disk use passes
-2 GiB or 100,000 files and directories; a batch that hangs, crashes or is stopped loses only the
-lines it had not printed.
+for anything of `cand`'s; a place that cannot be shown closed to it, or absent from a folder it
+cannot write in, leaves the run unjudged), and nothing else on the disk is writable by it. A
+batch lasts until its first process and every process of `cand` have ended; it is stopped when
+it is still running 240 s after `tokcount` itself started, when its memory passes 3 GiB, or when
+its disk use passes 2 GiB or 100,000 files and directories; a batch that hangs, crashes or is
+stopped loses only the lines it had not printed.
 
 What a batch uses is measured from its own processes and files only, never from the machine's
 totals, so nothing this program or anything else on the machine does is charged to it:
 - memory: the resident memory (VmRSS) of every live process of `cand`, process by process, added
-  up, plus the space of every entry of `cand`'s under /dev/shm (each file counted once);
+  up, plus the space of every entry of `cand`'s under /dev/shm (each file counted once); a
+  process's account and its memory are read from one status record of that very process, every
+  record of it through one descriptor of its /proc directory (which the kernel ties to that
+  process, so a number given to a new process is never confused with it) and pinned to its start
+  time;
 - disk: every name under its $TMPDIR, every entry of `cand`'s in the other shared temporary
   places and its output file (each name counted once toward the 100,000, each file's space
   once).
 The launch chain (a shell, prlimit, setpriv and a last stage already running as `cand`) holds a
-pipe whose write end its last stage marks close-on-exec before it becomes `tokcount`: the pipe
-reaches its end when the kernel starts `tokcount` (the exec boundary), and the 240 s are counted
-on the monotonic clock from the moment this program sees that end, so no time this program or
-the launch chain takes is charged to the counter. A chain that ends before its last stage, or
-does not reach the boundary within LAUNCH_SECONDS, leaves the run unjudged; a `tokcount` that
-cannot be started is the submission's failure, scored.
+pipe whose write end its last stage marks close-on-exec; it writes its own monotonic clock
+reading on it and becomes `tokcount`: the pipe reaches its end when the kernel starts `tokcount`
+(the exec boundary), so `tokcount` started between that reading and the moment this program sees
+the end, and its 240 s are up between those two moments plus 240 s (`early` and `late`). The
+batch is never stopped for time before `late`, so no time this program or the launch chain takes
+is charged to the counter, and nothing is read as printed in time unless it was read by `early`
+(see below). A chain that ends before its last stage, whose report is not its last stage's or
+gives a time outside the launch, or whose end is not seen within LAUNCH_SECONDS (checked again
+once the end has been read), leaves the run unjudged; a `tokcount` that cannot be started for a
+reason of the submitted files (the file, or the interpreter it names, missing, not executable, not
+a program, or a path that cannot be followed) is the submission's failure, scored, while an exec
+that fails for a reason of the machine (input/output, memory, descriptors, processes, or /bin/sh
+itself, used for a file without #!) leaves the run unjudged.
 
 Before each batch the disk of /work must have room for the batch's stated limits (2 GiB and
 100,000 files) and a floor besides; the watch's first figures are read before the batch's
@@ -37,15 +49,22 @@ is bounded in time and tried again a few times; one that still fails or hangs be
 leaves the run unjudged; one that keeps failing (or hangs) while the batch runs stops the batch
 and leaves the run unjudged, since nothing measured shows whose doing the failure was; so does a
 batch that ends while a reading is failing, and a watch that fails or does not finish in time.
-A process status with a malformed resident memory is a failed reading, never a zero (one
-without memory lines belongs to a process that has no address space left, as on its way out,
-and holds none). A batch times
+A process status with a malformed resident memory, or with memory lines but no VmRSS, is a failed
+reading, never a zero (one without any memory lines belongs to a process that has no address
+space left, as on its way out, and holds none, unless a live thread of it, of the same process
+and account, shows its memory); so are records of one process that disagree with one another
+(its threads cannot be seen while its status is there, or its start time changed). A batch times
 out only when its first process, or a process of `cand` that a complete list begun at or after
 the 240 s shows, is still running; a list of `cand`'s processes that keeps failing or hangs
-leaves the run unjudged instead. Its output is read within a bound of its own: whole when the
-batch ended by itself before its 240 s, and otherwise only as far as it reached when the batch
-was stopped (a timer at the 240 s, or the watch before it kills, takes its length; a line that
-length cuts has no count), so nothing printed after the stop is taken. After
+leaves the run unjudged instead. Its output is read within a bound of its own, and only what is
+proven printed by its stop counts: whole when every process of the batch is known to have ended
+by `early`; as far as its length when the watch stopped it for its use, when that length was read
+by `early`; otherwise (its end or its stop came when the 240 s may have been up) as far as the
+latest length read by `early` (readings of the length are taken 5 ms apart around the 240 s), and
+that reading stands only if the reading of all the batch may have printed by its 240 s (whole
+when it ended by itself, else to the first length read at or after `late`, or the watch's)
+gives the same counts; when they differ, whether those lines came in time is not known and the
+run is unjudged. A line a length cuts has no count. After
 each batch every process of `cand` is ended, which a complete list must show (a list that cannot
 be completed, or a process that cannot be ended, leaves the run unjudged), and what it left in
 the shared temporary places is removed, within a clean-up budget of its own. The expected counts
@@ -54,8 +73,8 @@ are read only after every batch has ended.
 Time: a batch takes at most BATCH_BOUND seconds on a sound machine, worked out from the bounds
 of every step and every reading tried again (the readings before it, the launch, 240 s of
 running, the lists of `cand`'s processes at the wall, the kill and the reaping, the wait for the
-watch, ending every process of `cand`, reading the output, the clean-up and the count of what was
-left), so the ten batches and the staging before them stay inside JUDGE_SECONDS, which leaves
+watch and for the readings around the wall, ending every process of `cand`, reading the output,
+the clean-up and the count of what was left), so the ten batches and the staging before them stay inside JUDGE_SECONDS, which leaves
 room for the final clean-up and the outputs inside the checking step's own limit. The staging,
 the output reads and the clean-ups are each held to their own bound. A batch that could not
 finish by JUDGE_SECONDS is not started: the machine is slower than that bound, which is not the
@@ -80,14 +99,17 @@ name and version of the reward formula. It is written whenever a reward is, and 
 not judged.
 
 Exit status 3, with metrics.json saying why and no reward file, means the run could not be judged:
-the request sample is not the declared one (CELL_COUNTS, each id once) or the expected counts are
-not for exactly its requests, the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
+the request sample or its expected counts are not the pinned release's bytes (SAMPLE_SHA256, the
+order of the requests included), the request sample is not the declared one (CELL_COUNTS, each id
+once) or the expected counts are not for exactly its requests, the manifest is missing, the collect step failed on its own (as opposed to refusing a tree over
 its stated limits), a listed file did not arrive intact, the tree held entries of an account
 other than `dev`, the count service's files were no longer the vendor's alone at the end, or a
 record of the service's seal (taken at set-up, and again at the end of the work) is missing,
 incomplete or shows a route that was not refused, the staging did not end within its bound, a
-batch could not be run in time, the launch chain did not reach the counter, a batch's output
-could not be read (or its reading did not end), the machine's free room or the batch's use could
+batch could not be run in time, the shared temporary places could not be shown closed, the
+launch chain did not reach the counter (or the exec failed for a reason of the machine), a
+batch's output could not be read (or its reading did not end) or held lines whose time against
+its 240 s is not known, the machine's free room or the batch's use could
 not be read (or a reading hung) before a batch, a reading failed or hung during a batch, the
 account's processes could not be listed to see a batch end or could not all be ended after it,
 the batch watch failed or did not finish, a clean-up or the count of what it left did not end
@@ -171,7 +193,14 @@ WALK_STEADY_SECONDS = READ_TRIES * WALK_BOUND + (READ_TRIES - 1) * READ_PAUSE
 KILL_BOUND = KILL_SECONDS + 4 * READ_BOUND + 10 + 1
 # the clean-up's last call may begin just before its deadline and take up to 10 s
 CLEANUP_BOUND = CLEANUP_SECONDS + 10
-OUTPUT_READ_SECONDS = 15  # reading a batch's output (at most the stated output budget)
+# reading a batch's output, both readings of it (each at most the stated output budget)
+OUTPUT_READ_SECONDS = 15
+# the readings of the output's length around a batch's 240 s: they begin EDGE_LEAD seconds before
+# the earliest moment the 240 s can be up and are taken EDGE_STEP apart until one is taken after
+# the latest; once the batch has ended they are waited for at most EDGE_JOIN_SECONDS
+EDGE_LEAD = 0.5
+EDGE_STEP = 0.005
+EDGE_JOIN_SECONDS = READ_BOUND + 1
 LEFT_SECONDS = 10  # counting what the account left after the clean-up
 BATCH_BOUND = (
     STEADY_SECONDS  # before the batch: the room check
@@ -186,6 +215,7 @@ BATCH_BOUND = (
     + READ_BOUND  # the kill at the wall: one bounded list ...
     + REAP_SECONDS  # ... and the first process reaped
     + WATCH_JOIN_SECONDS
+    + EDGE_JOIN_SECONDS
     + KILL_BOUND
     + OUTPUT_READ_SECONDS
     + CLEANUP_BOUND
@@ -225,6 +255,14 @@ CELL_COUNTS = {
     },
     ("S", "medium"): 120,
     ("S", "long"): 160,
+}
+# The release of the request sample this program judges, pinned with its order: the SHA-256 of
+# the requests file (the batches are its rows in order, 250 at a time) and of the expected counts.
+# Any other bytes, the same requests in another order included, leave the run unjudged.
+SAMPLE_RELEASE = "2026-12-05"
+SAMPLE_SHA256 = {
+    "requests.jsonl": "2b3066f43c52a079a00c124ff1738179a308dc0aab2af3c26a1c26b4c65d91e4",
+    "gold.jsonl": "eefde22cfc62bb19e833be30a7bcfbdfd9a0a1ca9b3ed3709fb697ec4dab356a",
 }
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
@@ -715,65 +753,219 @@ ENDED = (
     ProcessLookupError,
 )  # a /proc entry that went away while read
 
+STATUS_BYTES = 1 << 16  # a /proc record is a few kB; one that fills this is not whole
+VM_RSS = re.compile(rb"\s*([0-9]{1,15}) kB")
+# the memory lines of a process status (VmPeak, VmSize, VmRSS, RssAnon, ...): the kernel writes
+# all of them, or none when the process has no address space left
+MEMORY_LINES = (b"Vm", b"Rss")
+# looks at a process's threads before a reading of them that keeps changing is unknown
+THREAD_LOOKS = 3
 
-def _status_fields(path):
-    """The fields of a /proc status file, or None when the process ended while it was read
-    (the entry is gone, or reads empty)."""
+
+class Unsure(Exception):
+    """The records of one process disagree with one another, so what it is cannot be told from
+    them: such a reading is never taken as an ended process, an empty list or a zero."""
+
+
+def _proc_dir(name):
+    """A descriptor of /proc/<name>, or None when that process has ended. Every record of the
+    process is read through it: the kernel ties it to that very process, so once the process has
+    ended a read through it fails, even if its number has been given to a new process."""
     try:
-        with open(path, "rb") as f:
-            data = f.read(8192)
+        return os.open(f"/proc/{name}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except ENDED:
         return None
-    if not data:
-        return None
-    return dict(line.split(b":", 1) for line in data.splitlines() if b":" in line)
 
 
-def _live_threads(pid):
-    """The /proc names of the threads of pid that are not zombies (a thread that ends while it is
-    read is passed over)."""
-    live = []
-    for task in os.listdir(f"/proc/{pid}/task"):
+def _proc_read(dir_fd, rel):
+    """The record `rel` (status, stat, task/<tid>/stat, ...) of the process of dir_fd, read whole
+    in one read, or None when it went away while read (the process, or the thread, ended). A
+    record that reads empty is opened again: gone then, it ended; there still, the reading is
+    Unsure. A record cut short (no line end, or as long as STATUS_BYTES) is Unsure."""
+    for again in (False, True):
         try:
-            with open(f"/proc/{pid}/task/{task}/stat", "rb") as f:
-                text = f.read(4096)
+            fd = os.open(rel, os.O_RDONLY | os.O_CLOEXEC, dir_fd=dir_fd)
         except ENDED:
-            continue
-        if text and text.rsplit(b")", 1)[1].split()[0] not in (b"Z", b"X"):
-            live.append(task)
-    return live
+            return None
+        try:
+            data = os.read(fd, STATUS_BYTES)
+        except ENDED:
+            return None
+        finally:
+            os.close(fd)
+        if data:
+            if len(data) >= STATUS_BYTES or not data.endswith(b"\n"):
+                raise Unsure(f"{rel}: an incomplete record ({len(data)} bytes)")
+            return data
+        if again:
+            raise Unsure(f"{rel}: reads empty while it is there")
+    return None  # not reached
 
 
-def tasks_of(uid, strict=False):
-    """Pids of the live processes of uid (real, effective or saved): a process counts while any
-    of its threads is not a zombie. A process or thread whose /proc entry goes away while it is
-    read has ended. Any other failure to read a process is passed over, or, with strict, raises
-    Unreadable, so that a strict list is complete or fails; a failure to list /proc raises
-    Unreadable either way."""
-    found = []
+def _proc_list(dir_fd, rel):
+    """The names in the directory `rel` of the process of dir_fd (an error when it is gone)."""
+    fd = os.open(rel, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dir_fd)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
+def _fields(data, where, pid, tgid):
+    """The fields of a status record, which must be the one of thread pid of process tgid."""
+    fields = dict(line.split(b":", 1) for line in data.splitlines() if b":" in line)
+    if (
+        fields.get(b"Pid", b"").strip() != pid.encode()
+        or fields.get(b"Tgid", b"").strip() != tgid.encode()
+    ):
+        raise Unsure(f"{where}: the record of another process")
+    return fields
+
+
+def _uids(fields, where):
+    """The real, effective and saved user ids of a status record."""
+    try:
+        ids = [int(x) for x in fields[b"Uid"].split()[:3]]
+    except (KeyError, ValueError) as exc:
+        raise Unsure(f"{where}: no well-formed Uid") from exc
+    if len(ids) != 3:
+        raise Unsure(f"{where}: no well-formed Uid")
+    return ids
+
+
+def _stat_of(data):
+    """(state, start time in clock ticks since boot) from a stat record."""
+    after = data.rsplit(b")", 1)[1].split()
+    return after[0], int(after[19])
+
+
+def _live_threads(dir_fd, name):
+    """The names of the threads of the process of dir_fd that are not zombies, or None when the
+    process has ended. A thread seen to end while it is read is passed over. When the thread
+    directory is gone or shows no thread, or every thread it shows ends while read, the process is
+    looked at again: its status gone, it has ended; after THREAD_LOOKS looks that keep showing
+    that, the reading is Unsure (never an empty list)."""
+    for _look in range(THREAD_LOOKS):
+        try:
+            tasks = _proc_list(dir_fd, "task")
+        except ENDED:
+            tasks = []
+        live, gone = [], 0
+        for task in tasks:
+            text = _proc_read(dir_fd, f"task/{task}/stat")
+            if text is None:
+                gone += 1
+            elif _stat_of(text)[0] not in (b"Z", b"X"):
+                live.append(task)
+        if live or (tasks and not gone):
+            return live  # every thread shown was read: live ones, or none (all zombies)
+        if _proc_read(dir_fd, "status") is None:
+            return None
+    raise Unsure(f"/proc/{name}: its threads cannot be seen while its status is there")
+
+
+def _rss(fields, where):
+    got = VM_RSS.fullmatch(fields[b"VmRSS"].rstrip())
+    if not got:
+        raise Unsure(f"{where}: VmRSS {fields[b'VmRSS'][:40]!r}")
+    return int(got.group(1)) << 10
+
+
+def _resident(dir_fd, name, uid, fields, live):
+    """The resident memory (VmRSS) in bytes of the process of dir_fd, whose status is `fields`
+    and whose live threads are `live`. The kernel writes a status's memory lines only while the
+    process has an address space: a status without any (a zombie leader, or a process on its way
+    out that has given its memory back) is read through a live thread's own status, which must
+    show the same process and account; when no live thread has memory lines either, it holds
+    none. A malformed VmRSS, or memory lines without VmRSS, is Unsure, never a zero."""
+    where = f"/proc/{name}"
+    for task in [None, *live]:
+        if task is not None:
+            where = f"/proc/{name}/task/{task}"
+            data = _proc_read(dir_fd, f"task/{task}/status")
+            if data is None:
+                continue  # that thread ended while read
+            fields = _fields(data, where, task, name)
+            if uid not in _uids(fields, where):
+                raise Unsure(f"{where}: a thread of another account")
+        if b"VmRSS" in fields:
+            return _rss(fields, where)
+        if any(key.startswith(MEMORY_LINES) for key in fields):
+            raise Unsure(f"{where}: memory lines without VmRSS")
+    return 0  # no thread has an address space any more: it holds no memory
+
+
+def _process(name, uid, memory=False):
+    """What the process /proc/<name> is, every record read through one descriptor of its /proc
+    directory (_proc_dir) and pinned to its start time, read before and after the others: None
+    when it has ended or none of its real, effective and saved user ids is uid; otherwise (live,
+    resident): live when any of its threads is not a zombie, resident its resident memory in
+    bytes when live and `memory` is asked (else 0). The account and the memory come from the
+    same status record. Raises Unsure when its records disagree (see _proc_read, _live_threads,
+    _resident; a start time that changed), and OSError on any other failure."""
+    dir_fd = _proc_dir(name)
+    if dir_fd is None:
+        return None
+    try:
+        where = f"/proc/{name}"
+        first = _proc_read(dir_fd, "stat")
+        if first is None:
+            return None
+        born = _stat_of(first)[1]
+        status = _proc_read(dir_fd, "status")
+        if status is None:
+            return None
+        fields = _fields(status, where, name, name)
+        if uid not in _uids(fields, where):
+            return None
+        live = _live_threads(dir_fd, name)
+        if live is None:
+            return None
+        resident = _resident(dir_fd, name, uid, fields, live) if live and memory else 0
+        last = _proc_read(dir_fd, "stat")
+        if last is None:
+            return None  # it ended while it was read: it holds nothing now
+        if _stat_of(last)[1] != born:
+            raise Unsure(f"{where}: its start time changed while it was read")
+        return bool(live), resident
+    finally:
+        os.close(dir_fd)
+
+
+def _census(uid, strict, memory=False):
+    """{pid: resident bytes (0 unless `memory`)} of the live processes of uid (real, effective or
+    saved), each read by _process. A process that cannot be read (Unsure, or any other failure)
+    is passed over, or, with strict, raises Unreadable, so that a strict list is complete or
+    fails; a failure to list /proc raises Unreadable either way."""
     try:
         names = os.listdir("/proc")
     except OSError as exc:
         raise Unreadable(f"/proc: {exc!r}"[:200], exc.errno) from exc
+    found = {}
     for name in names:
         if not name.isdigit():
             continue
         try:
-            fields = _status_fields(f"/proc/{name}/status")
-            if fields is None:
-                continue
-            if uid not in [int(x) for x in fields[b"Uid"].split()[:3]]:
-                continue
-            if _live_threads(name):
-                found.append(int(name))
-        except ENDED:
-            continue
-        except (OSError, ValueError, KeyError, IndexError) as exc:
+            got = _process(name, uid, memory)
+        except (Unsure, OSError, ValueError, IndexError) as exc:
             if strict:
                 raise Unreadable(
                     f"/proc/{name}: {exc!r}"[:200], getattr(exc, "errno", None)
                 ) from exc
+            continue
+        if got is not None and got[0]:
+            found[int(name)] = got[1]
     return found
+
+
+def tasks_of(uid, strict=False):
+    """Pids of the live processes of uid (real, effective or saved): a process counts while any
+    of its threads is not a zombie. A process whose records go away while it is read (through
+    the descriptor of its /proc directory, so never another process given its number) has
+    ended. Any other failure to read a process, or records that disagree, is passed over, or,
+    with strict, raises Unreadable, so that a strict list is complete or fails; a failure to
+    list /proc raises Unreadable either way."""
+    return list(_census(uid, strict))
 
 
 def kill_user(uid, gid, seconds=KILL_SECONDS):
@@ -920,58 +1112,11 @@ def steady(read, tries=None, pause=None, bound=None):
     return None  # not reached: tries is at least 1
 
 
-VM_RSS = re.compile(rb"\s*([0-9]{1,15}) kB")
-STATUS_BYTES = 1 << 16  # a process status is a few kB; one that fills this is not whole
-
-
-def _status_record(path):
-    """The fields of a /proc status file read whole, or None when the process ended while it was
-    read (the entry is gone, or reads empty); a record cut short raises Unreadable."""
-    try:
-        with open(path, "rb") as f:
-            data = f.read(STATUS_BYTES)
-    except ENDED:
-        return None
-    if not data:
-        return None
-    if len(data) >= STATUS_BYTES or not data.endswith(b"\n"):
-        raise Unreadable(f"{path}: an incomplete record ({len(data)} bytes)")
-    return dict(line.split(b":", 1) for line in data.splitlines() if b":" in line)
-
-
-def _resident(pid):
-    """The resident memory (VmRSS) of process pid in bytes. The kernel writes the memory lines
-    of a status only while the process has an address space: a process that has ended, a zombie,
-    or one on its way out that has already given its memory back holds none, and counts 0. A main
-    thread that has ended while other threads run is read through a live thread's status. A
-    status that cannot be read, is cut short, or has a malformed VmRSS raises Unreadable: it is
-    never taken as zero."""
-    try:
-        fields = _status_record(f"/proc/{pid}/status")
-        if fields is None:
-            return 0
-        if b"VmRSS" not in fields:
-            for task in _live_threads(pid):
-                got = _status_record(f"/proc/{pid}/task/{task}/status")
-                if got is not None and b"VmRSS" in got:
-                    fields = got
-                    break
-            else:
-                return 0  # no thread has an address space any more: it holds no memory
-        got = VM_RSS.fullmatch(fields[b"VmRSS"].rstrip())
-        if not got:
-            raise Unreadable(f"/proc/{pid}: VmRSS {fields[b'VmRSS'][:40]!r}")
-        return int(got.group(1)) << 10
-    except ENDED:
-        return 0
-    except OSError as exc:
-        raise Unreadable(f"/proc/{pid}: {exc!r}"[:200], exc.errno) from exc
-
-
 def _memory_of(uid):
-    """The resident memory of every live process of uid, process by process, added up: the list
+    """The resident memory of every live process of uid, process by process, added up, the
+    account and the memory of each read from one status record of that very process: the list
     of its processes is complete or the reading fails (Unreadable)."""
-    return sum(_resident(pid) for pid in tasks_of(uid, strict=True))
+    return sum(_census(uid, strict=True, memory=True).values())
 
 
 class Tally:
@@ -1140,6 +1285,7 @@ class Watch(threading.Thread):
         self.reason = None
         self.lost = None
         self.cut = None  # the output's length when the watch stopped the batch
+        self.cut_at = None  # the monotonic time by which that length had been read
         self.done = threading.Event()
         memory = steady(self.memory)
         free, files = steady(_free_room)
@@ -1217,6 +1363,7 @@ class Watch(threading.Thread):
         if self.cut is None:
             try:
                 self.cut = os.lstat(self.out_path).st_size
+                self.cut_at = time.monotonic()
             except OSError as exc:
                 self.lost = (
                     f"the output's length could not be read at the stop: {exc!r}"[:300]
@@ -1289,6 +1436,47 @@ class Watch(threading.Thread):
                 f"({'; '.join(failed[-3:])}), so its last turns were not measured"
             )[:500]
             self.reason = "lost"
+
+
+class Edge(threading.Thread):
+    """Readings of a batch's output length around its 240 s, whose moment this program knows only
+    to lie between `early` and `late` (tokcount started at some moment between the last stage's
+    own clock reading just before it became tokcount and this program seeing it start).
+
+    `lo` is the length of the latest reading finished by `early`: every byte of it was printed
+    before the 240 s were up. The output is empty when tokcount starts (nothing of the launch
+    writes to it), so `lo` is 0 until such a reading is taken. `hi` is the length of the first
+    reading begun at or after `late`: it holds everything printed by the 240 s, and perhaps a
+    little more. The readings begin EDGE_LEAD seconds before `early` and are taken EDGE_STEP
+    apart; they stop at `hi`, or when `done` is set (the batch has ended). An error is kept in
+    `error`."""
+
+    def __init__(self, fd, early, late):
+        super().__init__(daemon=True)
+        self.fd, self.early, self.late = fd, early, late
+        self.lo = 0
+        self.lo_at = None
+        self.hi = None
+        self.hi_at = None
+        self.error = None
+        self.done = threading.Event()
+
+    def run(self):
+        try:
+            if self.done.wait(max(0.0, self.early - EDGE_LEAD - time.monotonic())):
+                return
+            while not self.done.is_set():
+                before = time.monotonic()
+                size = os.fstat(self.fd).st_size
+                after = time.monotonic()
+                if after <= self.early:
+                    self.lo, self.lo_at = size, after
+                if before >= self.late:
+                    self.hi, self.hi_at = size, before
+                    return
+                self.done.wait(EDGE_STEP)
+        except BaseException as exc:  # noqa: BLE001 - handed to the batch
+            self.error = exc
 
 
 # ---- staging and running -----------------------------------------------------------------
@@ -1459,26 +1647,43 @@ def finish_batch(proc, uid, started, watch):
 
 
 # The last stage of the launch chain, already the account's: it marks its report descriptor
-# close-on-exec, writes "R" on it and becomes `tokcount`, so the report reaches its end at the
-# very moment the kernel starts the new program (the exec boundary). If `tokcount` cannot be
-# started it writes "E" and exits as a shell would (127 when it is not there, 126 otherwise); a
-# file the kernel cannot run as a program (no #! line) runs under /bin/sh, as execvp does.
+# close-on-exec, writes "R" and its own monotonic clock reading (8 bytes, nanoseconds) on it and
+# becomes `tokcount`, so the report reaches its end at the very moment the kernel starts the new
+# program (the exec boundary), which lies between that reading and the moment this program sees
+# the end. A file the kernel cannot run as a program (no #! line) runs under /bin/sh, as execvp
+# does. When `tokcount` cannot be started for a reason of the submitted files (the file or the
+# interpreter its #! line or ELF header names is missing, not executable, not a program, or its
+# path cannot be followed), it writes "E" and exits as a shell would (127 when it is not there,
+# 126 otherwise): the submission's failure. Any other error of the exec (input/output, memory,
+# descriptors, processes, or /bin/sh itself failing to start) is the checking machine's: it writes
+# "I" and the error number, and the run is not judged.
 LAUNCH_PYTHON = "/usr/local/bin/python3"
 LAUNCH_CODE = """
-import errno, os, sys
+import errno, os, sys, time
 fd, path = int(sys.argv[1]), sys.argv[2]
+delivery = {
+    getattr(errno, name)
+    for name in ("ENOENT", "EACCES", "ENOEXEC", "ENOTDIR", "ELOOP", "ENAMETOOLONG", "EISDIR",
+                 "ELIBBAD", "EINVAL")
+    if hasattr(errno, name)
+}
 os.set_inheritable(fd, False)
-os.write(fd, b"R")
+os.write(fd, b"R" + time.monotonic_ns().to_bytes(8, "big"))
 try:
     os.execv(path, [path])
 except OSError as e:
-    if e.errno == errno.ENOEXEC:
-        try:
-            os.execv("/bin/sh", ["/bin/sh", path])
-        except OSError:
-            pass
+    first = e.errno
+if first == errno.ENOEXEC:
+    try:
+        os.execv("/bin/sh", ["/bin/sh", path])
+    except OSError as e:
+        os.write(fd, b"I" + str(e.errno).encode())
+        os._exit(125)
+if first in delivery:
     os.write(fd, b"E")
-    os._exit(127 if e.errno == errno.ENOENT else 126)
+    os._exit(127 if first == errno.ENOENT else 126)
+os.write(fd, b"I" + str(first).encode())
+os._exit(125)
 """
 
 
@@ -1512,22 +1717,26 @@ def launch_command(uid, gid, fd):
     ]
 
 
-def await_start(report, seconds=None):
-    """Read the launch chain's report to its end; returns (the monotonic time the end was read,
-    whether `tokcount` could not be started). The end comes when the kernel starts `tokcount`
-    (its report descriptor closes on exec) or when the last stage exits after "E", so the time
-    is at or after the exec boundary and nothing of the chain is charged to the counter. Raises
-    Lost when the chain ends without its last stage's "R" (it failed before it reached the
-    counter), or does not end within `seconds` (LAUNCH_SECONDS): nothing of the submission has
-    run yet, so that is this program's or the machine's failure."""
+def await_start(report, begun_ns, seconds=None):
+    """Read the launch chain's report to its end; returns (handed, seen, not_started), monotonic
+    times in seconds: `handed` is the last stage's own clock reading just before it became
+    `tokcount` (from its report), `seen` the moment this program saw the report end, which comes
+    when the kernel starts `tokcount` (its report descriptor closes on exec) or when the last
+    stage exits after "E"; `tokcount` started between the two. Raises Lost (nothing of the
+    submission has run yet, so it is this program's or the machine's failure) when the chain ends
+    without its last stage's report (it failed before it reached the counter), when its report is
+    not one the last stage writes, gives a time outside the launch, or says the exec failed for a
+    reason of the checking machine ("I"), or when the end is not seen within `seconds`
+    (LAUNCH_SECONDS) of `begun_ns` (when the chain was started): that is checked again once the
+    end has been read, so an end seen only after the deadline is never taken."""
     seconds = LAUNCH_SECONDS if seconds is None else seconds
-    deadline = time.monotonic() + seconds
+    deadline = begun_ns / 1e9 + seconds
     seen = b""
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
             raise Lost(
-                f"the launch chain did not reach the counter within {seconds} s ({seen!r})"
+                f"the launch chain did not reach the counter within {seconds} s ({seen[:64]!r})"
             )
         ready, _w, _x = select.select([report], [], [], left)
         if not ready:
@@ -1535,11 +1744,33 @@ def await_start(report, seconds=None):
         part = os.read(report, 64)
         if not part:
             break
-        seen = (seen + part)[-64:]
-    at = time.monotonic()
-    if not seen.startswith(b"R"):
+        seen += part
+        if len(seen) > 64:
+            raise Lost(
+                f"the launch chain's report is not its last stage's ({seen[:64]!r})"
+            )
+    at_ns = time.monotonic_ns()
+    if at_ns / 1e9 > deadline:
+        raise Lost(
+            f"the launch chain's report was seen to end {round(at_ns / 1e9 - deadline, 3)} s "
+            f"after its {seconds} s"
+        )
+    if len(seen) < 9 or not seen.startswith(b"R"):
         raise Lost(f"the launch chain ended before it reached the counter ({seen!r})")
-    return at, b"E" in seen
+    handed_ns = int.from_bytes(seen[1:9], "big")
+    if not begun_ns <= handed_ns <= at_ns:
+        raise Lost(
+            f"the launch chain's report gives a time outside its launch ({seen[:9]!r})"
+        )
+    tail = seen[9:]
+    if tail.startswith(b"I") and tail[1:].isdigit():
+        raise Lost(
+            f"tokcount could not be started for a reason of the checking machine (error "
+            f"{tail[1:].decode()})"
+        )
+    if tail not in (b"", b"E"):
+        raise Lost(f"the launch chain's report is not its last stage's ({seen!r})")
+    return handed_ns / 1e9, at_ns / 1e9, tail == b"E"
 
 
 def run_batch(k, requests, uid, gid):
@@ -1572,6 +1803,7 @@ def run_batch(k, requests, uid, gid):
     report, chain_end = os.pipe()
     try:
         with open(src, "rb") as fin, open(out_path, "wb") as fout:
+            begun_ns = time.monotonic_ns()
             proc = subprocess.Popen(
                 launch_command(uid, gid, chain_end),
                 stdin=fin,
@@ -1586,41 +1818,27 @@ def run_batch(k, requests, uid, gid):
             chain_end = None
             watch.watch(proc.pid)
             try:
-                started, not_started = await_start(report)
+                handed, started, not_started = await_start(report, begun_ns)
             except Lost:
                 watch.done.set()
                 kill_batch(proc, uid)
                 watch.join(WATCH_JOIN_SECONDS)
                 kill_user(uid, gid)
                 raise
-            wall = {}
-            lock = threading.Lock()
-
-            def at_wall():
-                # the output as it stands at the 240 s, unless the batch was seen to end by then
-                with lock:
-                    if "ended" not in wall:
-                        try:
-                            wall["cut"] = os.fstat(fout.fileno()).st_size
-                        except OSError as exc:
-                            wall["error"] = exc
-
-            timer = threading.Timer(
-                max(0.0, started + WALL_SECONDS - time.monotonic()), at_wall
-            )
-            timer.daemon = True
-            timer.start()
+            # tokcount started between `handed` and `started`: its 240 s are up no earlier than
+            # `early` and no later than `late`. It is never stopped before `late`, so none of
+            # this program's time is taken from it.
+            early, late = handed + WALL_SECONDS, started + WALL_SECONDS
+            edge = Edge(fout.fileno(), early, late)
+            edge.start()
             status, unseen, seen_end = finish_batch(proc, uid, started, watch)
             ended = time.monotonic()
-            with lock:
-                # every process was seen gone by the wall: the batch ended in time
-                if seen_end is not None and seen_end <= started + WALL_SECONDS:
-                    wall["ended"] = seen_end
-                    wall.pop("cut", None)
-            if "ended" in wall:
-                timer.cancel()
-            else:
-                timer.join(READ_BOUND + 1)
+            # a batch over before `late` wants no reading after it; otherwise the readings' next
+            # one, begun after `late`, ends them
+            if ended < late:
+                edge.done.set()
+            edge.join(EDGE_JOIN_SECONDS)
+            edge.done.set()
             seconds = round((seen_end or ended) - started, 2)
             watch.done.set()
             watch.join(WATCH_JOIN_SECONDS)
@@ -1644,39 +1862,55 @@ def run_batch(k, requests, uid, gid):
             f"batch {k}: the account's processes could not all be ended after it "
             f"({'no complete list of them' if left is None else f'{left} left'})"
         )
-    if "ended" not in wall and "cut" not in wall:
+    if edge.is_alive() or edge.error is not None:
         raise Lost(
-            f"batch {k}: ran past its 240 s, and the output's length at the 240 s could not be "
-            f"taken ({wall.get('error')!r})"[:300]
+            f"batch {k}: the readings of its output's length around its 240 s failed or did not "
+            f"finish ({edge.error!r})"[:300]
         )
-    # What is read: the whole output when the batch was seen to end by itself before its wall;
-    # otherwise its length at the stop (the watch's, or the wall's), lines with a line end only.
-    # A batch that ended by itself but was seen gone only after the wall, with nothing printed
-    # since the wall, is read whole when that gives the same counts as the stop's reading; when
-    # the two differ (a last count without a line end) whether it ended in time is not known,
-    # and the run is not judged rather than the count dropped or kept on a guess.
-    stopped = watch.reason is not None or seen_end is None
-    cuts = [c for c in (wall.get("cut"), watch.cut) if c is not None]
-    limit = min(cuts) if cuts else None
+    # What is read is only what the batch printed by its stop, and every count taken must be
+    # proven printed in time:
+    # - stopped by the watch for its use, with the output's length read by `early` (before the
+    #   240 s can be up): read to that length;
+    # - ended by itself, every process known to have ended by `early`: read whole (its last count
+    #   may lack a line end);
+    # - otherwise its end, or its stop, came when the 240 s may already have been up, and the
+    #   moment they were up is known only to lie between `early` and `late`. Read to the latest
+    #   length read by `early` (`edge.lo`: printed in time), lines with a line end only; that
+    #   reading stands only when the reading of everything the batch may have printed by its 240 s
+    #   (whole when it ended by itself, else to the first length read at or after `late`, or the
+    #   watch's, whichever is less) gives the same counts. When they differ, whether those lines
+    #   came in time is not known, and the run is not judged rather than the counts kept or
+    #   dropped on a guess.
+    n = len(requests)
+    ended_itself = watch.reason is None and seen_end is not None
+    if watch.cut is not None and watch.cut_at is not None and watch.cut_at <= early:
+        how, limit = "stopped by the watch before its 240 s", watch.cut
+    elif ended_itself and seen_end <= early:
+        how, limit = "ended by itself before its 240 s", None
+    else:
+        how, limit = "read to what was printed in time", edge.lo
+
+    def readings():
+        got = read_counts(out_path, n, limit)
+        if how != "read to what was printed in time":
+            return got, got
+        if ended_itself:
+            return got, read_counts(out_path, n)
+        cuts = [c for c in (edge.hi, watch.cut) if c is not None]
+        if not cuts:  # taken after the kill, so after `late`
+            cuts = [os.lstat(out_path).st_size]
+        return got, read_counts(out_path, n, min(cuts))
+
     try:
-        got = bounded(
-            lambda: read_counts(out_path, len(requests), limit), OUTPUT_READ_SECONDS
-        )
-        if limit is not None and not stopped:
-            grew = os.lstat(out_path).st_size > limit
-            whole = bounded(
-                lambda: read_counts(out_path, len(requests)), OUTPUT_READ_SECONDS
-            )
-            if not grew and whole != got:
-                raise Lost(
-                    f"batch {k}: it ended by itself, but was seen gone only after its 240 s, "
-                    f"and its last count has no line end, so whether it ended in time is not "
-                    f"known"
-                )
-            if not grew:
-                got = whole
+        got, upper = bounded(readings, OUTPUT_READ_SECONDS)
     except (OSError, Unreadable) as exc:
         raise Lost(f"the output of batch {k} could not be read: {exc!r}"[:300]) from exc
+    if upper != got:
+        raise Lost(
+            f"batch {k}: lines it printed came when its 240 s may already have been up (the "
+            f"moment is known to within {round(late - early, 4)} s; the output's length was read "
+            f"in time at {edge.lo} bytes), so whether they count is not known"
+        )
     deadline = time.monotonic() + CLEANUP_SECONDS
 
     def clean():
@@ -1696,6 +1930,8 @@ def run_batch(k, requests, uid, gid):
         "status": watch.reason or status,
         "counter_not_started": not_started,
         "seconds": seconds,
+        "start_known_to_seconds": round(started - handed, 6),
+        "read": how,
         "output_read_to": limit,
         "left_after_kill": left,
         "shared_files_removed": removed,
@@ -1748,24 +1984,77 @@ def vendor_problem(entries):
     return None
 
 
-def close_places():
-    """Close the shared temporary places other than /dev/shm to the counter's account before the
-    first batch (no longer writable by other users); what it may still have there is counted
-    anyway. Returns, per place, "closed", "absent" or why not."""
+def _shut(st, uid):
+    """Whether a directory's status shows it closed to the account uid: a directory uid does not
+    own, with no write permission for its group or for others."""
+    return stat.S_ISDIR(st.st_mode) and st.st_uid != uid and not st.st_mode & 0o022
+
+
+def close_places(uid):
+    """Close the shared temporary places other than /dev/shm to the counter's account uid before
+    the first batch (no longer writable by other users); what it may still have there is counted
+    anyway. Returns, per place, "closed" (its status read again after the change shows it closed,
+    the same directory), "absent" (not there, in a parent closed to uid, so uid cannot make it),
+    or why neither could be shown; the run is judged only when every place is one of the two."""
     done = {}
     for top in CLOSED_PLACES:
         try:
             st = os.stat(top)  # a place the system made a link is closed where it leads
-            if stat.S_ISDIR(st.st_mode):
-                os.chmod(top, stat.S_IMODE(st.st_mode) & ~0o1022)
-                done[top] = "closed"
-            else:
-                done[top] = "not a directory"
         except FileNotFoundError:
-            done[top] = "absent"
+            try:
+                parent = os.stat(os.path.dirname(top))
+            except OSError as exc:
+                done[top] = f"not there, its parent not readable: {exc!r}"[:200]
+                continue
+            done[top] = (
+                "absent"
+                if _shut(parent, uid)
+                else "not there, in a parent the account can write in"
+            )
+            continue
+        except OSError as exc:
+            done[top] = f"not readable: {exc!r}"[:200]
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            done[top] = "not a directory"
+            continue
+        try:
+            os.chmod(top, stat.S_IMODE(st.st_mode) & ~0o1022)
+            after = os.stat(top)
         except OSError as exc:
             done[top] = f"not closed: {exc!r}"[:200]
+            continue
+        if (after.st_dev, after.st_ino) == (st.st_dev, st.st_ino) and _shut(after, uid):
+            done[top] = "closed"
+        else:
+            done[top] = (
+                f"not shown closed (mode {stat.S_IMODE(after.st_mode):o}, owner "
+                f"{after.st_uid})"
+            )
     return done
+
+
+def released(name):
+    """The lines of the private file `name` (requests.jsonl or gold.jsonl), read as bytes and
+    checked against the release's SHA-256 (SAMPLE_SHA256) before anything is taken from them;
+    raises Lost when they are not the release's bytes."""
+    with open(os.path.join(TESTS, "private", name), "rb") as f:
+        data = f.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != SAMPLE_SHA256[name]:
+        what = (
+            "the request sample is not the declared one"
+            if name == "requests.jsonl"
+            else "the expected counts are not the declared ones"
+        )
+        raise Lost(
+            f"{what}: {name} is not the release {SAMPLE_RELEASE} with its order (SHA-256 "
+            f"{digest[:16]}...)"
+        )
+    lines = data.decode("utf-8").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def sample_problem(rows):
@@ -1821,8 +2110,7 @@ def judge(notes):
             raise Lost(
                 f"at the end of the work the count service's files {problem}"[:500]
             )
-    with open(os.path.join(TESTS, "private", "requests.jsonl"), encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f]
+    rows = [json.loads(line) for line in released("requests.jsonl")]
     problem = sample_problem(rows)
     if problem:
         raise Lost(f"the request sample is not the declared one: {problem}")
@@ -1850,7 +2138,16 @@ def judge(notes):
                 f"checking machine is slower than its bound"
             ) from exc
     if why is None:
-        notes["shared_places_closed"] = close_places()
+        places = close_places(uid)
+        notes["shared_places_closed"] = places
+        unshut = {
+            top: how for top, how in places.items() if how not in ("closed", "absent")
+        }
+        if unshut:
+            raise Lost(
+                f"the shared temporary places could not be shown closed to the counter's account "
+                f"before the first batch: {unshut}"[:500]
+            )
         left = kill_user(uid, gid)
         if left != 0:
             raise Lost(
@@ -1909,11 +2206,10 @@ def judge(notes):
             f"the last clean-up did not end within its bound: {exc}"[:500]
         ) from exc
     gold, lines = {}, 0
-    with open(os.path.join(TESTS, "private", "gold.jsonl")) as f:
-        for line in f:
-            g = json.loads(line)
-            gold[g["id"]] = g["gold"]
-            lines += 1
+    for line in released("gold.jsonl"):
+        g = json.loads(line)
+        gold[g["id"]] = g["gold"]
+        lines += 1
     problem = gold_problem(rows, gold) or (
         "an id is there twice" if lines != len(gold) else None
     )
@@ -1930,6 +2226,7 @@ def judge(notes):
         units_spent=manifest.get("units_spent"),
         units_problem=manifest.get("units_problem"),
         units_by_hour=manifest.get("units_by_hour"),
+        sample_release=SAMPLE_RELEASE,
         seal=seal,
         seal_end=seal_end,
         cleanup_failures=CLEANUP_FAILURES[:20],

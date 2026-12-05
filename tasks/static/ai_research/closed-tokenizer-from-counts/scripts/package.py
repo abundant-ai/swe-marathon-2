@@ -18,8 +18,8 @@ unless:
   checker's agreement stage proves against the recorded counts (tests/private/oracle/
   counter_v2.py) is the same file as the solution's;
 - checks/dry_run.py passes, with its sample gates: length stubs, and the published v1 counter
-  under any framing learned from the endpoint, score 0, while v2's rules over v1's vocabulary
-  score above 0.
+  under v2's framing and the nearby framings the dry run lists, score 0, while v2's rules over
+  v1's vocabulary score above 0; and the staged sample is the release the checker pins.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree
