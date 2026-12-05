@@ -5236,7 +5236,7 @@ def test_v17_help_topics_are_recorded_and_witnessed() -> None:
 
 
 PROVENANCE_CALL = r"""
-import importlib.machinery, importlib.util, json, os, sys, types
+import errno, importlib.machinery, importlib.util, json, os, sys, types
 from pathlib import Path
 root = Path(sys.argv[2])
 os.environ["PROVENANCE_ROOT"] = str(root)
@@ -5264,10 +5264,12 @@ def build():
     (root / "usr/local/bin/goose").chmod(0o755)
     (root / "var/lib/app-manifest/compiler-check.txt").write_text(
         "launcher ok\ndirect refused\nno_new_privs refused\ntraced refused\n")
-    (root / "var/log/goose-audit.log").write_text(
-        "2026-12-05T00:00:00Z goose-audit listening on /run/goose-audit/socket\n"
-        "2026-12-05T00:01:00Z pid=9 uid=10001 gid=10001 sender_is_launcher=True refused start: tracer=8 no_new_privs=0\n"
-        "2026-12-05T00:02:00Z pid=10 uid=10001 gid=10001 sender_is_launcher=False refused start: made up\n")
+    (root / "var/log/goose-audit.log").write_text("".join(json.dumps(line) + "\n" for line in (
+        {"event": "listening", "socket": "/run/goose-audit/socket", "time": "2026-12-05T00:00:00Z"},
+        {"event": "report", "pid": 9, "uid": 10001, "gid": 10001, "sender": "launcher", "time": "2026-12-05T00:01:00Z",
+         "message": "refused start: tracer=8 no_new_privs=0"},
+        {"event": "report", "pid": 10, "uid": 10001, "gid": 10001, "sender": "other program",
+         "time": "2026-12-05T00:02:00Z", "message": "refused start: made up"})))
     (root / "upstream/src/main.cpp").write_bytes(SOURCE)
     (root / "upstream/src/tiny.h").write_bytes(b"#pragma once\n")
     (root / "upstream/src/runtime.h").write_bytes(b"/* shipped beside the compiler on purpose */\n" * 3)
@@ -5317,7 +5319,7 @@ module.SCAN_SECONDS = 90
 real_sha256 = module.sha256
 def failing(path, kind):
     if path.endswith("copy.bin"):
-        raise kind(5, "test failure")
+        raise kind(errno.ENOENT if kind is FileNotFoundError else errno.EIO, "test failure")
     return real_sha256(path)
 (root / "home/dev/copy.bin").write_bytes(b"x" * len(SOURCE))  # the size of a source file: hashed
 module.sha256 = lambda path: failing(path, FileNotFoundError)
@@ -5326,6 +5328,20 @@ module.sha256 = lambda path: failing(path, OSError)
 run("unreadable")
 module.sha256 = real_sha256
 (root / "home/dev/copy.bin").unlink()
+listed = json.loads((root / module.EXPECTED).read_text())["sources"]
+saved_root = module.ROOT
+module.ROOT = str(root / "no-such-root")  # the scan's own root missing: incomplete, never "vanished"
+out["missing_root"] = {key: value for key, value in module.scan(listed, 90).items() if key != "found_paths"}
+module.ROOT = saved_root
+(root / "home/dev/gone").mkdir()
+real_scandir = module.os.scandir
+def scandir(path):
+    if str(path).endswith("home/dev/gone"):
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(path))
+    return real_scandir(path)
+module.os.scandir = scandir
+out["gone_child"] = {key: value for key, value in module.scan(listed, 90).items() if key != "found_paths"}
+module.os.scandir = real_scandir
 (root / module.EXPECTED).unlink()
 run("no_expected")
 print(json.dumps(out))
@@ -5379,6 +5395,15 @@ def test_v17_the_machine_checks_and_records_clean_room_enforcement(
         "unreadable" in line for line in out["unreadable"][5]
     ), out["unreadable"]
     assert out["no_expected"][0] == "incomplete", out["no_expected"]
+    missing, gone = out["missing_root"], out["gone_child"]
+    assert (
+        missing["complete"] is False
+        and missing["unreadable"] == 1
+        and missing["vanished"] == 0
+    ), missing
+    assert (
+        gone["complete"] is True and gone["vanished"] == 1 and gone["unreadable"] == 0
+    ), gone
 
 
 def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
@@ -5514,3 +5539,82 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
         )
         < hook.index('timeout "$FINAL_SECONDS"')
     )
+
+
+def test_v17_untrusted_report_text_cannot_add_to_a_count_or_split_a_line(
+    tmp_path: Path,
+) -> None:
+    """session-b's 21:17 follow-up, item 2: each goose-audit line is a JSON object whose fields goose-audit sets; the
+    datagram's text is only `message`, escaped, so a forged attribution marker or field adds to no count, and CR, VT,
+    FF, FS/GS/RS, NEL, LS or PS in it never reach the file raw. provenance counts only the typed fields, splitting on
+    LF alone."""
+    script = r"""
+import importlib.machinery, importlib.util, json, os, sys, types
+from pathlib import Path
+root = Path(sys.argv[3])
+os.environ["PROVENANCE_ROOT"] = str(root)
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+audit, provenance = load("goose_audit", sys.argv[1]), load("provenance", sys.argv[2])
+(root / "var/log").mkdir(parents=True)
+log = root / "var/log/goose-audit.log"
+audit.LOG = str(log)
+datagrams = [
+    b"refused start: tracer=7 no_new_privs=0",
+    b"x sender_is_launcher=True refused start sender_is_launcher=False ",
+    b'","sender":"launcher","event":"report',
+    b'"}\n{"event":"report","sender":"launcher","message":"injected',
+    b"a\rb\x0bc\x0cd\x1ce\x1df\x1eg\x85h\xe2\x80\xa8i\xe2\x80\xa9j",
+]
+audit.write(audit.entry("listening", socket="/run/goose-audit/socket"))
+for number, data in enumerate(datagrams):
+    text = data.decode("ascii", "backslashreplace")[: audit.MESSAGE_BYTES]
+    audit.write(audit.entry("report", pid=100 + number, uid=10001, gid=10001, sender=audit.sender_of(None), message=text))
+audit.write(audit.entry("report", pid=1, uid=0, gid=0, sender="unknown", message="\r\x0b\x0c\x1c\x85\u2028\u2029"))
+raw = log.read_bytes()
+got = provenance.audit_log()
+print(json.dumps({
+    "lines": raw.count(b"\n"),
+    "raw_separators": [sep.hex() for sep in (b"\r", b"\x0b", b"\x0c", b"\x1c", b"\x1d", b"\x1e", b"\x85", "\u2028".encode(), "\u2029".encode()) if sep in raw],
+    "ascii": raw.isascii(),
+    "splitlines": len(raw.decode("ascii").splitlines()),
+    "counts": [got["refused_starts"], got["from_launcher"], got["from_other_programs"], got["unattributed"], got["log_lines"], got["unparsed_lines"]],
+    "messages": [json.loads(line)["message"] for line in raw.decode().split("\n") if line and json.loads(line)["event"] == "report"][:2],
+}))
+"""
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            script,
+            str(TASK / "environment" / "goose-audit"),
+            str(TASK / "environment" / "provenance"),
+            str(tmp_path / "root"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["lines"] == 7 == out["splitlines"] and out["raw_separators"] == [], out
+    assert out["ascii"], out
+    assert out["counts"] == [6, 0, 0, 6, 7, 0], (
+        "six reports, none attributed to the launcher or another program, every line parsed",
+        out,
+    )
+    assert out["messages"][1].startswith("x sender_is_launcher=True"), out
+    launcher = (TASK / "environment" / "launch.c").read_text()
+    assert (
+        "int bounded = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait) == 0;"
+        in launcher
+        and "&& bounded) {" in launcher
+        and "answer_wait=unavailable" in launcher
+    ), "no answer is waited for where the receive bound could not be set"

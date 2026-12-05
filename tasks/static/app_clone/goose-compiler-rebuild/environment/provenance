@@ -127,13 +127,15 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
 
     Running out of time, or a trusted enumeration, stat or hash failure makes the result incomplete. An entry
     that is gone by the time it is read (another root process's temporary file) is counted apart: what is gone
-    holds no source. Links and the configured excluded paths are outside the scan.
+    holds no source; the scan's own root is required, and a root that cannot be listed, missing included, makes
+    the result incomplete. Links and the configured excluded paths are outside the scan.
     """
     sizes = set(listed.values())
     skip = {os.path.normpath(at(name)) for name in SKIP}
     until = time.monotonic() + seconds
     found, files, hashed, unreadable, vanished = [], 0, 0, 0, 0
-    stack, complete = [os.path.normpath(ROOT)], True
+    base = os.path.normpath(ROOT)
+    stack, complete = [base], True
     while stack:
         if time.monotonic() > until:
             complete = False
@@ -143,7 +145,10 @@ def scan(listed: dict[str, int], seconds: float) -> dict:
             with os.scandir(top) as listing:
                 entries = list(listing)
         except FileNotFoundError:
-            vanished += 1
+            if top == base:  # the required root, not a child that has gone
+                unreadable += 1
+            else:
+                vanished += 1
             continue
         except OSError:
             unreadable += 1
@@ -239,7 +244,9 @@ def expect(sources_path: str, out: str) -> int:
 
 
 def audit_log() -> dict:
-    """The refused starts goose-audit logged (its own lines excluded), and whether its listener was still there."""
+    """The refused starts goose-audit reported, and whether its listener was still there. Only the fields goose-audit
+    itself sets are counted (`event`, `sender`); a sender's own text is only ever `message`, escaped, so it can neither
+    add to a count nor split a line. Lines are split on LF alone."""
     out = {"logger_running": False, "refused_starts": 0, "lines": []}
     try:
         with open(at(AUDIT_PIDFILE)) as handle:
@@ -249,21 +256,42 @@ def audit_log() -> dict:
     except (OSError, ValueError):
         pass
     try:
-        with open(at(AUDIT_LOG), errors="backslashreplace") as handle:
-            lines = handle.read().splitlines()
+        with open(at(AUDIT_LOG), "rb") as handle:
+            raw = handle.read()
     except OSError as exc:
         out["log_error"] = type(exc).__name__
         return out
-    refused = [line for line in lines if " refused " in line]
+    events, unparsed = [], 0
+    for line in raw.split(b"\n"):
+        if not line:
+            continue
+        try:
+            item = json.loads(line.decode("ascii"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            unparsed += 1
+            continue
+        if isinstance(item, dict) and isinstance(item.get("event"), str):
+            events.append(item)
+        else:
+            unparsed += 1
+    reports = [item for item in events if item["event"] == "report"]
+
+    def show(item: dict) -> str:
+        return json.dumps(item, sort_keys=True, separators=(",", ":"))[:LINE_CHARS]
+
     out.update(
-        refused_starts=len(refused),
-        from_launcher=sum(" sender_is_launcher=True " in line for line in refused),
+        refused_starts=len(reports),
+        from_launcher=sum(item.get("sender") == "launcher" for item in reports),
         from_other_programs=sum(
-            " sender_is_launcher=False " in line for line in refused
+            item.get("sender") == "other program" for item in reports
         ),
-        log_lines=len(lines),
-        lines=[line[:LINE_CHARS] for line in refused[:LOG_LINES]],
-        logger=[line[:LINE_CHARS] for line in lines if " goose-audit " in line][:5],
+        unattributed=sum(
+            item.get("sender") not in ("launcher", "other program") for item in reports
+        ),
+        log_lines=len(events),
+        unparsed_lines=unparsed,
+        lines=[show(item) for item in reports[:LOG_LINES]],
+        logger=[show(item) for item in events if item["event"] != "report"][:5],
     )
     return out
 

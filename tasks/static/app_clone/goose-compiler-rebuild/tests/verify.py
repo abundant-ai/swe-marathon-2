@@ -919,6 +919,7 @@ def provenance(top: Path) -> dict:
         "refused_starts": refused.get("refused_starts"),
         "refused_starts_from_launcher": refused.get("from_launcher"),
         "refused_starts_from_other_programs": refused.get("from_other_programs"),
+        "refused_starts_unattributed": refused.get("unattributed"),
         "refused_start_lines": [str(line)[:300] for line in refused.get("lines") or []][
             :10
         ],

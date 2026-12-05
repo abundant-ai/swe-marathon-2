@@ -119,6 +119,16 @@ unchanged except for the five help cases that finding `cf_f2d5a049` requires.
     - The metrics name the setup trace probe's actual result and say that independent authorship needs a
       separate review (`authorship`).
     - The brief keeps the plain enforcement statement, as the coordinator asked.
+  - Session-b's 21:17 follow-up:
+    - Each goose-audit line is a JSON object whose fields goose-audit sets (`event`, `sender`, pid, uid, gid). The
+      datagram's own text is only `message`, JSON-escaped and ASCII, so a forged marker can neither add to a count
+      nor split a line. `provenance` counts only the typed fields and splits on LF alone.
+    - The scan's own root is required: a root that cannot be listed, missing included, makes the scan incomplete.
+      Only a child that vanished is counted apart.
+    - Where the launcher cannot set its receive timeout, it waits for no answer and says so in the datagram. The
+      start is refused either way.
+    - The saved tracer and no_new_privs refusals were real, but both audit lines are "unknown". They do not show
+      which program sent them.
 - **The gate sentence** (`cf_e85c89ae`): removed from the brief ("Below eight, nothing it matches counts; from eight
   on, every exact match counts, those included."). The eight-result product requirement stays, and so do
   GATE_DISTINCT and its mechanics.

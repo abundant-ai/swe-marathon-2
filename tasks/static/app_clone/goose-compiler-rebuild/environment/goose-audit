@@ -1,18 +1,23 @@
 #!/usr/bin/python3 -I
 """Runs as root when the machine is set up: keeps a root-only log of the starts of the compiler that its launcher,
 /usr/local/bin/goose, refused (a start under a tracer, with no_new_privs, or without the group goose, as in a user
-namespace; and a start the kernel refused). The launcher sends one datagram to SOCKET for each; the listener writes it
-to LOG with the time, the sender's pid, uid and gid as the kernel gives them, and whether the sender's executable is the
-launcher (the launcher waits for a one-byte answer, sent once that has been read). That is known only where root may
-read another user's /proc/<pid>/exe, which takes CAP_SYS_PTRACE (Docker's default set does not grant it); elsewhere it
-is "unknown", and a line another program of the user sent cannot be told apart from the launcher's. A user can add
-lines this way but never remove or change one. At most MAX_LINES lines are written, then one that
-counts what was left out. A refused start is recorded and changes nothing else.
+namespace; and a start the kernel refused). The launcher sends one datagram to SOCKET for each and waits briefly for a
+one-byte answer.
+
+Each line of LOG is one JSON object this program writes (entry): its `event` ("listening", "report", "dropped" or
+"not started") and, for a report, the sender's pid, uid and gid as the kernel gives them and `sender`: "launcher",
+"other program" or "unknown". Which program sent a datagram is known only where root may read another user's
+/proc/<pid>/exe, which takes CAP_SYS_PTRACE (Docker's default set does not grant it); elsewhere it is "unknown". The
+datagram's own text is untrusted: it is only ever the value of `message`, JSON-escaped with every character outside
+printable ASCII as an escape, so it can neither change another field nor end or split a line. A user can add reports
+this way but never remove or change one. At most MAX_LINES reports are written, then lines that count what was left
+out. A refused start is recorded and changes nothing else.
 
 usage: goose-audit        arms the listener, detached, and returns; a second start finds it running and arms nothing
        goose-audit run    the listener itself
 """
 
+import json
 import os
 import socket
 import struct
@@ -30,6 +35,32 @@ MESSAGE_BYTES = 200
 
 def stamp() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def entry(event: str, **fields: object) -> str:
+    """One log line: a JSON object whose fields this program sets; sender-supplied text only as `message`."""
+    return json.dumps(
+        dict(fields, time=stamp(), event=event),
+        sort_keys=True,
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+
+
+def sender_of(pid: int | None) -> str:
+    """Which program sent a datagram, as far as root may see: "launcher", "other program" or "unknown"."""
+    if not pid:
+        return "unknown"
+    try:
+        return (
+            "launcher"
+            if os.readlink(f"/proc/{pid}/exe") == LAUNCHER
+            else "other program"
+        )
+    except (
+        OSError
+    ):  # another user's executable link takes CAP_SYS_PTRACE; or the sender has ended
+        return "unknown"
 
 
 def write(line: str) -> None:
@@ -69,7 +100,7 @@ def listen() -> None:
     )  # any user's launcher may report; what it reports is checked, never trusted
     with open(PIDFILE, "w") as handle:
         handle.write(f"{os.getpid()}\n")
-    write(f"{stamp()} goose-audit listening on {SOCKET}")
+    write(entry("listening", socket=SOCKET))
     written = dropped = 0
     room = socket.CMSG_SPACE(struct.calcsize("3i"))
     while True:
@@ -88,14 +119,7 @@ def listen() -> None:
                 and len(payload) >= 12
             ):
                 pid, uid, gid = struct.unpack("3i", payload[:12])
-        try:
-            launcher = os.readlink(f"/proc/{pid}/exe") == LAUNCHER if pid else "unknown"
-        except PermissionError:
-            launcher = (
-                "unknown"  # reading another user's executable link takes CAP_SYS_PTRACE
-            )
-        except OSError:
-            launcher = "unknown"  # the sender has ended, or is not visible from here
+        launcher = sender_of(pid)
         if (
             sender
         ):  # the answer the launcher waits for, once its executable has been read
@@ -106,14 +130,10 @@ def listen() -> None:
         if written >= MAX_LINES:
             dropped += 1
             if dropped in (1, 10, 100, 1000) or dropped % 10_000 == 0:
-                write(f"{stamp()} goose-audit {dropped} more datagrams left out")
+                write(entry("dropped", count=dropped))
             continue
-        text = data.decode("ascii", "backslashreplace").replace("\n", " ")[
-            :MESSAGE_BYTES
-        ]
-        write(
-            f"{stamp()} pid={pid} uid={uid} gid={gid} sender_is_launcher={launcher} {text}"
-        )
+        text = data.decode("ascii", "backslashreplace")[:MESSAGE_BYTES]
+        write(entry("report", pid=pid, uid=uid, gid=gid, sender=launcher, message=text))
         written += 1
 
 
@@ -136,7 +156,7 @@ def arm() -> int:
         if os.path.exists(SOCKET) and running():
             return 0
         time.sleep(0.1)
-    write(f"{stamp()} goose-audit could not be started")
+    write(entry("not started"))
     return 0
 
 

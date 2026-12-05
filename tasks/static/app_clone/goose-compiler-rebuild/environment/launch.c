@@ -16,7 +16,9 @@
 static const char compiler[] = "/opt/goose/goose";
 
 /* One datagram to goose-audit, then a wait of at most half a second for its one-byte answer, so that this process is
-   still there while goose-audit reads which program it is running; nothing where it is not listening. */
+   still there while goose-audit reads which program it is running; nothing where it is not listening. Where that
+   bound cannot be set, the datagram says so and no answer is waited for: the start is refused either way, and this
+   never waits without a bound. */
 static void report(const char *what) {
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return;
@@ -28,12 +30,15 @@ static void report(const char *what) {
         return;
     }
     struct timeval wait = {0, 500000};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    int bounded = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait) == 0;
+    char message[256];
+    snprintf(message, sizeof message, "%s%s", what, bounded ? "" : " answer_wait=unavailable");
     struct sockaddr_un to;
     memset(&to, 0, sizeof to);
     to.sun_family = AF_UNIX;
     strcpy(to.sun_path, "/run/goose-audit/socket");
-    if (sendto(fd, what, strlen(what), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to, sizeof to) >= 0) {
+    if (sendto(fd, message, strlen(message), MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to, sizeof to) >= 0
+        && bounded) {
         char answer;
         recv(fd, &answer, 1, 0);
     }
