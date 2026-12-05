@@ -1,0 +1,39 @@
+{
+  "units": "metres from the map centre; x is north, y is east; multiply by 100 for Unreal units",
+  "maps": {"main_menu": "/Game/Maps/MainMenu", "arena": "/Game/Maps/Arena"},
+  "playable_half_extent_m": 500,
+  "places": {
+    "Farm": {"x": 220, "y": -240},
+    "Village": {"x": -60, "y": -120},
+    "Depot": {"x": -240, "y": 200},
+    "Ridge": {"x": 180, "y": 260},
+    "Quarry": {"x": -300, "y": -280}
+  },
+  "place_radius_m": 60,
+  "place_loot_radius_m": 40,
+  "start_sites": [
+    {"site": 1, "x": 380, "y": 0},
+    {"site": 2, "x": 307, "y": 223},
+    {"site": 3, "x": 117, "y": 361},
+    {"site": 4, "x": -117, "y": 361},
+    {"site": 5, "x": -307, "y": 223},
+    {"site": 6, "x": -380, "y": 0},
+    {"site": 7, "x": -307, "y": -223},
+    {"site": 8, "x": -117, "y": -361},
+    {"site": 9, "x": 117, "y": -361},
+    {"site": 10, "x": 307, "y": -223}
+  ],
+  "start_site_spawn_radius_m": 5,
+  "start_site_loot_radius_m": 15,
+  "vehicles": [
+    {"name": "Car A", "kind": "car", "x": 230, "y": -200},
+    {"name": "Car B", "kind": "car", "x": -250, "y": 170},
+    {"name": "Motorbike A", "kind": "motorbike", "x": -40, "y": -100},
+    {"name": "Motorbike B", "kind": "motorbike", "x": 150, "y": 220}
+  ],
+  "zone": {
+    "opening_centre": {"x": 0, "y": 0},
+    "default_final_point": {"x": -60, "y": -120},
+    "radii_m": [450, 320, 210, 120, 50, 0]
+  }
+}

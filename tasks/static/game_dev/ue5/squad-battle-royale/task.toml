@@ -1,0 +1,50 @@
+schema_version = "1.4"
+artifacts = [{ source = "/workspace/exports/project", destination = "game/UEGame", exclude = ["Binaries", "Intermediate", "Saved", "DerivedDataCache"] }]
+
+[task]
+name = "abundant/squad-battle-royale"
+description = "Build Holdout, a LAN squad battle royale for up to 40 players, from an empty Unreal Engine 5.8 project, a design brief and a small art kit."
+authors = [{ name = "Abundant" }]
+
+[metadata]
+category = "unreal"
+ue_version = "5.8.4"
+tags = ["unreal", "multiplayer", "game-development", "swe-marathon-2"]
+reward_type = "continuous"
+
+[agent]
+user = "agent"
+timeout_sec = 43200
+network_mode = "no-network"
+
+[[agent.setup_begin]]
+command = "sh /workspace/setup.sh"
+user = "root"
+timeout_sec = 1800
+
+[[agent.setup_complete]]
+command = "test -d /workspace/exports/project"
+user = "root"
+timeout_sec = 60
+
+[environment]
+docker_image = "022499036267.dkr.ecr.us-east-1.amazonaws.com/unreal-engine/base/linux@sha256:d654ad8859754d9c51b74ea0ea915316881dff64e617eb47fbaac34539746a8d"
+workdir = "/workspace"
+build_timeout_sec = 7200
+cpus = 16
+memory_mb = 65536
+storage_mb = 307200
+gpus = 1
+gpu_types = ["A10G"]
+network_mode = "no-network"
+
+[environment.env]
+UE_ROOT = "/opt/unreal"
+NVIDIA_DRIVER_CAPABILITIES = "graphics,display,compute,utility"
+UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor = "false"
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+timeout_sec = 14400
+network_mode = "no-network"
