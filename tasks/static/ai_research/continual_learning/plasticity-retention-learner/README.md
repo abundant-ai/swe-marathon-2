@@ -2723,3 +2723,19 @@ retention / score; retention at the four reads):
   plain Adam.
 - Version 20 packaged and uploaded; oracle trial queued on Modal. Agent
   trials follow once the local checks pass.
+
+### 2026-12-05 (seventy-third entry)
+
+- Local checks: 49 passed in 22 minutes.
+- Variants re-measured with flips on (plasticity / retention / score): full
+  0.674 / 0.164 / 0.332; no_pull 0.658 / 0.164 / 0.328; no_mask 0.728 /
+  0.130 / 0.307; no_flip 0.600 / 0.151 / 0.301; relu_no_norm 0.754 / 0.094 /
+  0.266; no_warmup 0.730 / 0.073 / 0.231; streaming LDA 0.219 / 0.178 /
+  0.198; full_mask 0.166 / 0.206 / 0.185; never_frozen 0.843 / 0.000;
+  no_replay 0.840 / 0.000; UPGD-W 0.806 / 0.000; plain Adam 0.523 / 0.000.
+- Solution `REPORT.md` and `PROGRESS.md` rewritten for the new stream.
+- Version 20 on Modal: oracle trial 87 running since 16:32 UTC; agent trials
+  88 (codex, gpt-6.2-sol) and 89 (claude-code, deepseek-v4.1-flash) queued.
+  The uploaded bundle carries the reference report as it was before this
+  entry's rewrite; the reference learner itself is unchanged since upload.
+- Trials 78 and 84 (deepseek, versions 18 and 19) still running.

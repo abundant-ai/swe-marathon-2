@@ -40,3 +40,10 @@
   Flips now help slightly (0.306) and the pull to the initial weights does
   nothing measurable (0.294); neither is established on one seed. No base
   phase: 0.308. Streaming LDA 0.226; UPGD-W 0.000 with 0.811 current.
+- 2026-12-05, evening. The stream now starts with a task of 20 classes, ten
+  times as long as the others. Hypothesis: features trained on 20 classes
+  serve later classes better than random ones. Confirmed: with a base
+  phase of 8,000 batches earlier-task accuracy is 0.164, with frozen random
+  features 0.073. Flips now add 0.031 to the score and are on by default.
+  Full learner: 0.674 current, 0.164 earlier, score 0.332, 564 s. Not
+  tuned: the length of the base phase. Streaming LDA 0.198; UPGD-W 0.000.
