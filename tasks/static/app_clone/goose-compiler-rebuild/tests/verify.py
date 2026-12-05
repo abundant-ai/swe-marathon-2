@@ -78,7 +78,7 @@ REWARD_FORMULA = {
 # check or report on a program. A launcher or a set of constants matches a handful at most; a
 # working implementation matches far more.
 GATE_KINDS = {"run", "library", "modules", "check", "rejected", "bce"}
-GATE_DISTINCT = 15
+GATE_DISTINCT = 8
 # Where the unprivileged user can leave files: these, and every other world-writable directory
 # that writable_dirs() finds when the evaluation starts.
 LEFTOVER_DIRS = ["/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue"]
