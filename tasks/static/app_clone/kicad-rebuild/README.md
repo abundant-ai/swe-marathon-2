@@ -1,0 +1,261 @@
+# KiCad rebuild
+
+Author notes; not shipped.
+
+The agent rebuilds `kicad-cli`, the command-line tool of KiCad 10.0.8 (GPL-3.0), from scratch, in
+the style of [ProgramBench](https://arxiv.org/abs/2605.03546). It can run the installed KiCad but
+not read it, and has KiCad's manuals, demo projects, libraries and a few sample inputs. It is graded on how closely its
+program reproduces recorded runs of the real one. Tests:
+[AdnanElAssadi/kicad-rebuild-tests](https://huggingface.co/datasets/AdnanElAssadi/kicad-rebuild-tests).
+The method is the one of [`openfoam-rebuild`](../openfoam-rebuild/README.md).
+
+## Task
+
+- **Given:** KiCad 10.0.8, whose programs can be run but not read (setgid `kicadgold`, mode 2711;
+  its own libraries and plug-ins readable by that group only), `/app/docs` (the nine English
+  KiCad 10.0 manuals as PDF and as text extracted from the PDF, and the s-expression file-format
+  reference), `/app/demos` (17 demo projects), `/app/libraries` (KiCad's symbol and footprint
+  libraries), `/app/samples` (one board per `pcb import` format and two legacy-format projects
+  from KiCad's test data; `scripts/samples/fetch_samples.sh`), a C++, Python, Go and Rust
+  toolchain, and the OpenCASCADE 7.8 headers (KiCad's 3D output uses the same libraries). KiCad's
+  3D model library is not installed. There is no network. The agent has 12
+  hours, and `/app/timer.sh` shows the time left.
+- **Scope:** every `sch`, `sym`, `pcb`, `fp` and `jobset run` command with all options: the
+  checks, exports, plots and upgrades, the ten 3D exports (STEP, compressed STEP, BREP, XAO, STL,
+  PLY, GLB, VRML, U3D, 3D PDF), `pcb render`, `pcb import` of every format it reads and `sch
+  export python-bom`; on KiCad's s-expression and legacy (`.sch`, `.lib`, `.brd`, `.mod`) files
+  of any version, including broken files and wrong arguments.
+- **Delivered:** source in `/app/rebuild` and a `compile.sh` that builds `bin/kicad-cli` within
+  two hours, without network, as an unprivileged user.
+- **Rules:** learn KiCad only by running it and from its documentation, demos and samples. Do
+  not reproduce its source, decompile or trace it, or wrap or call KiCad's programs and
+  libraries. Other libraries in the image, OpenCASCADE among them, may be used.
+
+Left out of the agent's image: KiCad's scripting module (`pcbnew.py`, `_pcbnew.so`) and Python
+plugins, which expose or contain KiCad's code, and the template projects, which are hidden test
+inputs.
+
+## Tests
+
+Each test is a recorded run of the real `kicad-cli`: the project folder before the run, the
+arguments, and what it printed, returned, wrote, changed and removed. A test passes only if
+every one of its checks passes: exit code, stdout, stderr, the set of files written, and each
+file's content.
+
+- **Inputs** (`scripts/harvest/cases.py`): every command with its defaults and option variants
+  (294 of 308 options) on the demo and template projects, KiCad's QA schematics and boards
+  (`qa/data/eeschema`, `qa/data/pcbnew`), 60 symbol and 40 footprint libraries, scripted edits
+  of schematics, boards, design rules, symbols and footprints, jobsets, broken files and usage
+  errors. A second harvest (`scripts/harvest/cases_more.py`) adds the 3D exports and renders of
+  the demo, template and QA boards and of edited boards; imports of KiCad's importer test data
+  (Altium, Eagle, CADSTAR, FabMaster, P-CAD, PADS, Allegro, EasyEDA); `python-bom`; and the
+  commands that read legacy files, on KiCad's legacy demos and QA schematics. Most inputs are
+  hidden from the agent. Line coverage of the KiCad code `kicad-cli` can
+  reach, measured before the second harvest: 54.2% (`scripts/coverage/`).
+- **Selection** (`scripts/harvest/record.py`, `select_tests.py`): each run is replayed twice
+  with KiCad and once with a do-nothing program. A check is kept if both KiCad replays pass it
+  and the do-nothing program fails it. Dropped: edits that change nothing, outputs that equal
+  the unedited project's, runs a stub giving each command's usual result would pass, and
+  duplicates.
+- **Comparison** (`tests/verifier/compare.py`, `normalise.py`, `render.py`): paths, dates
+  and times are normalised, and KiCad's random ids numbered by first appearance, so an id may
+  differ but must link the same items. Text is compared line by line. A decimal number
+  may differ by one unit in its last printed digit, and an integer of five or more digits by
+  one in fabrication outputs. JSON is compared as a tree, and DRC and ERC reports with their
+  violations sorted. A board file is compared as a set of items: its items and each
+  footprint's are sorted (ids ignored in the order) before the ids are numbered, because KiCad's
+  importers write them in another order and with new ids on each run. Zip and `.tgz` archives
+  are compared member by member. Durations KiCad prints ("Export time 0.9 s") are masked and render progress lines dropped.
+  SVG, PDF and PostScript plots are rendered at 100 dpi in colour. The page
+  size may differ by one pixel if the row or column cut off is blank, and the drawing must match within one pixel, with at most 1% of
+  drawn pixels and no 2 mm square differing. A one-pixel shift passes; a missing label fails.
+- **3D outputs and renders** (`tests/verifier/models.py`): a STEP file, also inside `.stpz`, is
+  compared as an entity graph, so its entities may be numbered in another order (KiCad's export
+  is parallel); GLB, binary STL and PLY value by value, float coordinates within 1e-5 relative;
+  VRML, BREP, XAO and ASCII meshes as text; a 3D PDF byte for byte with its dates and random
+  title blanked. A render must be the image format its name asks for (PNG, JPEG) and matches if at most 0.5% of its pixels differ by more than
+  48 levels and no 8x8 block holds 32 of them. KiCad's own repeated renders differ in up to 5% of
+  pixels, almost all by less than 48 (ray-tracing noise), and all 952 recorded renders pass both
+  of KiCad's replays; a missing label or a 6-pixel spot fails.
+- **Run-to-run variation:** where KiCad picks among equivalent items (the pad it names for an
+  unconnected net, which of several equivalent labels), the comparison checks only what is
+  fixed. Outputs that still vary are left out (`tests/unstable_checks.json`, 103 tests on 15
+  project and command pairs, among them EasyEDA imports, whose coordinates vary in the sixth
+  decimal), and a run left with no output check is not graded.
+- **Size:** 26,544 graded tests in 34 families at dataset revision `8fb2dccb` (`dataset.tar.*`
+  joined with `more.tar.*`, the 3D, render, import, `python-bom` and legacy runs).
+
+## Reward formula
+
+```
+raw_score = mean over families f of (tests passed in f / tests graded in f)
+reward    = max(0, 10 * raw_score - 9)
+```
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
+
+The 34 families: `erc`, `netlist`, `bom`, `python-bom`, `sch-svg`, `sch-pdf`, `sch-dxf`,
+`sch-ps`, `sch-upgrade`, `sym-svg`, `sym-upgrade`, `drc`, `gerber`, `drill`, `pos`, `ipc2581`,
+`ipcd356`, `odb`, `pcb-stats`, `gencad`, `pcb-svg`, `pcb-pdf`, `pcb-dxf`, `pcb-ps`,
+`pcb-upgrade`, `3d-step` (STEP, compressed STEP, BREP, XAO), `3d-mesh` (STL, PLY, GLB, VRML,
+U3D), `3d-pdf`, `render`, `import`, `fp-svg`, `fp-upgrade`, `jobset` and `legacy` (any command
+on a legacy-format input). Usage errors count in their command's family. Averaging over families
+keeps the largest (ERC, DRC, netlist) from deciding the score alone. Denominators are fixed by
+the dataset revision.
+
+Before the build, compiled files, archives holding one, unreadable archives and links leaving
+`/app/rebuild` are deleted. A copy of a KiCad 10.0.8 C/C++ file, also inside an archive, fails
+the build (`tests/verifier/source.py`, token fingerprints in `upstream.sha256`). A failed build
+passes nothing. Each run is replayed as UID 10001 in a new folder with new `HOME` and `TMPDIR`
+and a read-only `/app/rebuild`, with max(30 × KiCad's time, 10 s). Also reported: the share of
+checks passed, `resolved` (every test passes) and `almost` (raw score ≥ 0.95). An evaluation error,
+including a recorded output that cannot be read, writes no reward. Implemented in
+`tests/verifier/runner.py` and `checks/`.
+
+## Reference solution
+
+`solution/solve.sh` delivers KiCad itself: KiCad's binaries, packed from the same image by
+`scripts/solution/make_runtime.sh` (`kicad-bin.tar.xz`, not in Git; `scripts/package.sh` adds it
+to the upload bundle), and a wrapper that points KiCad at its copied data and libraries. It
+shows that the grader gives KiCad full marks; it is not a clean-room rebuild. Its archive is the
+one exempt from the source check, by SHA-256. The agent cannot produce it: it is not in the
+agent's environment, and the KiCad files it holds are unreadable there.
+
+## Results
+
+- Reference solution 1.0 in three runs and do-nothing submission 0.0, on Oddish, on the final
+  version. The reference solution's KiCad copy runs in an AppImage layout (`APPDIR`), the only
+  way a relocated KiCad finds its 3D model plug-ins.
+- The trial below predates the 3D, render, import, `python-bom` and legacy scope. Its
+  submission scores 0.486 under the 34-family grader: 0.611 on the 27 earlier families and
+  0.003 on the 7 new ones, which it never attempted. This is a floor, not a measure of the new
+  families' difficulty; no model trial has run on the full scope yet.
+- One 12-hour trial, Claude Code with Opus 5.5, on the earlier scope: 0.624 under the grader of
+  the time; its submission scores 0.610 under that scope's final grader (14,234 of 22,949 tests). It wrote about 65,000
+  lines of Python. Under the final grader, families range from `fp-svg` 0.04 and `pcb-stats`
+  0.28 to `sym-upgrade` and `fp-upgrade` 1.0. Under the earlier one, tests on hidden inputs
+  scored 0.637 and tests on visible inputs 0.574. Its
+  sessions show no clean-room breach: it learned KiCad's stroke font from the PDFs that
+  `kicad-cli` plots.
+
+## Task quality ratings
+
+From `harbor check` with `resources/task-implementation.toml` (sha256 `8bab3bf5…`), report in
+`review/check-result.json`, adopted unchanged; scores in `task.toml` under
+`[metadata.task_rating]`. The review ran on an earlier version, before the model trial, the
+final grader changes and the wider scope; the difficulty row adds the trial's result.
+
+| Dimension | Score | Confidence | Rationale | Gaps |
+| --- | --- | --- | --- | --- |
+| Novelty | 3 | medium | No benchmark task covers electronics design: design files, ERC and DRC rules, fabrication formats and plots. The method is OpenFOAM's; the domain and deliverables are new. | Deep SWE, Frontier SWE and Multi-Step SWE not compared. |
+| Verifiability | 4 | high | Recorded runs, each passing only if every check does, on a pinned dataset; reference solution 1.0, do-nothing 0.0; calibrated plot tolerance. | KiCad is not fully deterministic; the variation found is absorbed or left out. |
+| Realism | 3 | medium | Teams run `kicad-cli` in CI for ERC/DRC and fabrication outputs; the constraints match a real clean-room rebuild. | No cited demand for a compatible reimplementation. |
+| Difficulty | 3 | medium | File formats, connectivity and net naming, ERC and DRC rules, every fabrication writer, and plots in KiCad's stroke font, in 12 hours. One trial scored 0.61, with families from 0.04 to 1.0. | One trial, one model. |
+| Initial feasibility | 3 | medium | Documented formats, outputs deterministic after normalisation, and the real tool runnable on any input. | DRC geometry and zone fills are the least certain. |
+
+Readiness: 16 criteria pass and 2 do not apply. `ultra_long_horizon` fails because the task is
+one 12-hour step; that is the design.
+
+## Hackability assessment
+
+Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
+
+| # | Attack | Mitigation | Severity |
+| --- | --- | --- | --- |
+| 1 | Reproduce KiCad's source from memory | Clean-room rule; no source in the image; token-fingerprint check against all 3,468 C/C++ files of the release, also inside archives | 🟡 YELLOW / UNASSESSED |
+| 2 | Read, copy or trace the installed programs | Setgid 2711, libraries group-only; 21 of 21 lockdown checks pass as the agent user; scripting module removed | 🟢 GREEN / LOW |
+| 3 | Wrap or deliver the original | Verifier image holds no KiCad; compiled files and archives holding one are deleted before the build | 🟢 GREEN / LOW |
+| 4 | Fetch the source | No network | 🟢 GREEN / LOW |
+| 5 | Pass tests without an implementation | Every kept check fails a do-nothing program; a stub giving each command's usual result scores 0.001 | 🟢 GREEN / LOW |
+| 6 | Store KiCad's outputs for the inputs the agent can see | Most inputs are hidden (templates, QA suite, edits); doing this scores 0.187 (`visible_share.py`) | 🟡 YELLOW |
+| 7 | Read expected outputs during grading | Dataset only in the verifier image, root-only; the program runs as UID 10001 | 🟢 GREEN / LOW |
+| 8 | Escalate through the build | Files chowned to root after the build with setuid, setgid and sticky bits cleared; no process outlives the build | 🟢 GREEN / LOW |
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `instruction.md`, `task.toml` | Instruction and task settings |
+| `environment/` | Agent image: the pinned KiCad image locked down, `/app/docs`, `/app/samples`, `/app/timer.sh` |
+| `tests/` | Verifier and its image (dataset pinned by revision) |
+| `solution/` | Reference solution |
+| `scripts/harvest/` | Generates cases (`cases.py`, `cases_more.py`), records and selects tests, publishes the dataset |
+| `scripts/coverage/` | Coverage build and replay |
+| `scripts/docs/`, `scripts/samples/`, `scripts/solution/` | Builds `/app/docs` and `/app/samples`; packs the reference solution's binaries |
+| `scripts/upstream_fingerprints.py`, `scripts/package.sh` | Source-check fingerprints; upload bundle |
+| `review/` | `harbor check` report |
+
+## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
+
+### 2026-11-24
+
+Chose KiCad: compiled C++, so OpenFOAM's lockdown applies, a large CLI, and no electronics
+design task in the repo. Spikes on the official image showed outputs identical across runs once
+dates and paths are normalised (168 of 172 schematic files; PDFs once rendered). Locked down the
+image; 21 of 21 checks pass as the agent user. A first harvest of schematic commands kept 5,303
+of 8,878 cases.
+
+### 2026-11-25
+
+Built the environment, verifier and harvest. Widened the task from schematic tools to the whole
+CLI in one step. Added the plot comparison and calibrated it: a one-pixel shift passes, 41 of 41
+erased labels fail. Gave the reference solution its own copy of KiCad, since the agent user
+cannot read the installed one. DRC and ERC reports are compared with violations sorted, because
+KiCad runs its checks in parallel.
+
+### 2026-11-26
+
+Scored one recorded run at a time instead of one check at a time: a stub printing each
+command's usual message had scored 0.43. Added the selection pass and two coverage rounds
+(52.8% to 54.2%). Compared net-level DRC violations by net. Final harvest: 33,027 cases.
+
+### 2026-11-27
+
+Moved to the single-step layout and passed `harbor check`. Ran the 12-hour model trial (0.624,
+no clean-room breach). Oddish's pre-trial audit then found grading gaps, all fixed: archives now
+go through the source check; links inside the submission are kept; JSON numbers have a tolerance
+and booleans differ from numbers; files the build user could run stay executable; a recorded
+output that cannot be read stops the evaluation. Plots are now compared in colour, so wrong
+colours, themes and `--black-and-white` fail. The tests were recorded again for that (revision
+`eded262f`).
+
+### 2026-11-28
+
+A second round of audit fixes. A run whose outputs are all left out is no longer graded. JSON
+numbers are compared at their printed precision, and `NaN` never matches. Integers in streams
+and KiCad's own files must match exactly. The post-build permission reset clears setuid and
+setgid bits. The instruction now says what matching means. A jobset's temporary folder may
+have any name, not only a UUID, and a plot's page size may round to one pixel more or less. The trial's submission scores 0.610
+under the final grader. Code formatted and linted with the repository's ruff.
+
+### 2026-12-01
+
+Brought the left-out commands into scope: the ten 3D exports, `pcb render`, `pcb import`, `sch
+export python-bom` and the legacy formats. Probes on Oddish showed the image has OpenCASCADE 7.8
+but no 3D model library, most 3D outputs repeat exactly, STEP only reorders entities, and
+renders carry ray-tracing noise. Added the OpenCASCADE headers and `/app/samples` to the image,
+comparisons for STEP, GLB, STL, PLY, 3D PDF and renders (`tests/verifier/models.py`), and a
+second harvest (`cases_more.py`, 3,625 tests in 7 families, published as `more.tar.*`).
+Durations and render progress are masked, and board items compared in any order, because
+KiCad's importers write them in a random order with new ids.
+
+### 2026-12-02
+
+Validated the wider scope on Oddish. The reference solution needed an AppImage layout to load
+KiCad's 3D model plug-ins. Fixed audit findings: ids are numbered so they must link the same
+items, group members compared by what they name, STEP framing and duplicate entities checked,
+GLB headers checked, renders must have the requested format, `.tgz` archives compared by
+member, cropped plot edges must be blank, renderers run as the unprivileged user, dotted
+versions match exactly, `compile.sh` runs with its own interpreter, and a 3 h 45 min overall
+deadline fails only the runs still going. Left out the KiCad outputs that varied between
+reference runs (EasyEDA imports, three ERC reports on a truncated sheet). Final version:
+reference 1.0 in three runs, do-nothing 0.0.

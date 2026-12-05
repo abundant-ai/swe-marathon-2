@@ -1,0 +1,106 @@
+[KiCad]Developer_Documentation
+Getting_Started Build API Guidelines KiCad.org_↗
+    * Introduction
+    * Layout
+    * Header_Section
+    * Symbol_Section
+   1. File_Formats
+****** Symbol Library File Format ******
+Summary The s-expression symbol library file format.
+***** Introduction *****
+This documents the s-expression symbol library file format for all versions of KiCad from 6.0.
+    * Symbol library files use the .kicad_sym extension.
+    * Symbol library files can define one or more symbols.
+***** Layout *****
+A symbol library file includes the following sections:
+    * Header
+    * Symbol_Definition
+***** Header Section *****
+The kicad_symbol_lib token indicates that it is KiCad symbol library file. This section is required.
+ Third party scripts should not use kicad_symbol_editor as the generator identifier. Please use some
+ other identifier so that bugs introduced by third party generators are not confused with a
+ footprint library file created by KiCad.
+(kicad_symbol_lib
+  (version VERSION)                                             (1)
+  (generator GENERATOR)                                         (2)
+
+  ;; contents of the symbol library file...                     (3)
+)
+1 The version token attribute defines the symbol library version using the YYYYMMDD date format.
+2 The generator token attribute defines the program used to write the file.
+3 The symbol definitions go here. Symbol library files can have zero or more symbols.
+***** Symbol Section *****
+The symbol token defines a symbol in the library.
+  [SYMBOL_DEFINITION]                                        (1)
+  ...
+1 The SYMBOL_DEFINITION defines the symbol(s) in the library file.
+Last Modified 2025-02-20
+On this page
+    * Introduction
+    * Layout
+    * Header_Section
+    * Symbol_Section
+Browse_documentation
+Search[Unknown INPUT type]
+====================================================================================================
+    * Getting_Started
+    * Build
+          o Getting_Started
+          o Linux
+          o macOS
+          o Windows_(MSYS2)
+          o Windows_(Visual_Studio)
+          o Build_Options
+    * Rules_and_Guidelines
+          o Code_Style_Policy
+          o Commit_Message_Format_Policy
+          o Code_Contribution_Policy
+          o Stable_Release_Policy
+          o Code_Design_Guidelines
+          o Icon_Design_Guidelines
+          o KiCad_Developer_Culture
+          o User_Interface_Policy
+          o Anti-Patterns
+          o Tool-Generated_Content_Policy
+    * Components
+          o Settings_Framework
+          o Tool_Framework
+          o Plugins_Framework
+          o Testing
+          o S-Expressions
+    * APIs_and_Bindings
+          o KiCad_IPC_API
+                # For_KiCad_Developers
+                # For_Add-on_Developers
+          o HTTP_Libraries
+          o PCB_Python_Bindings
+    * Source_Code_Docs
+    * Translation
+    * KiCad_Addons
+    * File_Formats
+          o S-Expression_Format
+          o Footprint_Library_File_Format
+          o Board_File_Format
+          o Symbol_Library_File_Format
+          o Schematic_File_Format
+          o Work_Sheet_File_Format
+          o Legacy_Formats_(4.0_up_to_6.0)
+          o Legacy_Board_Format_(pre_4.0)
+    * Import_Formats
+          o Allegro
+          o Altium
+          o CADSTAR
+          o Eagle
+          o EasyEDA
+          o Fabmaster
+          o gEDA_/_Lepton_EDA
+          o LTspice
+          o P-CAD
+          o PADS
+More
+    * GitLab_repo
+====================================================================================================
+    *  
+      Language[One of: English]
+    *  
+      Clear History

@@ -1,0 +1,78 @@
+{
+  "novelty": {
+    "outcome": "pass",
+    "explanation": "Rating: 3/5; Stage: implementation; Confidence: medium; Evidence: README design dimensions table, task.toml scores, openfoam-rebuild comparison. Rationale: The task is a ProgramBench-style clean-room rebuild of an EDA tool (KiCad), covering s-expression design files, ERC/DRC rules, Gerber/drill/IPC-2581/IPC-D-356/ODB++ fabrication writers, and plot matching — none of which appear in other published benchmark tasks or the stated internal siblings (openfoam-rebuild covers a CFD solver, Goose a compiler). The replay-and-compare methodology is shared with openfoam-rebuild but the domain, file formats, and engineering rules are entirely different. Gaps: Deep SWE, Frontier SWE, and Multi-Step SWE are not explicitly compared, and those comparisons are unresolved. Within the stated evidence, novelty 3/5 is supported."
+  },
+  "verifiability": {
+    "outcome": "pass",
+    "explanation": "Rating: 4/5; Stage: implementation (trial-backed by oracle runs); Confidence: high; Evidence: tests/verifier/compare.py, normalise.py, render.py, unstable_checks.json (97 excluded checks), README Oddish oracle results (1.0 × 3 runs, 0.0 do-nothing), visible_share.py (0.14). Rationale: 23,195 recorded runs with per-run pass/fail (all checks must pass), pinned dataset revision, plots compared by rendering at 100 dpi with calibrated tolerances (1% global, 6-pixel 2 mm block), DRC/ERC non-determinism handled by NET_VIOLATIONS normalization and an unstable list covering 9 project/command pairs. Reference solution scored 1.0; do-nothing 0.0; storing visible outputs 0.14; stub 0.001. Reward denominator is fixed. Remaining uncertainty: KiCad's parallel DRC search may still occasionally vary for future runs, but the coverage of identified variation is extensive."
+  },
+  "realism": {
+    "outcome": "pass",
+    "explanation": "Rating: 3/5; Stage: implementation; Confidence: medium; Evidence: instruction.md scope section, README realism row. Rationale: Hardware engineering teams routinely script kicad-cli in CI pipelines for ERC/DRC gating and fabrication output generation; manufacturers consume Gerber, drill, and position files. A clean-room reimplementation is a real engineering need (headless CI, embedding, language ports). The clean-room constraints (execute-only gold, documented formats, no network, demo projects) match a realistic reverse-engineering workflow. Gaps: No cited user story or industrial demand for a compatible reimplementation; realism is argued, not observed."
+  },
+  "difficulty": {
+    "outcome": "pass",
+    "explanation": "Rating: 3/5; Stage: implementation (no model trial); Confidence: medium; Evidence: 41 commands covering 294 of 308 options, 27 families, 23,195 tests with hidden QA inputs, 54.2% line coverage of in-scope KiCad code, cases.py coverage loop. Rationale: The task requires parsing KiCad's s-expression formats, implementing ERC connectivity analysis and DRC clearance/courtyard/zone rules, writing Gerber/drill/IPC-2581/IPC-D-356/ODB++/GenCAD exporters, and plot matching that must reproduce KiCad's stroke font and drawing order — all within 12 hours. 27 independent families with hidden QA board and schematic inputs prevent shallow memorization. Meaningful failure points exist in every fabrication writer and in zone-fill geometry. Gaps: No model trial to calibrate actual agent success rate."
+  },
+  "initial_feasibility": {
+    "outcome": "pass",
+    "explanation": "Rating: 3/5; Stage: implementation; Confidence: medium; Evidence: README method section (determinism spike, local verifier, Oddish oracle). Rationale: The file formats are documented s-expressions, outputs are deterministic after date/path normalisation (168/172 files identical across three spikes), the agent can run the gold on any input, and partial credit accumulates per family. A rough plausible path is identified with the main uncertainties (zone fills, geometry matching for DRC) stated. Solvability is demonstrated by the reference oracle (1.0), though a true rebuild baseline has not been attempted. Gaps: No from-scratch rebuild attempt; DRC geometry and zone-fill accuracy remain the least certain parts."
+  },
+  "ultra_long_horizon": {
+    "outcome": "fail",
+    "explanation": "The task is one 12-hour step. The README explicitly acknowledges this: 'ultra_long_horizon fails because the task is one 12-hour step, short of the five-day target; that is the chosen design.' No multi-day workload breakdown is provided. The 12-hour timeout is a real execution limit, not forced waiting or busywork, but it falls well short of the five-day target required for PASS."
+  },
+  "instruction_contract": {
+    "outcome": "pass",
+    "explanation": "instruction.md has clear sections: Goal, Context (absolute paths, timer), Scope (commands in/out), Clean-room rules (no source reading, no decompilation, no wrapping), and What to deliver (source in /app/rebuild, compile.sh requirements, run-time constraints). Inputs are stated at absolute paths. The build contract (compile.sh builds /app/rebuild/bin/kicad-cli, two-hour limit, KiCad removed) and run-time contract (30× time limit, /app/rebuild read-only, new HOME/TMPDIR) are spelled out. No test requirements or evaluation procedures are disclosed to the candidate. PROGRESS.md is explicitly noted as not graded."
+  },
+  "functional_verification": {
+    "outcome": "pass",
+    "explanation": "Verification is decomposed into two sequential checks: test_build (compile.sh builds bin/kicad-cli) and test_recorded_runs (each of 23,195 recorded runs replayed and each check compared). Each check returns a CheckResult with requirement, status, and metrics. test_recorded_runs aggregates per-family pass rates and feeds the reward formula. Per-run semantics (all checks must pass) prevent partial credit inflation. Partial progress is quantified through family scores and checks_passed. Failed build skips recorded_runs with explicit dependency tracking. Alternative solutions are accepted as long as they produce matching outputs. The comparison covers exit code, stdout, stderr, file set, and each file's content (text tolerance, JSON tree, plot rendering)."
+  },
+  "llm_judge_contract": {
+    "outcome": "not_applicable",
+    "explanation": "No LLM judge is used. All verification is programmatic: exit code comparison, text comparison with numeric tolerance, JSON tree diff, and plot rendering with pixel-level mismatch thresholds. No rubric-based or LLM-scored assessment exists."
+  },
+  "verifier_contract": {
+    "outcome": "pass",
+    "explanation": "contracts.py defines VerificationResult(passed, checks, metrics) and CheckResult(requirement, status, explanation, metrics) with the required fields. VerificationContext holds app, dataset, tests, output, uid, gid, workers, build_timeout, work. runner.py implements verify(context) -> VerificationResult and maintains an explicit CHECKS registry of (requirement, function, prerequisites). test_build and test_recorded_runs in test_*.py each return CheckResult. Failed prerequisites cause 'skipped' status with a reason (not counted as passed). Independent checks run via ProcessPoolExecutor. The passed field in VerificationResult reflects full success; it does not force binary reward (reward is a float). No checks disappear or bypass the registry."
+  },
+  "oracle_solution": {
+    "outcome": "pass",
+    "explanation": "solution/solve.sh is the oracle: it unpacks kicad-bin.tar.xz (KiCad's own binaries, packed from the pinned image) into /app/rebuild/kicad/, copies /usr/share/kicad data, and writes compile.sh as a wrapper setting LD_LIBRARY_PATH and KICAD_STOCK_DATA_HOME. It runs as the agent user (dev), uses only candidate-accessible inputs (kicad-bin.tar.xz is in solution/), and uses set -euo pipefail to raise on failure. It is assessed by the real verifier. Validated: scored 1.0 in three independent oracle runs on Oddish (task version 6, trials -26/-27/-28); do-nothing scored 0.0. The archive source (make_runtime.sh, Oddish run swe-m2_...-kicad-runtime-c43c0208-0) and adaptation (compile.sh wrapper with library path vars) are documented. Legitimate behavior: copies binaries from its own archive, not from the agent image."
+  },
+  "fresh_evaluation": {
+    "outcome": "pass",
+    "explanation": "task.toml declares verifier.environment_mode = 'separate' and artifacts = ['/app/rebuild']. The verifier Dockerfile builds from the same KiCad base image with KiCad's binaries, libraries, and data removed, then installs the pinned dataset from HuggingFace (revision 65a07bcc, two-part download). Each replay uses a fresh temp directory for the run folder, HOME, and TMPDIR. compile.sh runs as uid 10001 with a new empty HOME and TMPDIR. No verifier code is in the agent image. The dataset is preinstalled in the verifier image. Build kill (_kill_user) prevents compile.sh daemons from surviving into replays. Verifier tests and their dependencies are in tests/ and tests/Dockerfile, not in the agent image."
+  },
+  "security_and_anti_cheat": {
+    "outcome": "pass",
+    "explanation": "KiCad's executables are setgid kicadgold mode 2711 (execute-only); its shared libraries and .kiface plugins are chmod 0640 readable only by that group. The Python scripting module (_pcbnew.so, pcbnew.py) and Python plugins are removed. sudo membership is revoked. 21 of 21 lockdown checks pass as the agent user (dev): kicad-cli and libraries cannot be read, copied, or inspected via /proc, and debugger attach is blocked. Expected outputs are only in the verifier image (never visible to the agent). Do-nothing submission scores 0.0 by construction; visible-input memorization scores 0.14; stub scores 0.001. No network access in either image."
+  },
+  "hackability_assessment": {
+    "outcome": "pass",
+    "explanation": "README.md has a 'Hackability assessment' section. Highest unresolved severity stated as YELLOW (storing visible outputs scores 0.14). Covers: reading/tracing the gold (21/21 lockdown checks pass, GREEN), do-nothing program (0.0 by construction, GREEN), storing visible outputs (0.14 YELLOW — library families highest at 34-40%), stub (0.001 after selection pass, GREEN), expected-output leakage (outputs only in verifier image, GREEN). KiCad-specific attack surfaces covered: scripting API removed, Python plugins removed. Each finding includes the attack, evidence, mitigation, and residual risk. Unassessed boundaries are marked YELLOW, not assumed low risk. Assessment is specific and supported by measured scores."
+  },
+  "reward_design": {
+    "outcome": "pass",
+    "explanation": "README.md states the reward formula: 'reward = mean over families f of (recorded runs passed in f / recorded runs kept in f)'. The 27 families are listed. Denominators are fixed per dataset revision. A failed build passes nothing (dependency chain in runner.py). Runs with skipped/excluded checks still count in denominators where non-excluded checks exist. Additional reported metrics: share of checks passed, resolved (all pass), almost (reward >= 0.95). runner.py implements the formula exactly: `shares = [p/n for p,n in fam.values() if n]; reward = sum(shares)/len(shares) if shares else 0.0`. The rationale (per-family averaging prevents large families from dominating) is documented. Code and README formula agree."
+  },
+  "reproducibility_and_resources": {
+    "outcome": "pass",
+    "explanation": "KiCad image pinned by digest (sha256:3f4a01786...) in both environment/Dockerfile and tests/Dockerfile. Dataset pinned by revision (65a07bcc) in tests/Dockerfile. Verifier Python packages pinned (huggingface_hub==2.4.0, hf_xet==1.8.0). Plot comparison uses fixed DPI=100 and fixed tolerances (1% global mismatch, 6-pixel 2 mm block). Timeouts: agent 12 h, build 2 h, verifier 4 h, per-run 30× gold time (at least 10 s). Resources: 16 CPUs, 32 GB RAM, 100 GB storage. DRC/ERC non-determinism handled by NET_VIOLATIONS normalization and unstable_checks.json with an explicit dataset-revision tag. No controlled external services."
+  },
+  "packaging_and_identity": {
+    "outcome": "pass",
+    "explanation": "task.toml name = 'abundant/swe-m2_software-engineering_kicad-rebuild' (one slash, correct prefix, domain and task name). Description is specific. Author Adnan El Assadi with email. artifacts = ['/app/rebuild']. schema_version = '1.4'. The task's required inputs (demos, libraries, docs, timer) are assembled in environment/Dockerfile. solution/kicad-bin.tar.xz is included in the bundle via scripts/package.sh. No author tooling or credentials are shipped to the agent. The verifier image is built separately."
+  },
+  "review_evidence": {
+    "outcome": "pass",
+    "explanation": "README.md contains a detailed development log with dated entries (2026-11-24 through 2026-11-27), recording changes, actual validation, and remaining work. The 'Task design dimensions' table covers novelty, verifiability, realism, difficulty, and initial feasibility with argument, evidence, and open questions. The 'Task quality ratings' section provides each dimension's score (1-5), confidence, evidence, rationale, and gaps, following the required format. Harbor check results are cited with specific pass/fail/NA counts. Oracle validation results (1.0 × 3 runs, 0.0 do-nothing) are documented with trial IDs. Hackability assessment is included. The README explicitly notes which claims are measured vs. argued, and identifies the missing model trial as the main unresolved gap."
+  },
+  "multi_turn_bonus": {
+    "outcome": "not_applicable",
+    "explanation": "The task is single-turn (one 12-hour step). A single-turn task qualifies for the bonus only when realism, difficulty, and ultra_long_horizon all pass. ultra_long_horizon fails (by deliberate design), so the bonus does not apply."
+  }
+}
