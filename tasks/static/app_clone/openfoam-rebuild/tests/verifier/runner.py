@@ -15,8 +15,14 @@ ALMOST = 0.95
 
 
 def verify(context: VerificationContext) -> VerificationResult:
-    """Reward: the share of all checks that pass. A failed build passes none. Also reported:
-    resolved (every check passes) and almost (at least 95% pass)."""
+    """Run the checks and apply the linear reward ramp to their aggregate.
+
+    Args:
+        context: Submission, test inputs, and working directories for this run.
+
+    Returns:
+        Check outcomes, the unscaled task score, and the final reward.
+    """
     results: dict[str, CheckResult] = {}
     for name, function, requires in CHECKS:
         unmet = [r for r in requires if results[r].status != "passed"]
@@ -27,12 +33,13 @@ def verify(context: VerificationContext) -> VerificationResult:
         )
     total = sum(len(t.checks) for t in context.tests)
     passed = results["recorded_runs"].metrics.get("checks_passed", 0.0)
-    share = passed / total if total else 0.0
+    raw_score = passed / total if total else 0.0
     metrics = {
-        "reward": share,
+        "raw_score": raw_score,
+        "reward": max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14))),
         "checks": float(total),
         "checks_passed": float(passed),
-        "resolved": float(share == 1.0),
-        "almost": float(share >= ALMOST),
+        "resolved": float(raw_score == 1.0),
+        "almost": float(raw_score >= ALMOST),
     }
-    return VerificationResult(share == 1.0, tuple(results.values()), metrics)
+    return VerificationResult(raw_score == 1.0, tuple(results.values()), metrics)

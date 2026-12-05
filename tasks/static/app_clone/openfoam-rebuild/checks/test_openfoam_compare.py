@@ -111,3 +111,86 @@ def test_binary_file_must_be_identical(tmp_path):
     assert C.compare_file(a, b).ok
     b.write_bytes(b"\xff\x00\x02")
     assert not C.compare_file(a, b).ok
+
+
+def test_integer_against_decimal_needs_the_decimal_precision():
+    assert not C.compare_lines(["max: 5"], ["max: 5.9"]).ok
+    assert not C.compare_lines(["alpha 0"], ["alpha 1.0"]).ok
+    assert C.compare_lines(["max: 1"], ["max: 0.999999"]).ok
+    # an expected integer allows at most its sixth significant digit, however coarse the other
+    assert not C.compare_lines(["n 10"], ["n 11."]).ok
+    assert not C.compare_lines(["n 1000000"], ["n 1.00001e+06"]).ok
+
+
+def test_exponent_form_allows_only_the_sixth_significant_digit():
+    assert not C.compare_lines(["p 1e+05"], ["p 2e+05"]).ok
+    assert C.compare_lines(["p 1e+05"], ["p 1.00001e+05"]).ok
+
+
+LABELS = """FoamFile
+{{
+    version     2.0;
+    format      ascii;
+    class       labelList;
+    object      owner;
+}}
+4({values})
+"""
+
+
+def test_integer_lists_must_match_exactly(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_text(LABELS.format(values="0 1 2 3"))
+    b.write_text(LABELS.format(values="0 1 2 4"))
+    assert not C.compare_file(a, b).ok
+    b.write_text(LABELS.format(values="0 1. 2 4."))
+    assert not C.compare_file(a, b).ok
+    b.write_text(LABELS.format(values="0 1 2 3"))
+    assert C.compare_file(a, b).ok
+
+
+def test_dictionary_entries_in_any_order(tmp_path):
+    head = "FoamFile { version 2.0; format ascii; class dictionary; object d; }\n"
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_text(head + "x 1;\ny 2;\n")
+    b.write_text(head + "y 2;\nx 1;\n")
+    assert C.compare_file(a, b).ok
+    b.write_text(head + "y 1;\nx 2;\n")
+    assert not C.compare_file(a, b).ok
+
+
+def test_more_digits_than_openfoam_printed_pass():
+    assert C.compare_lines(["x 0.333333"], ["x 0.33333333"]).ok
+    assert C.compare_lines(["x 0.5"], ["x 0.5000002"]).ok
+    assert not C.compare_lines(["x 0.333333"], ["x 0.33"]).ok
+
+
+def test_nan_and_infinity_match_only_themselves():
+    import numpy as np
+
+    res = C.Result()
+    g = np.array([1.0, 2.0, np.nan, np.inf])
+    for c in (
+        [np.nan, 2.0, np.nan, np.inf],
+        [1.0, np.inf, np.nan, np.inf],
+        [1.0, 2.0, np.nan, -np.inf],
+    ):
+        res = C.Result()
+        C._numbers("f", g, np.array(c), 1e-12, {}, res, False)
+        assert not res.ok
+    res = C.Result()
+    C._numbers("f", g, g.copy(), 1e-12, {}, res, False)
+    assert res.ok
+
+
+def test_compressed_output_must_stay_compressed(tmp_path):
+    import gzip
+
+    text = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").encode()
+    packed = tmp_path / "p.gz"
+    packed.write_bytes(gzip.compress(text))
+    plain = tmp_path / "plain"
+    plain.write_bytes(text)
+    assert C.compare_file(packed, packed).ok
+    assert not C.compare_file(packed, plain).ok
+    assert not C.compare_file(plain, packed).ok

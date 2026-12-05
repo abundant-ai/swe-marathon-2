@@ -12,30 +12,38 @@ _BANNER_END = re.compile(r"^\\\*-{20,}\*/\s*$")
 _DROP = re.compile(r"^(Date|Time|PID)\s*:")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
 _FROM = re.compile(r"^\s+From (?:.*\(.*\)|\S+)\s*(?:const)?\s*$")
-_IN_FILE = re.compile(r"^\s+in file \S+ at line \d+\.\s*$")
+_IN_FILE = re.compile(
+    r"^\s+in file \S+ at line \d+\.?\s*$"
+)  # errors end the line with ".", warnings do not
 _FRAME = re.compile(r"^\s*\[\d+\]\s+#\d+\s|^#\d+\s+")
 _ELAPSED = re.compile(
     r"\bin (=\s*)?[-+.\deE]+ s(?:econds)?\b"
 )  # "Mesh refined in = 0.14 s.", "Mapping completed in 0.01 seconds"
+_DURATION = re.compile(
+    r"\b(took|elapsed\s*=|Execution time for \S+ =|Time taken:|TotalTime =)\s*[-+.\deE]+"
+    r"(?: s(?:econds)?\b)?"
+)  # "Mesh movement took 0.01 seconds", "Execution time for mesh.update() = 0 s", "elapsed = 2",
+# "Time taken: 0 s", "TotalTime = 0.04 s"
+_TIMINGS = "Timings:"  # renumberMesh: a step's run time on each line that follows
+_TIMING = re.compile(r"^(\s+\S[^:]*:)\s*[-+.\deE]+\s*$")  # "    read mesh   : 0.0082"
 _TIME_MEM = re.compile(
     r"\b[\d.]+ s, \d+ kB\b"
 )  # "VTK mesh topology: 0.01 s, 313228 kB"
 _MEMORY = re.compile(r"\b\d+ kB\b")  # "Initial memory 319096 kB"
 _STACK = "[stack trace]"  # OpenFOAM's crash trace: frames of the C++ build, to the second "====" line
-# Where the program is installed: OpenFOAM prints its own location, e.g. 'Reading
-# "/opt/openfoam/etc/thermoData/thermoData"'. A submission lives in /app/rebuild, so the location
-# is replaced, up to the top-level folder of the installation (etc, doc, bin, ...), by <install>.
+# Where the program is installed: OpenFOAM prints its own files, e.g. 'Reading
+# "/opt/openfoam/etc/thermoData/thermoData"'. A submission lives in /app/rebuild and keeps its
+# files where it likes, so a path inside the installation is replaced as a whole by <install>.
 RECORDED_INSTALL = "/opt/openfoam"
 SUBMISSION_INSTALL = (
     "/app/rebuild",
     RECORDED_INSTALL,
 )  # either is fine in a submission's output
-_TOP = r"(?=/(?:etc|doc|bin|platforms|src|applications|tutorials|wmake|META-INFO)\b)"
 
 
 def _install(roots: tuple[str, ...]):
     alt = "|".join(re.escape(r) for r in roots)
-    return re.compile(rf"(?:{alt})(?:/[^/\s\"']+)*?" + _TOP + rf"|(?:{alt})\b")
+    return re.compile(rf"(?:{alt})\b(?:/[^\s\"']*)?")
 
 
 def normalise(
@@ -53,7 +61,16 @@ def normalise(
     out = []
     in_banner = False
     in_stack = 0  # "=====" lines of the stack trace seen so far
+    in_timings = False
     for line in lines:
+        if in_timings:
+            m = _TIMING.match(line)
+            if m:
+                out.append(f"{m.group(1)} <time>")
+                continue
+            in_timings = False
+        if line.strip() == _TIMINGS:
+            in_timings = True
         if line.strip() == _STACK:
             in_stack = 1
             out.append(_STACK)
@@ -81,6 +98,7 @@ def normalise(
         if _FROM.match(line):
             continue
         line = _ELAPSED.sub("in <time> s", line)
+        line = _DURATION.sub(r"\1 <time>", line)
         line = _TIME_MEM.sub("<time> s, <memory> kB", line)
         line = _MEMORY.sub("<memory> kB", line)
         if home:  # first: the home folder may lie inside the folder holding the case

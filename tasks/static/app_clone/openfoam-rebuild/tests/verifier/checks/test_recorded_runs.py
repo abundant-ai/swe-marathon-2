@@ -5,14 +5,14 @@ from __future__ import annotations
 import os
 from concurrent.futures import ProcessPoolExecutor
 
-from .. import normalise as N
 from .. import recorded as R
-from ..contracts import CheckResult, Test, VerificationContext
+from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
 
 SLOWDOWN = (
     30  # a run may take thirty times as long as OpenFOAM's (stated in the instruction)
 )
 MIN_SECONDS = 10  # and at least ten seconds
+GATES = ("exit", "files")  # what every check of a run also requires
 
 
 def time_limit(test: Test) -> float:
@@ -38,6 +38,11 @@ def replay(
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
+    # a missing content file is the dataset's fault: no reward, rather than failed checks
+    for part in ("input", "output"):
+        for rel, blob in rec.files(part).items():
+            if not os.path.isfile(blob):
+                raise EvaluationError(f"dataset incomplete: {test.record} {part} {rel}")
     env = {
         "PATH": f"{app}/bin:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
@@ -55,38 +60,18 @@ def replay(
         res = R.check(run, test.tolerances, test.masked)
     finally:
         run.close()
-    # Silence, exit zero and an untouched case are reproducible without implementing a program.
-    # A matching diagnostic, a real file effect, or a nonzero-only contract can establish behaviour.
-    effects = set()
-    for name in ("stdout", "stderr"):
-        if N.normalise(getattr(rec, name)):
-            effects.add(name)
-    effects.update(
-        f"file {name}"
-        for name, digest in rec.output.items()
-        if digest and not digest.startswith("link:") and rec.input.get(name) != digest
-    )
-    if rec.removed or any(
-        name not in rec.input
-        or (
-            isinstance(value, str)
-            and value.startswith("link:")
-            and rec.input[name] != value
-        )
-        for name, value in rec.output.items()
-        if value is not None
-    ):
-        effects.add("files")
-    if rec.exit and not effects.intersection(test.checks):
-        effects.add("exit")
-    if not any(res[name].ok for name in effects.intersection(test.checks)):
-        return {
-            name: (False, "no recorded behaviour reproduced") for name in test.checks
-        }
-    return {
-        n: (res[n].ok, res[n].mismatches[0] if res[n].mismatches else "")
-        for n in test.checks
-    }
+    # A check counts only if the run also exits and changes files as OpenFOAM did: the dataset
+    # drops the exit and files checks a do-nothing program passes, not the requirement.
+    gate = next((f"{n}: {res[n].mismatches[0]}" for n in GATES if not res[n].ok), None)
+    out = {}
+    for n in test.checks:
+        if n not in res:
+            out[n] = (False, "not produced")
+        elif gate:
+            out[n] = (False, gate)
+        else:
+            out[n] = (res[n].ok, res[n].mismatches[0] if res[n].mismatches else "")
+    return out
 
 
 def test_recorded_runs(context: VerificationContext) -> CheckResult:

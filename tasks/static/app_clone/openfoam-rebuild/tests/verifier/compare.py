@@ -109,6 +109,8 @@ def _walk(
     tg, tc = type(g), type(c)
     if isinstance(g, ff.Num) and isinstance(c, ff.Num):
         unit = ff.unit(g.text, g.float_field)
+        if g.is_int and not c.is_int and 0 < abs(g.value) < 1e6 and np.isnan(unit):
+            unit = 10.0 ** (np.floor(np.log10(abs(g.value))) - 5)
         if np.isnan(unit) and g.is_int and path not in tols:
             if Decimal(g.text) != Decimal(c.text):
                 if calibrating:
@@ -131,7 +133,7 @@ def _walk(
         if g.data.shape != c.data.shape:
             res.fail(path, f"list of shape {g.data.shape} expected, got {c.data.shape}")
             return
-        if g.is_int and path not in tols:
+        if g.is_int and (c.is_int or g.texts is None) and path not in tols:
             if not np.array_equal(g.data.astype(object), c.data.astype(object)):
                 if calibrating:
                     res.spread(
@@ -146,10 +148,28 @@ def _walk(
             return
         if g.texts is not None:
             units = np.nan_to_num(g.texts)
+            if c.texts is not None:
+                # An expected integer written by the candidate as a decimal has
+                # a six-significant-digit allowance only below one million.
+                magnitude = np.abs(g.data.astype(float))
+                decimal = np.isnan(g.texts) & ~np.isnan(c.texts)
+                relaxed = decimal & (magnitude > 0) & (magnitude < 1e6)
+                units[relaxed] = 10.0 ** (np.floor(np.log10(magnitude[relaxed])) - 5)
+                exact = np.isnan(g.texts) & ~relaxed
+                if (
+                    path not in tols
+                    and not calibrating
+                    and not np.array_equal(
+                        g.data[exact].astype(object), c.data[exact].astype(object)
+                    )
+                ):
+                    res.fail(path, "integer list differs")
+                    return
         elif g.is_int:
             units = 0.0
         else:
-            units = _BINARY_REL * (np.abs(g.data).max() if g.data.size else 0.0)
+            finite = np.abs(g.data[np.isfinite(g.data)])
+            units = _BINARY_REL * (finite.max() if finite.size else 0.0)
         _numbers(path, g.data, c.data, units, tols, res, calibrating)
         return
     if (
@@ -282,16 +302,37 @@ def _first_diff(a, b):
 # ---- files and case folders ----
 
 
+_GZIP = b"\x1f\x8b"
+
+
 def _is_foam(data: bytes) -> bool:
     head = data[:4096]
-    if head[:2] == b"\x1f\x8b":
+    if head[:2] == _GZIP:
         return True
     return b"FoamFile" in head
 
 
 def compare_file(
-    exp_path, cand_path, tols=None, res=None, prefix="", calibrating=False
+    exp_path: str | os.PathLike[str],
+    cand_path: str | os.PathLike[str],
+    tols: Mapping[str, float] | None = None,
+    res: Result | None = None,
+    prefix: str = "",
+    calibrating: bool = False,
 ) -> Result:
+    """Compare a reference file with the corresponding submitted output.
+
+    Args:
+        exp_path: Reference file from the dataset.
+        cand_path: Output produced by the submission.
+        tols: Calibrated tolerances by field path.
+        res: Existing comparison result to extend.
+        prefix: Path used to identify file-level mismatches.
+        calibrating: Collect spreads across reference runs.
+
+    Returns:
+        The accumulated differences or calibration spreads.
+    """
     tols = tols or {}
     res = res or Result()
     with open(exp_path, "rb") as f:
@@ -299,6 +340,12 @@ def compare_file(
     with open(cand_path, "rb") as f:
         cd = f.read()
     if _is_foam(gd):
+        if (gd[:2] == _GZIP) != (cd[:2] == _GZIP):
+            res.fail(
+                prefix,
+                "expected compressed" if gd[:2] == _GZIP else "expected uncompressed",
+            )
+            return res
         try:
             g = ff.parse(gd)
         except ff.ParseError:

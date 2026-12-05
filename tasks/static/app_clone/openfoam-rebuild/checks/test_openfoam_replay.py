@@ -3,6 +3,7 @@ reproduces that part of the recorded outcome."""
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -57,7 +58,7 @@ def program(tmp_path, body):
 GOOD = 'echo "Reading $PWD/system/controlDict"; echo End; printf "value %s\\n" "${V:-1.25}" > out.txt\n'
 
 
-def replay(dataset, body, timeout=10.0):
+def replay(dataset, body, timeout=10.0, checks=CHECKS):
     root, record = dataset
     record = {
         **record,
@@ -65,7 +66,7 @@ def replay(dataset, body, timeout=10.0):
     }
     (root / "records" / "r.json").write_text(json.dumps(record))
     test = Case(
-        "records/r.json", "src", "prog", CHECKS, (), {}, timeout / runs.SLOWDOWN
+        "records/r.json", "src", "prog", checks, (), {}, timeout / runs.SLOWDOWN
     )
     return runs.replay(test, str(root), str(root / "app"), None, None, str(root))
 
@@ -92,22 +93,28 @@ def test_wrong_output_fails_stdout(dataset):
     }
 
 
-def test_wrong_exit_code_fails_exit(dataset):
-    assert failing(replay(dataset, GOOD + "exit 3\n")) == {"exit"}
+# every check of a run also requires its exit code and file changes
+def test_wrong_exit_code_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "exit 3\n")) == set(CHECKS)
 
 
-def test_extra_file_fails_files(dataset):
-    assert failing(replay(dataset, GOOD + "touch extra.txt\n")) == {"files"}
+def test_extra_file_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "touch extra.txt\n")) == set(CHECKS)
 
 
-def test_changed_input_fails_files(dataset):
-    assert failing(replay(dataset, GOOD + "echo x >> system/controlDict\n")) == {
-        "files"
-    }
+def test_changed_input_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "echo x >> system/controlDict\n")) == set(
+        CHECKS
+    )
 
 
-def test_missing_output_fails_file_and_files(dataset):
-    assert failing(replay(dataset, GOOD + "rm out.txt\n")) == {"files", "file out.txt"}
+def test_missing_output_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "rm out.txt\n")) == set(CHECKS)
+
+
+def test_exit_code_counts_where_its_own_check_was_dropped(dataset):
+    assert failing(replay(dataset, GOOD + "exit 3\n", checks=("stdout",))) == {"stdout"}
+    assert failing(replay(dataset, GOOD, checks=("stdout",))) == set()
 
 
 def test_log_files_are_ignored(dataset):
@@ -119,14 +126,43 @@ def test_timeout_fails_every_check(dataset, monkeypatch):
     assert failing(replay(dataset, "sleep 5\n" + GOOD, timeout=1.0)) == set(CHECKS)
 
 
-def test_missing_program_fails(dataset):
+def replay_as(dataset, program_name):
     root, record = dataset
-    record["command"]["program"] = str(root / "absent")
+    record = {**record, "command": {**record["command"], "program": program_name}}
     (root / "records" / "r.json").write_text(json.dumps(record))
-    test = Case("records/r.json", "src", "prog", CHECKS, (), {}, 1.0)
-    assert "exit" in failing(
-        runs.replay(test, str(root), str(root / "app"), None, None, str(root))
+    test = Case("records/r.json", "src", "prog", CHECKS, (), {}, 10 / runs.SLOWDOWN)
+    return runs.replay(test, str(root), str(root / "app"), None, None, str(root))
+
+
+def test_missing_program_fails_every_check(dataset):
+    assert failing(replay_as(dataset, str(dataset[0] / "absent"))) == set(CHECKS)
+
+
+def test_output_written_as_a_link_fails(dataset):
+    body = GOOD + 'cp out.txt .copy; ln -sf "$PWD/.copy" out.txt\n'
+    assert "file out.txt" in failing(replay(dataset, body))
+
+
+def test_mpirun_is_the_systems(dataset, monkeypatch):
+    monkeypatch.setattr(R, "MPIRUN", program(dataset[0], GOOD))
+    assert failing(replay_as(dataset, "mpirun")) == set()
+
+
+def test_input_snapshot_is_out_of_the_programs_reach(dataset):
+    root, record = dataset
+    path = root / "records" / "r.json"
+    path.write_text(
+        json.dumps({**record, "command": {**record["command"], "program": "true"}})
     )
+    rec = R.Record.load(str(path), str(root / "files"))
+    run = R.Run(
+        rec, R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=10), work_root=str(root)
+    )
+    try:
+        assert not run.before.startswith(run.work + "/")
+        assert os.stat(run.private).st_mode & 0o777 == 0o700
+    finally:
+        run.close()
 
 
 def test_time_limit_and_processes():
@@ -134,6 +170,27 @@ def test_time_limit_and_processes():
     assert runs.time_limit(Case("r", "s", "p", (), (), {}, 2.0)) == 2.0 * runs.SLOWDOWN
     assert R.processes("mpirun", ["-np", "4", "simpleFoam", "-parallel"]) == 4
     assert R.processes("simpleFoam", ["-np", "4"]) == 1
+
+
+def test_folder_link_above_an_output_is_not_followed(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "p").write_text("secret\n")
+    (tmp_path / "case").mkdir()
+    (tmp_path / "case" / "0.1").symlink_to(tmp_path / "elsewhere")
+    assert not R._regular(str(tmp_path / "case"), "0.1/p")
+    (tmp_path / "case" / "0.2").mkdir()
+    (tmp_path / "case" / "0.2" / "p").write_text("value\n")
+    assert R._regular(str(tmp_path / "case"), "0.2/p")
+
+
+def test_missing_dataset_content_is_an_evaluation_error(dataset):
+    from openfoam_verifier.contracts import EvaluationError
+
+    root, record = dataset
+    h = record["output"]["out.txt"]
+    (root / "files" / h[:2] / h).unlink()
+    with pytest.raises(EvaluationError):
+        replay(dataset, GOOD)
 
 
 def test_silent_executable(dataset: tuple[Path, dict]) -> None:
