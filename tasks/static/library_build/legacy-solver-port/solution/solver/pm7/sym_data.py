@@ -1,4 +1,4 @@
-"""nallop table of MOPAC point-group definitions (generated from symmetry_C.F90 by work/tools/extract_sym.py)."""
+"""nallop table of MOPAC point-group definitions (from symmetry_C.F90 of the MOPAC source)."""
 
 NALLOP = [0] + [
     0,

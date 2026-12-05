@@ -251,3 +251,25 @@ def test_wrong_number_of_hidden_cases_is_a_harness_error(tmp_path):
         )
     assert stop.value.code == 3
     assert not out.exists()
+
+
+def test_a_field_that_is_not_compared_is_not_validated(tmp_path):
+    extra = with_output(extra="v['zero_point_energy'] = None\n")
+    assert run(tmp_path, extra)["reward"] == 1.0
+
+
+def test_internal_coordinate_limits_are_inclusive():
+    ref = [[1.0, 120.0, 131.0206667]]
+    assert verify_core.ic_ok([[1.005, 120.2, 131.2206667]], ref)
+    assert not verify_core.ic_ok([[1.0051, 120.0, 131.0206667]], ref)
+
+
+def test_nan_in_the_output_is_rejected(tmp_path):
+    path = tmp_path / "out.json"
+    path.write_text('{"heat_of_formation": NaN}')
+    with pytest.raises(ValueError):
+        verify_core.read_output(str(path), ["heat_of_formation"])
+    link = tmp_path / "link.json"
+    link.symlink_to(path)
+    with pytest.raises(ValueError):
+        verify_core.read_output(str(link), [])

@@ -1,6 +1,6 @@
 # Reference solver notes (PM7, FORCE, proteins, input formats, COSMO and its gradients, d-orbital elements)
 
-The COSMO notes below cover the cavity, the SCF and the bit-level tie emulation; the gradient part changes:
+COSMO notes (cavity, SCF, bit-level tie emulation) and the gradient part:
 
 | file | change |
 |---|---|
@@ -8,8 +8,7 @@ The COSMO notes below cover the cavity, the SCF and the bit-level tie emulation;
 | `pm7/driver.py` | `single_point_cosmo` adds `gradients` when `GRAD` is present |
 | `run.py` | `kind` is `"cosmograd"` for EPS+GRAD jobs |
 
-Jobs without `EPS=` and EPS jobs without `GRAD` give byte-identical `out.json` (32 jobs compared with the energy-only path:
-single points with GRAD/UHF/charge, optimisation, FORCE, Z-matrix, dummy atoms, 14 EPS jobs; `w4/`).  The energy of a job is
+Jobs without `EPS=` and EPS jobs without `GRAD` give the same `out.json` as the energy-only path.  The energy of a job is
 the same with and without `GRAD` in the original, so all energy-only COSMO quantities are unchanged.
 
 ## How the original builds the gradient (compfg -> deriv -> dcart)
@@ -42,7 +41,7 @@ the same with and without `GRAD` in the original, so all energy-only COSMO quant
 Test sets in `g/`: a (89: all small molecules of steps 1/2 perturbed, EPS 2-80, ions, UHF doublets/triplets, 30 complexes 15-30 atoms),
 b (95, other seed), c and d (2 x 54: trimers up to 45 atoms, tight and compressed complexes), e (24: four ~80-atom clusters, ten
 24-45-atom tetramers, tiny systems Cl-, Br-, HCl, N2, CO2, HCN, CS2, F2, exactly symmetric benzene); every input has `GRAD`, references
-are the `GRADIENTS` and the energy-only COSMO quantities from the AUX of the original run.  316 generated inputs + 4 examples.
+are the `GRADIENTS` and the energy-only COSMO quantities printed by the original.
 
 | quantity | tolerance | worst error | case |
 |---|---|---|---|
@@ -70,8 +69,7 @@ Runtime (Python start included): 0.3-0.6 s up to ~15 atoms, ~1.1 s for 24 atoms,
 # Area 7 - elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag)
 
 The spd machinery written for P, S, Cl and Br (overlaps, MNDO/d two-center integrals and their rotation, `inid`) already
-handles the main-group elements Al, Si, As and I: only data (`pm7_data_d.py`, made by `scripts/extract_pm7_data.py` from the
-vendored source), covalent radii and the dispersion table entries were missing.  Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd and Ag are
+handles the main-group elements Al, Si, As and I: only data (`pm7_data_d.py`, taken from the vendored source), covalent radii and the dispersion table entries were missing.  Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd and Ag are
 transition metals (`main_group = .false.`) and need four things that the main-group elements do not:
 1. `calpar`/`sp_two_electron`: gss, gsp, hsp, gpp, gp2 are not parameters but Slater-Condon integrals of zsn/zpn (`params._calpar`).
 2. `inighd`: f0sd and g2sd override r016 and r244; `eiscor` adds the one-center two-electron energy of the d^n s^m ground-state

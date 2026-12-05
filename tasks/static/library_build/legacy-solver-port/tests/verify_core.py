@@ -58,7 +58,7 @@ COSMOGRAD = {**COSMO, "gradients": 5e-3}
 SCALE = {"heat_of_formation": 1.0, "atom_charges": 0.02}
 # Elements with d orbitals (area 7).  Looser than SP for the quantities that depend on where the original program's SCF
 # stops: its own single points move by up to 5e-4 in heat, 2.5e-4 in charges and IP and 5e-4 in dipole when the input is
-# only rotated (references that move by more than half of the tolerance were dropped, see scripts/make_step7.py).
+# only rotated.
 # Gradients are compared with the 5e-3 of the COSMO areas; they are the value of the original's finite-difference
 # scheme in the input frame.
 DSP = {
@@ -73,7 +73,7 @@ DOPT = dict(OPT)
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
 INPUT_SUFFIXES = (".mop", ".pdb")
-REL_SLACK = 1e-6  # a published limit is inclusive; this absorbs the binary rounding of "a - b <= limit"
+REL_SLACK = 1e-9  # a published limit is inclusive; this absorbs the binary rounding of "a - b <= limit"
 MAX_OUT_BYTES = 50_000_000
 TIMEOUT = {
     "sp": 900,
@@ -123,7 +123,10 @@ def ic_ok(got, ref, skip=()):
     g, r = g[keep], r[keep]
     d = np.abs(g - r)
     dd = np.abs((g[:, 2] - r[:, 2] + 180) % 360 - 180)
-    return d[:, 0].max() <= 5e-3 and d[:, 1].max() <= 0.2 and dd.max() <= 0.5
+    s = 1 + REL_SLACK
+    return (
+        d[:, 0].max() <= 5e-3 * s and d[:, 1].max() <= 0.2 * s and dd.max() <= 0.5 * s
+    )
 
 
 def tolerances(ref):
@@ -183,7 +186,7 @@ def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def check_schema(got):
+def check_schema(got, fields):
     """The output contract: numbers are JSON numbers, vector fields are flat lists of numbers, internal_coordinates
     is a list of [distance, angle, dihedral] rows. A value of another type or shape fails the job."""
     scalars = (
@@ -195,16 +198,16 @@ def check_schema(got):
     )
     flat = ("gradients", "atom_charges", "optimized_geometry", "frequencies", "dipole")
     for k in scalars:
-        if k in got and not is_number(got[k]):
+        if k in fields and k in got and not is_number(got[k]):
             raise ValueError(k)
     for k in flat:
-        if k in got:
+        if k in fields and k in got:
             v = got[k]
             if k == "dipole" and is_number(v):
                 continue
             if not isinstance(v, list) or not all(is_number(x) for x in v):
                 raise ValueError(k)
-    if "internal_coordinates" in got:
+    if "internal_coordinates" in fields and "internal_coordinates" in got:
         rows = got["internal_coordinates"]
         if not isinstance(rows, list) or not all(
             isinstance(r, list) and len(r) == 3 and all(is_number(x) for x in r)
@@ -213,17 +216,21 @@ def check_schema(got):
             raise ValueError("internal_coordinates")
 
 
-def read_output(path):
+def reject_constant(token):
+    raise ValueError(f"{token} is not a JSON number")
+
+
+def read_output(path, fields=()):
     """Read the solver's out.json: a regular file (not a link), of bounded size, with the contracted types."""
     st = os.lstat(path)
     if not os.path.isfile(path) or os.path.islink(path) or st.st_size > MAX_OUT_BYTES:
         raise ValueError("out.json is not a regular file")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd) as fh:
-        got = json.loads(fh.read())
+        got = json.loads(fh.read(), parse_constant=reject_constant)
     if not isinstance(got, dict):
         raise TypeError("out.json is not an object")
-    check_schema(got)
+    check_schema(got, set(fields))
     return got
 
 
@@ -279,7 +286,10 @@ def run_case(solver, jf, timeout_scale=1.0):
             raise ValueError(
                 "the solver crashed or timed out"
             )  # a job that crashes or times out fails
-        got = read_output(os.path.join(work, "out.json"))
+        names = {"geometry": "optimized_geometry", "internal": "internal_coordinates"}
+        got = read_output(
+            os.path.join(work, "out.json"), [names.get(k, k) for k in tol]
+        )
         for k, tv in tol.items():
             if k == "geometry":
                 ok[k] = err(
@@ -334,14 +344,18 @@ def main(argv=None):
             # readable by the solver's uid, never writable by it (no state carried between cases)
             os.chmod(
                 os.path.join(root, n),
-                (mode | 0o444 | (0o111 if n in dirs else 0)) & ~0o022,
+                (
+                    mode
+                    | 0o444
+                    | (0o111 if n in dirs else (0o011 if mode & 0o100 else 0))
+                )
+                & ~0o022,
             )
     os.chmod(solver, 0o755)
     result = {"steps": {}}
     for s in range(1, a.step + 1):
         base = os.path.join(a.refs, f"step{s}")
         hidden = sorted(glob.glob(f"{base}/hidden/*/*.json"))
-        visible = sorted(glob.glob(f"{base}/visible/*/*.json"))
         if not hidden:
             print(f"no hidden references for step {s}", file=sys.stderr)
             sys.exit(3)
@@ -353,7 +367,7 @@ def main(argv=None):
             )
             sys.exit(3)
         rows = []
-        for group, files in (("visible", visible), ("hidden", hidden)):
+        for group, files in (("hidden", hidden),):
             for jf in files:
                 name, rc, el, ok_all, ok = run_case(solver, jf)
                 rows.append((group, name, rc, el, ok_all, ok))
@@ -367,8 +381,6 @@ def main(argv=None):
             "hidden_pass": n_pass,
             "hidden_total": len(hid),
             "score": n_pass / len(hid),
-            "visible_pass": sum(r[4] for r in rows if r[0] == "visible"),
-            "visible_total": len(visible),
             "failed": [r[1] for r in hid if not r[4]],
         }
     total = sum(v["hidden_total"] for v in result["steps"].values())

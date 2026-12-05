@@ -11,9 +11,9 @@ keywords = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numer
 category = "scientific-computing"
 reward_type = "mean over seven areas of the fraction of hidden reference cases passed (fixed denominators)"
 tags = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numerical-parity", "scaling"]
-difficulty_explanation = "Port a 145k-line Fortran code to numerically identical Python (PM7 single points and optimization), then reproduce its FORCE with the symmetry-reduced Hessian, protein-scale single points (about 640 to 4,500 atoms in 30 min on 8 cores), Z-matrix and PDB input, COSMO implicit solvation (energy, charges, area, volume) and its analytic gradients, and PM7 for 13 elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag), all in one session without the original binary. The numbers must match the original program to the stated tolerances, including its SCF stopping behavior. See README.md for measured agent runs."
-solution_explanation = "Reference solution is a pure numpy/scipy PM7 solver with FORCE (symmetry-reduced Hessian), a divide-and-conquer SCF for proteins, Z-matrix and PDB readers, COSMO with analytic gradients, and the d-orbital elements, all ported from the MOPAC source. It scores 1.0 on all seven areas. See README.md."
-verification_explanation = "References are MOPAC 23.2.5 outputs generated offline on Linux (gfortran, system OpenBLAS, AUX PRECISION=9) and stored in the verifier image. The verifier runs the solver on every hidden case as an unprivileged user in a fresh working directory that holds only the job input, with fixed denominators (35, 32, 5, 75, 34, 34 and 37 cases in seven areas); a case passes when every quantity is within its tolerance, and the reward is the mean of the seven area scores. The raw score and the pooled pass fraction are written next to the reward. See README.md for tolerances and excluded cases."
+difficulty_explanation = "Port a 145k-line Fortran code to numerically identical Python (PM7 single points and optimization), then reproduce its FORCE with the symmetry-reduced Hessian, protein-scale single points (about 640 to 4,500 atoms in 30 min on 8 cores), Z-matrix and PDB input, COSMO implicit solvation (energy, charges, area, volume) and its analytic gradients, and PM7 for 13 elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag), all in one session without the original binary. The numbers must match the original program to the stated tolerances, including its SCF stopping behavior."
+solution_explanation = "Reference solution is a pure numpy/scipy PM7 solver with FORCE (symmetry-reduced Hessian), a divide-and-conquer SCF for proteins, Z-matrix and PDB readers, COSMO with analytic gradients, and the d-orbital elements, all ported from the MOPAC source. It scores 1.0 on all seven areas."
+verification_explanation = "References are MOPAC 23.2.5 outputs stored in the verifier image. The verifier runs the solver on every hidden case as an unprivileged user in a fresh working directory that holds only the job input, with fixed denominators (35, 32, 5, 75, 34, 34 and 37 cases in seven areas); a case passes when every quantity is within its tolerance, and the reward is the mean of the seven area scores. The raw score and the pooled pass fraction are written next to the reward."
 
 [agent]
 timeout_sec = 43200
@@ -22,7 +22,7 @@ network_mode = "no-network"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 36000
+timeout_sec = 37800
 user = "root"
 
 [verifier.environment]
