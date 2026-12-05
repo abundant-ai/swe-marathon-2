@@ -5,5 +5,6 @@ agents:
   - name: nop
     n_trials: 1
 # Every Q1 run goes to this one experiment; Oddish creates it on the first run and reuses it by name after.
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
 experiment_id: swe-m2-q1-long-horizon-off-policy-td
 max_trial_attempts: 1

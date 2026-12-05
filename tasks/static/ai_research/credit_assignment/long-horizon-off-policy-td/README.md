@@ -766,6 +766,10 @@ calibrated, and no built image has been inspected.
   profiles name it in `experiment_id`. Oddish creates it on the first run and
   reuses it by name afterwards, across task versions. The name was unused when
   checked.
+- Q1 trials are not added to the shared `swe-marathon-2` collection
+  (`6d33bbbd`), and no run uses `oddish collect --into 6d33bbbd` or
+  `oddish experiment add 6d33bbbd` (user decision, 2026-12-05). For this task
+  this replaces the collection rule in `resources/ODDISH.md`.
   Nothing has been submitted. The user reviews every Oddish submission first.
 - No oracle yet. The judge golden-set base submission fails the contract
   (an update call exceeds the time limit), so it cannot serve as `solution/`
