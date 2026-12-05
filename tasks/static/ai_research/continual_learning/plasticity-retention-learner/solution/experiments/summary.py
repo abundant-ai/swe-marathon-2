@@ -3,7 +3,7 @@
     python summary.py
 
 Reads results/*.json beside this file. The score column is the square root
-of incoming accuracy times earlier-task accuracy.
+of current-task accuracy times earlier-task accuracy.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def main() -> int:
         rows.append(
             (math.sqrt(incoming * earlier), path.stem, incoming, earlier, result)
         )
-    print("| Variant | Incoming | Earlier | Score | Seconds |")
+    print("| Variant | Current | Earlier | Score | Seconds |")
     print("| --- | --- | --- | --- | --- |")
     for score, name, incoming, earlier, result in sorted(rows, reverse=True):
         print(

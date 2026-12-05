@@ -2637,3 +2637,22 @@ trials 77, 78, 71 (earlier versions, still running).
 - The ablation re-runs had been ended twice with the shell that started
   them; restarted as a tracked background job.
 - `experiment/oddish/report_all.sh` reads `learner_seconds`.
+
+### 2026-12-05 (sixty-ninth entry)
+
+All ablations re-measured on the development stream under held-out
+plasticity (CPU, one seed; plasticity / retention / score):
+
+- no_warmup 0.704 / 0.134 / 0.308; with_flip 0.759 / 0.124 / 0.306;
+  no_pull 0.708 / 0.122 / 0.294; full 0.710 / 0.121 / 0.293; no_mask
+  0.771 / 0.100 / 0.277; streaming LDA 0.245 / 0.208 / 0.226 (long base
+  0.248 / 0.205 / 0.225); full_mask 0.188 / 0.208 / 0.198; relu_no_norm
+  0.734 / 0.048 / 0.187; never_frozen 0.844 / 0.000 / 0.009; UPGD-W
+  0.811 / 0.000; no_replay 0.800 / 0.000; plain Adam 0.575 / 0.000.
+- Plasticity now spreads from 0.19 to 0.84 across variants and is highest
+  for the network that keeps training everything (0.844), which under the
+  earlier measure was also true but near a ceiling (0.948). Freezing costs
+  the reference 0.13 of plasticity.
+- `solution/plasticity_retention_learner/REPORT.md` and
+  `solution/experiments/PROGRESS.md` carry the new numbers. Defaults
+  unchanged: flips and no base phase each gain under 0.02 on one seed.

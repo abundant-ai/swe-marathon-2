@@ -29,60 +29,66 @@ last hidden layer with the output layer, not a linear classifier alone.
 
 Measured on `cifar100-incremental` (50 tasks of two classes), one seed, CPU,
 with `/app/experiments/ablate.py`; `python /app/experiments/summary.py`
-prints this table from `/app/experiments/results`.
+prints this table from `/app/experiments/results`. "Current" is the
+validation accuracy on the classes being taught, averaged over the saves
+made during each task; "Earlier" is the validation accuracy on earlier
+tasks.
 
-| Variant | Incoming | Earlier | Score |
+| Variant | Current | Earlier | Score |
 | --- | --- | --- | --- |
-| no_warmup | 0.888 | 0.134 | 0.345 |
-| full | 0.877 | 0.121 | 0.326 |
-| with_flip | 0.835 | 0.124 | 0.321 |
-| no_pull | 0.820 | 0.122 | 0.316 |
-| no_mask | 0.880 | 0.100 | 0.296 |
-| full_mask | 0.215 | 0.208 | 0.211 |
-| relu_no_norm | 0.740 | 0.048 | 0.188 |
-| never_frozen | 0.948 | 0.000 | 0.010 |
-| plain_adam | 0.615 | 0.000 | 0.000 |
-| no_replay | 0.906 | 0.000 | 0.000 |
+| no_warmup | 0.704 | 0.134 | 0.308 |
+| with_flip | 0.759 | 0.124 | 0.306 |
+| no_pull | 0.708 | 0.122 | 0.294 |
+| full | 0.710 | 0.121 | 0.293 |
+| no_mask | 0.771 | 0.100 | 0.277 |
+| full_mask | 0.188 | 0.208 | 0.198 |
+| relu_no_norm | 0.734 | 0.048 | 0.187 |
+| never_frozen | 0.844 | 0.000 | 0.009 |
+| plain_adam | 0.575 | 0.000 | 0.000 |
+| no_replay | 0.800 | 0.000 | 0.000 |
 
 - Sampled-feature replay carries retention: without it earlier-task
   accuracy is 0.000.
 - Freezing is what makes the statistics usable. With the whole network
   training throughout, the features move away from the accumulated means
-  and earlier-task accuracy is 0.000, although incoming accuracy is the
-  highest of all variants.
-- Layer normalisation with SiLU matters for both measures. With ReLU and no
-  normalisation incoming accuracy falls from 0.877 to 0.740 and earlier-task
-  accuracy from 0.121 to 0.048. Plain Adam with the default network loses
-  part of its ability to learn: its incoming accuracy is 0.75 over the
-  first ten tasks and 0.42 over the last ten.
-- The half-masked loss trades the two measures. No mask keeps the same
-  incoming accuracy and less of earlier tasks; a full mask keeps more of
-  earlier tasks and loses most of the incoming accuracy.
+  and earlier-task accuracy is 0.000, although current-task accuracy is the
+  highest of all variants (0.844).
+- Freezing costs current-task accuracy: 0.710 against 0.844 for the network
+  that keeps training. The frozen features were trained on two classes and
+  generalise less well to validation images of later classes.
+- Layer normalisation with SiLU matters for retention. With ReLU and no
+  normalisation earlier-task accuracy falls from 0.121 to 0.048, while
+  current-task accuracy is about the same (0.734). Plain Adam with the
+  default network loses part of its ability to learn: its current-task
+  accuracy is 0.70 over the first ten tasks and 0.43 over the last ten.
+- The half-masked loss trades the two measures. No mask gives more on the
+  current task and less on earlier ones; a full mask keeps more of earlier
+  tasks and loses most of the current-task accuracy.
 - The base phase did not help on this stream. Freezing the random initial
-  features scored 0.345 against 0.326 with 300 batches of training first.
-  The first 300 batches hold two classes, and features trained on two
-  classes may serve the other 98 no better than random ones. The default
-  was not changed on one seed.
-- The pull to the initial weights adds 0.010 and flips cost 0.005. Both are
-  within what one seed can show.
+  features scored 0.308 against 0.293 with 300 batches of training first.
+  The default was not changed on one seed.
+- Horizontal flips add 0.05 to current-task accuracy and 0.013 to the
+  score; the pull to the initial weights changes nothing measurable. Both
+  differences are within what one seed can show, so the defaults stand.
 
 # Comparison with two other published methods
 
 Same stream, same seed, written in `/app/experiments/published.py`.
 
-| Method | Incoming | Earlier | Score |
+| Method | Current | Earlier | Score |
 | --- | --- | --- | --- |
-| this learner | 0.877 | 0.121 | 0.326 |
-| Deep streaming LDA (Hayes and Kanan, 2020), base phase 300 batches | 0.280 | 0.208 | 0.241 |
-| UPGD-W (Elsayed and Mahmood, ICLR 2024) | 0.899 | 0.000 | 0.000 |
+| this learner | 0.710 | 0.121 | 0.293 |
+| Deep streaming LDA (Hayes and Kanan, 2020), base phase 300 batches | 0.245 | 0.208 | 0.226 |
+| UPGD-W (Elsayed and Mahmood, ICLR 2024) | 0.811 | 0.000 | 0.000 |
 
-Streaming LDA retains more but learns the incoming task poorly: a
-closed-form linear layer on features of two classes separates new classes
-badly. UPGD-W keeps learning and does not lose incoming accuracy over the
-stream, but retains nothing here, where the measure is accuracy on held-out
-examples of earlier classes over all 100 outputs. UPGD-W was run with the
-settings of the authors' code (step size 0.01, weight decay 0.001, noise
-0.001, utility decay 0.999) and was not tuned.
+Streaming LDA retains more but does worse on the task being taught: its
+classifier has no preference for the newest classes, so over 100 outputs
+its accuracy on them is about what it is on any class. UPGD-W keeps
+learning and does not lose current-task accuracy over the stream, but
+retains nothing here, where the measure is accuracy on held-out examples of
+earlier classes over all 100 outputs. UPGD-W was run with the settings of
+the authors' code (step size 0.01, weight decay 0.001, noise 0.001, utility
+decay 0.999) and was not tuned.
 
 # Limits
 

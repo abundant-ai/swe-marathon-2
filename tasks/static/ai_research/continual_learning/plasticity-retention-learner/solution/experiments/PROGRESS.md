@@ -32,3 +32,11 @@
   freezing the random initial features (no base phase) scored 0.345, above
   the default. Not concluded on one seed; the default keeps the base phase.
   Streaming LDA 0.241; UPGD-W 0.000 with incoming accuracy 0.899.
+- 2026-12-05, later. Current-task accuracy is now measured on validation
+  images of the classes being taught instead of on training batches, and
+  save and load time counts. All variants rerun. Full learner: 0.710
+  current, 0.121 earlier, score 0.293, 574 s. The network that never
+  freezes reaches 0.844 on the current task, so freezing costs 0.13 there.
+  Flips now help slightly (0.306) and the pull to the initial weights does
+  nothing measurable (0.294); neither is established on one seed. No base
+  phase: 0.308. Streaming LDA 0.226; UPGD-W 0.000 with 0.811 current.
