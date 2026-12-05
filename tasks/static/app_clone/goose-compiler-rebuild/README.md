@@ -2,7 +2,7 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 14's source (2026-12-05; see the development log), prepared and not
+**Status:** the files here are version 15's source (2026-12-05; see the development log), prepared and not
 uploaded. Version 13 is on Oddish as version 11, version 11 as version 10. Oracle validation is **pending** (see
 Initial feasibility). `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
@@ -73,6 +73,33 @@ found one agent wondering whether the work was graded on the examples file (Deep
 could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
+
+### 2026-12-05 (version 15: the version-14 review)
+
+Session-b's independent review of version 14 (`5a7d8099`) returned REVISE. Version 15 answers it; the
+eight-result rule's value and mechanics, the case weights and the compound cases are unchanged.
+
+- **Sealing and the screen** (session-b's patch r1, applied as written): a failed listing, stat, chown, chmod or
+  special-entry unlink while sealing is an evaluation error, not a refusal scored 0; only the payload limits refuse.
+  Upstream's help text is review telemetry (`screen.help_text_files`), no longer a refusal; the marker and the
+  published build hashes stay the identity checks. `screen.completed` (a full negative scan) is apart from
+  `screen.stopped_on_identity`.
+- **Format snapshot:** a `format --check` case whose files the runner cannot read before or after the run is a setup
+  fault (retried, then no score), never a miss; nothing runs when the first read fails. The snapshot records the
+  workspace root, so a run that deletes or replaces its workspace counts as a change, and never walks a replaced root.
+- **Recording:** the third, perturbed draw is checked for changed files too; the 75% per-kind floor is rounded up
+  (1 of 2 and 5 of 7 now fail the build); with `--require-operations` (the private recording only) the build also
+  fails unless kept cases show each operation the brief requires, judged from argv and the recorded answer (runs,
+  JSON checks, check and run reports that take analysis, formatting, `format --check` on present files, help,
+  version, `export fn`, accepted and refused `--stack-reserve`).
+- **Brief:** help, version, other command-line responses and formatting do not count toward the eight results.
+- **Case:** P08025, `check --stack-reserve 256T main.goose --diagnostics json` (the accepted upper bound; a check
+  runs nothing, so no 256 TB reservation is made). 422 cases.
+- **Local gates** on bundle `05470a75…`: recording 422 of 422 with every required operation shown and every kind
+  fully kept; the 421 carried cases and answers identical to version 14's; reference solution 1.0, nothing built 0,
+  stubs 0; every carried regraded result identical to version 14's, and -120 and -121 also pass P08025 (0.159 and
+  0.145), -71m does not (0.076). Local suite: 60 passed (saved output in the evidence folder).
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/26-V15-REVISION.md`.
 
 ### 2026-12-05 (version 14: the mode record is required)
 
