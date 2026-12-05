@@ -1,0 +1,960 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/counter to be copied, as root, once the user's work has ended.
+
+The sweep ends within SECONDS (an alarm inside this program bounds every step; with the clean-up
+after a refusal and the writing of the manifest it stays under the collect step's 600 s). Whatever
+goes wrong leaves /app/counter empty and root's, with a manifest that says why. A process of the
+user that cannot be ended, or a tree over the copy limits, is a refusal: the counter counts as
+absent. The sweep's own failure (an unexpected error, the alarm, too little room after clean-up,
+a link's file that cannot be copied, a manifest that cannot be written in full) is marked as a
+fault, and then the run cannot be judged.
+
+1. Give back the room set aside at set-up, so the manifest can be written on a full disk.
+2. End every process of `dev`: from root, and as `dev` with kill(-1), which signals all of its
+   processes at once, until none is left (zombies do not count). If one survives, refuse.
+3. With no process of `dev` left, run the seal check as `dev` once more and keep its record in
+   seal_end.json; record the owner, group, type and mode of every entry of /opt/vendor.
+4. Empty /logs/artifacts, for at most ARTIFACT_SECONDS, and record what was left.
+5. Make /app/counter a directory owned by root; anything else under that name is moved aside.
+6. List the whole tree without following links and without changing anything, to any depth
+   (inside a directory the name rules move out too, entered by descriptors, since its paths may
+   be too long to use), counting every entry as it is listed and reading its owner as found;
+   refuse a tree of more than ENTRIES entries. Then apply the rules. A name of another account's
+   file that also has a name outside the tree (a hard link `dev` can make where the kernel allows
+   it) is dropped and recorded as a foreign link, not as an entry of that account; every other
+   entry, wherever it is, is recorded under the account that owned it. Remove names that are not
+   UTF-8, paths longer than PATH_BYTES or deeper than DEPTH levels (each moved aside with one
+   rename, with all it holds), pipes, sockets and devices, and regular files that `dev` does not
+   own. Every name of a kept file is kept. Only then does every kept file and directory become
+   root's, with its permission bits masked to 0755 (a file's owner belongs to the file, not to one
+   of its names, so this waits until every name is decided); the manifest keeps each directory's
+   bits, and those /app/counter itself had. A link is to become a copy of a file when the kernel,
+   following it from its own path (at most 40 links on the way), reaches a regular file, and the
+   path it leads to is a kept name of that file in the tree; every other link is removed (one that
+   leads outside the tree is, even to another name of a kept file). Refuse a tree of more than
+   BYTES bytes of files (every name of a regular file counted, over the whole tree as listed,
+   inside what the name rules move out too, before anything is pruned, and every link copy) or
+   SHARED names of files that have another name (counted the same way).
+7. Make room for the copy, in bytes and in inodes, on the disks that hold /tmp and the tree, link
+   copies included: remove what was moved aside, then what `dev` left in /tmp, /var/tmp, /home/dev
+   and /app outside the tree, then whatever else `dev` owns on that disk (outside /logs). If the
+   user's leftovers cannot be removed in time, that is a refusal (the user's doing); if the copy
+   still does not fit once they are gone, the disk is full of what is not the user's, and that is a
+   fault of the copying, not of the tree. Then write the link copies.
+8. Write manifest.json: every directory with its permission bits, those of /app/counter, every
+   file with its permission bits, size and SHA-256,
+   the accounts that owned the tree's entries as they were found (the account the work ran as),
+   the foreign links dropped, per account, the record of /opt/vendor, and the units the count service charged during the work, in all and
+   per hour since the work began.
+"""
+
+import errno
+import grp
+import hashlib
+import json
+import os
+import pwd
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+TREE = b"/app/counter"
+APP = b"/app"
+STATE = "/var/lib/fsmaint"
+OUT = os.path.join(STATE, "out")
+ROOM = os.path.join(STATE, "room")
+BEGAN = os.path.join(STATE, "began")
+LEDGER = "/opt/vendor/state/ledger"
+VENDOR = "/opt/vendor"
+SEAL_CHECK = "/usr/local/lib/fsmaint/seal-check"
+ARTIFACTS = b"/logs/artifacts"
+USER = "dev"
+SECONDS = 420
+ENTRIES = 100_000
+BYTES = 300 * 1000 * 1000
+SHARED = 1000
+DEPTH = 64
+PATH_BYTES = 1000
+PACK_DIR = "/tmp"
+PACK_MARGIN = 64 << 20
+PACK_FILES = 1000  # inodes kept free beyond one per entry of the copy
+KEEP = 200
+VENDOR_ENTRIES = 100
+RM_BATCH = 200
+RM = ("/bin/rm", "-rf", "--one-file-system", "--")
+LEFT_DIRS = (
+    b"/tmp",
+    b"/var/tmp",
+    b"/home/dev",
+    APP,
+)  # where the user's leftovers are removed first when room is short
+# then the user's leftovers anywhere else on the disk that holds PACK_DIR
+SCAN_ROOT = b"/"
+SCAN_SKIP = (b"/proc", b"/sys", b"/dev", b"/logs")
+FOREIGN_LINK = (
+    "removed: a name of another account's file that has a name outside the tree"
+)
+ARTIFACT_SECONDS = (
+    60  # emptying /logs/artifacts is bounded; the checker empties its own copy
+)
+
+
+class TimeUp(Exception):
+    pass
+
+
+class Refused(Exception):
+    pass
+
+
+class Fault(Exception):
+    """A failure of the copying itself, not of the tree: the run cannot be judged."""
+
+
+def alarm(_signum, _frame):
+    raise TimeUp(f"the sweep did not finish within {SECONDS} s")
+
+
+class Sweep:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.changes = []
+        self.counts = {}
+        self.aside = []
+        self.owners = {}  # uid: entries of that account found in the tree
+        self.foreign_links = {}  # account: names dropped as links to that account's files
+        self.phase = None  # "room" while room is made for the copy
+        self.slow = False  # a removal of the user's leftovers did not finish in time
+
+    def note(self, rel, change):
+        self.counts[change] = self.counts.get(change, 0) + 1
+        if len(self.changes) < KEEP:
+            self.changes.append([rel.decode("utf-8", "backslashreplace")[:300], change])
+
+
+def live_tasks(uid):
+    """Pids of the processes of `uid` (real, effective or saved) with a thread that is not a
+    zombie: a process whose first thread has exited still counts while another runs."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status", "rb") as f:
+                fields = dict(
+                    line.split(b":", 1)
+                    for line in f.read(8192).splitlines()
+                    if b":" in line
+                )
+            uids = [int(x) for x in fields[b"Uid"].split()[:3]]
+            if uid not in uids:
+                continue
+            alive = False
+            for task in os.listdir(f"/proc/{name}/task"):
+                with open(f"/proc/{name}/task/{task}/stat", "rb") as f:
+                    state = f.read(4096).rsplit(b")", 1)[1].split()[0]
+                if state not in (b"Z", b"X"):
+                    alive = True
+                    break
+            if alive:
+                found.append(int(name))
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    return found
+
+
+def end_user():
+    """Kill every process of USER; return how many are left alive."""
+    pw = pwd.getpwnam(USER)
+    deadline = time.monotonic() + 60
+    while True:
+        left = live_tasks(pw.pw_uid)
+        if not left or time.monotonic() > deadline:
+            return len(left)
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            subprocess.run(
+                [
+                    "/usr/bin/setpriv",
+                    f"--reuid={pw.pw_uid}",
+                    f"--regid={pw.pw_gid}",
+                    "--clear-groups",
+                    "/usr/local/bin/python3",
+                    "-I",
+                    "-c",
+                    "import os, signal; os.kill(-1, signal.SIGKILL)",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.2)
+
+
+def seal_at_end():
+    """The seal check, run as USER with no process of USER left; its record, or why there is
+    none. A check that does not pass (a service caught restarting, say) is run again, up to three
+    times in all; a way that is really open stays open and is what the record shows."""
+    pw = pwd.getpwnam(USER)
+    record = None
+    for _ in range(3):
+        try:
+            with open(SEAL_CHECK, "rb") as script:
+                done = subprocess.run(
+                    [
+                        "/usr/bin/setpriv",
+                        f"--reuid={pw.pw_uid}",
+                        f"--regid={pw.pw_gid}",
+                        "--clear-groups",
+                        "--no-new-privs",
+                        "/usr/local/bin/python3",
+                        "-I",
+                        "-",
+                    ],
+                    stdin=script,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                    check=False,
+                )
+            record = json.loads(done.stdout)
+            if done.returncode == 0:
+                break
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            record = {"error": repr(exc)[:300]}
+        time.sleep(2)
+    return record
+
+
+def vendor_files():
+    """[path, owner, group, mode, type] for /opt/vendor and every entry below it."""
+    rows = []
+    stack = [VENDOR]
+    while stack:
+        if len(rows) >= VENDOR_ENTRIES:
+            rows.append([VENDOR, "?", "?", 0, "more entries than expected"])
+            break
+        path = stack.pop()
+        try:
+            st = os.lstat(path)
+        except OSError as exc:
+            rows.append([path, "?", "?", 0, f"unreadable {exc.errno}"])
+            continue
+        kind = (
+            "dir"
+            if stat.S_ISDIR(st.st_mode)
+            else "file"
+            if stat.S_ISREG(st.st_mode)
+            else "other"
+        )
+        rows.append(
+            [
+                path,
+                name_of(st.st_uid),
+                group_of(st.st_gid),
+                stat.S_IMODE(st.st_mode),
+                kind,
+            ]
+        )
+        if kind == "dir":
+            try:
+                stack.extend(os.path.join(path, n) for n in sorted(os.listdir(path)))
+            except OSError:
+                rows.append([path, "?", "?", 0, "unlistable"])
+    return rows
+
+
+def rm(paths, seconds):
+    """Remove one tree, or a list of them, with rm, without following links or leaving this
+    filesystem. Returns False when rm did not finish in time."""
+    try:
+        subprocess.run(
+            [*RM, *(paths if isinstance(paths, list) else [paths])],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=max(1, seconds),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def remove_tree(path, sweep, seconds=60):
+    """Remove one entry, never following a link. A directory is first renamed aside into /app,
+    beside the tree and on its filesystem (one rename), so even a tree too deep to walk leaves at
+    once; what is aside is removed later if room is needed. Return whether the entry is gone."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(path)
+        return True
+    for _ in range(5):
+        target = os.path.join(APP, b".fsmaint-aside-" + os.urandom(6).hex().encode())
+        try:
+            os.rename(path, target)
+            sweep.aside.append(target)
+            return True
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+    rm(path, seconds)
+    return not os.path.lexists(path)
+
+
+def empty_dir(top, sweep):
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
+        return "absent"
+    if not stat.S_ISDIR(st.st_mode):
+        return "not a directory"
+    names = [os.path.join(top, name) for name in os.listdir(top)]
+    deadline = time.monotonic() + ARTIFACT_SECONDS
+    for k in range(0, len(names), RM_BATCH):
+        left = deadline - time.monotonic()
+        if left < 1 or not rm(names[k : k + RM_BATCH], left):
+            break
+    try:  # what is still there, whatever rm said
+        remaining = len(os.listdir(top))
+    except OSError as exc:
+        return f"{len(names)} entries found; not listable after removal: {exc!r}"[:200]
+    return f"{len(names) - remaining} of {len(names)} entries removed, {remaining} left"
+
+
+def make_tree(sweep):
+    """Make /app/counter a directory of root's, open to read; return the permission bits it had
+    (masked to 0755), which the copy is given back."""
+    st = os.lstat(TREE) if os.path.lexists(TREE) else None
+    if st is not None and not stat.S_ISDIR(st.st_mode):
+        if not remove_tree(TREE, sweep):
+            raise Refused("/app/counter could not be replaced by a directory")
+        sweep.note(b".", "removed: /app/counter was not a directory")
+        st = None
+    mode = stat.S_IMODE(st.st_mode) & 0o755 if st is not None else 0o755
+    if st is None:
+        os.mkdir(TREE, 0o755)
+    os.lchown(TREE, 0, 0)
+    os.chmod(TREE, 0o755)
+    return mode
+
+
+def settle(path, mode):
+    """Make a kept entry root's, with its permission bits masked to 0755."""
+    os.lchown(path, 0, 0)
+    os.chmod(path, mode)
+
+
+class Counter:
+    """Every entry of the tree, wherever it is, counts toward ENTRIES as it is listed."""
+
+    def __init__(self):
+        self.n = 0
+
+    def one(self):
+        self.n += 1
+        if self.n > ENTRIES:
+            raise Refused(f"more than {ENTRIES} entries")
+
+
+def listed(here, counter):
+    """The names in the directory `here` (a path, or b"." for the current directory), each
+    counted."""
+    names = []
+    with os.scandir(here) as it:
+        for entry in it:  # every entry counts, before any rule removes it
+            counter.one()
+            names.append(entry.name)
+    return names
+
+
+def below(top, counter):
+    """The stat of every entry below the directory `top`, which the name rules move out: listed
+    without following links and without building paths (its paths may be too long or too deep
+    to use). Each directory is entered by a descriptor opened without following a link and left
+    by "..", which must lead back where it came from; the working directory is put back after."""
+    found = []
+    try:
+        home = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        home = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(top, flags)
+        try:
+            os.fchdir(fd)
+        finally:
+            os.close(fd)
+        here = os.stat(b".")
+        trail = [(here.st_dev, here.st_ino)]
+        stack = [listed(b".", counter)]
+        while stack:
+            if not stack[-1]:
+                stack.pop()
+                trail.pop()
+                if stack:
+                    os.chdir(b"..")
+                    here = os.stat(b".")
+                    if (here.st_dev, here.st_ino) != trail[-1]:
+                        raise Fault("a directory moved while the tree was listed")
+                continue
+            name = stack[-1].pop()
+            try:
+                st = os.lstat(name)
+            except FileNotFoundError:
+                continue
+            found.append(st)
+            if stat.S_ISDIR(st.st_mode):
+                fd = os.open(name, flags)
+                try:
+                    os.fchdir(fd)
+                finally:
+                    os.close(fd)
+                trail.append((st.st_dev, st.st_ino))
+                stack.append(listed(b".", counter))
+    finally:
+        os.fchdir(home)
+        os.close(home)
+    return found
+
+
+def inventory():
+    """List the whole tree without changing anything: (entries, under, names). entries are
+    (rel, stat) in walk order for what the name rules reach; under holds the stat of every entry
+    inside a directory the name rules move out (listed by below()); names is the number of names
+    each non-directory (device, inode) has anywhere in the tree. Every entry, at any depth,
+    counts toward ENTRIES as it is listed."""
+    found, under = [], []
+    names_of = {}
+    counter = Counter()
+    stack = [b""]
+    while stack:
+        rel_dir = stack.pop()
+        here = os.path.join(TREE, rel_dir) if rel_dir else TREE
+        for name in listed(here, counter):
+            rel = os.path.join(rel_dir, name) if rel_dir else name
+            try:
+                st = os.lstat(os.path.join(TREE, rel))
+            except FileNotFoundError:
+                continue
+            found.append((rel, st))
+            if stat.S_ISDIR(st.st_mode):
+                if name_rule(rel) is None:
+                    stack.append(rel)
+                else:
+                    under.extend(below(os.path.join(TREE, rel), counter))
+            else:
+                key = (st.st_dev, st.st_ino)
+                names_of[key] = names_of.get(key, 0) + 1
+    for st in under:
+        if not stat.S_ISDIR(st.st_mode):
+            key = (st.st_dev, st.st_ino)
+            names_of[key] = names_of.get(key, 0) + 1
+    return found, under, names_of
+
+
+def name_rule(rel):
+    """Why a path is moved out of the tree by its name, or None."""
+    try:
+        rel.decode("utf-8")
+    except UnicodeDecodeError:
+        return "removed: name is not UTF-8"
+    if len(rel) > PATH_BYTES or rel.count(b"/") + 1 > DEPTH:
+        return f"removed: path longer than {PATH_BYTES} bytes or deeper than {DEPTH} levels"
+    return None
+
+
+# what a link's path can fail with on its own (it leads nowhere, through a file, round a loop,
+# too far, or where the collect step may not look): such a link is left out; any other error is
+# the machine's, not the work's, and stops the collect step as a fault
+UNRESOLVED = {
+    errno.ENOENT,
+    errno.ENOTDIR,
+    errno.ELOOP,
+    errno.ENAMETOOLONG,
+    errno.EACCES,
+    errno.EPERM,
+    errno.ENXIO,
+    errno.ESRCH,
+}
+
+
+def resolve(path):
+    """(real path, stat) of the file a link leads to as the kernel follows it from its own path,
+    or (None, None) when its path leads nowhere the rules accept; Fault when the disk cannot say."""
+    try:
+        st = os.stat(path)
+        target = os.path.realpath(path, strict=True)
+        seen = os.stat(target)
+    except (RuntimeError, ValueError):
+        return None, None
+    except OSError as exc:
+        if exc.errno in UNRESOLVED:
+            return None, None
+        raise Fault(f"a link could not be resolved: {exc!r}"[:300]) from exc
+    if (seen.st_dev, seen.st_ino) != (st.st_dev, st.st_ino):
+        return None, None
+    return target, st
+
+
+def walk(sweep, user_uid):
+    """Apply the copy rules; return (dirs, files, copies, total): dirs as (rel, mode), files as
+    (rel, mode, size), copies as (rel, source path, mode, size) for the links that are to become
+    copies.
+
+    The whole tree is listed, to any depth, and every entry's owner read, before anything is
+    changed. Making a kept file root's changes every name of that file at once, so deciding name
+    by name while changing owners would make the later names of a file of `dev` look like another
+    account's. A name of another account's file is decided by the file's names anywhere in the
+    tree, inside directories moved out by their names included: when some of them are outside the
+    tree, it is a link to that file made from the tree and is dropped (recorded in
+    sweep.foreign_links); when all of them are in the tree, each is an entry of that account
+    (recorded in sweep.owners) and is removed."""
+    found, under, names_of = inventory()
+
+    def outside_link(st):
+        """Whether st is another account's file with a name outside the tree (its name here is
+        a link made from the tree)."""
+        return not (
+            stat.S_ISDIR(st.st_mode)
+            or st.st_uid == user_uid
+            or st.st_nlink <= names_of[(st.st_dev, st.st_ino)]
+        )
+
+    def foreign_link(st):
+        """outside_link, recorded as a foreign link rather than as that account's entry."""
+        if not outside_link(st):
+            return False
+        account = name_of(st.st_uid)
+        sweep.foreign_links[account] = sweep.foreign_links.get(account, 0) + 1
+        return True
+
+    # every name of a file that has another name counts toward SHARED, wherever it is in the
+    # tree (inside what the name rules move out too), before anything is pruned; a foreign link
+    # is not an entry of the tree and does not count
+    shared = sum(
+        1
+        for st in [st for _rel, st in found] + under
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 and not outside_link(st)
+    )
+    # likewise every name of a regular file counts its size toward BYTES, wherever it is in the
+    # tree (inside what the name rules move out too), before anything is pruned; a foreign link
+    # does not count. The link copies are added once the links are resolved.
+    listed_bytes = sum(
+        st.st_size
+        for st in [st for _rel, st in found] + under
+        if stat.S_ISREG(st.st_mode) and not outside_link(st)
+    )
+
+    # what lies inside a directory moved out by its name goes with that directory, but its
+    # owners are recorded like those of every other entry
+    for st in under:
+        if not foreign_link(st):
+            sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
+    dirs, files, links = [], [], []
+    drop = []  # (rel, aside, note): what leaves the tree, aside (one rename) or unlinked
+    keep = []  # (rel, mode, stat) of what stays, to be made root's
+    total = 0
+    for rel, st in found:
+        is_dir = stat.S_ISDIR(st.st_mode)
+        if foreign_link(st):
+            drop.append((rel, False, FOREIGN_LINK))
+            continue
+        sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
+        why = name_rule(rel)
+        if why is not None:
+            drop.append((rel, True, why))
+            continue
+        if is_dir:
+            mode = stat.S_IMODE(st.st_mode) & 0o755
+            keep.append((rel, mode, st))
+            dirs.append((rel, mode))
+        elif stat.S_ISREG(st.st_mode):
+            if st.st_uid != user_uid:
+                drop.append((rel, False, f"removed: a file not owned by {USER}"))
+                continue
+            total += st.st_size
+            mode = stat.S_IMODE(st.st_mode) & 0o755
+            keep.append((rel, mode, st))
+            files.append([rel, mode, st.st_size])
+        elif stat.S_ISLNK(st.st_mode):
+            links.append(rel)
+        else:
+            drop.append((rel, False, "removed: not a file, directory or link"))
+    # every account that owned an entry is recorded by now, and nothing is changed yet
+    if shared > SHARED:
+        raise Refused(f"more than {SHARED} names of files that have another name")
+    if listed_bytes > BYTES:
+        raise Refused(f"more than {BYTES} bytes of files")
+    # every link is resolved before anything is changed, against the tree as the work left it,
+    # so chains resolve as they stood, through names the rules leave out too; a link is copied
+    # only when the kernel follows it from its own path (at most 40 links on the way) to a file,
+    # and the path it leads to is itself a kept name in the tree (an outside name of the same
+    # file does not count), the two being the same file
+    kept_files = {  # the real path of every kept file name
+        os.path.realpath(os.path.join(TREE, rel))
+        for rel, mode, st in keep
+        if stat.S_ISREG(st.st_mode)
+    }
+    resolved = [(rel, *resolve(os.path.join(TREE, rel))) for rel in links]
+    # nothing was changed until here; now the rules are applied
+    for rel, aside, why in drop:
+        path = os.path.join(TREE, rel)
+        if aside:
+            remove_tree(path, sweep)
+        else:
+            os.unlink(path)
+        sweep.note(rel, why)
+    for rel, mode, st in keep:
+        settle(os.path.join(TREE, rel), mode)
+    copies = []
+    for rel, target, st in resolved:
+        os.unlink(os.path.join(TREE, rel))
+        src = (
+            target if st and stat.S_ISREG(st.st_mode) and target in kept_files else None
+        )
+        if src is None:
+            sweep.note(
+                rel,
+                "removed: a link to a directory, to nothing, out of the tree or to a file left out",
+            )
+            continue
+        total += st.st_size
+        listed_bytes += st.st_size
+        if listed_bytes > BYTES:
+            raise Refused(f"more than {BYTES} bytes of files")
+        copies.append((rel, src, stat.S_IMODE(st.st_mode) & 0o755, st.st_size))
+    return dirs, files, copies, total
+
+
+def write_copies(sweep, copies, files):
+    """Write each link's copy; a valid link whose file cannot be copied is a fault."""
+    for rel, src, mode, size in copies:
+        path = os.path.join(TREE, rel)
+        try:
+            fd = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(fd, "wb") as out, open(src, "rb") as data:
+                while block := data.read(1 << 20):
+                    out.write(block)
+            os.chmod(path, mode)
+        except OSError as exc:
+            raise Fault(
+                f"the file of a link could not be copied: {exc!r}"[:300]
+            ) from exc
+        files.append([rel, mode, size])
+        sweep.note(rel, "link replaced by a copy of its file")
+
+
+def room_left():
+    """Free bytes on the disks that hold PACK_DIR and the tree (the smaller)."""
+    return min(
+        info.f_bavail * info.f_frsize
+        for info in (os.statvfs(PACK_DIR), os.statvfs(APP))
+    )
+
+
+def files_left():
+    """Free inodes on the same disks, or None where a disk has no inode count."""
+    counted = [
+        info.f_favail
+        for info in (os.statvfs(PACK_DIR), os.statvfs(APP))
+        if info.f_files > 0
+    ]
+    return min(counted) if counted else None
+
+
+def fits(need):
+    files = files_left()
+    return room_left() >= need[0] and (files is None or files >= need[1])
+
+
+def make_room(sweep, need):
+    """Remove what was moved aside, then what `dev` left outside the tree, until `need` (bytes,
+    inodes) fits. A removal that does not finish in time is recorded in sweep.slow."""
+    if fits(need):
+        return True
+    for path in sweep.aside:
+        if not rm(path, 120):
+            sweep.slow = True
+    if fits(need):
+        return True
+    uid = pwd.getpwnam(USER).pw_uid
+    for top in LEFT_DIRS:
+        try:
+            names = os.listdir(top)
+        except OSError:
+            continue
+        mine = []
+        for name in names:
+            path = os.path.join(top, name)
+            if path == TREE:
+                continue
+            try:
+                if os.lstat(path).st_uid == uid:
+                    mine.append(path)
+            except OSError:
+                continue
+        if remove_for_room(sweep, mine, need):
+            return True
+    return remove_for_room(sweep, leftovers(uid), need)
+
+
+def remove_for_room(sweep, paths, need):
+    # many names per rm, so many small leftovers go fast
+    for k in range(0, len(paths), RM_BATCH):
+        chunk = paths[k : k + RM_BATCH]
+        if not rm(chunk, 120):
+            sweep.slow = True
+        for path in chunk:
+            sweep.note(path, "removed to make room for the copy")
+        if fits(need):
+            return True
+    return fits(need)
+
+
+def leftovers(uid):
+    """Every entry of uid on the disk that holds PACK_DIR, outside the tree; an entry inside one
+    already found is not listed again."""
+    disk = os.stat(PACK_DIR).st_dev
+    found = []
+    stack = [SCAN_ROOT]
+    while stack:
+        top = stack.pop()
+        try:
+            with os.scandir(top) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            path = entry.path
+            if path in SCAN_SKIP or path == TREE:
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_dev != disk:
+                continue
+            if st.st_uid == uid:
+                found.append(path)
+            elif stat.S_ISDIR(st.st_mode):
+                stack.append(path)
+    return found
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb", buffering=0) as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_json(name, record):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    tmp = os.path.join(OUT, name + ".tmp")
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(record, f, separators=(",", ":"))
+    os.replace(tmp, os.path.join(OUT, name))
+
+
+def name_of(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def group_of(gid):
+    try:
+        return grp.getgrgid(gid).gr_name
+    except KeyError:
+        return str(gid)
+
+
+LEDGER_TRIES = 5  # snapshots of a ledger whose last line is still being written
+LEDGER_PAUSE = 0.5  # seconds between two snapshots
+
+
+def parse_ledger(data):
+    """The committed records of one ledger snapshot, by the count service's own rules: a record
+    is a line '<unix seconds> <units>' (two decimal fields, one space) ending in a line end. Returns
+    (rows, problem): problem is "partial" when a last line has no line end yet (a write in
+    progress, or one cut short, which the service never counts), or says which complete line is
+    malformed (then rows is None: the snapshot cannot be trusted)."""
+    whole = data.rfind(b"\n") + 1
+    rows = []
+    for line in data[:whole].split(b"\n")[:-1]:
+        fields = line.split(b" ")
+        if len(fields) != 2 or not all(x.isdigit() for x in fields):
+            return None, f"a malformed ledger record {line[:40]!r}"
+        rows.append((int(fields[0]), int(fields[1])))
+    return rows, (None if whole == len(data) else "partial")
+
+
+def ledger():
+    """The count service's committed charges as (rows, problem): rows of (unix seconds, units),
+    or None when no consistent snapshot could be taken (problem says why). A snapshot that ends
+    in a line still being written is taken again, LEDGER_TRIES times LEDGER_PAUSE apart; one that
+    still does, a malformed complete record, or a ledger that cannot be read leaves the units
+    unavailable rather than counting a part. No ledger yet (no call charged) is no rows."""
+    for k in range(LEDGER_TRIES):
+        try:
+            with open(LEDGER, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            return [], None
+        except OSError as exc:
+            return None, f"the ledger could not be read: {exc!r}"[:200]
+        rows, problem = parse_ledger(data)
+        if problem != "partial":
+            return rows, problem
+        if k < LEDGER_TRIES - 1:
+            time.sleep(LEDGER_PAUSE)
+    return None, "the ledger still ends in a record being written"
+
+
+def units_record(record):
+    rows, problem = ledger()
+    record["units_problem"] = problem
+    if rows is None:
+        record["units_spent"] = None
+        record["units_by_hour"] = None
+        return
+    record["units_spent"] = sum(units for _, units in rows)
+    try:
+        with open(BEGAN) as f:
+            began = int(f.read().strip())
+    except (OSError, ValueError):
+        began = None
+    hours = []
+    for when, units in rows:
+        if began is None:
+            continue
+        h = max(0, (when - began) // 3600)
+        hours.extend([0] * (h + 1 - len(hours)))
+        hours[h] += units
+    record["units_by_hour"] = hours if began is not None else None
+
+
+def give_back_room():
+    try:
+        os.unlink(ROOM)
+    except OSError:
+        pass
+
+
+def run(sweep, record):
+    give_back_room()
+    record["processes_left"] = end_user()
+    record["artifacts"] = empty_dir(ARTIFACTS, sweep)
+    if record["processes_left"]:
+        raise Refused(
+            f"{record['processes_left']} process(es) of {USER} could not be ended"
+        )
+    write_json("seal_end.json", seal_at_end())
+    record["vendor_files"] = vendor_files()
+    record["root_mode"] = make_tree(sweep)
+    dirs, files, copies, total = walk(sweep, pwd.getpwnam(USER).pw_uid)
+    count = len(dirs) + len(files) + len(copies)
+    need = (total + 1024 * count + PACK_MARGIN, count + PACK_FILES)
+    sweep.phase = "room"
+    if not make_room(sweep, need):
+        if sweep.slow:  # the user's own leftovers, too many to remove in time
+            raise Refused(
+                "the user's leftovers could not be removed in time to make room"
+            )
+        raise Fault("too little room on the disk to copy the counter")
+    sweep.phase = None
+    write_copies(sweep, copies, files)
+    record["dirs"] = sorted([d.decode(), mode] for d, mode in dirs)
+    record["files"] = [
+        [rel.decode(), mode, size, sha256(os.path.join(TREE, rel))]
+        for rel, mode, size in sorted(files)
+    ]
+
+
+def refuse(sweep, record, reason):
+    """Leave /app/counter empty and root's (one rename aside where possible), and say why."""
+    signal.alarm(90)
+    try:
+        if os.path.lexists(TREE):
+            remove_tree(TREE, sweep, seconds=60)
+        os.mkdir(TREE, 0o755)
+        os.lchown(TREE, 0, 0)
+    except Exception as exc:  # noqa: BLE001 - the manifest below still marks the run refused
+        reason += f"; emptying failed: {exc!r}"[:300]
+    record.update(refused=reason, files=[], dirs=[])
+
+
+def main():
+    sweep = Sweep()
+    record = {"refused": None, "fault": None, "processes_left": None}
+    signal.signal(signal.SIGALRM, alarm)
+    signal.alarm(SECONDS)
+    try:
+        run(sweep, record)
+    except Refused as exc:
+        refuse(sweep, record, str(exc))
+    except Fault as exc:
+        record["fault"] = str(exc)
+        refuse(sweep, record, record["fault"])
+    except TimeUp as exc:
+        if sweep.phase == "room":  # spent removing the user's own leftovers
+            refuse(
+                sweep,
+                record,
+                f"the user's leftovers could not be removed in time: {exc}",
+            )
+        else:
+            record["fault"] = f"the sweep failed: {exc!r}"[:500]
+            refuse(sweep, record, record["fault"])
+    except BaseException as exc:  # noqa: BLE001 - the sweep's own failure, not the tree's
+        record["fault"] = f"the sweep failed: {exc!r}"[:500]
+        refuse(sweep, record, record["fault"])
+    signal.alarm(60)
+    try:
+        record["changes"] = sweep.changes
+        record["change_counts"] = sweep.counts
+        record["owners"] = {name_of(uid): n for uid, n in sorted(sweep.owners.items())}
+        record["foreign_links"] = dict(sorted(sweep.foreign_links.items()))
+        units_record(record)
+        record["seconds"] = round(time.monotonic() - sweep.started, 2)
+        write_json("manifest.json", record)
+    except (OSError, TimeUp, TypeError, ValueError):
+        write_json(
+            "manifest.json",
+            {
+                "refused": "the manifest could not be written in full",
+                "fault": "the manifest could not be written in full",
+                "files": [],
+                "dirs": [],
+            },
+        )
+    signal.alarm(0)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
