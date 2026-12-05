@@ -5477,7 +5477,8 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
     )
     assert (
         "This machine enforces that: none of the compiler's source code is on it, and its executable can only be run, "
-        "through `goose`; reading, copying or tracing it is refused." in brief
+        "through `goose`; reading or copying it is refused, and `goose` will not start it under a tracer."
+        in brief
     )
     assert "our lawyers require it to be clean-room" in brief
     verify_text = (STEP / "tests" / "verify.py").read_text()
