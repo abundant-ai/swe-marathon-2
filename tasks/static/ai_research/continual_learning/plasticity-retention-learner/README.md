@@ -2273,3 +2273,36 @@ on the new settings; upload as version 15.
 Pending: the author's choice of stream; a multi-seed table of both
 problems on the chosen stream with the standard remedies; then the items
 of the fifty-first entry.
+
+### 2026-12-05 (fifty-third entry)
+
+- The author set the goal: one task definition on a long CIFAR-100 stream,
+  a reference that is an existing published method, then agent trials. The
+  version 15 stream is kept (20 tasks of 5 classes, 500 images and about
+  1,560 batches per task, no kept examples).
+- Two published methods written against the learner contract in
+  `solution/experiments/published.py` and run on the development stream
+  (CPU, one seed; incoming / earlier / score): deep streaming LDA (Hayes
+  and Kanan, 2020) 0.290 / 0.184 / 0.231 with a 300-batch base phase and
+  0.291 / 0.176 / 0.226 with 1,200; UPGD-W (Elsayed and Mahmood, 2024,
+  authors' settings, untuned) 0.762 / 0.000 / 0.000.
+- Reference defaults changed to a half-masked loss without flips after a
+  confirming run: 0.852 / 0.161 / 0.370. The reference is described as
+  what it is: prototype replay (PASS, Zhu et al., 2021) on an extractor
+  frozen after a base phase (FeTrIL, Petit et al., 2023), with a shared
+  full covariance and per-step statistics. Six ablations rerun against the
+  new defaults: no replay 0.000, never frozen 0.000, ReLU without
+  normalisation 0.203, full mask 0.283, no base phase 0.301, no pull 0.358.
+  Earlier result files moved to `experiment/old-results`.
+- `REPORT.md` and `PROGRESS.md` of the solution rewritten from these
+  numbers. `checks/test_package.py` and the resource README's example
+  updated to the version 15 settings. Ruff clean; `prepare.py` staged; all
+  54 local checks pass (527 s).
+- The judge calibration trial had failed before its agent phase with an
+  Oddish error ("Thunder quota admission requires the pinned allocation
+  observer"). Retried.
+- Uploaded as version 15; oracle trial 59 queued.
+
+Pending: oracle result; calibration result and the decision on the judge;
+agent trials (gpt-6.2-sol, deepseek-v4.1-flash) once the oracle passes;
+design sections of this README for version 15; Logfire traces.

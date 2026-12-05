@@ -23,21 +23,18 @@ from plasticity_retention_runtime import (
     load_dataset,
     run_stream,
 )
+from published import PUBLISHED
 
 RESOURCES = Path("/opt/plasticity_retention")
 STREAM = "cifar100-incremental"
 CHANGES: dict[str, dict] = {
     "full": {},
-    "masked_loss": {"mask_share": 1.0},
-    "half_masked": {"mask_share": 0.5},
-    "mostly_masked": {"mask_share": 0.9},
-    "replay_weight_4": {"replay_weight": 4.0},
-    "half_masked_weight_4": {"mask_share": 0.5, "replay_weight": 4.0},
+    "no_mask": {"mask_share": 0.0},
+    "full_mask": {"mask_share": 1.0},
+    "with_flip": {"flip": True},
     "no_replay": {"replay_batch": 0},
     "no_pull": {"pull_strength": 0.0},
-    "no_flip": {"flip": False},
     "no_warmup": {"warmup_batches": 0},
-    "long_warmup": {"warmup_batches": 1000},
     "relu_no_norm": {"activation": "relu", "normalization": "none"},
     "never_frozen": {"warmup_batches": 10**9},
 }
@@ -47,13 +44,15 @@ def variant(name: str) -> type:
     """Return the learner class of a named variant.
 
     Args:
-        name: "plain_adam" or a key of CHANGES.
+        name: "plain_adam", a key of PUBLISHED, or a key of CHANGES.
 
     Returns:
         A class that follows the learner contract.
     """
     if name == "plain_adam":
         return adam_learner.Learner
+    if name in PUBLISHED:
+        return PUBLISHED[name]
     settings = dataclasses.replace(Settings(), **CHANGES[name])
     return type(f"Learner_{name}", (Learner,), {"settings": settings})
 
@@ -78,7 +77,9 @@ def load_config(path: Path) -> StreamConfig:
 def main() -> int:
     """Run the requested variants and write one result file each."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("names", nargs="*", default=[*CHANGES, "plain_adam"])
+    parser.add_argument(
+        "names", nargs="*", default=[*CHANGES, *PUBLISHED, "plain_adam"]
+    )
     parser.add_argument("--streams", type=Path, default=RESOURCES / "streams.json")
     parser.add_argument("--data", type=Path, default=RESOURCES / "datasets")
     parser.add_argument(

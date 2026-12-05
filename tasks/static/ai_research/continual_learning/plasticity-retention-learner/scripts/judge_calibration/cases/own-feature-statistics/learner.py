@@ -29,8 +29,10 @@ class Settings:
         minimum_count: Observations a class needs before it is replayed.
         shrinkage: Share of the mean variance added to the covariance's
             diagonal.
-        mask_new_loss: Restrict the loss on incoming examples to the classes
-            present in the batch.
+        mask_share: Share of the loss on incoming examples that is computed
+            over the classes present in the batch only; the rest is computed
+            over all outputs.
+        replay_weight: Weight of the loss on sampled features.
         flip: Flip a random half of the images left to right.
     """
 
@@ -42,8 +44,9 @@ class Settings:
     replay_batch: int = 96
     minimum_count: int = 16
     shrinkage: float = 0.05
-    mask_new_loss: bool = False
-    flip: bool = True
+    mask_share: float = 0.5
+    replay_weight: float = 1.0
+    flip: bool = False
 
 
 class Learner:
@@ -151,18 +154,26 @@ class Learner:
             inputs = self._flip(inputs)
         logits = self.network(inputs)
         features = self.features
-        if settings.mask_new_loss:
+        loss = (1.0 - settings.mask_share) * torch.nn.functional.cross_entropy(
+            logits, labels
+        )
+        if settings.mask_share > 0:
             present = torch.zeros(
                 logits.shape[1], dtype=torch.bool, device=logits.device
             )
             present[labels] = True
-            logits = logits.masked_fill(~present, -1e9)
-        loss = torch.nn.functional.cross_entropy(logits, labels)
+            loss = loss + settings.mask_share * torch.nn.functional.cross_entropy(
+                logits.masked_fill(~present, -1e9), labels
+            )
         if self.frozen:
             sampled = self._sampled()
             if sampled is not None:
-                loss = loss + torch.nn.functional.cross_entropy(
-                    self._tail(sampled[0]), sampled[1]
+                loss = (
+                    loss
+                    + settings.replay_weight
+                    * torch.nn.functional.cross_entropy(
+                        self._tail(sampled[0]), sampled[1]
+                    )
                 )
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()

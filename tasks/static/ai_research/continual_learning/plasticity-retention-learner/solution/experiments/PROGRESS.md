@@ -1,18 +1,27 @@
 # Progress
 
-- 2026-12-03. Hypothesis: a pull to the initial weights keeps the network
-  able to learn and reservoir replay keeps earlier tasks, and the two can
-  share one loss. Implemented with ReLU and a store of full-size images.
-- 2026-12-04. On the class-incremental stream that learner keeps little:
-  earlier-task accuracy near 0.11. Hypothesis: the store is too small and
-  too unbalanced, and each new task pushes down every earlier class's
-  output. Changes: a class-balanced store at 16×16, 96 replayed images per
-  step, two steps per batch, SiLU with layer normalisation, flips, and a
-  loss on incoming examples restricted to the classes in the batch.
-- 2026-12-04. Ran `ablate.py` (nine variants, one seed, CPU; results in
-  `results/`). Concluded: replay and the masked loss carry the score (0.367
-  full, 0.301 without the mask, 0.138 without replay). The mask costs a
-  third of incoming accuracy. Activation and normalisation matter more than
-  expected (0.308 with ReLU and no normalisation). Not concluded: whether
-  flips help (0.378 without them on this seed), and whether a softer
-  penalty than the mask would keep more incoming accuracy.
+- 2026-12-04. The stream gives about 100 passes over 500 images per task
+  and no example may be kept. Plain Adam with the default network stops
+  learning partway: incoming accuracy by fifths of the stream is 0.75,
+  0.73, 0.27, 0.00, 0.00, and earlier-task accuracy is 0.005.
+- 2026-12-04. Hypothesis: with no stored examples, earlier classes can be
+  rehearsed as feature vectors drawn from per-class Gaussians (PASS), if
+  the features under them stop moving (FeTrIL). Implemented: 300 batches of
+  training for the whole network, then a frozen extractor, accumulated
+  class statistics, and a trained tail of the last hidden layer and the
+  output layer. First run: 0.769 incoming, 0.121 earlier, score 0.305.
+- 2026-12-04. Ablations (one seed, CPU, `results/`). Replay and freezing
+  are each necessary: without either, earlier-task accuracy is 0.000.
+  ReLU without normalisation loses a third of incoming accuracy.
+- 2026-12-04. Tuning. A loss on incoming examples half restricted to the
+  classes in the batch raised the score to 0.351; a full mask and a
+  heavier replay weight lowered it. Flips cost incoming accuracy. Half
+  mask without flips: 0.852 incoming, 0.161 earlier, score 0.370. Adopted
+  as the default; the ablations were rerun against it.
+- 2026-12-04. Two other published methods on the same stream
+  (`published.py`): deep streaming LDA scores 0.231 and 0.226 with a base
+  phase of 300 and 1,200 batches; UPGD-W with its authors' settings scores
+  0.000 because it retains nothing here.
+- Not concluded: whether the pull to the initial weights helps (0.012 on
+  one seed); how much a drift-compensated extractor that keeps training
+  would add; behaviour on other seeds and on GPU timing.

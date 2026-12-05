@@ -44,9 +44,9 @@ class Settings:
     replay_batch: int = 96
     minimum_count: int = 16
     shrinkage: float = 0.05
-    mask_share: float = 0.0
+    mask_share: float = 0.5
     replay_weight: float = 1.0
-    flip: bool = True
+    flip: bool = False
 
 
 class Learner:
