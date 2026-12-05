@@ -43,6 +43,27 @@ All verification and reward details below are plans. None of them has been run.
 - **Open decision:** the wall-clock budget in the instruction. The workload
   section argues for about five agent-days. The brief does not state a limit yet.
 
+## Difficulty scaling (user requirement, 2026-12-05)
+
+The user wants the same task to reward anywhere from hours to days of agent
+effort, with more effort earning more credit. Planned mechanism, not yet built:
+
+- **Instance ladder.** Hidden instances span each family's range, from short
+  delays and mild off-policyness, where a tuned baseline nearly succeeds, to
+  delays of hundreds of steps with heavy distractors, where only a new idea
+  helps. The score is averaged over the whole ladder, so a few hours of work
+  earns credit on the easy end, and the hard end stays open.
+- **Requirement tiers scored separately.** Roughly in order of effort: a
+  correct, safe operator that matches RBIS; a provable gain on long delays;
+  control convergence; then extensions such as function approximation (see the
+  Q1 follow-up proposal). Each tier has its own evidence and its own term.
+- **No ceiling on the measured terms.** Improvement is measured relative to
+  the strongest baseline on a log scale and is capped only near exact Q^π, so
+  extra experimentation keeps paying off.
+- **Validation.** Trials at several wall-clock budgets (for example 2 hours,
+  12 hours, and 3 days) must show reward rising with budget. If the curve
+  flattens early, the ladder is too easy; if it stays near zero, too hard.
+
 ## Task design dimensions
 
 ### Novelty
@@ -321,3 +342,12 @@ so every finding is a source-level design concern.
   snippets were read, so the comparisons are provisional.
 - MLS-Bench is the closest overlap in task shape. The remaining differences are
   the safety theorem and the exact checks.
+
+### 2026-12-05 — difficulty scaling requirement
+
+- The user asked for difficulty that scales from hours to days of agent effort.
+  Added the planned mechanism (instance ladder, separately scored tiers,
+  uncapped relative metrics) and its validation plan: reward should rise
+  across trials at increasing budgets. The user is also reviewing larger
+  traditional-RL proposals (Q1–Q5); P1, the LLM proposal, was dropped at the
+  user's request. Nothing has been built or run.
