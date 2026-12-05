@@ -23,7 +23,9 @@ invalid UTF-8 as surrogate escapes, and a report as text the same way. The repor
 whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
 prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
 its outcome. `goose format --check` writes nothing, as its documentation says: such a run passes only
-if the case's files are as they were when it started (read_only, snapshot).
+if the case's files are as they were when it started (read_only, snapshot). Where the runner
+cannot read those files itself, before or after the run, nothing was seen to change: the case is
+marked "setup", as one whose workspace could not be made, and is not counted as failed.
 
 Where the program runs, the directory it is deployed from belongs to another user, and each file
 and directory in it has the permissions deployed_mode() gives: its own, less group's and others'
@@ -97,9 +99,19 @@ def read_only(case: dict) -> bool:
 
 
 def snapshot(top: Path) -> dict | None:
-    """Every entry under `top`, links not followed: its type and mode, and a file's size and sha256
-    or a link's target; None where the tree cannot be read through."""
-    found = {}
+    """`top` itself and every entry under it, links never followed: its type and mode, and a file's
+    size and sha256 or a link's target. A `top` that is gone, or is no longer a directory, is
+    noted as that and not walked, so a run that removes or replaces its workspace shows as a
+    change. None where what is there cannot be read: the runner's own failure, not a change."""
+    try:
+        info = os.lstat(top)
+    except FileNotFoundError:
+        return {".": ("missing",)}
+    except OSError:
+        return None
+    found = {".": (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode))}
+    if not stat.S_ISDIR(info.st_mode):
+        return found
     try:
         for root, directories, files in os.walk(top, onerror=_raise):
             for name in directories + files:
@@ -428,8 +440,9 @@ def run_case(
     variables and `preexec` replaces `limit` in the child. A case that cannot be set up or started,
     runs past CASE_SEC, prints more than OUTPUT_LIMIT bytes, has a report of more than REPORT_LIMIT
     bytes or passes a limit of `over_limit` has no exit code and an "error" instead. "setup" marks an
-    error that came before anything of the case ran: its workspace could not be made, or, started
-    through `prefix`, the prefix itself could not be started."""
+    error of the runner's own, which says nothing of the program: its workspace could not be made
+    or, for a read-only command, read before or after the run; or, started through `prefix`, the
+    prefix itself could not be started."""
     try:
         prepare(case, owner)
     except OSError as exc:
@@ -443,6 +456,17 @@ def run_case(
         }
     reported = REPORT_OPTION in case["argv"]
     files_before = snapshot(WORKSPACE) if read_only(case) else None
+    if (
+        read_only(case) and files_before is None
+    ):  # the runner's own read, before anything ran
+        return {
+            "exit": None,
+            "stdout": None,
+            "error": "workspace: its files could not be read before the run",
+            "setup": True,
+            "seconds": 0.0,
+            "cpu": 0.0,
+        }
     errors = tempfile.TemporaryFile() if keep_stderr or reported else None  # noqa: SIM115 - The stream stays open for the owning process.
     free = disk_free()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -522,10 +546,19 @@ def run_case(
     }
     if reported:
         done["report"] = found
-    if read_only(case):  # unreadable before or after counts as changed
-        done["files_changed"] = (
-            files_before is None or snapshot(WORKSPACE) != files_before
-        )
+    if read_only(case):
+        files_after = snapshot(WORKSPACE)
+        if (
+            files_after is None
+        ):  # the runner's own read failed: nothing was seen to change
+            return dict(
+                done,
+                exit=None,
+                stdout=None,
+                error="workspace: its files could not be read back after the run",
+                setup=True,
+            )
+        done["files_changed"] = files_after != files_before
     return done
 
 

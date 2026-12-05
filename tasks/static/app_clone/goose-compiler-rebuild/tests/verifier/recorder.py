@@ -1,7 +1,7 @@
 """Record what the original compiler prints for each case, when an image is built.
 
 usage: python3 recorder.py record <program> <cases.json> <outputs.json> [--keep <cases-out.json>]
-                                   [--report <report.json>] [--renumber <prefix>]
+                                   [--report <report.json>] [--renumber <prefix>] [--require-operations]
 
 Each case is first settled (`settle`): where its "record" entry asks, files are replaced by the
 program's own `format -` output, and of the case's variants the first that runs the way its rule
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -67,8 +68,8 @@ FLOOR_SHARE = 0.045  # cases a dispatcher with no compiler passes (free_cases), 
 BCE_FREE_SHARE = 0.05  # --bce-lines cases kept whose report takes no analysis to give (bce_free), at most
 CASE_KEYS = ("id", "kind", "argv", "files", "stdin")  # what a kept case holds
 # Of the cases of each kind ("kind": an operation the brief requires: runs, checks, check and run reports, formatting,
-# the command line), the share the recording must keep, and at least one: else the build fails, rather than grade
-# without that operation.
+# the command line), the share the recording must keep, rounded up, and at least one: else the build fails, rather than
+# grade without that operation.
 RETAIN_SHARE = 0.75
 PERTURBED_ENV = {
     "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4:glibc.malloc.tcache_count=0",
@@ -419,17 +420,122 @@ def select(
 
 def retention(cases: list[dict], kept: list[dict]) -> tuple[dict, list[str]]:
     """For each kind among `cases`, how many were kept of how many; and the kinds that kept fewer
-    than RETAIN_SHARE of their cases, or none."""
+    than RETAIN_SHARE of their cases (rounded up), or none."""
     totals = Counter(case["kind"] for case in cases if case.get("kind"))
     kinds_kept = Counter(case.get("kind") for case in kept)
     short = [
         f"{kind} {kinds_kept[kind]} of {total}"
         for kind, total in sorted(totals.items())
-        if kinds_kept[kind] < max(1, int(RETAIN_SHARE * total))
+        if kinds_kept[kind] < max(1, math.ceil(RETAIN_SHARE * total))
     ]
     return {
         kind: [kinds_kept[kind], total] for kind, total in sorted(totals.items())
     }, short
+
+
+def nontrivial_report(answer: dict) -> bool:
+    """A recorded --bce-lines report with a line that takes analysis (bce_free says it does not)."""
+    return bool(bce_rows(answer.get("report", ""))) and not bce_free(answer)
+
+
+def _ran(case: dict) -> bool:
+    return case["argv"][0] == "run" or case["argv"][0].endswith(".goose")
+
+
+def _present(case: dict) -> bool:
+    """Whether a `format --check` case's target is among its files: `.`, a file, or a directory."""
+    target = case["argv"][-1].rstrip("/")
+    return target == "." or any(
+        name == target or name.startswith(target + "/") for name in case["files"]
+    )
+
+
+# What the brief requires, as a kept case and its recorded answer show it, whatever the case is labelled: the
+# private recording must keep at least one case of each (--require-operations), or the build fails.
+REQUIRED_OPERATIONS = (
+    (
+        "a program run that prints",
+        lambda case, answer: (
+            _ran(case)
+            and REPORT_OPTION not in case["argv"]
+            and answer["exit"] == 0
+            and bool(answer["stdout"].strip())
+        ),
+    ),
+    (
+        "a check with JSON diagnostics",
+        lambda case, answer: (
+            case["argv"][0] == "check"
+            and "json" in case["argv"]
+            and answer["stdout"].strip() not in ("", "[]")
+        ),
+    ),
+    (
+        "a check report that takes analysis",
+        lambda case, answer: (
+            case["argv"][0] == "check"
+            and REPORT_OPTION in case["argv"]
+            and nontrivial_report(answer)
+        ),
+    ),
+    (
+        "a run report that takes analysis",
+        lambda case, answer: (
+            _ran(case) and REPORT_OPTION in case["argv"] and nontrivial_report(answer)
+        ),
+    ),
+    (
+        "formatting standard input",
+        lambda case, answer: (
+            case["argv"][0] == "format"
+            and "--check" not in case["argv"]
+            and case.get("stdin") is not None
+        ),
+    ),
+    (
+        "format --check on files that are there",
+        lambda case, answer: (
+            case["argv"][0] == "format" and "--check" in case["argv"] and _present(case)
+        ),
+    ),
+    (
+        "the help",
+        lambda case, answer: "--help" in case["argv"] or case["argv"][:1] == ["help"],
+    ),
+    (
+        "the version",
+        lambda case, answer: (
+            "--version" in case["argv"] or case["argv"][:1] == ["version"]
+        ),
+    ),
+    (
+        "a run of a program with export fn",
+        lambda case, answer: (
+            _ran(case) and any("export fn" in text for text in case["files"].values())
+        ),
+    ),
+    (
+        "an accepted --stack-reserve",
+        lambda case, answer: "--stack-reserve" in case["argv"] and answer["exit"] == 0,
+    ),
+    (
+        "a refused --stack-reserve",
+        lambda case, answer: (
+            "--stack-reserve" in case["argv"]
+            and answer["exit"] != 0
+            and not answer["stdout"]
+        ),
+    ),
+)
+
+
+def operations(kept: list[dict], outputs: dict) -> tuple[dict, list[str]]:
+    """How many kept cases show each of REQUIRED_OPERATIONS, and those none shows."""
+    counts = {
+        name: sum(1 for case in kept if shows(case, outputs[case["id"]]))
+        for name, shows in REQUIRED_OPERATIONS
+    }
+    return counts, [name for name, count in counts.items() if not count]
 
 
 def perturbed_limits() -> None:
@@ -569,6 +675,9 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
                 env=PERTURBED_ENV,
                 preexec=perturbed_limits,
             )
+            if third.get("files_changed"):
+                report["wrote"].append(case["id"])
+                continue
             if outcome(settled, third) != outcome(settled, first):
                 report["perturbed"].append(case["id"])
                 continue
@@ -616,6 +725,12 @@ def main() -> None:
             f"the recording kept too few cases of a required kind (at least {RETAIN_SHARE:.0%} and "
             f"one of each): {', '.join(short)}"
         )
+    if "--require-operations" in sys.argv:
+        report["operations"], missing = operations(kept, outputs)
+        if missing:
+            raise SystemExit(
+                f"the recording kept no case showing: {'; '.join(missing)}"
+            )
     if option("--renumber"):
         renamed = {
             case["id"]: f"{option('--renumber')}{index:05d}"

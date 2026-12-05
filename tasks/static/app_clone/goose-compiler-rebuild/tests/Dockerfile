@@ -12,7 +12,7 @@ RUN mkdir -p /src && tar -xzf /upstream.tar.gz -C /src && rm /upstream.tar.gz \
 COPY verifier/runcases.py verifier/recorder.py verifier/recording.py /record/
 COPY private/cases.json /record/cases.json
 RUN cp /hardening/marker /record/marker \
-    && python3 /record/recorder.py record /opt/goose/goose /record/cases.json /record/expected.json --keep /record/kept.json --report /record/timing.json \
+    && python3 /record/recorder.py record /opt/goose/goose /record/cases.json /record/expected.json --keep /record/kept.json --report /record/timing.json --require-operations \
     && python3 /record/recording.py /record/cases.json /record/kept.json /record/expected.json /record/timing.json /record/recording.json \
        --build /build/build.txt
 

@@ -40,9 +40,11 @@ kernel's report with the sandboxed build's, so it must match line for line. The 
 them into C.
 
 An implementation is of no use to us until it reproduces at least eight different results exactly
-among program runs (`goose run`, or `goose file.goose`), `goose check` and `--bce-lines` reports,
-counting only results that say something: output other than nothing or `[]`, or a `bce-line:`
-report. Below that, nothing else it matches counts.
+among program runs (`goose run`, or `goose file.goose`), `goose check` of programs and
+`--bce-lines` reports, counting only results that say something: output other than nothing or
+`[]`, or a `bce-line:` report. Help, version and other command-line responses, and formatting,
+do not count toward those eight. Below eight, nothing it matches counts; from eight on, every
+exact match counts, those included.
 
 Out of scope, their help text aside: `goose build` and its options (`--shared`), `--cc` wherever it
 appears, writing C (`-o`, `--jit`, `--emit-runtime`, `--header`, `--include`, `--standalone`, the

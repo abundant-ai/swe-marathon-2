@@ -2011,6 +2011,100 @@ def test_v14_grader_fixes_records_screen_read_only_and_retention(
     assert "GATE_DISTINCT = 8" in verify_text and '"bce-run"' in verify_text
 
 
+def test_v15_unreadable_snapshots_retention_ceiling_operations_and_the_third_draw(
+    tmp_path: Path,
+) -> None:
+    """A read-only case whose files the runner cannot read, before or after the run, is a setup
+    fault (never a miss) and nothing of it runs when the first read fails; the 75% floor is rounded
+    up; the required operations are judged from argv and the recorded answer, not labels; the
+    recorder's third, perturbed draw is checked for changed files too; the brief says what does
+    not count toward the eight results."""
+    flag = tmp_path / "ran"
+    program = tmp_path / "goose"
+    program.write_text(
+        f'#!/bin/sh\ncase "$0" in *perturbed*) printf x >> a.goose;; esac\ntouch {flag}\necho a.goose\nexit 1\n'
+    )
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    case = {
+        "id": "P1",
+        "kind": "format",
+        "argv": ["format", "--check", "a.goose"],
+        "files": {"a.goose": "fn  main() {}\n"},
+        "stdin": None,
+    }
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import recorder, runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        case = {case!r}
+        real = runcases.snapshot
+        runcases.snapshot = lambda top: None
+        before = runcases.run_case([{str(program)!r}], case)
+        ran_before = Path({str(flag)!r}).exists()
+        calls = []
+        def second_fails(top):
+            calls.append(1)
+            return real(top) if len(calls) == 1 else None
+        runcases.snapshot = second_fails
+        after = runcases.run_case([{str(program)!r}], case)
+        runcases.snapshot = real
+        kept, outputs, report = recorder.record({str(program)!r}, [case])
+        kinds = [{{"id": f"R{{i}}", "kind": "bce-run"}} for i in range(2)] + [
+            {{"id": f"F{{i}}", "kind": "format"}} for i in range(7)
+        ]
+        floors = [recorder.retention(kinds, kinds[1:])[1], recorder.retention(kinds, kinds[:2] + kinds[4:])[1],
+                  recorder.retention(kinds, kinds[:2] + kinds[3:])[1]]
+        labelled = {{"id": "B1", "kind": "bce-run", "argv": ["check", "main.goose"], "files": {{}}, "stdin": None}}
+        gone = Path({str(tmp_path / "gone")!r})
+        linked = Path({str(tmp_path / "linked")!r})
+        linked.symlink_to("/")
+        roots = [runcases.snapshot(gone), runcases.snapshot(linked)]
+        remover = Path({str(tmp_path / "remover")!r})
+        remover.write_text("#!/bin/sh\\nrm -rf \\"$PWD\\"\\necho a.goose\\nexit 1\\n")
+        remover.chmod(0o755)
+        removed = runcases.run_case([str(remover)], case)
+        print(json.dumps([[before.get("setup"), before.get("exit"), ran_before],
+                          [after.get("setup"), after.get("exit"), after.get("files_changed")],
+                          report["wrote"], kept, floors,
+                          recorder.operations([labelled], {{"B1": {{"exit": 0, "stdout": "", "report": ""}}}})[1],
+                          roots, [removed.get("setup"), removed.get("files_changed")]]))
+    """)
+    )
+    first, second, wrote, kept, floors, missing, roots, removed = out
+    assert first == [True, None, False], (
+        "a failed first read: a setup fault, and nothing ran"
+    )
+    assert second == [True, None, None], (
+        "a failed read back: a setup fault, not a change seen"
+    )
+    assert wrote == ["P1"] and kept == [], (
+        "the perturbed draw rewrote its file: never kept"
+    )
+    assert floors == [["bce-run 1 of 2"], ["format 5 of 7"], []], (
+        "75% rounded up: 2 of 2 and 6 of 7"
+    )
+    assert "a run report that takes analysis" in missing and len(missing) == 11, (
+        "a label alone shows no operation"
+    )
+    assert roots[0] == {".": ["missing"]} and list(roots[1]) == ["."], (
+        "a root that is gone or a link is recorded as such and never walked"
+    )
+    assert removed == [None, True], (
+        "a run that removes its own workspace changed its files: a miss, not a setup fault"
+    )
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    assert (
+        "Help, version and other command-line responses, and formatting, do not count toward those eight"
+        in brief
+    )
+    assert "--require-operations" in (STEP / "tests" / "Dockerfile").read_text()
+
+
 def test_a_report_is_read_from_the_whole_of_standard_error_and_bounded(tmp_path):
     script = textwrap.dedent("""\
         case "$1" in
