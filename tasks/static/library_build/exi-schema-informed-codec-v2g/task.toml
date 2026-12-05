@@ -21,7 +21,7 @@ verification_explanation = "The codec runs once per case in a fresh directory as
 open_internet_justification = "No phase of the task has network access: the work and the checking of the codec have none. Only the two image builds fetch their inputs: system packages, a pinned Rust toolchain image for the working machine, and the ISO 15118-20 schemas as ISO publishes them, each checked against its SHA-256."
 
 [agent]
-timeout_sec = 34560
+timeout_sec = 43200
 network_mode = "no-network"
 user = "dev"
 
