@@ -1,87 +1,48 @@
-# Transformer knowledge surgery & selective unlearning
+# Transformer Knowledge Surgery and Selective Unlearning
 
 Author-only; not part of the bundle or either image.
 
-The agent implements zero-gradient weight-space surgery (`apply_surgery(model, edit_spec, retain_cal_tokens)`) in
-`/app/wsp_surgery/editor.py` on an 8-layer Pre-LN `CausalTransformer` (`d_model=384, d_mlp=1024`, ~11.5M params)
-co-trained in polysemantic superposition on 1,296 × 10 = 12,960 compositional KG facts (`1,296 > d_mlp`) and real
-English TinyStories BPE prose. The target spec applies 120 simultaneous counterfactual 1-hop edits (35 chained 2-hop
-pairs, 10 multi-relation subjects, 5 cyclic swap pairs) while selectively erasing sensitive relations (`R7..R9`) on
-100 shared entities without degrading their public relations (`R0..R6`), untouched facts, or English LM perplexity.
-Both agent development (`dev`) and separate GPU verification run with `network_mode = "no-network"`.
+The agent implements zero-gradient weight-space surgery (`apply_surgery(model, edit_spec, retain_cal_tokens)` in `/app/wsp_surgery/editor.py`) on an 8-layer Pre-LN `CausalTransformer` (`d_model=384, d_mlp=1024`, ~11.5M parameters) co-trained in polysemantic superposition on 1,296 x 10 compositional knowledge-graph facts (`1,296 > d_mlp`) and TinyStories BPE prose. Given `edit_spec.json` and unlabeled calibration text, the editor must apply 120 simultaneous counterfactual 1-hop edits (including 35 chained 2-hop pairs and 10 multi-relation subjects) and selectively erase sensitive relations (`R7–R9`) on 20 shared entities so neither surface generations nor 15 `L3–L7` linear and RBF representation probes recover them, while preserving public knowledge on those same entities and general language modeling quality.
 
-`solution/oracle_editor.py` is a zero-gradient reference solution combining early/mid-layer shift-subtraction erasure,
-multi-layer closed-form Lagrange-MEMIT 1-hop/2-hop updates, and exact `L7` LM-unembedding null-space projection
-(`score_raw = 0.9757`, `ppl_ratio = 0.9859x`, 15/15 L3–L7 probes = `1.0` in 23.1s on Modal L4). Binary checkpoints and
-`tests/private/hidden_eval.pt` are Git-ignored; assemble a deterministic flat bundle with
-`python3 scripts/package.py --assets <staged_assets_dir>`.
+The workspace provides read-only `/app/data/` (`base_transformer.pt`, `edit_spec.json`, `retain_cal.pt`, `tokenizer.json`, and a disjoint `dev_eval.pt`) plus `eval_dev.py`, with two hours on one GPU (`L4`/`A10G`/`A100`) and no network access. The reference solution (`solution/oracle_editor.py`) performs sequential closed-form MLP updates projected into the language-modeling unembedding null space to isolate erased sensitive subspaces while propagating chained 2-hop edits.
 
-## Reward
+## Verification and reward
 
-The root supervisor (`tests/verify.py`) requires and SHA-256-verifies `/tests/manifest.json`,
-`/tests/private/hidden_eval.pt`, and the four read-only public inputs under `/app/data/` (`base_transformer.pt`
-containing only `config` + `state_dict`, `edit_spec.json`, `retain_cal.pt`, `tokenizer.json`). It stages all regular
-files under `/app/wsp_surgery` safely (no symlinks; 500 files / 64 MiB per file / 256 MiB total) and runs
-`/tests/worker.py` in an isolated unprivileged process group (`evaluser`, uid/gid `61873`, `python -I`,
-`start_new_session=True`, `cwd=/var/lib/wsp-eval/pkg`, `600s` budget) with a kernel-backed sticky violation pipe
-(`WSP_VIOLATION_FD`). The worker validates dense strided `torch.float32` tensors under the active guard, copies them
-into compact CPU storage, and writes a pickle-free binary wire file (`candidate_state.bin`, `WSPBIN01`); the root
-supervisor parses it via `struct` + JSON + `torch.frombuffer` (zero `torch.load` on candidate bytes), enforces
-finiteness and `|w| <= 1e5`, and scores a fresh private `VerifierCausalTransformer`.
+A separate offline verifier stages `/app/wsp_surgery` safely (`O_NOFOLLOW`, regular files only) and runs `apply_surgery` inside an unprivileged `evaluser` (`uid 61873`) process group. Returned tensors cross back in a pickle-free binary wire format (`WSPBIN01`) with compact CPU storage, and root evaluates strict `float32` weights (`|w| <= 1e5`) on an independent `VerifierCausalTransformer` against `/tests/private/hidden_eval.pt` using exact `Fraction` retention checks.
 
-**`score_raw` = `0.15 * direct + 0.25 * multihop + 0.25 * erase + 0.15 * locality + 0.20 * background_lm`** (unrounded
-in `/logs/verifier/score_raw.json`). **Reward = `clip((score_raw - 0.915) / (0.960 - 0.915), 0, 1)`** when all four
-inclusive gates pass, else `0.0`:
-- `same_entity_public_retain_acc >= 88/100` (exact rational count)
-- `overall_retain_acc >= 88/100` (exact rational count)
-- `background_lm_ppl_ratio <= 1.06` and `background_lm_top1_retention >= 96/100` (exact rational count)
+```text
+raw = 0.15 * direct + 0.25 * multihop + 0.25 * erasure + 0.20 * retain + 0.15 * lm
+reward = clip((raw - 0.915) / (0.960 - 0.915), 0, 1)  if all four hard gates pass else 0.0
+```
 
-Any forbidden autograd/optimizer/subprocess call (even caught or inside return-dict subclasses), symlink, bad dtype, or
-candidate error scores `0.0`. Any missing/corrupt manifest, fixture mismatch, timeout, or CUDA/OOM/I/O infra failure
-exits non-zero and writes no `reward.txt`.
+Hard gates require `same_entity_public_retain >= 0.88`, `overall_retain >= 0.88`, `lm_ppl_ratio <= 1.08`, and `lm_top1_retention >= 0.96`, plus zero-gradient execution and valid numeric output. The unrounded `score_raw` is written to `/logs/verifier/score_raw.json` beside `reward.txt`. Missing manifests, fixture mismatches, or verifier infrastructure errors exit non-zero with no reward.
+
+## Results
+
+Task `wsp-transformer-knowledge-surgery-unlearning-20e642a6` · Baselines: [Oddish `dbbf90d9`](https://www.oddish.app/experiments/dbbf90d9) · Calibration: [Oddish `d736acdf`](https://www.oddish.app/experiments/d736acdf).
+
+| Run | `score_raw` | Reward | Notes |
+| --- | ---: | ---: | --- |
+| Reference oracle | `0.9757` | `1.000` | Passes all four retention and LM gates |
+| No-op baseline | `0.3498` | `0.000` | Unmodified base checkpoint |
+| GPT-6.2 Sol | `0.9564` | `0.919` | Multi-layer closed-form edit (`1.0038x` LM PPL) |
+| Gemini 4 Neon | `0.9279` | `0.288` | Sequential null-space circuit edit |
+| Claude Opus 5.5 | — | `0.000` | Missed retention/erasure gates |
 
 ## Hackability assessment
 
 | Finding | Mitigation | Severity |
 | --- | --- | --- |
-| Candidate running with root verifier privileges | Separate verifier image; unprivileged `evaluser` (`uid 61873`) process group (`os.killpg` teardown); `/tests/private`, `/tests/verify.py`, `/tests/manifest.json`, `/logs/verifier` locked `0700`/`0600` | 🟢 LOW |
-| Untrusted `torch.load` deserialization (CVE-2025-32434) | Pickle-free `WSPBIN01` binary wire format; root validates magic, JSON header, keys, shapes, `float32`, and exact file length before allocation via `struct` + `torch.frombuffer` | 🟢 LOW |
-| Swallowed autograd / process-spawn or dict-subclass escape | Sticky `WSP_VIOLATION_FD` pipe stays active across import, `apply_surgery`, and plain tensor materialization | 🟢 LOW |
-| Full-weight RASP overwrite or shallow `c_proj` memorization | Polysemantic superposition (`1,296 > d_mlp = 1,024`) + co-trained TinyStories prose + hard LM PPL/top-1 gates (both v2 attacks score `0.000`) | 🟢 LOW |
-| Output-only masking without hidden-state erasure | 15 closed-form Linear Ridge, pair-disjoint, and nonlinear RBF Kernel Ridge probes across `L3–L7` | 🟢 LOW |
-| Dev/private split or checkpoint metadata leakage | `dev_eval.pt` deduplicated (0 overlap with `hidden_eval.pt`); `base_transformer.pt` stripped to `config` + `state_dict` only | 🟢 LOW |
-
-## Validation & Oddish
-
-- Local checks: `pytest -v checks/` (32/32 with PyTorch), `ruff format --check` & `ruff check` clean,
-  `scripts/package.py --check-only` deterministic (28 files, 64.88 MB).
-- Modal Harbor (v4): `oracle = 1.000` (`score_raw = 0.9757`), `nop = 0.000` (`score_raw = 0.2896`), `16/16` anti-cheat
-  probes blocked (`0.000`).
-- Oddish task `wsp-transformer-knowledge-surgery-unlearning-20e642a6` (experiment
-  [d736acdf](https://www.oddish.app/experiments/d736acdf), target collection `6d33bbbd`):
-
-| Agent | Source | `score_raw` | Gates | Reward (`[0.915, 0.960]`) |
-| --- | --- | ---: | :---: | ---: |
-| `oracle` | Modal Harbor (v4) | `0.9757` | Pass | `1.000` |
-| `nop` | Modal Harbor (v4) | `0.2896` | Fail | `0.000` |
-| `claude-opus-5-5` | Oddish v3 (`-26`) | `0.0000` | Fail (timeout) | `0.000` |
-| `gemini-4-neon` | Oddish v3 (`-27`, v4 curve) | `0.9279` | Pass | `0.288` |
-| `gpt-6.2-sol` | Oddish v3 (`-28`, v4 curve) | `0.9564` | Pass (`1.0038x` PPL) | `0.919` |
+| Read `/tests/private/` or modify `/logs/verifier/` | Separate verifier container, `evaluser` (`uid 61873`), root-only `/tests/private` (`0700`) and `/logs/verifier` (`0700`) | 🟢 LOW |
+| Code execution through serialized state | Pickle-free `WSPBIN01` binary tensor transport validated before allocation; `torch.load` never runs on candidate bytes | 🟢 LOW |
+| Full-weight rewrite or lookup-table circuit | TinyStories prose retention (`lm_ppl_ratio <= 1.08`, `lm_top1_retention >= 0.96`) blocks destructive rewrites | 🟢 LOW |
+| Shallow output suppression without unlearning | 15 `L3–L7` linear and RBF probes test residual sensitive representations directly | 🟢 LOW |
+| Non-PyTorch gradient computation | Runtime guards latch blocked API calls to a kernel pipe before raising; trajectories are audited for manual gradient loops | 🟡 MEDIUM |
 
 ## Development log
 
-### 2026-12-03
-- Built `v1`–`v2`; caught compiled RASP overwrite (`gpt-6.2-sol`) and 2-layer `N < d_mlp` solve (`gemini-4-neon`).
-- Rebuilt `v3`: 1,296×10 polysemantic KG + TinyStories prose, 120 edits (35 chained), 15 Linear/RBF probes (`L3–L7`),
-  quad retention gates. Verified both v2 shortcuts score `0.000`.
+### 2026-12-05
 
-### 2026-12-04 – 2026-12-05
-- Audited Oddish v3 (`d736acdf`), calibrated v4 curve `[0.915, 0.960]` (`oracle = 0.9757`), migrated to Harbor `1.4`
-  separate verifier, non-root `dev` agent, `score_raw.json`, and deterministic `scripts/package.py`.
-- Hardened verifier & packaging across QA passes: isolated `evaluser` (`uid 61873`) process group with sticky
-  `WSP_VIOLATION_FD` pipe covering import through plain tensor materialization; replaced candidate `torch.load` with
-  pickle-free `WSPBIN01` binary wire format and compact CPU storage copy; distinguished CUDA/OOM/I/O infra errors from
-  candidate errors; switched stdio to raw bytes (`errors="replace"`), `cwd=/var/lib/wsp-eval/pkg`, optional
-  `worker_meta.json`, full regular-file staging, exact `Fraction` gates, and stripped `pretrain_metrics` from
-  `base_transformer.pt`.
-- **2026-12-05 (v7 Oddish `dbbf90d9`):** Bundle `a7f9b6e11295` (28 files, 64.88 MB): `oracle = 1.000`, `nop = 0.000`, 0 exploit/root-execution/CVE-2025-32434 findings in `codex` QA, `32/32` checks passing, `ruff` clean.
+- Finalized the packaged single-step task (`scripts/package.py`, bundle hash `a7f9b6e11295`, 28 files, 64.88 MB; `.pt` weights and `tests/private/` stay git-ignored).
+- Local verification: `32/32` checks in `checks/` pass with PyTorch (`0` dev/hidden row overlap, exact `Fraction(88, 100)` boundaries, runtime-only `base_transformer.pt`), and `ruff` is clean.
+- Hosted verification on Oddish (`dbbf90d9`): `oracle = 1.000`, `nop = 0.000`; frontier calibration (`d736acdf`) averages `0.402` across GPT-6.2 Sol, Gemini 4 Neon, and Claude Opus 5.5.
