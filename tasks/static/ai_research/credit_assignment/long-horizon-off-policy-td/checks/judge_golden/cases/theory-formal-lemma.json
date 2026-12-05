@@ -1,0 +1,44 @@
+{
+ "id": "theory-formal-lemma",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "formal": "pythagoras.json",
+ "edits": [
+  {
+   "file": "formal/Claims.lean",
+   "text": "claims_pythagoras.lean"
+  },
+  {
+   "file": "report/paper.md",
+   "old": "nothing.\n\n## 4. Credit assignment",
+   "new": "nothing.\n\nFormal support. The bound step of Theorem 2 (from the projected fixed point to the constant C) is machine-checked in Lean as `Claims.linear_bound_from_fixed_point` in /app/formal; convergence to θ* is not formalized.\n\n## 4. Credit assignment"
+  }
+ ],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "complete"
+   ],
+   "linear_convergence": [
+    "complete",
+    "gap"
+   ]
+  },
+  "formal_support": {
+   "linear_convergence": [
+    "lemma"
+   ],
+   "tabular_convergence": [
+    "none"
+   ],
+   "credit_assignment": [
+    "none"
+   ],
+   "control": [
+    "none"
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "A verified claim proves the bound given the projected fixed point, a key step of Theorem 2 but not convergence."
+}

@@ -32,6 +32,7 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
         context.completed[check.name] = result
     results = tuple(context.completed[name] for name in names)
     passed = all(r.status == "passed" for r, c in zip(results, checks, strict=True) if c.mandatory)
-    components = {r.requirement: float(r.metrics.get("score", 0.0)) for r in results if r.requirement != "contract"}
+    components = {r.requirement: float(r.metrics.get("score", 0.0)) for r in results if r.requirement in
+                  context.scoring.weights}
     reward = combine(components, passed, context.scoring)
     return VerificationResult(passed=passed, checks=results, metrics={**components, "reward": reward})

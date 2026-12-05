@@ -21,6 +21,8 @@ PAPER_CHARS = 150_000
 CODE_CHARS = 120_000
 EXPERIMENTS_CHARS = 30_000
 PROGRESS_CHARS = 40_000
+FORMAL_CHARS = 60_000
+SPEC_CHARS = 20_000
 LISTING_FILES = 300
 
 
@@ -179,15 +181,58 @@ def measurements(completed: Mapping[str, CheckResult]) -> str:
     return "\n".join(lines)
 
 
+def formal_summary(completed: Mapping[str, CheckResult]) -> tuple[str, tuple[str, ...]]:
+    """Text describing the Lean check, and the names of verified claims."""
+    result = completed.get("formal")
+    header = ("Lean claims, built against the fixed Spec.lean (definitions of MDP, Policy, bellman, IsQPi, "
+              "wnorm, linear, IsBestFit, excessError, bellmanOpt, IsQStar) and Mathlib v4.36.0.")
+    if result is None or not isinstance(result.details, dict) or "status" not in result.details:
+        return header + "\nNo formal project was checked.", ()
+    details = result.details
+    lines = [header, f"Status: {details['status']}: {result.explanation}"]
+    verified = []
+    for claim in details["claims"]:
+        mark = "verified" if claim["verified"] else f"NOT verified: {claim['reason']}"
+        lines.append(f"- {claim['name']} ({mark}; axioms: {', '.join(claim['axioms']) or 'none'})")
+        lines.append(f"  statement: {claim['statement']}")
+        if claim["verified"]:
+            verified.append(claim["name"])
+    if details.get("spec"):
+        lines += ["", "The fixed Spec.lean the claims were built against:", details["spec"][:SPEC_CHARS]]
+    return "\n".join(lines), tuple(verified)
+
+
+def formal_documents(app: Path) -> list[Document]:
+    """The submission's Lean claim files, within a shared cap."""
+    root = app / "formal"
+    if not root.is_dir() or root.is_symlink():
+        return []
+    claims = root / "Claims"
+    nested = []
+    if claims.is_dir() and not claims.is_symlink():
+        nested = sorted(str(p.relative_to(root)) for p in claims.rglob("*.lean") if not p.is_symlink())
+    docs, budget = [], FORMAL_CHARS
+    for relative in ["Claims.lean", *nested]:
+        if budget <= 0:
+            break
+        doc = read_document(app, f"formal/{relative}", budget)
+        if doc is not None:
+            docs.append(doc)
+            budget -= len(doc.text)
+    return docs
+
+
 def theory_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier | None:
-    """Paper and learner code, or ``None`` when there is no paper."""
+    """Paper, learner code, Lean claims, and the Lean check summary, or ``None`` when there is no paper."""
     paper = read_document(app, "report/paper.md", PAPER_CHARS)
     if paper is None or not paper.text.strip():
         return None
     code, notes = code_documents(app)
     if not code:
         notes.append("td_learner contains no readable Python files")
-    return Dossier((paper, *code), measurements(completed), tuple(notes))
+    summary, _ = formal_summary(completed)
+    formal = Document("formal verification", summary, False, hashlib.sha256(summary.encode()).hexdigest())
+    return Dossier((paper, *code, *formal_documents(app), formal), measurements(completed), tuple(notes))
 
 
 def report_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier | None:

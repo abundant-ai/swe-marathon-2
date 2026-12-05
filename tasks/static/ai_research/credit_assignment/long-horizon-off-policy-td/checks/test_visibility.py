@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VISIBLE = [ROOT / "instruction.md", ROOT / "environment" / "Dockerfile", ROOT / "environment" / "pyproject.toml",
-           *sorted((ROOT / "common" / "credit_lab").rglob("*.py")), ROOT / "common" / "credit_lab" / "README.md"]
+           *sorted((ROOT / "common" / "credit_lab").rglob("*.py")), ROOT / "common" / "credit_lab" / "README.md",
+           *sorted(p for p in (ROOT / "common" / "formal").iterdir() if p.is_file())]
 FORBIDDEN = re.compile(r"judg|jugde|verif|rubric|grader|grading|\bgraded?\b|hidden|ladder|\bscor(e|ed|es|ing)\b|"
                        r"candidate|submission|logfire|pydantic|oddish|harbor", re.IGNORECASE)
 
@@ -26,6 +27,7 @@ def test_agent_image_copies_only_runtime_inputs() -> None:
     dockerfile = (ROOT / "environment" / "Dockerfile").read_text()
     copies = [line for line in dockerfile.splitlines() if line.startswith(("COPY", "ADD"))]
     assert all(not re.search(r"checks|scripts|tests|experiment|verifier|private", line) for line in copies), copies
+    assert any(line.startswith("COPY formal/") for line in copies), copies
     assert "pydantic" not in (ROOT / "environment" / "pyproject.toml").read_text()
 
 

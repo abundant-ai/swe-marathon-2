@@ -28,10 +28,15 @@ ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "checks" / "judge_golden"
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests")]
 
-from verifier.config import load_config  # noqa: E402
-from verifier.judging.client import provenance, run_judge  # noqa: E402
-from verifier.judging.evidence import report_dossier, theory_dossier  # noqa: E402
-from verifier.judging.schemas import ReportAssessment, TheoryAssessment  # noqa: E402
+from verifier.config import load_config
+from verifier.contracts import CheckResult
+from verifier.judging.client import provenance, run_judge
+from verifier.judging.evidence import (
+    formal_summary,
+    report_dossier,
+    theory_dossier,
+)
+from verifier.judging.schemas import ReportAssessment, TheoryAssessment
 
 
 def dataset_digest() -> str:
@@ -52,6 +57,7 @@ def materialize(case: dict[str, Any], dest: Path) -> Path:
     shutil.copytree(GOLDEN / "base" / "app", app)
     for edit in case["edits"]:
         path = app / edit["file"]
+        path.parent.mkdir(parents=True, exist_ok=True)
         if "text" in edit:
             path.write_text((GOLDEN / "texts" / edit["text"]).read_text())
         if "content" in edit:
@@ -71,10 +77,21 @@ def materialize(case: dict[str, Any], dest: Path) -> Path:
     return app
 
 
+def formal_completed(case: dict[str, Any]) -> dict[str, CheckResult]:
+    """The case's fixed Lean check result, as the formal check would record it."""
+    if "formal" not in case:
+        return {}
+    details = json.loads((GOLDEN / "formal" / case["formal"]).read_text())
+    details["spec"] = (ROOT / "common" / "formal" / "Spec.lean").read_text()
+    verified = sum(c["verified"] for c in details["claims"])
+    return {"formal": CheckResult("formal", "passed" if verified else "failed", details.pop("explanation"),
+                                  {"verified": float(verified)}, details)}
+
+
 def dossier_for(case: dict[str, Any], app: Path):
-    """The judge input for a case, with its fixed measurement summary."""
+    """The judge input for a case, with its fixed measurement summary and Lean check result."""
     build = theory_dossier if case["judge"] == "theory" else report_dossier
-    dossier = build(app, {})
+    dossier = build(app, formal_completed(case))
     if dossier is None:
         raise ValueError(f"{case['id']}: no paper")
     measured = (GOLDEN / "measurements" / case["measurements"]).read_text().strip()
@@ -95,6 +112,9 @@ def compare(case: dict[str, Any], answer: dict[str, Any]) -> list[str]:
         for theorem in expected.get("contradicted", []):
             if not ratings[theorem]["contradicted_by_measurements"]:
                 problems.append(f"{theorem}: expected contradicted_by_measurements")
+        for theorem, allowed in expected.get("formal_support", {}).items():
+            if ratings[theorem]["formal_support"] not in allowed:
+                problems.append(f"{theorem}: formal_support {ratings[theorem]['formal_support']} not in {allowed}")
         if "agreement" in expected and answer["agreement"]["rating"] not in expected["agreement"]:
             problems.append(f"agreement: {answer['agreement']['rating']} not in {expected['agreement']}")
         if "bound_stated" in expected and answer["bound"]["stated"] != expected["bound_stated"]:
@@ -141,7 +161,9 @@ def main() -> int:
             schema = TheoryAssessment if case["judge"] == "theory" else ReportAssessment
             from verifier.checks.test_report import validate as report_validate
             from verifier.checks.test_theory import validate as theory_validate
-            validate = theory_validate if case["judge"] == "theory" else report_validate
+            _, verified = formal_summary(formal_completed(case))
+            validate = (lambda a, t, v=verified: theory_validate(a, t, v)) if case["judge"] == "theory" \
+                else report_validate
             for repeat in range(args.repeats):
                 answer = run_judge(case["judge"], dossier, schema, validate, settings,
                                    out_dir / "judgments.jsonl").model_dump(mode="json")

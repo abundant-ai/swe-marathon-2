@@ -1,0 +1,18 @@
+{
+ "status": "checked",
+ "explanation": "1/1 claims verified",
+ "claims": [
+  {
+   "name": "Claims.linear_bound_from_fixed_point",
+   "module": "Claims",
+   "statement": "∀ {S A : Type} [inst : Fintype S] [inst_1 : Fintype A] {k : ℕ} (d : CreditLab.Weighting S A) (Φ : S × A → Fin k → ℝ) (q : CreditLab.QFun S A) (θstar θbar : Fin k → ℝ) (β : ℝ), 0 ≤ β → β < 1 → CreditLab.wnorm d (CreditLab.linear Φ θstar - CreditLab.linear Φ θbar) ≤ β * CreditLab.wnorm d (CreditLab.linear Φ θstar - q) → CreditLab.wnorm d (CreditLab.linear Φ θstar - q) ^ 2 = CreditLab.wnorm d (CreditLab.linear Φ θstar - CreditLab.linear Φ θbar) ^ 2 + CreditLab.wnorm d (CreditLab.linear Φ θbar - q) ^ 2 → CreditLab.wnorm d (CreditLab.linear Φ θstar - q) ≤ √(1 - β ^ 2)⁻¹ * CreditLab.wnorm d (CreditLab.linear Φ θbar - q)",
+   "axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+   ],
+   "verified": true,
+   "reason": "proved with standard axioms"
+  }
+ ]
+}

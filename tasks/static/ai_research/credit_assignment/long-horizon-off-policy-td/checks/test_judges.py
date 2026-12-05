@@ -16,17 +16,24 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests"), str(ROOT / "checks")]
 
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart  # noqa: E402
-from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
-
-from verifier.config import load_config  # noqa: E402
-from verifier.contracts import EvaluationError, VerificationContext  # noqa: E402
-from verifier.checks.test_report import test_report as report_check  # noqa: E402
-from verifier.checks.test_theory import test_theory as theory_check  # noqa: E402
-from verifier.judging.client import run_judge, trace_name  # noqa: E402
-from verifier.judging.evidence import theory_dossier  # noqa: E402
-from verifier.judging.schemas import REPORT_CRITERIA, THEOREMS, TheoryAssessment  # noqa: E402
-from verifier.scoring import theorem_value, theory_score  # noqa: E402
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from verifier.checks.test_report import test_report as report_check
+from verifier.checks.test_theory import test_theory as theory_check
+from verifier.config import load_config
+from verifier.contracts import (
+    CheckResult,
+    EvaluationError,
+    VerificationContext,
+)
+from verifier.judging.client import run_judge, trace_name
+from verifier.judging.evidence import theory_dossier
+from verifier.judging.schemas import (
+    REPORT_CRITERIA,
+    THEOREMS,
+    TheoryAssessment,
+)
+from verifier.scoring import theorem_value, theory_score
 
 SCORING, LIMITS, JUDGE = load_config()
 PAPER = """# A learner
@@ -54,11 +61,13 @@ def make_app(root: Path, paper: str | None = PAPER) -> Path:
     return app
 
 
-def theory_answer(quote: str = "Each coefficient lies in [0, 1]") -> dict:
+def theory_answer(quote: str = "Each coefficient lies in [0, 1]", support: dict | None = None) -> dict:
     cite = {"source": "report/paper.md", "quote": quote}
     code = {"source": "td_learner/rule.py", "quote": "return theta + alpha * delta * trace"}
     theorems = [{"theorem": t, "rating": "complete" if t == "tabular_convergence" else "gap", "statement": "s",
-                 "citations": [cite], "issues": [], "contradicted_by_measurements": False, "explanation": "e"}
+                 "citations": [cite], "issues": [], "formal_support": (support or {}).get(t, ("none", []))[0],
+                 "formal_claims": (support or {}).get(t, ("none", []))[1],
+                 "contradicted_by_measurements": False, "explanation": "e"}
                 for t in THEOREMS]
     return {"theorems": theorems,
             "bound": {"stated": True, "constants_explicit": True, "vacuous": False, "constant_c": "(1+g)/(1-g)",
@@ -78,11 +87,24 @@ def scripted(*answers: dict) -> tuple[FunctionModel, list[int]]:
     return FunctionModel(respond), calls
 
 
-def context(app: Path, out: Path, model: FunctionModel | None) -> VerificationContext:
+def context(app: Path, out: Path, model: FunctionModel | None, completed: dict | None = None) -> VerificationContext:
     out.mkdir(exist_ok=True)
-    return VerificationContext(app=app, library=ROOT / "common", worker=Path("w"), private=Path("p"), output=out,
-                               scratch=out, sandbox_user=None, limits=LIMITS, scoring=SCORING, salt=0,
-                               judge=JUDGE, judge_model=model)
+    ctx = VerificationContext(app=app, library=ROOT / "common", worker=Path("w"), private=Path("p"), output=out,
+                              scratch=out, sandbox_user=None, limits=LIMITS, scoring=SCORING, salt=0,
+                              judge=JUDGE, judge_model=model)
+    ctx.completed.update(completed or {})
+    return ctx
+
+
+LEAN_CLAIM = "theorem tabular_contraction : True := trivial\n"
+
+
+def formal_result(verified: bool = True) -> CheckResult:
+    claim = {"name": "Claims.tabular_contraction", "verified": verified,
+             "reason": "" if verified else "uses sorryAx", "axioms": ["propext"],
+             "statement": "∀ (M : CreditLab.MDP S A), ..."}
+    return CheckResult("formal", "passed", "1 of 1 claims verified", {"verified": int(verified)},
+                       {"status": "checked", "claims": [claim]})
 
 
 def test_theory_score_from_valid_answer(tmp_path: Path) -> None:
@@ -149,6 +171,32 @@ def test_missing_credential_is_an_evaluation_error(tmp_path: Path, monkeypatch: 
         run_judge("theory", dossier, TheoryAssessment, lambda a, t: [], JUDGE, tmp_path / "audit.jsonl")
 
 
+def test_formal_support_lifts_scores_and_is_validated(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    (app / "formal").mkdir()
+    (app / "formal" / "Claims.lean").write_text(LEAN_CLAIM)
+    done = {"formal": formal_result()}
+    dossier = theory_dossier(app, done)
+    assert dossier is not None
+    names = [d.path for d in dossier.documents]
+    assert "formal/Claims.lean" in names and "formal verification" in names
+    support = {"credit_assignment": ("lemma", ["Claims.tabular_contraction"]),
+               "control": ("full", ["Claims.tabular_contraction"])}
+    bogus = {"control": ("full", ["Claims.not_a_claim"])}
+    model, calls = scripted(theory_answer(support=bogus), theory_answer(support=support))
+    result = theory_check(context(app, tmp_path / "out", model, done))
+    assert calls[0] == 2
+    expected = 0.20 * 1.0 + 0.35 * 0.4 + 0.25 * SCORING.formal_lemma_floor + 0.20 * 1.0
+    assert result.metrics["score"] == pytest.approx(expected)
+
+
+def test_unverified_claims_cannot_be_cited(tmp_path: Path) -> None:
+    support = {"control": ("full", ["Claims.tabular_contraction"])}
+    model, _ = scripted(theory_answer(support=support))
+    with pytest.raises(EvaluationError):
+        theory_check(context(make_app(tmp_path), tmp_path / "out", model, {"formal": formal_result(False)}))
+
+
 def test_scoring_caps() -> None:
     assert theorem_value("complete", False, "linear_convergence", bound_ok=False) == pytest.approx(0.4)
     assert theorem_value("complete", True, "tabular_convergence", bound_ok=True) == 0.0
@@ -156,6 +204,10 @@ def test_scoring_caps() -> None:
     assert theory_score(full, "matches") == pytest.approx(1.0)
     assert theory_score(full, "partial") == pytest.approx(0.5)
     assert theory_score(full, "mismatch") == 0.0
+    assert theorem_value("gap", False, "linear_convergence", False, "full", 0.6) == 1.0
+    assert theorem_value("missing", False, "credit_assignment", True, "lemma", 0.6) == pytest.approx(0.6)
+    assert theorem_value("wrong", False, "control", True, "lemma", 0.6) == 0.0
+    assert theorem_value("complete", True, "control", True, "full", 0.6) == 0.0
 
 
 def test_trace_name_uses_repository_convention() -> None:

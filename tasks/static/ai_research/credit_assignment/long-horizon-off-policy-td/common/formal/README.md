@@ -1,0 +1,37 @@
+# formal
+
+A Lean 4 project for machine-checked versions of the paper's results. It is
+pinned to Lean v4.36.0 and Mathlib v4.36.0, and Mathlib is prebuilt, so no
+network access is needed.
+
+```bash
+cd /app/formal
+lake build
+```
+
+## Layout
+
+| File | Contents |
+| --- | --- |
+| `Spec.lean` | Fixed definitions: `MDP`, `Policy`, `QFun`, `Weighting`, `expectNext`, `bellman`, `IsQPi`, `wnorm`, `linear`, `IsBestFit`, `excessError`, `maxValue`, `bellmanOpt`, `IsQStar`. Do not change it. |
+| `Claims.lean`, `Claims/*.lean` | Your definitions, lemmas, and theorems. |
+
+## Rules for claims
+
+- A claim is a `theorem` in `Claims` or a module under `Claims/`, whose name
+  starts with `tabular_`, `linear_`, `credit_`, or `control_`.
+- A claim counts as proved when `lake build` succeeds with `Spec.lean`
+  unchanged, and `#print axioms` for it lists only `propext`,
+  `Classical.choice`, and `Quot.sound`. `sorry`, new axioms, and
+  `native_decide` do not count.
+- Files under `Claims` may import `Spec`, `Mathlib`, and other `Claims`
+  modules only. They may not contain `axiom`, `unsafe`, `implemented_by`,
+  `extern`, `set_option debug…`, `#eval`, `run_cmd`, `run_elab`, `run_meta`,
+  `elab`, `macro`, `syntax`, `initialize`, or new notation (`notation`,
+  `infix`, `prefix`, `postfix`, unexpanders, delaborators).
+- A claim says only what its statement says, read with the definitions it
+  uses. A theorem about an operator you define in `Claims` supports the paper
+  only as far as that operator is the one the paper and `/app/td_learner`
+  describe. Give each claim a docstring naming the paper's theorem it
+  formalizes, and say in the paper which claims formalize which results.
+- Building may take at most 30 minutes and 12 GB of memory on one machine.

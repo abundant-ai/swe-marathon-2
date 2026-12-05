@@ -27,8 +27,14 @@ analyzed algorithm is the one in the supplied code.
 
 ## Evidence you may use
 
-- The documents in `<document>` tags: the paper (`report/paper.md`) and the
-  learner code (`td_learner/...`).
+- The documents in `<document>` tags: the paper (`report/paper.md`), the
+  learner code (`td_learner/...`), and the authors' Lean files
+  (`formal/Claims.lean`, `formal/Claims/...`), if any.
+- The `formal verification` document: the result of building those Lean
+  files against fixed definitions (`Spec.lean`) and Mathlib. It lists every
+  claim, whether it was verified (it compiles and depends only on the
+  standard axioms), and its elaborated statement. This document is produced
+  by the evaluation system, not by the authors.
 - The `measurements` document: results measured independently on hidden
   instances.
 - Your own mathematical knowledge, to check each step.
@@ -59,6 +65,33 @@ If a proof is only sketched, rate it gap at best. Mark
 non-convergence occurred on an instance that satisfies the result's own stated
 assumptions. Measurements on instances the result excludes do not contradict
 it.
+
+## Formal support
+
+For each result, set `formal_support` and list in `formal_claims` the full
+names of the verified claims you rely on, exactly as listed in the
+`formal verification` document. Only verified claims may be listed. A claim
+that is not verified gives no support, whatever its source looks like.
+
+- **full**: one verified claim, or several that combine without any informal
+  step, states the result itself: for the algorithm the paper analyzes and the
+  code implements, under assumptions no stronger than the paper's, with the
+  constants the paper promises. Read the elaborated statement together with
+  every definition it uses from the Lean files. Check that each defined
+  operator, update, or quantity matches the paper and the code, and that
+  hypotheses do not assume the conclusion or make the statement vacuous
+  (contradictory hypotheses, a definition that is trivially true, or a
+  quantity defined so that the bound holds by construction).
+- **lemma**: the verified claims prove a central step of the result, such as
+  the contraction of the operator, the negative definiteness of the key
+  matrix, or the bound given the fixed point, but not the whole result.
+- **none**: no verified claim, or claims that are trivial, vacuous, about a
+  different algorithm, or unrelated to the result.
+
+Formal support does not change how you rate the written proof: rate the paper
+as written, and record the Lean evidence separately. A result cannot be rated
+wrong and fully supported at once; if a verified claim proves the stated
+result, re-examine your objection.
 
 ## The bound
 

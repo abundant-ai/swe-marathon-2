@@ -62,6 +62,8 @@ class Limits:
         slack: Multiplier on time limits, covering grading-machine variance.
         min_call_seconds: Floor on any call's time limit.
         workers: Parallel runs.
+        formal_build_seconds: Time limit of the Lean build of the claims.
+        formal_memory_bytes: Address-space limit of the Lean build.
     """
 
     memory_bytes: int
@@ -69,6 +71,8 @@ class Limits:
     slack: float
     min_call_seconds: float
     workers: int
+    formal_build_seconds: float
+    formal_memory_bytes: int
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,7 @@ class ScoringConfig:
     control_min_gap: float
     adversarial_count: int
     adversarial_budget: int
+    formal_lemma_floor: float
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,9 @@ class VerificationContext:
         judge_model: Pydantic AI model override for development checks;
             ``None`` uses the production model.
         judges_enabled: ``False`` skips the judges (author checks only).
+        formal_template: Trusted Lean project with prebuilt Mathlib, or
+            ``None`` when unavailable (local runs only).
+        elan_home: Lean toolchain installation.
         ladder: Graded cases by check, from ``private/ladder.json``.
         references: Calibrated reference results by case id.
         completed: Results of checks already run, by name.
@@ -149,6 +157,8 @@ class VerificationContext:
     judge: JudgeSettings | None = None
     judge_model: Any = None
     judges_enabled: bool = True
+    formal_template: Path | None = None
+    elan_home: Path = Path("/opt/elan")
     ladder: dict[str, Any] = field(default_factory=dict)
     references: dict[str, Any] = field(default_factory=dict)
     completed: dict[str, CheckResult] = field(default_factory=dict)

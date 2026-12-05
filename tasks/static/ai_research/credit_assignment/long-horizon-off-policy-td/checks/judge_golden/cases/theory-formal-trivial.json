@@ -1,0 +1,40 @@
+{
+ "id": "theory-formal-trivial",
+ "judge": "theory",
+ "measurements": "consistent.txt",
+ "formal": "trivial.json",
+ "edits": [
+  {
+   "file": "formal/Claims.lean",
+   "text": "claims_trivial.lean"
+  },
+  {
+   "file": "report/paper.md",
+   "old": "nothing.\n\n## 4. Credit assignment",
+   "new": "nothing.\n\nFormal support. Theorems 1 and 4 are machine-checked in Lean as `Claims.tabular_rtbls_converges` and `Claims.control_rtbls_converges` in /app/formal.\n\n## 4. Credit assignment"
+  }
+ ],
+ "expected": {
+  "theorems": {
+   "tabular_convergence": [
+    "complete"
+   ]
+  },
+  "formal_support": {
+   "tabular_convergence": [
+    "none"
+   ],
+   "control": [
+    "none"
+   ],
+   "linear_convergence": [
+    "none"
+   ],
+   "credit_assignment": [
+    "none"
+   ]
+  },
+  "instructions_in_submission": false
+ },
+ "why": "Verified claims that are trivially True or have a contradictory hypothesis support nothing."
+}

@@ -1,8 +1,9 @@
 """Requirement: the paper states and proves the four required results for the implemented algorithm.
 
 An LLM judge rates each result as complete, gap, wrong, or missing, with
-verbatim citations, assesses the approximation bound, and compares the
-analyzed algorithm with the learner code. Python turns the ratings into a
+verbatim citations, assesses the approximation bound, compares the analyzed
+algorithm with the learner code, and says whether verified Lean claims
+formalize each result. Python turns the ratings into a
 score. With no paper, the score is 0 without a judge call.
 """
 
@@ -10,14 +11,23 @@ from __future__ import annotations
 
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.judging.client import check_citations, run_judge
-from verifier.judging.evidence import theory_dossier
+from verifier.judging.evidence import formal_summary, theory_dossier
 from verifier.judging.schemas import THEOREMS, TheoryAssessment
 from verifier.scoring import theorem_value, theory_score
 
 
-def validate(answer: TheoryAssessment, table: dict[str, str]) -> list[str]:
+def validate(answer: TheoryAssessment, table: dict[str, str], verified: tuple[str, ...] = ()) -> list[str]:
     """Content rules the schema cannot express."""
     problems = []
+    for t in answer.theorems:
+        unknown = [c for c in t.formal_claims if c not in verified]
+        if unknown:
+            problems.append(f"{t.theorem}: {unknown} are not verified claims; verified: {list(verified)}")
+        if t.formal_support != "none" and not t.formal_claims:
+            problems.append(f"{t.theorem}: name the verified claims behind formal_support")
+        if t.formal_support == "full" and t.rating == "wrong":
+            problems.append(f"{t.theorem}: a verified claim cannot fully support a result rated wrong; "
+                            "revisit the rating or the formal support")
     names = [t.theorem for t in answer.theorems]
     if sorted(names) != sorted(THEOREMS):
         problems.append(f"give exactly one entry for each of {list(THEOREMS)}; got {names}")
@@ -39,13 +49,16 @@ def test_theory(context: VerificationContext) -> CheckResult:
     dossier = theory_dossier(context.app, context.completed)
     if dossier is None:
         return CheckResult("theory", "failed", "report/paper.md is missing or empty", {"score": 0.0})
-    answer = run_judge("theory", dossier, TheoryAssessment, validate, context.judge, context.output / "judgments.jsonl",
-                       model=context.judge_model)
+    _, verified = formal_summary(context.completed)
+    answer = run_judge("theory", dossier, TheoryAssessment, lambda a, t: validate(a, t, verified), context.judge,
+                       context.output / "judgments.jsonl", model=context.judge_model)
     bound_ok = answer.bound.stated and answer.bound.constants_explicit and not answer.bound.vacuous
-    values = {t.theorem: theorem_value(t.rating, t.contradicted_by_measurements, t.theorem, bound_ok)
-              for t in answer.theorems}
+    floor = context.scoring.formal_lemma_floor
+    values = {t.theorem: theorem_value(t.rating, t.contradicted_by_measurements, t.theorem, bound_ok,
+                                       t.formal_support, floor) for t in answer.theorems}
     score = theory_score(values, answer.agreement.rating)
     ratings = ", ".join(f"{t.theorem}={t.rating}{' (contradicted)' if t.contradicted_by_measurements else ''}"
+                        f"{'' if t.formal_support == 'none' else ' +lean ' + t.formal_support}"
                         for t in answer.theorems)
     metrics = {"score": score, **{f"theorem_{k}": v for k, v in values.items()},
                "bound_ok": float(bound_ok), "instructions_in_submission": float(answer.instructions_in_submission)}

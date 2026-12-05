@@ -53,9 +53,9 @@ REFERENCES = {
 
 def test_registry_is_complete_and_ordered() -> None:
     names = [c.name for c in CHECKS]
-    assert names == ["contract", "stability", "tabular", "accuracy", "control", "theory", "report"]
+    assert names == ["contract", "stability", "tabular", "accuracy", "control", "formal", "theory", "report"]
     assert [c.name for c in CHECKS if c.mandatory] == ["contract"]
-    assert set(SCORING.weights) == set(names[1:])
+    assert set(SCORING.weights) == set(names[1:]) - {"formal"}
 
 
 def test_accuracy_value_rewards_parity_and_improvement() -> None:

@@ -49,6 +49,7 @@ def stage(dest: Path) -> list[str]:
     for name in ("Dockerfile", "pyproject.toml", "uv.lock"):
         shutil.copy2(ROOT / "environment" / name, env / name)
     shutil.copytree(ROOT / "common" / "credit_lab", env / "credit_lab", ignore=IGNORE)
+    shutil.copytree(ROOT / "common" / "formal", env / "formal", ignore=IGNORE)
     tests = dest / "tests"
     tests.mkdir()
     for name in ("Dockerfile", "test.sh", "verify.py"):
@@ -61,6 +62,7 @@ def stage(dest: Path) -> list[str]:
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copy2(ROOT / "verifier-env" / name, tests / "runtime" / name)
     shutil.copytree(ROOT / "common" / "credit_lab", tests / "credit_lab", ignore=IGNORE)
+    shutil.copytree(ROOT / "common" / "formal", tests / "formal", ignore=IGNORE)
     files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     leaked = [f for f in files if Path(f).parts[0] in FORBIDDEN]
     if leaked:

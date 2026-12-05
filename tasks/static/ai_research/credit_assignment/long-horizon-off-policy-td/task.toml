@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/app/td_learner", "/app/report", "/app/experiments", "/app/dev"]
+artifacts = ["/app/td_learner", "/app/report", "/app/experiments", "/app/dev", "/app/formal"]
 
 [task]
 name = "abundant/swe-m2_ai-research_long-horizon-off-policy-td"
@@ -16,10 +16,10 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 1800
+build_timeout_sec = 3600
 cpus = 4
 memory_mb = 16384
-storage_mb = 20480
+storage_mb = 40960
 gpus = 0
 workdir = "/app"
 
@@ -37,8 +37,8 @@ LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
 [verifier.environment]
 network_mode = "allowlist"
 allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
-build_timeout_sec = 1800
+build_timeout_sec = 3600
 cpus = 4
 memory_mb = 16384
-storage_mb = 20480
+storage_mb = 40960
 gpus = 0

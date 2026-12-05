@@ -4,7 +4,9 @@
     "update_seconds_per_kstep": 0.3125,
     "slack": 3.0,
     "min_call_seconds": 10.0,
-    "workers": 4
+    "workers": 4,
+    "formal_build_seconds": 1800,
+    "formal_memory_bytes": 12884901888
   },
   "scoring": {
     "weights": {
@@ -23,7 +25,8 @@
     "tabular_threshold": 0.01,
     "control_min_gap": 0.01,
     "adversarial_count": 8,
-    "adversarial_budget": 60000
+    "adversarial_budget": 60000,
+    "formal_lemma_floor": 0.6
   },
   "judge": {
     "model": "gpt-6.1-sol",

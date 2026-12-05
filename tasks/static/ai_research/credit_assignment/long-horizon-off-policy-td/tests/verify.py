@@ -29,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sandbox-user", default="nobody", help="'' runs the learner as the current user")
     parser.add_argument("--salt", type=int, default=None)
     parser.add_argument("--quick", action="store_true", help="skip the fresh counterexample screen")
+    parser.add_argument("--formal-template", type=Path, default=Path("/opt/formal"),
+                        help="trusted Lean project with Spec.lean and prebuilt Mathlib")
+    parser.add_argument("--elan-home", type=Path, default=Path("/opt/elan"))
     parser.add_argument("--no-judges", action="store_true", help="skip the LLM judges; only with --quick")
     args = parser.parse_args(argv)
     if args.no_judges and not args.quick:
@@ -60,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
             sandbox_user=args.sandbox_user or None, limits=limits, scoring=scoring,
             salt=args.salt if args.salt is not None else secrets.randbits(31), quick=args.quick,
             judge=judge, judges_enabled=not args.no_judges,
+            formal_template=args.formal_template if args.formal_template.is_dir() else None,
+            elan_home=args.elan_home,
             ladder=ladder, references=references)
         result = run_checks(context, CHECKS)
         if spans is not None:

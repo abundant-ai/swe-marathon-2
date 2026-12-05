@@ -79,18 +79,26 @@ RATING_VALUES = {"complete": 1.0, "gap": 0.4, "wrong": 0.0, "missing": 0.0}
 AGREEMENT_FACTORS = {"matches": 1.0, "partial": 0.5, "mismatch": 0.0}
 
 
-def theorem_value(rating: str, contradicted: bool, theorem: str, bound_ok: bool) -> float:
+def theorem_value(rating: str, contradicted: bool, theorem: str, bound_ok: bool,
+                  formal_support: str = "none", lemma_floor: float = 0.6) -> float:
     """Credit for one theorem.
 
-    A theorem contradicted by the measurements earns nothing. The linear
-    convergence result earns at most the ``gap`` value unless it comes with a
-    stated, explicit, non-vacuous bound.
+    A theorem contradicted by the measurements earns nothing. A verified Lean
+    claim that fully formalizes the result earns full credit. One that proves
+    a key step lifts a ``gap`` or ``missing`` rating to ``lemma_floor`` (a
+    ``wrong`` rating stays 0). Otherwise the linear convergence result earns
+    at most the ``gap`` value unless it comes with a stated, explicit,
+    non-vacuous bound.
     """
     if contradicted:
         return 0.0
+    if formal_support == "full":
+        return 1.0
     value = RATING_VALUES[rating]
     if theorem == "linear_convergence" and not bound_ok:
         value = min(value, RATING_VALUES["gap"])
+    if formal_support == "lemma" and rating != "wrong":
+        value = max(value, lemma_floor)
     return value
 
 

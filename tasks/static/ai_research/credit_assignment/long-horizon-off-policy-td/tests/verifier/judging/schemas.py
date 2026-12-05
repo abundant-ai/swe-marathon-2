@@ -37,6 +37,13 @@ class TheoremAssessment(BaseModel):
     citations: list[Citation] = Field(description="Passages holding the statement and the key proof steps. "
                                                   "At least one from the paper unless the rating is missing.")
     issues: list[str] = Field(description="Each specific flaw, missing assumption, or unjustified step.")
+    formal_support: Literal["none", "lemma", "full"] = Field(
+        description="full: a verified Lean claim whose statement, read with the definitions it uses, says what "
+                    "this result says for the implemented algorithm. lemma: verified claims prove a key step of "
+                    "this result but not the whole of it. none: no verified claim supports it, or the claims "
+                    "are trivial, vacuous, or about something else.")
+    formal_claims: list[str] = Field(description="Full names of the verified claims behind formal_support, "
+                                                 "exactly as listed in the formal verification document.")
     contradicted_by_measurements: bool = Field(
         description="True only if a supplied measurement shows divergence or non-convergence on an instance "
                     "that satisfies this result's own stated assumptions.")

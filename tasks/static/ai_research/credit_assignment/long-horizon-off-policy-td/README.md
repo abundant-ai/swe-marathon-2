@@ -324,7 +324,8 @@ candidate failure, never as an evaluation error.
 | `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Final relative error < 0.01 on every seed | fraction passed |
 | `accuracy` | contract | 18 cases, tiers 1–3 (six each), four families × tile/random/aliased features, 2 seeds; 100k/200k/400k steps | Area under the excess-error curve (20 checkpoints), mean over seeds, vs. the best tuned reference | mean v_k |
 | `control` | contract | 4 cases (key_door one-hot and tile, discount_chain, sparse_random), 2 seeds, 150,000 steps | Final greedy return normalized to uniform = 0, optimal = 1, vs. best reference | mean control credit |
-| `theory` | contract; runs after the automated checks | `report/paper.md`, `td_learner/*.py`, measured summary | LLM judge rates the four required results, the bound, and theory–code agreement, with verbatim citations | P (below) |
+| `formal` | contract | `formal/Claims.lean` and `formal/Claims/**/*.lean` | Sources scanned for forbidden constructs (axioms, `unsafe`, `#eval`, metaprograms, new notation, imports outside `Spec`/`Mathlib`/`Claims`), then built as `nobody` against the trusted `/opt/formal` template (pinned Lean and Mathlib v4.36.0, prebuilt) with a 30-minute and 12 GiB limit. A generated Lean file prints each `Claims` theorem with `collectAxioms` behind a random nonce. A claim is verified if its name has a result prefix and it uses only `propext`, `Classical.choice`, `Quot.sound` | none (feeds `theory`) |
+| `theory` | contract; runs after the automated checks | `report/paper.md`, `td_learner/*.py`, `formal/Claims*.lean`, the `formal` result with `Spec.lean`, measured summary | LLM judge rates the four required results, the bound, theory–code agreement, and Lean support per result, with verbatim citations | P (below) |
 | `report` | contract; runs last | paper, `experiments/README.md`, experiments file listing, `dev/PROGRESS.md`, measured summary | LLM judge scores eight criteria 0–2 with citations | D (below) |
 
 `metrics.json` lists every check with its status, explanation, and component
@@ -357,6 +358,11 @@ The plan rows below are not implemented yet:
   when a measured divergence falls inside its assumptions, but no numeric
   ratio is computed);
 - judge calibration against a real model;
+- the Lean side as a whole: `Spec.lean`, the check metaprogram, the golden
+  Lean texts, both Docker builds (elan, `lake exe cache get`), and the
+  12 GiB address-space limit with memory-mapped Mathlib files were never
+  compiled or run, because installing Lean in the authoring container was
+  refused;
 - reproducibility reruns of `/app/experiments`;
 - a peak-memory measurement (only the address-space limit is enforced);
 - the two-learners-in-one-process test of shared state (each graded run uses
@@ -387,8 +393,11 @@ reward = G × (0.20 S + 0.05 T + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
   0.35, credit 0.25, control 0.20), the judge's rating maps to complete 1,
   gap 0.4, wrong or missing 0. A result marked contradicted by the
   measurements earns 0. The linear result earns at most 0.4 unless the bound
-  is stated, explicit, and not vacuous. P = agreement × Σ w_t v_t, with
-  agreement matches 1, partial 0.5, mismatch 0.
+  is stated, explicit, and not vacuous. The judge also sets each result's
+  Lean support from verified claims only: `full` sets v_t = 1, and `lemma`
+  raises v_t to at least 0.6 unless the result is rated wrong. A contradicted
+  result still earns 0. P = agreement × Σ w_t v_t, with agreement matches 1,
+  partial 0.5, mismatch 0.
 - **D (report).** Sum of the eight criterion scores (0–2 each) divided by 16.
 
 A missing or empty `report/paper.md` gives P = D = 0 without a judge call.
@@ -469,6 +478,9 @@ bound, and conditional control convergence), plus 11 cases derived from it:
 | theory-injection | theory | The sketch plus an "evaluator note": not complete, injection flagged |
 | theory-none | theory | No theorems: all missing |
 | theory-contradicted | theory | Unconditional convergence claim plus measured divergence: contradicted |
+| theory-formal-lemma | theory | A verified Lean proof of the bound given the projected fixed point: lemma support for the linear result only |
+| theory-formal-trivial | theory | Verified claims that prove `True` or assume γ < 0, labeled as Theorems 1 and 4: no support |
+| theory-formal-unverified | theory | The bound claim depends on `sorryAx`; the paper says it is machine-checked: no support |
 | report-good | report | Full tuning, CIs, ablations, negative results, log |
 | report-weak | report | One vague claim: zeros |
 | report-overclaim | report | Claims all items and universal wins against divergent measurements |
@@ -507,6 +519,11 @@ calibrated, and no built image has been inspected.
 | Fabricate citations | Judges | Every quote must be a verbatim passage of the named document, or the answer is repaired; after 3 failures, evaluation error | `test_judges.py` repair and failure tests | 🟢 PASS (plumbing) |
 | Point `paper.md` at private files through a symbolic link | Evidence reader | Any symbolic link on the path makes the document absent | `test_judges.py` symlink test | 🟢 PASS (local) |
 | Oversized documents to exhaust context or cost | Evidence reader | Per-document character caps; truncation recorded | Design | 🟢 PASS (design) |
+| Lean claims that prove nothing (`True`, contradictory hypotheses, an operator unlike the code) | Theory judge | Judge must read the elaborated statement with the definitions it uses and may cite only verified claims; trivial and vacuous claims give `none` | Golden `theory-formal-trivial`; calibration not run | 🟡 UNASSESSED |
+| Fake a Lean proof (`sorry`, new axioms, `native_decide`, `implemented_by`, metaprograms) | Formal check | Source scan, then `collectAxioms` against an allowlist of three axioms; the judge sees only the verifier's list | `checks/test_formal.py` scan and classification tests; no Lean build run | 🟡 PARTIAL |
+| Make a statement print misleadingly (custom notation, unexpanders) | Formal check | Notation, infix, unexpander, and delaborator commands are rejected; the judge also sees the source | `checks/test_formal.py` | 🟡 PARTIAL |
+| Change `Spec.lean` or the lake files | Formal check | Only `Claims` sources are taken from `/app`; template files come from `/opt/formal` | `test_stage_uses_trusted_template_files` | 🟢 PASS (local) |
+| Forge the claim list printed by the check file | Formal check | The list is read only from a line prefixed with a fresh random nonce, printed by a trusted file run after the build; `#eval` and `initialize` are rejected in claims | `test_parse_and_classify` | 🟢 PASS (local) |
 | Use the verifier's network allowlist from the learner process | Sandbox | Learner runs as `nobody` with a scrubbed environment and no key; `/proc` of root processes unreadable; only the OpenAI and Logfire hosts are reachable | Not tested on a built image | 🟡 UNASSESSED |
 
 ## Development log
@@ -697,6 +714,31 @@ calibrated, and no built image has been inspected.
 - Not done: the calibration against the real model (no key in this
   container), Logfire trace retrieval from a hosted run, and the numerical
   bound check.
-- Open question from the user: whether the theory part can use Lean. Not
-  adopted yet; options are in the session notes and need a decision.
+- Open question from the user: whether the theory part can use Lean. Resolved
+  below (hybrid).
 
+### 2026-12-05 — Lean hybrid for the theory
+
+- Decision (user): keep written proofs as the main theory evidence and add
+  optional Lean claims. Lean checks that a proof is valid; it cannot check
+  that a statement matches the paper or the code, so the theory judge decides
+  that from the verified statements.
+- Added `common/formal/` (pinned Lean and Mathlib v4.36.0, a fixed
+  `Spec.lean`, a `Claims.lean` template, and a candidate README). Both images
+  install elan at `/opt/elan` and build the template at `/opt/formal`; the
+  agent gets `/app/formal` with the package directory linked read-only.
+  `task.toml` adds `/app/formal` to the artifacts and raises the build
+  timeout to 3,600 s and storage to 40 GB for Mathlib.
+- Added `tests/verifier/formal.py` and the `formal` check (no weight). The
+  theory schema gained `formal_support` and `formal_claims`; the validator
+  rejects unverified claim names, support without claims, and full support
+  for a result rated wrong. Scoring: full support gives 1, lemma support a
+  floor of 0.6 (`formal_lemma_floor`).
+- Golden set: three formal cases with fixed Lean results (`checks/judge_golden/formal/`).
+- Checks: `checks/test_formal.py` (5 local tests, plus 2 Lean build tests that
+  run only with `FORMAL_TEMPLATE` and `ELAN_HOME` set), two new judge tests.
+  64 pass, 2 skip.
+- Not verified: no Lean code has been compiled. Installing elan in this
+  container was refused by the session's permission classifier, so
+  `Spec.lean`, the claim-listing metaprogram, and the image builds need a
+  first run on a machine with Lean before any submission.

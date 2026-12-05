@@ -91,6 +91,8 @@ Write the algorithm down precisely, including every update and every parameter. 
 
 If a proof needs an assumption the reference learners do not, say so and explain whether it holds for the families above. Where your measurements contradict a stated bound, report it.
 
+You may also machine-check any part of these results in Lean 4. `/app/formal` is a Lean project with Mathlib prebuilt and a fixed `Spec.lean` that defines MDPs, policies, the Bellman operators, Q^π, Q*, the weighted norm, and the best linear fit. Write your own definitions and theorems in `Claims.lean` or modules under `Claims/`, following `/app/formal/README.md`. A formal proof shows only what its statement says about the algorithm you implemented: a proved lemma for a key step supports that step, and a theorem about a different or trivial operator supports nothing. Say in the paper which Lean theorems formalize which results. The written proofs stay required either way.
+
 ## Experiments
 
 Compare your learner with every reference learner in `credit_lab` under the same environment step budget. Tune each reference's step sizes and trace parameters as carefully as your own, and report how you did it. Measure the following:
@@ -109,5 +111,6 @@ Use enough seeds to give confidence intervals. Report the negative results as we
 | --- | --- |
 | `/app/td_learner/` | The learner package with the `make_learner` factory above, and its unit tests. |
 | `/app/report/paper.md` | A short paper: the algorithm, the theorems with complete proofs, the experiments with figures under `/app/report/figures/`, and the limitations. Say which priority items you completed. |
+| `/app/formal/` | Optional: Lean claims in `Claims.lean` and `Claims/`, built with `lake build` against the unchanged `Spec.lean`. |
 | `/app/experiments/` | Scripts and configurations that reproduce every result in the paper from `credit_lab`, plus a `README.md` with the commands. |
 | `/app/dev/PROGRESS.md` | A running log of hypotheses tried, results, and decisions. Update it as you work. |

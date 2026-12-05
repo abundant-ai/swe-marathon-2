@@ -1,0 +1,26 @@
+{
+ "status": "checked",
+ "explanation": "2/2 claims verified",
+ "claims": [
+  {
+   "name": "Claims.tabular_rtbls_converges",
+   "module": "Claims",
+   "statement": "True",
+   "axioms": [],
+   "verified": true,
+   "reason": "proved with standard axioms"
+  },
+  {
+   "name": "Claims.control_rtbls_converges",
+   "module": "Claims",
+   "statement": "∀ {S A : Type} [inst : Fintype S] [inst_1 : Fintype A] [inst_2 : Nonempty A] (M : CreditLab.MDP S A) (q : CreditLab.QFun S A), M.γ < 0 → CreditLab.IsQStar M q",
+   "axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+   ],
+   "verified": true,
+   "reason": "proved with standard axioms"
+  }
+ ]
+}
