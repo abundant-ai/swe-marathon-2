@@ -90,7 +90,9 @@ Three mechanisms make this work:
 The brief's "keep the deliverables consistent after each item" makes stopping
 early produce a coherent partial result rather than a broken one.
 
-**Validation (planned).** Trials at about 2 hours, 12 hours, and 3 days. Reward
+**Validation (planned).** Trials at about 2 hours and 12 hours. Oddish caps one attempt at 23 hours
+including build and grading, so the agent budget is 12 hours (see the dev log entry "agent budget
+cut to 12 hours"); the multi-day end of the table above is out of reach in one trial. Reward
 should rise with budget. If it flattens early, the ladder is too easy; if it
 stays near zero, too hard. The effort column above is a guess until then.
 
@@ -801,4 +803,15 @@ calibrated, and no built image has been inspected.
 - `solution/app/formal/Claims.lean` holds the bound step as a Lean claim, uncompiled like the rest
   of the Lean side.
 - `scripts/oddish/nop.yaml` is now `baseline.yaml` with oracle and nop trials.
+
+### 2026-12-05 — agent budget cut to 12 hours
+
+- The first baseline submission was rejected by the Oddish CLI before upload: one trial attempt may
+  use at most 23 hours (a 24-hour platform limit less 1 hour), and `task.toml` declared 79 hours
+  (72 h agent, 6 h verifier, 1 h build). Nothing was uploaded or run.
+- Decision (user): agent timeout 43,200 s (12 hours), like the other SWE-Marathon tasks. The total
+  is 19 hours, leaving headroom for a slow Mathlib build or grading.
+- Consequence: the "hours to days" scaling now stops at 12 hours per trial. The priority order still
+  rewards partial progress, but items 4 and 5 (estimated at days) are unlikely within one trial. The
+  effort table is unchanged until trials measure it.
 
