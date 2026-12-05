@@ -1,0 +1,19 @@
+pnt p0 0 0 0
+pnt p1 2 0 0
+pnt p2 2 1 0
+pnt p3 0 1 0
+line a p0 p1 4
+line b p1 p2 2
+line c p2 p3 4
+line d p3 p0 2
+surf s1 blend a b c d
+elty all qu4
+mesh all
+seta sh e all
+swep sh top tra 0 0 0.5 2
+prnt in
+seta shn e all
+swep shn ring rot x 90 3
+prnt in
+send all frd
+quit

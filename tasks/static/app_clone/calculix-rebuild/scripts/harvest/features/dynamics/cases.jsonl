@@ -1,0 +1,75 @@
+{"id": "f_dyn_freq_range", "family": "dynamics", "inputs": ["f_dyn_freq_range.inp", "beam.inc"]}
+{"id": "f_dyn_freq_free", "family": "dynamics", "inputs": ["f_dyn_freq_free.inp", "beam.inc"]}
+{"id": "f_dyn_freq_sms", "family": "dynamics", "inputs": ["f_dyn_freq_sms.inp", "beam.inc"]}
+{"id": "f_dyn_freq_matstor", "family": "dynamics", "inputs": ["f_dyn_freq_matstor.inp", "beam.inc"]}
+{"id": "f_dyn_freq_matstor_local", "family": "dynamics", "inputs": ["f_dyn_freq_matstor_local.inp", "beam.inc"]}
+{"id": "f_dyn_freq_matstor_trglobal", "family": "dynamics", "inputs": ["f_dyn_freq_matstor_trglobal.inp", "beam.inc"]}
+{"id": "f_dyn_freq_matstor_cyc_inactive", "family": "dynamics", "inputs": ["f_dyn_freq_matstor_cyc_inactive.inp", "seg.inc"]}
+{"id": "f_dyn_freq_matstor_cyc_active", "family": "dynamics", "inputs": ["f_dyn_freq_matstor_cyc_active.inp", "seg.inc"]}
+{"id": "f_dyn_buckle_basic", "family": "dynamics", "inputs": ["f_dyn_buckle_basic.inp", "beam.inc"]}
+{"id": "f_dyn_buckle_params", "family": "dynamics", "inputs": ["f_dyn_buckle_params.inp", "beam.inc"]}
+{"id": "f_dyn_buckle_preload", "family": "dynamics", "inputs": ["f_dyn_buckle_preload.inp", "beam.inc"]}
+{"id": "f_dyn_buckle_matstor", "family": "dynamics", "inputs": ["f_dyn_buckle_matstor.inp", "beam.inc"]}
+{"id": "f_dyn_buckle_tension_err", "family": "dynamics", "inputs": ["f_dyn_buckle_tension_err.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_direct_damp", "family": "dynamics", "inputs": ["f_dyn_ssd_direct_damp.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_amp_complex", "family": "dynamics", "inputs": ["f_dyn_ssd_amp_complex.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_structdamp", "family": "dynamics", "inputs": ["f_dyn_ssd_structdamp.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_basemotion_acc", "family": "dynamics", "inputs": ["f_dyn_ssd_basemotion_acc.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_basemotion_disp", "family": "dynamics", "inputs": ["f_dyn_ssd_basemotion_disp.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_prescribed_bc", "family": "dynamics", "inputs": ["f_dyn_ssd_prescribed_bc.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_nonharmonic", "family": "dynamics", "inputs": ["f_dyn_ssd_nonharmonic.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_nonharm_direct", "family": "dynamics", "inputs": ["f_dyn_ssd_nonharm_direct.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_toomanydamp", "family": "dynamics", "inputs": ["f_dyn_ssd_toomanydamp.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_nonharm_bc_err", "family": "dynamics", "inputs": ["f_dyn_ssd_nonharm_bc_err.inp", "beam.inc"]}
+{"id": "f_dyn_ssd_centrif_warn", "family": "dynamics", "inputs": ["f_dyn_ssd_centrif_warn.inp", "beam.inc"]}
+{"id": "f_dyn_md_deltmx", "family": "dynamics", "inputs": ["f_dyn_md_deltmx.inp", "beam.inc"]}
+{"id": "f_dyn_md_steady", "family": "dynamics", "inputs": ["f_dyn_md_steady.inp", "beam.inc"]}
+{"id": "f_dyn_md_basemotion", "family": "dynamics", "inputs": ["f_dyn_md_basemotion.inp", "beam.inc"]}
+{"id": "f_dyn_md_prescribed", "family": "dynamics", "inputs": ["f_dyn_md_prescribed.inp", "beam.inc"]}
+{"id": "f_dyn_md_prescribed_direct", "family": "dynamics", "inputs": ["f_dyn_md_prescribed_direct.inp", "beam.inc"]}
+{"id": "f_dyn_md_initvel", "family": "dynamics", "inputs": ["f_dyn_md_initvel.inp", "beam.inc", "f_dyn_md_ic_freq.inp"], "steps": [{"job": "f_dyn_md_ic_freq"}, {"copy": ["f_dyn_md_ic_freq.eig", "f_dyn_md_initvel.eig"]}, {"job": "f_dyn_md_initvel"}]}
+{"id": "f_dyn_md_dload_amp", "family": "dynamics", "inputs": ["f_dyn_md_dload_amp.inp", "beam.inc"]}
+{"id": "f_dyn_md_noeig_err", "family": "dynamics", "inputs": ["f_dyn_md_noeig_err.inp", "beam.inc"]}
+{"id": "f_dyn_dyn_implicit_rayleigh", "family": "dynamics", "inputs": ["f_dyn_dyn_implicit_rayleigh.inp", "beam.inc"]}
+{"id": "f_dyn_dyn_implicit_direct", "family": "dynamics", "inputs": ["f_dyn_dyn_implicit_direct.inp", "beam.inc"]}
+{"id": "f_dyn_dyn_explicit_alpha", "family": "dynamics", "inputs": ["f_dyn_dyn_explicit_alpha.inp", "beam.inc"]}
+{"id": "f_dyn_dyn_explicit_beta_err", "family": "dynamics", "inputs": ["f_dyn_dyn_explicit_beta_err.inp", "beam.inc"]}
+{"id": "f_dyn_green_beam", "family": "dynamics", "inputs": ["f_dyn_green_beam.inp", "beam.inc"]}
+{"id": "f_dyn_green_storage", "family": "dynamics", "inputs": ["f_dyn_green_storage.inp", "beam.inc"]}
+{"id": "f_dyn_sub_matrix", "family": "dynamics", "inputs": ["f_dyn_sub_matrix.inp", "beam.inc"]}
+{"id": "f_dyn_sub_userdef", "family": "dynamics", "inputs": ["f_dyn_sub_userdef.inp", "beam.inc"]}
+{"id": "f_dyn_sub_assemble", "family": "dynamics", "inputs": ["f_dyn_sub_assemble.inp", "beam.inc", "f_dyn_sub_gen.inp"], "steps": [{"job": "f_dyn_sub_gen"}, {"job": "f_dyn_sub_assemble"}]}
+{"id": "f_dyn_sub_assemble_noname_err", "family": "dynamics", "inputs": ["f_dyn_sub_assemble_noname_err.inp"]}
+{"id": "f_dyn_cf_coriolis_preload", "family": "dynamics", "inputs": ["f_dyn_cf_coriolis_preload.inp", "beam.inc"]}
+{"id": "f_dyn_cf_coriolis_noperturb", "family": "dynamics", "inputs": ["f_dyn_cf_coriolis_noperturb.inp", "beam.inc"]}
+{"id": "f_dyn_cf_perturb_mismatch_err", "family": "dynamics", "inputs": ["f_dyn_cf_perturb_mismatch_err.inp", "beam.inc"]}
+{"id": "f_dyn_cf_noparam_err", "family": "dynamics", "inputs": ["f_dyn_cf_noparam_err.inp", "beam.inc"]}
+{"id": "f_dyn_cf_flutter_genforce", "family": "dynamics", "inputs": ["f_dyn_cf_flutter_genforce.inp", "beam.inc", "f_dyn_cf_flutter_genforce_genforce"]}
+{"id": "f_dyn_cf_flutter_force", "family": "dynamics", "inputs": ["f_dyn_cf_flutter_force.inp", "beam.inc", "f_dyn_cf_flutter_force_force"]}
+{"id": "f_dyn_cf_flutter_nofile_err", "family": "dynamics", "inputs": ["f_dyn_cf_flutter_nofile_err.inp", "beam.inc"]}
+{"id": "f_dyn_cyc_freq_nd_range", "family": "dynamics", "inputs": ["f_dyn_cyc_freq_nd_range.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_freq_default_nd", "family": "dynamics", "inputs": ["f_dyn_cyc_freq_default_nd.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_oversample", "family": "dynamics", "inputs": ["f_dyn_cyc_oversample.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_fractional_n", "family": "dynamics", "inputs": ["f_dyn_cyc_fractional_n.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ngraph_elset", "family": "dynamics", "inputs": ["f_dyn_cyc_ngraph_elset.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ngraph_warn", "family": "dynamics", "inputs": ["f_dyn_cyc_ngraph_warn.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_wrongn_err", "family": "dynamics", "inputs": ["f_dyn_cyc_wrongn_err.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_non_err", "family": "dynamics", "inputs": ["f_dyn_cyc_non_err.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ssd", "family": "dynamics", "inputs": ["f_dyn_cyc_ssd.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ssd_struct", "family": "dynamics", "inputs": ["f_dyn_cyc_ssd_struct.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_md", "family": "dynamics", "inputs": ["f_dyn_cyc_md.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_green", "family": "dynamics", "inputs": ["f_dyn_cyc_green.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_flutter", "family": "dynamics", "inputs": ["f_dyn_cyc_flutter.inp", "seg.inc", "f_dyn_cyc_flutter_genforce"]}
+{"id": "f_dyn_cyc_coriolis_err", "family": "dynamics", "inputs": ["f_dyn_cyc_coriolis_err.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ssd_bc_err", "family": "dynamics", "inputs": ["f_dyn_cyc_ssd_bc_err.inp", "seg.inc"]}
+{"id": "f_dyn_ssd_freefree_rayleigh", "family": "dynamics", "inputs": ["f_dyn_ssd_freefree_rayleigh.inp", "beam.inc"]}
+{"id": "f_dyn_md_gravity_cholesky", "family": "dynamics", "inputs": ["f_dyn_md_gravity_cholesky.inp", "beam.inc"]}
+{"id": "f_dyn_md_unknownsolver_bm", "family": "dynamics", "inputs": ["f_dyn_md_unknownsolver_bm.inp", "beam.inc"]}
+{"id": "f_dyn_md_variable_bc_err", "family": "dynamics", "inputs": ["f_dyn_md_variable_bc_err.inp", "beam.inc"]}
+{"id": "f_dyn_dyn_alpha_clamp", "family": "dynamics", "inputs": ["f_dyn_dyn_alpha_clamp.inp", "beam.inc"]}
+{"id": "f_dyn_cf_perturb_mismatch2_err", "family": "dynamics", "inputs": ["f_dyn_cf_perturb_mismatch2_err.inp", "beam.inc"]}
+{"id": "f_dyn_cyc_flutter_elset", "family": "dynamics", "inputs": ["f_dyn_cyc_flutter_elset.inp", "seg.inc", "f_dyn_cyc_flutter_elset_genforce"]}
+{"id": "f_dyn_cyc_selmodes_warn", "family": "dynamics", "inputs": ["f_dyn_cyc_selmodes_warn.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_selmodes_err", "family": "dynamics", "inputs": ["f_dyn_cyc_selmodes_err.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_md_nodefile", "family": "dynamics", "inputs": ["f_dyn_cyc_md_nodefile.inp", "seg.inc"]}
+{"id": "f_dyn_cyc_ssd_nonharm", "family": "dynamics", "inputs": ["f_dyn_cyc_ssd_nonharm.inp", "seg.inc"]}

@@ -1,0 +1,12 @@
+read cant.frd
+ds 1 r TAMB 1
+ds 1
+prnt par
+ds 1 5 17 r LOADF 2.5
+ds 9
+prnt par
+prnt par LOADF
+prnt usr
+graph -p time DISP LOADF
+send all frd ds9
+quit

@@ -1,0 +1,27 @@
+read beamp.inp
+prnt se
+prnt se F*
+prnt se FIX
+prnt se *bou*
+prnt se LOAD range
+prnt se Eall range
+prnt se Nall range
+prnt n 1
+prnt e 1
+prnt f 1
+prnt mat
+prnt mat E*
+prnt amp
+prnt col
+prnt eq Eall
+prnt se -NJBY
+prnt in
+prnt usr
+prnt par
+prnt capt
+stack on
+prnt se LOAD
+prnt n 5
+prnt st si
+prnt st
+quit

@@ -1,0 +1,8 @@
+read beamp.inp
+prnt in
+read beamp.inp add
+prnt in
+prnt se
+prnt se all range
+send all abq
+quit

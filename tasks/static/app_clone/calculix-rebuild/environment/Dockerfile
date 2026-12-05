@@ -1,0 +1,99 @@
+# Agent image for calculix-rebuild: execute-only CalculiX 2.24 (ccx static, root 0711; cgx root:gold
+# 2711), the ccx and cgx manuals (HTML), the upstream test decks and cgx examples, BLAS/LAPACK,
+# OpenGL/X development files, Xvfb/xterm/xdotool/ImageMagick, and C/C++/Fortran/Python/Rust
+# toolchains. No sparse or eigen solver packages.
+
+# ---------------------------------------------------------------- gold build (not in final image)
+FROM debian:trixie AS gold
+ARG JOBS=8
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential gfortran cmake curl ca-certificates bzip2 \
+      libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /dl
+# Official CalculiX 2.24 sources (sha256 pinned; downloaded 2026-11-27 from www.dhondt.de).
+# LAPACK and arpack-ng come from GitHub release archives (dependencies, no git history), hence provenance-okay.
+RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/ccx_2.24.test.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/ccx_2.24.fluidtest.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/ccx_2.24.SPOOLEScorrection.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/ccx_2.24.htm.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/cgx_2.24.all.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/cgx_2.24.exa.tar.bz2 \
+ && curl -fsSLO http://www.dhondt.de/cgx_2.24.htm.tar.bz2 \
+ && curl -fsSL -o spooles.2.2.tgz https://www.netlib.org/linalg/spooles/spooles.2.2.tgz \
+ # provenance-okay
+ && curl -fsSL -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
+ # provenance-okay
+ && curl -fsSL -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
+ && printf '%s\n' \
+  '99fb4f9b0ec19b100a914c3a097ea1e7f0c22f715b96338acc4a66b63306a2e2  ccx_2.24.src.tar.bz2' \
+  '788bfafbfd2bf334af567b317decdd528129ecdcf7036a070cfd39076631531d  ccx_2.24.test.tar.bz2' \
+  '1c5a86765bbf3e5184a4fe952e1cee281b01f7e4072cc8bc4cc2d7476f880245  ccx_2.24.fluidtest.tar.bz2' \
+  'be2ab25972ae95264ff6ab7fd16d7122179cfb867dc373f41bb1d63b98688b00  ccx_2.24.SPOOLEScorrection.tar.bz2' \
+  '04cb2304a6f3109a194ce0ebc2fa49d8bd87867537234bf8a1b84ceadbcca503  ccx_2.24.htm.tar.bz2' \
+  'e93738ea1cf3a9bc7d2f98a597d8aea694370a8b660c9a68ed13b3d026d187fd  cgx_2.24.all.tar.bz2' \
+  '62fa2c534bc5bf128e730b6f23713900be6a620b89445add555cb88c942c2101  cgx_2.24.exa.tar.bz2' \
+  '096d404c4072ce57c8e0cf809e76667bc1e0eba764ec1abbe21a482957db75d1  cgx_2.24.htm.tar.bz2' \
+  'a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd  spooles.2.2.tgz' \
+  '2ca6407a001a474d4d4d35f3a61550156050c48016d949f0da0529c0aa052422  lapack-3.12.1.tar.gz' \
+  'f6641deb07fa69165b7815de9008af3ea47eb39b2bb97521fbf74c97aba6e844  arpack-ng-3.9.1.tar.gz' \
+  > SHA256SUMS && sha256sum -c SHA256SUMS
+WORKDIR /src
+RUN tar xjf /dl/ccx_2.24.src.tar.bz2 && tar xjf /dl/ccx_2.24.test.tar.bz2 \
+ && tar xjf /dl/cgx_2.24.all.tar.bz2 && tar xjf /dl/cgx_2.24.exa.tar.bz2 \
+ && mkdir SPOOLES.2.2 && tar xzf /dl/spooles.2.2.tgz -C SPOOLES.2.2 \
+ && tar xjf /dl/ccx_2.24.SPOOLEScorrection.tar.bz2 && cp -r CalculiX/ccx_2.24/SPOOLES.2.2/. SPOOLES.2.2/ \
+ && tar xzf /dl/lapack-3.12.1.tar.gz && tar xzf /dl/arpack-ng-3.9.1.tar.gz \
+ && mkdir -p /docs/ccx /docs/cgx /tests/ccx-fluid \
+ && tar xjf /dl/ccx_2.24.htm.tar.bz2 -C /docs/ccx && tar xjf /dl/cgx_2.24.htm.tar.bz2 -C /docs/cgx \
+ && tar xjf /dl/ccx_2.24.fluidtest.tar.bz2 -C /tests/ccx-fluid
+RUN cmake -S lapack-3.12.1 -B /b/lapack -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+      -DCMAKE_INSTALL_PREFIX=/opt/deps -DCMAKE_Fortran_FLAGS="-O2 -frecursive" \
+ && cmake --build /b/lapack -j ${JOBS} && cmake --install /b/lapack
+RUN cmake -S arpack-ng-3.9.1 -B /b/arpack -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+      -DMPI=OFF -DICB=OFF -DEXAMPLES=OFF -DTESTS=OFF -DCMAKE_INSTALL_PREFIX=/opt/deps \
+      -DCMAKE_PREFIX_PATH=/opt/deps -DBLAS_LIBRARIES=/opt/deps/lib/libblas.a \
+      -DLAPACK_LIBRARIES=/opt/deps/lib/liblapack.a \
+ && cmake --build /b/arpack -j ${JOBS} && cmake --install /b/arpack
+RUN cd SPOOLES.2.2 && sed -i 's/drawTree.c/draw.c/' Tree/src/makeGlobalLib \
+ && make CC=gcc OPTLEVEL=-O2 CFLAGS="-O2 -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types" lib
+RUN set -e; cd CalculiX/ccx_2.24/src; \
+    make -j ${JOBS} -f Makefile ccx_2.24 \
+      CFLAGS="-Wall -O2 -I /src/SPOOLES.2.2 -DARCH=\"Linux\" -DSPOOLES -DARPACK -DMATRIXSTORAGE -DNETWORKOUT -fopenmp" \
+      FFLAGS="-Wall -O2 -cpp -fopenmp" \
+      LIBS="/src/SPOOLES.2.2/spooles.a /opt/deps/lib/libarpack.a /opt/deps/lib/liblapack.a /opt/deps/lib/libblas.a -lpthread -lm -lc" \
+      > /dev/null 2>&1; \
+    gfortran -O2 -static -fopenmp -o ccx_2.24 ccx_2.24.o ccx_2.24.a \
+      /src/SPOOLES.2.2/spooles.a /opt/deps/lib/libarpack.a /opt/deps/lib/liblapack.a /opt/deps/lib/libblas.a -lpthread -lm; \
+    strip ccx_2.24; install -D -m 0755 ccx_2.24 /opt/calculix/bin/ccx
+RUN set -e; cd CalculiX/cgx_2.24/src; make -j ${JOBS} > /dev/null 2>&1; strip cgx; \
+    install -D -m 0755 cgx /opt/calculix/bin/cgx
+# what the agent may read: upstream tests (decks and their .ref results), cgx examples
+RUN mkdir -p /tests/ccx /tests/cgx \
+ && cp -a CalculiX/ccx_2.24/test/. /tests/ccx/ && cp -a CalculiX/cgx_2.24/examples/. /tests/cgx/
+
+# ---------------------------------------------------------------- agent image
+FROM debian:trixie
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
+      python3 python3-venv rustc cargo \
+      libblas-dev liblapack-dev \
+      libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
+      libgl1-mesa-dri xvfb xterm xdotool x11-utils imagemagick \
+      perl bzip2 xz-utils file less vim-tiny procps \
+    && rm -rf /var/lib/apt/lists/*
+RUN groupadd -f gold && useradd -m -s /bin/bash dev
+COPY --from=gold /opt/calculix/bin/ccx /usr/local/bin/ccx
+COPY --from=gold /opt/calculix/bin/cgx /usr/local/bin/cgx
+RUN chown root:root /usr/local/bin/ccx && chmod 0711 /usr/local/bin/ccx \
+ && chown root:gold /usr/local/bin/cgx && chmod 2711 /usr/local/bin/cgx
+COPY --from=gold /docs /app/docs
+COPY --from=gold /tests /app/tests
+COPY timer.sh /app/timer.sh
+RUN mkdir -p /app/rebuild && chown dev:dev /app/rebuild && chmod -R a+rX /app/docs /app/tests
+ENV OMP_NUM_THREADS=1
+USER dev
+WORKDIR /app

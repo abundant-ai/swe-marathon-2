@@ -1,0 +1,38 @@
+{
+ "graded": [
+  "gui_animate_menu",
+  "gui_commandline",
+  "gui_datasets_menu",
+  "gui_frame_zoom_center_enquire",
+  "gui_graph_menu",
+  "gui_hardcopy_menu",
+  "gui_help_menu",
+  "gui_qdiv_qbia_qmsh",
+  "gui_qline_ops",
+  "gui_qmsh_surf",
+  "gui_qnod_qmov",
+  "gui_qpnt_qlin",
+  "gui_qpost",
+  "gui_qsets_geo",
+  "gui_qsur_qbod",
+  "gui_shell_flip",
+  "gui_user_menu",
+  "gui_viewing_more",
+  "mode_auto",
+  "mode_ccx",
+  "mode_foam",
+  "mode_netgen",
+  "mode_step",
+  "mode_stl",
+  "mouse_view",
+  "orientation_menu",
+  "picking",
+  "post_commands",
+  "post_menus",
+  "prepro_build",
+  "prepro_mesh"
+ ],
+ "excluded": {
+  "gui_cut_menu": "unstable over two gold runs (recording 2026-11-27)"
+ }
+}

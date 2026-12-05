@@ -1,0 +1,6 @@
+read sphere_vol.fbd
+elty all he8
+mesh all angle
+prnt info
+send all abq
+quit

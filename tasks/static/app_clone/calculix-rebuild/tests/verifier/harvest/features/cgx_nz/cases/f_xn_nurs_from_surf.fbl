@@ -1,0 +1,11 @@
+read blk.fbd
+seta faces s stop sx0
+nurs ! faces
+prnt se faces
+prnt s stop
+prnt s sx0
+elty faces tr3u
+mesh faces
+prnt in
+send faces abq
+quit

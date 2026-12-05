@@ -1,0 +1,12 @@
+read blk.fbd
+prnt se
+prnt b b1
+prnt s A001
+prnt s A002
+prnt s A003
+prnt s A004
+elty all he8
+mesh all
+prnt info
+send all fbd
+quit

@@ -1,0 +1,9 @@
+read blk.fbd
+elty all
+elty TOP qu8
+elty X0 tr6
+elty BOT qu4
+elty Y0 tr3
+mesh all
+send all ast
+quit

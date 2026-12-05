@@ -1,0 +1,9 @@
+read cant.frd
+ds 13 + 1
+ds l e 2
+ds l e 4
+ds 14 + 2
+ds l e 1
+ds l e 7
+send all frd ds23
+quit

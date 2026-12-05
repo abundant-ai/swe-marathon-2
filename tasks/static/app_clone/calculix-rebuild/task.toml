@@ -1,0 +1,69 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_calculix-rebuild"
+description = "Rebuild CalculiX 2.24 (the ccx finite-element solver and the cgx pre/post-processor with its GUI) clean-room from its observable behaviour; graded against the gold run live on every case (upstream tests, feature tests from the manuals, freshly generated decks), scripted cgx GUI sessions and a computer-use rubric."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+reward_type = "continuous"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "trial-backed"
+rated_at = "2026-12-01T22:30:06Z"
+source_ref = "snapshot-bf7e480039e192f1"
+harbor_report = "experiment/check/calculix-check-1/check-result.json"
+rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 3
+difficulty = 5
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "low"
+verifiability = "medium"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "medium"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+# The computer-use rubric stage calls the model API; nothing else is reachable.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 36000
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 65536
+storage_mb = 204800
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+# Oddish resolves this from platform credentials at launch; read by the CUA stage only.
+CALCULIX_CUA_API_KEY = "${ANTHROPIC_API_KEY}"

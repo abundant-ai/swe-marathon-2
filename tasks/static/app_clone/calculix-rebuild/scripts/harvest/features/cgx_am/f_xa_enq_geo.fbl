@@ -1,0 +1,13 @@
+read cant.frd
+pnt q1 0 0 8
+pnt q2 1 0 8
+line lq q1 q2 2
+seta gg p q1 q2
+seta gg l lq
+enq gg g1 rec 0.5 0 8 0.01 a
+prnt se g1
+enq gg g2 rec 0 0 8 0.01 i
+prnt se g2
+enq gg g3 cx 8 0 0 0.01 a
+prnt se g3
+quit

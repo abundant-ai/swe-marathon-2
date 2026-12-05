@@ -1,0 +1,12 @@
+read blk.fbd
+elty all he8
+mesh all
+read blk.fbd add
+move all tra 3 0 0
+elty all he8
+mesh all
+seta ! all
+prnt se
+seta ! l all
+prnt se +*
+quit

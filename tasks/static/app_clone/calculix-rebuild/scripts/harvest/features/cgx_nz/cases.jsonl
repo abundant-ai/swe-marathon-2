@@ -1,0 +1,169 @@
+{"id": "f_xn_pnt_forms", "family": "cgx_nz", "inputs": ["cases/f_xn_pnt_forms.fbl"], "steps": [{"cgx": "f_xn_pnt_forms.fbl"}]}
+{"id": "f_xn_node_define", "family": "cgx_nz", "inputs": ["cases/f_xn_node_define.fbl"], "steps": [{"cgx": "f_xn_node_define.fbl"}]}
+{"id": "f_xn_node_values", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_node_values.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_node_values.fbl"}]}
+{"id": "f_xn_node_range_holes", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_node_range_holes.fbl"], "steps": [{"cgx": "f_xn_node_range_holes.fbl"}]}
+{"id": "f_xn_nurl_nurs", "family": "cgx_nz", "inputs": ["cases/f_xn_nurl_nurs.fbl"], "steps": [{"cgx": "f_xn_nurl_nurs.fbl"}]}
+{"id": "f_xn_nurs_from_surf", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_nurs_from_surf.fbl"], "steps": [{"cgx": "f_xn_nurs_from_surf.fbl"}]}
+{"id": "f_xn_shpe_types", "family": "cgx_nz", "inputs": ["cases/f_xn_shpe_types.fbl"], "steps": [{"cgx": "f_xn_shpe_types.fbl"}]}
+{"id": "f_xn_proj_shapes", "family": "cgx_nz", "inputs": ["cases/f_xn_proj_shapes.fbl"], "steps": [{"cgx": "f_xn_proj_shapes.fbl"}]}
+{"id": "f_xn_proj_modes", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_proj_modes.fbl"], "steps": [{"cgx": "f_xn_proj_modes.fbl"}]}
+{"id": "f_xn_proj_nodes_rad", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_proj_nodes_rad.fbl"], "steps": [{"cgx": "f_xn_proj_nodes_rad.fbl"}]}
+{"id": "f_xn_swep_geometry", "family": "cgx_nz", "inputs": ["cases/f_xn_swep_geometry.fbl"], "steps": [{"cgx": "f_xn_swep_geometry.fbl"}]}
+{"id": "f_xn_swep_body_append", "family": "cgx_nz", "inputs": ["cases/f_xn_swep_body_append.fbl"], "steps": [{"cgx": "f_xn_swep_body_append.fbl"}]}
+{"id": "f_xn_swep_shell_elems", "family": "cgx_nz", "inputs": ["cases/f_xn_swep_shell_elems.fbl"], "steps": [{"cgx": "f_xn_swep_shell_elems.fbl"}]}
+{"id": "f_xn_swep_nor", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_swep_nor.fbl"], "steps": [{"cgx": "f_xn_swep_nor.fbl"}]}
+{"id": "f_xn_seta_forms", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_seta_forms.fbl"], "steps": [{"cgx": "f_xn_seta_forms.fbl"}]}
+{"id": "f_xn_seta_disjunct", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_seta_disjunct.fbl"], "steps": [{"cgx": "f_xn_seta_disjunct.fbl"}]}
+{"id": "f_xn_seta_values", "family": "cgx_nz", "inputs": ["cases/f_xn_seta_values.fbl"], "steps": [{"cgx": "f_xn_seta_values.fbl"}]}
+{"id": "f_xn_setc_seto_setl", "family": "cgx_nz", "inputs": ["cases/f_xn_setc_seto_setl.fbl"], "steps": [{"cgx": "f_xn_setc_seto_setl.fbl"}]}
+{"id": "f_xn_sete_seti_setr", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_sete_seti_setr.fbl"], "steps": [{"cgx": "f_xn_sete_seti_setr.fbl"}]}
+{"id": "f_xn_setr_line_types", "family": "cgx_nz", "inputs": ["cases/f_xn_setr_line_types.fbl"], "steps": [{"cgx": "f_xn_setr_line_types.fbl"}]}
+{"id": "f_xn_rnam_zap_new", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_rnam_zap_new.fbl"], "steps": [{"cgx": "f_xn_rnam_zap_new.fbl"}]}
+{"id": "f_xn_seq_sets", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_seq_sets.fbl"], "steps": [{"cgx": "f_xn_seq_sets.fbl"}]}
+{"id": "f_xn_stack_valu", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_stack_valu.fbl"], "steps": [{"cgx": "f_xn_stack_valu.fbl"}]}
+{"id": "f_xn_read_stack_while", "family": "cgx_nz", "inputs": ["cases/f_xn_read_stack_while.fbl", "cases/data.txt"], "steps": [{"cgx": "f_xn_read_stack_while.fbl"}]}
+{"id": "f_xn_test_ops", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_test_ops.fbl"], "steps": [{"cgx": "f_xn_test_ops.fbl"}]}
+{"id": "f_xn_txt_texts", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_txt_texts.fbl"], "steps": [{"cgx": "f_xn_txt_texts.fbl"}]}
+{"id": "f_xn_norm_nodes", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_norm_nodes.fbl"], "steps": [{"cgx": "f_xn_norm_nodes.fbl"}]}
+{"id": "f_xn_volu_mass", "family": "cgx_nz", "inputs": ["beamp.inp", "cases/f_xn_volu_mass.fbl", "cases/deck.inp"], "steps": [{"cgx": "f_xn_volu_mass.fbl"}]}
+{"id": "f_xn_volu_dataset", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_volu_dataset.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_volu_dataset.fbl"}]}
+{"id": "f_xn_trfm_cyl_rec", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_trfm_cyl_rec.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_trfm_cyl_rec.fbl"}]}
+{"id": "f_xn_thrs_groups", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_thrs_groups.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_thrs_groups.fbl"}]}
+{"id": "f_xn_typs_mixed", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_typs_mixed.fbl"], "steps": [{"cgx": "f_xn_typs_mixed.fbl"}]}
+{"id": "f_xn_display_cmds", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_display_cmds.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_display_cmds.fbl"}]}
+{"id": "f_xn_prnt_forms", "family": "cgx_nz", "inputs": ["beamp.inp", "cases/f_xn_prnt_forms.fbl"], "steps": [{"cgx": "f_xn_prnt_forms.fbl"}]}
+{"id": "f_xn_prnt_geometry", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_prnt_geometry.fbl"], "steps": [{"cgx": "f_xn_prnt_geometry.fbl"}]}
+{"id": "f_xn_prnt_dataset_par", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_prnt_dataset_par.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_prnt_dataset_par.fbl"}]}
+{"id": "f_xn_read_inp_add", "family": "cgx_nz", "inputs": ["beamp.inp", "cases/f_xn_read_inp_add.fbl"], "steps": [{"cgx": "f_xn_read_inp_add.fbl"}]}
+{"id": "f_xn_read_inp_nom_ext", "family": "cgx_nz", "inputs": ["beamp.inp", "beamhtfc.inp", "cases/f_xn_read_inp_nom_ext.fbl"], "steps": [{"cgx": "f_xn_read_inp_nom_ext.fbl"}]}
+{"id": "f_xn_read_inp_new", "family": "cgx_nz", "inputs": ["blk.fbd", "beamhtfc.inp", "cases/f_xn_read_inp_new.fbl"], "steps": [{"cgx": "f_xn_read_inp_new.fbl"}]}
+{"id": "f_xn_read_inp_full", "family": "cgx_nz", "inputs": ["cases/f_xn_read_inp_full.fbl", "cases/deck.inp"], "steps": [{"cgx": "f_xn_read_inp_full.fbl"}]}
+{"id": "f_xn_read_frd_modes", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_read_frd_modes.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_read_frd_modes.fbl"}]}
+{"id": "f_xn_read_frd_setname", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_read_frd_setname.fbl"], "steps": [{"cgx": "f_xn_read_frd_setname.fbl"}]}
+{"id": "f_xn_read_frd_binary", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_read_frd_binary.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_read_frd_binary.fbl"}]}
+{"id": "f_xn_read_frd_binary_back", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_bin_mk.fbl", "cases/f_xn_read_frd_binary_back.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_bin_mk.fbl"}, {"cgx": "f_xn_read_frd_binary_back.fbl"}]}
+{"id": "f_xn_read_stl_ascii", "family": "cgx_nz", "inputs": ["cases/f_xn_read_stl_ascii.fbl", "cases/cube.stl"], "steps": [{"cgx": "f_xn_read_stl_ascii.fbl"}]}
+{"id": "f_xn_read_stl_binary", "family": "cgx_nz", "inputs": ["cases/f_xn_read_stl_binary.fbl", "cases/cubeb.stl"], "steps": [{"cgx": "f_xn_read_stl_binary.fbl"}]}
+{"id": "f_xn_send_read_stl", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_stl_mk.fbl", "cases/f_xn_send_read_stl.fbl"], "steps": [{"cgx": "f_xn_stl_mk.fbl"}, {"cgx": "f_xn_send_read_stl.fbl"}]}
+{"id": "f_xn_read_vtk", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_vtk_mk.fbl", "cases/f_xn_read_vtk.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_vtk_mk.fbl"}, {"cgx": "f_xn_read_vtk.fbl"}]}
+{"id": "f_xn_read_vtk_he20", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_vtk20_mk.fbl", "cases/f_xn_read_vtk_he20.fbl"], "steps": [{"cgx": "f_xn_vtk20_mk.fbl"}, {"cgx": "f_xn_read_vtk_he20.fbl"}]}
+{"id": "f_xn_read_ng", "family": "cgx_nz", "inputs": ["cases/f_xn_read_ng.fbl", "cases/two.vol"], "steps": [{"cgx": "f_xn_read_ng.fbl"}]}
+{"id": "f_xn_read_ng_ndsb", "family": "cgx_nz", "inputs": ["cases/f_xn_read_ng_ndsb.fbl", "cases/two.vol"], "steps": [{"cgx": "f_xn_read_ng_ndsb.fbl"}]}
+{"id": "f_xn_read_ng_add", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_read_ng_add.fbl", "cases/two.vol"], "steps": [{"cgx": "f_xn_read_ng_add.fbl"}]}
+{"id": "f_xn_read_edges", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_edg_mk.fbl", "cases/f_xn_read_edges.fbl"], "steps": [{"cgx": "f_xn_edg_mk.fbl"}, {"cgx": "f_xn_read_edges.fbl"}]}
+{"id": "f_xn_read_list", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_read_list.fbl", "cases/nodes.lst", "cases/elems.lst"], "steps": [{"cgx": "f_xn_read_list.fbl"}]}
+{"id": "f_xn_read_geo_add", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_read_geo_add.fbl"], "steps": [{"cgx": "f_xn_read_geo_add.fbl"}]}
+{"id": "f_xn_save_backup", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_save_backup.fbl"], "steps": [{"cgx": "f_xn_save_backup.fbl"}]}
+{"id": "f_xn_send_fmt_abq", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_abq.fbl"], "steps": [{"cgx": "f_xn_send_fmt_abq.fbl"}]}
+{"id": "f_xn_send_fmt_ans", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_ans.fbl"], "steps": [{"cgx": "f_xn_send_fmt_ans.fbl"}]}
+{"id": "f_xn_send_fmt_ast", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_ast.fbl"], "steps": [{"cgx": "f_xn_send_fmt_ast.fbl"}]}
+{"id": "f_xn_send_fmt_dar", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_dar.fbl"], "steps": [{"cgx": "f_xn_send_fmt_dar.fbl"}]}
+{"id": "f_xn_send_fmt_dyn", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_dyn.fbl"], "steps": [{"cgx": "f_xn_send_fmt_dyn.fbl"}]}
+{"id": "f_xn_send_fmt_frd", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_frd.fbl"], "steps": [{"cgx": "f_xn_send_fmt_frd.fbl"}]}
+{"id": "f_xn_send_fmt_gmp", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_gmp.fbl"], "steps": [{"cgx": "f_xn_send_fmt_gmp.fbl"}]}
+{"id": "f_xn_send_fmt_lst", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_lst.fbl"], "steps": [{"cgx": "f_xn_send_fmt_lst.fbl"}]}
+{"id": "f_xn_send_fmt_nas", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_nas.fbl"], "steps": [{"cgx": "f_xn_send_fmt_nas.fbl"}]}
+{"id": "f_xn_send_fmt_pat", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_pat.fbl"], "steps": [{"cgx": "f_xn_send_fmt_pat.fbl"}]}
+{"id": "f_xn_send_fmt_sam", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_sam.fbl"], "steps": [{"cgx": "f_xn_send_fmt_sam.fbl"}]}
+{"id": "f_xn_send_fmt_tcg", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_tcg.fbl"], "steps": [{"cgx": "f_xn_send_fmt_tcg.fbl"}]}
+{"id": "f_xn_send_fmt_vtk", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_vtk.fbl"], "steps": [{"cgx": "f_xn_send_fmt_vtk.fbl"}]}
+{"id": "f_xn_send_fmt_vtu", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fmt_vtu.fbl"], "steps": [{"cgx": "f_xn_send_fmt_vtu.fbl"}]}
+{"id": "f_xn_send_shell_abq", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_abq.fbl"], "steps": [{"cgx": "f_xn_send_shell_abq.fbl"}]}
+{"id": "f_xn_send_shell_ans", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_ans.fbl"], "steps": [{"cgx": "f_xn_send_shell_ans.fbl"}]}
+{"id": "f_xn_send_shell_nas", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_nas.fbl"], "steps": [{"cgx": "f_xn_send_shell_nas.fbl"}]}
+{"id": "f_xn_send_shell_frd", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_frd.fbl"], "steps": [{"cgx": "f_xn_send_shell_frd.fbl"}]}
+{"id": "f_xn_send_shell_vtk", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_vtk.fbl"], "steps": [{"cgx": "f_xn_send_shell_vtk.fbl"}]}
+{"id": "f_xn_send_shell_tcg", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_tcg.fbl"], "steps": [{"cgx": "f_xn_send_shell_tcg.fbl"}]}
+{"id": "f_xn_send_shell_ast", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_shell_ast.fbl"], "steps": [{"cgx": "f_xn_send_shell_ast.fbl"}]}
+{"id": "f_xn_send_fbd_variants", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fbd_variants.fbl"], "steps": [{"cgx": "f_xn_send_fbd_variants.fbl"}]}
+{"id": "f_xn_send_ng_stl", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_ng_stl.fbl"], "steps": [{"cgx": "f_xn_send_ng_stl.fbl"}]}
+{"id": "f_xn_send_ds_options", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_send_ds_options.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_ds_options.fbl"}]}
+{"id": "f_xn_send_skv", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_send_skv.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_skv.fbl"}]}
+{"id": "f_xn_send_tmf_sta_crp", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_send_tmf_sta_crp.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_tmf_sta_crp.fbl"}]}
+{"id": "f_xn_send_quadlin", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_quadlin.fbl"], "steps": [{"cgx": "f_xn_send_quadlin.fbl"}]}
+{"id": "f_xn_send_names_all", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_names_all.fbl"], "steps": [{"cgx": "f_xn_send_names_all.fbl"}]}
+{"id": "f_xn_send_sur", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_sur.fbl"], "steps": [{"cgx": "f_xn_send_sur.fbl"}]}
+{"id": "f_xn_send_spc", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_spc.fbl"], "steps": [{"cgx": "f_xn_send_spc.fbl"}]}
+{"id": "f_xn_send_spc_ds", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk20.fbl", "cases/f_xn_send_spc_ds.fbl"], "steps": [{"cgx": "mk20.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_spc_ds.fbl"}]}
+{"id": "f_xn_send_pres_trac", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_pres_trac.fbl"], "steps": [{"cgx": "f_xn_send_pres_trac.fbl"}]}
+{"id": "f_xn_send_pres_ds", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk20.fbl", "cases/f_xn_send_pres_ds.fbl"], "steps": [{"cgx": "mk20.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_pres_ds.fbl"}]}
+{"id": "f_xn_send_film_rad", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_film_rad.fbl"], "steps": [{"cgx": "f_xn_send_film_rad.fbl"}]}
+{"id": "f_xn_send_film_ds", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk20.fbl", "cases/f_xn_send_film_ds.fbl"], "steps": [{"cgx": "mk20.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_film_ds.fbl"}]}
+{"id": "f_xn_send_slide", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_slide.fbl"], "steps": [{"cgx": "f_xn_send_slide.fbl"}]}
+{"id": "f_xn_send_mpc_rigid", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_mpc_rigid.fbl"], "steps": [{"cgx": "f_xn_send_mpc_rigid.fbl"}]}
+{"id": "f_xn_cycmpc_rx12_abq", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_rx12_abq.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rx12_abq.fbl"}]}
+{"id": "f_xn_cycmpc_rx12_nas", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_rx12_nas.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rx12_nas.fbl"}]}
+{"id": "f_xn_cycmpc_rx12_ans", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_rx12_ans.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rx12_ans.fbl"}]}
+{"id": "f_xn_cycmpc_rx_auto_u", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_rx_auto_u.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rx_auto_u.fbl"}]}
+{"id": "f_xn_cycmpc_cx12_abq", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_cx12_abq.fbl"], "steps": [{"cgx": "f_xn_cycmpc_cx12_abq.fbl"}]}
+{"id": "f_xn_cycmpc_cx12_nas", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_cx12_nas.fbl"], "steps": [{"cgx": "f_xn_cycmpc_cx12_nas.fbl"}]}
+{"id": "f_xn_cycmpc_tx_thermal", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_tx_thermal.fbl"], "steps": [{"cgx": "f_xn_cycmpc_tx_thermal.fbl"}]}
+{"id": "f_xn_cycmpc_px_pressure", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_px_pressure.fbl"], "steps": [{"cgx": "f_xn_cycmpc_px_pressure.fbl"}]}
+{"id": "f_xn_cycmpc_cycmpcf", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_cycmpcf.fbl"], "steps": [{"cgx": "f_xn_cycmpc_cycmpcf.fbl"}]}
+{"id": "f_xn_areampc_123_c", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_123_c.fbl"], "steps": [{"cgx": "f_xn_areampc_123_c.fbl"}]}
+{"id": "f_xn_areampc_123_u", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_123_u.fbl"], "steps": [{"cgx": "f_xn_areampc_123_u.fbl"}]}
+{"id": "f_xn_areampc_nas", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_nas.fbl"], "steps": [{"cgx": "f_xn_areampc_nas.fbl"}]}
+{"id": "f_xn_areampc_ans", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ans.fbl"], "steps": [{"cgx": "f_xn_areampc_ans.fbl"}]}
+{"id": "f_xn_areampc_thermal", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_thermal.fbl"], "steps": [{"cgx": "f_xn_areampc_thermal.fbl"}]}
+{"id": "f_xn_areampc_pressure", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_pressure.fbl"], "steps": [{"cgx": "f_xn_areampc_pressure.fbl"}]}
+{"id": "f_xn_areampc_f_offset", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_f_offset.fbl"], "steps": [{"cgx": "f_xn_areampc_f_offset.fbl"}]}
+{"id": "f_xn_areampc_slide", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_slide.fbl"], "steps": [{"cgx": "f_xn_areampc_slide.fbl"}]}
+{"id": "f_xn_areampc_presfit_f", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_presfit_f.fbl"], "steps": [{"cgx": "f_xn_areampc_presfit_f.fbl"}]}
+{"id": "f_xn_areampc_presfit_s", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_presfit_s.fbl"], "steps": [{"cgx": "f_xn_areampc_presfit_s.fbl"}]}
+{"id": "f_xn_areampc_presfit_s006", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_presfit_s006.fbl"], "steps": [{"cgx": "f_xn_areampc_presfit_s006.fbl"}]}
+{"id": "f_xn_gap_elems", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_gap_elems.fbl"], "steps": [{"cgx": "f_xn_gap_elems.fbl"}]}
+{"id": "f_xn_neigh_tie", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_tie.fbl"], "steps": [{"cgx": "f_xn_neigh_tie.fbl"}]}
+{"id": "f_xn_neigh_tie_yes", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_tie_yes.fbl"], "steps": [{"cgx": "f_xn_neigh_tie_yes.fbl"}]}
+{"id": "f_xn_neigh_con", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_con.fbl"], "steps": [{"cgx": "f_xn_neigh_con.fbl"}]}
+{"id": "f_xn_neigh_con_tie", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_con_tie.fbl"], "steps": [{"cgx": "f_xn_neigh_con_tie.fbl"}]}
+{"id": "f_xn_neigh_con_plain", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_con_plain.fbl"], "steps": [{"cgx": "f_xn_neigh_con_plain.fbl"}]}
+{"id": "f_xn_neigh_nsc", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_nsc.fbl"], "steps": [{"cgx": "f_xn_neigh_nsc.fbl"}]}
+{"id": "f_xn_neigh_nsc_tie", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_nsc_tie.fbl"], "steps": [{"cgx": "f_xn_neigh_nsc_tie.fbl"}]}
+{"id": "f_xn_neigh_equ", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_equ.fbl"], "steps": [{"cgx": "f_xn_neigh_equ.fbl"}]}
+{"id": "f_xn_neigh_equ_ans", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_equ_ans.fbl"], "steps": [{"cgx": "f_xn_neigh_equ_ans.fbl"}]}
+{"id": "f_xn_neigh_equ_nas", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_equ_nas.fbl"], "steps": [{"cgx": "f_xn_neigh_equ_nas.fbl"}]}
+{"id": "f_xn_neigh_equ_dofs", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_neigh_equ_dofs.fbl"], "steps": [{"cgx": "f_xn_neigh_equ_dofs.fbl"}]}
+{"id": "f_xn_send_foam", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_foam.fbl"], "steps": [{"cgx": "f_xn_send_foam.fbl"}]}
+{"id": "f_xn_send_foam_cyclic", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_foam_cyclic.fbl"], "steps": [{"cgx": "f_xn_send_foam_cyclic.fbl"}]}
+{"id": "f_xn_send_dolfyn", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_dolfyn.fbl"], "steps": [{"cgx": "f_xn_send_dolfyn.fbl"}]}
+{"id": "f_xn_send_duns_airfoil", "family": "cgx_nz", "inputs": ["rae2822.fbd", "cases/f_xn_send_duns_airfoil.fbl"], "steps": [{"cgx": "f_xn_send_duns_airfoil.fbl"}]}
+{"id": "f_xn_send_isaac_airfoil", "family": "cgx_nz", "inputs": ["rae2822.fbd", "cases/f_xn_send_isaac_airfoil.fbl"], "steps": [{"cgx": "f_xn_send_isaac_airfoil.fbl"}]}
+{"id": "f_xn_split_line_surf", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_split_line_surf.fbl"], "steps": [{"cgx": "f_xn_split_line_surf.fbl"}]}
+{"id": "f_xn_surf_define", "family": "cgx_nz", "inputs": ["cases/f_xn_surf_define.fbl"], "steps": [{"cgx": "f_xn_surf_define.fbl"}]}
+{"id": "f_xn_cycmpc_ry12", "family": "cgx_nz", "inputs": ["seg_y.fbd", "cases/f_xn_cycmpc_ry12.fbl"], "steps": [{"cgx": "f_xn_cycmpc_ry12.fbl"}]}
+{"id": "f_xn_cycmpc_cy12_nas", "family": "cgx_nz", "inputs": ["seg_y.fbd", "cases/f_xn_cycmpc_cy12_nas.fbl"], "steps": [{"cgx": "f_xn_cycmpc_cy12_nas.fbl"}]}
+{"id": "f_xn_cycmpc_ry_ans", "family": "cgx_nz", "inputs": ["seg_y.fbd", "cases/f_xn_cycmpc_ry_ans.fbl"], "steps": [{"cgx": "f_xn_cycmpc_ry_ans.fbl"}]}
+{"id": "f_xn_cycmpc_ty", "family": "cgx_nz", "inputs": ["seg_y.fbd", "cases/f_xn_cycmpc_ty.fbl"], "steps": [{"cgx": "f_xn_cycmpc_ty.fbl"}]}
+{"id": "f_xn_cycmpc_ry12f", "family": "cgx_nz", "inputs": ["seg_y.fbd", "cases/f_xn_cycmpc_ry12f.fbl"], "steps": [{"cgx": "f_xn_cycmpc_ry12f.fbl"}]}
+{"id": "f_xn_cycmpc_rz12", "family": "cgx_nz", "inputs": ["seg_z.fbd", "cases/f_xn_cycmpc_rz12.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rz12.fbl"}]}
+{"id": "f_xn_cycmpc_cz12_nas", "family": "cgx_nz", "inputs": ["seg_z.fbd", "cases/f_xn_cycmpc_cz12_nas.fbl"], "steps": [{"cgx": "f_xn_cycmpc_cz12_nas.fbl"}]}
+{"id": "f_xn_cycmpc_rz_ans", "family": "cgx_nz", "inputs": ["seg_z.fbd", "cases/f_xn_cycmpc_rz_ans.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rz_ans.fbl"}]}
+{"id": "f_xn_cycmpc_tz", "family": "cgx_nz", "inputs": ["seg_z.fbd", "cases/f_xn_cycmpc_tz.fbl"], "steps": [{"cgx": "f_xn_cycmpc_tz.fbl"}]}
+{"id": "f_xn_cycmpc_rz12f", "family": "cgx_nz", "inputs": ["seg_z.fbd", "cases/f_xn_cycmpc_rz12f.fbl"], "steps": [{"cgx": "f_xn_cycmpc_rz12f.fbl"}]}
+{"id": "f_xn_cycmpc_he20", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_he20.fbl"], "steps": [{"cgx": "f_xn_cycmpc_he20.fbl"}]}
+{"id": "f_xn_cycmpc_pe6", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_pe6.fbl"], "steps": [{"cgx": "f_xn_cycmpc_pe6.fbl"}]}
+{"id": "f_xn_cycmpc_pe15", "family": "cgx_nz", "inputs": ["seg.fbd", "cases/f_xn_cycmpc_pe15.fbl"], "steps": [{"cgx": "f_xn_cycmpc_pe15.fbl"}]}
+{"id": "f_xn_areampc_ind_he8", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_he8.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_he8.fbl"}]}
+{"id": "f_xn_areampc_ind_pe6", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_pe6.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_pe6.fbl"}]}
+{"id": "f_xn_areampc_ind_pe15", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_pe15.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_pe15.fbl"}]}
+{"id": "f_xn_areampc_ind_shell_qu4", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_shell_qu4.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_shell_qu4.fbl"}]}
+{"id": "f_xn_areampc_ind_shell_qu8", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_shell_qu8.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_shell_qu8.fbl"}]}
+{"id": "f_xn_areampc_ind_shell_tr3", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_shell_tr3.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_shell_tr3.fbl"}]}
+{"id": "f_xn_areampc_ind_shell_tr6", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_ind_shell_tr6.fbl"], "steps": [{"cgx": "f_xn_areampc_ind_shell_tr6.fbl"}]}
+{"id": "f_xn_areampc_nas_dofs", "family": "cgx_nz", "inputs": ["blk.fbd", "blku.fbd", "cases/f_xn_areampc_nas_dofs.fbl"], "steps": [{"cgx": "f_xn_areampc_nas_dofs.fbl"}]}
+{"id": "f_xn_send_frd_nor_qu4", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_frd_nor_qu4.fbl"], "steps": [{"cgx": "f_xn_send_frd_nor_qu4.fbl"}]}
+{"id": "f_xn_send_quadlin_pe15", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_quadlin_pe15.fbl"], "steps": [{"cgx": "f_xn_send_quadlin_pe15.fbl"}]}
+{"id": "f_xn_send_slidef_he20", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_slidef_he20.fbl"], "steps": [{"cgx": "f_xn_send_slidef_he20.fbl"}]}
+{"id": "f_xn_send_ans_nas_loads_he8", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_ans_nas_loads_he8.fbl"], "steps": [{"cgx": "f_xn_send_ans_nas_loads_he8.fbl"}]}
+{"id": "f_xn_send_dyn_elems", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_dyn_elems.fbl"], "steps": [{"cgx": "f_xn_send_dyn_elems.fbl"}]}
+{"id": "f_xn_send_init_ds", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_send_init_ds.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_init_ds.fbl"}]}
+{"id": "f_xn_send_fbd_shapes_nurbs", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_send_fbd_shapes_nurbs.fbl"], "steps": [{"cgx": "f_xn_send_fbd_shapes_nurbs.fbl"}]}
+{"id": "f_xn_send_foam_results", "family": "cgx_nz", "inputs": ["blk.fbd", "blkr.inp", "cases/mk.fbl", "cases/f_xn_send_foam_results.fbl"], "steps": [{"cgx": "mk.fbl"}, {"job": "blkr"}, {"cgx": "f_xn_send_foam_results.fbl"}]}
+{"id": "f_xn_read_vtk_pe6", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_vtk_pe6_mk.fbl", "cases/f_xn_read_vtk_pe6.fbl"], "steps": [{"cgx": "f_xn_vtk_pe6_mk.fbl"}, {"cgx": "f_xn_read_vtk_pe6.fbl"}]}
+{"id": "f_xn_read_vtk_pe15", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_vtk_pe15_mk.fbl", "cases/f_xn_read_vtk_pe15.fbl"], "steps": [{"cgx": "f_xn_vtk_pe15_mk.fbl"}, {"cgx": "f_xn_read_vtk_pe15.fbl"}]}
+{"id": "f_xn_read_vtk_qu4", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_vtk_qu4_mk.fbl", "cases/f_xn_read_vtk_qu4.fbl"], "steps": [{"cgx": "f_xn_vtk_qu4_mk.fbl"}, {"cgx": "f_xn_read_vtk_qu4.fbl"}]}
+{"id": "f_xn_read_vtk_tr6", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_vtk_tr6_mk.fbl", "cases/f_xn_read_vtk_tr6.fbl"], "steps": [{"cgx": "f_xn_vtk_tr6_mk.fbl"}, {"cgx": "f_xn_read_vtk_tr6.fbl"}]}
+{"id": "f_xn_stop_nested", "family": "cgx_nz", "inputs": ["cases/f_xn_stop_nested.fbl", "cases/sub.fbl"], "steps": [{"cgx": "f_xn_stop_nested.fbl"}]}
+{"id": "f_xn_err_send", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_err_send.fbl"], "steps": [{"cgx": "f_xn_err_send.fbl"}]}
+{"id": "f_xn_err_read", "family": "cgx_nz", "inputs": ["cases/f_xn_err_read.fbl"], "steps": [{"cgx": "f_xn_err_read.fbl"}]}
+{"id": "f_xn_err_sets", "family": "cgx_nz", "inputs": ["blk.fbd", "cases/f_xn_err_sets.fbl"], "steps": [{"cgx": "f_xn_err_sets.fbl"}]}

@@ -1,0 +1,15 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 0 1 0
+pnt p4 0 0 2
+shpe H1 pln p1 p2 p3
+shpe H2 cyl p1 p4 1.5
+read blk.fbd
+seta faces s stop
+nurs ! faces
+seta geo sh H1 H2
+seta geo s stop
+comp geo d
+send geo fbd
+send all fbd
+quit

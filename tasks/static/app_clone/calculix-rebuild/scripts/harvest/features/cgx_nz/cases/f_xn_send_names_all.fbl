@@ -1,0 +1,35 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+
+send all abq names
+send NTOP abq raw
+send NX0 abq nam
+send NTOP ans names
+send NTOP ast names
+send NTOP sam names
+send NTOP pat names
+send all pat names
+send NTOP gmp names
+seta TOPD#3 se NTOP
+send TOPD#3 dyn names
+send TOPD#3 dyn sur
+quit

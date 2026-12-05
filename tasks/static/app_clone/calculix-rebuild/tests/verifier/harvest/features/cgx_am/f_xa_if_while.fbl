@@ -1,0 +1,45 @@
+valu i 0
+valu n 5
+valu sum 0
+while i < n
+  valu i + i 1
+  valu i int i
+  valu sum + sum i
+  if i == 2
+    valu msg & two i
+    prnt v msg
+  else if i > 3
+    valu big & big i
+    prnt v big
+  else
+    valu other & oth i
+    prnt v other
+  endif
+  valu j 0
+  while j < 2
+    valu j + j 1
+    valu j int j
+    valu pn & P i
+    valu pn & pn j
+    pnt pn i j 0
+  endwhile
+endwhile
+prnt v sum
+valu s1 abc
+valu s2 abc
+if s1 eq s2
+  prnt v s1
+endif
+if s1 ne s2
+  prnt v s2
+else
+  valu neq different
+  prnt v neq
+endif
+if 3 != 4
+  valu c34 yes
+  prnt v c34
+endif
+prnt se all
+send all fbd
+quit

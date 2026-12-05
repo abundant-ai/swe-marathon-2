@@ -1,0 +1,4 @@
+read mesh.stl
+prnt in
+prnt e 1
+quit

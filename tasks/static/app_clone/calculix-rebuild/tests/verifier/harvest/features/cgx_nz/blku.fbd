@@ -1,0 +1,31 @@
+# upper block 2 x 1 x 0.5 on top of blk.fbd (z = 1 .. 1.5), coarser in x, finer in y
+pnt q1 0 0 1
+pnt q2 2 0 1
+pnt q3 2 1 1
+pnt q4 0 1 1
+pnt q5 0 0 1.5
+pnt q6 2 0 1.5
+pnt q7 2 1 1.5
+pnt q8 0 1 1.5
+line m12 q1 q2 3
+line m23 q2 q3 3
+line m34 q3 q4 3
+line m41 q4 q1 3
+line m56 q5 q6 3
+line m67 q6 q7 3
+line m78 q7 q8 3
+line m85 q8 q5 3
+line m15 q1 q5 2
+line m26 q2 q6 2
+line m37 q3 q7 2
+line m48 q4 q8 2
+seto UPPER
+surf ubot blend m12 m23 m34 m41
+surf utop blend m56 m67 m78 m85
+surf ux0 blend m41 m15 m85 m48
+surf ux2 blend m23 m37 m67 m26
+surf uy0 blend m12 m26 m56 m15
+surf uy1 blend m34 m48 m78 m37
+body bu ubot utop ux0 ux2 uy0 uy1
+setc UPPER
+seta UBOT s ubot

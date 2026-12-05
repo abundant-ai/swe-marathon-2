@@ -1,0 +1,17 @@
+read blk.fbd
+elty all
+elty TOP tr6
+mesh TOP
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+read blku.fbd
+elty UPPER he8
+mesh UPPER
+comp UBOT d
+seta DEPN n UBOT
+comp DEPN f
+send DEPN NTOP abq areampc 123 c
+send DEPN NTOP ans areampc 123 c1
+send all abq
+quit

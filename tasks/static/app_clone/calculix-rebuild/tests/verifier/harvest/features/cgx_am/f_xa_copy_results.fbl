@@ -1,0 +1,16 @@
+read cant.frd
+ds 1 e 2
+seta orig e all
+comp orig do
+copy orig c1 rot y 90
+prnt se
+prnt n 266
+prnt info
+ds 1 e 2
+copy orig c2 mir x
+copy orig c3 tra 2 0 0 a
+prnt info
+ds 5 e 2
+send c1 frd ds1
+send c2 frd ds5
+quit

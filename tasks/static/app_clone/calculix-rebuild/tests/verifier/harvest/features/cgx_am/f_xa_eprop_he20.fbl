@@ -1,0 +1,10 @@
+read blk.fbd
+move all scal 1 1 3
+elty all he20
+mesh all
+eqal jbir 1.2
+prnt eq all
+eprop all
+ds 1 e 3
+send all frd ds
+quit

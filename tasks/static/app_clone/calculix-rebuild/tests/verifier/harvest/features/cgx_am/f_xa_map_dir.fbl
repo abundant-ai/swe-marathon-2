@@ -1,0 +1,27 @@
+read cant.frd
+seta mff f all
+comp mff do
+asgn n 2001
+asgn e 2001
+pnt q1 -0.5 0.2 1.0
+pnt q2 -0.5 0.8 1.0
+pnt q3 -0.5 0.8 7.0
+pnt q4 -0.5 0.2 7.0
+line m1 q1 q2 2
+line m2 q2 q3 6
+line m3 q3 q4 2
+line m4 q4 q1 6
+gsur sm + BLEND + m1 + m2 + m3 + m4
+seta sl s sm
+comp sl do
+elty sl qu4
+mesh sl
+seta sn n sl
+comp sn do
+map sn mff x ds1
+send sn frd ds1
+move sn tra 0 0 20
+map sn mff x ds5 nex
+prnt se -notMapped
+send sn frd ds5
+quit

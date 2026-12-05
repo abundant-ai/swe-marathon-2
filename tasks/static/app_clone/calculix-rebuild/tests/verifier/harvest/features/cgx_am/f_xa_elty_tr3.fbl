@@ -1,0 +1,6 @@
+read plate.fbd
+elty all tr3
+mesh all
+prnt info
+send all abq
+quit

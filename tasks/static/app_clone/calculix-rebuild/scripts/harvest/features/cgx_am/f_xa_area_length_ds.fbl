@@ -1,0 +1,19 @@
+read cant.frd
+ds 2 e 3
+seta fx f 21 22 23 24
+area fx
+ds 2 e 7
+seta fall f all
+area fall
+stack on
+area fx
+prnt st
+pnt pa 0 0 0
+pnt pb 0 0 8
+pnt pc 1 1 8
+line la pa pb 8
+line lb pb pc 4
+seta ll l la lb
+length ll
+prnt st
+quit

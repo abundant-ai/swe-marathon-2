@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Assemble every batch case set into one bundle with one manifest, ready to record.
+
+    build_bundle.py <harvest_dir> <out_dir> [--test /src/CalculiX/ccx_2.24/test]
+                    [--examples /src/CalculiX/cgx_2.24/examples]
+
+Run inside the gold image (it reads the upstream tests and cgx examples). Sets:
+  suite (data/suite.jsonl), gen (gen_cases.py), mut (mutate_cases.py), opt (option_cases.py),
+  cgx (cgx_cases.py), and every features/<group>/cases.jsonl except the GUI group.
+Each set's files go to <out_dir>/<set>/; manifest rows get "set" (the folder their inputs are
+relative to) and "family". GUI sessions are not batch cases and have their own runner.
+"""
+import argparse, json, shutil, subprocess, sys
+from pathlib import Path
+
+FEATURES = ["dynamics", "sensitivity", "materials", "control", "thermal", "contact", "cfd", "cgx_am", "cgx_nz"]
+
+
+def run(*a):
+    subprocess.run([sys.executable, *map(str, a)], check=True, stdout=subprocess.DEVNULL)
+
+
+def rows(p):
+    return [json.loads(l) for l in Path(p).read_text().splitlines() if l.strip()]
+
+
+def copy_inputs(case, src: Path, dst: Path):
+    for f in case.get("inputs", [f"{case['id']}.inp"]):
+        t = dst / f
+        if not t.exists():
+            t.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src / f, t)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("harvest", type=Path); ap.add_argument("out", type=Path)
+    ap.add_argument("--test", type=Path, default=Path("/src/CalculiX/ccx_2.24/test"))
+    ap.add_argument("--examples", type=Path, default=Path("/src/CalculiX/cgx_2.24/examples"))
+    a = ap.parse_args()
+    H, O = a.harvest, a.out
+    if O.exists():
+        shutil.rmtree(O)
+    O.mkdir(parents=True)
+    manifest = []
+    suite = H / "data/suite.jsonl"
+
+    def add_set(name, cases, src):
+        d = O / name
+        d.mkdir(exist_ok=True)
+        for c in cases:
+            copy_inputs(c, src, d)
+            c = dict(c, set=name)
+            c.setdefault("family", name)
+            manifest.append(c)
+        print(f"{name}: {len(cases)}")
+
+    add_set("suite", rows(suite), a.test)
+    tmp = O / "_gen"
+    for name, script, extra in (("gen", "gen_cases.py", []),
+                                ("mut", "mutate_cases.py", [suite, a.test]),
+                                ("opt", "option_cases.py", [suite, a.test])):
+        d = tmp / name
+        if name == "gen":
+            run(H / script, d)
+        else:
+            run(H / script, *extra, d)
+        add_set(name, rows(d / "cases.jsonl"), d)
+    d = tmp / "cgx"
+    run(H / "cgx_cases.py", suite, a.test, a.examples, d)
+    add_set("cgx", rows(d / "cases.jsonl"), d)
+    shutil.rmtree(tmp)
+    for g in FEATURES:
+        gd = H / "features" / g
+        add_set(g, rows(gd / "cases.jsonl"), gd)
+    ids = [c["id"] for c in manifest]
+    dup = {i for i in ids if ids.count(i) > 1}
+    if dup:
+        sys.exit(f"duplicate case ids: {sorted(dup)[:10]}")
+    with open(O / "manifest.jsonl", "w") as f:
+        for c in manifest:
+            f.write(json.dumps(c) + "\n")
+    print(f"total {len(manifest)} cases -> {O / 'manifest.jsonl'}")
+
+
+if __name__ == "__main__":
+    main()

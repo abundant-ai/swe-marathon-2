@@ -1,0 +1,14 @@
+node 10 1. 2. 3.
+node 11 2. 2. 3. 0
+node 12 3. 2. 3. 0
+node 13 4. 2. 3. 1
+node ! 5. 5. 5.
+node 11 2.5 2. 3.
+prnt n 11
+prnt n 10
+prnt n 13
+prnt se all range
+seta two n 10 13
+prnt se two
+send all frd
+quit

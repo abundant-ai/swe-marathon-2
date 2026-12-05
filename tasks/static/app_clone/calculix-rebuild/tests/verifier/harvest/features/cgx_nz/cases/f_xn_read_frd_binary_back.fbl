@@ -1,0 +1,6 @@
+read all.frd
+prnt in
+ds 2 e 1
+prnt n 5
+send all frd ds
+quit

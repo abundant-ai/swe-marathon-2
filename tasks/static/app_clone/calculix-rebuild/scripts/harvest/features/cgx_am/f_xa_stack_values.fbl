@@ -1,0 +1,18 @@
+read plate.fbd
+stack on
+length all
+valu len pop
+gtol
+valu gt pop
+elty all qu4
+mesh all
+seta ff f all
+area ff
+valu ar pop
+prnt info
+prnt st
+stack off
+prnt v
+pnt pl len ar 0
+prnt p pl
+quit

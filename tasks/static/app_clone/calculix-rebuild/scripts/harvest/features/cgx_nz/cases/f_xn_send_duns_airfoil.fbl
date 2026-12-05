@@ -1,0 +1,10 @@
+read rae2822.fbd
+valu temperature 288.
+valu pressure 1e5
+valu u-velocity 247.
+valu v-velocity 0.
+valu ini-velocity-factor 1.
+mesh all block
+prnt in
+send all duns subsonic-inflow in subsonic-outflow out inviscid-wall wall viscous-wall profil
+quit

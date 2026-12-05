@@ -1,0 +1,9 @@
+valu v1 12.5
+valu v2 hello
+seta vs v v1 v2
+seta vm v \v1
+prnt se vs
+prnt se vm
+prnt v \v1
+prnt v \v2
+quit

@@ -1,0 +1,11 @@
+read blk.fbd
+elty all he8
+mesh all
+seta half e 1 - 8 1
+grpa 2 half dyna
+seta rest e 9 - 16 1
+grpa 4 rest
+grps
+prnt se +grp*
+send all frd
+quit

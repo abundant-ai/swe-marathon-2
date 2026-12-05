@@ -1,0 +1,22 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 1 1 0
+pnt p4 0 1 0
+pnt p5 0.5 1.5 0
+line a p1 p2 2
+line b p2 p3 2
+line c p3 p4 2
+line d p4 p1 2
+line e p3 p5 2
+line f p5 p4 2
+surf S1 blend a b c d
+surf ! blend c e f
+seta lns l a b c d
+surf S3 lns
+prnt s S1
+prnt s S3
+prnt se all
+elty all qu4
+mesh all
+prnt in
+quit

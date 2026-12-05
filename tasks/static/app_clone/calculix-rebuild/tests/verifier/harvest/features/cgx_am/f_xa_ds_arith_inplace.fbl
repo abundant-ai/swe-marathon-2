@@ -1,0 +1,9 @@
+read cant.frd
+ds 1 e 2
+ds 1 + 5 c
+ds 1 e 2
+ds 2 - 6 c
+ds 2 e 1
+send all frd ds1
+send all frd ds2
+quit

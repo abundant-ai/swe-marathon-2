@@ -1,0 +1,17 @@
+read blk.fbd
+body ! s1 s2 A001 A002 A003 A004
+prnt se all
+seta ss s s1 s2 A001 A002 A003 A004
+body bset ss
+prnt b bset
+gbod bg NORM - s1 + s2 - A001 - A002 - A003 - A004
+prnt b bg
+gbod ! NORM + s1 - s2 + A001 + A002 + A003 + A004
+prnt se
+del b b1
+del b bset
+elty all he20
+mesh all
+prnt info
+send all abq
+quit

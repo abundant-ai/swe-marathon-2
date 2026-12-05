@@ -1,0 +1,47 @@
+pnt c1 0 0 0
+pnt c2 1 0 0.5
+pnt c3 2 0 0
+pnt p0 0 0 0
+pnt p1 2 0 0
+pnt q0 0 1 0
+pnt q1 2 1 0
+nurl N1 DEFINE p0 p1 2 3 6 8
+nurl N1 CONTROL 1 c1 1.
+nurl N1 CONTROL 2 c2 0.7
+nurl N1 CONTROL 3 c3 1.
+nurl N1 KNOT 1 0.
+nurl N1 KNOT 2 0.
+nurl N1 KNOT 3 0.
+nurl N1 KNOT 4 1.
+nurl N1 KNOT 5 1.
+nurl N1 KNOT 6 1.
+nurl N1 END
+nurl N2 DEFINE COMPACT q0 q1 1 2 4 4
+nurl N2 CONTROL 1 0 1 0 1.
+nurl N2 CONTROL 2 2 1 0 1.
+nurl N2 KNOT 1 0.
+nurl N2 KNOT 2 0.
+nurl N2 KNOT 3 1.
+nurl N2 KNOT 4 1.
+nurl N2 END
+nurs S1 DEFINE COMPACT 1 1 2 2 4 4
+nurs S1 CONTROL 1 1 0 0 0 1.
+nurs S1 CONTROL 1 2 0 2 0 1.
+nurs S1 CONTROL 2 1 2 0 0 1.
+nurs S1 CONTROL 2 2 2 2 1 1.
+nurs S1 KNOT U 1 0.
+nurs S1 KNOT U 2 0.
+nurs S1 KNOT U 3 1.
+nurs S1 KNOT U 4 1.
+nurs S1 KNOT V 1 0.
+nurs S1 KNOT V 2 0.
+nurs S1 KNOT V 3 1.
+nurs S1 KNOT V 4 1.
+nurs S1 END
+prnt L N1
+prnt L N2
+prnt S S1
+prnt sh S1
+prnt in
+send all fbd
+quit

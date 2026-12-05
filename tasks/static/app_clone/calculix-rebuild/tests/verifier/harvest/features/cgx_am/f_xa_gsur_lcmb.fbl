@@ -1,0 +1,32 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 2 0 0
+pnt p4 2 1 0
+pnt p5 0 1 0
+pnt p6 1 2 0
+line l1 p1 p2 2
+line l2 p2 p3 2
+line l3 p3 p4 2
+line l4 p4 p5 4
+line l5 p5 p1 2
+lcmb c1 + l1 + l2
+prnt c c1
+gsur s4 + BLEND + c1 + l3 + l4 + l5
+prnt s s4
+gsur s5 + BLEND + l1 + l2 + l3 + l4 + l5
+prnt s s5
+line l6 p4 p6 2
+line l7 p6 p5 2
+gsur ! + BLEND - l4 + l6 + l7
+prnt se all
+lcmb c2 + l6
+lcmb c2 ADD + l7
+prnt c c2
+gsur s6 - BLEND + l4 + c2
+del s s5
+elty all qu4
+mesh all
+prnt info
+length all
+send all abq
+quit

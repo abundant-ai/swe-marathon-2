@@ -1,0 +1,20 @@
+read plate.fbd
+pnt q0 0 0 0
+pnt qx 1 0 0
+seta pl s s1
+comp pl do
+copy pl c1 tra 0 0 1
+copy pl c2 scal 2 q0
+copy pl c3 scal 1 2 3 q0
+copy pl c4 rot q0 qx 90
+copy pl c5 rot x 45
+copy pl c6 rot q0 y 30
+copy pl c7 mir x
+copy pl c8 mir q0 qx
+copy pl c9 mir qx y
+copy pl c10 rad x 1
+copy pl c11 rad q0 qx 2
+copy pl c12 rad pq0 0.5
+prnt se
+send all fbd
+quit

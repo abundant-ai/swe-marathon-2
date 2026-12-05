@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Scripted cgx GUI sessions under Xvfb (xdotool), graded on what they write: cgx's terminal
+output (commands are echoed there with their results), files from `send`, and `hcpy png` images
+(compared by image metrics, not bytes). Screenshots are evidence only.
+
+    gui_sessions.py <session|all> <out_dir> [--cgx cgx] [--display :N] [--runs 2]
+
+cgx runs inside an xterm (its command line is the parent terminal); the graphics window is placed
+at (0, 0). Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
+release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
+y = 31 + 13 (k + j) (measured on the reference cgx).
+"""
+import argparse, json, os, re, shutil, subprocess, tempfile, time
+from pathlib import Path
+
+EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
+# GUI_RUN_AS=<uid>: the harness (X server, xterm, xdotool) stays with the caller; only cgx runs as
+# that user, with a clean environment. Its terminal log is opened by the caller's shell.
+RUN_AS = os.environ.get("GUI_RUN_AS")
+MAX_COLLECT = 64 * 2**20
+
+
+def prepare_work(work: Path):
+    """Give the session's work folder (and its inputs) to the cgx user, if cgx runs as another."""
+    if RUN_AS:
+        for p in [work, *work.iterdir()]:
+            os.chown(p, int(RUN_AS), int(RUN_AS))
+
+
+def safe_collect(work: Path, before: set, out: Path):
+    """Copy the regular files cgx created (never following links, at most MAX_COLLECT bytes each)."""
+    import stat
+    for f in sorted(set(os.listdir(work)) - before):
+        p = work / f
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COLLECT:
+            continue
+        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
+            (out / f).write_bytes(src.read())
+MAIN = {"Datasets": 0, "Viewing": 1, "Animate": 2, "Frame": 3, "Zoom": 4, "Center": 5, "Enquire": 6,
+        "Cut": 7, "Graph": 8, "Orientation": 9, "Hardcopy": 10, "Help": 11, "Toggle CommandLine": 12}
+VIEWING = ["Show All Elements With Light", "Show Bad Elements", "FILL", "LINES", "DOTS", "Flip shell elements",
+           "Toggle Culling Back/Front", "Toggle Illuminate Backface", "Toggle Model Edges", "Toggle Element Edges",
+           "Toggle Surfaces/Volumes", "Toggle Move-Z/Zoom", "Toggle Background Color", "Toggle Vector-Plot",
+           "Toggle Add-Displacement", "Toggle Shaded Results", "Toggle Transparency", "Toggle Ruler"]
+
+# a session: input files (from EXAMPLES), cgx arguments, actions
+SESSIONS = {
+    "post_menus": {
+        "inputs": ["result.frd"], "args": ["result.frd"],
+        "actions": [("cmd", "ds 1 e 1"), ("hcpy", "a1"),
+                    ("menu", "Viewing", "Toggle Element Edges"), ("hcpy", "a2"),
+                    ("menu", "Viewing", "LINES"), ("hcpy", "a3"),
+                    ("menu", "Viewing", "DOTS"), ("menu", "Viewing", "FILL"),
+                    ("menu", "Viewing", "Toggle Transparency"), ("hcpy", "a4"),
+                    ("menu", "Viewing", "Toggle Transparency"), ("menu", "Viewing", "Toggle Model Edges"),
+                    ("menu", "Viewing", "Toggle Background Color"), ("hcpy", "a5"),
+                    ("menu", "Viewing", "Toggle Ruler"), ("menu", "Viewing", "Toggle Culling Back/Front"),
+                    ("hcpy", "a6"), ("menu", "Viewing", "Show Bad Elements"), ("cmd", "prnt se"),
+                    ("menu", "Viewing", "Show All Elements With Light"), ("cmd", "ds 5 e 1"), ("hcpy", "a7"),
+                    ("menu", "Viewing", "Toggle Add-Displacement"), ("hcpy", "a8"),
+                    ("menu", "Viewing", "Toggle Shaded Results"), ("hcpy", "a9")]},
+    "post_commands": {
+        "inputs": ["result.frd"], "args": ["result.frd"],
+        "actions": [("cmd", "ds 2 e 1"), ("cmd", "min 0"), ("cmd", "max 10"), ("hcpy", "b1"),
+                    ("cmd", "mm"), ("cmd", "scal d 2"), ("cmd", "view disp"), ("hcpy", "b2"),
+                    ("cmd", "view disp off"), ("cmd", "rot x"), ("cmd", "rot u 30"), ("cmd", "rot l 20"),
+                    ("hcpy", "b3"), ("cmd", "zoom 2"), ("cmd", "frame"), ("hcpy", "b4"),
+                    ("cmd", "capt my caption"), ("cmd", "ulin second line"), ("hcpy", "b5"),
+                    ("cmd", "steps 6"), ("cmd", "ds 3 e 1"), ("hcpy", "b6"), ("cmd", "plot e all"), ("cmd", "prnt se all"),
+                    ("cmd", "send all frd ds3"), ("cmd", "graph all e 1"), ("cmd", "view elem"), ("hcpy", "b7")]},
+    "mouse_view": {
+        "inputs": ["result.frd"], "args": ["result.frd"],
+        "actions": [("cmd", "ds 1 e 1"), ("drag", 1, 450, 300, 520, 330), ("hcpy", "c1"),
+                    ("drag", 2, 450, 300, 450, 250), ("hcpy", "c2"),
+                    ("drag", 3, 450, 300, 400, 330), ("hcpy", "c3"),
+                    ("menu", "Frame", None), ("hcpy", "c4"),
+                    ("cmd", "rot -x"), ("hcpy", "c5"), ("cmd", "rot c"), ("hcpy", "c6")]},
+    "prepro_mesh": {
+        "inputs": ["geometry.fbd"], "args": ["-b", "geometry.fbd"],
+        "actions": [("cmd", "elty all he20"), ("cmd", "mesh all", 6), ("cmd", "plus ea all"), ("hcpy", "d1"),
+                    ("menu", "Viewing", "Toggle Element Edges"), ("menu", "Viewing", "Show All Elements With Light"),
+                    ("hcpy", "d2"), ("menu", "Viewing", "Toggle Surfaces/Volumes"), ("hcpy", "d3"),
+                    ("cmd", "prnt se"), ("cmd", "send all abq"), ("cmd", "plus pa all"), ("cmd", "plus la all"),
+                    ("hcpy", "d4"), ("cmd", "view volu"), ("cmd", "seta topnodes n all"), ("cmd", "send topnodes abq nam"),
+                    ("cmd", "send all abq spc 123 0"), ("cmd", "prnt se topnodes")]},
+    "prepro_build": {
+        "inputs": [], "args": ["-b"],
+        "actions": [("cmd", "pnt p1 0 0 0"), ("cmd", "pnt p2 10 0 0"), ("cmd", "pnt p3 10 5 0"), ("cmd", "pnt p4 0 5 0"),
+                    ("cmd", "line l1 p1 p2 6"), ("cmd", "line l2 p2 p3 4"), ("cmd", "line l3 p3 p4 6"),
+                    ("cmd", "line l4 p4 p1 4"), ("cmd", "gsur s1 + BLEND + l1 + l2 + l3 + l4"),
+                    ("cmd", "plus la all"), ("hcpy", "e1"), ("cmd", "elty all qu8"), ("cmd", "mesh all", 4),
+                    ("cmd", "plus ea all"), ("hcpy", "e2"), ("cmd", "swep all new tra 0 0 2 3"),
+                    ("cmd", "elty all he20"), ("cmd", "mesh all", 4), ("cmd", "prnt se"), ("cmd", "send all abq"),
+                    ("cmd", "rot y"), ("cmd", "rot u 30"), ("hcpy", "e3"), ("cmd", "save")]},
+    "picking": {
+        "inputs": ["result.frd"], "args": ["result.frd"],
+        "actions": [("cmd", "ds 1 e 1"), ("cmd", "rot y"), ("cmd", "frame"),
+                    ("cmd", "qadd box"), ("keyat", "a", 450, 300), ("keyat", "r", 300, 150), ("keyat", "r", 600, 450),
+                    ("keyat", "n", 450, 300), ("keyat", "q", 450, 300), ("cmd", "prnt se box"),
+                    ("cmd", "qadd one"), ("keyat", "i", 450, 300), ("keyat", "e", 450, 300), ("keyat", "n", 455, 305),
+                    ("keyat", "q", 450, 300), ("cmd", "prnt se one"), ("cmd", "plot n box"), ("hcpy", "g1"),
+                    ("cmd", "qenq"), ("keyat", "i", 450, 300), ("keyat", "n", 450, 300), ("keyat", "q", 450, 300),
+                    ("cmd", "send box abq nam"), ("cmd", "qrem box"), ("keyat", "a", 450, 300),
+                    ("keyat", "r", 300, 150), ("keyat", "r", 450, 300), ("keyat", "n", 400, 200), ("keyat", "q", 450, 300),
+                    ("cmd", "prnt se box")]},
+    # cgx's command-line modes: open the input in that mode, list what was read, export it, quit
+    "mode_auto": {"inputs": ["cad/halter.fbd"], "args": ["-a", "halter.fbd"],
+                  "actions": [("cmd", "prnt se"), ("cmd", "prnt info"), ("hcpy", "m1"), ("cmd", "send all fbd")]},
+    "mode_ccx": {"inputs": ["solverfile.inp"], "args": ["-c", "solverfile.inp"],
+                 "actions": [("cmd", "prnt se"), ("hcpy", "m2"), ("cmd", "send all abq"), ("cmd", "send all frd")]},
+    "mode_step": {"inputs": ["cad/halter.stp"], "args": ["-step", "halter.stp"],
+                  "actions": [("cmd", "prnt se"), ("cmd", "prnt pnt"), ("hcpy", "m3"), ("cmd", "send all fbd")]},
+    "mode_stl": {"inputs": ["h:features/cgx_nz/cases/cube.stl"], "args": ["-stl", "cube.stl"],
+                 "actions": [("cmd", "prnt se"), ("hcpy", "m4"), ("cmd", "send all abq")]},
+    "mode_netgen": {"inputs": ["h:features/cgx_nz/cases/two.vol"], "args": ["-ng", "two.vol"],
+                    "actions": [("cmd", "prnt se"), ("hcpy", "m5"), ("cmd", "send all abq")]},
+    "mode_foam": {"inputs": ["OpenFOAM/couette"], "args": ["-foam", "couette"],
+                  "actions": [("cmd", "prnt se"), ("cmd", "ds 1 e 1"), ("hcpy", "m6"), ("cmd", "send all frd")]},
+    "orientation_menu": {
+        "inputs": ["result.frd"], "args": ["result.frd"],
+        "actions": [("cmd", "ds 1 e 1")] + [x for j in range(6) for x in (("menu", "Orientation", j), ("hcpy", f"f{j}"))]},
+}
+
+
+def sh(*a, **k):
+    return subprocess.run(list(a), capture_output=True, text=True, **k)
+
+
+class Session:
+    def __init__(self, cgx, display, work, log):
+        # The tools run here as root (xdotool, ImageMagick's import) read their settings from HOME and
+        # the working folder: a new root-only folder, never the session's work folder, which the
+        # candidate's cgx can write.
+        self.tools = tempfile.mkdtemp(prefix="gui-tools-")
+        self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, HOME=self.tools)
+        self.display, self.work = display, work
+        self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # wait for the display's socket (a busy machine can take longer than a fixed pause)
+        sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
+        for _ in range(150):
+            if sock.is_socket() or self.xvfb.poll() is not None:
+                break
+            time.sleep(0.1)
+        if not sock.is_socket():
+            raise RuntimeError(f"Xvfb {display} did not start")
+        time.sleep(0.3)
+        self.term = None; self.cgx, self.log = cgx, log
+        self.has_ds = True
+
+    def xdo(self, *a):
+        return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
+                              text=True)
+
+    def start(self, args):
+        # cgx is started directly (no terminal emulator): its output goes to the log file, and no
+        # other program of the caller's user is on the session's display while cgx runs.
+        prog = f"{self.cgx} {' '.join(args)}"
+        if RUN_AS:
+            prog = (f"setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
+                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {prog}")
+        cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
+        # cgx's own HOME is the work folder (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
+        env = dict(self.env, OMP_NUM_THREADS="1", **({} if RUN_AS else {"HOME": str(self.work)}))
+        self.term = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        for _ in range(40):
+            r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
+            ids = [w for w in r.stdout.split() if w]
+            if ids:
+                self.wid = ids[0]; break
+            time.sleep(0.5)
+        else:
+            return False
+        self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
+        return True
+
+    def cmd(self, text, wait=1.5):
+        self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
+        time.sleep(wait)
+
+    def menu(self, main, sub):
+        # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
+        k = MAIN[main] - (0 if self.has_ds else 1)
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
+        self.xdo("mousemove", 60, 29 + 13 * k); time.sleep(0.5)
+        if sub is not None:
+            j = VIEWING.index(sub) if isinstance(sub, str) else sub
+            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); time.sleep(0.5)
+        self.xdo("mouseup", 1); time.sleep(1.2)
+
+    def drag(self, button, x1, y1, x2, y2):
+        self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)
+        for t in range(1, 11):
+            self.xdo("mousemove", x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
+        self.xdo("mouseup", button); time.sleep(1)
+
+    def shot(self, path):
+        subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools, capture_output=True)
+
+    def close(self):
+        self.cmd("quit", 1)
+        for p in (self.term, self.xvfb):
+            if p:
+                p.terminate()
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        subprocess.run(["pkill", "-f", f"Xvfb {self.display}"], capture_output=True)
+
+
+def run(name, out: Path, cgx, display):
+    spec = SESSIONS[name]
+    # fixed path: cgx writes the input file's full path into some outputs (graph files)
+    work = Path("/tmp/gui-work") / name
+    shutil.rmtree(work, ignore_errors=True); work.mkdir(parents=True)
+    for f in spec["inputs"]:
+        src = Path(__file__).resolve().parent / f[2:] if f.startswith("h:") else EXAMPLES / f
+        dst = work / Path(f).name
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy(src, dst)
+    if RUN_AS:  # a copied folder tree must belong to the cgx user too
+        subprocess.run(["chown", "-R", f"{RUN_AS}:{RUN_AS}", str(work)], check=False)
+    prepare_work(work)
+    before = set(os.listdir(work))
+    out.mkdir(parents=True, exist_ok=True)
+    s = Session(cgx, display, work, out / "terminal.log")
+    s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
+    status = "ok"
+    if not s.start(spec["args"]):
+        status = "no-window"
+    else:
+        for i, act in enumerate(spec["actions"]):
+            kind = act[0]
+            if kind == "cmd":
+                s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
+            elif kind == "menu":
+                s.menu(act[1], act[2])
+            elif kind == "drag":
+                s.drag(*act[1:])
+            elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
+                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); time.sleep(0.8)
+            elif kind == "hcpy":
+                s.cmd(f"hcpy png {act[1]}", 2)
+            s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
+        s.shot(out / "shot-final.png")
+    s.close()
+    shutil.rmtree(s.tools, ignore_errors=True)
+    safe_collect(work, before, out)
+    (out / "status").write_text(status + "\n")
+    shutil.rmtree(work, ignore_errors=True)
+    return status
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("session"); ap.add_argument("out", type=Path)
+    ap.add_argument("--cgx", default="cgx"); ap.add_argument("--display", default=":11")
+    ap.add_argument("--runs", type=int, default=2)
+    a = ap.parse_args()
+    names = list(SESSIONS) if a.session == "all" else [a.session]
+    res = {}
+    for n in names:
+        for r in range(1, a.runs + 1):
+            res[f"{n}/r{r}"] = run(n, a.out / n / f"r{r}", a.cgx, a.display)
+    print(json.dumps(res))
+
+
+if __name__ == "__main__":
+    main()

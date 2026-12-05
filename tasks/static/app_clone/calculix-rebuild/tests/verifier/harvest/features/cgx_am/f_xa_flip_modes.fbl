@@ -1,0 +1,21 @@
+read blk.fbd
+prnt s s1
+flip s1
+prnt s s1
+seta ss s s1 s2
+flip ss s
+prnt s s2
+flip s1 auto
+prnt b b1
+prnt s A001
+seta bb b b1
+flip bb b
+prnt b b1
+elty all qu4
+mesh all
+seta ee e all
+prnt e 1
+flip ee e
+prnt e 1
+send all abq
+quit

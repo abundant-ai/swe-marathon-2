@@ -1,0 +1,23 @@
+read plate.fbd
+seta pl s s1
+comp pl do
+copy pl c1 tra 0 0 0
+prnt se
+merg p all
+prnt se
+merg l all
+merg s all
+prnt se
+elty all qu4
+mesh all
+prnt info
+seta cc s s1
+comp cc do
+copy cc c2 tra 2 0 0
+prnt info
+merg n all 0.001
+prnt info
+merg e all
+prnt info
+send all abq
+quit

@@ -1,0 +1,21 @@
+read blk.fbd
+elty
+seta bod b b1
+seta sur s s1 s2
+seta lin l l1 l2
+elty bod he20r
+elty sur qu8
+elty lin be3
+elty
+prnt b b1
+prnt s s1
+prnt l l1
+elty sur lock
+elty sur qu4
+prnt s s1
+elty sur ulock
+elty sur tr3
+prnt s s1
+elty all
+elty
+quit

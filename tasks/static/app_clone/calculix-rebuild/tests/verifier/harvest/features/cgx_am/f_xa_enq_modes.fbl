@@ -1,0 +1,25 @@
+read cant.frd
+ds 1 e 2
+seta nds n all
+stack on
+enq nds e1 rec 0 0 8 0.01 i
+prnt se e1
+enq nds e2 rec _ _ 8 0.01 a
+prnt se e2
+enq nds e3 rec _ _ 4 0.6 h
+prnt se e3
+enq nds e4 rec _ _ 4 0.6 l
+prnt se e4
+enq nds e5 rec _ _ _ 0.01 h 0.01
+prnt se e5
+enq nds e6 cz 1.414 45 _ 0.01 a
+prnt se e6
+enq nds e7 cz _ 0 4 0.01 a
+prnt se e7
+seta ref n 5
+enq nds e8 set ref 1.5 h
+prnt se e8
+enq nds e9 set ref 1.5 a
+prnt se e9
+prnt st
+quit

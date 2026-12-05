@@ -1,0 +1,17 @@
+read plate.fbd
+elty all tr3u
+mesh all
+prnt info
+del mesh
+elty all tr6u 0.5
+mesh all
+prnt info
+elty all tr6c
+send all abq
+del mesh
+elty all tr3u 2.0
+mesh all
+prnt info
+elty all tr3e
+send all abq
+quit

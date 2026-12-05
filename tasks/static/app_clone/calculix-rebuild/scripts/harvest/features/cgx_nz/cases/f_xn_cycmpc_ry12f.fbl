@@ -1,0 +1,12 @@
+read seg_y.fbd
+elty all he8
+mesh all
+comp CUT0 d
+seta DEP n CUT0
+comp DEP f
+comp CUT1 d
+seta IND n CUT1
+comp IND f
+prnt se
+send DEP IND abq cycmpcf ry12 c
+quit

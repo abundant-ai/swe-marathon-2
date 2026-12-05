@@ -1,0 +1,17 @@
+read sphere_vol.fbd
+elty all he8
+mesh all
+eqal
+eqal jbir 1.5
+eqal aspr 3
+eqal mca 100
+eqal
+prnt eq all
+prnt se -NJBY
+eprop all
+ds
+ds 1 e 1
+ds 1 e 2
+ds 1 e 3
+send all frd ds
+quit

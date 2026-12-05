@@ -1,0 +1,40 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+
+seta A n NTOP
+seta B n NX0
+seta C se NTOP
+seti AB n A B
+prnt se AB
+sete A n min
+sete AB n max
+sete A n strict
+sete C se strict
+seta lines l *
+setr lines l l12 l23
+setr lines ls *
+prnt se lines
+setr A n AB
+prnt se A
+setr C se NTOP
+prnt se C
+quit

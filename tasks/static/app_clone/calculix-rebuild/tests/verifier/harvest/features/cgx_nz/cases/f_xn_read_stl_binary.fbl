@@ -1,0 +1,6 @@
+read cubeb.stl
+prnt in
+merg n all
+prnt in
+send all stl
+quit

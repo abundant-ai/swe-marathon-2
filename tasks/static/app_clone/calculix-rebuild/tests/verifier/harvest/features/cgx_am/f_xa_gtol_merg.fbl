@@ -1,0 +1,14 @@
+read plate.fbd
+gtol
+gtol auto
+gtol 0.2
+gtol
+pnt q1 2.1 0 0
+pnt q2 0 1.15 0
+merg p all
+prnt se all
+gtol 0.001
+pnt q3 2.0005 1 0
+merg p all
+prnt se all
+quit

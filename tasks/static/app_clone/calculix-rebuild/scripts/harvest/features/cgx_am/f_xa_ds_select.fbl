@@ -1,0 +1,14 @@
+read cant.frd
+ds 1
+ds 2
+ds l
+ds -1
+ds -3
+ds 1 e 1
+ds 1 e 2
+ds 1 e 4
+ds 2 e 7
+ds l e 1
+ds -2 e 3
+ds 30 e 1
+quit

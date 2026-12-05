@@ -1,0 +1,13 @@
+read plate.fbd
+elty all tr3
+mesh all
+seta tr e all
+swep tr new tra 0 0 1 2
+prnt info
+seta pe e all
+setr pe e tr
+elty pe pe6f
+prnt e 17
+prnt se
+send all abq
+quit

@@ -1,0 +1,11 @@
+read blk.fbd
+elty all he20
+mesh all
+read blk.fbd add
+move all tra 3 0 0
+elty X2 qu4
+mesh X2
+typs
+prnt se +typ*
+send all frd
+quit

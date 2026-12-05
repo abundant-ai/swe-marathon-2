@@ -1,0 +1,16 @@
+read blk.fbd
+mshp s1 s 9 0 0 1
+mshp s2 s 7 -1 1 2.0
+mshp b1 b 1 2 0 1
+mshp l1 l 11 1 0 1
+prnt s s1
+prnt s s2
+prnt b b1
+prnt l l1
+elty
+elty all qu8
+prnt s s2
+mesh all
+prnt info
+send all abq
+quit

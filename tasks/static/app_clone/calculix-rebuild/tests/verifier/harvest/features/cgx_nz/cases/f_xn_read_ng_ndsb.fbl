@@ -1,0 +1,5 @@
+read two.vol ng ndsb
+prnt in
+prnt se
+send all frd
+quit

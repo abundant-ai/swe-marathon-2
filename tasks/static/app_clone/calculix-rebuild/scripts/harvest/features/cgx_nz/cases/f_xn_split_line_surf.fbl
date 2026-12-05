@@ -1,0 +1,16 @@
+read blk.fbd
+pnt pm 0.7 0 0
+split l12 pm
+prnt l l12
+prnt se all
+pnt s1 1.2 0 0
+pnt s2 1.2 1 0
+pnt s3 1.2 0 1
+shpe HS pln s1 s2 s3
+seta cutter sh HS
+seta tosplit s stop sbot sy0 sy1
+split tosplit cutter
+prnt in
+prnt se all
+send all fbd
+quit

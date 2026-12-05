@@ -1,0 +1,15 @@
+*HEADING
+model split across *INCLUDE files (quoted and unquoted names)
+*INCLUDE,INPUT=ctl_inc_nodes.msh
+*INCLUDE,INPUT="ctl_inc_elems.msh"
+*INCLUDE,INPUT=ctl_inc_sets.nam
+*BOUNDARY
+FIX,1,3
+*STEP
+*STATIC
+*INCLUDE,INPUT=ctl_inc_load.inc
+*NODE PRINT,NSET=TIPC
+U
+*NODE FILE
+U
+*END STEP

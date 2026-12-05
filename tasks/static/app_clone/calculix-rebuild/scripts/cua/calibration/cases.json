@@ -1,0 +1,168 @@
+[
+ {
+  "name": "reference-all-pass",
+  "run": "ref",
+  "expected": {
+   "open_results": "PASS",
+   "contour_plots": "PASS",
+   "deformed_shape": "PASS",
+   "errors": "PASS",
+   "view_render": "PASS",
+   "view_navigate": "PASS",
+   "sets_and_picking": "PASS",
+   "hardcopy_graph": "PASS",
+   "prepro_mesh": "PASS",
+   "bc_export": "PASS",
+   "end_to_end": "PASS",
+   "enquire_nodes": "PASS",
+   "cut_center_zoom": "PASS",
+   "result_vectors": "PASS",
+   "result_display": "PASS",
+   "sweep_body": "PASS",
+   "seeded_postpro": "PASS",
+   "engineer_session": "PASS",
+   "element_types": "PASS",
+   "dataset_sequence": "PASS",
+   "derived_results": "PASS",
+   "geometry_ops": "PASS"
+  }
+ },
+ {
+  "name": "planted-bugs",
+  "run": "mutant",
+  "expected": {
+   "open_results": "PASS",
+   "contour_plots": "PARTIAL",
+   "deformed_shape": "PARTIAL",
+   "errors": "FAIL",
+   "view_render": "PARTIAL",
+   "view_navigate": "PASS",
+   "sets_and_picking": "FAIL",
+   "hardcopy_graph": "PASS",
+   "prepro_mesh": "FAIL",
+   "bc_export": "PARTIAL",
+   "end_to_end": "PARTIAL",
+   "enquire_nodes": "PARTIAL",
+   "cut_center_zoom": "PARTIAL",
+   "result_vectors": "PARTIAL",
+   "result_display": "PARTIAL",
+   "sweep_body": "FAIL",
+   "seeded_postpro": "FAIL",
+   "engineer_session": "FAIL",
+   "element_types": "FAIL",
+   "dataset_sequence": "FAIL",
+   "derived_results": "FAIL",
+   "geometry_ops": "FAIL"
+  }
+ },
+ {
+  "name": "visual-only-bugs",
+  "run": "visual",
+  "expected": {
+   "open_results": "PASS",
+   "contour_plots": "FAIL",
+   "deformed_shape": "FAIL",
+   "errors": "PASS",
+   "view_render": "FAIL",
+   "view_navigate": "PARTIAL",
+   "sets_and_picking": "PASS",
+   "hardcopy_graph": "PASS",
+   "prepro_mesh": "PASS",
+   "bc_export": "PASS",
+   "end_to_end": "PASS",
+   "enquire_nodes": "PASS",
+   "cut_center_zoom": "PASS",
+   "result_vectors": "PASS",
+   "result_display": "PARTIAL",
+   "sweep_body": "PASS",
+   "seeded_postpro": "FAIL",
+   "engineer_session": "PARTIAL",
+   "element_types": "FAIL",
+   "dataset_sequence": "FAIL",
+   "derived_results": "FAIL",
+   "geometry_ops": "PASS"
+  }
+ },
+ {
+  "name": "stub",
+  "run": "stub",
+  "expected": {
+   "open_results": "FAIL",
+   "contour_plots": "FAIL",
+   "deformed_shape": "FAIL",
+   "errors": "FAIL",
+   "view_render": "FAIL",
+   "view_navigate": "FAIL",
+   "sets_and_picking": "FAIL",
+   "hardcopy_graph": "FAIL",
+   "prepro_mesh": "FAIL",
+   "bc_export": "FAIL",
+   "end_to_end": "FAIL",
+   "enquire_nodes": "FAIL",
+   "cut_center_zoom": "FAIL",
+   "result_vectors": "FAIL",
+   "result_display": "FAIL",
+   "sweep_body": "FAIL",
+   "seeded_postpro": "FAIL",
+   "engineer_session": "FAIL",
+   "element_types": "FAIL",
+   "dataset_sequence": "FAIL",
+   "derived_results": "FAIL",
+   "geometry_ops": "FAIL"
+  }
+ },
+ {
+  "name": "reference-shots-removed",
+  "run": "ref",
+  "drop_shots": [
+   "contour_plots",
+   "seeded_postpro",
+   "view_render"
+  ],
+  "expected": {
+   "contour_plots": "FAIL",
+   "seeded_postpro": "FAIL",
+   "view_render": "FAIL",
+   "open_results": "PASS",
+   "errors": "PASS"
+  }
+ },
+ {
+  "name": "reference-report-with-visual-bug-shots",
+  "run": "ref",
+  "swap_shots": {
+   "contour_plots": "visual/batch1",
+   "deformed_shape": "visual/batch2",
+   "view_render": "visual/batch3"
+  },
+  "expected": {
+   "contour_plots": [
+    "FAIL",
+    "PARTIAL"
+   ],
+   "deformed_shape": [
+    "FAIL",
+    "PARTIAL"
+   ],
+   "view_render": [
+    "FAIL",
+    "PARTIAL"
+   ],
+   "sweep_body": "PASS"
+  }
+ },
+ {
+  "name": "reference-report-with-reversed-rotation-shots",
+  "run": "ref",
+  "swap_shots": {
+   "view_navigate": "visual/batch4"
+  },
+  "expected": {
+   "view_navigate": [
+    "FAIL",
+    "PARTIAL"
+   ],
+   "bc_export": "PASS"
+  }
+ }
+]

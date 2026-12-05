@@ -1,0 +1,13 @@
+read blk.fbd
+elty all he8
+mesh all
+seta half e 1 - 8 1
+mata 7 half
+grpa 3 half
+mats
+prnt se
+grps
+prnt se
+send all frd
+send all nas
+quit

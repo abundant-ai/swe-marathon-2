@@ -1,0 +1,22 @@
+pnt a1 0.5 0.5 3
+pnt a2 0.2 -0.3 3
+pnt a3 2 0.1 0.2
+pnt a4 0.1 2.5 0.3
+pnt o0 0 0 0
+pnt ox 1 0 0
+pnt oy 0 1 0
+pnt oz 0 0 1
+shpe HP pln o0 ox oy
+shpe HS sph o0 1.
+shpe HC cyl o0 oz 1.
+seta s1 p a1 a2
+seta s2 p a3
+seta s3 p a4
+proj s1 HP nor
+prnt p a1
+prnt p a2
+proj s2 HS nor
+prnt p a3
+proj s3 HC nor
+prnt p a4
+quit
