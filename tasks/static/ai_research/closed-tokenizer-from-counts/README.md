@@ -1278,3 +1278,12 @@ not address; all are fixed here. Nothing a counter has to do changes, and the br
   4 GiB process while it is read, memory lines without `VmRSS`, a thread of another account or
   process, a start time that changes, a thread directory gone while the status stays; the
   reversed sample refused by its pin).
+- Platform results for this version: both images built; the reference scored 1.0 twice and an
+  empty run 0 twice (`score_raw` 1.0 and 0.0, rule `exact-cellweighted-floor0.035` v3), each on
+  its first attempt. In both reference runs the three shared places were shown closed before the
+  first batch, the pinned sample was accepted, every batch ended by itself within about a second
+  and was read whole, the launch report placed the counter's start within 0.6 ms, no reading
+  failed and the memory sum stayed under 30 MB; all 22 seal routes were refused at set-up and at
+  the end of the work in every run, and the isolation check was valid and passed in both
+  reference runs (lowest p 0.0012 and 0.040 against the rule's 1.6e-4).
+- The platform's source audit of this version raised seven points; they are open.
