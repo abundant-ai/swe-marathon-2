@@ -1,0 +1,71 @@
+"""Episode generation from an instance's MDP and a behavior policy."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .mdp import Instance
+from .types import Episode
+
+
+def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray | None,
+                    count: int, rng: np.random.Generator) -> list[Episode]:
+    """Generate ``count`` episodes in parallel.
+
+    Episodes start from the MDP's start distribution, follow ``behavior``,
+    and end at a terminal state or after ``instance.horizon`` transitions. A
+    truncated episode keeps discount gamma on its last step so learners
+    bootstrap from the final state.
+
+    Args:
+        instance: Instance providing the MDP, features, gamma, and horizon.
+        behavior: ``(S, A)`` behavior policy.
+        target: ``(S, A)`` target policy to record in episodes, or ``None``
+            (control mode).
+        count: Number of episodes.
+        rng: Source of randomness; advanced by the call.
+
+    Returns:
+        ``count`` episodes in generation order.
+    """
+    mdp = instance.mdp
+    S, A, _ = mdp.successors.shape
+    cum_behavior = np.cumsum(behavior, axis=1)
+    cum_probs = np.cumsum(mdp.probs, axis=2)
+    states = rng.choice(S, size=count, p=mdp.start)
+    alive = np.ones(count, dtype=bool)
+    lengths = np.zeros(count, dtype=np.int64)
+    trace_s, trace_a, trace_r, trace_g = [states.copy()], [], [], []
+    for _ in range(instance.horizon):
+        u = rng.random(count)
+        actions = np.minimum((u[:, None] > cum_behavior[states]).sum(1), A - 1)
+        v = rng.random(count)
+        k = np.minimum((v[:, None] > cum_probs[states, actions]).sum(1), mdp.probs.shape[2] - 1)
+        nxt = mdp.successors[states, actions, k]
+        rewards = mdp.reward_mean[states, actions] + mdp.reward_std[states, actions] * rng.standard_normal(count)
+        discounts = np.where(mdp.terminal[nxt], 0.0, instance.gamma)
+        trace_a.append(actions)
+        trace_r.append(rewards)
+        trace_g.append(discounts)
+        trace_s.append(nxt)
+        lengths += alive
+        alive &= ~mdp.terminal[nxt]
+        states = nxt
+        if not alive.any():
+            break
+    s_mat = np.stack(trace_s, 1)
+    a_mat, r_mat, g_mat = (np.stack(x, 1) for x in (trace_a, trace_r, trace_g))
+    episodes = []
+    for i in range(count):
+        T = int(lengths[i])
+        st = s_mat[i, : T + 1]
+        episodes.append(Episode(
+            feature_index=instance.features.index[st],
+            feature_value=instance.features.value[st],
+            behavior_probs=behavior[st],
+            target_probs=None if target is None else target[st],
+            actions=a_mat[i, :T].astype(np.int64),
+            rewards=r_mat[i, :T],
+            discounts=g_mat[i, :T],
+        ))
+    return episodes

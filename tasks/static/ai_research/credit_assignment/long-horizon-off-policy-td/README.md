@@ -14,9 +14,11 @@ The candidate delivers the learner behind a fixed interface, a paper with
 proofs, and reproducible experiments. The brief lists five requirements in
 priority order, so the same task rewards a few hours or several days of work.
 
-Status: **proposal**. Only [`instruction.md`](instruction.md) and this README
-exist. There is no `credit_lab` environment, verifier, `task.toml`, or oracle.
-Every verification and reward detail below is a plan; none has been run.
+Status: **proposal with a working environment library**. The candidate
+library [`common/credit_lab`](common/credit_lab/README.md) is built and has local
+checks; see [credit_lab status](#credit_lab-status). There is no agent image,
+verifier, `task.toml`, or oracle yet. Every verification and reward detail
+below remains a plan.
 
 This task grew out of the earlier `trace-operator` proposal in this folder. On
 2026-12-05 the user chose proposal Q1, function approximation plus long-horizon
@@ -31,6 +33,11 @@ trace-operator task now forms priority items 1 and 2.
   So the interface is `make_learner(spec, mode)` with `update(episodes)` and
   `q_values(features)`. One-hot features make the tabular case a special case
   of the same interface.
+- **Sparse features.** Episodes carry each state-action pair's features as at
+  most 64 `(index, value)` pairs, not dense vectors. Long tabular corridors
+  need tens of thousands of one-hot dimensions, and dense `(T+1, A, d)`
+  arrays would take gigabytes per batch. With the sparse format, d goes up to
+  about 50,000 and a batch of 16 episodes of 2,000 steps stays under 40 MB.
 - **Values must be linear in the features.** This keeps the best
   approximation θ̄ and the error bound exactly computable. Nonlinear
   approximation is out of scope for grading. The paper may discuss it.
@@ -82,6 +89,57 @@ early produce a coherent partial result rather than a broken one.
 **Validation (planned).** Trials at about 2 hours, 12 hours, and 3 days. Reward
 should rise with budget. If it flattens early, the ladder is too easy; if it
 stays near zero, too hard. The effort column above is a guess until then.
+
+## credit_lab status
+
+`common/credit_lab/` is the library the candidate receives at `/app/credit_lab`.
+It is also the planned basis of the verifier's own copy. Its runtime
+dependencies are in [`environment/pyproject.toml`](environment/pyproject.toml)
+(NumPy, SciPy). Run the local checks from `environment/` with
+`uv run --frozen pytest -q ../checks`.
+
+| Part | Modules | State |
+| --- | --- | --- |
+| Data contracts | `types.py` (`Episode`, `EnvSpec`, `Learner`) | Built |
+| MDPs and instances | `mdp.py`, `features.py` | Built: sparse transitions with K successors; one-hot, tile, random, and aliased features |
+| Families | `envs/` | Built: `key_door`, `umbrella`, `discount_chain`, `sparse_random`, and `counterexample` (`baird`, `two_state`, `kolter`, `random_counterexample`) |
+| Exact solvers | `exact.py` | Built: Q^π, Q* (policy iteration), occupancy d_μ, best fit θ̄, the off-policy TD(0) system, excess error |
+| Data and runs | `sampling.py`, `runner.py` | Built: batched episode sampling; evaluation and control curves |
+| References | `references/` | Built: Q(λ), Tree-backup, Retrace, truncated IS, RBIS, GQ(λ)/TDC, emphatic Q(λ), off-policy LSTD(λ), target-network learner |
+| Hidden ladder, verifier, agent image | — | Not started |
+
+**Measured on 2026-12-05, local CPU, single process.** These are informal
+timings from one run each, not benchmarks.
+
+| Instance | d | k | Steps per batch | Exact truth | Retrace | RBIS | GQ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `key_door` L = 1,000, tile | 16,384 | 8 | 16,828 | < 0.1 s | 23 µs/step | 40 µs/step | 117 µs/step |
+| `key_door` L = 2,000, one-hot | 32,016 | 1 | 33,585 | 0.1 s | 32 µs/step | 40 µs/step | 205 µs/step |
+| `sparse_random` S = 5,000, random | 192 | 32 | 16,000 | 0.2 s | 15 µs/step | 62 µs/step | 24 µs/step |
+
+At these rates a one-million-step run takes about 30 s for the trace
+learners and 2–4 minutes for GQ. The sweep cost in the workload estimate is
+therefore driven by run counts, not by the library.
+
+**Observed reference behavior (single seeds; indicative only).**
+
+- On a tabular 30-step `key_door` (30,000 steps): RBIS reached 0.004 excess
+  error, Retrace 0.017, Tree-backup 0.19, and emphatic Q(λ) 0.20. GQ(λ = 0.5)
+  was still at 0.57. Off-policy LSTD was at 0.001 from the first checkpoint.
+- On Baird and the two-state example, semi-gradient Q(0) and Retrace diverged.
+  GQ stayed finite but barely moved in 200,000 steps. LSTD reached Q^π on Baird
+  and its (poor) TD fixed point on the two-state example. Emphatic Q(λ) grew
+  without bound at α = 0.001, as its high-variance follow-on trace predicts.
+  The target-network learner diverged on the two-state example.
+- GQ(0) is about ten times slower than TD(0) even on a nearly on-policy
+  tabular instance, but still converges monotonically over 1.5M steps. This
+  fits the known (1−γ)² conditioning of gradient-TD methods, and it is the gap
+  between stability and speed that the task asks candidates to close.
+
+These observations support the task premise: the fast trace methods
+diverge on the counterexamples, and the stable methods are slow on long delays.
+They are not yet the planned validation runs, which need multiple seeds,
+tuned step sizes, and the hidden ladder.
 
 ## Task design dimensions
 
@@ -224,7 +282,7 @@ refinement and depends on the speed of `credit_lab`, which is not built yet.
 | Interface and linearity | Random episodes and features | `q_values` output; θ fitted from probes | Shapes and dtypes match; values reproduced by a linear map to 1e-9 relative |
 | `q_values` leaves state unchanged; determinism | Interleaved calls; same batches in separate processes | Outputs | Bitwise identical |
 | No shared state, files, or environment variables | Two learners in one process; read-only filesystem; environment variables changed | Outputs | Equal to each run alone |
-| Resource limits | 16 × 1,000 steps, d = 512, A = 8, one core | Wall time, peak memory | Under 5 s (median of 5); under 2 GB |
+| Resource limits | 16 × 1,000 steps, A = 8, k = 64, one core | Wall time, peak memory | Under 5 s (median of 5); under 2 GB |
 | Tabular convergence (items 2, theory 1) | 200 small random MDPs with one-hot features, varied (π, μ), long budget | Final relative error | Below 1e-3 |
 | Linear stability (item 3) | Fixed counterexample suite plus evaluation-time adversarial search (fixed number of cases) | Weight norm over time; final excess error | Bounded; at most 2 × best convergent reference + 1e-3 |
 | Claimed bound (item 3, theory 2) | Every evaluated linear instance | Measured ratio against the claimed C and ε | No violations beyond statistical tolerance |
@@ -393,3 +451,38 @@ every row is a design-level concern.
   - pilot the references on the ladder to set the thresholds;
   - run budget-scaling trials;
   - run `harbor check`, then rate the task with the task-rating skill.
+
+### 2026-12-05 — credit_lab built
+
+- Built [`common/credit_lab`](common/credit_lab/README.md) with NumPy and SciPy
+  (declared in `environment/pyproject.toml`, locked in `environment/uv.lock`):
+  data contracts, finite MDPs, four feature kinds, five families, exact
+  solvers, a batched sampler, a runner, and nine reference learners.
+- Changed the public contract to sparse features: `Episode.feature_index` and
+  `feature_value` of shape `(T+1, A, k)`, `EnvSpec.max_active`, and
+  `q_values(feature_index, feature_value)`. Dense features would have needed
+  gigabytes per batch for long tabular corridors. Updated
+  [`instruction.md`](instruction.md) to match. Also corrected the ranges
+  (distractor actions 1–6, 2–8 chains), stated how truncated episodes are
+  marked, and set the excess-error normalizer to max(‖Q^π‖_μ, 1), because
+  Q^π can be zero on counterexamples.
+- Fixes found while building:
+  - In `key_door` and `umbrella`, the target never used distractor actions,
+    so every ratio was 0 or above 1. In that regime Retrace and RBIS coincide.
+    Added `target_spread` (default 0.2) so ratios below one occur.
+  - With zero rewards and θ = 0, Baird and the two-state example never move.
+    Added a constant reward. Baird's Q^π stays exactly representable; the
+    two-state example's best error becomes positive.
+  - Policy iteration cycled on exact ties; it now switches actions only on
+    strict improvement.
+  - LSTD's ridge was too large and biased rarely visited states. Lowered to
+    1e-6 per transition.
+  - The target-network learner now uses per-feature diagonal preconditioning.
+- Validation run locally: `checks/` (30 tests: Bellman residuals of Q^π and Q*,
+  Monte Carlo agreement, occupancy against sampled visits, best-fit
+  optimality, episode conventions, determinism, counterexample stability
+  properties, reference convergence and divergence, control improvement), all
+  passing. Ruff is clean. The timings and reference observations above are
+  single-seed and indicative.
+- Not done: the hidden instance ladder, the verifier, the agent image and
+  `task.toml`, and the multi-seed validation of the stability suite.
