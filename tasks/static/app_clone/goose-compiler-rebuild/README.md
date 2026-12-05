@@ -74,6 +74,76 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-05 (version 17: the Oddish version-12 findings)
+
+Oddish's QA of version 16 (uploaded as Oddish v12) returned six findings. Version 17 answers all of them and applies
+session-b's recorder-witness patch. The difficulty levers (case mix, weights, compound cases, GATE_DISTINCT) are
+unchanged except for the five help cases that finding `cf_f2d5a049` requires.
+
+- **Bounded record** (`cf_1684deb7`): app-manifest's record lists the tree as an inventory. Each row names an
+  entry by its parent's row and its own name (plain, or its bytes in hex) and leaves out link text. A row is under
+  670 bytes, and the lists of changes and notes keep 4 MiB each with their totals. Every tree within the limits gives
+  a record under 160 MB, and the verifier reads up to 192 MiB. The QA's tree (72,000 to 80,000 empty directories
+  under four 235-byte components, so 949-byte leaf paths and more than 64 MiB of paths) is recorded, copied and
+  given its modes back, both in the suite and in a gate scenario.
+- **Times in the snapshot** (`cf_199a5403`): the `format --check` snapshot holds each entry's modification and
+  change times (ns), the root's too. A same-bytes rewrite or a touch is a change and a miss, which matches the
+  documentation's "writes nothing".
+- **Final footprint** (`cf_9625dbfb`): once a run ends, the disk and file limits are checked once more. A run that
+  ends past either fails the case, the same as one stopped during the run.
+- **Clean-room provenance** (`cf_d0017459`):
+  - The machine enforces the clean-room condition, and `environment/provenance` records it. The image build lists
+    the compiler's source files by hash and fails if any of them is in the image.
+  - The compiler is 0710 root:goose and the group goose has no members, so the compiler runs only through the
+    set-group-id launcher. The launcher refuses a start under a tracer, with no_new_privs or without the group. It
+    reports each refusal to `goose-audit`, which keeps a root-only log and tags each line with the sender's
+    kernel-given pid and uid. The launcher waits for the listener's answer, so the line can also say whether the
+    sender was the launcher, but only where root may read another user's `/proc/<pid>/exe`. That takes
+    CAP_SYS_PTRACE, which Docker's default does not grant, so locally every line is "unknown". The user can add
+    lines but never remove or change one.
+  - Once the user's processes have ended, app-manifest checks that everything still holds: the compiler, the
+    launcher and their directory against the facts recorded at build, the group's membership, compiler-check's
+    result from setup, and a scan of the whole machine for compiler source files. The decision goes into the
+    record, and the verifier puts it in `metrics.json` as `provenance`, apart from the reward.
+  - "broken" (tampering) and "incomplete" (a check could not be made) are evaluation errors. Refused starts are
+    recorded, never scored.
+  - What this cannot record: reads or copies of the compiler's file are refused by the kernel (mode 0710) and never
+    reach the launcher. Logging those needs kernel auditing (auditd or fanotify), which the sandbox does not allow.
+  - The brief keeps the clean-room requirement and now says the machine enforces it.
+  - Session-b's provenance correction r1 (`SOURCE.diff`, `0cbeedce`) is applied except for its brief hunk.
+    - Source enumeration propagates read errors. An empty source inventory fails the build.
+    - An unreadable path makes the scan incomplete. An entry that vanished before it was read is counted apart
+      and does not.
+    - The metrics name the setup trace probe's actual result and say that independent authorship needs a
+      separate review (`authorship`).
+    - The brief keeps the plain enforcement statement, as the coordinator asked.
+- **The gate sentence** (`cf_e85c89ae`): removed from the brief ("Below eight, nothing it matches counts; from eight
+  on, every exact match counts, those included."). The eight-result product requirement stays, and so do
+  GATE_DISTINCT and its mechanics.
+- **Topic help** (`cf_f2d5a049`): five new recorded cases: `help build`, `fetch --help`, `format --help`,
+  `help internals` and `help c`. Five is the most that the 4.5% no-compiler floor admits without the recorder
+  dropping other cases. Two new required operations witness them: "help on a topic" and "a command's own --help".
+- **Recorder witnesses** (session-b's patch r1, `FROM-78041057.diff`, applied as written): stdin formatting counts
+  only for `format` or `format -`. A file check must exit 0 or 1 and carry no help flag. Session-b's help-witness
+  patch (`help-witnesses.diff`, applied, then reformatted by ruff) limits the two help witnesses to the documented
+  commands and topics. `help nonsense` and an unknown verb's `--help` print the overview, so they do not count.
+- **Disk observation** (session-b's `disk-observation.diff`, applied as written): a `statvfs` that fails is no longer
+  read as "figure not reported". The error reaches the no-score handling. Only a platform without `statvfs` still
+  turns the disk and file limits off.
+- **Memory:** the worst record within the limits (199,999 rows of 255-byte hex names, every list at its cap) is
+  144.7 MB. The verifier parses it in 0.3 s with a peak RSS of 537 MiB.
+- **Local gates** on bundle `3c4693d8…`:
+  - Recording: 427 of 427 cases, all 13 operations witnessed. The 422 carried cases and their answers are
+    byte-identical to version 16's.
+  - Reference solution 1.0. Nothing built 0. Stubs 0.
+  - Regrades: -120 0.166, -121 0.155, -71m 0.082. The only changes are the five new help cases, and no carried case
+    changed.
+  - New scenarios: refused starts are logged and the decision stays "enforced". A changed compiler mode and a
+    source file left behind are each "broken", an evaluation error. The QA's 80,000-directory tree gives a
+    4.7 MB record and grades.
+  - Suite: 68 passed.
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/28-V17-REVISION.md`.
+
 ### 2026-12-05 (version 16: the version-15 integration review)
 
 - **Snapshot traversal** (session-b's patch r1, applied as written): the `format --check` snapshot walks by
@@ -1163,7 +1233,7 @@ reward = cases_passed / cases_kept
 - Implementation: `tests/verify.py` and `tests/verifier/runcases.py`; `tests/verifier/recording.py`
   describes the recording (cases kept by kind, cases left out and why, how each was settled, run
   times, the baselines, the link) for `metrics.json`. `metrics.json` also carries `screen` (the original-compiler
-  screen) and `authorship` (not assessed by grading), apart from the reward.
+  screen) and `provenance` (the clean-room decision the machine recorded; version 17), apart from the reward.
 - Floor: see Difficulty; measured by `scripts/recording_floors.py` on the image's kept cases and answers (version 13:
   no longer in `recording.json` or `metrics.json`).
 
@@ -1252,10 +1322,10 @@ Their seeds are private too.
   detach or loop a fetch.
 - Owner question (version 12): the agent allowance stays `timeout_sec = 34560` (9.6 h) and `proc-reaper` arms at
   34,680 s. A 12-hour cohort needs `timeout_sec = 43200` and the reaper moved or removed together; neither changed.
-- Findings `cf_be023856` and `cf_695a310b` (clean-room reference and certification) are not answerable inside the
-  task: an independent implementation is the whole deliverable, and authorship is a property of the work, which the
-  machine enforces (no source, execute-only binary) and only a review of the trajectory can confirm. Dispute text
-  in the version-12 evidence file.
+- Findings `cf_be023856` and `cf_695a310b` (clean-room reference and certification): since version 17 the machine's
+  enforcement is checked and recorded (`provenance` in `metrics.json`; a broken enforcement voids the evaluation).
+  Reads and copies of the compiler's file are refused by the kernel and not logged; the trajectory review remains
+  the only check of how the work itself was written.
 - Take the reaper (`proc-reaper`) out, and the one-attempt setting back to two, once the
   platform grades a turn that runs into the cap (the `cap-agent` and `cap-long` canaries are its
   proof tests).
