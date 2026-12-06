@@ -74,6 +74,49 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-06 (version 18: six of the Oddish version-13 findings)
+
+Oddish's QA of version 17 (Oddish v13, `9066344a`) returned eight findings. Version 18 answers six of them. The
+other two, the clean-room reference and authorship (`cf_405c7718` and `cf_c3801af5`), are with the owner and
+unchanged.
+
+- **Names that are not UTF-8** (`cf_f217a490`): every intermediate record app-manifest writes (`before.jsonl`,
+  `prescan.json`, the link fixer's lines) is ASCII JSON. A name Python holds as a lone surrogate is written as its
+  escape and read back as the same name. Before, such a name stopped the first listing.
+  - The end-to-end check with a file named by the bytes 78 FF runs on Linux in the local gates (scenario
+    `badname`); APFS refuses such a name.
+- **Machine faults apart from refusals** (`cf_f6a6c0b7`):
+  - An I/O error while app-manifest lists, hashes or packs is tried again, up to three times where there is
+    time. One that persists, a pack that times out, or a permission root cannot restore sets the tree aside and
+    marks it `error`. The verifier turns `error` into an evaluation error with no reward.
+  - Only a broken stated rule is a refusal, graded as the empty tree it is: over a limit, or the room the pack
+    needs, there when the user started, taken since.
+  - A check that leaves no mark at all is `error`, never `refused`.
+- **No construction record in the verifier image** (`cf_a57347a0`): the recording report (cases recorded, kept,
+  dropped and how each was settled) stays in the build stage. The final image takes the kept cases, their answers,
+  the marker and the verifier modules grading reads, but not `recording.py`. `metrics.json` no longer carries
+  `recording`.
+- **Exit statuses above 1** (`cf_f818a6eb`): six run cases print, then call `exit()`, with a print after the call
+  that must not appear:
+  - 7; 42 (from a nested function); 263 (wraps to 7); 100 (inside a loop); -253 (wraps to 3);
+  - 9, run as `goose main.goose`.
+
+  Statuses stay below 128, which the recorder reads as a signal. Each answer is its own, because a shared one
+  counts toward the no-compiler floor. All six are recorded from the sandboxed build.
+- **Report terminators** (`cf_52f95fbb`): report lines are split at LF only and keep the terminators they were
+  printed with. A report whose last line lacks its LF no longer matches. The 427 carried answers are unchanged.
+- **`goose check` writes nothing** (`cf_f4b84941`): check cases are read-only like `format --check`, so the right
+  output with a changed input fails the case. The original changes nothing: all 359 check cases were kept.
+- `solution/solve.sh` is labelled the oracle, a fixture and not a solution of the work. Its behaviour is unchanged.
+- **Local gates** on bundle `0970a572…`:
+  - Recording: 433 of 433, all 13 operations witnessed. The 427 carried cases and their answers are identical to
+    version 17's. The final verifier image holds no construction record.
+  - Reference solution 1.0. Nothing built 0. Stubs 0.
+  - Regrades: -120 0.178, -121 0.166, -71m 0.095. Each passes all six new cases, and no carried case changed.
+  - The 78 FF file is collected, copied and graded. Provenance scenarios as in version 17.
+  - Suite: 75 passed.
+- Evidence: harbor-lh `ops/swe-marathon-v2/spikes/levers-goose/evidence/29-V18-REVISION.md`.
+
 ### 2026-12-05 (version 17: the Oddish version-12 findings)
 
 Oddish's QA of version 16 (uploaded as Oddish v12) returned six findings. Version 17 answers all of them and applies
