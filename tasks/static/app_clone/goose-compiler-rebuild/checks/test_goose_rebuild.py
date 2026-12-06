@@ -5700,7 +5700,7 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
                    "def full(*args, **kwargs):\\n    raise OSError(errno.ENOSPC, 'No space left on device')\\n"
                    "tempfile.mkstemp = full\\n")
         app, rebuild = deliver("trusted-inodes", small, start="262144 4096 100000\\n", prelude=TRUSTED,
-                               room="262144 4096 100000\\n7\\n\\n0\\n")
+                               room="262144 4096 100000\\n7\\nabsent\\nabsent\\n")
         out["trusted-inodes"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "trusted-inodes" / "copied"))]
         # An unknown baseline: no free-at-start and no room measurement; the pack fails on a full disk: `error`, and the
         # record says the room was not measured.
@@ -5709,13 +5709,28 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
         record = json.loads((rebuild / ".manifest.json").read_text())
         out["unknown-baseline"] = [mark(rebuild)[:2], record["room_at_exit"]]
         # The brief's room rule refuses from the measurement taken when the user finished, and only from it.
-        for label, room, prelude in (
-            ("room-bytes", "0 4096 100000\\n7\\n\\n0\\n", ""),          # no byte free for another copy: refused
-            ("room-inodes", "100 4096 1\\n7\\n\\n0\\n", ""),            # one inode for two entries: refused
-            ("room-now-full", "262144 4096 100000\\n7\\n\\n0\\n", FULL),  # room then, a full disk now, the pack fine
-            ("room-counted-back", "0 4096 1\\n7\\n7 131072 512\\n64\\n", ""),  # fs-reserve's holding counted back
+        def linked(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            for number in range(127):
+                os.link(rebuild / "goose", rebuild / f"g{number:03d}")
+        def large(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            with open(rebuild / "data", "wb") as handle:
+                handle.truncate(32 << 20)  # 32 MiB of apparent size, sparse
+        for label, room, prelude, tree_of in (
+            ("room-bytes", "0 4096 100000\\n7\\nabsent\\nabsent\\n", "", small),     # no byte free for a copy: refused
+            ("room-inodes", "100 4096 1\\n7\\nabsent\\nabsent\\n", "", small),       # one inode for a copy's ten
+            ("room-now-full", "262144 4096 100000\\n7\\nabsent\\nabsent\\n", FULL, small),  # room then, full later
+            ("room-counted-back", "0 4096 1\\n7\\n7 131072 512\\n7 64\\n", "", small),  # fs-reserve's holding back
+            # session-b's hard links: 128 names, one file; 20 inodes free and fs-reserve's 66: graded, a copy takes nine
+            ("hardlinks", "1000000 4096 20\\n7\\n7 131072 512\\n7 64\\n", "", linked),
+            ("hardlinks-no-inode", "1000000 4096 0\\n7\\nabsent\\nabsent\\n", "", linked),  # and with none: refused
+            # session-b's reserve: 10 MiB free, a same-device 64 MiB reserve whose stat failed, a 32 MiB tree: graded
+            ("reserve-unknown", "2560 4096 100000\\n7\\nunknown\\n7 64\\n", "", large),
+            ("spare-unknown", "2560 4096 100000\\n7\\nunknown\\nunknown\\n", "", large),
+            ("reserve-absent", "2560 4096 100000\\n7\\nabsent\\nabsent\\n", "", large),  # known absent: refused
         ):
-            app, rebuild = deliver(label, small, room=room, prelude=prelude)
+            app, rebuild = deliver(label, tree_of, room=room, prelude=prelude)
             record = json.loads((rebuild / ".manifest.json").read_text())
             out[label] = [mark(rebuild)[:2], record["room_at_exit"], notes(copy(rebuild, base / label / "copied"))]
         print(json.dumps(out))
@@ -5796,10 +5811,10 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
         "unknown-baseline"
     ]
     rule = "(leave enough free disk space for another copy of the directory)"
-    for label in ("room-bytes", "room-inodes"):
+    for label in ("room-bytes", "room-inodes", "hardlinks-no-inode", "reserve-absent"):
         arm_mark, arm_room, arm_notes = out[label]
         assert arm_mark[0] == "refused" and rule in arm_mark[1], (label, arm_mark)
-        assert arm_room["measured"] and arm_room["needed_bytes"] == 50, arm_room
+        assert arm_room["measured"], arm_room
         assert arm_notes[0].startswith(
             "app-manifest: there was not room for another copy of it when the user finished"
         ), arm_notes
@@ -5809,13 +5824,42 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
         out["room-now-full"],
     )
     counted_mark, counted_room, _ = out["room-counted-back"]
-    assert counted_mark == ["manifest 2 50"] and counted_room["counted_back"] == [
-        131072 * 512,
-        66,
-    ], (
+    assert counted_mark == ["manifest 2 50"] and counted_room["credit"] == {
+        "reserve": "known",
+        "spare_inodes": "known",
+        "bytes": 131072 * 512,
+        "inodes": 66,
+        "bytes_at_most": 131072 * 512,
+        "inodes_at_most": 66,
+    }, (
         "fs-reserve's own holding is root's, and counts as free",
         out["room-counted-back"],
     )
+    linked_mark, linked_room, linked_notes = out["hardlinks"]
+    assert linked_mark[0].startswith("manifest 128 ") and linked_notes == [], out[
+        "hardlinks"
+    ]
+    assert (linked_room["needed_inodes"], linked_room["public_entries"]) == (9, 128), (
+        "a copy takes one inode per distinct file, not one per name",
+        linked_room,
+    )
+    for label, statuses in (
+        ("reserve-unknown", ("unknown", "known")),
+        ("spare-unknown", ("unknown", "unknown")),
+    ):
+        arm_mark, arm_room, arm_notes = out[label]
+        assert arm_mark[0] == "manifest 2 33554442" and arm_notes == [], (
+            label,
+            arm_mark,
+        )
+        assert (
+            arm_room["credit"]["reserve"],
+            arm_room["credit"]["spare_inodes"],
+        ) == statuses, arm_room
+        assert arm_room["raw_bytes"] == 2560 * 4096 < arm_room["needed_bytes"], (
+            "an unknown credit is never what a refusal turns on",
+            arm_room,
+        )
     hook = (TASK / "environment" / "app-manifest").read_text()
     measured = hook.index("room_fs=$(stat -f -c '%a %S %d' /app/rebuild 2>/dev/null)")
     assert (
@@ -6007,3 +6051,70 @@ def test_v18_goose_check_must_leave_its_files_as_they_were(tmp_path: Path) -> No
         [True, True, False],
         False,
     ], out
+
+
+def test_v18_a_failed_read_of_the_reserve_is_unknown_credit(tmp_path: Path) -> None:
+    """session-b's 03:49 review: the room measurement's reads of fs-reserve's holding report `absent`, their figures,
+    or `unknown` where a read failed, a failed `ls` of the spare-inode directory included (no pipeline hides it). The
+    shell lines are app-manifest's own, run here with stand-ins for stat and ls."""
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    start = hook.index("room_fs=$(stat -f -c")
+    tail = '> "$STATE/room-at-exit" 2>/dev/null || :'
+    snippet = hook[start : hook.index(tail, start) + len(tail)]
+    stand_ins = tmp_path / "bin"
+    stand_ins.mkdir()
+    (stand_ins / "stat").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "args = sys.argv[1:]\n"
+        "if args[0] == '-f':\n"
+        "    print('2560 4096 100000')\n"
+        "elif args[1] == '%d %b %B':\n"
+        "    if os.environ.get('FAIL_RESERVE'):\n"
+        "        sys.exit(1)\n"
+        "    print('7 131072 512')\n"
+        "else:\n"
+        "    print('7')\n"
+    )
+    real_ls = shutil.which("ls")
+    (stand_ins / "ls").write_text(
+        f'#!/bin/sh\n[ -n "${{FAIL_LS:-}}" ] && exit 2\nexec {real_ls} "$@"\n'
+    )
+    for name in ("stat", "ls"):
+        (stand_ins / name).chmod(0o755)
+    out = {}
+    for label, env, keep in (
+        ("both", {}, True),
+        ("reserve-stat-fails", {"FAIL_RESERVE": "1"}, True),
+        ("spare-ls-fails", {"FAIL_LS": "1"}, True),
+        ("absent", {}, False),
+    ):
+        work = tmp_path / label
+        (work / "rebuild").mkdir(parents=True)
+        (work / "lib").mkdir()
+        (work / "state").mkdir()
+        if keep:
+            (work / "lib" / "reserve").write_bytes(b"\0" * 16)
+            (work / "lib" / "inodes").mkdir()
+            for number in range(1, 65):
+                (work / "lib" / "inodes" / str(number)).write_text("")
+        script = snippet.replace("/app/rebuild", str(work / "rebuild")).replace(
+            "/var/lib/app-manifest", str(work / "lib")
+        )
+        done = subprocess.run(
+            [DASH or "/bin/sh", "-c", f"STATE={work / 'state'}\n{script}"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=dict(os.environ, PATH=f"{stand_ins}:{os.environ['PATH']}", **env),
+        )
+        assert done.returncode == 0, done.stderr
+        out[label] = (work / "state" / "room-at-exit").read_text().splitlines()
+    assert out["both"] == ["2560 4096 100000", "7", "7 131072 512", "7 64"], out["both"]
+    assert out["reserve-stat-fails"][2:] == ["unknown", "7 64"], out
+    assert out["spare-ls-fails"][2:] == ["7 131072 512", "unknown"], (
+        "a failed ls of the spare inodes is unknown, never zero",
+        out,
+    )
+    assert out["absent"][2:] == ["absent", "absent"], out

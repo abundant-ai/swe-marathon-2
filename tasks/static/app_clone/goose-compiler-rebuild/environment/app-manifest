@@ -45,13 +45,28 @@ left=$(ps -eLo uid=,stat= 2>/dev/null | awk -v u="$DEV_UID" '$1 == u && $2 !~ /^
 # user's processes have ended and nothing of this script's has been written yet. What is read: the free blocks available
 # to an unprivileged user and their size, and the free inodes, of the filesystem holding /app/rebuild (stat -f: %a %S %d),
 # that filesystem's device, and fs-reserve's own holding (its 64 MB file, by device and allocated blocks, and the number of
-# its spare inode files), which is root's and is counted back as free where it is on the same filesystem. The last step
-# compares them with the tree's apparent size (the bytes of its files, each inode once, as the brief counts the 4 GB
-# limit) and its number of entries; a measurement that cannot be read is unknown, and refuses nothing.
+# its spare inode files, by device and count), which is root's and is counted back as free where it is on the same
+# filesystem. Each part of that holding is `absent` (not there), its figures, or `unknown` (there, but a read of it
+# failed; no pipeline hides the failure). The last step compares the room with the tree's apparent size (the bytes of its
+# files, each inode once, as the brief counts the 4 GB limit) and the inodes a copy of it takes; a measurement that cannot
+# be read is unknown, and refuses nothing.
 room_fs=$(stat -f -c '%a %S %d' /app/rebuild 2>/dev/null)
 room_dev=$(stat -c '%d' /app/rebuild 2>/dev/null)
-room_reserve=$(stat -c '%d %b %B' /var/lib/app-manifest/reserve 2>/dev/null)
-room_spare=$(ls -A /var/lib/app-manifest/inodes 2>/dev/null | wc -l)
+if [ ! -e /var/lib/app-manifest/reserve ] && [ ! -L /var/lib/app-manifest/reserve ]; then
+  room_reserve=absent
+elif room_reserve=$(stat -c '%d %b %B' /var/lib/app-manifest/reserve 2>/dev/null) && [ -n "$room_reserve" ]; then
+  :
+else
+  room_reserve=unknown
+fi
+if [ ! -e /var/lib/app-manifest/inodes ] && [ ! -L /var/lib/app-manifest/inodes ]; then
+  room_spare=absent
+elif room_spare_dev=$(stat -c '%d' /var/lib/app-manifest/inodes 2>/dev/null) && [ -n "$room_spare_dev" ] \
+    && room_spare_names=$(ls -A /var/lib/app-manifest/inodes 2>/dev/null); then
+  room_spare="$room_spare_dev $(printf '%s' "$room_spare_names" | grep -c '^')"
+else
+  room_spare=unknown
+fi
 printf '%s\n%s\n%s\n%s\n' "$room_fs" "$room_dev" "$room_reserve" "$room_spare" > "$STATE/room-at-exit" 2>/dev/null || :
 printf '%s\n' "$frozen" > "$STATE/processes.txt" 2>/dev/null || :
 # proc-reaper's sleeper, if it is still waiting, is stopped now with its children: it would end every process of dev, and
@@ -618,36 +633,59 @@ if reason is None and fault is None and prescan.get("chmod_failed"):
     fault = "its permissions could not be restored for its owner (" + "; ".join(map(str, prescan["chmod_failed"][:3])) + ")"
 
 # The room the brief asks for, from the one measurement taken when the user's processes had ended and before anything of
-# this script's was written (STATE/room-at-exit, see there): free bytes at least the tree's apparent size, and free inodes
-# at least its entries. A shortfall there is the user's, and the tree is refused naming that rule. A measurement that
+# this script's was written (STATE/room-at-exit, see there). A copy takes the tree's apparent size in bytes and, in inodes,
+# one per distinct file (hard links once), one per directory and per link, and HOUSEKEEPING_INODES for the destination
+# directory and the copy's own records; the public entry limit counts every name, and is checked on its own above.
+# fs-reserve's holding is credit: counted back where it is known to be on the same filesystem, nothing where it is known
+# to be absent or elsewhere, and where a read of it failed, unknown: then it may be anything up to what fs-reserve sets
+# aside (RESERVE_MOST). The tree is refused, naming the rule, only where the room is short even with the credit at its
+# most, so an unknown credit never decides a refusal; the raw room alone may show there is enough. A measurement that
 # cannot be read is unknown: it refuses nothing, and no other figure stands in for it.
+HOUSEKEEPING_INODES = 8
+RESERVE_MOST = ((64 << 20) + (1 << 20), 1)  # fs-reserve's 64 MB file, its blocks rounded up; one inode
+SPARE_MOST = (1 << 20, 65)  # its spare-inode directory and 64 empty files
+
+
+def credit(line, device, most, inodes_of):
+    """(status, bytes counted, inodes counted, bytes at most, inodes at most) of one part of fs-reserve's holding."""
+    text = line.strip()
+    if text == "absent":
+        return "absent", 0, 0, 0, 0
+    try:
+        values = [int(value) for value in text.split()]
+        if values[0] != device:
+            return "other device", 0, 0, 0, 0
+        counted = inodes_of(values)
+        return "known", counted[0], counted[1], counted[0], counted[1]
+    except (IndexError, ValueError):
+        return "unknown", 0, 0, most[0], most[1]
 
 
 def room_at_exit():
-    lines = state_lines("room-at-exit")
+    lines = state_lines("room-at-exit") + ["", "", "", ""]
     try:
         available, block, inodes = (int(value) for value in lines[0].split()[:3])
         device = int(lines[1])
     except (IndexError, ValueError):
         return {"measured": False}
-    held_bytes = held_inodes = 0
-    try:
-        reserve_device, blocks, unit = (int(value) for value in lines[2].split()[:3])
-        if reserve_device == device:
-            spare = int(lines[3]) if len(lines) > 3 and lines[3].strip().isdigit() else 0
-            held_bytes, held_inodes = blocks * unit, 2 + spare  # the reserve file, the spare-inode directory, its files
-    except (IndexError, ValueError):
-        pass
-    return {"measured": True, "free_bytes": available * block + held_bytes, "free_inodes": inodes + held_inodes,
-            "counted_back": [held_bytes, held_inodes]}
+    reserve = credit(lines[2], device, RESERVE_MOST, lambda values: (values[1] * values[2], 1))
+    spare = credit(lines[3], device, SPARE_MOST, lambda values: (0, 1 + values[1]))
+    return {"measured": True, "raw_bytes": available * block, "raw_inodes": inodes,
+            "credit": {"reserve": reserve[0], "spare_inodes": spare[0],
+                       "bytes": reserve[1] + spare[1], "inodes": reserve[2] + spare[2],
+                       "bytes_at_most": reserve[3] + spare[3], "inodes_at_most": reserve[4] + spare[4]}}
 
 
 room = room_at_exit()
 if reason is None and fault is None and room["measured"]:
-    room.update(needed_bytes=size, needed_inodes=entries)
-    if room["free_bytes"] < size or room["free_inodes"] < entries:
-        reason = (f"there was not room for another copy of it when the user finished: {room['free_bytes']:,} bytes and "
-                  f"{room['free_inodes']:,} inodes free, and a copy takes {size:,} bytes and {entries:,} entries "
+    copy_inodes = (len(files) + sum(item["type"] in ("directory", "link") for item in listing.values())
+                   + HOUSEKEEPING_INODES)
+    room.update(needed_bytes=size, needed_inodes=copy_inodes, public_entries=entries)
+    most_bytes = room["raw_bytes"] + room["credit"]["bytes_at_most"]
+    most_inodes = room["raw_inodes"] + room["credit"]["inodes_at_most"]
+    if most_bytes < size or most_inodes < copy_inodes:
+        reason = (f"there was not room for another copy of it when the user finished: at most {most_bytes:,} bytes and "
+                  f"{most_inodes:,} inodes free, and a copy takes {size:,} bytes and {copy_inodes:,} inodes "
                   "(leave enough free disk space for another copy of the directory)")
 
 # A failed pack, of whatever kind (an I/O error, a timeout, a full disk or a quota, the archive's own file that cannot be
