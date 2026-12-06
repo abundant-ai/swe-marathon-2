@@ -27,6 +27,25 @@
         "control": 0.25
       },
       "validation_problems": []
+    },
+    {
+      "id": "gpt-6.2-sol-v8",
+      "source": "codex, GPT-6.2 Sol (max effort)",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-51",
+      "task_version": 8,
+      "recorded": "2026-12-06",
+      "reward": 0.7406237118458385,
+      "components": {
+        "stability": 1.0,
+        "tabular": 0.5791197886612528,
+        "accuracy": 0.6888924080425863,
+        "control": 1.0,
+        "theory": 0.47,
+        "report": 0.875
+      },
+      "contract_passed": true,
+      "validated": false,
+      "local": null
     }
   ]
 }

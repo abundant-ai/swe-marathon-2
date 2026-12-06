@@ -1,0 +1,72 @@
+{
+  "key_tab": {
+    "best_error": 6.147559308382321e-11,
+    "alias_spread": 0.0,
+    "population_excess": -6.14742268793243e-11,
+    "population_total": 1.3662044989080437e-15,
+    "population_bound": 6.147559308382321e-11,
+    "c": 0.0,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 0.0
+  },
+  "key_alias": {
+    "best_error": 0.18448992014944351,
+    "alias_spread": 0.1844899201494435,
+    "population_excess": 0.12152294487102008,
+    "population_total": 0.3060128650204636,
+    "population_bound": 0.7770604584368588,
+    "c": 4.091508015445996,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 0.0
+  },
+  "rnd0": {
+    "best_error": 3.3269460561484716,
+    "alias_spread": 0.0,
+    "population_excess": 5.24757237813157e-16,
+    "population_total": 3.326946056148486,
+    "population_bound": 3.3269464975027594,
+    "c": 0.0,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 4.4135428781033604e-07
+  },
+  "key_alias_high": {
+    "best_error": 0.268847309417318,
+    "alias_spread": 0.268847309417318,
+    "population_excess": 0.037165555603145606,
+    "population_total": 0.3060128650204636,
+    "population_bound": 0.49762396537551157,
+    "c": 1.5575718909295997,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 0.0
+  },
+  "umb_alias": {
+    "best_error": 0.31216184714715656,
+    "alias_spread": 0.31087869072309626,
+    "population_excess": 0.36912819031271116,
+    "population_total": 0.6812900374598677,
+    "population_bound": 3.0372186172076066,
+    "c": 9.678102038392911,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 0.0
+  },
+  "hidden_mix": {
+    "best_error": 12.421382700035739,
+    "alias_spread": 12.42138270003574,
+    "population_excess": 0.016780996492469696,
+    "population_total": 14.077170752880747,
+    "population_bound": 14.077170752880757,
+    "c": 0.5332655313490986,
+    "epsilon_censor": 0.0,
+    "epsilon_ridge": 0.0
+  },
+  "censored": {
+    "best_error": 3.300004713935323e-11,
+    "alias_spread": 0.0,
+    "population_excess": 0.9899999999669999,
+    "population_total": 0.99,
+    "population_bound": 0.990000000033,
+    "c": 0.0,
+    "epsilon_censor": 0.99,
+    "epsilon_ridge": 0.0
+  }
+}
