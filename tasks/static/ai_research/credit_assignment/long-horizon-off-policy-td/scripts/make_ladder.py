@@ -129,7 +129,35 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     cases.insert(4, Case("contract-tiles48k", "contract", "umbrella",
                          {"length": 300, "n_distractors": 4, "noise": 1.0, "gamma": 0.99, "epsilon": 0.3,
                           "feature": "tile", "seed": 1405716093}, "evaluation", 20_000, (918273645,)))
+    cases += version10_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     return cases
+
+
+def version10_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 10 from their own generator, so every earlier case is unchanged.
+
+    Three harder control cases, umbrella among them (control had none), and three
+    aliased-feature accuracy cases, the regime where feature packets do not identify states.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    control = [
+        ("umbrella", {"length": 150, "n_distractors": 4, "noise": 1.5, "gamma": 0.99, "epsilon": 0.4,
+                      "feature": "one_hot"}),
+        ("key_door", {"length": 250, "n_distractors": 4, "gamma": 0.995, "epsilon": 0.3, "feature": "tile"}),
+        ("sparse_random", {"num_states": 1000, "num_actions": 4, "gamma": 0.99, "epsilon": 0.3,
+                           "feature": "one_hot", "horizon": 500}),
+    ]
+    out = [Case(f"control-{i:02d}-{f}", "control", f, {**p, "seed": _seed(rng)}, "control", 150_000, seeds2())
+           for i, (f, p) in enumerate(control, start=4)]
+    for j, (tier, family) in enumerate(((2, "umbrella"), (2, "key_door"), (3, "sparse_random"))):
+        while True:
+            params = evaluation_params(rng, family, tier, "aliased")
+            case = Case(f"accuracy-t{tier}-a{j}-{family}-aliased", "accuracy", family, params, "evaluation",
+                        TIERS[tier]["budget"], seeds2(), tier)
+            if build(case).features.dim <= MAX_DIM:
+                break
+        out.append(case)
+    return out
 
 
 def quick_ladder(rng: np.random.Generator) -> list[Case]:
