@@ -12,9 +12,9 @@ runnable at all times.
 ## What you have
 
 - The sandboxed compiler is installed as `goose` on `PATH`. You may run it as often as you like,
-  but may not read its source code or read, copy or inspect its executable. This machine enforces
-  that: none of the compiler's source code is on it, and its executable can only be run, through
-  `goose`; reading or copying it is refused, and `goose` will not start it under a tracer.
+  but may not read its source code or read, copy or inspect its executable. Its source code is not
+  provided, and its executable can only be run, through `goose`: file permissions refuse reading or
+  copying it, and `goose` will not start it under a tracer.
 - Documentation and sample programs are in `/app/docs`. The standard library's sources are in
   `/usr/local/share/goose/stdlib`.
 - `/app/examples/examples.json` contains example inputs, and `/app/examples/outputs.json` contains

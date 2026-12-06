@@ -5501,11 +5501,12 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
         in brief
     )
     assert (
-        "This machine enforces that: none of the compiler's source code is on it, and its executable can only be run, "
-        "through `goose`; reading or copying it is refused, and `goose` will not start it under a tracer."
+        "Its source code is not provided, and its executable can only be run, through `goose`: file permissions "
+        "refuse reading or copying it, and `goose` will not start it under a tracer."
         in brief
     )
     assert "our lawyers require it to be clean-room" in brief
+    assert "This machine enforces" not in brief
     verify_text = (STEP / "tests" / "verify.py").read_text()
     assert "\nGATE_DISTINCT = 8\n" in verify_text
     main = verify_text[verify_text.index("def main() -> int:") :]

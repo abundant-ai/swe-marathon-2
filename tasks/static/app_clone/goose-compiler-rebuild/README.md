@@ -109,9 +109,10 @@ unchanged except for the five help cases that finding `cf_f2d5a049` requires.
     recorded, never scored.
   - What this cannot record: reads or copies of the compiler's file are refused by the kernel (mode 0710) and never
     reach the launcher. Logging those needs kernel auditing (auditd or fanotify), which the sandbox does not allow.
-  - The brief keeps the clean-room requirement and now says the machine enforces it: no compiler source on the
-    machine, the executable runnable only through `goose`, reading or copying it refused, and `goose` refusing to
-    start it under a tracer. It claims no more than that, because the setup check can record tracing as untested.
+  - The brief keeps the clean-room requirement and states only the interface the solver has: the source is not
+    provided, the executable runs only through `goose`, file permissions refuse reading or copying it, and `goose`
+    will not start it under a tracer. It promises no universal provenance enforcement and does not describe the
+    source check; the verifier's `provenance` metrics carry what was observed.
   - Session-b's provenance correction r1 (`SOURCE.diff`, `0cbeedce`) is applied except for its brief hunk.
     - Source enumeration propagates read errors. An empty source inventory fails the build.
     - An unreadable path makes the scan incomplete. An entry that vanished before it was read is counted apart
