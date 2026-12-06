@@ -85,6 +85,14 @@ follow. The geometric mean of the two accuracies favours the strong penalty
 weights 10 and 100 without the contrastive loss, were started and lost to a
 machine failure before they reported; they are not measured.
 
+On the example stream (seed 21, `experiments/kept-training-full.json`, run on
+CPU with the supplied `run_stream.py`) the shipped setting reaches 71.3%
+current and 19.0% earlier, a geometric mean of 0.368. Current accuracy is
+71.6% over the first ten tasks and 81.3% over the last ten, so learning does
+not slow down along the stream. Earlier-class accuracy at the five reads is
+33.7%, 19.3%, 15.3%, 10.6% and 15.9%: it falls as the generator is copied
+again and again.
+
 What this does not solve: most earlier examples are still misclassified.
 The limit is the replay generator, not the encoder. A network of this size
 trained on all classes together classifies about 60% of held-out images.

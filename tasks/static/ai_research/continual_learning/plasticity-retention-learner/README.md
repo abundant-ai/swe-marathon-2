@@ -3135,3 +3135,12 @@ Version 21, in progress: constrain the part that gains most.
 - A CPU run of the reference on the example stream is in progress, for a
   development-stream row in its report.
 - Results page rewritten for version 23.
+
+### 2026-12-06 (ninetieth entry)
+
+- Reference on the example stream (CPU, 47 minutes of learner time):
+  plasticity 0.713, retention 0.190, score 0.368; current accuracy 0.716
+  over the first ten tasks and 0.813 over the last ten; earlier-class
+  reads 0.337, 0.193, 0.153, 0.106, 0.159. Result file added to
+  `solution/experiments/`, and the row to the reference's report. The
+  bundle uploaded as version 23 has the report without this paragraph.
