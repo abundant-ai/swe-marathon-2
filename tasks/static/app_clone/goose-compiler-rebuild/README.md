@@ -74,6 +74,32 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-06 (version 19: five of the Oddish version-14 findings)
+
+Oddish's QA of version 18 (Oddish v14, bundle `f707ac8d`) returned seven findings. Version 19 answers five of them.
+The two clean-room findings (`cf_d32fd26e`, `cf_e2d19277`) are with the owner, and the brief is unchanged.
+
+- **Statuses from 128** (`cf_5bb20080`): the recorder reads only a negative return code, a signal, as a crash. An
+  exit status from 128 to 255 is a status the program chose, and is an answer. New run cases cover exit 128, 200
+  and 255: each prints first and has a print after `exit()` that must not appear. A new witness fails the build if
+  none of them is kept.
+- **Launcher protocol** (`cf_4dfc7102`): through the sandbox prefix, a program is started by a launcher (bash).
+  Once the prefix has set everything up, the launcher writes one byte on a pipe of its own, closes it, and hands
+  over with `env`, which uses execvp as setpriv did. A run whose pipe holds no byte never started the program: that
+  is a setup fault, retried and then no reward, whatever the exit status. A program that is started and then cannot
+  be executed is the program's own result.
+- **Content binding** (`cf_417d0923`): app-manifest's inventory (`inventory-2`) records each link's text as a
+  sha256 beside each file's. Before grading, the verifier checks every file's sha256 and every link's text. Content
+  that is missing, different or was never recorded (no digest) is a delivery error with no reward, never a zero.
+- **Absolute internal links** (`cf_72ae59e3`): a link whose text was absolute and resolved inside `/app/rebuild`
+  still crosses the copy relative, because the copy takes no absolute link. The record now keeps its literal text,
+  up to 16 MiB of hex in all, and the verifier gives that text back before grading. `readlink` then returns
+  `/app/rebuild/settings`, as written.
+- **Completion shells** (`cf_2f47f8a5`): `completion bash` and `completion fish` are recorded cases, with a
+  witness. To keep command-line cases within the 4.5% no-compiler floor, two leave whose answers other cases already
+  give: `version` (the same answer as `--version`) and `run --stack-reserve 12P` (the same empty refusal, exit 1, as
+  `257T`). Command-line cases stay at 19 of 436.
+
 ### 2026-12-06 (version 18: six of the Oddish version-13 findings)
 
 Oddish's QA of version 17 (Oddish v13, `9066344a`) returned eight findings. Version 18 answers six of them. The
