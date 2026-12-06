@@ -129,6 +129,15 @@ unchanged.
     nothing.
   - The record and metrics carry `room_at_exit`.
   - Gates on bundle `5c1cc051…`: every grade is identical to `9cc91d57…`'s.
+- **Room rule refinements** (session-b's 03:49 REVISE; the pack-error path is unchanged):
+  - A copy's inodes are counted as one per distinct file (hard links once), one per directory and per link, plus 8
+    for the destination and its records. The public entry limit still counts every name, on its own. 128 hard
+    links to one executable with 86 inodes free are graded.
+  - fs-reserve's holding is read as `absent`, as its figures (same or other device), or as `unknown` where a read
+    failed, including a failed `ls` hidden in a pipeline. The tree is refused only where the room is short even
+    with that credit at its most, so an unknown credit never decides a refusal. `room_at_exit` records the raw
+    figures and each credit's status.
+  - Gates on bundle `5fa02785…`: every grade is identical to `5c1cc051…`'s.
 - **Local gates** on bundle `0970a572…`:
   - Recording: 433 of 433, all 13 operations witnessed. The 427 carried cases and their answers are identical to
     version 17's. The final verifier image holds no construction record.
