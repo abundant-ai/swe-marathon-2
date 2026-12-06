@@ -308,7 +308,8 @@ never imports the submission's copy.
 
 Each run starts a fresh worker process (`tests/verifier/worker.py`) in its own process group, as
 one of four sandbox users (`tdsand0`–`tdsand3`, one per parallel run, taken from a pool), so
-concurrent runs never share a user id. The worker uses the solver image's Python environment, rebuilt
+concurrent runs never share a user id. When a run releases its user, every process of that user is
+killed, including any that left the process group. The worker uses the solver image's Python environment, rebuilt
 in the verifier image from the same lock file at `/opt/learner-env`, so that every package the
 agent could use is present. It sets a 4 GiB address-space limit on itself before importing
 `td_learner`, pins itself to one CPU core taken from a queue of free cores, uses one BLAS thread, a
@@ -343,7 +344,7 @@ fail to create threads on Oddish (version 4), because Lean maps Mathlib's prebui
 
 | Check | Prerequisite | Cases | What it asserts | Score |
 | --- | --- | --- | --- | --- |
-| `contract` (mandatory) | — | A timing benchmark; the unit tests; 4 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` under 5 s × speed factor of CPU time on one core (no further slack). Unit tests: `pytest td_learner` as `tdsand0` on one core within 15 minutes, in a sandbox-owned copy of `/app` without `formal/.lake`, caches, and `.git`, with pytest imported in isolated mode before the copy joins the path and its cache in scratch; it must exit 0 and the JUnit report must show at least one passed test. Runs: no failures, time-outs, or peak memory above 2 GiB; θ recovered from unit probes reproduces every reported value and 64 random feature combinations (queried with three leading axes) to 1e-6 relative at the midpoint and end; at the midpoint, `q_values` on scaled feature rows (shape (5, 7, A, k) and (A, k)) equals the scaled values to 1e-6, the values are unchanged after those calls (exact), and the SHA-256 of `pickle.dumps(learner)` is identical before and after (an unpicklable learner fails); no checkpoint has excess error below −1e-6; `/app/credit_lab`, if present, has no edited, added, removed, or linked `.py`/`.md` file relative to the trusted copy; the two runs agree to 1e-9 at every checkpoint | gate G |
+| `contract` (mandatory) | — | A timing benchmark; the unit tests; 5 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; d = 48,000 tile (umbrella, 300 steps, 6 actions); control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` strictly under 5 s × speed factor of CPU time on one core (no further slack; equal fails). Unit tests: `pytest td_learner` as `tdsand0` on one core within 15 minutes, in a sandbox-owned copy of `/app` without `formal/.lake`, caches, and `.git`, with pytest imported in isolated mode before the copy joins the path, its cache in scratch, and no address-space cap; every process of the test user is killed afterwards; the JUnit report is read only as a regular file of at most 8 MiB without following links; it must exit 0 and the JUnit report must show at least one passed test. Runs: no failures, time-outs, or peak memory at or above 2 GiB; the pickled learner is identical around the first `q_values` call, before any update; θ recovered from unit probes reproduces every reported value and 64 random feature combinations (queried with three leading axes) to 1e-6 relative at the midpoint and end; at the midpoint, `q_values` on scaled feature rows (shape (5, 7, A, k) and (A, k)) equals the scaled values to 1e-6, the values are unchanged after those calls (exact), and the SHA-256 of `pickle.dumps(learner)` is identical before and after (an unpicklable learner fails); no checkpoint has excess error below −1e-6; `/app/credit_lab`, if present, has no edited, added, removed, or linked `.py`/`.md` file relative to the trusted copy; the two runs agree to 1e-9 at every checkpoint | gate G |
 | `stability` | contract | 8 fixed counterexamples (Baird ×2, two-state ×2, Kolter ×2, random ×2), 2 seeds each, 60,000 steps; plus 8 fresh random counterexamples drawn from a per-evaluation salt | Every seed non-divergent and, at each of the last 5 checkpoints, excess error ≤ 2 × the best tuned non-divergent reference's + 1e-3, where the reference curve is its worst seed at each checkpoint (`stable_curve`). Fresh cases compare with LSTD(λ), λ ∈ {0.5, 0.9} chosen on a salted selection seed, run in the verifier on the same budget | fraction of cases passed |
 | `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Largest relative error over the last 5 checkpoints < 0.01 on every seed (half), and mean error over the checkpoints vs. the best tuned reference, as in `accuracy` (half) | mean tabular credit |
 | `accuracy` | contract | 21 cases: tiers 1–3 (six each), four families × tile/random/aliased features, plus three large tier-3 one-hot cases (d = 8,841 to 29,136); 2 seeds; 100k/200k/400k steps | Mean excess error over the 20 checkpoints, mean over seeds, vs. the best tuned reference | mean v_k if stability passed, else 0 |
@@ -1101,4 +1102,32 @@ tuned tabular reference is LSTD on all five tabular cases, and the new one-hot c
 | 25 | Deleting a fixed file is not caught | Removed and linked files count as changed; an absent directory is not compared, since grading uses the trusted copy |
 
 All checks pass: `pytest checks/` 85 passed, 2 skipped (Lean end-to-end). New `checks/test_hardening.py` covers #3, #5, #15, #18, #20, #25.
+
+### 2026-12-06 — version 4 QA findings
+
+The version 4 audit (25 findings, `experiment/oddish/qa-v4/findings.json`) ran on the version 4
+bundle, before the version 3 fixes above. 14 findings repeat version 3 findings that are fixed or
+settled: #3 (`.jsonl`/`.ini`), #6, #9, #10, #11, #12, #14, #15, #16, #20, #22, #24 (audit side),
+and #7 and #19 as decided. New fixes:
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Module separation not assessed | Instruction now calls it guidance, not a checked rule |
+| 2 | Limits are inclusive | Benchmark fails at or above the limit, memory at or above 2 GiB; instruction states 10 ms CPU ticks and that equal fails |
+| 3 | JSON configs read after data | `.json` counts as data only inside `results/`, `data/`, `runs/`, `logs/`, or `outputs/`; instruction states the order |
+| 4 | Any passing test satisfies the gate | Accepted: the gate is a hygiene floor that earns no reward |
+| 5 | Purity not checked before the first update | Pickled learner compared around the first `q_values` call in purity runs |
+| 7 | Absent library directory not compared | Accepted: grading always uses the trusted copy; removed files inside the directory are caught |
+| 8 | Reference shows no long-horizon gain | Accepted: partial reference, as before; its paper says so |
+| 13 | Strings nested in Lean interpolation | The lexer blanks strings and comments inside interpolation braces; check added |
+| 17 | One fixed configuration not enforced | Instruction defines it (settings may depend on sizes, γ, mode, not the seed); the theory judge rates seed-dependent tuning as a code mismatch |
+| 18 | Unit-test processes can outlive the tests | Every process of the test user is killed after the tests, and of each run's user when it is released |
+| 19 | Pass ignores the proofs | Kept as decided: a pass needs the gate and the three written files; theory stays in the reward |
+| 21 | Feature dimensions above 40,000 never run | New contract case `contract-tiles48k`: umbrella, 300 steps, 4 distractors, tile features, d = 48,000 (fixed seeds, appended in `make_ladder.py` so earlier cases are unchanged) |
+| 23 | Standard errors accepted silently | Instruction says standard errors with the seed count are acceptable |
+| 24 | JUnit report read without confinement | Read only as a regular file up to 8 MiB, without following links |
+| 25 | Address-space cap on the unit tests | Removed; the cap applies to learner processes only |
+
+Also corrected: the instruction's stability reference rule said "lowest mean excess error over the
+last five checkpoints"; the selection uses the largest of those five, and the text now says so.
 

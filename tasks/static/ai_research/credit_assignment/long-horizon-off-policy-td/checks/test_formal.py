@@ -173,3 +173,10 @@ def test_scan_accepts_escaped_identifiers() -> None:
     # «unsafe» is a name, not the unsafe modifier; the bare keyword is still rejected.
     assert scan([("Claims.lean", "import Spec\ndef «unsafe» : Nat := 0\n")]) == []
     assert scan([("Claims.lean", "import Spec\nunsafe def f : Nat := 0\n")])
+
+
+def test_scan_blanks_strings_nested_in_interpolation() -> None:
+    harmless = 'def note : String := s!"{("unsafe" : String)} and {1 + 1}"\n'
+    assert len(code_only(harmless)) == len(harmless)
+    assert scan([("Claims.lean", "import Spec\n" + harmless)]) == []
+    assert scan([("Claims.lean", 'import Spec\ndef n : String := s!"x {unsafe} y"\n')])

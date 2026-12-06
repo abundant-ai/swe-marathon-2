@@ -104,6 +104,22 @@ class Dossier:
                 "notes": list(self.notes)}
 
 
+DATA_SUFFIXES = (".jsonl", ".ndjson", ".csv", ".tsv", ".txt", ".log")
+DATA_DIRS = ("results", "data", "runs", "logs", "outputs")
+
+
+def is_data(relative: str) -> bool:
+    """Whether an experiments file is data (read after scripts and configurations).
+
+    Data is a file with a data suffix, or a ``.json`` file inside a directory
+    named ``results``, ``data``, ``runs``, ``logs``, or ``outputs``. Every
+    other ``.json`` file counts as configuration.
+    """
+    path = Path(relative)
+    suffix = path.suffix.lower()
+    return suffix in DATA_SUFFIXES or (suffix == ".json" and any(p in DATA_DIRS for p in path.parts[:-1]))
+
+
 def _is_text(path: Path) -> bool:
     """Whether ``path`` is a regular file (not a link) whose first 8 KiB are UTF-8 without a NUL byte."""
     if path.is_symlink():
@@ -214,8 +230,7 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
             notes.append(f"{relative} omitted: not a text file in a listed format and not named in "
                          "experiments/README.md")
     files = [f for f in files if f != "experiments/README.md" and _safe_file(app, f) is not None]
-    data = (".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".txt", ".log")
-    files.sort(key=lambda f: (Path(f).suffix.lower() in data, f))
+    files.sort(key=lambda f: (is_data(f), f))
     docs, budget = [], cap
     for relative in files:
         if budget <= 0:

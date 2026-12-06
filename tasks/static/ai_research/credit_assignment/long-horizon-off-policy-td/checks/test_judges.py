@@ -170,7 +170,9 @@ PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
 def test_report_judge_sees_scripts_results_and_figures(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     (app / "experiments" / "run.py").write_text("print(compare(['retrace', 'mine'], seeds=5))\n")
-    (app / "experiments" / "results.json").write_text('{"mine": 0.12}\n')
+    (app / "experiments" / "results").mkdir()
+    (app / "experiments" / "results" / "summary.json").write_text('{"mine": 0.12}\n')
+    (app / "experiments" / "settings.json").write_text('{"alpha": 0.1}\n')
     (app / "report" / "figures").mkdir()
     (app / "report" / "figures" / "curve.png").write_bytes(PNG)
     (app / "report" / "figures" / "curve.pdf").write_bytes(b"%PDF")
@@ -190,8 +192,11 @@ def test_report_judge_sees_scripts_results_and_figures(tmp_path: Path) -> None:
     prompt = next(p for p in seen if getattr(p, "part_kind", "") == "user-prompt").content
     assert any(getattr(item, "media_type", None) == "image/png" for item in prompt)
     text = prompt[0]
-    assert '<document path="experiments/run.py">' in text and '<document path="experiments/results.json">' in text
-    assert text.index('<document path="experiments/run.py">') < text.index('<document path="experiments/results.json">')
+    assert '<document path="experiments/run.py">' in text and '<document path="experiments/results/summary.json">' in text
+    # Scripts and configurations (a top-level .json) come before data (.json under results/).
+    assert (text.index('<document path="experiments/run.py">') < text.index('<document path="experiments/results/summary.json">')
+            and text.index('<document path="experiments/settings.json">')
+            < text.index('<document path="experiments/results/summary.json">'))
     assert "curve.pdf is not a PNG" in text and '<document path="report/figures/bars.svg">' in text
     record = json.loads((tmp_path / "out" / "judgments.jsonl").read_text().splitlines()[-1])
     assert record["max_output_tokens"] == JUDGE.max_output_tokens and "request_timeout_sec" in record

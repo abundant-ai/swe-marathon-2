@@ -124,6 +124,11 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
             if build(case).features.dim <= MAX_DIM:
                 break
         cases.append(case)
+    # Added in version 5 with fixed seeds, after every random draw, so the earlier cases and their
+    # calibrated references are unchanged: tile features at d = 48,000, near the 50,000 maximum.
+    cases.insert(4, Case("contract-tiles48k", "contract", "umbrella",
+                         {"length": 300, "n_distractors": 4, "noise": 1.0, "gamma": 0.99, "epsilon": 0.3,
+                          "feature": "tile", "seed": 1405716093}, "evaluation", 20_000, (918273645,)))
     return cases
 
 

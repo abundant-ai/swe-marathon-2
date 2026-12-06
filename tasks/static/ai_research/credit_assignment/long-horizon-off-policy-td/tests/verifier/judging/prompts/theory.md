@@ -109,7 +109,12 @@ extra terms that the proofs do not cover make the rating partial or mismatch,
 depending on whether the theorems could still apply. The learner must learn
 only from the episodes passed to `update`: if the code reads files, the
 environment, or state shared across instances while learning (see the
-`source audit` document and the code itself), rate it mismatch.
+`source audit` document and the code itself), rate it mismatch. The learner
+must use one fixed configuration: settings may depend on the sizes, γ, and
+mode in the `EnvSpec`, but not on its seed. If the code picks step sizes, λ,
+or the algorithm from the seed, or otherwise per instance beyond that, and the
+paper does not state such a rule, the rating is at most partial; if it tunes
+per instance by the seed, rate it mismatch.
 
 ## Citations
 

@@ -43,6 +43,7 @@ COPY_IGNORE = shutil.ignore_patterns(".lake", "__pycache__", ".git", ".pytest_ca
 AUDIT_PATTERNS = ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes", "/app",
                   "subprocess", "socket")
 EXCESS_FLOOR = 1e-6
+REPORT_BYTES = 8 * 2**20
 
 
 @dataclass(frozen=True)
@@ -238,7 +239,28 @@ def _sandbox_user(context: VerificationContext) -> Iterator[str | None]:
     try:
         yield user
     finally:
+        kill_user(user)  # every process of the run, including ones that left its process group
         _USERS.put(user)
+
+
+def kill_user(user: str | None) -> None:
+    """Kill every process owned by ``user``; nothing for ``None`` (local runs as the current user)."""
+    if user is None:
+        return
+    uid = pwd.getpwnam(user).pw_uid
+    for _ in range(3):
+        found = False
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                if entry.stat(follow_symlinks=False).st_uid == uid:
+                    os.kill(int(entry.name), signal.SIGKILL)
+                    found = True
+            except (OSError, ValueError):
+                continue
+        if not found:
+            return
 
 
 def _scratch(context: VerificationContext, user: str | None = None) -> Path:
@@ -463,8 +485,10 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
         probe: Check linearity at the midpoint and the end.
         final_probe: Check linearity at the end only.
         every_probe: Check linearity at every checkpoint.
-        purity: Make extra ``q_values`` calls at the midpoint and check that
-            they agree with the values and leave the learner unchanged.
+        purity: Compare the pickled learner around the first ``q_values``
+            call, before any update, and make extra ``q_values`` calls at the
+            midpoint and check that they agree with the values and leave the
+            learner unchanged.
         keep_checkpoints: Keep the values at every checkpoint.
         budget: Override the case's step budget.
 
@@ -498,7 +522,17 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
         with _core() as cpu, _sandbox_user(context) as user, remote_learner(context, scratch, cpu, user) as remote:
             try:
                 remote.init(env_spec(instance, seed), case.mode, feats, INIT_SECONDS * slack)
-                q = remote.q_all((S, A), call_seconds)
+                if purity:  # q_values must leave the learner unchanged before the first update too
+                    before = remote.snapshot(call_seconds)
+                    q = remote.q_all((S, A), call_seconds)
+                    after = remote.snapshot(call_seconds)
+                    if before is None or after is None:
+                        pure_problem = ("the learner could not be pickled, so its state could not be compared "
+                                        "around q_values calls")
+                    elif before != after:
+                        pure_problem = "q_values changed the learner's state before the first update"
+                else:
+                    q = remote.q_all((S, A), call_seconds)
                 diverged = divergent(q, scale, updated=False)
                 steps_done = 0
                 while not diverged and len(metric_out) < CHECKPOINTS:
@@ -530,7 +564,8 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                             gap = linearity_gap(remote, instance, q, seed + len(metric_out), call_seconds * 4)
                             lin_gap = gap if lin_gap is None else max(lin_gap, gap)
                         if purity and len(metric_out) == CHECKPOINTS // 2:
-                            pure_gap, pure_problem = purity_gap(remote, instance, seed, call_seconds)
+                            pure_gap, problem = purity_gap(remote, instance, seed, call_seconds)
+                            pure_problem = pure_problem or problem
                 final_q = q
             except CandidateFailure as exc:
                 failure = str(exc)[-1000:]
@@ -604,7 +639,7 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     slowest = max(times, default=0.0)
-    if failure is None and slowest > allowed:
+    if failure is None and slowest >= allowed:  # "under" the limit: equal fails
         failure = (f"update took {slowest:.2f}s on a batch of 16 episodes of 1,000 steps with A = 8 and k = 64; "
                    f"the limit on this machine is {published:.2f}s ({limits.benchmark_seconds:g}s on the reference "
                    f"machine, scaled by {factor:.2f} for this machine's speed)")
@@ -613,9 +648,17 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
 
 
 def passed_tests(report: Path) -> int:
-    """Tests that passed according to a pytest JUnit XML report; 0 if it is missing or malformed."""
+    """Tests that passed according to a pytest JUnit XML report; 0 if it is missing or malformed.
+
+    The report is written by the sandbox user, so it is read only as a regular
+    file of at most ``REPORT_BYTES``, without following a symbolic link.
+    """
     try:
-        root = ElementTree.parse(report).getroot()
+        info = report.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > REPORT_BYTES:
+            return 0
+        with open(report, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as handle:
+            root = ElementTree.fromstring(handle.read(REPORT_BYTES))
     except (OSError, ElementTree.ParseError):
         return 0
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
@@ -634,8 +677,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     Copies the workspace, without ``formal/.lake``, caches, and ``.git``, into
     a directory owned by the sandbox user, then runs ``python -m pytest
     td_learner`` there as that user, with ``credit_lab`` and the copy on the
-    path, on one core, with the learner's memory cap and the configured time
-    limit. Pytest is imported from the installed environment before the copy
+    path, on one core, within the configured time limit. Pytest is imported from the installed environment before the copy
     joins the path, and finds its configuration in the copy as usual. The
     tests run as the sandbox user, so their outcome is a floor on hygiene, not
     proof of behaviour; the numerical checks test behaviour. A run where
@@ -651,7 +693,8 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     if context.sandbox_user is not None:
         entry = pwd.getpwnam(context.sandbox_user)
         identity = {"user": entry.pw_uid, "group": entry.pw_gid, "extra_groups": []}
-    prefix = ["prlimit", f"--as={context.limits.memory_bytes}", "--core=0", "--"] if shutil.which("prlimit") else []
+    # No address-space cap here: the 4 GiB cap belongs to learner processes, not to the test run.
+    prefix = ["prlimit", "--core=0", "--"] if shutil.which("prlimit") else []
     limit = context.limits.unit_test_seconds * speed_factor(context)
     failure, output, code, passed = None, "", None, 0
     try:
@@ -687,6 +730,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     except OSError as exc:
         failure = f"the workspace could not be copied for the unit tests: {type(exc).__name__}"
     finally:
+        kill_user(context.sandbox_user)  # nothing the tests started survives into the learner runs
         shutil.rmtree(scratch, ignore_errors=True)
     if failure is None and code == 5:
         failure = "no unit tests were collected from td_learner"

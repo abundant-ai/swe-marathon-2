@@ -124,6 +124,37 @@ def _ident_char(ch: str) -> bool:
     return ch.isalnum() or ch in "_'!?" or ("\u2080" <= ch <= "\u209c") or ch in "\u1d62\u1d63\u1d64\u1d65\u2c7c"
 
 
+def _string_end(text: str, i: int) -> int:
+    """Index just after the string literal opening at ``text[i] == '"'``, or ``len(text)``."""
+    interpolated = i > 0 and text[i - 1] == "!"
+    j, n = i + 1, len(text)
+    while j < n:
+        if text[j] == "\\":
+            j += 2
+        elif text[j] == '"':
+            return j + 1
+        elif interpolated and text[j] == "{":
+            j = _brace_end(text, j) + 1
+        else:
+            j += 1
+    return n
+
+
+def _brace_end(text: str, j: int) -> int:
+    """Index of the ``}`` closing the interpolation brace at ``text[j]``, skipping nested strings."""
+    depth, k, n = 1, j + 1, len(text)
+    while k < n:
+        c = text[k]
+        if c == '"':
+            k = _string_end(text, k)
+            continue
+        depth += (c == "{") - (c == "}")
+        if depth == 0:
+            return k
+        k += 1
+    return n
+
+
 def code_only(text: str) -> str:
     """``text`` with comments and string and character literals blanked out, as Lean's lexer reads them.
 
@@ -172,25 +203,24 @@ def code_only(text: str) -> str:
             i = end
         elif ch == '"':
             interpolated = i > 0 and text[i - 1] == "!"
-            j, depth = i + 1, 0
+            j = i + 1
             out.append(" ")
             while j < n:
                 c = text[j]
-                if depth == 0 and c == "\\":
+                if c == "\\":
                     blank(text[j:j + 2])
                     j += 2
-                    continue
-                if depth == 0 and c == '"':
+                elif c == '"':
                     break
-                if interpolated and c == "{" and depth == 0:
-                    depth = 1
-                    out.append(" ")
-                elif interpolated and depth:
-                    depth += (c == "{") - (c == "}")
-                    out.append(" " if depth == 0 else c)
+                elif interpolated and c == "{":
+                    # The expression inside braces is code: lex it on its own, so strings and
+                    # comments nested in it are blanked like any others.
+                    end = _brace_end(text, j)
+                    out.append(" " + code_only(text[j + 1:end]) + (" " if end < n else ""))
+                    j = end + 1
                 else:
                     out.append("\n" if c == "\n" else " ")
-                j += 1
+                    j += 1
             out.append(" ")
             i = j + 1
         elif ch == "'" and (i == 0 or not _ident_char(text[i - 1])):

@@ -170,7 +170,7 @@ class RemoteLearner:
             raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
         cpu_after, peak = group_usage(self.process.pid)
         self.peak_rss = max(self.peak_rss, peak)
-        if self.peak_rss > self.rss_bytes:
+        if self.peak_rss >= self.rss_bytes:  # "below" the limit: equal fails
             self.close()
             raise CandidateFailure(f"learner process used {self.peak_rss / 2**30:.2f} GiB of memory, above the "
                                    f"{self.rss_bytes / 2**30:.0f} GiB limit")
