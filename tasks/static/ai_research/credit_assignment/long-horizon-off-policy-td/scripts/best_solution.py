@@ -35,7 +35,7 @@ ORACLE = ROOT / "solution" / "app"
 PARTS = ("td_learner", "report", "experiments", "dev")
 FORMAL = ("Claims.lean", "Claims")
 NUMERIC = ("stability", "tabular", "accuracy", "control")
-MARGIN = 0.02  # rewards move by about this much between runs of the same solution (judge noise)
+MARGIN = 0.05  # judge noise: the same oracle scored 0.7406 (v8) and 0.8656 (v9); two theory samples now halve that
 SALT = 20261206  # fixed, so local regrades of different solutions see the same fresh cases
 IGNORE = shutil.ignore_patterns("__pycache__", ".pytest_cache", ".lake", ".git")
 

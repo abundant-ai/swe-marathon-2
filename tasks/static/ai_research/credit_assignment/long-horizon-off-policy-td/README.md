@@ -603,8 +603,9 @@ keeps the record:
   - a local quick grading with a fixed salt passes the contract, and its numeric reward (stability,
     tabular, accuracy, control; no judges or Lean) is at least the oracle's on the same fresh cases.
 - **Promotion.** `promote` copies a validated candidate into `solution/app` only if its Oddish
-  reward beats the oracle's on the same task version by at least 0.02. Rewards of the same solution
-  move by about that much between runs because of judge noise. A tie keeps the incumbent.
+  reward beats the oracle's on the same task version by at least 0.05 (0.02 until version 9).
+  Judge noise moves rewards: the same solution scored 0.7406 on version 8 and 0.8656 on version 9.
+  A tie keeps the incumbent.
 - **Next round.** The new oracle is submitted with the next version. Its Oddish result becomes the
   bar for the round after. The previous oracle stays archived, and `promote <old id>` restores it.
 
@@ -1383,3 +1384,21 @@ this.
 | 16 | Source-audit and seed rules do not gate credit | Kept with the theory review. A mechanical seed check would also reject learners that legitimately seed their own randomness. |
 
 `checks/test_hardening.py` covers fixes 3 to 7 and 4's fallback.
+
+### 2026-12-06 — version 9 results, oracle fix, and theory-judge variance
+
+- Results: oracle 58 (the promoted GPT-6.2 Sol solution) scored **0.8656**. Contract passed;
+  stability 1.0, tabular 0.579, accuracy 0.689, and control 1.0 were identical to its version 8
+  trial, since the learner is deterministic. Theory was 0.92 and report 1.0. Nop 59 scored 0.
+  Recorded as `gpt-6.2-sol-v9`; the ledger's oracle pointer now names that run.
+- Judge variance: the same paper got theory 0.47 on version 8 and 0.92 on version 9. The version 8
+  reviewer rated credit assignment and control wrong. Its reason was real: Theorems 3 and 4 used
+  the uncapped empirical kernel without assuming that no memory cap is reached. The version 9
+  reviewer missed it. Two changes follow:
+  - Oracle: Theorems 3 and 4 now state Theorem 1's no-cap assumption. Logged in the oracle's
+    `dev/PROGRESS.md`; no code or measurement changed.
+  - Verifier: the theory review now runs `theory_samples` = 2 independent times (in
+    `grade_config.json`), and the theory score is their mean. Per-sample scores are in the
+    theory metrics, and both assessments are in the details. This halves the variance at twice
+    the theory-judge cost. `checks/test_judges.py` covers the averaging.
+- Promotion margin raised from 0.02 to 0.05 for the same reason.

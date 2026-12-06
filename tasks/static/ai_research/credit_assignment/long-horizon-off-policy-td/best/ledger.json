@@ -1,6 +1,6 @@
 {
-  "oracle": "gpt-6.2-sol-v8",
-  "margin": 0.02,
+  "oracle": "gpt-6.2-sol-v9",
+  "margin": 0.05,
   "entries": [
     {
       "id": "reference-v8",
@@ -75,6 +75,34 @@
       "contract_passed": true,
       "validated": false,
       "local": null
+    },
+    {
+      "id": "gpt-6.2-sol-v9",
+      "source": "oracle run of gpt-6.2-sol-v8",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-58",
+      "task_version": 9,
+      "recorded": "2026-12-06",
+      "reward": 0.8656237118458385,
+      "components": {
+        "stability": 1.0,
+        "tabular": 0.5791197886612528,
+        "accuracy": 0.6888924080425863,
+        "control": 1.0,
+        "theory": 0.9199999999999999,
+        "report": 1.0
+      },
+      "contract_passed": true,
+      "validated": true,
+      "local": {
+        "reward": 0.5356237118458386,
+        "stability": 1.0,
+        "tabular": 0.5791197886612528,
+        "accuracy": 0.6888924080425863,
+        "control": 1.0
+      },
+      "validation_notes": [
+        "the same solution as gpt-6.2-sol-v8, run as the version 9 oracle; validated there"
+      ]
     }
   ],
   "history": [
@@ -82,6 +110,12 @@
       "date": "2026-12-06",
       "from": "reference-v8",
       "to": "gpt-6.2-sol-v8"
+    },
+    {
+      "date": "2026-12-06",
+      "from": "gpt-6.2-sol-v8",
+      "to": "gpt-6.2-sol-v9",
+      "note": "same solution; the ledger's oracle now points at its latest-version run"
     }
   ]
 }
