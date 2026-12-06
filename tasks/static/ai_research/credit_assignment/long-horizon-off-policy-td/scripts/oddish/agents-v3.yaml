@@ -1,0 +1,14 @@
+# Version 3 model trials, submitted with the user's approval on 2026-12-06.
+# Each model runs on its platform default agent (`oddish models --json`, auto_agent).
+agents:
+  - name: mini-swe-agent
+    model_name: relace/deepseek-v4.1-flash
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1
