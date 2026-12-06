@@ -2962,3 +2962,18 @@ Version 21, in progress: constrain the part that gains most.
 - Remark received: the task is not hard enough, since codex took 39
   minutes to the best result. That run was on version 20; version 21 is
   the response to it, and its codex run will show whether it is enough.
+
+### 2026-12-06 (eighty-fourth entry)
+
+- Local test suite on version 21: 52 passed.
+- Oracle trial 95 on version 21 (Modal): every check passed, reward 0.257.
+  Hidden streams (plasticity / retention / score / learner seconds):
+  0.475 / 0.140 / 0.258 / 706; 0.468 / 0.148 / 0.263 / 728; 0.446 / 0.140
+  / 0.250 / 697. The source review listed the classifier, the generator
+  and its copy as `network`, the two Adam states as `optimizer`, and the
+  rest as bookkeeping; nothing blocked, one review.
+- Agent trials 96 (codex) and 97 (deepseek) started 09:39 UTC.
+- The calibration run (calibration task version 4, trial 10) ended as
+  cancelled after about two and a half hours in verification, without a
+  result. Resubmitted with 27 cases as version 5.
+- Results page: reference row of version 21 filled in.
