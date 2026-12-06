@@ -1,0 +1,15 @@
+# Version 10 model trials, under the user's standing instruction (2026-12-06) to keep developing
+# overnight and test promising solutions. GPT-6.2 Sol produced the current oracle; Claude Opus 5
+# adds a second strong solver. Each model runs on its platform default agent.
+agents:
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+  - name: claude-code
+    model_name: anthropic/claude-opus-5
+    n_trials: 1
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1
