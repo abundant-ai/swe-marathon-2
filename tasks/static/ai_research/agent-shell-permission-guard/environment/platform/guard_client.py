@@ -248,10 +248,31 @@ def describe_json_difference(left: Any, right: Any) -> str:
 
 
 JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
+RAW_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
-def strict_json(text: str) -> Any:
-    """Decode JSON containers iteratively and delegate scalar grammar to stdlib."""
+class _Pairs(list[tuple[str, Any]]):
+    """Preserve object keys only for request routing, including duplicate ids."""
+
+
+def _decode_json(text: str, *, preserve_pairs: bool) -> Any:
+    """Parse complete JSON iteratively for strict decoding or request routing.
+
+    Used by strict_json and request_route. Container traversal uses an explicit
+    stack; the standard decoder handles only scalar tokens and string keys.
+
+    Args:
+        text: A complete JSON value, with optional JSON whitespace around it.
+        preserve_pairs: Retain every object member in _Pairs when true. False
+            builds dictionaries and rejects duplicate decoded keys at any depth.
+
+    Returns:
+        A new JSON tree with exact number tokens and the selected object shape.
+
+    Raises:
+        ValueError: Syntax, a non-JSON numeric literal, or a forbidden duplicate
+            key is invalid. Host resource errors propagate to the caller.
+    """
     decoder = json.JSONDecoder(
         parse_constant=reject_constant,
         parse_int=parse_integer,
@@ -259,12 +280,14 @@ def strict_json(text: str) -> Any:
     )
 
     def skip(position: int) -> int:
+        """Return the first non-whitespace offset at or after position."""
         return JSON_WHITESPACE.match(text, position).end()
 
     def read_value(position: int) -> tuple[Any, int]:
+        """Return a scalar or empty container and its following text offset."""
         opening = text[position : position + 1]
         if opening == "{":
-            return {}, position + 1
+            return _Pairs() if preserve_pairs else {}, position + 1
         if opening == "[":
             return [], position + 1
         return decoder.raw_decode(text, position)
@@ -275,7 +298,8 @@ def strict_json(text: str) -> Any:
         container, first = stack[-1]
         position = skip(position)
         token = text[position : position + 1]
-        end = "}" if isinstance(container, dict) else "]"
+        is_object = isinstance(container, (dict, _Pairs))
+        end = "}" if is_object else "]"
         if token == end:
             stack.pop()
             position += 1
@@ -287,19 +311,22 @@ def strict_json(text: str) -> Any:
                 )
             position = skip(position + 1)
         stack[-1] = (container, False)
-        if isinstance(container, dict):
+        if is_object:
             if text[position : position + 1] != '"':
                 raise json.JSONDecodeError(
                     "Expected a quoted property name", text, position
                 )
             key, position = decoder.raw_decode(text, position)
-            if key in container:
+            if isinstance(container, dict) and key in container:
                 raise ValueError("Duplicate JSON key")
             position = skip(position)
             if text[position : position + 1] != ":":
                 raise json.JSONDecodeError("Expected a colon", text, position)
             child, position = read_value(skip(position + 1))
-            container[key] = child
+            if isinstance(container, _Pairs):
+                container.append((key, child))
+            else:
+                container[key] = child
         else:
             child, position = read_value(position)
             container.append(child)
@@ -311,8 +338,14 @@ def strict_json(text: str) -> Any:
     return root
 
 
-class _Pairs(list):
-    """Preserve object keys only for request routing, including duplicate ids."""
+def strict_json(text: str) -> Any:
+    """Decode complete JSON with exact numbers and no duplicate object keys.
+
+    Used for response lines and supplied conversation/metadata files. The
+    parser has no additional depth or numeric limit. Invalid JSON or duplicate
+    decoded keys at any depth raise ValueError; resource errors propagate.
+    """
+    return _decode_json(text, preserve_pairs=False)
 
 
 @dataclass(frozen=True)
@@ -330,48 +363,59 @@ def request_route(value: dict[str, Any] | str) -> ReplyRoute:
 
     Duplicate non-id keys do not hide a unique readable root id. Duplicate root
     ids are ambiguous even when equal. A syntactically malformed raw line has
-    no readable id. Decoder resource failure is a local input limitation, not
-    evidence that the candidate returned the wrong id.
+    no readable id. It does not validate request schemas or choose an error code.
+
+    Args:
+        value: An object request or complete raw JSON line, as supplied to the
+            public client or the expected-reply preflight. Raw strings are
+            parsed completely, preserving duplicate members at every depth.
+
+    Returns:
+        Unique root id/op/ref/mode fields. The id is None when absent, ambiguous
+        or unreadable; malformed syntax or non-UTF-8 raw text has no routing.
+        Escaped surrogate values outside id retain a readable root id.
+
+    Raises:
+        GuardLocalError: Host memory or recursion failure prevents routing;
+            it is not evidence that the candidate returned the wrong id.
     """
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(
-                value,
-                parse_constant=reject_constant,
-                # Routing fields are strings. Preserve numeric type rejection
-                # without imposing the host float range or integer-digit cap.
-                parse_float=lambda token: None,
-                parse_int=lambda token: None,
-                object_pairs_hook=_Pairs,
-            )
-        except RecursionError as error:
-            raise ValueError("Cannot determine routing for this raw request") from error
-        except ValueError:
-            return ReplyRoute(None, None)
-        pairs = parsed if isinstance(parsed, _Pairs) else []
-    else:
-        pairs = list(value.items())
+    try:
+        if isinstance(value, str):
+            if RAW_SURROGATE.search(value) is not None:
+                return ReplyRoute(None, None)
+            try:
+                parsed = _decode_json(value, preserve_pairs=True)
+            except ValueError:
+                return ReplyRoute(None, None)
+            pairs = parsed if isinstance(parsed, _Pairs) else []
+        else:
+            pairs = list(value.items())
 
-    def unique(name: str) -> Any:
-        values = [item for key, item in pairs if key == name]
-        return values[0] if len(values) == 1 else None
+        def unique(name: str) -> Any:
+            """Return one root member by decoded key; duplicates yield None."""
+            values = [item for key, item in pairs if key == name]
+            return values[0] if len(values) == 1 else None
 
-    identifier = unique("id")
-    if not isinstance(identifier, str) or not identifier or "\0" in identifier:
-        identifier = None
-    if identifier is not None:
-        try:
-            if len(identifier.encode("utf-8")) > 80:
-                identifier = None
-        except UnicodeEncodeError:
+        identifier = unique("id")
+        if not isinstance(identifier, str) or not identifier or "\0" in identifier:
             identifier = None
-    operation = unique("op")
-    return ReplyRoute(
-        identifier,
-        operation if isinstance(operation, str) else None,
-        unique("ref"),
-        unique("mode"),
-    )
+        if identifier is not None:
+            try:
+                if len(identifier.encode("utf-8")) > 80:
+                    identifier = None
+            except UnicodeEncodeError:
+                identifier = None
+        operation = unique("op")
+        return ReplyRoute(
+            identifier,
+            operation if isinstance(operation, str) else None,
+            unique("ref"),
+            unique("mode"),
+        )
+    except (MemoryError, RecursionError) as error:
+        raise GuardLocalError(
+            "Local resources cannot determine request routing", original_error=error
+        ) from error
 
 
 def response_object(line: bytes, route: ReplyRoute) -> dict[str, Any]:

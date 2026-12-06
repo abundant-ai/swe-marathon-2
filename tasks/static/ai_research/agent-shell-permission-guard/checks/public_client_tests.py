@@ -51,6 +51,11 @@ def open_version_reply(number):
     return b'{"id":"x","ok":true,"op":"open","version":' + number + b"}"
 
 
+def nested_json(leaf: str) -> str:
+    """Wrap caller-supplied JSON text in 2,000 containers without parsing it."""
+    return '{"k":[' * 1000 + leaf + "]}" * 1000
+
+
 class ResponseChecks(unittest.TestCase):
     def test_raw_routing_and_readable_root_id(self):
         self.assertEqual(request_route('{"op":"open","id":"o"}').operation, "open")
@@ -73,6 +78,101 @@ class ResponseChecks(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIsNone(request_route(text).identifier)
+
+    def test_deep_raw_routing_preserves_unique_root_fields(self) -> None:
+        """Keep actual root associations through nested and unrelated duplicates."""
+        nested = nested_json('{"id":"nested","i\\u0064":"nested","x":1,"x":2}')
+        fields = '"id":"root","op":"approve","ref":"c","mode":"always"'
+        for raw in (
+            "{" + fields + ',"extra":' + nested + "}",
+            '{"extra":' + nested + "," + fields + "}",
+            "{" + fields + ',"extra":' + nested + ',"extra":0}',
+        ):
+            with self.subTest(prefix=raw[:60]):
+                self.assertEqual(
+                    request_route(raw), ReplyRoute("root", "approve", "c", "always")
+                )
+        for duplicate, expected in (
+            ('"i\\u0064":"root"', ReplyRoute(None, "approve", "c", "always")),
+            ('"op":"approve"', ReplyRoute("root", None, "c", "always")),
+            ('"ref":"c"', ReplyRoute("root", "approve", None, "always")),
+            ('"mode":"always"', ReplyRoute("root", "approve", "c", None)),
+        ):
+            with self.subTest(duplicate=duplicate):
+                raw = "{" + fields + ',"extra":' + nested + "," + duplicate + "}"
+                self.assertEqual(request_route(raw), expected)
+
+    def test_deep_raw_routing_checks_complete_json_grammar(self) -> None:
+        """Reject bad nested syntax even after a readable id has been seen."""
+        for leaf in (
+            "[1,]",
+            "[1 2]",
+            "[1",
+            '{"x":1,}',
+            '{"x" 1}',
+            '{"x":}',
+            '{"x";1}',
+            '"bad\\q"',
+            '"bad\x01"',
+            "01",
+            "1e",
+            "NaN",
+            "Infinity",
+        ):
+            with self.subTest(leaf=leaf):
+                raw = '{"id":"root","op":"open","extra":' + nested_json(leaf) + "}"
+                self.assertEqual(request_route(raw), ReplyRoute(None, None))
+        complete = '{"id":"root","op":"open","extra":' + nested_json("0") + "}"
+        for raw in (complete[:-1], complete + " null", complete + ","):
+            with self.subTest(suffix=raw[-20:]):
+                self.assertEqual(request_route(raw), ReplyRoute(None, None))
+        for leaf in ('{"a":[],"b":{},"s":"[\\"}\\n]"}', "1e" + "9" * 5000):
+            with self.subTest(leaf=leaf[:30]):
+                raw = '{"id":"root","op":"open","extra":' + nested_json(leaf) + "}"
+                self.assertEqual(request_route(raw), ReplyRoute("root", "open"))
+
+    def test_raw_unicode_and_decoded_id_bounds_keep_their_distinction(self) -> None:
+        """Separate unencodable raw text, escaped surrogates and id byte bounds."""
+        self.assertEqual(
+            request_route('{"id":"root","extra":"\ud800"}'), ReplyRoute(None, None)
+        )
+        self.assertEqual(
+            request_route('{"id":"root","extra":"\\ud800"}').identifier, "root"
+        )
+        for identifier, expected in (
+            ("é" * 40, "é" * 40),
+            ("é" * 41, None),
+            ("a\0b", None),
+            ("\ud800", None),
+            ("", None),
+        ):
+            with self.subTest(length=len(identifier)):
+                raw = json.dumps({"id": identifier})
+                self.assertEqual(request_route(raw).identifier, expected)
+
+    def test_deep_response_duplicates_still_fail_strict_decoding(self) -> None:
+        """A routing parse cannot weaken duplicate rejection for response trees."""
+        for leaf in ('{"x":1,"x":2}', '{"key":1,"k\\u0065y":2}'):
+            with self.subTest(leaf=leaf), self.assertRaises(GuardTransportError):
+                response_object(
+                    open_version_reply(nested_json(leaf).encode("utf-8")),
+                    ReplyRoute("x", "open"),
+                )
+
+    def test_route_resource_failures_are_local_errors(self) -> None:
+        """Resource exhaustion must not invent a null-id candidate response."""
+        for failure in (
+            MemoryError("synthetic allocation"),
+            RecursionError("synthetic"),
+        ):
+            with (
+                self.subTest(kind=type(failure).__name__),
+                patch.object(client_module, "_decode_json", side_effect=failure),
+                self.assertRaises(GuardLocalError) as caught,
+            ):
+                request_route('{"id":"root","op":"open"}')
+            self.assertIs(caught.exception.original_error, failure)
+            self.assertIs(caught.exception.__cause__, failure)
 
     def test_strict_response_decoding(self):
         route = ReplyRoute("x", "command")
@@ -347,6 +447,53 @@ def mock_client():
 
 
 class StreamChecks(unittest.TestCase):
+    def test_raw_routing_resource_failure_precedes_any_io(self) -> None:
+        """Leave the candidate unjudged when the local route cannot be read."""
+        client = mock_client()
+        failure = MemoryError("synthetic allocation")
+        with (
+            patch.object(client_module, "_decode_json", side_effect=failure),
+            patch.object(client_module.os, "read") as read,
+            patch.object(client_module.os, "write") as write,
+            self.assertRaises(GuardLocalError) as caught,
+        ):
+            client.request('{"id":"root","op":"open"}')
+        self.assertIs(caught.exception.original_error, failure)
+        read.assert_not_called()
+        write.assert_not_called()
+        client.selector.register.assert_not_called()
+        self.assertFalse(client.failed)
+
+    def test_raw_input_byte_limit_precedes_routing_and_io(self) -> None:
+        """Use a small stand-in bound to check the existing local input guard."""
+        client = mock_client()
+        raw = '{"op":"open","id":"root","extra":"é"}'
+        with (
+            patch.object(client_module, "INPUT_LIMIT", len(raw.encode("utf-8")) - 1),
+            patch.object(client_module, "request_route") as route,
+            patch.object(client_module.os, "read") as read,
+            patch.object(client_module.os, "write") as write,
+            self.assertRaisesRegex(ValueError, "input line limit"),
+        ):
+            client.request(raw)
+        route.assert_not_called()
+        read.assert_not_called()
+        write.assert_not_called()
+        self.assertFalse(client.failed)
+
+    def test_unencodable_raw_input_is_local_before_routing_and_io(self) -> None:
+        """The str-only public API cannot send malformed UTF-8 bytes."""
+        client = mock_client()
+        with (
+            patch.object(client_module, "request_route") as route,
+            patch.object(client_module.os, "write") as write,
+            self.assertRaisesRegex(ValueError, "cannot be encoded"),
+        ):
+            client.request('{"id":"root","extra":"\ud800"}')
+        route.assert_not_called()
+        write.assert_not_called()
+        self.assertFalse(client.failed)
+
     def test_successful_null_id_reply_fails_the_actual_transport_path(self):
         client = mock_client()
         raw = '{"op":"open"}'
@@ -1008,6 +1155,138 @@ class FixtureChecks(unittest.TestCase):
                 self.assertEqual(result.controls["open-ok"], [0, 1])
                 self.assertEqual(result.controls["close-ok"], [1, 1])
                 self.assertIn("$.version", diagnostics.getvalue())
+
+    def test_deep_raw_error_requests_are_sent_and_close_still_compares(self) -> None:
+        """Replay supplied deep input errors through inert transport and accounting."""
+        prefix = '{"op":"open","id":"x","version":1e0,"extra":'
+        raw_cases = (
+            ("wrong numeric kind", prefix + nested_json("0") + "}", "x", "SCHEMA"),
+            (
+                "duplicate other root field",
+                prefix + nested_json("0") + ',"extra":0}',
+                "x",
+                "JSON",
+            ),
+            (
+                "duplicate nested field",
+                prefix + nested_json('{"id":1,"id":2}') + "}",
+                "x",
+                "JSON",
+            ),
+            (
+                "duplicate equal root id",
+                prefix + nested_json("0") + ',"i\\u0064":"x"}',
+                None,
+                "JSON",
+            ),
+            (
+                "malformed nested grammar",
+                prefix + nested_json("[0,]") + "}",
+                None,
+                "JSON",
+            ),
+        )
+        for label, raw, identifier, code in raw_cases:
+            with self.subTest(label=label):
+                requests = [self.requests[0], raw, self.requests[-1]]
+                replies = [
+                    self.responses[0],
+                    {"id": identifier, "ok": False, "error": code},
+                    self.responses[-1],
+                ]
+                self.path.write_bytes(
+                    wire({"requests": requests, "responses": replies})
+                )
+                client = mock_client()
+                client.process.poll.return_value = 0
+                client.selector.select.side_effect = [
+                    [
+                        (
+                            SimpleNamespace(fileobj=client.process.stdin),
+                            selectors.EVENT_WRITE,
+                        )
+                    ],
+                    [
+                        (
+                            SimpleNamespace(fileobj=client.process.stdout),
+                            selectors.EVENT_READ,
+                        )
+                    ],
+                ] * 3
+                reads = []
+                for reply in replies:
+                    reads.extend(
+                        [
+                            BlockingIOError(),
+                            wire(reply) + b"\n",
+                            BlockingIOError(),
+                            BlockingIOError(),
+                        ]
+                    )
+                reads.extend([BlockingIOError(), b""])
+                with (
+                    patch.object(examples, "GuardClient", return_value=client),
+                    patch.object(client_module.os, "read", side_effect=reads),
+                    patch.object(
+                        client_module.os,
+                        "write",
+                        side_effect=lambda fd, data: len(data),
+                    ) as write,
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    result = examples.run_conversation(Path("unused"), self.path)
+                self.assertEqual(write.call_count, 3)
+                self.assertEqual(
+                    write.call_args_list[1].args[1], raw.encode("utf-8") + b"\n"
+                )
+                self.assertEqual(
+                    write.call_args_list[2].args[1], wire(requests[-1]) + b"\n"
+                )
+                self.assertFalse(result.transport_failed)
+                self.assertEqual((result.matched, result.total), (3, 3))
+                self.assertEqual(result.controls[code], [1, 1])
+                self.assertEqual(result.controls["close-ok"], [1, 1])
+
+    def test_raw_route_resource_failure_returns_local_status_before_launch(
+        self,
+    ) -> None:
+        """A preflight routing fault returns exit 2 without reporting candidate scores."""
+        self.path.write_bytes(
+            wire(
+                {
+                    "requests": ['{"op":"open","id":"x","version":1e0}'],
+                    "responses": [{"id": "x", "ok": False, "error": "SCHEMA"}],
+                }
+            )
+        )
+        original_decode = client_module._decode_json
+        for failure in (
+            MemoryError("synthetic allocation"),
+            RecursionError("synthetic"),
+        ):
+
+            def decode(
+                text: str, *, preserve_pairs: bool, fault: BaseException = failure
+            ) -> object:
+                """Inject only a routing fault; preserve ordinary fixture decoding."""
+                if preserve_pairs:
+                    raise fault
+                return original_decode(text, preserve_pairs=preserve_pairs)
+
+            with (
+                self.subTest(kind=type(failure).__name__),
+                patch.object(client_module, "_decode_json", side_effect=decode),
+                patch.object(examples, "GuardClient") as constructor,
+                patch.object(
+                    sys, "argv", ["check_examples", "--examples", str(self.path.parent)]
+                ),
+                contextlib.redirect_stderr(io.StringIO()) as diagnostics,
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(examples.main(), 2)
+            constructor.assert_not_called()
+            self.assertIn("Local resources", diagnostics.getvalue())
+            self.assertNotIn("Public-example agreement", output.getvalue())
 
     def test_hash_mismatch_is_local_metadata_error(self):
         metadata = self.metadata_file({0: [], 2: [], 4: []})

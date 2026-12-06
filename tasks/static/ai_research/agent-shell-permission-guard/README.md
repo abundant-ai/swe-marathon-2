@@ -322,3 +322,29 @@ is in progress. Protected verifier numeric and request-reference parity,
 public dependency truth, reference agreement, complete semantics, measured
 difficulty, native isolation/capacity, exact-source separate grading build and
 the four platform baselines remain open.
+
+
+### 2026-12-06
+
+The public client now parses raw requests iteratively before deriving response
+association. Deep valid JSON keeps its unique request ID; duplicate IDs, including
+escaped aliases, remain ambiguous. Malformed input, Unicode encoding failures and
+local resource failures retain their distinct outcomes. The client forwards the
+original request bytes and can still compare a later reply after an associated
+semantic mismatch.
+
+An independent preflight accepted the two-file repair and a bounded mock runner.
+All 63 public-client checks passed in 0.116 seconds, including the original 53
+unchanged test methods and ten new routing cases. The wrapper took 0.184 seconds
+wall time and 0.164 seconds child CPU; wait4 reported 78.0 MB peak resident memory
+for the timeout process and its waited descendants. The runner used cached
+CPython 3.13.13, a 10-second CPU limit, a 20-second wall limit and reduced priority.
+Its audit hook recorded no process, signal or socket operation attempts. There
+were no skipped tests or expected failures; all pinned inputs stayed unchanged
+and temporary fixtures were removed.
+
+These are local mock results for the public helper. Protected-verifier numeric
+and request-reference parity, public dependency truth, complete references and
+semantics, measured difficulty and useful-work headroom, native capacity and
+isolation, the exact-source separate grading build and four platform baselines
+remain open. No runnable or qualified task is claimed.
