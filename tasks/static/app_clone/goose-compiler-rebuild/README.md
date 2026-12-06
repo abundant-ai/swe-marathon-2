@@ -108,6 +108,16 @@ unchanged.
 - **`goose check` writes nothing** (`cf_f4b84941`): check cases are read-only like `format --check`, so the right
   output with a changed input fails the case. The original changes nothing: all 359 check cases were kept.
 - `solution/solve.sh` is labelled the oracle, a fixture and not a solution of the work. Its behaviour is unchanged.
+- **Pack faults** (session-b's 02:04 REVISE on `cf_f6a6c0b7`): a failed pack is the machine's (tried again, then
+  `error`) unless three things hold at once:
+  - tar, or the archive's creation, said the disk is full;
+  - the room the archive needs is not free now (the most an uncompressed tar of the tree can take, with gzip's
+    worst case; no private cushion);
+  - that room was free when the user started.
+
+  Only then is the tree refused. Before, the 16 MiB cushion could turn an input I/O error into a refusal. The
+  mixed fault (8 MiB free, 1 GiB at start, an input EIO) is now `error`. A disk the user filled and a tree over the
+  entry limit are still refused. Gates on bundle `9cc91d57…`: every grade is identical to `0970a572…`'s.
 - **Local gates** on bundle `0970a572…`:
   - Recording: 433 of 433, all 13 operations witnessed. The 427 carried cases and their answers are identical to
     version 17's. The final verifier image holds no construction record.
