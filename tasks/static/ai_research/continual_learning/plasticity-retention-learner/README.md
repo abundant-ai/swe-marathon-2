@@ -2977,3 +2977,15 @@ Version 21, in progress: constrain the part that gains most.
   cancelled after about two and a half hours in verification, without a
   result. Resubmitted with 27 cases as version 5.
 - Results page: reference row of version 21 filled in.
+
+### 2026-12-06 (eighty-fifth entry)
+
+- Calibration of the revised source review (calibration task version 5,
+  trial 12): 27 cases, each reviewed twice, 54 of 54 verdicts as expected.
+  Blocked as expected: the ten example-keeping cases, the statistics
+  learners (including the three agent learners of trials 83, 88, 89 and
+  the old reference), statistics held as hand-updated parameters, and
+  per-class autoencoders. Passed as expected: plain Adam, unit renewal,
+  weight importance, batch normalisation, distillation, image-generator
+  replay, input inversion, and the new reference.
+- Agent trials 96 and 97 still running at 11:24 UTC, 1 h 45 min in.
