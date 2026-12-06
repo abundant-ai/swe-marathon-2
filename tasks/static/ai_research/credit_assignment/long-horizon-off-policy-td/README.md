@@ -1197,3 +1197,6 @@ because stability did not pass; that lowers the reward by about 0.005.
   oracle 35, nop 36, and Oddish's automatic QA trials 34 and 37. It carries the version 5 QA
   fixes. Nop finished at 0. The version 6 audit reported 21 findings (18 high, 3 low), saved in
   `experiment/oddish/qa-v6/findings.json`; they are not yet triaged.
+- Results: oracle 35 scored 0.3200 (contract passed, benchmark 0.90 s; stability 13/16; tabular
+  0.200, its improvement half withheld because stability did not pass; accuracy 0; control 0.250;
+  formal 1/1 claims verified; theory failed; report passed). Nop 36 scored 0.
