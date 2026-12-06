@@ -1402,3 +1402,32 @@ this.
     theory metrics, and both assessments are in the details. This halves the variance at twice
     the theory-judge cost. `checks/test_judges.py` covers the averaging.
 - Promotion margin raised from 0.02 to 0.05 for the same reason.
+
+### 2026-12-06 — version 10: harder control and aliased accuracy cases
+
+- Probed candidate control cases at 150,000 steps against the new oracle (OMR), the old
+  reference, and tuned references. Kept three cases that separate learners:
+  - umbrella, one-hot, length 150, noise 1.5;
+  - key_door, tile, length 250, γ = 0.995;
+  - sparse_random, one-hot, 1,000 states.
+  A discount-chain case was dropped because every learner reached optimal. Umbrella tile
+  features are always about 40,000-dimensional, too slow to calibrate the grid on, so the
+  umbrella case uses one-hot features.
+- Probe mistake, caught and corrected: the first probe reused worker processes, so a cached
+  `td_learner` module made some "oracle" and "old reference" rows run the other learner. With one
+  process per job, OMR reaches optimal on all four probe cases. The old reference fails the
+  1,000-state case (0.01 to 0.08). I briefly tested a budgeted number of control sweeps for OMR.
+  It did not help (0.996 vs 1.0), so it was not adopted.
+- Added three aliased-feature accuracy cases, drawn with `evaluation_params` from their own
+  generator: tier 2 umbrella, tier 2 key_door, tier 3 sparse_random. With aliased features,
+  packets do not identify states, and every method's error stays high. Version 8's GPT-6.2 Sol
+  solution earned 0 to 0.62 on the existing aliased cases.
+- `make_ladder.py` draws the version 10 cases after every earlier draw; no earlier case changed
+  (checked by diffing the ladder). References were calibrated on the six new cases only, with the
+  same grid and selection rule. The results were merged into `reference_results.json`, which now
+  has 44 scored cases. Comparators:
+  - control: umbrella 0.0 (tree-backup), key_door −0.12 (Q(λ)), sparse_random 0.997 (LSTD);
+  - accuracy: umbrella-aliased 0.149 (RBIS), key_door-aliased 0.073 (LSTD), sparse_random-aliased
+    0.765 (tree-backup).
+- The retrace verifier fixture gained an experiment script and a linked figure, as the new
+  completion rule requires. `pytest checks/`: 96 passed, 2 skipped.
