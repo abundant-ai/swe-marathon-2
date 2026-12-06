@@ -2943,3 +2943,22 @@ Version 21, in progress: constrain the part that gains most.
 - Results page: column "Agent time" added to the graded runs, as asked.
   Version 20: codex stopped after 39 minutes of the 12 hours; deepseek
   worked 8 h 15 min.
+
+### 2026-12-06 (eighty-third entry)
+
+- New reference on the example stream (one seed, CPU), plasticity /
+  retention / score: full 0.450 / 0.134 / 0.246; generator trained on
+  incoming features only 0.671 / 0.041 / 0.166; no replay 0.790 / 0.000;
+  plain Adam 0.575 / 0.000. Retention at the five reads: 0.290, 0.132,
+  0.089, 0.064, 0.098.
+- `solution/plasticity_retention_learner/REPORT.md` and
+  `solution/experiments/PROGRESS.md` rewritten for it; the reference added
+  to the calibration cases as `own-generator-replay` (expected to pass; 27
+  cases). The uploaded version 21 bundle still carries the older report
+  text.
+- Results page rewritten for version 21, as asked: why version 21, the
+  new rules, the new reference, and a graded-runs table with the version
+  21 runs (in progress) above the version 20 rows kept for comparison.
+- Remark received: the task is not hard enough, since codex took 39
+  minutes to the best result. That run was on version 20; version 21 is
+  the response to it, and its codex run will show whether it is enough.
