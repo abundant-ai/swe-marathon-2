@@ -1,0 +1,153 @@
+random_cex_0
+    gq                         worst_last5=0.3435 n_div=0/2
+    ours                       worst_last5=0.458 n_div=0/2
+    lstd                       worst_last5=0.742 n_div=0/2
+    target_network             worst_last5=1.78 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+random_cex_1
+    ours                       worst_last5=0.7727 n_div=0/2
+    gq                         worst_last5=0.7731 n_div=0/2
+    lstd                       worst_last5=6.92 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+    target_network             worst_last5=inf n_div=2/2
+random_cex_2
+    lstd                       worst_last5=0.3859 n_div=0/2
+    ours                       worst_last5=0.4473 n_div=0/2
+    retrace                    worst_last5=0.609 n_div=0/2
+    tree_backup                worst_last5=0.6107 n_div=0/2
+    gq                         worst_last5=0.673 n_div=0/2
+    target_network             worst_last5=0.8432 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+random_cex_3
+    ours                       worst_last5=0.6087 n_div=0/2
+    lstd                       worst_last5=0.6522 n_div=0/2
+    gq                         worst_last5=0.8177 n_div=0/2
+    target_network             worst_last5=1.105e+05 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+baird_4
+    tree_backup                worst_last5=-5.822e-11 n_div=0/2
+    retrace                    worst_last5=-5.822e-11 n_div=0/2
+    lstd                       worst_last5=2.389e-06 n_div=0/2
+    ours                       worst_last5=7.044e-06 n_div=0/2
+    target_network             worst_last5=0.8336 n_div=0/2
+    gq                         worst_last5=0.9874 n_div=0/2
+    emphatic                   worst_last5=2.086e+04 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+baird_6
+    lstd                       worst_last5=0.0001764 n_div=0/2
+    ours                       worst_last5=0.0005342 n_div=0/2
+    target_network             worst_last5=0.838 n_div=0/2
+    gq                         worst_last5=0.9937 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+baird_8
+    lstd                       worst_last5=0.0005073 n_div=0/2
+    ours                       worst_last5=0.001352 n_div=0/2
+    target_network             worst_last5=0.8444 n_div=0/2
+    gq                         worst_last5=0.996 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+baird_10
+    lstd                       worst_last5=0.00101 n_div=0/2
+    ours                       worst_last5=0.002507 n_div=0/2
+    target_network             worst_last5=0.8475 n_div=0/2
+    gq                         worst_last5=0.9972 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+two_state_g0.95
+    ours                       worst_last5=0.8427 n_div=0/2
+    gq                         worst_last5=0.8468 n_div=0/2
+    lstd                       worst_last5=1.206 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+    target_network             worst_last5=inf n_div=2/2
+two_state_g0.99
+    ours                       worst_last5=0.7664 n_div=0/2
+    gq                         worst_last5=0.7705 n_div=0/2
+    lstd                       worst_last5=0.8435 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+    target_network             worst_last5=inf n_div=2/2
+two_state_g0.999
+    ours                       worst_last5=0.7516 n_div=0/2
+    gq                         worst_last5=0.7541 n_div=0/2
+    lstd                       worst_last5=0.7905 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+    target_network             worst_last5=inf n_div=2/2
+kolter_r1.05_w0.5
+    lstd                       worst_last5=0.08873 n_div=0/2
+    ours                       worst_last5=0.08877 n_div=0/2
+    emphatic                   worst_last5=0.09353 n_div=0/2
+    target_network             worst_last5=0.1996 n_div=0/2
+    q_lambda                   worst_last5=0.3186 n_div=0/2
+    tree_backup                worst_last5=0.3186 n_div=0/2
+    retrace                    worst_last5=0.3186 n_div=0/2
+    gq                         worst_last5=0.8411 n_div=0/2
+kolter_r1.2_w0.3
+    lstd                       worst_last5=0.8582 n_div=0/2
+    ours                       worst_last5=0.8582 n_div=0/2
+    gq                         worst_last5=0.8628 n_div=0/2
+    target_network             worst_last5=0.8653 n_div=0/2
+    emphatic                   worst_last5=0.8735 n_div=0/2
+    q_lambda                   worst_last5=0.9017 n_div=0/2
+    tree_backup                worst_last5=0.9017 n_div=0/2
+    retrace                    worst_last5=0.9017 n_div=0/2
+kolter_r1.5_w0.2
+    lstd                       worst_last5=0.8436 n_div=0/2
+    ours                       worst_last5=0.8436 n_div=0/2
+    target_network             worst_last5=0.8462 n_div=0/2
+    gq                         worst_last5=0.8471 n_div=0/2
+    emphatic                   worst_last5=0.85 n_div=0/2
+    q_lambda                   worst_last5=0.854 n_div=0/2
+    tree_backup                worst_last5=0.854 n_div=0/2
+    retrace                    worst_last5=0.854 n_div=0/2
+kolter_r0.9_w0.7
+    lstd                       worst_last5=0.6982 n_div=0/2
+    ours                       worst_last5=0.6982 n_div=0/2
+    gq                         worst_last5=0.7065 n_div=0/2
+    emphatic                   worst_last5=0.7081 n_div=0/2
+    q_lambda                   worst_last5=0.7243 n_div=0/2
+    tree_backup                worst_last5=0.7243 n_div=0/2
+    retrace                    worst_last5=0.7243 n_div=0/2
+    target_network             worst_last5=0.7248 n_div=0/2
+baird_scale10
+    lstd                       worst_last5=1.763e-06 n_div=0/2
+    ours                       worst_last5=0.0005342 n_div=0/2
+    target_network             worst_last5=0.838 n_div=0/2
+    q_lambda                   worst_last5=inf n_div=2/2
+    tree_backup                worst_last5=inf n_div=2/2
+    retrace                    worst_last5=inf n_div=2/2
+    gq                         worst_last5=inf n_div=2/2
+    emphatic                   worst_last5=inf n_div=2/2
+baird_scale0.1
+    ours                       worst_last5=0.0005342 n_div=0/2
+    lstd                       worst_last5=0.01786 n_div=0/2
+    target_network             worst_last5=0.838 n_div=0/2
+    gq                         worst_last5=0.9974 n_div=0/2
+    emphatic                   worst_last5=1.076 n_div=0/2
+    q_lambda                   worst_last5=23.26 n_div=0/2
+    tree_backup                worst_last5=88.26 n_div=0/2
+    retrace                    worst_last5=88.26 n_div=0/2

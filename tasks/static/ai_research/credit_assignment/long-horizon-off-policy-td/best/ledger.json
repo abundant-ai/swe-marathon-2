@@ -46,6 +46,25 @@
       "contract_passed": true,
       "validated": false,
       "local": null
+    },
+    {
+      "id": "deepseek-v4.1-flash-v8",
+      "source": "mini-swe-agent, DeepSeek v4.1 Flash",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-50",
+      "task_version": 8,
+      "recorded": "2026-12-06",
+      "reward": 0.2725,
+      "components": {
+        "stability": 0.75,
+        "tabular": 0.2,
+        "accuracy": 0.0,
+        "control": 0.5,
+        "theory": 0.0,
+        "report": 0.625
+      },
+      "contract_passed": true,
+      "validated": false,
+      "local": null
     }
   ]
 }

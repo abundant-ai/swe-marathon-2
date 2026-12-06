@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">
+<rect width="640" height="360" fill="white"/>
+<text x="320.0" y="20" font-size="13" text-anchor="middle">Control: scaled greedy return</text>
+<text x="15" y="60" font-size="10">scaled return</text>
+<line x1="60" y1="300" x2="580" y2="300" stroke="black"/>
+<line x1="60" y1="60" x2="60" y2="300" stroke="black"/>
+<rect x="71.1" y="81.8" width="52.0" height="218.2" fill="#1f77b4"/>
+<text x="97.1" y="310" font-size="8" text-anchor="middle" transform="rotate(30 97.1 310)">ours</text>
+<rect x="145.4" y="nan" width="52.0" height="nan" fill="#d62728"/>
+<text x="171.4" y="310" font-size="8" text-anchor="middle" transform="rotate(30 171.4 310)">q_lambda</text>
+<rect x="219.7" y="142.7" width="52.0" height="157.3" fill="#2ca02c"/>
+<text x="245.7" y="310" font-size="8" text-anchor="middle" transform="rotate(30 245.7 310)">retrace</text>
+<rect x="294.0" y="151.2" width="52.0" height="148.8" fill="#9467bd"/>
+<text x="320.0" y="310" font-size="8" text-anchor="middle" transform="rotate(30 320.0 310)">tree_backup</text>
+<rect x="368.3" y="nan" width="52.0" height="nan" fill="#ff7f0e"/>
+<text x="394.3" y="310" font-size="8" text-anchor="middle" transform="rotate(30 394.3 310)">gq</text>
+<rect x="442.6" y="nan" width="52.0" height="nan" fill="#8c564b"/>
+<text x="468.6" y="310" font-size="8" text-anchor="middle" transform="rotate(30 468.6 310)">emphatic</text>
+<rect x="516.9" y="nan" width="52.0" height="nan" fill="#17becf"/>
+<text x="542.9" y="310" font-size="8" text-anchor="middle" transform="rotate(30 542.9 310)">target_network</text>
+</svg>

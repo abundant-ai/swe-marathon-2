@@ -1,0 +1,40 @@
+key_door:{'length': 30, 'n_distractors': 2, 'noise': 0.0, 'gamma': 0.95, 'epsilon': 0.3, 'feature': 'one_hot'}
+    ours               mean_final_scaled=1.0000
+    q_lambda           mean_final_scaled=1.0000
+    target_network     mean_final_scaled=1.0000
+    emphatic           mean_final_scaled=0.2855
+    tree_backup        mean_final_scaled=-0.0718
+    retrace            mean_final_scaled=-0.0718
+    gq                 mean_final_scaled=-0.0718
+key_door:{'length': 150, 'n_distractors': 3, 'noise': 0.2, 'gamma': 0.99, 'epsilon': 0.3, 'feature': 'tile', 'seed': 2}
+    ours               mean_final_scaled=-0.3945
+    q_lambda           mean_final_scaled=nan
+    gq                 mean_final_scaled=-0.0942
+    tree_backup        mean_final_scaled=-0.0942
+    retrace            mean_final_scaled=-0.0942
+    emphatic           mean_final_scaled=-0.3945
+    target_network     mean_final_scaled=nan
+discount_chain:{'n_chains': 4, 'max_delay': 60, 'noise': 0.0, 'gamma': 0.95, 'epsilon': 0.3, 'feature': 'one_hot'}
+    ours               mean_final_scaled=1.0000
+    q_lambda           mean_final_scaled=1.0000
+    tree_backup        mean_final_scaled=1.0000
+    retrace            mean_final_scaled=1.0000
+    gq                 mean_final_scaled=1.0000
+    emphatic           mean_final_scaled=1.0000
+    target_network     mean_final_scaled=1.0000
+sparse_random:{'num_states': 200, 'num_actions': 3, 'feature': 'one_hot', 'horizon': 500, 'gamma': 0.95}
+    ours               mean_final_scaled=0.9712
+    q_lambda           mean_final_scaled=nan
+    target_network     mean_final_scaled=0.9725
+    retrace            mean_final_scaled=0.9712
+    tree_backup        mean_final_scaled=0.9243
+    gq                 mean_final_scaled=0.5967
+    emphatic           mean_final_scaled=0.2857
+sparse_random:{'num_states': 400, 'num_actions': 3, 'feature': 'tile', 'horizon': 500, 'gamma': 0.99, 'seed': 7}
+    ours               mean_final_scaled=0.7675
+    q_lambda           mean_final_scaled=nan
+    retrace            mean_final_scaled=0.6060
+    gq                 mean_final_scaled=0.5548
+    tree_backup        mean_final_scaled=0.5223
+    emphatic           mean_final_scaled=-0.0306
+    target_network     mean_final_scaled=nan
