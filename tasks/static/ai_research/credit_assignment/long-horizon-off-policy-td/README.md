@@ -1040,3 +1040,12 @@ tuned tabular reference is LSTD on all five tabular cases, and the new one-hot c
   ever had its Lean claims checked. Fixed in `common/formal/lakefile.toml`: `globs = ["Claims.*"]`,
   Claims and its submodules. `checks/test_formal.py` now asserts the glob. Not yet on Oddish; it
   needs a version 4.
+
+### 2026-12-06 — Oddish version 4 baseline submitted; version 3 QA
+
+- With the user's approval, cancelled model trials 18 and 19 on version 3 (the Lean claims could not
+  build there) and submitted oracle and nop on the bundle from `73cbd6f3` (digest in
+  `experiment/oddish/bundle-manifest-v4.sha256`, preflight passed). This created task version 4:
+  oracle 22, nop 23, and Oddish's automatic QA trials 21 and 24.
+- Version 3 QA audit finished: 25 findings, 23 rated must-fix and 2 should-fix
+  (`experiment/oddish/qa-v3/findings.json`). Not yet triaged.
