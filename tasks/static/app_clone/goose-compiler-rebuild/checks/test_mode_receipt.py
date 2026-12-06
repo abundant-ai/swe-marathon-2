@@ -77,6 +77,7 @@ def helpers() -> SimpleNamespace:
         "invalid_record_constant",
         "restore_modes",
         "file_digest",
+        "give_back_texts",
     }
     nodes = [
         n
@@ -94,7 +95,7 @@ def helpers() -> SimpleNamespace:
         "INVENTORY_FORMAT": "inventory-2",
         "hashlib": hashlib,
         "DIGEST": __import__("re").compile(r"[0-9a-f]{64}"),
-        "ABSOLUTE_TEXT_HEX": 8190,
+        "LINK_TEXT_MOST": 4095,
         "MARK_LIMIT": 1 << 20,
     }
     exec(compile(ast.Module(nodes, []), "exact-Goose-mode-helpers", "exec"), scope)  # noqa: S102 - trusted local verifier definitions selected above

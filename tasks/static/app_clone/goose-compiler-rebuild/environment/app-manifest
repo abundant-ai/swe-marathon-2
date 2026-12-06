@@ -271,9 +271,9 @@ timeout 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/b
 The copy keeps relative links that stay inside the directory and refuses everything else. A
 relative link whose text stays inside it, step by step, and that resolves inside it is kept as
 written, whatever other links inside it its path passes through, and whether or not what it names
-exists (a program may read a link's text as data); any other link that resolves inside it becomes
-the relative path to where it resolves, for the copy (which takes no absolute link), and where its text was absolute,
-that text is kept for the record, which gives it back where the directory arrives. A link to a file or directory outside
+exists (a program may read a link's text as data); any other link that resolves inside it (an absolute text, or one
+that climbs out and back) becomes the relative path to where it resolves, for the copy, which takes no such link, and
+its own text is carried with the mark and given back, exactly, where the directory arrives. A link to a file or directory outside
 it becomes a copy of what it points to only when that is part of the machine's installation: owned
 by root, every file under a directory included (a virtual environment's link to the system Python,
 say). The copy takes the bytes and the mode, not the source's times. A link to anything else outside
@@ -363,10 +363,8 @@ def fix_link(path, name):
             return None
         os.unlink(path)
         os.symlink(wanted, path)
-        absolute = os.path.isabs(target)
-        note = (f"{name} -> {wanted} for the copy (was {target}, which is given back where it arrives)" if absolute
-                else f"{name} -> {wanted} (was {target})")
-        return {"kind": "relinked", "note": note, "now": wanted, "was": target, "absolute": absolute}
+        note = f"{name} -> {wanted} for the copy (its own text, {len(os.fsencode(target))} bytes, is given back where it arrives)"
+        return {"kind": "relinked", "note": note, "now": wanted, "was": target, "absolute": os.path.isabs(target)}
     mode = os.stat(resolved).st_mode
     if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
         os.unlink(path)
@@ -458,7 +456,9 @@ that, the remaining files are listed without a hash and the record says so. Each
 recorded before anything here touched the tree (STATE/before.jsonl, matched by path and type); where a later step changed
 them, the entry says so and carries the later values apart. The mark's first line is `manifest` with the number of
 entries (files, directories and links) and of bytes in its files (each file once, however many names it has),
-`refused` or `error`; every line after it is a change made or the reason for the refusal or the error, none left out. The record (.manifest.json)
+`refused` or `error`; every line after it is a change made or the reason for the refusal or the error, none left out;
+after them, where the link fixer rewrote links for the copy, a NUL byte and those links' own texts (see the inventory's
+comment), each given back where the directory arrives. The record (.manifest.json)
 holds what was found before the user's processes were ended (STATE/status.json), how many rounds of killing it took and
 how many processes were left, when the user started (STATE/started, from fs-reserve) and when this script started,
 proc-reaper's last log lines and whether it fired (STATE/reaper.txt, `ended_by_reaper`), how the link fixer ended
@@ -744,6 +744,35 @@ for line in state_lines("fixer.jsonl"):
     changes.append(change)
 changes.sort(key=lambda change: {"refused": 0, "copied": 1}.get(change.get("kind"), 2))  # dropped links first: a silent 0 otherwise
 fixer_notes = [str(change.get("note", "")) for change in changes if change.get("note")]
+# The texts of the links the fixer rewrote for the copy, each as it was (its first change) where the link is still the one
+# it made (its last change): every one is carried, exactly, with no room to run out of (see the inventory's comment).
+# A text that cannot be carried exactly is the machine's failure: the mark says `error`, and nothing of the tree counts.
+TEXT_MOST = 4095  # bytes in a link's text, at most: the kernel's PATH_MAX (4,096) less the terminating NUL
+rewritten, made = {}, {}
+for change in changes:
+    if change.get("kind") == "relinked":
+        rewritten.setdefault(change.get("path"), change.get("was"))
+        made[change.get("path")] = change.get("now")
+if reason is None and fault is None:
+    for path, item in listing.items():  # only the fixer changes a link once the user has finished, and it says so
+        earlier = before.get(path)
+        if (item["type"] == "link" and path not in made and earlier is not None and earlier.get("type") == "link"
+                and (earlier.get("size"), earlier.get("mtime"), earlier.get("ctime")) != (item["size"], item["mtime"], item["ctime"])):
+            fault = f"the link {path!r} changed after the user finished, with no record of its own text"
+            break
+if reason is None and fault is None:
+    for path, was in list(rewritten.items()):
+        item = listing.get(path)
+        if item is None:
+            del rewritten[path]  # gone since, with its own note (a link that leads outside)
+            continue
+        text = os.fsencode(was) if isinstance(was, str) else b""
+        if item["type"] != "link" or item.get("target") != made.get(path) or not 0 < len(text) <= TEXT_MOST or b"\0" in text:
+            fault = f"the text of {path!r}, a link rewritten for the copy, cannot be carried exactly"
+            break
+        rewritten[path] = text
+if reason is not None or fault is not None:
+    rewritten = {}
 if FIXER_STATUS == 124:
     notes.append(f"the link fixer was stopped after {FIXER_SECONDS} s; copies may be incomplete")
 elif FIXER_STATUS != 0:
@@ -778,20 +807,18 @@ compiler = state_lines("compiler-check.txt")[:6]
 # The inventory: one row per entry, in walk order (a directory before what it holds), naming each entry by its parent's
 # row and its own name rather than by its whole path: [parent row or -1, name, f|d|l, own mode, a file's size or 0, mtime,
 # ctime, content, times]. The content binds what arrives to what was here: a file's sha256 (null past HASH_SECONDS),
-# a link's sha256 of the text it is copied with, and for a link whose text was absolute and resolved inside (the link
-# fixer made it relative for the copy) [that sha256, the absolute text in hex], which is given back where it arrives;
-# such texts take at most ABSOLUTE_TEXT_ROOM hex characters in all, and a link past that arrives relative, with a
-# note. `times` is
-# times is 0, 1 where they changed after the first listing (the ones kept are the first listing's), or 2 where the entry
-# was made after it. A name is written as it is where it is printable ASCII without a quote or a backslash, and
+# a link's sha256 of the text it is copied with, and for a link the fixer rewrote for the copy [that sha256, the length
+# of its own text], whose text goes in the mark after its notes and a NUL byte, every such text in row order with nothing
+# between them; `link_texts` holds their count, bytes and sha256. A text has at most TEXT_MOST bytes and there are fewer
+# than LIMIT_ENTRIES links, so they take under 819 MB in all, which no limit here cuts short; the mark is
+# read for its notes only up to the NUL. `times` is 0, 1 where they changed after the first listing (the ones kept are
+# the first listing's), or 2 where the entry was made after it. A name is written as it is where it is printable ASCII without a quote or a backslash, and
 # otherwise as [its bytes in hex]: at most 255 bytes, so at most 514 bytes in the record, and the record is ASCII.
-# A row is then under 670 bytes but for the absolute texts, fewer than LIMIT_ENTRIES rows under 134 MB, those texts at
-# most 16 MiB more, and the lists of changes and notes keep
+# A row is then under 670 bytes, fewer than LIMIT_ENTRIES rows under 134 MB, and the lists of changes and notes keep
 # what fits in LIST_BYTES each with their totals (the mark keeps every note); with the processes (500 commands of at
 # most 1,000 characters) and provenance's result (20 paths of at most 1,000 characters, 50 log lines of 300), every
 # tree within the limits gives a record under 180 MB, which is read in full where it is used (RECORD_LIMIT, 192 MiB).
 LIST_BYTES = 4 << 20
-ABSOLUTE_TEXT_ROOM = 16 << 20
 LINE_CHARS = 1000
 
 
@@ -809,31 +836,13 @@ def within(items):
     return kept
 
 
-# The absolute texts the link fixer replaced, by path, where the link it left is still the one it made.
-absolute_texts = {}
-for change in changes:
-    if change.get("kind") == "relinked" and change.get("absolute") and isinstance(change.get("was"), str):
-        item = listing.get(change.get("path"))
-        if item and item["type"] == "link" and item.get("target") == change.get("now"):
-            absolute_texts[change["path"]] = change["was"]
-absolute_spent = absolute_over = 0
-
-
 def content(path, item):
-    global absolute_spent, absolute_over
     if item["type"] == "file":
         return item.get("sha256")
     if item["type"] != "link":
         return None
     digest_of_text = hashlib.sha256(os.fsencode(item["target"])).hexdigest()
-    if path not in absolute_texts:
-        return digest_of_text
-    text = os.fsencode(absolute_texts[path]).hex()
-    if absolute_spent + len(text) > ABSOLUTE_TEXT_ROOM:
-        absolute_over += 1
-        return digest_of_text
-    absolute_spent += len(text)
-    return [digest_of_text, text]
+    return [digest_of_text, len(rewritten[path])] if path in rewritten else digest_of_text
 
 
 order = list(listing)
@@ -846,8 +855,10 @@ for path in order:
     rows.append([row_of[parent] if parent else -1, name if plain(name) else [os.fsencode(name).hex()], codes[item["type"]],
                  item["mode"], item["size"] if item["type"] == "file" else 0, item["mtime"], item["ctime"], content(path, item),
                  2 if item.get("times") else 1 if item.get("changed_after_listing") else 0])
-if absolute_over:
-    notes.append(f"{absolute_over} absolute links past the record's room for their text arrive relative")
+carried = [rewritten[path] for path in order if path in rewritten]
+carried_digest = hashlib.sha256()
+for text in carried:
+    carried_digest.update(text)
 copies = [change for change in changes if change.get("kind") == "copied"]
 link_changes = [change for change in changes if change.get("kind") != "copied"]
 all_notes = fixer_notes + notes + [str(note) for note in prescan.get("notes", [])]
@@ -867,12 +878,17 @@ record = dict(status, kill_rounds=ROUNDS, processes_left=LEFT, manifest_started=
               room_at_exit=room,
               provenance=state_json("provenance.json", {"decision": "incomplete",
                                                         "incomplete": ["the provenance check left no result"]}),
-              root=ROOT, inventory={"format": "inventory-2", "rows": rows})
+              root=ROOT, inventory={"format": "inventory-2", "rows": rows},
+              link_texts={"count": len(carried), "bytes": sum(map(len, carried)), "sha256": carried_digest.hexdigest()})
 # The mark first: it is what the copy needs, and a record that cannot be written (no room left) must not cost it.
 descriptor = os.open(MARK, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
 prescan_notes = [str(note) for note in prescan.get("notes", [])]
-with os.fdopen(descriptor, "w", errors="backslashreplace") as mark:
-    mark.write("\n".join(lines + fixer_notes + notes + prescan_notes) + "\n")
+with os.fdopen(descriptor, "wb") as mark:
+    mark.write(("\n".join(lines + fixer_notes + notes + prescan_notes) + "\n").encode("utf-8", "backslashreplace"))
+    if carried:  # the texts of the links rewritten for the copy, after the notes (which never hold a NUL)
+        mark.write(b"\0")
+        for text in carried:
+            mark.write(text)
 try:
     descriptor = os.open(RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     with os.fdopen(descriptor, "w", encoding="ascii") as out:

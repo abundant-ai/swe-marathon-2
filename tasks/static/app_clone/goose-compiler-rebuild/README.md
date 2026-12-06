@@ -74,6 +74,52 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-06 (version 19c: link texts carried for the whole supported domain)
+
+Session-b's review of v19b (bundle `ab4977e7`) returned REVISE. The literal texts of absolute internal links were
+carried in the record only up to 16 MiB of hex. Past that, links arrived relative and the changed tree was graded,
+an exception the public deployment contract does not make. A paper counterexample with 5,000 links of 2,019 bytes
+each needed 20 MB of hex.
+
+**The bound.** The brief's 1,000-byte path limit does not bound a link's text: `./` and `..` lengthen a text without
+moving where it resolves. The bound is the kernel's: a link's text has at most 4,095 bytes (PATH_MAX, 4,096, less
+the terminating NUL; symlink(2) refuses longer). A tree within the brief's limits has fewer than 200,000 entries, so
+it holds fewer than 200,000 links, and their texts total at most 199,999 × 4,095 = 818,995,905 bytes.
+
+**Carrying every text.**
+- *Which links.* Every link the fixer rewrites for the copy has its literal text carried: an absolute text that
+  resolves inside, or a relative one that climbs out and back.
+- *Where.* The texts go in the mark (`.manifest`, already reserved for deployment's records), after its notes and a
+  NUL byte, in inventory row order. The notes never hold a NUL.
+- *How it is bound.* Each link's inventory row carries `[sha256 of the copy's text, length of its own text]`, and the
+  record's `link_texts` holds the count, total bytes and sha256 of all of them. Nothing is capped, so there is no
+  fallback to relative text.
+- *Fixer note.* It now gives each text's length rather than the text, so the mark does not carry the text twice.
+- *Collector faults.* A text the collector cannot carry exactly is the machine's failure: the mark says `error`. That
+  covers a link that is no longer the one the fixer made, and a text that is empty, over 4,095 bytes or holds a NUL.
+
+**Checking and giving back.** The verifier reads the texts from the end of the mark in 1 MiB chunks: once whole
+against the recorded sha256, then text by text. Each link is replaced with its own text before any directory is
+restricted. Each of these is an evaluation error with no reward:
+- a missing NUL;
+- a count, byte total or sha256 that differs from the record;
+- a text cut short;
+- a length outside 1 to 4,095 bytes;
+- a text holding a NUL.
+
+No changed tree is graded. Notes stop at the NUL; `manifest_notes` reads them as before.
+
+**Measured.**
+- The worst case is 199,998 links of 4,095 bytes beside `goose`. Its record is 127.8 MB, under RECORD_LIMIT; a worst
+  link row is 643 bytes. Its carried texts are 818,991,810 bytes.
+- On this Mac, over two runs, the record parses in 0.15-0.23 s and the verifier's own reader checks and reads every
+  text back in 0.67-0.78 s, with the file in cache. The test allows 60 s and 120 s.
+- In the suite, 9,000 texts of about 1,000 bytes come back exactly: 9.0 MB raw, past the old cap. macOS takes no
+  longer link text.
+- In the Linux gates, session-b's exact case (5,000 links of 2,019 bytes) comes back exactly.
+
+Cases, scoring, the brief, `timeout_sec`, the reaper and the access-restriction gate are unchanged.
+
 ### 2026-12-06 (version 19, continued: the authorship requirement leaves the task)
 
 **Owner decision.** The two remaining version-14 findings are resolved by removing the ungradable authorship
@@ -110,8 +156,9 @@ What changed:
   and the compiler not being dumpable (hackability row 1).
 
 The source is not on the machine and there is no network. A delivered copy or published build of the original is
-still refused (row 4), and deployment still forbids calling the compiler. There is no new shortcut, so the difficulty
-evidence carries over. Fresh Opus x3 calibration on the uploaded version is still required.
+still refused (row 4), and deployment still forbids calling the compiler. No new shortcut was found, so the historical
+measurements remain useful planning evidence. They do not stand in for the current version: its cases and its public
+contract changed, so fresh exact-version baselines and Opus x3 calibration on the uploaded version are still required.
 
 ### 2026-12-06 (version 19: five of the Oddish version-14 findings)
 
@@ -132,9 +179,10 @@ entry above.
   sha256 beside each file's. Before grading, the verifier checks every file's sha256 and every link's text. Content
   that is missing, different or was never recorded (no digest) is a delivery error with no reward, never a zero.
 - **Absolute internal links** (`cf_72ae59e3`): a link whose text was absolute and resolved inside `/app/rebuild`
-  still crosses the copy relative, because the copy takes no absolute link. The record now keeps its literal text,
-  up to 16 MiB of hex in all, and the verifier gives that text back before grading. `readlink` then returns
-  `/app/rebuild/settings`, as written.
+  still crosses the copy relative, because the copy takes no absolute link. The same holds for a relative text that
+  climbs out of the directory and back in. Each such link's literal text is carried and the verifier gives it back
+  before grading, so `readlink` returns `/app/rebuild/settings`, as written. After session-b's review this has no
+  cap (see the next entry).
 - **Completion shells** (`cf_2f47f8a5`): `completion bash` and `completion fish` are recorded cases, with a
   witness. To keep command-line cases within the 4.5% no-compiler floor, two leave whose answers other cases already
   give: `version` (the same answer as `--version`) and `run --stack-reserve 12P` (the same empty refusal, exit 1, as

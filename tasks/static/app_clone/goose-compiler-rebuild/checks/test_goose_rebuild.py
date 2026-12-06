@@ -2274,7 +2274,7 @@ SLOW = "import socket, time\nsocket.create_connection = lambda address, timeout=
 
 
 def deliver(name, build, entries="200000", size="4000000000", path="1000", seconds="300", start=None, tar=None, prelude="", fixer="0",
-            room=None, run_fixer=False):
+            room=None, run_fixer=False, fixer_lines=None):
     app = base / name / "app"
     rebuild, state, archives = app / "rebuild", base / name / "state", base / name / "tmp"
     for folder in (rebuild, state, archives):
@@ -2319,7 +2319,7 @@ def deliver(name, build, entries="200000", size="4000000000", path="1000", secon
         fixed = subprocess.run([sys.executable, "-I", "-", str(rebuild), entries, size], input=globals()["fixer"], capture_output=True,
                                text=True, timeout=300)
         assert fixed.returncode == 0, fixed.stderr
-        (state / "fixer.jsonl").write_text(fixed.stdout)
+        (state / "fixer.jsonl").write_text(fixed.stdout if fixer_lines is None else fixer_lines(fixed.stdout))
     if name == "unwritable":
         (state / "prescan.json").write_text(json.dumps({"complete": True, "entries": 3, "notes": [], "chmod_failed": ["ro: PermissionError"]}))
     environment = dict(os.environ)
@@ -2339,8 +2339,8 @@ def deliver(name, build, entries="200000", size="4000000000", path="1000", secon
 EARLIER = {}
 
 
-def mark(rebuild):
-    return (rebuild / ".manifest").read_text().splitlines()
+def mark(rebuild):  # its lines, up to the links' own texts (after a NUL) where there are any
+    return (rebuild / ".manifest").read_bytes().split(b"\0", 1)[0].decode(errors="replace").splitlines()
 
 
 def entries_of(record):  # app-manifest's inventory rows, as entries by path
@@ -2351,7 +2351,7 @@ def entries_of(record):  # app-manifest's inventory rows, as entries by path
         paths.append(path)
         item = {"path": path, "type": kinds[code], "mode": mode, "size": size, "mtime": mtime, "ctime": ctime}
         if isinstance(digest, list):
-            item["absolute"] = os.fsdecode(bytes.fromhex(digest[1]))
+            item["carried"] = digest[1]
             digest = digest[0]
         if digest is not None and code == "f":
             item["sha256"] = digest
@@ -6376,7 +6376,7 @@ def test_v19_what_arrives_must_be_what_was_collected(tmp_path: Path) -> None:
             (rebuild / "near").symlink_to("settings")
         app, rebuild = deliver("content", tree, run_fixer=True)
         record = json.loads((rebuild / ".manifest.json").read_text())
-        out["record"] = sorted([item["path"], item.get("absolute")] for item in entries_of(record) if item["type"] == "link")
+        out["record"] = sorted([item["path"], item.get("carried")] for item in entries_of(record) if item["type"] == "link")
         intact = copy(rebuild, base / "content" / "intact")
         out["copy_text"] = os.readlink(intact / "active")
         out["intact"] = [notes_of(intact), os.readlink(intact / "active"), os.readlink(intact / "near")]
@@ -6423,13 +6423,13 @@ def test_v19_what_arrives_must_be_what_was_collected(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr[-3000:]
     out = json.loads(done.stdout.strip().splitlines()[-1])
     absolute = out["root"] + "/settings"
-    assert out["record"] == [["active", absolute], ["near", None]], out["record"]
+    assert out["record"] == [["active", len(absolute)], ["near", None]], out["record"]
     assert out["copy_text"] == "settings", "the copy itself carries the link relative"
     intact_notes, active, near = out["intact"]
     assert active == absolute and near == "settings", out["intact"]
     assert intact_notes == [
-        f"app-manifest: active -> settings for the copy (was {absolute}, which is given back where it arrives)",
-        "1 links were given back the absolute text app-manifest recorded",
+        f"app-manifest: active -> settings for the copy (its own text, {len(absolute)} bytes, is given back where it arrives)",
+        "1 links were given back the text they had before the copy, which app-manifest carried",
     ], intact_notes
     assert out["stale"] == [
         "ERROR Delivered content differs from what app-manifest recorded: 'table.txt' (file)"
@@ -6498,3 +6498,235 @@ def test_v19_the_brief_states_an_environment_and_no_authorship_requirement() -> 
         'if found["decision"] == "incomplete":\n        raise EvaluationError('
         in verify_text
     )
+
+
+# ---------------------------------------------------------------- version 19c
+
+
+def test_v19c_every_rewritten_link_text_comes_back_exactly_or_nothing_is_graded() -> (
+    None
+):
+    """Session-b's review of v19b: the literal texts of links rewritten for the copy were carried only up to 16 MiB of
+    hex, past which links arrived changed and were graded. Now every such text (an absolute one that resolves inside, or
+    a relative one that climbs out and back) is carried after the mark's notes, its count, bytes and sha256 in the
+    record, with no cap: 9,000 texts of about 1,000 bytes (past the old cap; macOS takes no longer link text) and one
+    climbing text all come back exactly. A changed, cut or mismatched carriage, a length outside 1 to 4,095 bytes, or a
+    text holding a NUL is an evaluation error: no changed tree is graded."""
+    import tempfile
+
+    script = (
+        DELIVERY.split("\nout = {}\n", 1)[0]
+        + "\n"
+        + textwrap.dedent("""
+        import hashlib
+        out = {}
+        def notes_of(top):
+            try:
+                return verify.manifest_notes(top, deploy=True)
+            except verify.EvaluationError as exc:
+                return ["ERROR " + str(exc)]
+        wanted = {}
+        def tree(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            (rebuild / "target").write_text("data\\n")
+            prefix = str(rebuild.resolve()) + "/"
+            steps = (1000 - len(prefix) - len("target")) // 2
+            for number in range(9000):
+                text = prefix + "./" * (steps - number % 3) + "target"
+                (rebuild / f"l{number:04d}").symlink_to(text)
+                wanted[f"l{number:04d}"] = text
+            (rebuild / "climbs").symlink_to("../rebuild/target")
+            wanted["climbs"] = "../rebuild/target"
+        app, rebuild = deliver("many", tree, run_fixer=True)
+        record = json.loads((rebuild / ".manifest.json").read_text())
+        out["texts"] = record["link_texts"]
+        out["raw"] = sum(len(text.encode()) for text in wanted.values())
+        out["mark_head"] = mark(rebuild)[0]
+        intact = copy(rebuild, base / "many" / "intact")
+        out["copied_sample"] = os.readlink(intact / "l0000")
+        out["notes"] = notes_of(intact)[-1:]
+        out["exact"] = sum(os.readlink(intact / name) == text for name, text in wanted.items())
+        def damaged(name, change):
+            top = copy(rebuild, base / "many" / name)
+            change(top)
+            return notes_of(top)
+        def flip(top):
+            data = bytearray((top / ".manifest").read_bytes()); data[-1] ^= 1; (top / ".manifest").write_bytes(bytes(data))
+        def cut(top):
+            data = (top / ".manifest").read_bytes(); (top / ".manifest").write_bytes(data[:-1])
+        def edit(change):
+            def apply(top):
+                saved = json.loads((top / ".manifest.json").read_text()); change(saved)
+                (top / ".manifest.json").write_text(json.dumps(saved, separators=(",", ":")))
+            return apply
+        def over(saved):
+            for row in saved["inventory"]["rows"]:
+                if row[1] == "l0000":
+                    saved["link_texts"]["bytes"] += 4096 - row[7][1]; row[7][1] = 4096
+        def miscount(saved):
+            saved["link_texts"]["count"] += 1
+        def nul(top):  # a text holding a NUL, the record's digest made to match it: still no grading
+            data = bytearray((top / ".manifest").read_bytes()); start = data.index(0) + 1; data[start + 20] = 0
+            (top / ".manifest").write_bytes(bytes(data))
+            saved = json.loads((top / ".manifest.json").read_text())
+            saved["link_texts"]["sha256"] = hashlib.sha256(bytes(data[start:])).hexdigest()
+            (top / ".manifest.json").write_text(json.dumps(saved, separators=(",", ":")))
+        def two(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            (rebuild / "target").write_text("data\\n")
+            (rebuild / "a").symlink_to(str(rebuild.resolve() / "target"))
+            (rebuild / "b").symlink_to(str(rebuild.resolve() / "target"))
+        lost = lambda text: "".join(line + "\\n" for line in text.splitlines() if '"path": "b"' not in line)
+        _, lost_tree = deliver("lost", two, run_fixer=True, fixer_lines=lost)
+        out["lost"] = mark(lost_tree)[:2]
+        out["flip"] = damaged("flip", flip)
+        out["cut"] = damaged("cut", cut)
+        out["over"] = damaged("over", edit(over))
+        out["miscount"] = damaged("miscount", edit(miscount))
+        out["nul"] = damaged("nul", nul)
+        print(json.dumps(out))
+    """)
+    )
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="g19c") as short:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                script,
+                str(STEP / "tests"),
+                str(TASK / "environment" / "app-manifest"),
+                short,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["raw"] > 8 << 20, "past the old cap: 16 MiB of hex"
+    assert out["texts"]["count"] == 9001 and out["texts"]["bytes"] == out["raw"], out[
+        "texts"
+    ]
+    assert out["mark_head"] == "manifest 9003 15", out["mark_head"]
+    assert out["copied_sample"] == "target", "the copy itself carries the link relative"
+    assert out["exact"] == 9001, out["exact"]
+    assert out["notes"] == [
+        "9001 links were given back the text they had before the copy, which app-manifest carried"
+    ], out["notes"]
+    assert out["lost"] == [
+        "error",
+        (
+            "the link 'b' changed after the user finished, with no record of its own text: the machine could not "
+            "complete the check, so the tree was not copied"
+        ),
+    ], out["lost"]
+    assert out["flip"] == [
+        "ERROR The links' own texts in app-manifest's mark differ from what its record holds"
+    ], out["flip"]
+    assert len(out["cut"]) == 1 and out["cut"][0].startswith("ERROR "), out["cut"]
+    assert out["over"] == [
+        "ERROR app-manifest's record gives the link 'l0000' a carried text outside 1 to 4,095 bytes"
+    ], out["over"]
+    assert out["miscount"] == [
+        "ERROR app-manifest's record of the links' own texts does not match its inventory"
+    ], out["miscount"]
+    assert len(out["nul"]) == 1 and out["nul"][0].startswith(
+        "ERROR app-manifest's mark holds no usable text for the link"
+    ), out["nul"]
+
+
+def test_v19c_the_worst_lawful_link_texts_stay_in_bounds() -> None:
+    """The supported domain: fewer than 200,000 entries, and a link's text at most 4,095 bytes (PATH_MAX less its NUL;
+    the brief's 1,000-byte path limit does not bound it, since `./` and `..` lengthen a text without moving where it
+    resolves). Measured on the worst case, 199,998 links of 4,095 bytes beside `goose` and its directory: the record of
+    199,999 worst rows stays under RECORD_LIMIT and parses within a minute, and the verifier's own reader checks and
+    reads back all 818,991,810 carried bytes, in chunks, within two minutes."""
+    import tempfile
+    import time
+
+    count, most = 199_998, 4095
+    worst = [199_998, ["ff" * 255], "l", 0o7777, 0, -9223372036.855, -9223372036.855]
+    worst += [["f" * 64, most], 2]
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="g19w") as work:
+        top = Path(work)
+        text = b"/" + b"./" * ((most - 7) // 2) + b"target"
+        text += b"/" * (most - len(text))
+        assert len(text) == most
+        digest = hashlib.sha256()
+        with open(top / ".manifest", "wb") as out:
+            out.write(b"manifest 199999 10\n\0")
+            for _ in range(count):
+                out.write(text)
+                digest.update(text)
+        rows = [[-1, "goose", "f", 0o755, 10, 0.0, 0.0, "0" * 64, 0]]
+        for number in range(count):
+            row = list(worst)
+            row[0] = -1
+            row[1] = [f"{number:06x}" + "ff" * 252]
+            rows.append(row)
+        record = {
+            "manifest": "manifest 199999 10",
+            "inventory": {"format": "inventory-2", "rows": rows},
+            "link_texts": {
+                "count": count,
+                "bytes": count * most,
+                "sha256": digest.hexdigest(),
+            },
+        }
+        payload = json.dumps(record, separators=(",", ":")).encode()
+        row_bytes = len(json.dumps(worst, separators=(",", ":"))) + 1
+        script = textwrap.dedent(f"""
+            import json, os, sys, time
+            from pathlib import Path
+            sys.path.insert(0, {str(STEP / "tests")!r})
+            import verify
+            payload = Path({work!r}, "record.json").read_bytes()
+            began = time.monotonic()
+            record = json.loads(payload.decode("utf-8"), object_pairs_hook=verify.unique_record_fields,
+                                parse_constant=verify.invalid_record_constant)
+            parsed = time.monotonic() - began
+            given = []
+            class Quiet:  # the real reader; the links themselves are not made (this filesystem takes no 4,095-byte text)
+                def __getattr__(self, name):
+                    return getattr(os, name)
+                def unlink(self, path):
+                    pass
+                def symlink(self, text, path):
+                    given.append(len(os.fsencode(text)))
+            verify.os = Quiet()
+            carried = [(f"l{{number}}", row[7][1]) for number, row in enumerate(record["inventory"]["rows"][1:])]
+            began = time.monotonic()
+            verify.give_back_texts(Path({work!r}), carried, record["link_texts"]["bytes"], record["link_texts"]["sha256"])
+            read = time.monotonic() - began
+            print(json.dumps([round(parsed, 2), round(read, 2), len(given), sum(given), max(given)]))
+        """)
+        (top / "record.json").write_bytes(payload)
+        began = time.monotonic()
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        elapsed = time.monotonic() - began
+        assert done.returncode == 0, done.stderr[-3000:]
+        parsed, read, given, total, longest = json.loads(
+            done.stdout.strip().splitlines()[-1]
+        )
+        sizes = {
+            "record_bytes": len(payload),
+            "worst_link_row_bytes": row_bytes,
+            "carried_bytes": count * most,
+            "mark_bytes": (top / ".manifest").stat().st_size,
+            "parse_seconds": parsed,
+            "give_back_seconds": read,
+            "subprocess_seconds": round(elapsed, 2),
+        }
+    print("v19c worst lawful link texts:", json.dumps(sizes))
+    assert given == count and total == count * most == 818_991_810 and longest == most
+    assert row_bytes < 670 and sizes["record_bytes"] < 160 * 10**6 < (192 << 20), sizes
+    assert parsed < 60 and read < 120, sizes
