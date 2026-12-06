@@ -1,0 +1,25 @@
+{
+  "oracle": "reference-v8",
+  "margin": 0.02,
+  "entries": [
+    {
+      "id": "reference-v8",
+      "source": "reference (TB-LS/TDC)",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-47",
+      "task_version": 8,
+      "recorded": "2026-12-06",
+      "reward": 0.33875,
+      "components": {
+        "stability": 0.9375,
+        "tabular": 0.2,
+        "accuracy": 0.0,
+        "control": 0.25,
+        "theory": 0.14,
+        "report": 0.8125
+      },
+      "contract_passed": true,
+      "validated": true,
+      "local": null
+    }
+  ]
+}

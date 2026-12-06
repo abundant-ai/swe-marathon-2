@@ -585,6 +585,31 @@ calibrated, and no built image has been inspected.
 | Forge the claim list printed by the check file | Formal check | The list is read only from a line prefixed with a fresh random nonce, printed by a trusted file run after the build; `#eval` and `initialize` are rejected in claims | `test_parse_and_classify` | 🟢 PASS (local) |
 | Use the verifier's network allowlist from the learner process | Sandbox | Learner runs as a `tdsand` user with a scrubbed environment and no key; `/proc` of root processes unreadable; only the OpenAI and Logfire hosts are reachable | Not tested on a built image | 🟡 UNASSESSED |
 
+## Best solution and oracle promotion
+
+The oracle in `solution/app` is always the best validated solution found so far, whether it came
+from the reference implementation or from a coding agent's trial. `scripts/best_solution.py`
+keeps the record:
+
+- **Ledger.** `best/ledger.json` lists every scored solution with its source, Oddish trial, task
+  version, reward, component scores, and local regrade. Each one's deliverables (`td_learner`,
+  `report`, `experiments`, `dev`, and the Lean `Claims` files, never `credit_lab` or the Lean
+  template) are archived in `best/<id>/app`, so no solution that was ever best is lost.
+- **Recording.** After every Oddish round, each finished oracle and model trial is pulled and
+  recorded (`record`).
+- **Validation.** A candidate must pass `validate`:
+  - its unit tests pass when installed the way `solve.sh` installs the oracle;
+  - its learner source does not read files or the environment (any hit is reviewed by hand);
+  - a local quick grading with a fixed salt passes the contract, and its numeric reward (stability,
+    tabular, accuracy, control; no judges or Lean) is at least the oracle's on the same fresh cases.
+- **Promotion.** `promote` copies a validated candidate into `solution/app` only if its Oddish
+  reward beats the oracle's on the same task version by at least 0.02. Rewards of the same solution
+  move by about that much between runs because of judge noise. A tie keeps the incumbent.
+- **Next round.** The new oracle is submitted with the next version. Its Oddish result becomes the
+  bar for the round after. The previous oracle stays archived, and `promote <old id>` restores it.
+
+Promotions are recorded in the ledger's `history` and in the development log.
+
 ## Development log
 
 ### 2026-12-05
@@ -1279,3 +1304,12 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
 - Model trials: with the user's approval, submitted DeepSeek v4.1 Flash (mini-swe-agent, trial 50)
   and GPT-6.2 Sol (codex, maximum reasoning effort, trial 51) on the unchanged version 8 bundle,
   profile `scripts/oddish/agents-v8.yaml`, one attempt each, in the Q1 experiment only.
+
+### 2026-12-06 — best-solution tracking
+
+- At the user's request, the oracle now follows the best validated solution from any source.
+  Added `scripts/best_solution.py`, the ledger `best/ledger.json`, and the archive `best/<id>/app`;
+  the policy is in "Best solution and oracle promotion" above. The first entry is the version 8
+  reference (`reference-v8`, Oddish reward 0.3387), the current oracle. `solve.sh` now also copies
+  a `Claims/` folder and runs the tests anywhere in `td_learner`, so it can install an agent's
+  solution.
