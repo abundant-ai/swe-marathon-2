@@ -12,6 +12,8 @@ once without, which also shows that ``q_values`` leaves the state unchanged.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from verifier.contracts import CheckResult, VerificationContext
@@ -42,7 +44,10 @@ def test_contract(context: VerificationContext) -> CheckResult:
     tests = run_unit_tests(context)
     if tests["failure"] is not None:
         problems.append(f"unit tests: {tests['failure']}")
-    edited = changed_originals(context.app / "credit_lab", context.library / "credit_lab", ("*.py", "*.md"))
+    workspace_lab = context.app / "credit_lab"
+    # Local fixture workspaces carry no library copy; a graded workspace always must.
+    edited = ([] if context.quick and not os.path.lexists(workspace_lab)
+              else changed_originals(workspace_lab, context.library / "credit_lab", ("*.py", "*.md")))
     if edited:
         problems.append("the provided credit_lab in the workspace was changed or removed: " + ", ".join(edited[:10]))
     cases = context.ladder["contract"]

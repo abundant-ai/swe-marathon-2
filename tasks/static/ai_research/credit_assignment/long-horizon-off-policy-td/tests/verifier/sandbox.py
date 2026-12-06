@@ -63,13 +63,13 @@ def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.nd
 TICKS = os.sysconf("SC_CLK_TCK")
 
 
-def group_usage(pgid: int) -> tuple[float, int]:
-    """CPU seconds and summed peak resident memory of every process in a process group, from ``/proc``.
+def group_usage(pgid: int) -> tuple[int, int]:
+    """CPU clock ticks and summed peak resident memory of every process in a process group, from ``/proc``.
 
     Read by the verifier, never reported by the learner. CPU time includes the
     time of children the group has already waited for.
     """
-    seconds, peak = 0.0, 0
+    ticks, peak = 0, 0
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
             continue
@@ -78,13 +78,13 @@ def group_usage(pgid: int) -> tuple[float, int]:
             fields = stat[stat.rindex(")") + 2:].split()
             if int(fields[2]) != pgid:  # fields[0] is the state; [2] is the process group
                 continue
-            seconds += sum(int(x) for x in fields[11:15]) / TICKS  # utime, stime, cutime, cstime
+            ticks += sum(int(x) for x in fields[11:15])  # utime, stime, cutime, cstime, in clock ticks
             for line in Path(entry.path, "status").read_text().splitlines():
                 if line.startswith("VmHWM:"):
                     peak += int(line.split()[1]) * 1024
         except (OSError, ValueError, IndexError):
             continue  # the process exited while being read
-    return seconds, peak
+    return ticks, peak
 
 
 class RemoteLearner:
@@ -140,6 +140,7 @@ class RemoteLearner:
         self.rss_bytes = rss_bytes
         self.peak_rss = 0
         self.last_seconds = 0.0
+        self.last_ticks = 0
         self.last_digest: str | None = None
 
     def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> dict[str, np.ndarray]:
@@ -174,7 +175,8 @@ class RemoteLearner:
             self.close()
             raise CandidateFailure(f"learner process used {self.peak_rss / 2**30:.2f} GiB of memory, above the "
                                    f"{self.rss_bytes / 2**30:.0f} GiB limit")
-        self.last_seconds = max(cpu_after - cpu_before, 0.0)
+        self.last_ticks = max(cpu_after - cpu_before, 0)  # integer ticks: no float rounding at the limit
+        self.last_seconds = self.last_ticks / TICKS
         self.last_digest = header.get("digest")
         return reply
 

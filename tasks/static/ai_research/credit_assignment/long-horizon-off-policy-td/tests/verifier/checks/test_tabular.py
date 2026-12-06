@@ -4,7 +4,7 @@ Each case is worth half for convergence: for every seed, the relative error
 stays below the configured threshold at each of the last checkpoints of the
 case's step budget. The other half is the improvement in mean error over the
 checkpoints on the best tuned reference, on the same rule as the accuracy
-check.
+check, and like there it counts only when every stability case passed.
 """
 
 from __future__ import annotations
@@ -21,12 +21,14 @@ def test_tabular(context: VerificationContext) -> CheckResult:
     cases = context.ladder["tabular"]
     runs = run_cases(context, cases)
     threshold = context.scoring.tabular_threshold
+    stability = context.completed.get("stability")
+    stable = stability is not None and stability.status == "passed"
     values, converged, details = [], 0, []
     for case in cases:
         ok = all(r.ok and tail_error(r.metric) < threshold for r in runs[case.id])
         area = mean_finite([r.area() if r.ok else float("inf") for r in runs[case.id]])
         ref = float(context.references[case.id]["best_area"])
-        value = tabular_value(ok, area, ref, context.scoring)
+        value = tabular_value(ok, area, ref, context.scoring, stable)
         converged += ok
         values.append(value)
         details.append({"case": case.id, "params": dict(case.params), "converged": ok,
@@ -37,5 +39,6 @@ def test_tabular(context: VerificationContext) -> CheckResult:
     score = float(np.mean(values)) if values else 0.0
     return CheckResult("tabular", "passed" if score >= 0.5 else "failed",
                        f"{converged}/{len(cases)} tabular cases converged; mean credit {score:.3f} with improvement "
-                       f"over the best reference", {"score": score, "converged": float(converged),
-                                                    "cases": float(len(cases))}, details)
+                       f"over the best reference counted only if stability passed ({'yes' if stable else 'no'})",
+                       {"score": score, "converged": float(converged), "stability_passed": float(stable),
+                        "cases": float(len(cases))}, details)

@@ -175,6 +175,11 @@ def test_scan_accepts_escaped_identifiers() -> None:
     assert scan([("Claims.lean", "import Spec\nunsafe def f : Nat := 0\n")])
 
 
+def test_scan_accepts_escaped_import_names() -> None:
+    assert scan([("Claims.lean", "import \u00abSpec\u00bb\nimport Mathlib.\u00abData\u00bb\n")]) == []
+    assert scan([("Claims.lean", "import \u00abLean\u00bb\n")])
+
+
 def test_scan_blanks_strings_nested_in_interpolation() -> None:
     harmless = 'def note : String := s!"{("unsafe" : String)} and {1 + 1}"\n'
     assert len(code_only(harmless)) == len(harmless)

@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -33,11 +34,12 @@ from credit_lab.types import sparse_dot
 
 from verifier.contracts import CandidateFailure, EvaluationError, VerificationContext
 from verifier.ladder import Case, build
-from verifier.sandbox import THREAD_ENV, RemoteLearner
+from verifier.sandbox import THREAD_ENV, TICKS, RemoteLearner
 
 CHECKPOINTS = 20
 INIT_SECONDS = 60.0
 PROBE_ROWS = 2048
+SNAPSHOT_SECONDS = 60.0  # pickling the learner for a state comparison, before the slack factor
 LINEAR_RTOL = 1e-6
 COPY_IGNORE = shutil.ignore_patterns(".lake", "__pycache__", ".git", ".pytest_cache")
 AUDIT_PATTERNS = ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes", "/app",
@@ -158,7 +160,8 @@ def linearity_gap(remote: RemoteLearner, instance: Instance, q: np.ndarray, seed
     return gap if np.isfinite(gap) else float("inf")
 
 
-def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: float) -> tuple[float, str | None]:
+def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: float,
+               snapshot_seconds: float) -> tuple[float, str | None]:
     """Check that unrelated ``q_values`` calls leave the learner unchanged.
 
     Takes a digest of the pickled learner, makes ``q_values`` calls on scaled
@@ -169,7 +172,7 @@ def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: fl
     equal, or ``None``.
     """
     feats = instance.features
-    first = remote.snapshot(seconds)
+    first = remote.snapshot(snapshot_seconds)
     before = remote.q_all(feats.index.shape[:2], seconds)
     rng = np.random.default_rng(seed)
     mismatch = 0.0
@@ -182,7 +185,7 @@ def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: fl
     single = remote.q_values(feats.index[row], feats.value[row], seconds)
     mismatch = max(mismatch, float(np.max(np.abs(single - before[row]), initial=0.0)))
     after = remote.q_all(feats.index.shape[:2], seconds)
-    second = remote.snapshot(seconds)
+    second = remote.snapshot(snapshot_seconds)
     gap = float(np.max(np.abs(after - before), initial=0.0))
     mismatch /= 1.0 + float(np.max(np.abs(before), initial=0.0))
     problem = None
@@ -378,12 +381,9 @@ def changed_originals(copy: Path, trusted: Path, patterns: Sequence[str], *, rec
     Lists, relative to ``copy``, every file that was edited, added, removed,
     or replaced by a symbolic link or other non-regular file, searching
     subdirectories when ``recursive``. Links are never followed. An absent
-    ``copy`` directory lists nothing: grading always uses the trusted copy,
-    and local fixtures have no workspace library. A ``copy`` that is itself
-    a link counts as every file removed.
+    ``copy`` directory, or one that is itself a link, counts as every file
+    removed.
     """
-    if not copy.exists() and not copy.is_symlink():
-        return []
 
     def digests(root: Path) -> dict[str, str]:
         out = {}
@@ -502,6 +502,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     limits = context.limits
     slack = limits.slack * speed_factor(context)
     call_seconds = limits.min_call_seconds * slack
+    snapshot_seconds = SNAPSHOT_SECONDS * slack
     truth = exact.evaluation_truth(instance) if case.mode == "evaluation" else None
     returns = None
     if case.mode == "control":
@@ -523,9 +524,9 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
             try:
                 remote.init(env_spec(instance, seed), case.mode, feats, INIT_SECONDS * slack)
                 if purity:  # q_values must leave the learner unchanged before the first update too
-                    before = remote.snapshot(call_seconds)
+                    before = remote.snapshot(snapshot_seconds)
                     q = remote.q_all((S, A), call_seconds)
-                    after = remote.snapshot(call_seconds)
+                    after = remote.snapshot(snapshot_seconds)
                     if before is None or after is None:
                         pure_problem = ("the learner could not be pickled, so its state could not be compared "
                                         "around q_values calls")
@@ -546,7 +547,18 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     elapsed = remote.update(batch, behavior, target, limit)
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
+                    # With purity on, the state is compared around every checkpoint query, the last included.
+                    watched = (purity and pure_problem is None and len(metric_out) < CHECKPOINTS
+                               and steps_done >= marks[len(metric_out)])
+                    before = remote.snapshot(snapshot_seconds) if watched else None
                     q = remote.q_all((S, A), call_seconds)
+                    if watched:
+                        after = remote.snapshot(snapshot_seconds)
+                        if before is None or after is None:
+                            pure_problem = ("the learner could not be pickled, so its state could not be compared "
+                                            "around q_values calls")
+                        elif before != after:
+                            pure_problem = f"q_values changed the learner's state after {steps_done:,} steps"
                     if divergent(q, scale):
                         diverged = True
                         break
@@ -564,7 +576,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                             gap = linearity_gap(remote, instance, q, seed + len(metric_out), call_seconds * 4)
                             lin_gap = gap if lin_gap is None else max(lin_gap, gap)
                         if purity and len(metric_out) == CHECKPOINTS // 2:
-                            pure_gap, problem = purity_gap(remote, instance, seed, call_seconds)
+                            pure_gap, problem = purity_gap(remote, instance, seed, call_seconds, snapshot_seconds)
                             pure_problem = pure_problem or problem
                 final_q = q
             except CandidateFailure as exc:
@@ -594,6 +606,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
 
 
 BENCHMARK_BATCHES = 3
+BENCHMARK_OVERHEAD_TICKS = 1  # the worker decoding the request and encoding the reply
 
 
 def benchmark_instance(salt: int) -> Instance:
@@ -621,6 +634,7 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     seed = salted_seed(context.salt, "benchmark-run")
     rng = np.random.default_rng(seed)
     times: list[float] = []
+    ticks: list[int] = []
     failure, peak = None, 0
     scratch = _scratch(context)
     try:
@@ -633,13 +647,17 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
                         raise RuntimeError("benchmark episodes are not 1,000 steps long")
                     times.append(remote.update(batch, instance.behavior(), instance.target,
                                                max(allowed, limits.min_call_seconds) * slack))
+                    ticks.append(remote.last_ticks)
             except CandidateFailure as exc:
                 failure = str(exc)[-1000:]
             peak = remote.peak_rss
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     slowest = max(times, default=0.0)
-    if failure is None and slowest >= allowed:  # "under" the limit: equal fails
+    # Compared in whole clock ticks, so no float rounding decides a batch at the limit.
+    # One tick is allowed for the worker's own message handling around ``update``.
+    learner_ticks = max(ticks, default=0) - BENCHMARK_OVERHEAD_TICKS
+    if failure is None and learner_ticks >= allowed * TICKS:  # "under" the limit: equal fails
         failure = (f"update took {slowest:.2f}s on a batch of 16 episodes of 1,000 steps with A = 8 and k = 64; "
                    f"the limit on this machine is {published:.2f}s ({limits.benchmark_seconds:g}s on the reference "
                    f"machine, scaled by {factor:.2f} for this machine's speed)")
@@ -671,6 +689,19 @@ def passed_tests(report: Path) -> int:
     return max(total, 0)
 
 
+def _start_tests(cmd: list[str], cwd: Path, env: dict[str, str], identity: dict[str, Any]) -> subprocess.Popen:
+    """Start the pytest process, retrying a failed start; a start that never succeeds is the verifier's fault."""
+    for attempt in range(3):
+        try:
+            return subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, process_group=0, **identity)
+        except OSError as exc:
+            if attempt == 2:
+                raise EvaluationError(f"could not start the unit-test process: {exc}") from exc
+            time.sleep(2.0 * (attempt + 1))
+    raise AssertionError("unreachable")
+
+
 def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     """Run the submitted unit tests in a private copy of the workspace; all must pass and one must pass at least.
 
@@ -687,7 +718,8 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     scratch = _scratch(context, context.sandbox_user)
     copy = scratch / "app"
     report = scratch / f"{secrets.token_hex(8)}.xml"
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1",
+    # The learner environment's bin comes first, so a test that starts ``python`` gets that environment.
+    env = {"PATH": f"{Path(python).parent}:/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1",
            "PYTHONPATH": f"{context.library}:{copy}", **THREAD_ENV}
     identity: dict[str, Any] = {}
     if context.sandbox_user is not None:
@@ -696,7 +728,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     # No address-space cap here: the 4 GiB cap belongs to learner processes, not to the test run.
     prefix = ["prlimit", "--core=0", "--"] if shutil.which("prlimit") else []
     limit = context.limits.unit_test_seconds * speed_factor(context)
-    failure, output, code, passed = None, "", None, 0
+    failure, output, code, passed, report_seen = None, "", None, 0, False
     try:
         shutil.copytree(context.app, copy, symlinks=True, ignore=COPY_IGNORE)
         if context.sandbox_user is not None:
@@ -711,8 +743,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
             program = ("import sys, pytest; sys.path[:0] = [sys.argv[1], sys.argv[2]]; "
                        "sys.exit(pytest.main(sys.argv[3:]))")
             cmd = prefix + pin + [python, "-I", "-B", "-c", program, str(context.library), str(copy), *args]
-            process = subprocess.Popen(cmd, cwd=copy, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, process_group=0, **identity)
+            process = _start_tests(cmd, copy, env, identity)
             try:
                 raw, _ = process.communicate(timeout=limit)
                 code = process.returncode
@@ -726,6 +757,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
                     pass
                 process.wait()
             output = raw.decode("utf-8", "replace")[-4000:]
+            report_seen = report.is_file() and not report.is_symlink()
             passed = passed_tests(report)
     except OSError as exc:
         failure = f"the workspace could not be copied for the unit tests: {type(exc).__name__}"
@@ -737,6 +769,8 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     elif failure is None and code != 0:
         last = output.strip().splitlines()[-1] if output.strip() else ""
         failure = f"unit tests failed (exit {code}): {last}"[:500]
+    elif failure is None and passed < 1 and not report_seen:
+        failure = "pytest wrote no JUnit report; keep pytest's built-in junitxml plugin enabled"
     elif failure is None and passed < 1:
         failure = "no unit test in td_learner passed; every collected test was skipped or deselected"
     return {"failure": failure, "exit_code": code, "passed": passed, "output_tail": output}

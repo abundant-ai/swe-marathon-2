@@ -420,8 +420,9 @@ reward = G × (0.20 S + 0.05 T + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
   passed on every seed.
 - **T (tabular).** Mean over the 5 tabular cases of
   0.5 · 1[every seed below 1% relative error at each of the last 5
-  checkpoints] + 0.5 · v_k, with v_k as in V against the tuned tabular
-  reference.
+  checkpoints] + 0.5 · 1[stability passed on every case] · v_k, with v_k as
+  in V against the tuned tabular reference (the stability factor was added
+  for QA version 5, #18).
 - **V (accuracy).** 1[stability passed on every case] times the mean over ladder cases of
   v_k = clip(log₂(E_B' / max(E, E_B' / 8)) / 3, 0, 1), E_B' = max(E_B, 1e-9),
   with E the mean excess error over the 20 checkpoints averaged over seeds
@@ -1139,3 +1140,52 @@ last five checkpoints"; the selection uses the largest of those five, and the te
   oracle 31, nop 32, and Oddish's automatic QA trials 30 and 33. It carries the version 3 and 4
   QA fixes and the Lean resident-memory watchdog. The local rerun of the oracle on this exact code
   was not done before submission.
+
+### 2026-12-06 — version 5 QA findings and fixes
+
+The version 5 audit reported 25 findings (22 high, 3 low), saved in
+`experiment/oddish/qa-v5/findings.json`. The local oracle on the version 5 code scored 0.2412
+with judges and Lean off: contract passed (benchmark 0.61 s), stability 8/8 fixed cases, tabular
+2/5 converged, accuracy credit 0.002, control 0.250.
+
+| # | Finding | Action |
+| --- | --- | --- |
+| 1 | Instruction names the code reading, per-assessment draws, and the speed gate | Rephrased as requirements ("keep both rules plain in the source", "freshly drawn", speed worth something only alongside item 3) |
+| 2 | One-hot metric called plain relative error despite the floor of 1 | Instruction now says the same floor applies |
+| 3 | Snapshots reuse the 30 s query limit | Snapshots get their own 60 s budget (`SNAPSHOT_SECONDS`), stated in the instruction |
+| 4 | JUnit report written by the tests' own process | Kept. Any report from the tests' process can be forged; the unit-test gate is a hygiene floor and the numerical checks test behaviour. Recorded as a residual risk |
+| 5 | Removing the whole workspace `credit_lab` skipped the preservation check | An absent copy now counts as every file removed; only local `--quick` runs without a workspace library skip it |
+| 6 | Substring test-file sorting | Test code is recognized by pytest names, `conftest.py`, and `tests`/`test` directories (`is_test_file`); the instruction lists the convention |
+| 7 | Replicate aggregation not published | Instruction states mean over seeds, failed seed = no speed improvement, convergence on every seed, control as the mean scaled return |
+| 8 | Worker overhead counted in the benchmark | One clock tick is allowed for the call's message handling (`BENCHMARK_OVERHEAD_TICKS`); stated in the instruction |
+| 9 | Float subtraction of tick counts | CPU use is kept in integer ticks (`group_usage`, `last_ticks`) and compared in ticks |
+| 10 | Reference does not demonstrate everything asked | Kept. The reference shows the task is solvable at the contract and partial credit; its paper states its limits |
+| 11, 20 | Symlinked deliverables and package directories are dropped | Instruction now requires regular files and directories |
+| 12 | A config can disable the `junitxml` plugin | Instruction asks to keep it enabled; a missing report gets its own failure message |
+| 13 | Theory dossier hides γ and sizes of stability cases | Stability lines now show the case's structural parameters (no seeds) |
+| 14 | A pytest launch error counted against the submission | Launch retried three times, then `EvaluationError` |
+| 15 | Advertised ranges wider than the scored cases | Instruction ranges narrowed to the ladder's coverage: γ 0.95–0.999, ε 0.1–0.6, corridor 20–2,000, umbrella 40–1,000, longest chain delay 30–1,000, 150–5,000 states and 3–6 actions |
+| 16 | Figures could be named rather than linked | Report prompt requires links; the reference paper now links every figure |
+| 17 | Purity checked only at the start and midpoint | With purity on, state is compared around every checkpoint query, the last included |
+| 18 | Tabular speed half ignored the stability gate | Gated like V |
+| 19 | Source-rule violations only lower the theory score | Kept: a judge-detected violation zeroes proof–code agreement; a hard gate on a judge's reading risks false positives |
+| 21 | Tests' child `python` resolved to the system interpreter | The learner environment's `bin` comes first on the tests' `PATH` |
+| 22 | Judge model revision not pinned | Kept. The provider response id and rubric digests are recorded |
+| 23 | `passed` can be true with failed judges | Kept: `passed` means contract plus non-empty written work; the reward carries quality |
+| 24 | `import «Spec»` rejected | Import names are read from the source with escapes removed |
+| 25 | Reference progress log records how it was built | Kept. `solution/` is never shown to the solver, and the progress log is a required deliverable |
+
+Checks: `pytest checks/` 88 passed, 2 skipped (Lean end-to-end).
+
+Version 5 trial results (pulled to `experiment/oddish/trial-31` and `trial-32`):
+
+| Trial | Reward | Details |
+| --- | --- | --- |
+| 31 oracle | 0.3067 | contract passed (benchmark 0.93 s); stability 12/16; tabular 0.309; accuracy 0 (stability not passed); control 0.250; formal 1/1 claims verified; theory 0.14; report 0.8125 |
+| 32 nop | 0 | contract failed |
+
+The Lean build works on Oddish for the first time: with the resident-memory watchdog in place of
+the address-space cap, `Claims.linear_bound_from_fixed_point` builds and is listed with standard
+axioms only. Under the #18 fix the oracle's tabular credit falls to its convergence half (0.2),
+because stability did not pass; that lowers the reward by about 0.005.
+

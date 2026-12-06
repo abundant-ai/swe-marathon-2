@@ -38,7 +38,7 @@ def test_deleted_and_linked_originals_count_as_changed(tmp_path: Path) -> None:
     assert changed_originals(copy, trusted, ("*.py",)) == ["b.py"]
     (copy / "b.py").symlink_to(trusted / "b.py")
     assert changed_originals(copy, trusted, ("*.py",)) == ["b.py"]
-    assert changed_originals(tmp_path / "absent", trusted, ("*.py",)) == []
+    assert changed_originals(tmp_path / "absent", trusted, ("*.py",)) == ["a.py", "b.py"]
 
 
 def test_in_package_links_become_files_and_outside_links_are_dropped(tmp_path: Path) -> None:
@@ -79,3 +79,10 @@ def test_files_named_in_the_readme_reach_the_report_judge(tmp_path: Path) -> Non
     paths = {d.path for d in docs}
     assert {"experiments/runs.jsonl", "experiments/tuning.res"} <= paths
     assert any("blob.bin" in note for note in notes)
+
+
+def test_test_files_are_recognized_by_structure() -> None:
+    from verifier.judging.evidence import is_test_file
+    assert is_test_file("td_learner/tests/support.py")
+    assert is_test_file("td_learner/test_rule.py") and is_test_file("td_learner/conftest.py")
+    assert not is_test_file("td_learner/contest.py") and not is_test_file("td_learner/latest.py")

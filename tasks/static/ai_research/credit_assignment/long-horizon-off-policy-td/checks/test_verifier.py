@@ -86,6 +86,8 @@ def test_tabular_value_needs_convergence_and_improvement() -> None:
     assert tabular_value(True, 0.1, 0.1, SCORING) == pytest.approx(0.5)
     assert tabular_value(True, 0.1 / 8, 0.1, SCORING) == pytest.approx(1.0)
     assert tabular_value(False, 0.1 / 8, 0.1, SCORING) == pytest.approx(0.5)
+    assert tabular_value(True, 0.1 / 8, 0.1, SCORING, stable=False) == pytest.approx(0.5)
+    assert tabular_value(False, 0.1 / 8, 0.1, SCORING, stable=False) == 0.0
 
 
 def test_stability_and_control_rules() -> None:

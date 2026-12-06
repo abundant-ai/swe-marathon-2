@@ -43,9 +43,9 @@ Score each criterion 0, 1, or 2.
   experiments README and the script code you can read actually computes it
   (the learners, instances, budgets, and statistics it reports), with result
   files or figures that match the paper's numbers, and the paper's figures
-  are files under `report/figures` that the paper links or names; 1 if only
-  some results are covered this way, figures are described but not present
-  under `report/figures`, or the code is shown but does not produce what the
+  are files under `report/figures` that the paper links; 1 if only
+  some results are covered this way, figures are named but not linked or not
+  present under `report/figures`, or the code is shown but does not produce what the
   paper reports; 0 if there is no usable mapping or the scripts cannot
   produce the results. A file name or size alone is not evidence that a
   script works. Check that the figures show what their captions and the text

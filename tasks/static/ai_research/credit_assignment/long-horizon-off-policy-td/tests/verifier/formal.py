@@ -248,7 +248,10 @@ def scan(sources: list[tuple[str, str]]) -> list[str]:
         stripped = code_only(text)
         for match in FORBIDDEN.finditer(stripped):
             problems.append(f"{path}: forbidden construct {match.group(0).strip()!r}")
-        for module in IMPORT.findall(stripped):
+        for match in IMPORT.finditer(stripped):
+            # code_only keeps offsets, so the name is read from the source, where an escaped
+            # component such as «Spec» still names its module.
+            module = text[match.start(1):match.end(1)].replace("\u00ab", "").replace("\u00bb", "")
             if not (module in ("Spec", "Mathlib", "Claims") or module.startswith(("Mathlib.", "Claims."))):
                 problems.append(f"{path}: import {module} is not allowed")
     return problems

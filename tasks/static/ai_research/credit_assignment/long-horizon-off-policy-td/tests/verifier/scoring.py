@@ -88,9 +88,13 @@ def control_value(candidate: float, reference: float, config: ScoringConfig) -> 
     return 0.5 * float(parity) + 0.5 * min(1.0, max(0.0, gain))
 
 
-def tabular_value(converged: bool, candidate_area: float, reference_area: float, config: ScoringConfig) -> float:
-    """Credit for one tabular case: half for the convergence threshold, half for improvement."""
-    return 0.5 * float(converged) + 0.5 * accuracy_value(candidate_area, reference_area, config)
+def tabular_value(converged: bool, candidate_area: float, reference_area: float, config: ScoringConfig,
+                  stable: bool = True) -> float:
+    """Credit for one tabular case: half for the convergence threshold, half for improvement.
+
+    The improvement half counts only when ``stable``: every stability case passed.
+    """
+    return 0.5 * float(converged) + 0.5 * float(stable) * accuracy_value(candidate_area, reference_area, config)
 
 
 def combine(components: Mapping[str, float], gate: bool, config: ScoringConfig) -> float:

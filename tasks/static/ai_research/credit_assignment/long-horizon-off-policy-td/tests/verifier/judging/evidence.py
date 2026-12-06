@@ -7,6 +7,7 @@ checked against exactly the text built here.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import codecs
@@ -173,10 +174,19 @@ def _python_files(app: Path, package: str) -> list[str]:
     return [f for f in files if _safe_file(app, f) is not None]
 
 
+def is_test_file(relative: str) -> bool:
+    """Whether a learner file is test code: pytest's default file names, ``conftest.py``,
+    or anything under a ``tests`` or ``test`` directory."""
+    path = Path(relative)
+    name = path.name
+    return (fnmatch.fnmatch(name, "test_*.py") or fnmatch.fnmatch(name, "*_test.py") or name == "conftest.py"
+            or any(part in ("tests", "test") for part in path.parts[:-1]))
+
+
 def code_documents(app: Path, cap: int = CODE_CHARS) -> tuple[list[Document], list[str]]:
     """The learner package's Python files, non-test modules first, within a shared cap."""
     files = _python_files(app, "td_learner")
-    files.sort(key=lambda f: ("test" in Path(f).name, f))
+    files.sort(key=lambda f: (is_test_file(f), f))
     docs, notes, budget = [], [], cap
     for relative in files:
         if budget <= 0:
@@ -312,7 +322,11 @@ def measurements(completed: Mapping[str, CheckResult]) -> str:
                            f"fixed budget of steps, not by itself evidence against convergence in the limit")
             family = case["case"].split("-")[-1] if not case["case"].startswith("adversarial") else \
                 "random_counterexample (fresh)"
-            lines.append(f"  - {family}: {outcome}")
+            # Structural parameters let a judge decide whether a theorem's assumptions cover the case;
+            # seeds stay private.
+            shown = ", ".join(f"{k} = {v:g}" if isinstance(v, (int, float)) else f"{k} = {v}"
+                              for k, v in sorted(case.get("params", {}).items()) if "seed" not in k)
+            lines.append(f"  - {family}" + (f" ({shown})" if shown else "") + f": {outcome}")
     tabular = completed.get("tabular")
     if tabular is not None:
         lines.append(f"One-hot (tabular) instances: {tabular.explanation}.")

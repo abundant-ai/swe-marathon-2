@@ -161,8 +161,8 @@ The chosen settings are in `experiments/results/summary.json`. GQ and emphatic T
 d = 2,000, and LSTD above d = 4,096 ("—"), because their dense updates take too long there.
 
 **Accuracy.** Mean excess error over the 20 checkpoints, mean ± 95% t-interval half-width over 5
-seeds. "div." means at least one seed diverged. Learning curves for each instance are in
-`report/figures/evaluation-NN.svg`, showing ours and the three best references.
+seeds. "div." means at least one seed diverged. Learning curves for each instance, showing ours and the three best references, are in
+the figures for instances [00](figures/evaluation-00.svg), [01](figures/evaluation-01.svg), [02](figures/evaluation-02.svg), [03](figures/evaluation-03.svg), [04](figures/evaluation-04.svg), [05](figures/evaluation-05.svg), [06](figures/evaluation-06.svg), [07](figures/evaluation-07.svg), [08](figures/evaluation-08.svg), [09](figures/evaluation-09.svg), [10](figures/evaluation-10.svg), [11](figures/evaluation-11.svg), [12](figures/evaluation-12.svg).
 
 | instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -225,7 +225,8 @@ holds, but C is 2.7–5.5, so it is loose. On 10 and 12 the fixed point itself i
 which is all Theorem 2 promises without β < 1.
 
 **Control.** Normalized final greedy return (uniform 0, optimal 1), 5 seeds, 100,000 steps;
-curves in `report/figures/control-NN.svg`.
+curves for instances [00](figures/control-00.svg), [05](figures/control-05.svg), and
+[07](figures/control-07.svg).
 
 | instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -240,7 +241,7 @@ learner.
 
 **Ablations.** The same table format on the least-squares instances. λ is the trace parameter;
 "TDC only" forces the gradient regime; "fixed eta" keeps η = 10⁻⁸ for every solve; "K=1" uses one
-refinement. `report/figures/ablations.svg` shows the geometric mean of the ratio
+refinement. [The ablation figure](figures/ablations.svg) shows the geometric mean of the ratio
 (error + 0.001)/(ours + 0.001) over instances.
 
 | instance | ours | lam=0 | lam=0.5 | lam=0.95 | TDC only | fixed eta | K=1 |
