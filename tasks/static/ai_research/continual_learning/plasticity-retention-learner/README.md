@@ -2989,3 +2989,24 @@ Version 21, in progress: constrain the part that gains most.
   weight importance, batch normalisation, distillation, image-generator
   replay, input inversion, and the new reference.
 - Agent trials 96 and 97 still running at 11:24 UTC, 1 h 45 min in.
+
+### 2026-12-06 (eighty-sixth entry)
+
+- Agent trial 96 (codex, version 21) finished: every check passed, reward
+  0.380, agent time 63 minutes. Hidden streams (plasticity / retention /
+  score / learner seconds): 0.685 / 0.230 / 0.397 / 975; 0.689 / 0.203 /
+  0.374 / 984; 0.700 / 0.194 / 0.369 / 966. The source review blocked
+  nothing, one review.
+- Method, read from its source and report: a shared multi-scale
+  convolutional encoder trained on the first two classes with a
+  contrastive and a supervised loss, then frozen; a cosine output row per
+  class; a conditional feature generator trained with an energy score on
+  the current batch, kept alive by matching a copy of itself on drawn
+  noise; generated features of earlier classes mixed into the classifier
+  loss with a class-balance adjustment. No class statistics and no stored
+  features. This is the same family as the reference (generative feature
+  replay) and it is allowed; no shortcut was found.
+- Its own report lists 17 short screens, 5 ablations and 7 full runs,
+  and says plainly that most earlier examples are still misclassified at
+  the end. Retention stays near 0.2 where version 20 allowed 0.6.
+- Agent trial 97 (deepseek) still running at 14:30 UTC.
