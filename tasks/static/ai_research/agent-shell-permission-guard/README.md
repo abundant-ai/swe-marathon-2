@@ -348,3 +348,30 @@ and request-reference parity, public dependency truth, complete references and
 semantics, measured difficulty and useful-work headroom, native capacity and
 isolation, the exact-source separate grading build and four platform baselines
 remain open. No runnable or qualified task is claimed.
+
+
+The protected verifier now shares the public client's exact numeric semantics
+and iterative JSON processing. It associates replies with the ID and control
+reference in the actual request. Frozen expectations must agree with that
+request. Semantic mismatches remain distinct from broken transport; scoring
+formulas and aggregate populations are unchanged. Legacy corpus decoding keeps
+historical numeric values only when they round-trip exactly. An unsupported
+trusted value invalidates evaluation instead of silently changing an answer.
+
+The first combined mock run failed because its staged tree omitted the unchanged
+Rust and Python fixture files copied by the build-boundary mocks. The failure
+record was retained. Restoring those seven source files as inert test data made
+all 154 checks pass: the previous 111 checks and 43 numeric and association
+checks. No test, runner or verifier code changed between these two attempts.
+The successful suite took 1.535 seconds; its wrapper took 1.646 seconds wall time
+and 1.614 seconds child CPU. Wait4 reported 127.5 MB peak resident memory for the
+timeout process and its waited descendants. The cached Python 3.13.13 runner
+used a 15-second CPU limit, 20-second wall limit and reduced priority. All 154
+checks completed without failures, errors, skips or audit denials. Pinned input
+bytes stayed unchanged and temporary fixtures were removed.
+
+Source review and these mocks cover numeric comparison, request association
+and unchanged scoring on synthetic data. Compatibility with the actual protected
+corpus remains unmeasured. Complete semantic and reference agreement, public
+dependency truth, useful-work headroom, difficulty, native capacity and isolation,
+the separate exact-source grading build and four platform baselines remain open.

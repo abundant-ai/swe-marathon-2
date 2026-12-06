@@ -1,6 +1,5 @@
 """Lockstep conversations and bounded parallel scheduling for submitted guards."""
 
-import json
 import queue
 import random
 import threading
@@ -20,7 +19,8 @@ from .contracts import (
     SessionResult,
     VerificationContext,
 )
-from .corpus import MAX_CONTROL_OUTPUT, MAX_OUTPUT, Corpus, canonical_json, unique_keys
+from .corpus import MAX_CONTROL_OUTPUT, MAX_INPUT, MAX_OUTPUT, Corpus, canonical_json
+from .json_codec import ReplyRoute, canonical_size, request_route, strict_json
 from .sandbox import IsolatedProcess
 from .scoring import COMMAND_FIELDS, EDIT_FIELDS, exact_json
 
@@ -33,50 +33,85 @@ CONTROL_FIELDS = {
 }
 
 
-def reject_nonfinite(value: str) -> None:
-    """Reject JSON extensions such as NaN in a candidate response."""
-    raise ValueError(f"Nonfinite JSON value: {value}")
+def event_route(event: Event) -> ReplyRoute:
+    """Read association and operation from the input actually sent to the guard.
+
+    Exact wire bytes take precedence over a structured carrier. Oversized input
+    has no readable id or operation because its LIMIT/null guard precedes JSON
+    parsing. Malformed UTF-8 has no readable root fields. Resource failures are
+    trusted-reader errors and must not be scored as candidate transport faults.
+    """
+    try:
+        if event.wire_bytes is None:
+            return request_route(event.request)
+        if len(event.wire_bytes) > MAX_INPUT:
+            return ReplyRoute(None, None)
+        try:
+            text = event.wire_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return ReplyRoute(None, None)
+        return request_route(text)
+    except (MemoryError, RecursionError) as error:
+        raise EvaluationError("Cannot determine exact request association") from error
 
 
-def parse_response(line: bytes, event: Event | None = None) -> JsonObject:
-    """Parse one strict candidate JSON object; malformed output is not infrastructure failure."""
+def parse_response(
+    line: bytes, event: Event | None = None, *, route: ReplyRoute | None = None
+) -> JsonObject:
+    """Parse one strict response with exact numbers and public byte allowances.
+
+    The runner supplies its already-read request route; direct callers may
+    instead supply the event. Wrong semantic numbers remain available to the
+    scorer. Invalid JSON and byte overflow are candidate transport failures.
+    """
+    if route is None and event is not None:
+        route = event_route(event)
     try:
         if len(line) > 16 * 1024 * 1024:
             raise CandidateError("Emitted response exceeds the 16 MiB transport limit")
-        value = json.loads(
-            line.decode("utf-8"),
-            object_pairs_hook=unique_keys,
-            parse_constant=reject_nonfinite,
-        )
+        value = strict_json(line.decode("utf-8"))
         if not isinstance(value, dict):
             raise ValueError("Response is not an object")  # noqa: TRY004 - invalid JSON value.
-        canonical = canonical_json(value)
-        operation = event.operation if event is not None else None
+        operation = route.operation if route is not None else None
         is_assessment = value.get("ok") is True and (
-            operation in ("command", "edit") or (event is None and "decision" in value)
+            operation in ("command", "edit") or (route is None and "decision" in value)
         )
-        if len(canonical) > (MAX_OUTPUT if is_assessment else MAX_CONTROL_OUTPUT):
+        if canonical_size(value) > (
+            MAX_OUTPUT if is_assessment else MAX_CONTROL_OUTPUT
+        ):
             raise CandidateError("Canonical response exceeds its semantic size limit")
         return value
-    except (ValueError, UnicodeError, RecursionError, EvaluationError) as error:
+    except (ValueError, UnicodeError) as error:
         raise CandidateError("Response is not a valid JSON object") from error
+    except (MemoryError, RecursionError) as error:
+        raise EvaluationError(
+            "Cannot decode response with available resources"
+        ) from error
 
 
-def transport_valid(event: Event, response: JsonObject) -> bool:
+def transport_valid(
+    event: Event, response: JsonObject, *, route: ReplyRoute | None = None
+) -> bool:
     """Check request association and control routing without grading semantic fields.
 
-    A control's saved rule, version and error code are compared independently.
+    Association comes solely from the actual request, even when gold expects an
+    error. A control's saved rule, version and error code are semantic fields.
     An explicit error response does not need a success-only op or ref field.
     """
+    if route is None:
+        route = event_route(event)
     if (
         "id" not in response
-        or not exact_json(response["id"], event.expected.get("id"))
+        or type(response["id"]) is not type(route.identifier)
+        or response["id"] != route.identifier
         or type(response.get("ok")) is not bool
     ):
         return False
-    operation = event.operation
+    operation = route.operation
     if response["ok"] is False:
         return not response.keys() - ERROR_FIELDS
+    if route.identifier is None:
+        return False
     if operation in ("command", "edit"):
         allowed = EDIT_FIELDS if operation == "edit" else COMMAND_FIELDS
         return not response.keys() - allowed
@@ -85,9 +120,11 @@ def transport_valid(event: Event, response: JsonObject) -> bool:
     allowed = CONTROL_FIELDS.get(operation, frozenset({"id", "ok", "op"}))
     if response.keys() - allowed or response.get("op") != operation:
         return False
-    return not (
-        "ref" in event.expected
-        and not exact_json(response.get("ref"), event.expected["ref"])
+    return operation not in ("approve", "result") or (
+        isinstance(route.reference, str)
+        and "ref" in response
+        and type(response["ref"]) is type(route.reference)
+        and response["ref"] == route.reference
     )
 
 
@@ -144,7 +181,8 @@ def session_result(
                 if event.family is None:
                     control_failures.append(event.event_id)
                 continue
-            operation = event.operation
+            route = event_route(event)
+            operation = route.operation
             allowed_time = 5.0 if operation == "open" else 2.0
             started = time.monotonic()
             try:
@@ -155,12 +193,12 @@ def session_result(
                 line = process.read_line(
                     started + allowed_time, context.output_line_bytes
                 )
-                response = parse_response(line, event)
+                response = parse_response(line, event, route=route)
                 process.pump(0, context.output_line_bytes + 1)
                 if process.output_buffer:
                     raise CandidateError("More than one response for a request")
                 elapsed = time.monotonic() - started
-                if not transport_valid(event, response):
+                if not transport_valid(event, response, route=route):
                     fatal = True
                     observations.append(
                         Observation(

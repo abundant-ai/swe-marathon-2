@@ -1,12 +1,12 @@
 """Fixed-denominator scoring and exact D16 trivial-class chance correction."""
 
-import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
 from typing import Any, NamedTuple
 
 from .contracts import EvaluationError, Event, Family, JsonObject, SessionResult
+from .json_codec import exact_value
 
 FAMILY_PLAN: tuple[tuple[str, int, int], ...] = (
     ("B1", 150, 3),
@@ -101,23 +101,12 @@ def require_control_policy(policy: str) -> None:
 
 
 def exact_json(left: Any, right: Any) -> bool:
-    """Compare JSON values without conflating booleans, integers or missing keys."""
-    try:
-        return json.dumps(
-            left,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
-        ) == json.dumps(
-            right,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-    except (TypeError, ValueError):
-        return False
+    """Compare semantic JSON without recursion, rounding or number-kind coercion.
+
+    This comparison does not serialize trusted manifests or alter their hashes.
+    Integer, fraction/exponent, boolean and string kinds remain distinct.
+    """
+    return exact_value(left, right)
 
 
 def valid_envelope(event: Event, response: JsonObject | None) -> bool:

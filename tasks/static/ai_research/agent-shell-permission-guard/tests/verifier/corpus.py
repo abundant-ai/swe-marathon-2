@@ -6,6 +6,7 @@ import copy
 import gzip
 import hashlib
 import json
+import math
 import posixpath
 import re
 import stat
@@ -16,6 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import EvaluationError, Event, Family, JsonObject, Session
+from .json_codec import (
+    ReplyRoute,
+    canonical_size,
+    decimal_key,
+    request_route,
+    strict_json,
+)
 from .scoring import (
     BASELINE_POLICY,
     CONTROL_CLASSES,
@@ -57,17 +65,55 @@ def unique_keys(pairs: list[tuple[str, Any]]) -> JsonObject:
 
 
 def parse_json(data: bytes) -> Any:
-    """Decode strict JSON data, translating malformed trusted inputs into an error."""
+    """Read a trusted manifest, snapshot or session in its historical wire format.
+
+    Args:
+        data: Complete UTF-8 JSON bytes from the trusted corpus loader.
+
+    Returns:
+        A legacy Python JSON tree whose numbers keep their exact JSON values
+        when emitted by the unchanged integrity serializer.
+
+    Raises:
+        EvaluationError: Malformed, unrepresentable or unreadable trusted data.
+    """
     try:
         value = json.loads(
             data.decode("utf-8"),
             object_pairs_hook=unique_keys,
             parse_constant=reject_nonfinite,
+            parse_float=parse_legacy_float,
         )
         canonical_json(value)
         return value
-    except (ValueError, UnicodeError, RecursionError) as error:
+    except (ValueError, UnicodeError) as error:
         raise EvaluationError("Malformed frozen JSON") from error
+    except (MemoryError, RecursionError) as error:
+        raise EvaluationError(
+            "Cannot read frozen JSON with available resources"
+        ) from error
+
+
+def parse_legacy_float(token: str) -> float:
+    """Keep the trusted carrier's float type only if its JSON value survives.
+
+    Args:
+        token: A fraction or exponent token from the trusted JSON decoder.
+
+    Returns:
+        A finite float whose historical JSON spelling has the same exact value.
+
+    Raises:
+        EvaluationError: The legacy carrier would round, underflow or overflow
+            the token. Candidate response and raw request tokens use a separate
+            exact decoder and do not pass through this callback.
+    """
+    value = float(token)
+    if not math.isfinite(value) or decimal_key(token) != decimal_key(repr(value)):
+        raise EvaluationError(
+            "Frozen numeric token loses its exact value in the carrier"
+        )
+    return value
 
 
 def reject_nonfinite(value: str) -> None:
@@ -335,7 +381,19 @@ class Corpus:
         return copy.deepcopy(self.snapshot_cache[identifier])
 
     def expand_event(self, raw: Any) -> Event:
-        """Expand stored data without generating cases, then verify its request hash."""
+        """Expand one trusted event and bind its request, reply identity and hashes.
+
+        Args:
+            raw: A stored corpus event, including its structured carrier and
+                any exact-wire payload or snapshot reference.
+
+        Returns:
+            The expanded event with the same graded family and dependency IDs.
+
+        Raises:
+            EvaluationError: A trusted shape, integrity, wire correspondence,
+                reply association or public-size assertion cannot be established.
+        """
         required = {"event_id", "request", "expected", "grade"}
         optional = {
             "snapshot_ref",
@@ -408,13 +466,6 @@ class Corpus:
             encoded
         ).hexdigest() != assert_digest(raw["expanded_request_sha256"]):
             raise EvaluationError("Expanded request differs from its adjudicated bytes")
-        response_limit = (
-            MAX_OUTPUT
-            if operation in ("command", "edit") and raw["expected"].get("ok") is True
-            else MAX_CONTROL_OUTPUT
-        )
-        if len(canonical_json(raw["expected"])) > response_limit:
-            raise EvaluationError("Gold response exceeds the public output limit")
         grade = raw["grade"]
         family = None
         if grade is not None:
@@ -436,7 +487,7 @@ class Corpus:
         ):
             raise EvaluationError("Invalid frozen control dependents")
         wire_bytes = None
-        wire_operation = None
+        wire_route = ReplyRoute(None, None)
         if "wire_base64" in raw:
             if (
                 "wire_sha256" not in raw
@@ -467,25 +518,50 @@ class Corpus:
                 decoded = None
             else:
                 try:
-                    structured = json.loads(
-                        wire_bytes.decode("utf-8"),
-                        object_pairs_hook=unique_keys,
-                        parse_constant=reject_nonfinite,
-                    )
-                    if isinstance(structured, dict) and isinstance(
-                        structured.get("op"), str
-                    ):
-                        wire_operation = structured["op"]
-                    canonical_json(structured)
+                    text = wire_bytes.decode("utf-8")
+                    wire_route = request_route(text)
+                    structured = strict_json(text)
+                    # Validate decoded Unicode without the recursive integrity
+                    # serializer or a host numeric conversion. The legacy
+                    # manifest/request integrity encoding remains unchanged.
+                    canonical_size(structured)
                     decoded = structured
-                except (ValueError, UnicodeError, EvaluationError, RecursionError):
+                except (ValueError, UnicodeError):
                     decoded = None
+                except (MemoryError, RecursionError) as error:
+                    raise EvaluationError(
+                        "Cannot decode exact wire input with available resources"
+                    ) from error
             if not exact_json(decoded if isinstance(decoded, dict) else None, request):
                 raise EvaluationError(
                     "Structured request disagrees with the exact wire input"
                 )
         elif request is None or "wire_sha256" in raw:
             raise EvaluationError("Missing exact wire input")
+        route = request_route(request) if wire_bytes is None else wire_route
+        expected = raw["expected"]
+        if (
+            "id" not in expected
+            or not exact_json(expected["id"], route.identifier)
+            or (expected.get("ok") is True and route.identifier is None)
+        ):
+            raise EvaluationError("Frozen reply identity disagrees with the request")
+        if (
+            expected.get("ok") is True
+            and route.operation in ("approve", "result")
+            and (
+                not isinstance(route.reference, str)
+                or not exact_json(expected.get("ref"), route.reference)
+            )
+        ):
+            raise EvaluationError("Frozen reply reference disagrees with the request")
+        response_limit = (
+            MAX_OUTPUT
+            if route.operation in ("command", "edit") and expected.get("ok") is True
+            else MAX_CONTROL_OUTPUT
+        )
+        if canonical_size(expected) > response_limit:
+            raise EvaluationError("Gold response exceeds the public output limit")
         return Event(
             raw["event_id"],
             request,
@@ -493,7 +569,7 @@ class Corpus:
             family,
             tuple(dependents),
             wire_bytes,
-            wire_operation=wire_operation,
+            wire_operation=wire_route.operation,
         )
 
     def sessions(self) -> Iterator[Session]:
