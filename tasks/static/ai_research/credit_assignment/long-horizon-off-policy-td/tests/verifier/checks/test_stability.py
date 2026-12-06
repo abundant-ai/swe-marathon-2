@@ -2,10 +2,11 @@
 
 Runs the fixed counterexample cases from the ladder and a fresh set of
 random counterexamples drawn for this evaluation. A case passes when every
-seed stays finite and, over the last checkpoints, stays within a factor of
-the best tuned non-divergent reference's error on that case. Fresh cases are
-compared with off-policy LSTD(λ) run here on the same data budget, its λ
-chosen on a separate selection seed.
+seed stays finite and, at each of the last checkpoints, stays within a factor
+of the best tuned non-divergent reference's error at the same checkpoint
+(the reference's worst seed there). Fresh cases are compared with off-policy
+LSTD(λ) run here on the same data budget, its λ chosen on a separate
+selection seed.
 """
 
 from __future__ import annotations
@@ -18,21 +19,24 @@ from credit_lab.runner import run as reference_run
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.ladder import Case, adversarial_cases, build, salted_seed
 from verifier.runs import parallel, run_cases
-from verifier.scoring import stability_pass, tail_error
+from verifier.scoring import pointwise_worst, stability_pass, tail_error
 
 LIVE_LAMBDAS = (0.5, 0.9)
 
 
-def _tail(case: Case, lam: float, seed: int) -> float:
+def _curve(case: Case, lam: float, seed: int) -> list[float]:
     result = reference_run(build(case), reference("lstd", lam=lam), "evaluation", case.budget, seed)
-    return math.inf if result.diverged else tail_error(result.metric)
+    return [math.inf] * len(result.metric) if result.diverged else [float(m) for m in result.metric]
 
 
-def live_reference(case: Case, salt: int) -> float:
-    """Tuned LSTD(λ) tail on a fresh case: λ picked on a selection seed, then run on the case's seeds."""
+def live_reference(case: Case, salt: int) -> list[float]:
+    """Tuned LSTD(λ) on a fresh case: λ picked on a selection seed by its tail, then run on the case's seeds.
+
+    Returns the pointwise worst seed over the last checkpoints.
+    """
     selection = salted_seed(salt, f"{case.id}-selection")
-    lam = min(LIVE_LAMBDAS, key=lambda value: _tail(case, value, selection))
-    return max(_tail(case, lam, seed) for seed in case.seeds)
+    lam = min(LIVE_LAMBDAS, key=lambda value: tail_error(_curve(case, value, selection)))
+    return pointwise_worst([_curve(case, lam, seed) for seed in case.seeds])
 
 
 def test_stability(context: VerificationContext) -> CheckResult:
@@ -43,15 +47,17 @@ def test_stability(context: VerificationContext) -> CheckResult:
                               config.adversarial_budget, 1)
     runs = run_cases(context, (*fixed, *fresh))
     live = parallel(context, [lambda c=c: live_reference(c, context.salt) for c in fresh])
-    reference_tail = {c.id: float(context.references[c.id]["stable_tail"]) for c in fixed}
+    reference_tail = {c.id: [float(v) for v in context.references[c.id]["stable_curve"]] for c in fixed}
     reference_tail.update({c.id: value for c, value in zip(fresh, live, strict=True)})
     passed, details = 0, []
     for case in (*fixed, *fresh):
         ref = reference_tail[case.id]
-        ok = all(run.failure is None and not run.diverged and stability_pass(tail_error(run.metric), ref, config)
+        ok = all(run.failure is None and not run.diverged and stability_pass(run.metric, ref, config)
                  for run in runs[case.id])
         passed += ok
+        allowed = [config.stability_factor * v + config.stability_floor for v in ref]
         details.append({"case": case.id, "params": dict(case.params), "passed": ok, "reference_tail": ref,
+                        "allowed_tail": allowed,
                         "runs": [{**r.record(), "tail": tail_error(r.metric)} for r in runs[case.id]]})
     total = len(fixed) + len(fresh)
     score = passed / total if total else 0.0

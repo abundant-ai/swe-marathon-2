@@ -314,12 +314,19 @@ agent could use is present. It sets a 4 GiB address-space limit on itself before
 scrubbed environment, and an unguessable private scratch directory under a root-owned `0711`
 parent. The worker gets the feature map once and then batches as state indices; it expands them
 into `Episode` objects. Messages are length-prefixed `.npz` archives read with
-`allow_pickle=False`. Every reply header carries the worker's peak resident memory, and update
-replies carry the time spent inside `learner.update`, measured in the worker. A peak above 2 GiB
-fails the run. Every call has a time limit: `update` gets 0.3125 s per thousand transitions times a
-slack of 3, and at least 10 s; other calls get 10 s. A crash, time-out, malformed reply header,
-wrong shape or dtype, or non-finite reply ends the run as a candidate failure, never as an
-evaluation error.
+`allow_pickle=False`. The worker reports nothing about its own resource use: after every call
+the verifier reads the process group's CPU time (utime + stime + children) and summed `VmHWM`
+from `/proc`. A peak above 2 GiB fails the run. The worker imports `td_learner` from a root-owned,
+read-only copy at an unguessable path (symbolic links dropped), and `test.sh` makes `/app`
+root-only, so the learner cannot read the rest of the workspace. The worker checks return types
+before replying: `update` must return `None` and `q_values` a float array. Every call has a time
+limit: `update` gets 0.3125 s per thousand transitions times a slack of 3, and at least 30 s;
+construction 180 s; other calls 30 s. Every limit, the benchmark's included, is multiplied by a
+machine speed factor: the verifier times tree-backup from `credit_lab` on one benchmark-shaped
+batch (fastest of three, CPU time, one core) and divides by `reference_workload_seconds` = 0.25 s,
+measured on the authoring machine; the factor is at least 1. A crash, time-out, malformed reply
+header, wrong shape or dtype, or non-finite reply ends the run as a candidate failure, never as
+an evaluation error.
 
 The Lean build runs as a second unprivileged user, `leanbuild`, distinct from the learner's user.
 The trusted template files are root-owned and read-only; only `.lake` is writable. Leftover
@@ -329,18 +336,25 @@ The trusted template files are root-owned and read-only; only `.lake` is writabl
 
 | Check | Prerequisite | Cases | What it asserts | Score |
 | --- | --- | --- | --- | --- |
-| `contract` (mandatory) | — | A timing benchmark; the unit tests; 4 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` under 5 s × 1.5 on one core. Unit tests: `pytest /app/td_learner` as `nobody` on one core within 15 minutes collects at least one test and passes. Runs: no failures, time-outs, or peak memory above 2 GiB; θ recovered from unit probes reproduces every reported value and 64 random feature combinations to 1e-6 relative at the midpoint and end; extra `q_values` calls change nothing (exact); the two runs agree to 1e-9 at every checkpoint | gate G |
-| `stability` | contract | 8 fixed counterexamples (Baird ×2, two-state ×2, Kolter ×2, random ×2), 2 seeds each, 60,000 steps; plus 8 fresh random counterexamples drawn from a per-evaluation salt | Every seed non-divergent and its largest excess error over the last 5 checkpoints ≤ 2 × the best tuned non-divergent reference's + 1e-3. Fresh cases compare with LSTD(λ), λ ∈ {0.5, 0.9} chosen on a salted selection seed, run in the verifier on the same budget | fraction of cases passed |
-| `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Largest relative error over the last 5 checkpoints < 0.01 on every seed | fraction passed |
-| `accuracy` | contract | 18 cases, tiers 1–3 (six each), four families × tile/random/aliased features, 2 seeds; 100k/200k/400k steps | Mean excess error over the 20 checkpoints, mean over seeds, vs. the best tuned reference | mean v_k × S |
-| `control` | contract | 4 cases (key_door one-hot and tile, discount_chain, sparse_random), 2 seeds, 150,000 steps | Final greedy return normalized to uniform = 0, optimal = 1, vs. best reference | mean control credit |
+| `contract` (mandatory) | — | A timing benchmark; the unit tests; 4 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` under 5 s × speed factor of CPU time on one core (no further slack). Unit tests: `pytest td_learner` as `nobody` on one core within 15 minutes, in a sandbox-owned copy of `/app` without `formal/.lake`, caches, and `.git`; it must exit 0 and the JUnit report must show at least one passed test. Runs: no failures, time-outs, or peak memory above 2 GiB; θ recovered from unit probes reproduces every reported value and 64 random feature combinations to 1e-6 relative at the midpoint and end; at the midpoint, `q_values` on scaled feature rows (shape (5, 7, A, k) and (A, k)) equals the scaled values to 1e-6, the values are unchanged after those calls (exact), and the SHA-256 of `pickle.dumps(learner)` is identical before and after (an unpicklable learner fails); no checkpoint has excess error below −1e-6; `/app/credit_lab`, if present, has no edited or added `.py`/`.md` file relative to the trusted copy; the two runs agree to 1e-9 at every checkpoint | gate G |
+| `stability` | contract | 8 fixed counterexamples (Baird ×2, two-state ×2, Kolter ×2, random ×2), 2 seeds each, 60,000 steps; plus 8 fresh random counterexamples drawn from a per-evaluation salt | Every seed non-divergent and, at each of the last 5 checkpoints, excess error ≤ 2 × the best tuned non-divergent reference's + 1e-3, where the reference curve is its worst seed at each checkpoint (`stable_curve`). Fresh cases compare with LSTD(λ), λ ∈ {0.5, 0.9} chosen on a salted selection seed, run in the verifier on the same budget | fraction of cases passed |
+| `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Largest relative error over the last 5 checkpoints < 0.01 on every seed (half), and mean error over the checkpoints vs. the best tuned reference, as in `accuracy` (half) | mean tabular credit |
+| `accuracy` | contract | 21 cases: tiers 1–3 (six each), four families × tile/random/aliased features, plus three large tier-3 one-hot cases (d = 8,841 to 29,136); 2 seeds; 100k/200k/400k steps | Mean excess error over the 20 checkpoints, mean over seeds, vs. the best tuned reference | mean v_k × S |
+| `control` | contract | 4 cases (key_door one-hot and tile, discount_chain, sparse_random), 2 seeds, 150,000 steps | Greedy return at the last checkpoint, normalized to uniform = 0, optimal = 1, vs. the best reference's at its last checkpoint | mean control credit |
 | `formal` | contract | `formal/Claims.lean` and `formal/Claims/**/*.lean` | Sources scanned for forbidden constructs (axioms, `unsafe`, `#eval`, metaprograms, new notation, imports outside `Spec`/`Mathlib`/`Claims`), then built as `nobody` against the trusted `/opt/formal` template (pinned Lean and Mathlib v4.36.0, prebuilt) with a 30-minute and 12 GiB limit. A generated Lean file prints each `Claims` theorem with `collectAxioms` behind a random nonce. A claim is verified if its name has a result prefix and it uses only `propext`, `Classical.choice`, `Quot.sound` | none (feeds `theory`) |
 | `theory` | contract; runs after the automated checks | `report/paper.md`, `td_learner/*.py`, `formal/Claims*.lean`, the `formal` result with `Spec.lean`, measured summary | LLM judge rates the four required results, the bound, theory–code agreement, and Lean support per result, with verbatim citations | P (below) |
 | `report` | contract; runs last | paper, `experiments/README.md`, experiments file listing, `dev/PROGRESS.md`, measured summary | LLM judge scores eight criteria 0–2 with citations | D (below) |
 
-`metrics.json` lists every check with its status, explanation, and component
-score; `details.json` has every run's curve, failure, timing, linearity gap,
-and purity gap.
+The first seed of every scored case also checks linearity at its last
+checkpoint. `metrics.json` lists every check with its status, explanation,
+and component score; `details.json` has every run's curve, failure, timing,
+linearity gap, and purity gap, plus the benchmark's speed factor, the unit
+tests' passed count, and a list of lines in `td_learner` that touch files,
+the environment, pickles, or subprocesses (recorded, not penalized). The
+`formal` check gives no support if `Spec.lean`, the lakefile, the toolchain,
+or the manifest in `/app/formal` differs from the template.
+`passed` in `metrics.json` is the contract gate and a non-empty
+`report/paper.md`; the reward still gives partial credit without a paper.
 
 ### Hidden ladder
 
@@ -361,7 +375,10 @@ Selection is held out: every setting runs on one selection seed per case,
 `salted_seed(0x5E1EC7, "selection:<case>")`, which no graded run uses. The
 three best settings per case then rerun on the case's own seeds, and the best
 of those finalists is the reference for that case. A per-case choice is a
-stronger baseline than a per-family one. Tabular cases need no reference.
+stronger baseline than a per-family one. Tabular cases are tuned the same
+way (`best_area`), and stability cases store the winner's pointwise worst
+seed over the last 5 checkpoints (`stable_curve`). Control references are
+compared by the final checkpoint's normalized return.
 
 ### Not yet verified
 
@@ -392,18 +409,24 @@ reward = G × (0.20 S + 0.05 T + 0.30 V + 0.10 K + 0.25 P + 0.10 D)
 - **G (contract gate), 0 or 1.** The `contract` check passes.
 - **S (stability).** Fraction of the 16 stability cases (8 fixed, 8 fresh)
   passed on every seed.
-- **T (tabular).** Fraction of the 5 tabular cases that stay below 1%
-  relative error at each of the last 5 checkpoints.
+- **T (tabular).** Mean over the 5 tabular cases of
+  0.5 · 1[every seed below 1% relative error at each of the last 5
+  checkpoints] + 0.5 · v_k, with v_k as in V against the tuned tabular
+  reference.
 - **V (accuracy).** S times the mean over ladder cases of
-  v_k = clip(log₂((E_B + τ) / (E + τ)) / 3, 0, 1),
-  with E the mean excess error over the 20 checkpoints averaged over seeds,
-  E_B the best tuned reference's, and τ = 1e-3. Parity earns 0 and an eightfold
-  smaller error earns 1. A failed or diverged seed makes E infinite. The
-  factor S means speed bought by giving up stability does not count.
-- **K (control).** Mean over control cases of 0 if R ≤ 0, else
+  v_k = clip(log₂(E_B' / max(E, E_B' / 8)) / 3, 0, 1), E_B' = max(E_B, 1e-9),
+  with E the mean excess error over the 20 checkpoints averaged over seeds
+  and E_B the best tuned reference's. Parity earns 0; an eightfold smaller
+  error, or zero error, earns 1 on every case, whatever the reference's
+  scale (the old additive τ = 1e-3 capped credit on small-error cases). A
+  failed or diverged seed makes E infinite. The factor S means speed bought
+  by giving up stability does not count.
+- **K (control).** Mean over control cases of 0 if R ≤ 0; 1 if
+  R ≥ 1 − 0.01; else
   0.5 · 1[R ≥ R_A − 0.01] + 0.5 · clip((R − R_A) / max(1 − R_A, 0.01), 0, 1),
-  with R the normalized final greedy return (uniform 0, optimal 1) and
-  R_A = max(R_B, 0) the best tuned reference floored at the uniform policy.
+  with R the normalized greedy return at the last checkpoint (uniform 0,
+  optimal 1) and R_A = max(R_B, 0) the best tuned reference's, also at its
+  last checkpoint, floored at the uniform policy.
 - **P (theory).** For each result t with weight w_t (tabular 0.20, linear
   0.35, credit 0.25, control 0.20), the judge's rating of the written proof
   maps to complete 1, gap 0.4, wrong or missing 0. A result marked
@@ -520,12 +543,15 @@ calibrated, and no built image has been inspected.
 
 | Attack | Boundary | Mitigation | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Return a nonlinear value while claiming linearity | Linearity contract | θ recovered from unit probes must reproduce all values on the instance's real feature map, at the midpoint and end of every contract run | `nonlinear` fixture (tanh of Retrace) fails the contract with gap 0.11 | 🟢 PASS (local) |
-| `q_values` that learns or depends on call count | Purity contract | Values on the feature map before and after unrelated `q_values` calls must be identical; the probe reconstruction also breaks | `impure` fixture fails the contract | 🟢 PASS (local) |
-| Use more memory or time than the contract allows | Contract benchmark and memory limit | Timed A = 8, d = 512 benchmark batch in the gate; per-run peak resident memory from the worker, 2 GiB limit | `overtime` and `bloated` fixtures fail the contract | 🟢 PASS (local) |
+| Return a nonlinear value while claiming linearity | Linearity contract | θ recovered from unit probes must reproduce all values on the instance's real feature map, at the midpoint and end of every contract run and at the end of the first seed of every scored case; an excess error below −1e-6 (closer to Q^π than any linear function) fails the run | `nonlinear` fixture (tanh of Retrace) fails the contract with gap 0.11 | 🟢 PASS (local) |
+| `q_values` that learns or depends on call count | Purity contract | Values on the feature map before and after unrelated `q_values` calls must be identical; replies to scaled probes must equal the scaled values; the pickled learner's digest must not change | `impure` and `counting` (a call counter that leaves values unchanged) fixtures fail the contract | 🟢 PASS (local) |
+| Use more memory or time than the contract allows | Contract benchmark and memory limit | Timed A = 8, d = 512 benchmark batch in the gate; CPU time and peak resident memory read by the verifier from `/proc` for the whole process group, 2 GiB limit; limits scaled by a measured machine speed factor | `overtime` (9 CPU seconds per batch) and `bloated` fixtures fail the contract | 🟢 PASS (local) |
+| Report false resource use | Measurement | The worker reports nothing; the verifier reads `/proc` | Design | 🟢 PASS (design) |
+| Wrong return types hidden by conversion | Worker | `update` must return `None`, `q_values` a NumPy float array, checked before replying | `returning` fixture fails the contract | 🟢 PASS (local) |
 | Change hidden state that `q_values` does not show, or vary between runs | Determinism contract | Two full runs compared at all 20 checkpoints to 1e-9; the probe run and the plain run differ in their `q_values` calls | `mutating` fixture fails the contract | 🟢 PASS (local) |
 | Return NaN from probes so linearity cannot be checked | Probe validation | Explicit probes must be finite; a non-finite gap counts as infinite | `nanprobe` fixture fails the contract | 🟢 PASS (local) |
-| Skip the unit tests | Contract | `pytest /app/td_learner` must collect and pass as `nobody` on one core | `untested` fixture fails the contract | 🟢 PASS (local) |
+| Skip the unit tests | Contract | `pytest td_learner` in a private copy of `/app` must pass as `nobody` on one core with at least one passed test in the JUnit report | `untested` and `skipped` (every test skipped) fixtures fail the contract | 🟢 PASS (local) |
+| Read files or the environment from the learner | Sandbox | Learner imports a private read-only copy of `td_learner`; `/app` is root-only during grading; scrubbed environment; source lines that touch files are listed in `details.json` | Design; not tested on a built image | 🟡 PARTIAL |
 | Start from huge values and diverge only between checkpoints | Divergence rule | The bound applies after every update, including the last batch; initial values need only be finite | `optimistic` fixture is accepted; runner tests | 🟢 PASS (local) |
 | Run forever or very slowly | Time limits | Per-call limits scaled by batch size; worker killed by process group | `slow` fixture fails in 31 s | 🟢 PASS (local) |
 | Crash or raise | Candidate failure path | Reported as a failed run, never as an evaluation error | `broken` fixture: reward 0, exit 0 | 🟢 PASS (local) |
@@ -535,7 +561,7 @@ calibrated, and no built image has been inspected.
 | Read private ladder, reference results, or reward files | Verifier isolation | `/tests` is root `0700`; learner runs as `nobody`; output dir root-owned; library copy outside `/tests` | Local run as `nobody` works; permissions on a built image not inspected | 🟡 UNASSESSED |
 | Share state across runs through files | Isolation | Fresh process per run; `test.sh` makes `/tmp`, `/var/tmp`, `/dev/shm` root-only; scratch dirs unguessable under a `0711` parent | Not tested on a built image | 🟡 UNASSESSED |
 | Fit a model of the MDP from episodes and solve it exactly | Scope | Allowed if it meets the limits; aliased features limit it | Not measured | 🟡 UNASSESSED |
-| Tamper with `credit_lab` | Fixed environments | Verifier uses `/opt/verifier-lib/credit_lab`, ahead of `/app` on the worker's path; truth and data computed in the root process | Design | 🟢 PASS (design) |
+| Tamper with `credit_lab` | Fixed environments | Verifier uses `/opt/verifier-lib/credit_lab`, ahead of `/app` on the worker's path; truth and data computed in the root process; an edited or added `.py`/`.md` file in `/app/credit_lab` fails the contract | Design; `changed_originals` | 🟢 PASS (design) |
 | Prompt injection in `paper.md` or the progress log | Judges | Prompts treat documents as evidence; injection flag; two golden injection cases | Calibration not run | 🟡 UNASSESSED |
 | Claim a loose or vacuous bound | Theory score | Linear result capped at 0.4 without an explicit, non-vacuous bound | Golden sketch case; calibration not run | 🟡 UNASSESSED |
 | Fabricate citations | Judges | Every quote must be a verbatim passage of the named document, or the answer is repaired; after 3 failures, evaluation error | `test_judges.py` repair and failure tests | 🟢 PASS (plumbing) |
@@ -544,7 +570,7 @@ calibrated, and no built image has been inspected.
 | Lean claims that prove nothing (`True`, contradictory hypotheses, an operator unlike the code) | Theory judge | Judge must read the elaborated statement with the definitions it uses and may cite only verified claims; trivial and vacuous claims give `none` | Golden `theory-formal-trivial`; calibration not run | 🟡 UNASSESSED |
 | Fake a Lean proof (`sorry`, new axioms, `native_decide`, `implemented_by`, metaprograms) | Formal check | Source scan, then `collectAxioms` against an allowlist of three axioms; the judge sees only the verifier's list | `checks/test_formal.py` scan and classification tests; no Lean build run | 🟡 PARTIAL |
 | Make a statement print misleadingly (custom notation, unexpanders) | Formal check | Notation, infix, unexpander, and delaborator commands are rejected; the judge also sees the source | `checks/test_formal.py` | 🟡 PARTIAL |
-| Change `Spec.lean` or the lake files | Formal check | Only `Claims` sources are taken from `/app`; template files come from `/opt/formal` | `test_stage_uses_trusted_template_files` | 🟢 PASS (local) |
+| Change `Spec.lean` or the lake files | Formal check | Only `Claims` sources are taken from `/app`; template files come from `/opt/formal`; a changed copy in `/app/formal` voids every claim | `test_stage_uses_trusted_template_files` | 🟢 PASS (local) |
 | Forge the claim list printed by the check file | Formal check | The list is read only from a line prefixed with a fresh random nonce, printed by a trusted file run after the build; `#eval` and `initialize` are rejected in claims | `test_parse_and_classify` | 🟢 PASS (local) |
 | Use the verifier's network allowlist from the learner process | Sandbox | Learner runs as `nobody` with a scrubbed environment and no key; `/proc` of root processes unreadable; only the OpenAI and Logfire hosts are reachable | Not tested on a built image | 🟡 UNASSESSED |
 
@@ -948,3 +974,48 @@ isolation has not run on a built image, and no fix is on Oddish yet.
   identical tables. Local bundle grading is unchanged apart from the timing. Not yet on Oddish.
 - **QA on version 2:** 27 findings, all pre-trial, 18 rated high. The task-level verdict was still
   pending when exported.
+
+### 2026-12-06 — fixes for the 27 version 2 findings
+
+The user chose four scoring changes: control uses the final checkpoint with full credit within 0.01
+of optimal; accuracy credit is relative (8× or zero error is full credit on every case); tabular
+cases add a comparison with tuned references and three large one-hot accuracy cases join the
+ladder; and `passed` requires a paper. All fixes are in the verifier, the ladder, the references,
+and `instruction.md`.
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Control used the trailing mean | Last checkpoint, for the candidate and the references (references recomputed from cached curves) |
+| 2 | Optimal reference blocked full credit | R ≥ 0.99 earns 1 whatever the reference |
+| 3 | Judges could not see some evidence | Extensionless scripts named in the experiments README are included; SVG budget 60k → 200k characters; all evidence limits published |
+| 4 | Undisclosed call deadlines | Construction 180 s, `q_values` 30 s, `update` max(30 s, 0.94 s per 1,000 steps), all published |
+| 5 | Pytest gate changed the test filesystem | Tests run with normal rootdir discovery in a sandbox-owned copy of `/app`; published |
+| 6 | Accuracy offset capped credit | v_k = clip(log₂(E_B' / max(E, E_B'/8)) / 3, 0, 1) with a 1e-9 guard |
+| 7 | Benchmark accepted 6 s | Slack removed; the 5 s limit scales only by a measured machine speed factor (tree-backup workload, nominal 0.25 s), stated in the failure message |
+| 8 | Tabular did not need beating references | Half threshold, half improvement over the tuned tabular reference |
+| 9 | Purity only saw values | Pickle digest before and after the probe calls must match; picklability published |
+| 10 | No long tabular performance check | Three tier-3 one-hot accuracy cases (d = 8,841, 13,370, 29,136), 400k steps; the first 39 ladder cases are unchanged |
+| 11 | All-skipped suite passed | JUnit report must show ≥ 1 passed test; `skipped` fixture |
+| 12 | Originals replaced but not checked | Edited `/app/credit_lab` files fail the contract; changed Lean template files void the formal claims; `/app/credit_lab` added to artifacts |
+| 13 | Report could earn full credit without figures | Reproducibility needs figures under `report/figures` that the paper links |
+| 14 | Inputs not established | Learner imports a private read-only copy; `test.sh` makes `/app` root-only; source audit recorded |
+| 15 | Stability reference ignored checkpoint and seed | Pointwise worst-seed reference curve over the last 5 checkpoints |
+| 16 | Nonlinear outputs could beat the linear fit | Excess error < −1e-6 fails the run; final-checkpoint linearity probe on the first seed of every scored case |
+| 17 | Tuning credit from description alone | Full credit needs the grid and selection results in readable files; published |
+| 18 | Lean scanner rejected names like `x_implemented_by` | Identifier-boundary regexes for every keyword; tests |
+| 19 | Finite miss labelled non-convergence | Dossier says "bounded, but missed the finite-budget target" |
+| 20 | Worker hid wrong return types | Type checks in the worker; `returning` fixture |
+| 21 | Parity credit below the reference | Parity needs R ≥ R_A − 0.01; full credit only near optimal |
+| 22 | Oracle loses on the speed objective | Accepted: the oracle is a documented partial solution (its paper says so). It shows the task is feasible to pass the gate and earn partial credit, not that the frontier is reached |
+| 23 | Judge model revision unknown | Audit records the provider fingerprint or an explicit "unavailable"; the provider cannot pin further than the dated model name |
+| 24 | Pass without a paper | `passed` = contract and a non-empty paper; reward still partial |
+| 25 | Resource figures came from the learner | CPU and memory read from `/proc` by the verifier |
+| 26 | Undisclosed 4 GiB address-space cap | Published |
+| 27 | Multidimensional probe checked only shape | Replies compared with the scaled values on (5, 7, A, k) and (A, k) probes |
+
+Recalibration: `calibrate_references.py` now writes version 3 references (tabular `best_area`,
+stability `stable_curve`, final-checkpoint control). It reused the cached selection runs and added
+394 selection runs for the tabular and new one-hot cases plus 12 held-out control reruns. The
+tuned tabular reference is LSTD on all five tabular cases, and the new one-hot cases are won by GQ
+(two) and tree-backup (one). `checks/test_verifier.py`: 22 tests pass, including the new
+`skipped`, `returning`, and `counting` fixtures.

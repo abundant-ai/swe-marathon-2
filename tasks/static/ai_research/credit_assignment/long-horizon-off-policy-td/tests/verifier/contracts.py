@@ -41,7 +41,7 @@ class VerificationResult:
     """A completed evaluation.
 
     Attributes:
-        passed: Whether every mandatory condition held.
+        passed: Whether every mandatory condition held and the required paper is present.
         checks: Every registered check's result, in registry order.
         metrics: Component scores and the reward.
     """
@@ -62,6 +62,9 @@ class Limits:
         benchmark_seconds: Published time limit of one ``update`` call in the
             benchmark (16 episodes of 1,000 steps, A = 8, k = 64, one core).
         benchmark_slack: Multiplier on ``benchmark_seconds`` for grading-machine variance.
+        reference_workload_seconds: CPU time of the trusted speed workload on
+            the reference machine; every time limit scales by how much slower
+            the grading machine runs it.
         unit_test_seconds: Time limit of the submitted unit tests.
         update_seconds_per_kstep: Allowed seconds per thousand transitions in
             one ``update`` call, before ``slack``.
@@ -76,6 +79,7 @@ class Limits:
     rss_bytes: int
     benchmark_seconds: float
     benchmark_slack: float
+    reference_workload_seconds: float
     unit_test_seconds: float
     update_seconds_per_kstep: float
     slack: float
@@ -90,7 +94,7 @@ class ScoringConfig:
     """Published reward weights and thresholds (author-only)."""
 
     weights: Mapping[str, float]
-    parity_floor: float
+    accuracy_epsilon: float
     full_credit_log2: float
     stability_factor: float
     stability_floor: float

@@ -104,7 +104,7 @@ def load_references(path: Path, cases: Mapping[str, tuple[Case, ...]]) -> dict[s
         results = json.loads(path.read_text())["cases"]
     except (OSError, ValueError, KeyError) as exc:
         raise EvaluationError(f"cannot read reference results {path}: {exc}") from exc
-    for group in ("stability", "accuracy", "control"):
+    for group in ("stability", "tabular", "accuracy", "control"):
         for case in cases[group]:
             if case.id not in results:
                 raise EvaluationError(f"no reference result for {case.id}")

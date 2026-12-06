@@ -3,7 +3,8 @@
     "memory_bytes": 4294967296,
     "rss_bytes": 2147483648,
     "benchmark_seconds": 5.0,
-    "benchmark_slack": 1.5,
+    "benchmark_slack": 1.0,
+    "reference_workload_seconds": 0.25,
     "unit_test_seconds": 900,
     "update_seconds_per_kstep": 0.3125,
     "slack": 3.0,
@@ -21,7 +22,7 @@
       "theory": 0.25,
       "report": 0.1
     },
-    "parity_floor": 0.001,
+    "accuracy_epsilon": 1e-9,
     "full_credit_log2": 3.0,
     "stability_factor": 2.0,
     "stability_floor": 0.001,

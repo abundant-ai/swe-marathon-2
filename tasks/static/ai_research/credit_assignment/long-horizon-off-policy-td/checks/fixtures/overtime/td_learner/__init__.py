@@ -1,4 +1,4 @@
-"""Fixture submission: Retrace that takes about nine seconds per batch on the published benchmark shape."""
+"""Fixture submission: Retrace that spends about nine CPU seconds per batch on the published benchmark shape."""
 import time
 
 from credit_lab.references import reference
@@ -13,7 +13,9 @@ class _Overtime:
 
     def update(self, episodes):
         if self.actions == 8 and all(ep.length >= 1000 for ep in episodes):
-            time.sleep(9.0)
+            end = time.process_time() + 9.0
+            while time.process_time() < end:
+                pass
         self.inner.update(episodes)
 
     def q_values(self, feature_index, feature_value):

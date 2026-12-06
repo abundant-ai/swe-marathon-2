@@ -30,11 +30,18 @@ from typing import Any
 PREFIXES = ("tabular_", "linear_", "credit_", "control_")
 ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 TEMPLATE_FILES = ("lakefile.toml", "lean-toolchain", "lake-manifest.json", "Spec.lean")
+# Lean identifiers contain letters, digits, ``_``, ``'``, ``!``, ``?``, and ``.`` between parts, so a
+# keyword only counts where none of those touch it: ``my_axiom_free`` or ``Foo.unsafe_lemma`` is allowed.
+_L, _R = r"(?<![\w'.!?])", r"(?![\w'!?])"
+_WORDS = ("unsafe", "implemented_by", "extern", "run_cmd", "run_elab", "run_meta", "initialize",
+          "builtin_initialize", "app_unexpander", "delab", "delaborator")
+_COMMANDS = ("elab", "macro", "syntax", "macro_rules", "elab_rules", "notation", "infix", "infixl", "infixr",
+             "prefix", "postfix")
 FORBIDDEN = re.compile(
-    r"^\s*(private\s+|protected\s+|noncomputable\s+)*axiom\b|\bunsafe\b|implemented_by|\bextern\b|"
-    r"set_option\s+debug|#eval|\brun_cmd\b|\brun_elab\b|\brun_meta\b|^\s*(scoped\s+|local\s+)?(elab|macro|syntax|"
-    r"macro_rules|elab_rules|notation|infix|infixl|infixr|prefix|postfix)\b|\binitialize\b|"
-    r"\bbuiltin_initialize\b|app_unexpander|\bdelab\b|\bdelaborator\b", re.MULTILINE)
+    rf"^\s*(private\s+|protected\s+|noncomputable\s+)*axiom{_R}|"
+    + "|".join(f"{_L}{w}{_R}" for w in _WORDS)
+    + rf"|{_L}set_option\s+debug|#eval{_R}|^\s*(scoped\s+|local\s+)?({'|'.join(_COMMANDS)}){_R}",
+    re.MULTILINE)
 IMPORT = re.compile(r"^\s*import\s+(\S+)", re.MULTILINE)
 # Published in /app/formal/README.md; the theory judge sees every accepted source in full.
 SOURCE_CHARS = 150_000

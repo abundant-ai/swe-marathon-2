@@ -66,6 +66,10 @@ def user_prompt(dossier: Dossier) -> str | list[Any]:
     return parts
 
 
+# The provider serves a dated snapshot by name but does not let callers pin the backend build further.
+FINGERPRINT_UNAVAILABLE = "unavailable: the provider reported no backend fingerprint for this response"
+
+
 def openai_model(settings: JudgeSettings) -> Model:
     """The production model. Needs ``OPENAI_API_KEY``.
 
@@ -155,10 +159,14 @@ def run_judge(judge: str, dossier: Dossier, output_type: type[Output],
             raise EvaluationError(f"{judge} judge failed: {type(exc).__name__}: {exc}") from exc
         context = span.get_span_context() if hasattr(span, "get_span_context") else None
         response = result.response
+        details = getattr(response, "provider_details", None) or {}
+        fingerprint = details.get("system_fingerprint") if isinstance(details, dict) else None
         record.update(ok=True, seconds=time.time() - started, output=result.output.model_dump(mode="json"),
                       usage=_usage(result), messages=_messages(result),
                       served_model=getattr(response, "model_name", None),
                       provider_response_id=getattr(response, "provider_response_id", None),
+                      provider_fingerprint=fingerprint or FINGERPRINT_UNAVAILABLE,
+                      provider_details=json.loads(json.dumps(details, default=str)) if details else None,
                       trace_id=f"{context.trace_id:032x}" if context else None)
     _append(audit, record)
     return result.output

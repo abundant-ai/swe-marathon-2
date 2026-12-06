@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from verifier.judging.evidence import read_document
 from verifier.contracts import CheckResult, RegisteredCheck, VerificationContext, VerificationResult
 from verifier.registry import JUDGES
 from verifier.scoring import combine
@@ -31,8 +32,17 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
             result = check.run(context)
         context.completed[check.name] = result
     results = tuple(context.completed[name] for name in names)
-    passed = all(r.status == "passed" for r, c in zip(results, checks, strict=True) if c.mandatory)
+    gate = all(r.status == "passed" for r, c in zip(results, checks, strict=True) if c.mandatory)
     components = {r.requirement: float(r.metrics.get("score", 0.0)) for r in results if r.requirement in
                   context.scoring.weights}
-    reward = combine(components, passed, context.scoring)
-    return VerificationResult(passed=passed, checks=results, metrics={**components, "reward": reward})
+    reward = combine(components, gate, context.scoring)
+    # The reward keeps partial credit for earlier priorities; a pass also needs the required paper.
+    paper = paper_present(context.app)
+    return VerificationResult(passed=gate and paper, checks=results,
+                              metrics={**components, "reward": reward, "paper_present": float(paper)})
+
+
+def paper_present(app) -> bool:
+    """Whether ``report/paper.md`` is a regular, non-empty file reached without symbolic links."""
+    document = read_document(app, "report/paper.md", 4096)
+    return document is not None and bool(document.text.strip())

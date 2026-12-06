@@ -33,6 +33,7 @@ import math
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +45,7 @@ from credit_lab.references import reference  # noqa: E402
 from credit_lab.runner import run  # noqa: E402
 
 from verifier.ladder import load_ladder, salted_seed  # noqa: E402
-from verifier.scoring import normalized_return, tail_error  # noqa: E402
+from verifier.scoring import TAIL_CHECKPOINTS, normalized_return, tail_error  # noqa: E402
 
 TRACE_GRID = {"alpha": (0.03, 0.1, 0.3), "lam": (0.9, 0.99)}
 GRIDS = {
@@ -92,14 +93,36 @@ def job(case_record: dict, name: str, settings: dict, seed: int) -> dict:
     result = run(instance, reference(name, **settings), case.mode, case.budget, seed)
     metric = result.metric
     record = {"case": case.id, "name": name, "settings": settings, "seed": seed, "diverged": bool(result.diverged),
-              "area": float(np.mean(metric)), "final": float(np.mean(metric[-3:])),
+              "area": float(np.mean(metric)), "final": float(metric[-1]),
               "tail": tail_error(metric), "curve": [float(m) for m in metric],
               "seconds": time.perf_counter() - start}
     if case.mode == "control":
-        optimal, uniform = result.reference_returns
-        record["normalized"] = (normalized_return(float(np.mean(metric[-3:])), optimal, uniform)
-                                if not result.diverged else -math.inf)
+        record["returns"] = list(result.reference_returns)
     return record
+
+
+@lru_cache(maxsize=None)
+def control_returns(case_json: str) -> tuple[float, float]:
+    """``(optimal, uniform)`` returns of a control case, for records cached without them."""
+    from credit_lab import exact
+    from verifier.ladder import build, case_from
+    instance = build(case_from(json.loads(case_json)))
+    S, A = instance.mdp.num_states, instance.mdp.num_actions
+    return (exact.policy_return(instance.mdp, exact.greedy(exact.q_star(instance.mdp, instance.gamma)), instance.gamma),
+            exact.policy_return(instance.mdp, np.full((S, A), 1.0 / A), instance.gamma))
+
+
+def refresh(cases: list, done: dict[str, dict]) -> None:
+    """Score control records on the final checkpoint's greedy return, normalized (uniform 0, optimal 1)."""
+    by_id = {c.id: c for c in cases if c.group == "control"}
+    for record in done.values():
+        case = by_id.get(record["case"])
+        if case is None:
+            continue
+        optimal, uniform = record.get("returns") or control_returns(json.dumps(case.record(), sort_keys=True))
+        final = record["curve"][-1]
+        record["normalized"] = (normalized_return(final, optimal, uniform)
+                                if not record["diverged"] and math.isfinite(final) else -math.inf)
 
 
 def key(record: dict) -> str:
@@ -109,7 +132,7 @@ def key(record: dict) -> str:
 
 def criterion(case) -> str:
     """What a case's comparator measures."""
-    return {"stability": "tail", "accuracy": "area", "control": "normalized"}[case.group]
+    return {"stability": "tail", "tabular": "area", "accuracy": "area", "control": "normalized"}[case.group]
 
 
 def ranked(case, rows: list[dict]) -> list[dict]:
@@ -123,12 +146,21 @@ def ranked(case, rows: list[dict]) -> list[dict]:
 
 
 def scored_value(case, runs: list[dict]) -> float:
-    """Mean over the case's seeds of the criterion; non-finite if any run diverged."""
+    """The criterion over the case's seeds: the worst seed's tail for stability, else the mean.
+
+    Non-finite if any evaluation run diverged.
+    """
     if any(r["diverged"] for r in runs) and case.group != "control":
         return math.inf
     values = [r[criterion(case)] for r in runs]
-    return float(np.mean(values)) if all(math.isfinite(v) for v in values) else (
-        -math.inf if case.group == "control" else math.inf)
+    if not all(math.isfinite(v) for v in values):
+        return -math.inf if case.group == "control" else math.inf
+    return float(np.max(values)) if case.group == "stability" else float(np.mean(values))
+
+
+def stable_curve(curves: list[list[float]]) -> list[float]:
+    """Pointwise worst seed over the last ``TAIL_CHECKPOINTS`` checkpoints."""
+    return [float(v) for v in np.max([c[-TAIL_CHECKPOINTS:] for c in curves], axis=0)]
 
 
 def summarize(cases: list, done: dict[str, dict]) -> dict:
@@ -151,8 +183,11 @@ def summarize(cases: list, done: dict[str, dict]) -> dict:
                 chosen = finalists[-1]
         if chosen is None:
             raise SystemExit(f"no finite comparator for {case.id}")
-        field = {"stability": "stable_tail", "accuracy": "best_area", "control": "best_normalized"}[case.group]
-        out[case.id] = {field: chosen["value"], "best_name": chosen["name"], "best_settings": chosen["settings"],
+        field = {"stability": "stable_tail", "tabular": "best_area", "accuracy": "best_area",
+                 "control": "best_normalized"}[case.group]
+        extra = {"stable_curve": stable_curve(chosen["curves"])} if case.group == "stability" else {}
+        out[case.id] = {field: chosen["value"], **extra, "best_name": chosen["name"],
+                        "best_settings": chosen["settings"],
                         "selection": {"seed": sel, "criterion": criterion(case), "finalists": finalists,
                                       "configurations": [{k: r.get(k) for k in ("name", "settings", "diverged",
                                                           "area", "tail", "normalized", "curve")} for r in rows]}}
@@ -211,7 +246,7 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     ladder = load_ladder(args.ladder)
-    cases = [c for group in ("stability", "accuracy", "control") for c in ladder[group]]
+    cases = [c for group in ("stability", "tabular", "accuracy", "control") for c in ladder[group]]
     done: dict[str, dict] = {}
     if args.cache.exists():
         for line in args.cache.read_text().splitlines():
@@ -219,13 +254,16 @@ def main() -> int:
             done[key(record)] = record
     args.cache.parent.mkdir(parents=True, exist_ok=True)
     print(f"{len(done)} cached", flush=True)
+    refresh(cases, done)
     selection, _ = plan(cases, args.grid, done)
     execute(selection, done, args.cache, args.jobs, "selection")
+    refresh(cases, done)
     _, held_out = plan(cases, args.grid, done)
     execute(held_out, done, args.cache, args.jobs, "held-out")
+    refresh(cases, done)
     summary = summarize(cases, done)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"version": 2, "grid": args.grid, "finalists": FINALISTS, "cases": summary},
+    args.out.write_text(json.dumps({"version": 3, "grid": args.grid, "finalists": FINALISTS, "cases": summary},
                                    indent=1, default=str))
     print(f"wrote {args.out}")
     return 0

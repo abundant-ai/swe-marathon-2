@@ -26,29 +26,39 @@ def tail_error(metric: Sequence[float]) -> float:
 
 
 def accuracy_value(candidate_area: float, reference_area: float, config: ScoringConfig) -> float:
-    """Credit for one accuracy case: improvement over the best tuned reference only.
+    """Credit for one case: improvement over the best tuned reference only.
 
-    The credit is the log2 ratio of the reference's area (mean excess error
-    over the checkpoints) to the candidate's, each plus ``parity_floor``,
-    divided by ``full_credit_log2`` and clipped to [0, 1]. Matching the
-    reference earns 0; an 8x smaller area (by default) earns 1.
+    The credit is log2(E_B / max(E, E_B / 2^full_credit_log2)) / full_credit_log2, clipped to
+    [0, 1], with E the candidate's mean excess error over the checkpoints and E_B the
+    reference's. Matching the reference earns 0; an eightfold smaller error (by default), or
+    zero error, earns 1 on every case. ``accuracy_epsilon`` only guards a reference at zero.
     """
     if not math.isfinite(candidate_area):
         return 0.0
-    floor = config.parity_floor
-    gain = math.log2((reference_area + floor) / (candidate_area + floor)) / config.full_credit_log2
+    reference = max(reference_area, config.accuracy_epsilon)
+    best = reference / 2.0 ** config.full_credit_log2
+    gain = math.log2(reference / max(candidate_area, best)) / config.full_credit_log2
     return min(1.0, max(0.0, gain))
 
 
-def stability_pass(tail: float, reference_tail: float, config: ScoringConfig) -> bool:
+def stability_pass(tail: Sequence[float], reference_tail: Sequence[float], config: ScoringConfig) -> bool:
     """Whether one run stayed bounded and settled near the best stable reference.
 
-    ``tail`` is the run's largest excess error over its last
-    ``TAIL_CHECKPOINTS`` checkpoints, so a run that oscillates or is still
-    drifting at the end fails. It must be at most ``stability_factor`` times
-    the best tuned non-divergent reference's tail plus ``stability_floor``.
+    ``tail`` is the run's excess error at each of the last ``TAIL_CHECKPOINTS`` checkpoints, and
+    ``reference_tail`` the best tuned non-divergent reference's at the same checkpoints, taking its
+    worst seed at each. Every checkpoint must be at most ``stability_factor`` times the
+    reference's plus ``stability_floor``, so a run that oscillates or drifts at the end fails.
     """
-    return math.isfinite(tail) and tail <= config.stability_factor * reference_tail + config.stability_floor
+    tail = np.asarray(tail, dtype=float)[-TAIL_CHECKPOINTS:]
+    ref = np.asarray(reference_tail, dtype=float)[-TAIL_CHECKPOINTS:]
+    if tail.size != TAIL_CHECKPOINTS or ref.size != TAIL_CHECKPOINTS or not np.all(np.isfinite(tail)):
+        return False
+    return bool(np.all(tail <= config.stability_factor * ref + config.stability_floor))
+
+
+def pointwise_worst(curves: Sequence[Sequence[float]]) -> list[float]:
+    """The largest value over runs at each of the last ``TAIL_CHECKPOINTS`` checkpoints."""
+    return [float(v) for v in np.max([np.asarray(c, dtype=float)[-TAIL_CHECKPOINTS:] for c in curves], axis=0)]
 
 
 def normalized_return(value: float, optimal: float, uniform: float) -> float:
@@ -60,20 +70,27 @@ def normalized_return(value: float, optimal: float, uniform: float) -> float:
 
 
 def control_value(candidate: float, reference: float, config: ScoringConfig) -> float:
-    """Credit for one control case from normalized final greedy returns.
+    """Credit for one control case from the normalized final greedy return.
 
-    Nothing unless the candidate beats the uniform policy (normalized 0). The
-    anchor is the best tuned reference, floored at the uniform policy. Half
-    for reaching the anchor within ``control_min_gap``; half for the share of
-    the anchor's remaining gap to optimal that is closed.
+    Nothing unless the candidate beats the uniform policy (0). Full credit within
+    ``control_min_gap`` of optimal (1), whatever the reference. Otherwise half for reaching
+    the anchor, the best tuned reference floored at uniform, within ``control_min_gap``, and half
+    for the share of the anchor's remaining gap to optimal that is closed.
     """
     if not math.isfinite(candidate) or candidate <= 0.0:
         return 0.0
+    tolerance = config.control_min_gap
+    if candidate >= 1.0 - tolerance:
+        return 1.0
     anchor = max(reference, 0.0)
-    parity = candidate >= anchor - config.control_min_gap
-    headroom = max(1.0 - anchor, config.control_min_gap)
-    gain = (candidate - anchor) / headroom
+    parity = candidate >= anchor - tolerance
+    gain = (candidate - anchor) / max(1.0 - anchor, tolerance)
     return 0.5 * float(parity) + 0.5 * min(1.0, max(0.0, gain))
+
+
+def tabular_value(converged: bool, candidate_area: float, reference_area: float, config: ScoringConfig) -> float:
+    """Credit for one tabular case: half for the convergence threshold, half for improvement."""
+    return 0.5 * float(converged) + 0.5 * accuracy_value(candidate_area, reference_area, config)
 
 
 def combine(components: Mapping[str, float], gate: bool, config: ScoringConfig) -> float:

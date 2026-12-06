@@ -26,8 +26,9 @@ from verifier.scoring import (  # noqa: E402
     combine,
     control_value,
     normalized_return,
+    pointwise_worst,
     stability_pass,
-    tail_error,
+    tabular_value,
 )
 
 SCORING, LIMITS, JUDGE = load_config()
@@ -51,7 +52,8 @@ TINY = [
          "control", 3000, (8,)),
 ]
 REFERENCES = {
-    "stability-00-two_state": {"stable_tail": 0.5},
+    "stability-00-two_state": {"stable_curve": [0.5] * 5},
+    "tabular-00-key_door": {"best_area": 0.2, "best_name": "retrace"},
     "accuracy-t1-00-key_door": {"best_area": 0.2, "best_name": "retrace"},
     "control-00-key_door": {"best_normalized": 0.5, "best_name": "retrace"},
 }
@@ -69,21 +71,40 @@ def test_accuracy_value_rewards_only_improvement() -> None:
     assert accuracy_value(0.5, 0.1, SCORING) == 0.0
     assert accuracy_value(0.1, 0.1, SCORING) == 0.0
     assert accuracy_value(0.105, 0.1, SCORING) == 0.0
-    assert accuracy_value(0.1 / 8 - 0.001 * 7 / 8, 0.1, SCORING) == pytest.approx(1.0)
-    assert accuracy_value((0.1 + 0.001) / 2 - 0.001, 0.1, SCORING) == pytest.approx(1 / 3)
+    # Credit is relative: an eightfold smaller error, or zero error, earns full credit on any case.
+    assert accuracy_value(0.1 / 8, 0.1, SCORING) == pytest.approx(1.0)
+    assert accuracy_value(0.0, 1e-4, SCORING) == pytest.approx(1.0)
+    assert accuracy_value(0.1 / 2, 0.1, SCORING) == pytest.approx(1 / 3)
+    assert accuracy_value(1e-5 / 2, 1e-5, SCORING) == pytest.approx(1 / 3)
+    # Against a reference at zero error, only zero error (within the guard) earns credit.
+    assert accuracy_value(0.0, 0.0, SCORING) == pytest.approx(1.0)
+    assert accuracy_value(1e-6, 0.0, SCORING) == 0.0
+
+
+def test_tabular_value_needs_convergence_and_improvement() -> None:
+    assert tabular_value(False, 0.1, 0.1, SCORING) == 0.0
+    assert tabular_value(True, 0.1, 0.1, SCORING) == pytest.approx(0.5)
+    assert tabular_value(True, 0.1 / 8, 0.1, SCORING) == pytest.approx(1.0)
+    assert tabular_value(False, 0.1 / 8, 0.1, SCORING) == pytest.approx(0.5)
 
 
 def test_stability_and_control_rules() -> None:
-    assert stability_pass(0.1, 0.1, SCORING)
-    assert not stability_pass(0.5, 0.1, SCORING)
-    assert not stability_pass(math.inf, 0.1, SCORING)
-    # An oscillating run fails on its worst late checkpoint, not its average.
-    assert tail_error([0.0] * 15 + [0.5, 1.0, 0.5, 1.0, 0.5]) == 1.0
-    assert tail_error([1.0] * 19 + [math.nan]) == math.inf
+    reference = [0.1, 0.1, 0.1, 0.1, 0.1]
+    assert stability_pass([0.1] * 20, reference, SCORING)
+    assert not stability_pass([0.5] * 20, reference, SCORING)
+    assert not stability_pass([0.1] * 19 + [math.inf], reference, SCORING)
+    # An oscillating run fails on any late checkpoint above the allowance, not on its average.
+    assert not stability_pass([0.0] * 15 + [0.1, 0.3, 0.1, 0.1, 0.1], reference, SCORING)
+    # The reference is the worst seed at each checkpoint, compared point by point.
+    assert pointwise_worst([[0.1, 0.4, 0.1, 0.1, 0.1], [0.2, 0.1, 0.1, 0.1, 0.3]]) == [0.2, 0.4, 0.1, 0.1, 0.3]
+    assert stability_pass([0.0] * 15 + [0.4, 0.8, 0.2, 0.2, 0.6], [0.2, 0.4, 0.1, 0.1, 0.3], SCORING)
     assert normalized_return(1.0, 1.0, 0.0) == 1.0
     assert control_value(-math.inf, 0.5, SCORING) == 0.0
     assert control_value(0.5, 0.5, SCORING) == pytest.approx(0.5)
     assert control_value(1.0, 0.5, SCORING) == pytest.approx(1.0)
+    # Within 0.01 of optimal is full credit, even when the reference is optimal too.
+    assert control_value(0.995, 1.0, SCORING) == pytest.approx(1.0)
+    assert control_value(1.0, 1.0, SCORING) == pytest.approx(1.0)
     # No learning (uniform, normalized 0) earns nothing even against a reference worse than uniform.
     assert control_value(0.0, -0.216, SCORING) == 0.0
     assert control_value(0.5, -0.216, SCORING) == pytest.approx(0.5 + 0.5 * 0.5)
@@ -138,8 +159,10 @@ def explanation(metrics: dict, name: str) -> str:
 
 @pytest.mark.parametrize(("fixture", "reason"), [
     ("broken", ""), ("nonlinear", "not linear"), ("impure", "not linear|changed the learner's values"),
-    ("slow", "time limit"), ("untested", "no unit tests"), ("mutating", "different values at checkpoint"),
-    ("nanprobe", "non-finite"), ("bloated", "GiB of memory"), ("overtime", "benchmark: update took")])
+    ("slow", "time limit"), ("untested", "no unit tests"), ("mutating", "different values at checkpoint|changed the learner's state"),
+    ("nanprobe", "non-finite"), ("bloated", "GiB of memory"), ("overtime", "benchmark: update took"),
+    ("skipped", "no unit test in td_learner passed"), ("returning", "update must return None"),
+    ("counting", "changed the learner's state")])
 def test_contract_violations_get_zero(fixture: str, reason: str, private: Path, tmp_path: Path) -> None:
     status, metrics = grade(fixture, private, tmp_path)
     assert status == 0 and metrics is not None
@@ -153,6 +176,8 @@ def test_large_finite_initial_values_are_allowed(private: Path, tmp_path: Path) 
     status, metrics = grade("optimistic", private, tmp_path)
     assert status == 0 and metrics is not None
     assert statuses(metrics)["contract"] == "passed", explanation(metrics, "contract")
+    # This fixture has no paper, so it does not pass even though it earns partial reward.
+    assert not metrics["passed"] and metrics["metrics"]["paper_present"] == 0.0
 
 
 def test_missing_submission_is_a_candidate_failure(private: Path, tmp_path: Path) -> None:

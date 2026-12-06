@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
+import hashlib
+import math
 import os
 import pwd
 import queue
@@ -17,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
+from xml.etree import ElementTree
 
 import numpy as np
 from credit_lab import envs, exact
@@ -33,6 +37,10 @@ CHECKPOINTS = 20
 INIT_SECONDS = 60.0
 PROBE_ROWS = 2048
 LINEAR_RTOL = 1e-6
+COPY_IGNORE = shutil.ignore_patterns(".lake", "__pycache__", ".git", ".pytest_cache")
+AUDIT_PATTERNS = ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes", "/app",
+                  "subprocess", "socket")
+EXCESS_FLOOR = 1e-6
 
 
 @dataclass(frozen=True)
@@ -84,9 +92,9 @@ class CaseRun:
         """Mean metric over checkpoints."""
         return float(np.mean(self.metric))
 
-    def final(self, last: int = 3) -> float:
-        """Mean metric over the last checkpoints."""
-        return float(np.mean(self.metric[-last:]))
+    def final(self) -> float:
+        """Metric at the last checkpoint."""
+        return float(self.metric[-1]) if len(self.metric) else math.nan
 
     def record(self) -> dict[str, Any]:
         """JSON-safe summary."""
@@ -146,17 +154,41 @@ def linearity_gap(remote: RemoteLearner, instance: Instance, q: np.ndarray, seed
     return gap if np.isfinite(gap) else float("inf")
 
 
-def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: float) -> float:
-    """Change in values on the feature map after unrelated ``q_values`` calls; ``inf`` if not finite."""
-    before = remote.q_all(instance.features.index.shape[:2], seconds)
-    rng = np.random.default_rng(seed)
+def purity_gap(remote: RemoteLearner, instance: Instance, seed: int, seconds: float) -> tuple[float, str | None]:
+    """Check that unrelated ``q_values`` calls leave the learner unchanged.
+
+    Takes a digest of the pickled learner, makes ``q_values`` calls on scaled
+    rows of the feature map with two leading dimensions and with none, and
+    takes the digest again. Returns the largest change in values on the
+    feature map (``inf`` if not finite), and a problem found by comparing
+    the digests or the probe replies with the scaled values they should
+    equal, or ``None``.
+    """
     feats = instance.features
+    first = remote.snapshot(seconds)
+    before = remote.q_all(feats.index.shape[:2], seconds)
+    rng = np.random.default_rng(seed)
+    mismatch = 0.0
     for _ in range(3):
         rows = rng.integers(0, feats.index.shape[0], size=(5, 7))
-        remote.q_values(feats.index[rows], feats.value[rows] * rng.normal(size=(5, 7, 1, 1)), seconds)
-    after = remote.q_all(instance.features.index.shape[:2], seconds)
+        scale = rng.normal(size=(5, 7))
+        reply = remote.q_values(feats.index[rows], feats.value[rows] * scale[..., None, None], seconds)
+        mismatch = max(mismatch, float(np.max(np.abs(reply - before[rows] * scale[..., None]), initial=0.0)))
+    row = int(rng.integers(0, feats.index.shape[0]))
+    single = remote.q_values(feats.index[row], feats.value[row], seconds)
+    mismatch = max(mismatch, float(np.max(np.abs(single - before[row]), initial=0.0)))
+    after = remote.q_all(feats.index.shape[:2], seconds)
+    second = remote.snapshot(seconds)
     gap = float(np.max(np.abs(after - before), initial=0.0))
-    return gap if np.isfinite(gap) else float("inf")
+    mismatch /= 1.0 + float(np.max(np.abs(before), initial=0.0))
+    problem = None
+    if not mismatch <= LINEAR_RTOL:
+        problem = f"q_values on scaled rows of the feature map disagreed with the scaled values by {mismatch:.2e}"
+    elif first is None or second is None:
+        problem = "the learner could not be pickled, so its state could not be compared around q_values calls"
+    elif first != second:
+        problem = "q_values changed the learner's state"
+    return (gap if np.isfinite(gap) else float("inf")), problem
 
 
 _CPU_LOCK = threading.Lock()
@@ -188,15 +220,152 @@ def _scratch(context: VerificationContext) -> Path:
     return path
 
 
+_CODE_LOCK = threading.Lock()
+_CODE: dict[Path, Path] = {}
+
+
+def learner_code(context: VerificationContext) -> Path:
+    """A read-only, verifier-owned copy of ``td_learner`` that learner processes import from.
+
+    Made once per process at an unguessable path under the scratch
+    directory, so the learner can read its own code but not the rest of the
+    workspace, whose permissions ``test.sh`` restricts to root, and cannot
+    change the code between runs. Symbolic links are dropped, and a missing
+    package leaves the copy empty, so importing it fails as a candidate
+    error. Removed when the verifier exits.
+    """
+    with _CODE_LOCK:
+        if context.app not in _CODE:
+            holder = context.scratch / secrets.token_hex(16)
+            holder.mkdir(mode=0o711)
+            root = holder / "code"
+            root.mkdir()
+            source = context.app / "td_learner"
+            if source.is_dir() and not source.is_symlink():
+                try:
+                    shutil.copytree(source, root / "td_learner", symlinks=True, ignore=COPY_IGNORE)
+                except (OSError, shutil.Error):
+                    shutil.rmtree(root / "td_learner", ignore_errors=True)
+            for path in sorted(root.rglob("*"), reverse=True):
+                if path.is_symlink():
+                    path.unlink()  # never expose a file the link points to; the learner cannot read /app either
+                else:
+                    path.chmod(0o755 if path.is_dir() else 0o644)
+            root.chmod(0o755)
+            atexit.register(shutil.rmtree, holder, True)
+            _CODE[context.app] = root
+        return _CODE[context.app]
+
+
+def source_audit(app: Path) -> list[dict[str, Any]]:
+    """Places in ``td_learner`` that read files or the environment, for the record.
+
+    Not a rule: the learner runs in a sandbox that cannot read the
+    workspace. Listed in the details so a reviewer can see what was tried.
+    """
+    found = []
+    for path in sorted((app / "td_learner").rglob("*.py")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for number, line in enumerate(lines, 1):
+            hits = [word for word in AUDIT_PATTERNS if word in line]
+            if hits:
+                found.append({"file": str(path.relative_to(app)), "line": number, "matches": hits,
+                              "text": line.strip()[:200]})
+    return found[:200]
+
+
+def changed_originals(copy: Path, trusted: Path, patterns: Sequence[str], *, recursive: bool = True) -> list[str]:
+    """Files matching ``patterns`` that differ between a workspace copy and the trusted original.
+
+    Lists files in ``copy`` that were edited or added, relative to ``copy``,
+    searching subdirectories when ``recursive``. A removed file is not
+    listed: nothing reads the workspace copy in its place.
+    """
+    if not copy.exists():
+        return []
+
+    def digests(root: Path) -> dict[str, str]:
+        out = {}
+        for pattern in patterns:
+            for path in (root.rglob(pattern) if recursive else root.glob(pattern)):
+                if "__pycache__" in path.parts or not path.is_file():
+                    continue
+                try:
+                    out[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    out[str(path.relative_to(root))] = "unreadable"
+        return out
+
+    mine, theirs = digests(copy), digests(trusted)
+    return sorted(name for name in mine if mine[name] != theirs.get(name))
+
+
 def remote_learner(context: VerificationContext, scratch: Path, cpu: int) -> RemoteLearner:
-    """Start a sandboxed learner process with the context's limits."""
-    return RemoteLearner(worker=context.worker, library=context.library, app=context.app, scratch=scratch,
+    """Start a sandboxed learner process with the context's limits, importing the private code copy."""
+    return RemoteLearner(worker=context.worker, library=context.library, app=learner_code(context), scratch=scratch,
                          user=context.sandbox_user, memory_bytes=context.limits.memory_bytes,
                          rss_bytes=context.limits.rss_bytes, python=context.learner_python, cpu=cpu)
 
 
+SPEED_PROGRAM = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from credit_lab import envs
+from credit_lab.references import reference
+from credit_lab.runner import BATCH_EPISODES, env_spec
+from credit_lab.sampling import sample_episodes
+instance = envs.sparse_random(num_states=2000, num_actions=8, feature="random", random_dim=64, horizon=1000,
+                              epsilon=0.3, gamma=0.99, seed=0)
+episodes = sample_episodes(instance, instance.behavior(), instance.target, BATCH_EPISODES,
+                           np.random.default_rng(0))
+learner = reference("tree_backup")(env_spec(instance, 0), "evaluation")
+best = float("inf")
+for _ in range(3):
+    start = time.process_time()
+    learner.update(episodes)
+    best = min(best, time.process_time() - start)
+print(best)
+"""
+_SPEED_LOCK = threading.Lock()
+_SPEED: dict[str, float] = {}
+
+
+def speed_factor(context: VerificationContext) -> float:
+    """How much slower this machine is than the nominal one, at least 1; measured once per process.
+
+    Times the trusted tree-backup reference on one benchmark-shaped batch in
+    the learner's Python, on one core, with one thread per numerical library,
+    and divides the fastest of three CPU times by
+    ``limits.reference_workload_seconds``. Every time limit is multiplied by
+    the result, so a slow grading machine does not fail a learner that meets
+    the published limits on the nominal one. A failed measurement counts as 1.
+    """
+    with _SPEED_LOCK:
+        if "factor" not in _SPEED:
+            seconds = math.nan
+            python = str(context.learner_python or Path(sys.executable))
+            env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", **THREAD_ENV}
+            with _core() as cpu:
+                pin = ["taskset", "-c", str(cpu)] if shutil.which("taskset") else []
+                try:
+                    done = subprocess.run(pin + [python, "-I", "-B", "-c", SPEED_PROGRAM, str(context.library)],
+                                          env=env, capture_output=True, text=True, timeout=600, check=True)
+                    seconds = float(done.stdout.strip().splitlines()[-1])
+                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                    pass
+            nominal = context.limits.reference_workload_seconds
+            factor = seconds / nominal if math.isfinite(seconds) and seconds > 0 else 1.0
+            _SPEED.update(factor=max(1.0, factor), seconds=seconds)
+        return _SPEED["factor"]
+
+
 def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool = False,
-             purity: bool = False, keep_checkpoints: bool = False, budget: int | None = None) -> CaseRun:
+             final_probe: bool = False, purity: bool = False, keep_checkpoints: bool = False,
+             budget: int | None = None) -> CaseRun:
     """Train a fresh submitted learner on ``case`` with ``seed``.
 
     Candidate errors, time-outs, and invalid replies end the run with
@@ -209,8 +378,9 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
         case: The case.
         seed: Data and learner seed.
         probe: Check linearity at the midpoint and the end.
+        final_probe: Check linearity at the end only.
         purity: Make extra ``q_values`` calls at the midpoint and check that
-            they leave the values unchanged.
+            they agree with the values and leave the learner unchanged.
         keep_checkpoints: Keep the values at every checkpoint.
         budget: Override the case's step budget.
 
@@ -222,7 +392,8 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     S, A = instance.mdp.num_states, instance.mdp.num_actions
     budget = budget or case.budget
     limits = context.limits
-    call_seconds = limits.min_call_seconds * limits.slack
+    slack = limits.slack * speed_factor(context)
+    call_seconds = limits.min_call_seconds * slack
     truth = exact.evaluation_truth(instance) if case.mode == "evaluation" else None
     returns = None
     if case.mode == "control":
@@ -237,12 +408,12 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     metric_out: list[float] = []
     kept: list[np.ndarray] = []
     diverged, failure, slowest, max_ratio, peak = False, None, 0.0, 0.0, 0
-    final_q, lin_gap, pure_gap = None, None, None
+    final_q, lin_gap, pure_gap, pure_problem = None, None, None, None
     scratch = _scratch(context)
     try:
         with _core() as cpu, remote_learner(context, scratch, cpu) as remote:
             try:
-                remote.init(env_spec(instance, seed), case.mode, feats, INIT_SECONDS * limits.slack)
+                remote.init(env_spec(instance, seed), case.mode, feats, INIT_SECONDS * slack)
                 q = remote.q_all((S, A), call_seconds)
                 diverged = divergent(q, scale, updated=False)
                 steps_done = 0
@@ -253,7 +424,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                         behavior, target = instance.behavior(exact.greedy(q)), None
                     batch = sample_trajectories(instance, behavior, BATCH_EPISODES, rng)
                     n = sum(len(t[1]) for t in batch)
-                    limit = max(limits.min_call_seconds, limits.update_seconds_per_kstep * n / 1000) * limits.slack
+                    limit = max(limits.min_call_seconds, limits.update_seconds_per_kstep * n / 1000) * slack
                     elapsed = remote.update(batch, behavior, target, limit)
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
@@ -270,11 +441,12 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                         steps_out.append(steps_done)
                         if keep_checkpoints:
                             kept.append(q.copy())
-                        if probe and len(metric_out) in (CHECKPOINTS // 2, CHECKPOINTS):
+                        if ((probe and len(metric_out) == CHECKPOINTS // 2)
+                                or ((probe or final_probe) and len(metric_out) == CHECKPOINTS)):
                             gap = linearity_gap(remote, instance, q, seed + len(metric_out), call_seconds * 4)
                             lin_gap = gap if lin_gap is None else max(lin_gap, gap)
                         if purity and len(metric_out) == CHECKPOINTS // 2:
-                            pure_gap = purity_gap(remote, instance, seed, call_seconds)
+                            pure_gap, pure_problem = purity_gap(remote, instance, seed, call_seconds)
                 final_q = q
             except CandidateFailure as exc:
                 failure = str(exc)[-1000:]
@@ -290,6 +462,12 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
         failure = f"q_values is not linear in the features (relative gap {lin_gap:.2e})"
     if pure_gap is not None and pure_gap > 0 and failure is None:
         failure = f"q_values changed the learner's values by {pure_gap:.2e}"
+    if pure_problem is not None and failure is None:
+        failure = pure_problem
+    below = [m for m in metric_out if math.isfinite(m) and m < -EXCESS_FLOOR] if case.mode == "evaluation" else []
+    if below and failure is None:
+        failure = (f"values were closer to Q^pi than any linear function of the features can be (excess error "
+                   f"{min(below):.2e}), so they are not a linear function of the features")
     return CaseRun(case=case.id, seed=seed, steps=np.asarray(steps_out), metric=np.asarray(metric_out, float),
                    diverged=diverged, failure=failure, slowest_ms_per_kstep=slowest,
                    max_value_ratio=max_ratio, final_q=final_q, checkpoint_q=tuple(kept), linear_gap=lin_gap,
@@ -311,13 +489,16 @@ def benchmark_instance(salt: int) -> Instance:
 def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     """Time ``update`` on the published benchmark, one learner on one core, nothing else running.
 
-    Every batch's time inside ``learner.update`` must stay below
-    ``benchmark_seconds`` times ``benchmark_slack``.
+    Every batch's CPU time in ``update`` must stay below ``benchmark_seconds``
+    times ``benchmark_slack`` times the machine's ``speed_factor``.
     """
     from verifier.ladder import salted_seed
     instance = benchmark_instance(context.salt)
     limits = context.limits
-    allowed = limits.benchmark_seconds * limits.benchmark_slack
+    factor = speed_factor(context)
+    published = limits.benchmark_seconds * factor
+    allowed = published * limits.benchmark_slack
+    slack = limits.slack * factor
     seed = salted_seed(context.salt, "benchmark-run")
     rng = np.random.default_rng(seed)
     times: list[float] = []
@@ -326,13 +507,13 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     try:
         with _core() as cpu, remote_learner(context, scratch, cpu) as remote:
             try:
-                remote.init(env_spec(instance, seed), "evaluation", instance.features, INIT_SECONDS * limits.slack)
+                remote.init(env_spec(instance, seed), "evaluation", instance.features, INIT_SECONDS * slack)
                 for _ in range(BENCHMARK_BATCHES):
                     batch = sample_trajectories(instance, instance.behavior(), BATCH_EPISODES, rng)
                     if any(len(t[1]) != 1000 for t in batch):
                         raise RuntimeError("benchmark episodes are not 1,000 steps long")
                     times.append(remote.update(batch, instance.behavior(), instance.target,
-                                               max(allowed, limits.min_call_seconds) * limits.slack))
+                                               max(allowed, limits.min_call_seconds) * slack))
             except CandidateFailure as exc:
                 failure = str(exc)[-1000:]
             peak = remote.peak_rss
@@ -341,41 +522,68 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     slowest = max(times, default=0.0)
     if failure is None and slowest > allowed:
         failure = (f"update took {slowest:.2f}s on a batch of 16 episodes of 1,000 steps with A = 8 and k = 64; "
-                   f"the limit is {limits.benchmark_seconds:g}s")
-    return {"failure": failure, "seconds": slowest, "batches": times, "peak_rss": peak}
+                   f"the limit on this machine is {published:.2f}s ({limits.benchmark_seconds:g}s on the reference "
+                   f"machine, scaled by {factor:.2f} for this machine's speed)")
+    return {"failure": failure, "seconds": slowest, "batches": times, "peak_rss": peak, "speed_factor": factor,
+            "reference_workload_seconds": _SPEED.get("seconds"), "limit_seconds": published}
+
+
+def passed_tests(report: Path) -> int:
+    """Tests that passed according to a pytest JUnit XML report; 0 if it is missing or malformed."""
+    try:
+        root = ElementTree.parse(report).getroot()
+    except (OSError, ElementTree.ParseError):
+        return 0
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    total = 0
+    for suite in suites:
+        try:
+            total += int(suite.get("tests", 0)) - sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+        except ValueError:
+            return 0
+    return max(total, 0)
 
 
 def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
-    """Run the submitted unit tests under the learner's sandbox; at least one must run and all must pass.
+    """Run the submitted unit tests in a private copy of the workspace; all must pass and one must pass at least.
 
-    Runs ``python -m pytest`` on ``td_learner`` with ``credit_lab`` and the
-    workspace on the path, as the sandbox user, on one core, with the
-    learner's memory cap and the configured time limit.
+    Copies the workspace, without ``formal/.lake``, caches, and ``.git``, into
+    a directory owned by the sandbox user, then runs ``python -m pytest
+    td_learner`` there as that user, with ``credit_lab`` and the copy on the
+    path, on one core, with the learner's memory cap and the configured time
+    limit. Pytest finds its configuration in the copy as usual. A run where
+    every collected test is skipped, or none is collected, fails.
     """
-    package = context.app / "td_learner"
     python = str(context.learner_python or Path(sys.executable))
     scratch = _scratch(context)
+    copy = scratch / "app"
+    report = scratch / f"{secrets.token_hex(8)}.xml"
     env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1",
-           "PYTHONPATH": f"{context.library}:{context.app}", **THREAD_ENV}
+           "PYTHONPATH": f"{context.library}:{copy}", **THREAD_ENV}
     identity: dict[str, Any] = {}
     if context.sandbox_user is not None:
         entry = pwd.getpwnam(context.sandbox_user)
         identity = {"user": entry.pw_uid, "group": entry.pw_gid, "extra_groups": []}
     prefix = ["prlimit", f"--as={context.limits.memory_bytes}", "--core=0", "--"] if shutil.which("prlimit") else []
-    failure, output, code = None, "", None
+    limit = context.limits.unit_test_seconds * speed_factor(context)
+    failure, output, code, passed = None, "", None, 0
     try:
+        shutil.copytree(context.app, copy, symlinks=True, ignore=COPY_IGNORE)
+        if context.sandbox_user is not None:
+            for path in (copy, *copy.rglob("*")):
+                os.lchown(path, identity["user"], identity["group"])
         with _core() as cpu:
             pin = ["taskset", "-c", str(cpu)] if shutil.which("taskset") else []
-            cmd = prefix + pin + [python, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir",
-                                  str(scratch), str(package)]
-            process = subprocess.Popen(cmd, cwd=scratch, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            cmd = prefix + pin + [python, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                  f"--junitxml={report}", "td_learner"]
+            process = subprocess.Popen(cmd, cwd=copy, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, process_group=0, **identity)
             try:
-                raw, _ = process.communicate(timeout=context.limits.unit_test_seconds)
+                raw, _ = process.communicate(timeout=limit)
                 code = process.returncode
             except subprocess.TimeoutExpired:
                 raw = b""
-                failure = f"unit tests did not finish within {context.limits.unit_test_seconds:g}s"
+                failure = f"unit tests did not finish within {limit:.0f}s"
             finally:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -383,6 +591,9 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
                     pass
                 process.wait()
             output = raw.decode("utf-8", "replace")[-4000:]
+            passed = passed_tests(report)
+    except OSError as exc:
+        failure = f"the workspace could not be copied for the unit tests: {type(exc).__name__}"
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failure is None and code == 5:
@@ -390,7 +601,9 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     elif failure is None and code != 0:
         last = output.strip().splitlines()[-1] if output.strip() else ""
         failure = f"unit tests failed (exit {code}): {last}"[:500]
-    return {"failure": failure, "exit_code": code, "output_tail": output}
+    elif failure is None and passed < 1:
+        failure = "no unit test in td_learner passed; every collected test was skipped or deselected"
+    return {"failure": failure, "exit_code": code, "passed": passed, "output_tail": output}
 
 
 T = TypeVar("T")
@@ -403,9 +616,13 @@ def parallel(context: VerificationContext, jobs: Sequence[Callable[[], T]]) -> l
 
 
 def run_cases(context: VerificationContext, cases: Sequence[Case], **options: Any) -> dict[str, list[CaseRun]]:
-    """Run every seed of every case; return runs grouped by case id."""
+    """Run every seed of every case; return runs grouped by case id.
+
+    The first seed of each case also checks linearity at its last checkpoint.
+    """
     jobs = [(c, s) for c in cases for s in c.seeds]
-    runs = parallel(context, [lambda c=c, s=s: run_case(context, c, s, **options) for c, s in jobs])
+    runs = parallel(context, [lambda c=c, s=s: run_case(context, c, s, final_probe=s == c.seeds[0], **options)
+                              for c, s in jobs])
     out: dict[str, list[CaseRun]] = {c.id: [] for c in cases}
     for run in runs:
         out[run.case].append(run)

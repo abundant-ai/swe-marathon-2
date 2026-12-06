@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/app/td_learner", "/app/report", "/app/experiments", "/app/dev", "/app/formal"]
+artifacts = ["/app/td_learner", "/app/report", "/app/experiments", "/app/dev", "/app/formal", "/app/credit_lab"]
 
 [task]
 name = "abundant/swe-m2_ai-research_long-horizon-off-policy-td"

@@ -1,8 +1,8 @@
 """Requirement: in control the greedy policy approaches the optimal return.
 
-The final greedy return, normalized so the uniform policy scores 0 and the
-optimal policy 1 and averaged over seeds, is compared with the best tuned
-reference learner's.
+The greedy return at the last checkpoint, normalized so the uniform policy is
+at 0 and the optimal policy at 1 and averaged over seeds, is compared with the
+best tuned reference learner's on the same rule.
 """
 
 from __future__ import annotations

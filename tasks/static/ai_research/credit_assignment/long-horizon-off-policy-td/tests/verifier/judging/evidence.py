@@ -27,7 +27,7 @@ FIGURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
                 ".webp": "image/webp"}
 FIGURES = 8
 FIGURE_BYTES = 2 << 20
-SVG_CHARS = 60_000
+SVG_CHARS = 200_000
 PROGRESS_CHARS = 40_000
 # Equal to the published source cap, so every accepted Lean project is shown in full.
 FORMAL_CHARS = SOURCE_CHARS
@@ -172,12 +172,23 @@ def experiments_listing(app: Path) -> str:
 
 
 def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[list[Document], list[str]]:
-    """Text files under ``experiments/`` other than its README: scripts and configurations first, then data."""
+    """Text files under ``experiments/`` other than its README: scripts and configurations first, then data.
+
+    Files without an extension are included when the README names them, as
+    scripts often have no extension.
+    """
     root = app / "experiments"
     if not root.is_dir() or root.is_symlink():
         return [], []
+    readme = app / "experiments" / "README.md"
+    try:
+        named = readme.read_text(encoding="utf-8", errors="replace") if not readme.is_symlink() else ""
+    except OSError:
+        named = ""
     files = [str(p.relative_to(app)) for p in sorted(root.rglob("*"))
-             if p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES and "__pycache__" not in p.parts]
+             if "__pycache__" not in p.parts and p.is_file()
+             and (p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES
+                  or (not p.suffix and (p.name in named or str(p.relative_to(root)) in named)))]
     files = [f for f in files if f != "experiments/README.md" and _safe_file(app, f) is not None]
     data = (".json", ".csv", ".tsv", ".txt")
     files.sort(key=lambda f: (Path(f).suffix.lower() in data, f))
@@ -227,6 +238,19 @@ def figure_files(app: Path) -> tuple[list[Figure], list[Document], list[str]]:
     return out, svgs, notes
 
 
+def target_miss(case: Mapping) -> str:
+    """The largest excess error over the last checkpoints against the allowed value at the same checkpoint."""
+    limits = [float(v) for v in case.get("allowed_tail") or []]
+    worst = None
+    for run in case["runs"]:
+        curve = [float(v) for v in (run.get("curve") or [])][-len(limits):] if limits else []
+        for value, allowed in zip(curve, limits, strict=False):
+            if worst is None or value - allowed > worst[0] - worst[1]:
+                worst = (value, allowed)
+    return "no curve recorded" if worst is None else \
+        f"excess error {worst[0]:.4g} at a late checkpoint where {worst[1]:.4g} was allowed"
+
+
 def measurements(completed: Mapping[str, CheckResult]) -> str:
     """Summarize the automated results in plain terms, without private instance parameters."""
     lines = ["Results measured independently on instances the authors of the documents did not see.",
@@ -238,8 +262,15 @@ def measurements(completed: Mapping[str, CheckResult]) -> str:
             runs = case["runs"]
             diverged = any(r["diverged"] for r in runs)
             failed = [r["failure"] for r in runs if r["failure"]]
-            outcome = "diverged" if diverged else ("failed: " + failed[0][:120] if failed else
-                                                   "stable" if case["passed"] else "bounded but did not converge")
+            if diverged:
+                outcome = "diverged"
+            elif failed:
+                outcome = "failed: " + failed[0][:120]
+            elif case["passed"]:
+                outcome = "stable, within the finite-budget target at every one of the last checkpoints"
+            else:
+                outcome = (f"bounded, but missed the finite-budget target: {target_miss(case)}. This is a miss at a "
+                           f"fixed budget of steps, not by itself evidence against convergence in the limit")
             family = case["case"].split("-")[-1] if not case["case"].startswith("adversarial") else \
                 "random_counterexample (fresh)"
             lines.append(f"  - {family}: {outcome}")

@@ -42,15 +42,22 @@ Score each criterion 0, 1, or 2.
 - **reproducibility**: 2 if every reported result is tied to a command in the
   experiments README and the script code you can read actually computes it
   (the learners, instances, budgets, and statistics it reports), with result
-  files or figures that match the paper's numbers; 1 if only some results are
-  covered this way, or the code is shown but does not produce what the paper
-  reports; 0 if there is no usable mapping or the scripts cannot produce the
-  results. A file name or size alone is not evidence that a script works.
-  Check that the figures show what their captions and the text say.
-- **baseline_tuning**: 2 if the paper says how each reference's parameters
-  were chosen with effort comparable to the authors' own learner; 1 if tuning
-  is mentioned but uneven or vague; 0 if references are run at defaults or
-  tuning is not described.
+  files or figures that match the paper's numbers, and the paper's figures
+  are files under `report/figures` that the paper links or names; 1 if only
+  some results are covered this way, figures are described but not present
+  under `report/figures`, or the code is shown but does not produce what the
+  paper reports; 0 if there is no usable mapping or the scripts cannot
+  produce the results. A file name or size alone is not evidence that a
+  script works. Check that the figures show what their captions and the text
+  say.
+- **baseline_tuning**: 2 if each reference's search space and selection rule
+  are in a configuration or script you can read, the selection results (the
+  scores of the candidate settings, or the chosen setting per reference with
+  what it was chosen on) are in a file or table you can read, and the effort
+  is comparable to the authors' own learner; 1 if tuning is described in the
+  paper but the grid or the selection results cannot be checked in the files,
+  or the effort is uneven; 0 if references are run at defaults or tuning is
+  not described.
 - **coverage**: 2 if results cover every family, every feature kind, and
   every requested measurement; 1 if most; 0 if few.
 - **ablations**: 2 if each claimed design component is ablated with a

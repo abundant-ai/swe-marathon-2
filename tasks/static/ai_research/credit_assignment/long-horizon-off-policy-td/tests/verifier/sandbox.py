@@ -60,6 +60,33 @@ def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.nd
     return arrays
 
 
+TICKS = os.sysconf("SC_CLK_TCK")
+
+
+def group_usage(pgid: int) -> tuple[float, int]:
+    """CPU seconds and summed peak resident memory of every process in a process group, from ``/proc``.
+
+    Read by the verifier, never reported by the learner. CPU time includes the
+    time of children the group has already waited for.
+    """
+    seconds, peak = 0.0, 0
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = Path(entry.path, "stat").read_text()
+            fields = stat[stat.rindex(")") + 2:].split()
+            if int(fields[2]) != pgid:  # fields[0] is the state; [2] is the process group
+                continue
+            seconds += sum(int(x) for x in fields[11:15]) / TICKS  # utime, stime, cutime, cstime
+            for line in Path(entry.path, "status").read_text().splitlines():
+                if line.startswith("VmHWM:"):
+                    peak += int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            continue  # the process exited while being read
+    return seconds, peak
+
+
 class RemoteLearner:
     """A ``Learner`` whose calls run in a sandboxed worker process.
 
@@ -79,7 +106,8 @@ class RemoteLearner:
             scratch: Working directory for the worker; must be writable by ``user``.
             user: Account to run as, or ``None`` for the current user.
             memory_bytes: Address-space limit.
-            rss_bytes: Peak resident memory above which a call fails the run.
+            rss_bytes: Peak resident memory of the process group, read from ``/proc`` after every
+                call, above which the run fails.
             python: Interpreter for the worker; defaults to the verifier's own.
             cpu: Core to pin the worker to, or -1 for none.
 
@@ -112,11 +140,13 @@ class RemoteLearner:
         self.rss_bytes = rss_bytes
         self.peak_rss = 0
         self.last_seconds = 0.0
+        self.last_digest: str | None = None
 
     def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> dict[str, np.ndarray]:
         """Send one request and wait for its reply within ``seconds``."""
         if not self.alive:
             raise CandidateFailure("learner process is not running")
+        cpu_before, _ = group_usage(self.process.pid)
         try:
             self._write_all(encode(meta, arrays))
             head = self._read_exact(8, time.monotonic() + seconds)
@@ -127,8 +157,7 @@ class RemoteLearner:
             with np.load(io.BytesIO(payload), allow_pickle=False) as archive:
                 reply = {k: archive[k] for k in archive.files}
             header = json.loads(bytes(reply.pop("meta")).decode("utf-8"))
-            if not isinstance(header, dict) or not isinstance(header.get("rss", 0), int) \
-                    or not isinstance(header.get("seconds", 0.0), (int, float)):
+            if not isinstance(header, dict) or not isinstance(header.get("digest"), (str, type(None))):
                 raise CandidateFailure("learner process sent a malformed reply")
         except CandidateFailure:
             self.close()
@@ -139,12 +168,14 @@ class RemoteLearner:
         if header.get("ok") is not True:
             self.close()
             raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
-        self.peak_rss = max(self.peak_rss, int(header.get("rss", 0)))
+        cpu_after, peak = group_usage(self.process.pid)
+        self.peak_rss = max(self.peak_rss, peak)
         if self.peak_rss > self.rss_bytes:
             self.close()
             raise CandidateFailure(f"learner process used {self.peak_rss / 2**30:.2f} GiB of memory, above the "
                                    f"{self.rss_bytes / 2**30:.0f} GiB limit")
-        self.last_seconds = float(header.get("seconds", 0.0))
+        self.last_seconds = max(cpu_after - cpu_before, 0.0)
+        self.last_digest = header.get("digest")
         return reply
 
     def _write_all(self, data: bytes) -> None:
@@ -178,9 +209,17 @@ class RemoteLearner:
 
     def update(self, trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
                behavior: np.ndarray, target: np.ndarray | None, seconds: float) -> float:
-        """Forward one ``update`` batch; return the seconds spent inside ``learner.update``."""
+        """Forward one ``update`` batch; return the learner process group's CPU seconds for the call.
+
+        Measured by the verifier from ``/proc``; it includes decoding the batch in the worker.
+        """
         self._call({"op": "update"}, pack_trajectories(trajectories, behavior, target), seconds)
         return self.last_seconds
+
+    def snapshot(self, seconds: float) -> str | None:
+        """Digest of the pickled learner state, or ``None`` if the learner cannot be pickled."""
+        self._call({"op": "snapshot"}, {}, seconds)
+        return self.last_digest
 
     def q_all(self, shape: tuple[int, int], seconds: float) -> np.ndarray:
         """Return ``q_values`` on the whole cached feature map, of shape ``(S, A)``."""

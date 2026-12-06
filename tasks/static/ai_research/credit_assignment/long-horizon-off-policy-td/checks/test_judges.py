@@ -290,7 +290,7 @@ def test_verify_without_judge_credential_is_an_evaluation_error(tmp_path: Path) 
     import subprocess
     app = tmp_path / "app"
     shutil.copytree(ROOT / "checks" / "fixtures" / "retrace", app)
-    (app / "report").mkdir()
+    (app / "report").mkdir(exist_ok=True)
     (app / "report" / "paper.md").write_text(PAPER)
     from test_verifier import REFERENCES, TINY  # same tiny ladder
     private = tmp_path / "private"

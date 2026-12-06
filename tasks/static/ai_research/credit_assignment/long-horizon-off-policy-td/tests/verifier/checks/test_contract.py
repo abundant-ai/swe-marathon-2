@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from verifier.contracts import CheckResult, VerificationContext
-from verifier.runs import parallel, run_benchmark, run_case, run_unit_tests
+from verifier.runs import changed_originals, parallel, run_benchmark, run_case, run_unit_tests, source_audit
 
 DETERMINISM_RTOL = 1e-9
 COUNTEREXAMPLES = ("baird", "two_state", "kolter", "random_counterexample")
@@ -42,12 +42,16 @@ def test_contract(context: VerificationContext) -> CheckResult:
     tests = run_unit_tests(context)
     if tests["failure"] is not None:
         problems.append(f"unit tests: {tests['failure']}")
+    edited = changed_originals(context.app / "credit_lab", context.library / "credit_lab", ("*.py", "*.md"))
+    if edited:
+        problems.append("the provided credit_lab in the workspace was changed: " + ", ".join(edited[:10]))
     cases = context.ladder["contract"]
     jobs = [(c, c.seeds[0], repeat) for c in cases for repeat in (0, 1)]
     runs = parallel(context, [lambda c=c, s=s, r=r: run_case(context, c, s, probe=r == 0, purity=r == 0,
                                                             keep_checkpoints=True)
                               for c, s, r in jobs])
-    details = {"benchmark": bench, "unit_tests": tests, "cases": []}
+    details = {"benchmark": bench, "unit_tests": tests, "source_audit": source_audit(context.app),
+               "credit_lab_changed": edited, "cases": []}
     for index, case in enumerate(cases):
         first, second = runs[2 * index], runs[2 * index + 1]
         details["cases"].append({"case": case.id, "runs": [first.record(), second.record()]})

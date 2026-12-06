@@ -115,6 +115,15 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     ]
     cases += [Case(f"control-{i:02d}-{f}", "control", f, {**p, "seed": _seed(rng)}, "control", 150_000, seeds2())
               for i, (f, p) in enumerate(control)]
+    # Large one-hot accuracy cases (tabular at tier-3 scale). Drawn last, so the cases above do not change.
+    for j, family in enumerate(("key_door", "sparse_random", "discount_chain"), start=6):
+        while True:
+            params = evaluation_params(rng, family, 3, "one_hot")
+            case = Case(f"accuracy-t3-{j:02d}-{family}-one_hot", "accuracy", family, params, "evaluation",
+                        TIERS[3]["budget"], seeds2(), 3)
+            if build(case).features.dim <= MAX_DIM:
+                break
+        cases.append(case)
     return cases
 
 

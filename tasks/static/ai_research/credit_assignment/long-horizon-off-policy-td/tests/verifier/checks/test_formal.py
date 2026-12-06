@@ -2,14 +2,16 @@
 
 Builds the submission's ``Claims`` modules against the trusted ``Spec`` and
 prebuilt Mathlib, and lists which claims are proved with standard axioms
-only. This check has no weight of its own: the theory judge decides whether
+only. If the workspace's copies of the provided Lean files (``Spec.lean``,
+the lakefile, the toolchain, and the manifest) were changed, no claim counts. This check has no weight of its own: the theory judge decides whether
 each verified claim formalizes a result of the paper.
 """
 
 from __future__ import annotations
 
 from verifier.contracts import CheckResult, EvaluationError, VerificationContext
-from verifier.formal import check_formal
+from verifier.formal import TEMPLATE_FILES, check_formal
+from verifier.runs import changed_originals
 
 
 def test_formal(context: VerificationContext) -> CheckResult:
@@ -18,6 +20,10 @@ def test_formal(context: VerificationContext) -> CheckResult:
         if context.quick:
             return CheckResult("formal", "skipped", "Lean template not available in this local run", {})
         raise EvaluationError("trusted Lean template is missing")
+    edited = changed_originals(context.app / "formal", context.formal_template, TEMPLATE_FILES, recursive=False)
+    if edited:
+        return CheckResult("formal", "failed", "the provided Lean files were changed: " + ", ".join(edited),
+                           {"claims": 0.0, "verified": 0.0}, {"status": "template_changed", "changed": edited})
     limits = context.limits
     result = check_formal(context.app, context.formal_template, context.elan_home, context.scratch,
                           context.formal_user, limits.formal_build_seconds, limits.formal_memory_bytes,

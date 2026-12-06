@@ -1,29 +1,41 @@
-"""Requirement: with one-hot features the learner converges to Q^π.
+"""Requirement: with one-hot features the learner converges to Q^π and beats the references.
 
-A case passes when, for every seed, the relative error stays below the
-configured threshold at each of the last checkpoints of the case's step
-budget.
+Each case is worth half for convergence: for every seed, the relative error
+stays below the configured threshold at each of the last checkpoints of the
+case's step budget. The other half is the improvement in mean error over the
+checkpoints on the best tuned reference, on the same rule as the accuracy
+check.
 """
 
 from __future__ import annotations
 
+import numpy as np
+
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.runs import run_cases
-from verifier.scoring import tail_error
+from verifier.scoring import accuracy_value, mean_finite, tabular_value, tail_error
 
 
 def test_tabular(context: VerificationContext) -> CheckResult:
-    """Score the share of tabular cases that converge."""
+    """Score the mean tabular credit."""
     cases = context.ladder["tabular"]
     runs = run_cases(context, cases)
     threshold = context.scoring.tabular_threshold
-    passed, details = 0, []
+    values, converged, details = [], 0, []
     for case in cases:
         ok = all(r.ok and tail_error(r.metric) < threshold for r in runs[case.id])
-        passed += ok
-        details.append({"case": case.id, "params": dict(case.params), "passed": ok,
+        area = mean_finite([r.area() if r.ok else float("inf") for r in runs[case.id]])
+        ref = float(context.references[case.id]["best_area"])
+        value = tabular_value(ok, area, ref, context.scoring)
+        converged += ok
+        values.append(value)
+        details.append({"case": case.id, "params": dict(case.params), "converged": ok,
+                        "area": area if np.isfinite(area) else "inf", "reference_area": ref,
+                        "reference": context.references[case.id].get("best_name"),
+                        "improvement": accuracy_value(area, ref, context.scoring), "value": value,
                         "runs": [r.record() for r in runs[case.id]]})
-    score = passed / len(cases) if cases else 0.0
-    status = "passed" if passed == len(cases) else "failed"
-    return CheckResult("tabular", status, f"{passed}/{len(cases)} tabular cases converged",
-                       {"score": score, "passed": float(passed), "cases": float(len(cases))}, details)
+    score = float(np.mean(values)) if values else 0.0
+    return CheckResult("tabular", "passed" if score >= 0.5 else "failed",
+                       f"{converged}/{len(cases)} tabular cases converged; mean credit {score:.3f} with improvement "
+                       f"over the best reference", {"score": score, "converged": float(converged),
+                                                    "cases": float(len(cases))}, details)

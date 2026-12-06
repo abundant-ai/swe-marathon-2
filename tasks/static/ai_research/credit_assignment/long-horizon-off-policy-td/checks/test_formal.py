@@ -71,6 +71,10 @@ def test_scan_rejects_forbidden_constructs_but_not_comments(tmp_path: Path) -> N
                  "@[app_unexpander CreditLab.bellman] def u : Lean.PrettyPrinter.Unexpander := fun _ => throw ()",
                  "infixl:65 \" +++ \" => HAdd.hAdd", "local notation \"Q\" => True"]:
         assert scan([("Claims.lean", line + "\n")]), line
+    # Keywords inside longer identifiers are ordinary names.
+    for line in ["theorem tabular_implemented_by_free : True := trivial", "theorem axiom_free : True := trivial",
+                 "lemma Foo.unsafe_bound : True := trivial", "def initialize' := 1", "theorem delab_ok : True := trivial"]:
+        assert not scan([("Claims.lean", line + "\n")]), line
     assert scan([("Claims.lean", "x" * (SOURCE_CHARS + 1))])
     assert not scan([("Claims.lean", "-- " + "x" * (SOURCE_CHARS - 10))])
 
