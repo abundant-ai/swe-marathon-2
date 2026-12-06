@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=program /usr/local/share/goose /usr/local/share/goose
 COPY test.sh verify.py /tests/
-COPY verifier/runcases.py verifier/recorder.py /tests/verifier/
+COPY verifier/__init__.py verifier/runcases.py verifier/recorder.py verifier/upstream_builds.json /tests/verifier/
 COPY --from=program /record/kept.json /tests/private/cases.json
 COPY --from=program /record/expected.json /tests/private/expected.json
 COPY --from=program /record/marker /tests/private/marker

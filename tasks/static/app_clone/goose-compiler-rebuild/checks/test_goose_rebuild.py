@@ -5755,8 +5755,20 @@ def test_v18_the_verifier_image_holds_no_construction_record(tmp_path: Path) -> 
     docker = (STEP / "tests" / "Dockerfile").read_text()
     final = docker[docker.index("\nFROM ", docker.index("AS program")) :]
     assert "recording" not in final, final
-    assert "COPY verifier/runcases.py verifier/recorder.py /tests/verifier/" in final
-    assert "COPY verifier/ " not in final
+    copied = next(
+        line for line in final.splitlines() if line.endswith(" /tests/verifier/")
+    )
+    shipped = sorted(word.split("/", 1)[1] for word in copied.split()[1:-1])
+    every = sorted(
+        path.name
+        for path in (STEP / "tests" / "verifier").iterdir()
+        if path.is_file() and path.suffix in (".py", ".json")
+    )
+    assert shipped == [name for name in every if name != "recording.py"], (
+        "every file grading reads (upstream_builds.json too) goes into the image; only the report's maker stays out",
+        shipped,
+        every,
+    )
     assert "/record/recording.json" in docker[: docker.index("\nFROM ", 10)], (
         "the report is still made, in the build stage, for the build log"
     )
