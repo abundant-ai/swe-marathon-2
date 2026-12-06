@@ -138,6 +138,12 @@ unchanged.
     with that credit at its most, so an unknown credit never decides a refusal. `room_at_exit` records the raw
     figures and each credit's status.
   - Gates on bundle `5fa02785…`: every grade is identical to `5c1cc051…`'s.
+- **Reserve lookup** (session-b's 04:23 REVISE): each part of fs-reserve's holding is looked up once, by Python's
+  `os.lstat`, never following a link. Only a confirmed missing path (ENOENT) is `absent`, and success gives the
+  figures from that same lookup. Any other lookup or listing error, or an interpreter that cannot run, is `unknown`.
+  Before, `[ ! -e ] && [ ! -L ]` could read a failed first lookup as absence. The credit rule, the hard-link
+  accounting and the pack-error path are unchanged.
+  Gates on bundle `f707ac8d…`: every grade is identical to `5fa02785…`'s.
 - **Local gates** on bundle `0970a572…`:
   - Recording: 433 of 433, all 13 operations witnessed. The 427 carried cases and their answers are identical to
     version 17's. The final verifier image holds no construction record.
