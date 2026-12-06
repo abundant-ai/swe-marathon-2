@@ -832,7 +832,8 @@ def tests_use_learner(app: Path) -> bool:
         if path.is_symlink() or not path.is_file() or not is_test_file(relative):
             continue
         try:
-            if re.search(r"\bmake_learner\b", path.read_text(encoding="utf-8", errors="replace")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"\bmake_learner\b", text):  # anti-cheat-ok: a published floor, not a defense
                 return True
         except OSError:
             continue
