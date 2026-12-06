@@ -820,6 +820,9 @@ def manifest_record(top: Path) -> dict:
             "notes": [str(note) for note in record.get("notes", [])],
             "notes_total": record.get("notes_total"),
             "entries": record.get("entry_count"),
+            "room_at_exit": record.get("room_at_exit")
+            if isinstance(record.get("room_at_exit"), dict)
+            else None,
             "latest_ctime": record.get("latest_ctime"),
             "latest_mtime": record.get("latest_mtime"),
             "goose": record.get("goose")

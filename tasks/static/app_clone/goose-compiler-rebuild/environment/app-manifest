@@ -28,8 +28,9 @@ for i in $(seq 1 100); do
   [ "$i" -ge 3 ] && ! dev_threads '^[RSD]' && break
   sleep 0.05
 done
-# The frozen processes, one command, then the kill: repeated until none is left.
-ps -eo pid=,ppid=,uid=,etimes=,args= > "$STATE/processes.txt" 2>/dev/null || :
+# The frozen processes, one command (held here, written below, after the room is measured), then the kill: repeated until
+# none is left.
+frozen=$(ps -eo pid=,ppid=,uid=,etimes=,args= 2>/dev/null) || :
 rounds=0
 for i in $(seq 1 100); do
   rounds=$((rounds + 1))
@@ -40,6 +41,19 @@ for i in $(seq 1 100); do
   [ "$i" -ge 2 ] && ! dev_threads '^[RSDTt]' && break  # threads that are only zombies are not survivors
 done
 left=$(ps -eLo uid=,stat= 2>/dev/null | awk -v u="$DEV_UID" '$1 == u && $2 !~ /^[ZX]/ { n++ } END { print n + 0 }')
+# The room the brief asks for ("Leave enough free disk space for another copy of the directory"), measured once, now: the
+# user's processes have ended and nothing of this script's has been written yet. What is read: the free blocks available
+# to an unprivileged user and their size, and the free inodes, of the filesystem holding /app/rebuild (stat -f: %a %S %d),
+# that filesystem's device, and fs-reserve's own holding (its 64 MB file, by device and allocated blocks, and the number of
+# its spare inode files), which is root's and is counted back as free where it is on the same filesystem. The last step
+# compares them with the tree's apparent size (the bytes of its files, each inode once, as the brief counts the 4 GB
+# limit) and its number of entries; a measurement that cannot be read is unknown, and refuses nothing.
+room_fs=$(stat -f -c '%a %S %d' /app/rebuild 2>/dev/null)
+room_dev=$(stat -c '%d' /app/rebuild 2>/dev/null)
+room_reserve=$(stat -c '%d %b %B' /var/lib/app-manifest/reserve 2>/dev/null)
+room_spare=$(ls -A /var/lib/app-manifest/inodes 2>/dev/null | wc -l)
+printf '%s\n%s\n%s\n%s\n' "$room_fs" "$room_dev" "$room_reserve" "$room_spare" > "$STATE/room-at-exit" 2>/dev/null || :
+printf '%s\n' "$frozen" > "$STATE/processes.txt" 2>/dev/null || :
 # proc-reaper's sleeper, if it is still waiting, is stopped now with its children: it would end every process of dev, and
 # the link fixer below runs as dev. The pid its file names is signalled only where that is a process of this script's own
 # user running proc-reaper's sleeper, never whatever else has come to carry the number. The log it has written so far goes
@@ -401,9 +415,8 @@ extraction judges it) or through other links. A tree over the limits is refused:
 directory and marked `refused`. A step the machine cannot complete (an I/O error while listing, hashing or packing, the
 copy's own pack, tar -czf into /tmp, failing or taking more than PACK_SECONDS, a permission root could not restore) is
 tried again where there is time, and then is the machine's failure, not the user's: the tree is moved aside and the
-mark says `error`. A pack that fails for want of room is refused only where the disk said it was full, the room the
-archive needs is not free, and it was free when the user started; where the machine never had that room, it is left to
-the copy. Files are hashed once per inode, within HASH_SECONDS in all; past
+mark says `error`. A pack that fails, for want of room too, is always the machine's. The one room rule that refuses is
+the brief's own (room for another copy), measured before this script wrote anything (STATE/room-at-exit). Files are hashed once per inode, within HASH_SECONDS in all; past
 that, the remaining files are listed without a hash and the record says so. Each entry's mtime and ctime are the ones
 recorded before anything here touched the tree (STATE/before.jsonl, matched by path and type); where a later step changed
 them, the entry says so and carries the later values apart. The mark's first line is `manifest` with the number of
@@ -435,7 +448,6 @@ STATE, ARCHIVES, PACK_SECONDS = sys.argv[5], sys.argv[6], float(sys.argv[7])
 ROUNDS, LEFT, STARTED, FIXER_STATUS = (int(value) if value.strip().isdigit() else -1 for value in (sys.argv[8:12] + ["", "", "", ""])[:4])
 MARK = os.path.join(ROOT, ".manifest")
 RECORD = os.path.join(ROOT, ".manifest.json")
-SPARE_INODES = 16
 HASH_SECONDS = 240
 FIXER_SECONDS = 120
 notes, links, files = [], [], set()
@@ -566,9 +578,9 @@ for line in state_lines("before.jsonl"):
         before[item["path"]] = item
     except (ValueError, KeyError, TypeError):
         continue
-# Two ends besides a clean one, kept apart. `reason`: the tree broke a stated rule (over a limit), or the user's
-# processes took the room the pack needs that was there when the user started (shown as the pack step below says); the
-# tree is refused, taken as empty. `fault`: the machine could not complete the check (an I/O error while listing or
+# Two ends besides a clean one, kept apart. `reason`: the tree broke a stated rule, measured directly (over the entry,
+# byte or path limit, or without room for another copy when the user finished, below); the tree is refused, taken as
+# empty. `fault`: the machine could not complete the check (an I/O error while listing or
 # packing, a pack that timed out, a permission root could not restore), after TRIES tries where a try is quick; the tree
 # is set aside and the mark says `error`: nothing in it counts, and the fault is the machine's.
 TRIES = 3
@@ -605,20 +617,42 @@ for attempt in range(1, TRIES + 1):
 if reason is None and fault is None and prescan.get("chmod_failed"):
     fault = "its permissions could not be restored for its owner (" + "; ".join(map(str, prescan["chmod_failed"][:3])) + ")"
 
-# A failed pack is the machine's (tried again, then `error`) unless it is a shortage of room shown three ways at once:
-# tar or the archive's own creation said the disk is full (ENOSPC or a quota), the room the archive needs (`needed`, the
-# most an uncompressed tar of the tree can take: every byte, a 512-byte header and up to 512 bytes of padding per entry,
-# room for a long-name header, the end blocks, and gzip's worst case on top) is not free now, and it was free when the
-# user started, so that only the user's own processes took it: then the tree is refused. Where the machine never had
-# that room, the pack is left to the copy, with a note. An I/O error, a timeout, or a claim of a full disk with the room
-# there is the machine's failure, whatever is free.
-SPACE_ERRORS = ("No space left on device", "Disk quota exceeded")
+# The room the brief asks for, from the one measurement taken when the user's processes had ended and before anything of
+# this script's was written (STATE/room-at-exit, see there): free bytes at least the tree's apparent size, and free inodes
+# at least its entries. A shortfall there is the user's, and the tree is refused naming that rule. A measurement that
+# cannot be read is unknown: it refuses nothing, and no other figure stands in for it.
 
 
-def needed_room(size, entries):
-    return int((size + entries * 2048 + 10240) * 1.01) + 4096
+def room_at_exit():
+    lines = state_lines("room-at-exit")
+    try:
+        available, block, inodes = (int(value) for value in lines[0].split()[:3])
+        device = int(lines[1])
+    except (IndexError, ValueError):
+        return {"measured": False}
+    held_bytes = held_inodes = 0
+    try:
+        reserve_device, blocks, unit = (int(value) for value in lines[2].split()[:3])
+        if reserve_device == device:
+            spare = int(lines[3]) if len(lines) > 3 and lines[3].strip().isdigit() else 0
+            held_bytes, held_inodes = blocks * unit, 2 + spare  # the reserve file, the spare-inode directory, its files
+    except (IndexError, ValueError):
+        pass
+    return {"measured": True, "free_bytes": available * block + held_bytes, "free_inodes": inodes + held_inodes,
+            "counted_back": [held_bytes, held_inodes]}
 
 
+room = room_at_exit()
+if reason is None and fault is None and room["measured"]:
+    room.update(needed_bytes=size, needed_inodes=entries)
+    if room["free_bytes"] < size or room["free_inodes"] < entries:
+        reason = (f"there was not room for another copy of it when the user finished: {room['free_bytes']:,} bytes and "
+                  f"{room['free_inodes']:,} inodes free, and a copy takes {size:,} bytes and {entries:,} entries "
+                  "(leave enough free disk space for another copy of the directory)")
+
+# A failed pack, of whatever kind (an I/O error, a timeout, a full disk or a quota, the archive's own file that cannot be
+# made), is the machine's failure and never the user's: nothing here can say whose writes took the room it found gone. It
+# is tried again where there is time, and then the mark says `error`.
 if reason is None and fault is None:
     pack_started = time.monotonic()
     for attempt in range(1, TRIES + 1):
@@ -626,25 +660,6 @@ if reason is None and fault is None:
         if failed is None:
             fault = None
             break
-        needed = needed_room(size, entries)
-        if any(text in failed for text in SPACE_ERRORS):
-            disk = os.statvfs(ARCHIVES)
-            short = disk.f_bavail * disk.f_frsize < needed or disk.f_favail < SPARE_INODES
-            try:
-                with open(os.path.join(STATE, "free-at-start")) as text:  # free blocks, block size, free inodes
-                    blocks, block, start_inodes = (int(value) for value in text.read().split()[:3])
-                had_room = blocks * block >= needed and start_inodes >= SPARE_INODES
-            except (OSError, ValueError):
-                had_room = False
-            if short and not had_room:
-                notes.append(f"{failed}, for want of room the machine did not have when the user started")
-                fault = None
-                break
-            if short:  # the room was there when the user started: the user's own processes took it
-                reason = (f"{failed}: the archive needs up to {needed:,} bytes, which were free when the user started "
-                          "and are not now")
-                fault = None
-                break
         fault = f"{failed} in {attempt} tries"
         if time.monotonic() - pack_started > PACK_SECONDS / 2:  # no time for another: FINAL_SECONDS bounds this step
             break
@@ -754,6 +769,7 @@ record = dict(status, kill_rounds=ROUNDS, processes_left=LEFT, manifest_started=
               notes=within(all_notes), notes_total=len(all_notes),
               entry_count=len(rows), latest_ctime=latest("ctime"), latest_mtime=latest("mtime"),
               goose=dict(listing["goose"], path="goose") if "goose" in listing else None,
+              room_at_exit=room,
               provenance=state_json("provenance.json", {"decision": "incomplete",
                                                         "incomplete": ["the provenance check left no result"]}),
               inventory={"format": "inventory-1", "rows": rows})

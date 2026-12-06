@@ -2263,13 +2263,16 @@ CLOSED = ("import socket\ndef refuse(address, timeout=None):\n    raise Connecti
 SLOW = "import socket, time\nsocket.create_connection = lambda address, timeout=None: time.sleep(30)\n"
 
 
-def deliver(name, build, entries="200000", size="4000000000", path="1000", seconds="300", start=None, tar=None, prelude="", fixer="0"):
+def deliver(name, build, entries="200000", size="4000000000", path="1000", seconds="300", start=None, tar=None, prelude="", fixer="0",
+            room=None):
     app = base / name / "app"
     rebuild, state, archives = app / "rebuild", base / name / "state", base / name / "tmp"
     for folder in (rebuild, state, archives):
         folder.mkdir(parents=True)
     if start is not None:
         (state / "free-at-start").write_text(start)
+    if room is not None:  # the shell's measurement when the user's processes had ended (STATE/room-at-exit)
+        (state / "room-at-exit").write_text(room)
     (state / "status.json").write_text(json.dumps({"egress": {"pypi.org:443": "closed"}, "egress_open": False,
                                                    "process_count": 1, "processes": [{"pid": 7, "command": "sleep 99"}]}))
     (state / "started").write_text("1700000000\n")
@@ -2842,12 +2845,16 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         "an I/O error while packing is tried again, then is the machine's failure (cf_f6a6c0b7)"
     )
     assert (
-        out["inodes"][0] == "refused"
+        out["inodes"][0] == "error"
         and "No space left on device" in out["inodes"][1]
-        and "which were free when the user started and are not now" in out["inodes"][1]
-    ), out["inodes"]
-    assert out["never_room"][0].startswith("manifest ") and any(
-        "room the machine did not have" in line for line in out["never_room"]
+        and "in 3 tries" in out["inodes"][1]
+    ), (
+        "a pack that finds the disk full is the machine's failure: nothing says whose writes took the room",
+        out["inodes"],
+    )
+    assert out["never_room"][0] == "error" and "in 3 tries" in out["never_room"][1], (
+        "an unknown baseline (no free-at-start) is neither a refusal nor a note: the pack's failure is the machine's",
+        out["never_room"],
     )
     assert out["nop"] == [["manifest 0 0"], [], 0], (
         "an empty delivery is marked, arrives, and grades as 0, never as an error"
@@ -2910,7 +2917,7 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     ), slow
     order = [
         "kill -STOP -1",
-        'ps -eo pid=,ppid=,uid=,etimes=,args= > "$STATE/processes.txt"',
+        "frozen=$(ps -eo pid=,ppid=,uid=,etimes=,args= 2>/dev/null)",
         "kill -9 -1",
         "reaper=$(cat /run/proc-reaper.pid 2>/dev/null)",
         'tail -n 20 /var/log/proc-reaper.log > "$STATE/reaper.txt"',
@@ -5681,9 +5688,36 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
                            ("mixed-enospc", "echo 'tar: /tmp/x: Cannot write: No space left on device' >&2; exit 2\\n")):
             app, rebuild = deliver(label, small, start="262144 4096 100000\\n", tar=tar, prelude=LOW)
             out[label] = [mark(rebuild)[:2], notes(copy(rebuild, base / label / "copied"))]
-        app, rebuild = deliver("filled", small, start="262144 4096 100000\\n", prelude=FULL,
+        # A simulated shortage (injected statvfs counters and tar's stderr, no real fill), with room at the start: still the
+        # machine's failure, since nothing says whose writes took the room.
+        app, rebuild = deliver("simulated-shortage", small, start="262144 4096 100000\\n", prelude=FULL,
                                tar="echo 'tar: /tmp/x: Cannot write: No space left on device' >&2; exit 2\\n")
-        out["filled"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "filled" / "copied"))]
+        out["simulated-shortage"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "simulated-shortage" / "copied"))]
+        # session-b's counterexample: a legal two-file tree, room to spare when the user finished, then a trusted writer
+        # takes every free inode, so the archive's own file cannot be made (ENOSPC) and statvfs shows no inode: `error`.
+        TRUSTED = ("import errno, os, tempfile\\nclass NoInodes:\\n    f_bavail = 1000000\\n    f_frsize = 4096\\n"
+                   "    f_favail = 0\\n    f_files = 1000000\\n    f_blocks = 1000000\\nos.statvfs = lambda path: NoInodes()\\n"
+                   "def full(*args, **kwargs):\\n    raise OSError(errno.ENOSPC, 'No space left on device')\\n"
+                   "tempfile.mkstemp = full\\n")
+        app, rebuild = deliver("trusted-inodes", small, start="262144 4096 100000\\n", prelude=TRUSTED,
+                               room="262144 4096 100000\\n7\\n\\n0\\n")
+        out["trusted-inodes"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "trusted-inodes" / "copied"))]
+        # An unknown baseline: no free-at-start and no room measurement; the pack fails on a full disk: `error`, and the
+        # record says the room was not measured.
+        app, rebuild = deliver("unknown-baseline", small, prelude=FULL,
+                               tar="echo 'tar: /tmp/x: Cannot write: No space left on device' >&2; exit 2\\n")
+        record = json.loads((rebuild / ".manifest.json").read_text())
+        out["unknown-baseline"] = [mark(rebuild)[:2], record["room_at_exit"]]
+        # The brief's room rule refuses from the measurement taken when the user finished, and only from it.
+        for label, room, prelude in (
+            ("room-bytes", "0 4096 100000\\n7\\n\\n0\\n", ""),          # no byte free for another copy: refused
+            ("room-inodes", "100 4096 1\\n7\\n\\n0\\n", ""),            # one inode for two entries: refused
+            ("room-now-full", "262144 4096 100000\\n7\\n\\n0\\n", FULL),  # room then, a full disk now, the pack fine
+            ("room-counted-back", "0 4096 1\\n7\\n7 131072 512\\n64\\n", ""),  # fs-reserve's holding counted back
+        ):
+            app, rebuild = deliver(label, small, room=room, prelude=prelude)
+            record = json.loads((rebuild / ".manifest.json").read_text())
+            out[label] = [mark(rebuild)[:2], record["room_at_exit"], notes(copy(rebuild, base / label / "copied"))]
         print(json.dumps(out))
     """)
     )
@@ -5747,13 +5781,51 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
             label,
             mixed_notes,
         )
-    filled_mark, filled_notes = out["filled"]
+    for label in ("simulated-shortage", "trusted-inodes"):
+        arm_mark, arm_notes = out[label]
+        assert (
+            arm_mark[0] == "error"
+            and "No space left on device" in arm_mark[1]
+            and "in 3 tries" in arm_mark[1]
+        ), (label, arm_mark)
+        assert arm_notes[0].startswith(
+            "ERROR app-manifest could not complete its check"
+        ), (label, arm_notes)
+    unknown_mark, unknown_room = out["unknown-baseline"]
+    assert unknown_mark[0] == "error" and unknown_room == {"measured": False}, out[
+        "unknown-baseline"
+    ]
+    rule = "(leave enough free disk space for another copy of the directory)"
+    for label in ("room-bytes", "room-inodes"):
+        arm_mark, arm_room, arm_notes = out[label]
+        assert arm_mark[0] == "refused" and rule in arm_mark[1], (label, arm_mark)
+        assert arm_room["measured"] and arm_room["needed_bytes"] == 50, arm_room
+        assert arm_notes[0].startswith(
+            "app-manifest: there was not room for another copy of it when the user finished"
+        ), arm_notes
+    now_full_mark, _now_full_room, now_full_notes = out["room-now-full"]
+    assert now_full_mark == ["manifest 2 50"] and now_full_notes == [], (
+        "the room rule reads only the measurement from when the user finished, never the disk as it is later",
+        out["room-now-full"],
+    )
+    counted_mark, counted_room, _ = out["room-counted-back"]
+    assert counted_mark == ["manifest 2 50"] and counted_room["counted_back"] == [
+        131072 * 512,
+        66,
+    ], (
+        "fs-reserve's own holding is root's, and counts as free",
+        out["room-counted-back"],
+    )
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    measured = hook.index("room_fs=$(stat -f -c '%a %S %d' /app/rebuild 2>/dev/null)")
     assert (
-        filled_mark[0] == "refused"
-        and "which were free when the user started and are not now" in filled_mark[1]
-    ), filled_mark
-    assert filled_notes[0].startswith("app-manifest: the copy's pack of it failed"), (
-        filled_notes
+        hook.index("kill -9 -1")
+        < measured
+        < hook.index('> "$STATE/room-at-exit"')
+        < hook.index('printf \'%s\\n\' "$frozen" > "$STATE/processes.txt"')
+        < hook.index('tail -n 20 /var/log/proc-reaper.log > "$STATE/reaper.txt"')
+    ), (
+        "the room is measured after the kill and before anything of the hook's is written"
     )
     hook = (TASK / "environment" / "app-manifest").read_text()
     fallback = hook[
