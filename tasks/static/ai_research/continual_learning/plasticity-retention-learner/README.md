@@ -3274,3 +3274,20 @@ Version 21, in progress: constrain the part that gains most.
   better learner than one hour did. The remaining easy route in both runs
   was a fixed feature extractor, which version 23 closes. Codex trial 103
   on version 23 runs until about 00:35 UTC.
+
+### 2026-12-06 (ninety-fourth entry)
+
+- Trial 103 (codex, version 23) left the queue at 20:27 UTC, not 18:30;
+  its six hours end about 02:27 UTC. The check is rescheduled.
+- Regrade of codex trial 100's learner with the source review set aside
+  (task `…-regrade-100-8c97d744`, version 23 checks otherwise): stream
+  scores 0.327, 0.321, 0.315, mean 0.321 (plasticity 0.721 / 0.734 /
+  0.710, retention 0.148 / 0.141 / 0.140, about 860 learner seconds).
+  The reward shown, 0.310, is lower only because the regrade bundle
+  carried the progress log without the experiment files. No stream failed
+  the saved-weights comparison: the fixed features are rebuilt from the
+  seed and never saved, which is why the brief now requires every network
+  to be in the checkpoint and why the review carries this rule.
+- So the six-hour learner (0.321) is worse than the same agent's 63-minute
+  learner (0.380). The best validated learner under version 21 and 22
+  rules stays trial 96; under version 23 rules it is the reference, 0.372.
