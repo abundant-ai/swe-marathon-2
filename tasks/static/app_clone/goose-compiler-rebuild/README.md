@@ -118,6 +118,17 @@ unchanged.
   Only then is the tree refused. Before, the 16 MiB cushion could turn an input I/O error into a refusal. The
   mixed fault (8 MiB free, 1 GiB at start, an input EIO) is now `error`. A disk the user filled and a tree over the
   entry limit are still refused. Gates on bundle `9cc91d57…`: every grade is identical to `0970a572…`'s.
+- **Shortage attribution** (session-b's 02:52 REVISE): a failed pack is never the user's.
+  - Every failure of the pack, a full disk or a quota included, is tried again and then `error`. Nothing can say
+    whose writes took the room, and the collector writes too. The shortage refusal and the "never had room" note
+    are gone, and `free-at-start` is no longer read.
+  - The one room rule that refuses is the brief's own, "Leave enough free disk space for another copy of the
+    directory". It is measured once, right after the user's processes end and before the hook writes anything, on
+    the filesystem holding `/app/rebuild`. Free bytes are compared with the tree's apparent size and free inodes
+    with its entries; fs-reserve's own holding counts as free. An unreadable measurement is unknown and refuses
+    nothing.
+  - The record and metrics carry `room_at_exit`.
+  - Gates on bundle `5c1cc051…`: every grade is identical to `9cc91d57…`'s.
 - **Local gates** on bundle `0970a572…`:
   - Recording: 433 of 433, all 13 operations witnessed. The 427 carried cases and their answers are identical to
     version 17's. The final verifier image holds no construction record.
