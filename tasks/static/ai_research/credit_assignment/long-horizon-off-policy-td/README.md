@@ -1350,3 +1350,11 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
   sections or check whether an agent's solution beats it on theory.
 - `pytest checks/` passes against the new oracle: 91 passed, 2 skipped.
 - The next version's Oddish oracle run will set the new bar.
+
+### 2026-12-06 — Oddish version 9 submitted
+
+- With the user's approval, submitted oracle and nop on the bundle from `cf7d96cf` (digest in
+  `experiment/oddish/bundle-manifest-v9.sha256`, preflight passed). This created task version 9:
+  oracle 58, nop 59, and Oddish's automatic QA trials 57 and 60. The oracle is now the promoted
+  GPT-6.2 Sol solution (`gpt-6.2-sol-v8`). The verifier, instruction and library match version 8,
+  so the change in the oracle's result comes from the new solution and run-to-run noise.
