@@ -104,24 +104,21 @@ def outcome(case: dict, got: dict) -> tuple:
 
 
 def crashed(got: dict) -> bool:
-    """A finished run of the original that ended by a signal (an exit code below 0 or from 128), or
-    with one of CRASH_MARKERS on its standard error or in a diagnostic of the JSON it printed
-    (--diagnostics json reports a JIT failure there). A program's own abort, which the language
-    defines, exits 1 and is an answer like any other."""
+    """A finished run of the original that ended by a signal (subprocess gives a negative exit code
+    for that), or with one of CRASH_MARKERS on its standard error or in a diagnostic of the JSON it
+    printed (--diagnostics json reports a JIT failure there). An exit code from 128 to 255 is a
+    status the program chose (exit(200) exits 200), an answer like any other; so is a program's own
+    abort, which the language defines to exit 1."""
     if got["exit"] is None:
         return False
     messages = [
         str(item.get("message", "")).encode()
         for item in diagnostics(got["stdout"].decode(*ENCODING))
     ]
-    return (
-        got["exit"] < 0
-        or got["exit"] >= 128
-        or any(
-            marker in text
-            for marker in CRASH_MARKERS
-            for text in [got.get("stderr", b"")] + messages
-        )
+    return got["exit"] < 0 or any(
+        marker in text
+        for marker in CRASH_MARKERS
+        for text in [got.get("stderr", b"")] + messages
     )
 
 
@@ -519,6 +516,24 @@ REQUIRED_OPERATIONS = (
         lambda case, answer: (
             _ran(case)
             and REPORT_OPTION not in case["argv"]
+            and answer["exit"] == 0
+            and bool(answer["stdout"].strip())
+        ),
+    ),
+    (
+        "a run that exits with a status from 128",
+        lambda case, answer: (
+            _ran(case)
+            and REPORT_OPTION not in case["argv"]
+            and 128 <= answer["exit"] <= 255
+            and bool(answer["stdout"].strip())
+        ),
+    ),
+    (
+        "a shell's completion script",
+        lambda case, answer: (
+            case["argv"][:1] == ["completion"]
+            and len(case["argv"]) == 2
             and answer["exit"] == 0
             and bool(answer["stdout"].strip())
         ),

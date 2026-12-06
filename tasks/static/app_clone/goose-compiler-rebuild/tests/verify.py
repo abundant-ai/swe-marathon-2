@@ -45,7 +45,9 @@ MANIFEST_RECORD = ".manifest.json"
 # 200,000 rows under 134 MB; its lists keep 4 MiB each: every tree within the brief's limits gives under 160 MB.
 RECORD_LIMIT = 192 << 20
 # [parent row or -1, name or [name in hex], f|d|l, own mode, size, mtime, ctime, sha256 or null, times 0|1|2]
-INVENTORY_FORMAT = "inventory-1"
+INVENTORY_FORMAT = "inventory-2"
+DIGEST = re.compile(r"[0-9a-f]{64}")
+ABSOLUTE_TEXT_HEX = 8190  # a link's text is at most 4,095 bytes
 MARK_LIMIT = (
     1 << 20
 )  # bytes of the mark read, at most (a planted multi-GB mark is no reason to run out of memory)
@@ -964,6 +966,20 @@ def provenance(top: Path) -> dict:
     return decision
 
 
+def file_digest(path: Path) -> str:
+    """The sha256 of a received regular file, never following a link."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise EvaluationError(f"{path} is no longer a regular file")
+        digest = hashlib.sha256()
+        while chunk := os.read(descriptor, 1 << 20):
+            digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        os.close(descriptor)
+
+
 def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
     """Restore recorded modes in the quiescent received tree before main seals a completed delivery.
 
@@ -972,12 +988,19 @@ def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
         marked: Original entry count and unique regular-file bytes from its validated count mark.
 
     Returns:
-        A note when any file or directory had to be restored. Links are never followed or changed.
-        Additional transport entries retain the count check's existing treatment.
+        Notes: when any file or directory had to be restored, and when links were given back the
+        absolute text they had before the copy (the copy takes no absolute link; app-manifest kept the
+        text). Links are never followed. Additional transport entries retain the count check's
+        existing treatment.
+
+    Every recorded entry's content is checked before anything is graded: a regular file's sha256
+    and a link's text (its sha256) must be the ones app-manifest recorded. Content that is missing,
+    different or was never recorded is a delivery error, not a submission's result.
 
     Raises:
-        EvaluationError: Required evidence is incomplete, an original entry differs in type or a
-            regular file in size, or inspection/restoration fails. No grading may follow a failure.
+        EvaluationError: Required evidence is incomplete, an original entry differs in type, size or
+            content, a recorded digest is missing, or inspection/restoration fails. No grading may
+            follow a failure.
     """
     try:
         path = top / MANIFEST_RECORD
@@ -1044,7 +1067,28 @@ def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
             paths.append(full)
             if full in rows:
                 raise EvaluationError("Invalid or duplicate app-manifest mode entry")
-            rows[full] = {"type": kinds[code], "mode": mode, "size": size}
+            found, absolute = row[7], None
+            if code == "l" and isinstance(found, list):
+                if (
+                    len(found) != 2
+                    or not isinstance(found[1], str)
+                    or not 0 < len(found[1]) <= ABSOLUTE_TEXT_HEX
+                ):
+                    raise EvaluationError("Invalid app-manifest link entry")
+                found, absolute = found[0], os.fsdecode(bytes.fromhex(found[1]))
+                if not os.path.isabs(absolute) or "\0" in absolute:
+                    raise EvaluationError("Invalid app-manifest link entry")
+            if code != "d" and not (isinstance(found, str) and DIGEST.fullmatch(found)):
+                raise EvaluationError(
+                    f"app-manifest recorded no digest for {full!r}: what arrived cannot be verified"
+                )
+            rows[full] = {
+                "type": kinds[code],
+                "mode": mode,
+                "size": size,
+                "digest": found,
+                "absolute": absolute,
+            }
             if code == "f":
                 largest_file = max(largest_file, size)
                 listed_bytes += size
@@ -1055,8 +1099,8 @@ def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
                 "Marked bytes are inconsistent with listed regular files"
             )
 
-        changes = []
-        inode_modes = {}
+        changes, relinks = [], []
+        inode_modes, inode_digests = {}, {}
         for name in sorted(rows):  # a recorded parent sorts before every descendant
             item = rows[name]
             parent = name.rpartition("/")[0]
@@ -1086,19 +1130,45 @@ def restore_modes(top: Path, marked: tuple[int, int]) -> list[str]:
                 raise EvaluationError(
                     "Conflicting recorded modes for the same received file"
                 )
+            if kind == "file":
+                key = (info.st_dev, info.st_ino)
+                if key not in inode_digests:
+                    inode_digests[key] = file_digest(target)
+                arrived_digest = inode_digests[key]
+            elif kind == "link":
+                arrived_digest = hashlib.sha256(
+                    os.fsencode(os.readlink(target))
+                ).hexdigest()
+                if item["absolute"] is not None:
+                    relinks.append((target, item["absolute"]))
+            else:
+                arrived_digest = None
+            if arrived_digest != item["digest"]:
+                raise EvaluationError(
+                    f"Delivered content differs from what app-manifest recorded: {name!r} ({kind})"
+                )
             if kind != "link" and stat.S_IMODE(info.st_mode) != wanted:
                 changes.append((target, wanted))
         for target, wanted in reversed(
             changes
         ):  # restore children before restricting a directory
             os.chmod(target, wanted)
-        return (
-            [
+        for (
+            target,
+            text,
+        ) in relinks:  # the absolute text it had, which the copy cannot carry
+            os.unlink(target)
+            os.symlink(text, target)
+        notes = []
+        if changes:
+            notes.append(
                 f"{len(changes)} entries arrived with other permissions than app-manifest recorded; they were given back"
-            ]
-            if changes
-            else []
-        )
+            )
+        if relinks:
+            notes.append(
+                f"{len(relinks)} links were given back the absolute text app-manifest recorded"
+            )
+        return notes
     except (OSError, ValueError, RecursionError) as exc:
         raise EvaluationError(
             f"Could not read or restore app-manifest's modes: {type(exc).__name__}"

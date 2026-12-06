@@ -94,6 +94,15 @@ REPORT_PREFIX = b"bce-line:"
 PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
+# The launcher a prefixed run goes through: once the prefix has set everything up and started it, it writes LAUNCHED
+# on the pipe whose write end it was given, closes it, and hands over to the program with env (execvp, as the prefix
+# itself would, so a script without an interpreter line runs the same way). A program that then cannot be executed is the
+# program's own failure (env's 126 or 127), never the runner's.
+LAUNCH = ("/bin/bash", "-c")
+LAUNCH_SCRIPT = 'printf R >&{fd} && exec {fd}>&- && exec /usr/bin/env -- "$@"'
+LAUNCHED = b"R"
+
+
 def read_only(case: dict) -> bool:
     """Whether a case runs `goose check` or `goose format --check`, which write nothing (their documentation says
     so): such a case must leave its files as they are."""
@@ -462,7 +471,10 @@ def run_case(
     bytes or passes a limit of `over_limit` has no exit code and an "error" instead. "setup" marks an
     error of the runner's own, which says nothing of the program: its workspace could not be made
     or, for a read-only command, read before or after the run; or, started through `prefix`, the
-    prefix itself could not be started."""
+    prefix itself could not be started, or ended without starting the program. Through a prefix the
+    program is started by a launcher (LAUNCH) that writes one byte on a pipe of its own just before
+    it hands over to the program, after everything the prefix sets up has succeeded: a run whose pipe
+    holds no byte never started the program, whatever its exit status, and is the runner's failure."""
     try:
         prepare(case, owner)
     except OSError as exc:
@@ -488,12 +500,23 @@ def run_case(
             "cpu": 0.0,
         }
     errors = tempfile.TemporaryFile() if keep_stderr or reported else None  # noqa: SIM115 - The stream stays open for the owning process.
+    ready = (
+        os.pipe() if prefix else None
+    )  # the launcher's byte: the prefix has started the program
+    command = program + case["argv"]
+    if ready:
+        command = list(prefix) + [
+            *LAUNCH,
+            LAUNCH_SCRIPT.format(fd=ready[1]),
+            "goose",
+            *command,
+        ]
     free = disk_free()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
-            (prefix or []) + program + case["argv"],
+            command,
             cwd=WORKSPACE,
             env=dict(ENV, HOME=str(HOME), TMPDIR=str(TEMP), **(env or {})),
             stdin=subprocess.PIPE,
@@ -501,10 +524,14 @@ def run_case(
             stderr=errors or subprocess.DEVNULL,
             start_new_session=True,
             preexec_fn=preexec or limit,  # noqa: PLW1509 - Install child limits before the command starts.
+            pass_fds=(ready[1],) if ready else (),
         )
     except (OSError, subprocess.SubprocessError):
         if errors:
             errors.close()
+        if ready:
+            os.close(ready[0])
+            os.close(ready[1])
         return {
             "exit": None,
             "stdout": None,
@@ -513,6 +540,8 @@ def run_case(
             "seconds": 0.0,
             "cpu": 0.0,
         }
+    if ready:
+        os.close(ready[1])
     deadline = started + CASE_SEC
     try:
         uid = owner[0] if owner else None
@@ -542,6 +571,26 @@ def run_case(
     seconds = round(time.monotonic() - started, 4)
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 4)
+    if ready:
+        try:
+            launched = os.read(ready[0], 16) == LAUNCHED
+        except OSError:
+            launched = False
+        finally:
+            os.close(ready[0])
+        if (
+            not launched
+        ):  # the prefix ended, or was stopped, before it started the program
+            if errors:
+                errors.close()
+            return {
+                "exit": None,
+                "stdout": None,
+                "error": f"launcher: the prefix did not start the program (status {proc.returncode})",
+                "setup": True,
+                "seconds": seconds,
+                "cpu": cpu,
+            }
     stderr, found = b"", None
     if errors:
         errors.seek(0)

@@ -1811,8 +1811,18 @@ def test_the_entry_cap_stops_the_walk(tmp_path):
     assert "more than 50 entries" in message and read <= 51, "the walk stops at the cap"
 
 
-def inventory_of(entries: list[dict]) -> dict:
-    """Entries by path as app-manifest's inventory: one row per entry, parents first, each named by its parent's row."""
+def inventory_of(entries: list[dict], tree: Path) -> dict:
+    """Entries by path as app-manifest's inventory: one row per entry, parents first, each named by its parent's row,
+    with the content digest it records (a file's sha256, a link's text's sha256), taken from `tree`."""
+
+    def digest(item: dict) -> str | None:
+        target = tree / item["path"]
+        if item["type"] == "file":
+            return hashlib.sha256(target.read_bytes()).hexdigest()
+        if item["type"] == "link":
+            return hashlib.sha256(os.fsencode(os.readlink(target))).hexdigest()
+        return None
+
     rows, row_of = [], {}
     for item in sorted(entries, key=lambda item: item["path"]):
         parent, _, name = item["path"].rpartition("/")
@@ -1826,11 +1836,11 @@ def inventory_of(entries: list[dict]) -> dict:
                 item.get("size", 0),
                 0.0,
                 0.0,
-                None,
+                digest(item),
                 0,
             ]
         )
-    return {"format": "inventory-1", "rows": rows}
+    return {"format": "inventory-2", "rows": rows}
 
 
 def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exactly(
@@ -1877,7 +1887,7 @@ def test_deployment_modes_are_one_public_rule_and_recorded_modes_come_back_exact
     ]
     marked = len(entries), sum(item.get("size", 0) for item in entries)
     record = {
-        "inventory": inventory_of(entries),
+        "inventory": inventory_of(entries, tree),
         "listing_complete": True,
         "prescan_complete": True,
         "manifest": f"manifest {marked[0]} {marked[1]}",
@@ -2112,7 +2122,7 @@ def test_v15_unreadable_snapshots_retention_ceiling_operations_and_the_third_dra
     assert floors == [["bce-run 1 of 2"], ["format 5 of 7"], []], (
         "75% rounded up: 2 of 2 and 6 of 7"
     )
-    assert "a run report that takes analysis" in missing and len(missing) == 13, (
+    assert "a run report that takes analysis" in missing and len(missing) == 15, (
         "a label alone shows no operation"
     )
     assert roots[0] == {".": ["missing"]} and list(roots[1]) == ["."], (
@@ -2264,7 +2274,7 @@ SLOW = "import socket, time\nsocket.create_connection = lambda address, timeout=
 
 
 def deliver(name, build, entries="200000", size="4000000000", path="1000", seconds="300", start=None, tar=None, prelude="", fixer="0",
-            room=None):
+            room=None, run_fixer=False):
     app = base / name / "app"
     rebuild, state, archives = app / "rebuild", base / name / "state", base / name / "tmp"
     for folder in (rebuild, state, archives):
@@ -2305,6 +2315,11 @@ def deliver(name, build, entries="200000", size="4000000000", path="1000", secon
     scanned = subprocess.run([sys.executable, "-I", "-", str(rebuild), entries, path, str(state)], input=prescan, capture_output=True,
                              text=True, timeout=300)
     assert scanned.returncode == 0, scanned.stderr
+    if run_fixer:  # the link fixer, as the hook runs it after the prescan; its lines are the record's changes
+        fixed = subprocess.run([sys.executable, "-I", "-", str(rebuild), entries, size], input=globals()["fixer"], capture_output=True,
+                               text=True, timeout=300)
+        assert fixed.returncode == 0, fixed.stderr
+        (state / "fixer.jsonl").write_text(fixed.stdout)
     if name == "unwritable":
         (state / "prescan.json").write_text(json.dumps({"complete": True, "entries": 3, "notes": [], "chmod_failed": ["ro: PermissionError"]}))
     environment = dict(os.environ)
@@ -2335,8 +2350,13 @@ def entries_of(record):  # app-manifest's inventory rows, as entries by path
         path = name if parent == -1 else paths[parent] + "/" + name
         paths.append(path)
         item = {"path": path, "type": kinds[code], "mode": mode, "size": size, "mtime": mtime, "ctime": ctime}
-        if digest is not None:
+        if isinstance(digest, list):
+            item["absolute"] = os.fsdecode(bytes.fromhex(digest[1]))
+            digest = digest[0]
+        if digest is not None and code == "f":
             item["sha256"] = digest
+        elif digest is not None:
+            item["text_sha256"] = digest
         if times == 1:
             item["changed_after_listing"] = True
         if times == 2:
@@ -5245,7 +5265,7 @@ def test_v17_help_topics_are_recorded_and_witnessed() -> None:
         False,
         False,
         False,
-        13,
+        15,
     ], out
     private = STEP / "tests" / "private" / "cases.json"
     if private.is_file():  # the case set is kept out of the repository
@@ -6218,3 +6238,206 @@ def test_v18_a_failed_read_of_the_reserve_is_unknown_credit(tmp_path: Path) -> N
         "a lookup that succeeds is measured: this 16-byte reserve is no room for 32 MiB",
         out["measured"],
     )
+
+
+# ---------------------------------------------------------------- version 19
+
+
+def test_v19_statuses_from_128_are_answers_and_a_signal_is_a_crash() -> None:
+    """Finding cf_5bb20080: a run that ends with an exit status from 128 to 255 chose it (exit(200) exits 200), and is
+    recorded like any other answer; only a negative return code, a signal, is a crash. The private set holds exit 128,
+    200 and 255 runs that print first and must not print after exit(), and `completion bash` and `fish`
+    (cf_2f47f8a5); a witness for each makes the build fail where the recording loses them. Two command-line cases whose
+    answers others give are taken out, so command-line cases stay within the 4.5% floor."""
+    out = verifier_call(
+        textwrap.dedent("""
+        import json
+        from verifier import recorder
+        ops = dict(recorder.REQUIRED_OPERATIONS)
+        run = {"argv": ["run", "main.goose"], "files": {}}
+        answer = lambda code, text="status\\n": {"exit": code, "stdout": text.encode(), "stderr": b""}
+        print(json.dumps([
+            [recorder.crashed(answer(code)) for code in (0, 1, 128, 200, 255, -9, -11)],
+            ops["a run that exits with a status from 128"](run, {"exit": 200, "stdout": "status 200\\n"}),
+            ops["a run that exits with a status from 128"](run, {"exit": 7, "stdout": "x\\n"}),
+            ops["a shell's completion script"]({"argv": ["completion", "fish"], "files": {}}, {"exit": 0, "stdout": "x"}),
+        ]))
+    """)
+    )
+    assert out == [
+        [False, False, False, False, False, True, True],
+        True,
+        False,
+        True,
+    ], out
+    private = STEP / "tests" / "private" / "cases.json"
+    if private.is_file():  # the case set is kept out of the repository
+        cases = {case["id"]: case for case in json.loads(private.read_text())["cases"]}
+        assert "P08002" not in cases and "P08024" not in cases
+        assert [cases[name]["argv"] for name in ("P08037", "P08038")] == [
+            ["completion", "bash"],
+            ["completion", "fish"],
+        ]
+        for name, code in (("P08039", 128), ("P08040", 200), ("P08041", 255)):
+            source = cases[name]["files"]["main.goose"]
+            assert f"exit({code});" in source and source.index("print(") < source.index(
+                "exit("
+            ) < source.rindex("print("), source
+        command_line = sum(case.get("kind") == "cli" for case in cases.values())
+        assert command_line <= 0.045 * len(cases), (command_line, len(cases))
+
+
+def test_v19_a_prefix_that_never_starts_the_program_is_a_setup_fault(
+    tmp_path: Path,
+) -> None:
+    """Finding cf_4dfc7102: through a prefix, the program is started by a launcher that writes one byte on a pipe of
+    its own just before handing over. A prefix that ends without starting the program (after its process was made)
+    leaves no byte: a setup fault, retried and then no reward, whatever its exit status. A program that is started and
+    then cannot be executed, or that exits on its own, is the program's result."""
+    program = tmp_path / "goose"
+    program.write_text("#!/bin/sh\necho ran\nexit 7\n")
+    program.chmod(0o755)
+    broken = tmp_path / "broken-goose"
+    broken.write_text("#!/nonexistent/interpreter\n")
+    broken.chmod(0o755)
+    failing = tmp_path / "failing-prefix"
+    failing.write_text("#!/bin/sh\necho 'setpriv: setresuid failed' >&2\nexit 1\n")
+    passing = tmp_path / "passing-prefix"
+    passing.write_text('#!/bin/sh\nexec "$@"\n')
+    for path in (failing, passing):
+        path.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        case = {{"id": "P1", "argv": ["run", "main.goose"], "files": {{}}, "stdin": None}}
+        out = []
+        for prefix, program in (([{str(failing)!r}], {str(program)!r}), ([{str(passing)!r}], {str(program)!r}),
+                                ([{str(passing)!r}], {str(broken)!r}), (None, {str(program)!r})):
+            got = runcases.run_case([program], case, prefix=prefix)
+            out.append([got.get("exit"), got.get("stdout").decode() if got.get("stdout") else None, bool(got.get("setup")),
+                        got.get("error")])
+        print(json.dumps(out))
+    """)
+    )
+    assert out[0][:3] == [None, None, True] and out[0][3].startswith(
+        "launcher: the prefix did not start the program (status 1)"
+    ), out[0]
+    assert out[1] == [7, "ran\n", False, None], out[1]
+    assert out[2][0] in (126, 127) and out[2][2] is False, (
+        "started, then not executable: the program's own failure",
+        out[2],
+    )
+    assert out[3] == [7, "ran\n", False, None], out[3]
+    cases, expected = plain_cases([["run", "main.goose"]])
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "cases.json").write_text(json.dumps({"cases": cases}))
+    (tmp_path / "private" / "expected.json").write_text(json.dumps(expected))
+    graded = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        import verify
+        verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        verify.runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        verify.reset = lambda uid: None
+        verify.low_on_disk = lambda: False
+        try:
+            verify.grade(Path({str(program)!r}), Path({str(tmp_path / "private")!r}), [{str(failing)!r}], (os.getuid(), os.getgid()))
+            print(json.dumps("graded"))
+        except verify.EvaluationError as exc:
+            print(json.dumps(str(exc)))
+    """).replace("import json", "import json, os", 1)
+    )
+    assert "could not be set up" in graded and "launcher" in graded, graded
+
+
+def test_v19_what_arrives_must_be_what_was_collected(tmp_path: Path) -> None:
+    """Finding cf_417d0923: before grading, every recorded file's sha256 and every link's text are checked against
+    app-manifest's inventory. A same-size stale file, a link with another text, or an entry recorded without a digest
+    is a delivery error (no reward), never a submission's zero. Finding cf_72ae59e3: a link whose text is absolute and
+    resolves inside the directory crosses the copy relative (the copy takes no absolute link) and is given its literal
+    text back where it arrives."""
+    script = (
+        DELIVERY.split("\nout = {}\n", 1)[0]
+        + "\n"
+        + textwrap.dedent("""
+        out = {}
+        def tree(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            (rebuild / "table.txt").write_text("digit 1\\n")
+            (rebuild / "settings").write_text("mode=fast\\n")
+            (rebuild / "active").symlink_to(str(rebuild.resolve() / "settings"))  # absolute, inside: read as data
+            (rebuild / "near").symlink_to("settings")
+        app, rebuild = deliver("content", tree, run_fixer=True)
+        record = json.loads((rebuild / ".manifest.json").read_text())
+        out["record"] = sorted([item["path"], item.get("absolute")] for item in entries_of(record) if item["type"] == "link")
+        intact = copy(rebuild, base / "content" / "intact")
+        out["copy_text"] = os.readlink(intact / "active")
+        out["intact"] = [notes_of(intact), os.readlink(intact / "active"), os.readlink(intact / "near")]
+        stale = copy(rebuild, base / "content" / "stale")
+        (stale / "table.txt").write_text("digit 2\\n")  # the same size, other bytes
+        out["stale"] = notes_of(stale)
+        relinked = copy(rebuild, base / "content" / "relinked")
+        (relinked / "near").unlink()
+        (relinked / "near").symlink_to("goose")
+        out["link"] = notes_of(relinked)
+        unhashed = copy(rebuild, base / "content" / "unhashed")
+        record = json.loads((unhashed / ".manifest.json").read_text())
+        for row in record["inventory"]["rows"]:
+            if row[1] == "table.txt":
+                row[7] = None
+        (unhashed / ".manifest.json").write_text(json.dumps(record))
+        out["unhashed"] = notes_of(unhashed)
+        out["root"] = str(rebuild.resolve())
+        print(json.dumps(out))
+    """)
+    )
+    script = script.replace(
+        "\nout = {}\n",
+        "\ndef notes_of(top):\n    try:\n        return verify.manifest_notes(top, deploy=True)\n"
+        "    except verify.EvaluationError as exc:\n        return ['ERROR ' + str(exc)]\nout = {}\n",
+        1,
+    )
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            script,
+            str(STEP / "tests"),
+            str(TASK / "environment" / "app-manifest"),
+            str(tmp_path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    absolute = out["root"] + "/settings"
+    assert out["record"] == [["active", absolute], ["near", None]], out["record"]
+    assert out["copy_text"] == "settings", "the copy itself carries the link relative"
+    intact_notes, active, near = out["intact"]
+    assert active == absolute and near == "settings", out["intact"]
+    assert intact_notes == [
+        f"app-manifest: active -> settings for the copy (was {absolute}, which is given back where it arrives)",
+        "1 links were given back the absolute text app-manifest recorded",
+    ], intact_notes
+    assert out["stale"] == [
+        "ERROR Delivered content differs from what app-manifest recorded: 'table.txt' (file)"
+    ], out["stale"]
+    assert out["link"] == [
+        "ERROR Delivered content differs from what app-manifest recorded: 'near' (link)"
+    ], out["link"]
+    assert out["unhashed"][0].startswith(
+        "ERROR app-manifest recorded no digest for 'table.txt'"
+    ), out["unhashed"]

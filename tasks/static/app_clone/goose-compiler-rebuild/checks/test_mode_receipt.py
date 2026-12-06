@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import errno
+import hashlib
 import json
 import os
 import stat
@@ -14,6 +15,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 TASK = Path(__file__).resolve().parents[1]
+
+
+DIGEST_ROOT: list[Path] = []  # the tree a fixture's digests are taken from (setUp)
+
+
+def digest_of(path: str, kind: str) -> str | None:
+    """What app-manifest records as an entry's content: a file's sha256, a link's text's sha256."""
+    if not DIGEST_ROOT or kind == "directory":
+        return None
+    target = DIGEST_ROOT[0] / path
+    try:
+        if kind == "link":
+            return hashlib.sha256(os.fsencode(os.readlink(target))).hexdigest()
+        return hashlib.sha256(target.read_bytes()).hexdigest()
+    except OSError:
+        return "0" * 64
 
 
 def compact(record: dict) -> dict:
@@ -37,13 +54,15 @@ def compact(record: dict) -> dict:
                 item.get("size", 0),
                 0.0,
                 0.0,
-                None,
+                item["digest"]
+                if "digest" in item
+                else digest_of(str(path), str(item.get("type"))),
                 0,
             ]
         )
         row_of.setdefault(str(path), len(rows) - 1)
     out = {key: value for key, value in record.items() if key != "entries"}
-    out["inventory"] = {"format": "inventory-1", "rows": rows}
+    out["inventory"] = {"format": "inventory-2", "rows": rows}
     return out
 
 
@@ -57,6 +76,7 @@ def helpers() -> SimpleNamespace:
         "unique_record_fields",
         "invalid_record_constant",
         "restore_modes",
+        "file_digest",
     }
     nodes = [
         n
@@ -71,7 +91,10 @@ def helpers() -> SimpleNamespace:
         "MANIFEST_RECORD": ".manifest.json",
         "MANIFEST_MARK": ".manifest",
         "RECORD_LIMIT": 192 << 20,
-        "INVENTORY_FORMAT": "inventory-1",
+        "INVENTORY_FORMAT": "inventory-2",
+        "hashlib": hashlib,
+        "DIGEST": __import__("re").compile(r"[0-9a-f]{64}"),
+        "ABSOLUTE_TEXT_HEX": 8190,
         "MARK_LIMIT": 1 << 20,
     }
     exec(compile(ast.Module(nodes, []), "exact-Goose-mode-helpers", "exec"), scope)  # noqa: S102 - trusted local verifier definitions selected above
@@ -84,6 +107,7 @@ class ModeReceiptTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
+        DIGEST_ROOT[:] = [self.root]
         self.func = helpers()
         self.helper = self.root / "helper"
         self.helper.write_bytes(b"x")
@@ -128,6 +152,7 @@ class ModeReceiptTests(unittest.TestCase):
         self.store()
         record = compact(self.record)
         record["inventory"]["rows"][0][1] = [name]
+        record["inventory"]["rows"][0][7] = hashlib.sha256(odd.read_bytes()).hexdigest()
         self.path.write_text(json.dumps(record))
         self.assertEqual(len(self.deploy()), 1)
         self.assertEqual(stat.S_IMODE(odd.stat().st_mode), 0o400)
