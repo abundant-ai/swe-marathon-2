@@ -16,7 +16,7 @@ import math
 from credit_lab.references import reference
 from credit_lab.runner import run as reference_run
 
-from verifier.contracts import CheckResult, VerificationContext
+from verifier.contracts import CheckResult, EvaluationError, VerificationContext
 from verifier.ladder import Case, adversarial_cases, build, salted_seed
 from verifier.runs import parallel, run_cases
 from verifier.scoring import pointwise_worst, stability_pass, tail_error
@@ -32,11 +32,16 @@ def _curve(case: Case, lam: float, seed: int) -> list[float]:
 def live_reference(case: Case, salt: int) -> list[float]:
     """Tuned LSTD(λ) on a fresh case: λ picked on a selection seed by its tail, then run on the case's seeds.
 
-    Returns the pointwise worst seed over the last checkpoints.
+    Returns the pointwise worst seed over the last checkpoints. If that λ diverges on a compared
+    seed, the other λ is used; if both do, the evaluation is invalid rather than lenient.
     """
     selection = salted_seed(salt, f"{case.id}-selection")
-    lam = min(LIVE_LAMBDAS, key=lambda value: tail_error(_curve(case, value, selection)))
-    return pointwise_worst([_curve(case, lam, seed) for seed in case.seeds])
+    ranked = sorted(LIVE_LAMBDAS, key=lambda value: tail_error(_curve(case, value, selection)))
+    for lam in ranked:  # the reference must be stable on the compared seeds; else the next λ
+        curve = pointwise_worst([_curve(case, lam, seed) for seed in case.seeds])
+        if all(math.isfinite(v) for v in curve):
+            return curve
+    raise EvaluationError(f"no stable LSTD(λ) reference on fresh case {case.id}")
 
 
 def test_stability(context: VerificationContext) -> CheckResult:

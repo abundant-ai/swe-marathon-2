@@ -6,6 +6,7 @@ import atexit
 import errno
 import fnmatch
 import hashlib
+import re
 import math
 import os
 import pwd
@@ -40,6 +41,8 @@ from verifier.sandbox import THREAD_ENV, TICKS, RemoteLearner
 CHECKPOINTS = 20
 INIT_SECONDS = 60.0
 PROBE_ROWS = 2048
+# The benchmark limits CPU time only; the wall-clock guard just stops a hung call, so it is generous.
+BENCHMARK_WALL_FACTOR = 2.0
 SNAPSHOT_SECONDS = 20.0  # pickling the learner; times the slack factor 3, the published 60 s
 LINEAR_RTOL = 1e-6
 CACHE_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache"})
@@ -686,8 +689,8 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
                         batch = sample_trajectories(instance, behavior, BATCH_EPISODES, rng)
                         if any(len(t[1]) != 1000 for t in batch):
                             raise RuntimeError("benchmark episodes are not 1,000 steps long")
-                        times.append(remote.update(batch, behavior, target,
-                                                   max(allowed, limits.min_call_seconds) * slack))
+                        wall = max(allowed, limits.min_call_seconds) * slack * BENCHMARK_WALL_FACTOR
+                        times.append(remote.update(batch, behavior, target, wall))
                         ticks.append(remote.last_ticks)
                 except CandidateFailure as exc:
                     failure = f"{mode} mode: " + str(exc)[-1000:]
@@ -815,7 +818,25 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
         failure = "pytest wrote no JUnit report; keep pytest's built-in junitxml plugin enabled"
     elif failure is None and passed < 1:
         failure = "no unit test in td_learner passed; every collected test was skipped or deselected"
+    elif failure is None and not tests_use_learner(context.app):
+        failure = "no test file in td_learner calls make_learner; the unit tests must exercise the learner"
     return {"failure": failure, "exit_code": code, "passed": passed, "output_tail": output}
+
+
+def tests_use_learner(app: Path) -> bool:
+    """Whether some test file under ``td_learner`` mentions ``make_learner``: a floor, not a proof."""
+    from verifier.judging.evidence import is_test_file
+    root = app / "td_learner"
+    for path in root.rglob("*.py") if root.is_dir() and not root.is_symlink() else ():
+        relative = str(path.relative_to(app))
+        if path.is_symlink() or not path.is_file() or not is_test_file(relative):
+            continue
+        try:
+            if re.search(r"\bmake_learner\b", path.read_text(encoding="utf-8", errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 T = TypeVar("T")

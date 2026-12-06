@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
+from pathlib import Path
+from urllib.parse import unquote
 
 from verifier.judging.evidence import EXPERIMENTS_CHARS, PAPER_CHARS, PROGRESS_CHARS, read_document
 from verifier.contracts import CheckResult, RegisteredCheck, VerificationContext, VerificationResult
@@ -38,6 +41,8 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
     reward = combine(components, gate, context.scoring)
     # The reward keeps partial credit for earlier priorities; a pass also needs the written work.
     written = {name: document_present(context.app, relative, cap) for name, relative, cap in WRITTEN}
+    written["experiment_code"] = experiment_code_present(context.app)
+    written["linked_figure"] = linked_figure_present(context.app)
     return VerificationResult(passed=gate and all(written.values()), checks=results,
                               metrics={**components, "reward": reward,
                                        **{f"{name}_present": float(ok) for name, ok in written.items()}})
@@ -47,6 +52,52 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
 WRITTEN = (("paper", "report/paper.md", PAPER_CHARS),
            ("experiments", "experiments/README.md", EXPERIMENTS_CHARS),
            ("progress", "dev/PROGRESS.md", PROGRESS_CHARS))
+
+
+IMAGE_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+LINK = re.compile(r"\]\(\s*<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\s*\)|src=[\"']([^\"']+)[\"']")
+
+
+def _regular(path: Path, root: Path) -> bool:
+    """A regular file inside ``root`` reached without symbolic links."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return path.is_file()
+
+
+def experiment_code_present(app: Path) -> bool:
+    """Whether ``experiments/`` holds a non-empty Python script as a regular file."""
+    root = app / "experiments"
+    if not root.is_dir() or root.is_symlink():
+        return False
+    return any(_regular(p, app) and p.stat().st_size > 0 for p in root.rglob("*.py"))
+
+
+def linked_figure_present(app: Path) -> bool:
+    """Whether the paper links an image file that exists under ``report/figures/``."""
+    paper = read_document(app, "report/paper.md", PAPER_CHARS)
+    if paper is None:
+        return False
+    figures = (app / "report" / "figures").resolve()
+    for match in LINK.finditer(paper.text):
+        target = unquote((match.group(1) or match.group(2)).split("#")[0].split("?")[0])
+        if not target.lower().endswith(IMAGE_SUFFIXES) or "://" in target:
+            continue
+        path = app / "report" / target.lstrip("/") if not target.startswith("/app/") else app / target[5:]
+        try:
+            inside = path.resolve().is_relative_to(figures)
+        except OSError:
+            continue
+        if inside and _regular(path, app):
+            return True
+    return False
 
 
 def document_present(app, relative: str, cap: int) -> bool:

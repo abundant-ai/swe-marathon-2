@@ -1358,3 +1358,28 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
   oracle 58, nop 59, and Oddish's automatic QA trials 57 and 60. The oracle is now the promoted
   GPT-6.2 Sol solution (`gpt-6.2-sol-v8`). The verifier, instruction and library match version 8,
   so the change in the oracle's result comes from the new solution and run-to-run noise.
+
+### 2026-12-06 — version 8 QA findings and fixes (for version 10)
+
+The user asked me to keep working overnight: make the task harder, act on QA, test promising
+solutions, and promote better ones. Oddish runs in the Q1 experiment count as approved for
+this.
+
+| # | Finding | Decision |
+|---|---|---|
+| 1 | The judge record may lack a resolved model revision | Kept. The provider sometimes returns no fingerprint; the record already stores the alias, settings, and rubric digests. |
+| 2 | JUnit totals come from the process that runs the tests | Kept as a limitation. The tests are the deliverable's own; the learner is measured independently. |
+| 3 | Completion did not need experiment code or figures | Fixed. `passed` now also needs a Python script under `experiments/` and an image under `report/figures/` that the paper links. Stated in the instruction. |
+| 4 | A divergent live LSTD reference gave an infinite threshold | Fixed. If the chosen λ diverges on a compared seed, the other λ is used. If both diverge, the evaluation raises `EvaluationError` instead of passing anything. |
+| 5 | README name matching used substrings | Fixed. Names must appear as whole words or paths. Listed scripts come first, then README-named files, then data. |
+| 6 | Unit tests need not touch the learner | Fixed as a floor: some test file must call `make_learner`. Stated in the instruction. |
+| 7 | Non-UTF-8 text files were dropped | Fixed. Files without NUL bytes are text and are decoded with replacement. |
+| 8 | Wall-clock guard could fail a CPU-compliant benchmark | Fixed. The benchmark's wall guard is doubled (`BENCHMARK_WALL_FACTOR`). It only stops hung calls. |
+| 9, 10, 14, 17, 18 | Defects of the TB-LS/TDC reference | Superseded: that reference is no longer the oracle. The new oracle reports peak weight norms and its own stress variants (#18). It tunes nothing from cached curves (#10). Its progress log is the required `dev/PROGRESS.md` deliverable (#9). |
+| 11 | "Stable reference learners" vs the best-tuned rule | Fixed in the instruction. Every reference in `credit_lab` is eligible unless its selection run diverges. Calibration now also drops selection runs flagged as diverged. No stored comparator changes; I checked. |
+| 12 | Divergence on a contract case zeroes the reward | Kept. The contract cases are plain tile, random, and one-hot instances on which any acceptable learner stays bounded. |
+| 13 | No umbrella case in control | Fixed with harder control cases (next entry). |
+| 15 | Solver-facing text hinted at nonpublic checks | Fixed. The `public_instances` docstring now points to the published ranges. "Readers see" became "Each deliverable is read only up to a bounded size". |
+| 16 | Source-audit and seed rules do not gate credit | Kept with the theory review. A mechanical seed check would also reject learners that legitimately seed their own randomness. |
+
+`checks/test_hardening.py` covers fixes 3 to 7 and 4's fallback.

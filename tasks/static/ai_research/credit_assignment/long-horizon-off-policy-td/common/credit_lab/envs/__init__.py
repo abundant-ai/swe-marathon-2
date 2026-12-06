@@ -20,9 +20,9 @@ __all__ = ["baird", "discount_chain", "key_door", "kolter", "public_instances",
 def public_instances() -> list[Instance]:
     """A small, varied set of instances for development.
 
-    Covers every family and feature kind at moderate sizes. Instances used
-    elsewhere are drawn from the same builders across the full parameter
-    ranges, so do not tune to these alone.
+    Covers every family and feature kind at moderate sizes. The builders
+    accept the full parameter ranges of the task description, which these few
+    instances do not cover, so do not tune to them alone.
 
     Returns:
         Validated instances, in a fixed order.

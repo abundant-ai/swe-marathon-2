@@ -110,3 +110,57 @@ def test_fresh_counterexamples_stay_in_the_published_discount_range() -> None:
     from verifier.ladder import adversarial_cases
     gammas = {c.params["gamma"] for salt in range(40) for c in adversarial_cases(salt, 2, 60_000, 1)}
     assert gammas and min(gammas) >= 0.95
+
+
+# Version 8 QA fixes.
+
+def test_completion_needs_an_experiment_script_and_a_linked_figure(tmp_path: Path) -> None:
+    from verifier.runner import experiment_code_present, linked_figure_present
+    (tmp_path / "report" / "figures").mkdir(parents=True)
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "report" / "paper.md").write_text("# Paper\n![curve](figures/curve.svg)\n")
+    assert not linked_figure_present(tmp_path)  # linked but absent
+    (tmp_path / "report" / "figures" / "curve.svg").write_text("<svg/>")
+    assert linked_figure_present(tmp_path)
+    (tmp_path / "report" / "paper.md").write_text("# Paper\n![x](../experiments/curve.svg)\n")
+    assert not linked_figure_present(tmp_path)  # outside report/figures
+    assert not experiment_code_present(tmp_path)
+    (tmp_path / "experiments" / "run.py").write_text("print(1)\n")
+    assert experiment_code_present(tmp_path)
+
+
+def test_readme_names_match_whole_words_and_scripts_come_first(tmp_path: Path) -> None:
+    from verifier.judging.evidence import _mentions
+    assert _mentions("run `sweep` first", "sweep") and not _mentions("the sweeper", "sweep")
+    e = tmp_path / "experiments"
+    e.mkdir()
+    (e / "README.md").write_text("Run run.py; this is a note.")
+    (e / "a").write_text("x" * 90_000)
+    (e / "run.py").write_bytes("# coding: latin-1\n# caf\xe9\nprint(1)\n".encode("latin-1"))
+    docs, _ = experiment_documents(tmp_path)
+    assert [d.path for d in docs][0] == "experiments/run.py"  # a Latin-1 script is read, and first
+
+
+def test_unit_tests_must_call_make_learner(tmp_path: Path) -> None:
+    from verifier.runs import tests_use_learner
+    (tmp_path / "td_learner" / "tests").mkdir(parents=True)
+    (tmp_path / "td_learner" / "tests" / "test_x.py").write_text("def test_x():\n    assert 1 + 1 == 2\n")
+    assert not tests_use_learner(tmp_path)
+    (tmp_path / "td_learner" / "tests" / "test_y.py").write_text("from td_learner import make_learner\n")
+    assert tests_use_learner(tmp_path)
+
+
+def test_a_divergent_live_reference_never_loosens_stability(monkeypatch) -> None:
+    import math
+
+    import pytest
+    from verifier.checks import test_stability as stability
+    from verifier.contracts import EvaluationError
+    from verifier.ladder import adversarial_cases
+    case = adversarial_cases(1, 1, 60_000, 2)[0]
+    monkeypatch.setattr(stability, "_curve", lambda c, lam, seed: [math.inf] * 20)
+    with pytest.raises(EvaluationError):
+        stability.live_reference(case, 1)
+    monkeypatch.setattr(stability, "_curve",
+                        lambda c, lam, seed: [math.inf] * 20 if lam == 0.5 else [0.01] * 20)
+    assert stability.live_reference(case, 1) == [0.01] * 5

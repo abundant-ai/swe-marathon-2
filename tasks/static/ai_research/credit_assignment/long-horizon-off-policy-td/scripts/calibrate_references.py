@@ -142,7 +142,7 @@ def ranked(case, rows: list[dict]) -> list[dict]:
     if case.group == "stability":
         rows = [r for r in rows if not r["diverged"] and math.isfinite(r["tail"])]
         return sorted(rows, key=lambda r: r["tail"])
-    return sorted([r for r in rows if math.isfinite(r["area"])], key=lambda r: r["area"])
+    return sorted([r for r in rows if not r["diverged"] and math.isfinite(r["area"])], key=lambda r: r["area"])
 
 
 def scored_value(case, runs: list[dict]) -> float:

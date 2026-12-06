@@ -10,7 +10,6 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
-import codecs
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -122,16 +121,23 @@ def is_data(relative: str) -> bool:
 
 
 def _is_text(path: Path) -> bool:
-    """Whether ``path`` is a regular file (not a link) whose first 8 KiB are UTF-8 without a NUL byte."""
+    """Whether ``path`` is a regular file (not a link) whose first 8 KiB have no NUL byte.
+
+    Text in another encoding is still text: it is read with undecodable bytes replaced.
+    """
     if path.is_symlink():
         return False
     try:
         with path.open("rb") as handle:
             head = handle.read(8192)
-        codecs.getincrementaldecoder("utf-8")().decode(head, final=len(head) < 8192)
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return False
     return b"\0" not in head
+
+
+def _mentions(text: str, name: str) -> bool:
+    """Whether ``text`` names ``name`` as a whole word or path, not as part of a longer word."""
+    return re.search(rf"(?<![\w.\-/]){re.escape(name)}(?![\w\-])", text) is not None
 
 
 def normalize(text: str) -> str:
@@ -216,7 +222,7 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
     """Text files under ``experiments/`` other than its README: scripts and configurations first, then data.
 
     Text files in a listed format are included, and so is any other UTF-8
-    text file the README names (scripts often have no extension). Other
+    text file the README names as a whole word or path (scripts often have no extension). Other
     files, figures aside, are listed in the notes as omitted.
     """
     root = app / "experiments"
@@ -227,20 +233,22 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
         named = readme.read_text(encoding="utf-8", errors="replace") if not readme.is_symlink() else ""
     except OSError:
         named = ""
-    files, notes = [], []
+    files, notes, unlisted = [], [], set()
     for p in sorted(root.rglob("*")):
-        if "__pycache__" in p.parts or not p.is_file():
+        if "__pycache__" in p.parts or not p.is_file() or p == readme:
             continue
         relative = str(p.relative_to(app))
         # Files the README names are read whatever their suffix, if they are text.
-        if (p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES or p.name in named
-                or str(p.relative_to(root)) in named) and _is_text(p):
+        listed = p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES
+        if (listed or _mentions(named, p.name) or _mentions(named, str(p.relative_to(root)))) and _is_text(p):
             files.append(relative)
+            if not listed:
+                unlisted.add(relative)
         elif p.suffix.lower() not in FIGURE_TYPES:
             notes.append(f"{relative} omitted: not a text file in a listed format and not named in "
                          "experiments/README.md")
     files = [f for f in files if f != "experiments/README.md" and _safe_file(app, f) is not None]
-    files.sort(key=lambda f: (is_data(f), f))
+    files.sort(key=lambda f: (is_data(f), f in unlisted, f))  # listed scripts, then named files, then data
     docs, budget = [], cap
     for relative in files:
         if budget <= 0:
