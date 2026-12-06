@@ -6,7 +6,7 @@
     "benchmark_slack": 1.0,
     "reference_workload_seconds": 0.25,
     "unit_test_seconds": 900,
-    "update_seconds_per_kstep": 0.3125,
+    "update_seconds_per_kstep": 0.31334,
     "slack": 3.0,
     "min_call_seconds": 10.0,
     "workers": 4,

@@ -25,7 +25,7 @@ CODE_CHARS = 120_000
 EXPERIMENTS_CHARS = 30_000
 EXPERIMENT_FILES_CHARS = 80_000
 EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".yaml", ".yml", ".toml", ".json", ".jsonl", ".ndjson", ".csv", ".tsv",
-                            ".txt", ".log", ".md", ".cfg", ".ini")
+                            ".txt", ".log", ".cfg", ".ini")  # other files, Markdown included, only if named
 FIGURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                 ".webp": "image/webp"}
 FIGURES = 8

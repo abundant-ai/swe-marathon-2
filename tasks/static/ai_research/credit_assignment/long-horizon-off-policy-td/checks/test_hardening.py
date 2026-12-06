@@ -86,3 +86,27 @@ def test_test_files_are_recognized_by_structure() -> None:
     assert is_test_file("td_learner/tests/support.py")
     assert is_test_file("td_learner/test_rule.py") and is_test_file("td_learner/conftest.py")
     assert not is_test_file("td_learner/contest.py") and not is_test_file("td_learner/latest.py")
+
+
+def test_only_the_formal_lake_is_left_out_of_copies(tmp_path: Path) -> None:
+    from verifier.runs import copy_ignore
+    ignore = copy_ignore(tmp_path)
+    assert ignore(str(tmp_path / "formal"), [".lake", "Claims.lean"]) == {".lake"}
+    assert ignore(str(tmp_path / "td_learner" / "tests" / "fixtures"), [".lake", "__pycache__"]) == {"__pycache__"}
+
+
+def test_out_of_space_copies_are_the_verifiers_fault() -> None:
+    import errno
+
+    import pytest
+    from verifier.contracts import EvaluationError
+    from verifier.runs import check_resources
+    with pytest.raises(EvaluationError):
+        check_resources(OSError(errno.ENOSPC, "No space left on device"), "copy")
+    check_resources(OSError(errno.EACCES, "Permission denied"), "copy")  # content problem: no error
+
+
+def test_fresh_counterexamples_stay_in_the_published_discount_range() -> None:
+    from verifier.ladder import adversarial_cases
+    gammas = {c.params["gamma"] for salt in range(40) for c in adversarial_cases(salt, 2, 60_000, 1)}
+    assert gammas and min(gammas) >= 0.95

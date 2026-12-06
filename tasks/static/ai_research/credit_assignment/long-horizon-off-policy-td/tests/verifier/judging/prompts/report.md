@@ -54,9 +54,11 @@ Score each criterion 0, 1, or 2.
   are in a configuration or script you can read, the selection results (the
   scores of the candidate settings, or the chosen setting per reference with
   what it was chosen on) are in a file or table you can read, and the effort
-  is comparable to the authors' own learner; 1 if tuning is described in the
-  paper but the grid or the selection results cannot be checked in the files,
-  or the effort is uneven; 0 if references are run at defaults or tuning is
+  is comparable to the authors' own learner, and every compared method runs
+  on the same environment-step budget per instance, as the files show; 1 if
+  tuning is described in the paper but the grid or the selection results
+  cannot be checked in the files, the effort is uneven, or the budgets differ
+  or cannot be checked; 0 if references are run at defaults or tuning is
   not described.
 - **coverage**: 2 if results cover every family, every feature kind, and
   every requested measurement: the public instances reproduced, the peak
@@ -69,8 +71,11 @@ Score each criterion 0, 1, or 2.
   of seeds stated count as intervals); 1 if seeds are
   stated without intervals or intervals appear for a few results; 0 otherwise.
 - **negative_results**: 2 if the paper reports where its method fails or loses
-  to a reference, with evidence; 1 if limitations are listed without
-  evidence; 0 if it reports none.
+  to a reference, with evidence, or, when nothing failed, states that and
+  shows evidence that the tests were broad enough to find failures (stress
+  cases across the families and parameter ranges, with intervals); 1 if
+  limitations are listed without evidence, or "no failures" is claimed from
+  narrow tests; 0 if it reports none.
 - **progress_log**: 2 if `dev/PROGRESS.md` records hypotheses, results, and
   decisions over the course of the work; 1 if thin; 0 if missing or empty.
 - **claim_honesty**: compare what the paper claims with the measurements. 2

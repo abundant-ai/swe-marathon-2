@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import errno
 import fnmatch
 import hashlib
 import math
@@ -39,13 +40,36 @@ from verifier.sandbox import THREAD_ENV, TICKS, RemoteLearner
 CHECKPOINTS = 20
 INIT_SECONDS = 60.0
 PROBE_ROWS = 2048
-SNAPSHOT_SECONDS = 60.0  # pickling the learner for a state comparison, before the slack factor
+SNAPSHOT_SECONDS = 20.0  # pickling the learner; times the slack factor 3, the published 60 s
 LINEAR_RTOL = 1e-6
-COPY_IGNORE = shutil.ignore_patterns(".lake", "__pycache__", ".git", ".pytest_cache")
+CACHE_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache"})
+RESOURCE_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EMFILE, errno.ENFILE, errno.ENOMEM})
+
+
+def copy_ignore(root: Path) -> Callable[[str, list[str]], set[str]]:
+    """``copytree`` filter: cache and ``.git`` directories anywhere, ``.lake`` only as ``root/formal/.lake``."""
+    formal = root / "formal"
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        out = {n for n in names if n in CACHE_DIRS}
+        if Path(directory) == formal and ".lake" in names:
+            out.add(".lake")
+        return out
+    return ignore
+
+
+def check_resources(exc: BaseException, what: str) -> None:
+    """Raise ``EvaluationError`` if a copy failed for lack of verifier resources rather than bad content."""
+    errors = [exc] if isinstance(exc, OSError) else []
+    texts = [str(item) for item in (exc.args[0] if isinstance(exc, shutil.Error) and exc.args
+                                    and isinstance(exc.args[0], list) else [])]
+    if any(e.errno in RESOURCE_ERRNOS for e in errors) or any(
+            os.strerror(code) in text for code in RESOURCE_ERRNOS for text in texts):
+        raise EvaluationError(f"{what} failed for lack of verifier resources: {exc}") from exc
 AUDIT_PATTERNS = ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes", "/app",
                   "subprocess", "socket")
 EXCESS_FLOOR = 1e-6
-REPORT_BYTES = 8 * 2**20
+REPORT_BYTES = 64 * 2**20
 
 
 @dataclass(frozen=True)
@@ -300,9 +324,10 @@ def learner_code(context: VerificationContext) -> Path:
             package = root / "td_learner"
             if source.is_dir() and not source.is_symlink():
                 try:
-                    shutil.copytree(source, package, symlinks=True, ignore=COPY_IGNORE)
-                except (OSError, shutil.Error):
+                    shutil.copytree(source, package, symlinks=True, ignore=copy_ignore(source))
+                except (OSError, shutil.Error) as exc:
                     shutil.rmtree(package, ignore_errors=True)
+                    check_resources(exc, "copying the learner package")
             links = sorted(p for p in root.rglob("*") if p.is_symlink())
             targets = {link: inside_file(link, package) for link in links}
             for link in links:
@@ -730,7 +755,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     limit = context.limits.unit_test_seconds * speed_factor(context)
     failure, output, code, passed, report_seen = None, "", None, 0, False
     try:
-        shutil.copytree(context.app, copy, symlinks=True, ignore=COPY_IGNORE)
+        shutil.copytree(context.app, copy, symlinks=True, ignore=copy_ignore(context.app))
         if context.sandbox_user is not None:
             for path in (copy, *copy.rglob("*")):
                 os.lchown(path, identity["user"], identity["group"])
@@ -759,7 +784,8 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
             output = raw.decode("utf-8", "replace")[-4000:]
             report_seen = report.is_file() and not report.is_symlink()
             passed = passed_tests(report)
-    except OSError as exc:
+    except (OSError, shutil.Error) as exc:
+        check_resources(exc, "copying the workspace for the unit tests")
         failure = f"the workspace could not be copied for the unit tests: {type(exc).__name__}"
     finally:
         kill_user(context.sandbox_user)  # nothing the tests started survives into the learner runs
@@ -789,10 +815,11 @@ def run_cases(context: VerificationContext, cases: Sequence[Case], **options: An
     """Run every seed of every case; return runs grouped by case id.
 
     Every seed checks linearity at every checkpoint, so each value that
-    counts toward the reward is a linear function of the features.
+    counts toward the reward is a linear function of the features, and
+    compares the pickled learner around every checkpoint query.
     """
     jobs = [(c, s) for c in cases for s in c.seeds]
-    runs = parallel(context, [lambda c=c, s=s: run_case(context, c, s, every_probe=True, **options)
+    runs = parallel(context, [lambda c=c, s=s: run_case(context, c, s, every_probe=True, purity=True, **options)
                               for c, s in jobs])
     out: dict[str, list[CaseRun]] = {c.id: [] for c in cases}
     for run in runs:

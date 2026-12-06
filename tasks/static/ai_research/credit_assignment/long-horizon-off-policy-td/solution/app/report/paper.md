@@ -155,7 +155,7 @@ steps. The grids are α ∈ {0.03, 0.1, 0.3} × λ ∈ {0.9, 0.99} for the trace
 α = β ∈ {0.01, 0.05, 0.2} × λ ∈ {0.5, 0.9} for GQ, α ∈ {0.003, 0.01, 0.03} × λ ∈ {0.5, 0.9} for
 emphatic TD, λ ∈ {0.5, 0.9} for LSTD, and α ∈ {0.2, 0.5, 1.0} × λ ∈ {0.9, 0.99} for target-network TD.
 The selection criterion was the lowest mean excess error over the checkpoints, or in control the
-highest final normalized return. The chosen setting then ran on seeds 0–4 for 100,000 steps. The
+highest normalized return averaged over the last three checkpoints. The chosen setting then ran on seeds 0–4 for 100,000 steps. The
 selection seed is not among them. Our learner was not tuned: it runs its one fixed configuration.
 The chosen settings are in `experiments/results/summary.json`. GQ and emphatic TD were skipped above
 d = 2,000, and LSTD above d = 4,096 ("—"), because their dense updates take too long there.
@@ -224,8 +224,10 @@ bound, even though on one-hot features θ* = Q^π anyway. Where β < 1 (instance
 holds, but C is 2.7–5.5, so it is loose. On 10 and 12 the fixed point itself is poor. It is stable,
 which is all Theorem 2 promises without β < 1.
 
-**Control.** Normalized final greedy return (uniform 0, optimal 1), 5 seeds, 100,000 steps;
-curves for instances [00](figures/control-00.svg), [05](figures/control-05.svg), and
+**Control.** Normalized greedy return (uniform 0, optimal 1) averaged over the last three of the 20
+checkpoints to reduce checkpoint noise, 5 seeds, 100,000 steps. The task's own control measure uses
+the last checkpoint alone, which can differ: on instance 07 our mean is 0.404 here and 0.461 at the
+last checkpoint. Curves for instances [00](figures/control-00.svg), [05](figures/control-05.svg), and
 [07](figures/control-07.svg).
 
 | instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |

@@ -323,7 +323,7 @@ read-only copy at an unguessable path (symbolic links dropped), and `test.sh` ma
 root-only, so the learner cannot read the rest of the workspace. A symbolic link inside the
 package whose target is a regular file inside the package becomes a copy of that file. The worker checks return types
 before replying: `update` must return `None` and `q_values` a float array. Every call has a time
-limit: `update` gets 0.3125 s per thousand transitions times a slack of 3, and at least 30 s
+limit: `update` gets 0.31334 s per thousand transitions times a slack of 3 (the published 0.94 s), and at least 30 s
 (the worker builds each batch's `Episode` objects in a separate request first, so the timed
 request covers only `learner.update`);
 construction 180 s; other calls 30 s. Every limit, the benchmark's included, is multiplied by a
@@ -1200,3 +1200,31 @@ because stability did not pass; that lowers the reward by about 0.005.
 - Results: oracle 35 scored 0.3200 (contract passed, benchmark 0.90 s; stability 13/16; tabular
   0.200, its improvement half withheld because stability did not pass; accuracy 0; control 0.250;
   formal 1/1 claims verified; theory failed; report passed). Nop 36 scored 0.
+
+### 2026-12-06 — version 6 QA findings and fixes
+
+The version 6 audit reported 21 findings (18 high, 3 low), in `experiment/oddish/qa-v6/findings.json`.
+
+| # | Finding | Action |
+| --- | --- | --- |
+| 1 | State purity checked only in contract runs | Every scored run now compares the pickled learner around each checkpoint query (`purity=True` in `run_cases`) |
+| 3 | float16/float32 rounding can fail the 10⁻⁶ linearity checks | Instruction states the tolerance and asks for float64 |
+| 4 | A root `/app/pytest.ini` is not in the graded artifacts | Instruction: tests, fixtures, and pytest configuration go inside `td_learner` |
+| 5 | Unnamed Markdown under `experiments/` used the judge budget | `.md` files other than the README are read only if the README names them, as the instruction says |
+| 6 | Copy failures from disk exhaustion counted against the submission | `check_resources` raises `EvaluationError` for ENOSPC, EDQUOT, EMFILE, ENFILE, ENOMEM on both copies |
+| 7 | Instruction still described the speed gate as grading | Rephrased as a requirement to show speed together with stability |
+| 9 | `.lake` dropped anywhere in the test copy | Only `formal/.lake` is left out (`copy_ignore`) |
+| 10 | Update deadline 0.9375 s per 1,000 steps, below the published 0.94 | `update_seconds_per_kstep` 0.31334 (× 3 = 0.94) |
+| 11 | Snapshot limit was 180 s against a published 60 s | `SNAPSHOT_SECONDS` 20 (× 3 = 60 s, scaled for machine speed as stated) |
+| 12 | Formal README did not say submodules must be imported from `Claims.lean` | Stated in the formal README and the deliverables table |
+| 15 | Tabular numbers use only ε-soft behavior | Instruction: prove it for any full-support policy; measurements use ε-soft behavior |
+| 17 | Report rubric did not require equal step budgets | `baseline_tuning` full credit needs the same budget for every method |
+| 18 | JUnit reports above 8 MiB rejected silently | Cap raised to 64 MiB and stated in the instruction |
+| 19 | Reference paper called a three-checkpoint mean the final return | Relabeled, with the last-checkpoint figure for instance 07 |
+| 20 | Fresh counterexamples could use γ = 0.9, outside the published range | Fresh γ drawn from 0.95, 0.99, 0.995, 0.999 |
+| 21 | Negative-results criterion penalized studies with no failures | Full credit also for "no failures" backed by broad stress tests |
+| 2, 14, 16 | Judge revision pin; `passed` flag meaning; self-written test report | Kept, as decided for version 5 (#22, #23, #4) |
+| 8, 13 | Reference not shown to converge on large noisy one-hot cases | Kept, as for version 5 #10; its paper states the limitation |
+
+Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end). The tracker now shows only the
+latest version.

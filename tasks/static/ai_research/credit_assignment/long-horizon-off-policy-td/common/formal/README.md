@@ -20,6 +20,8 @@ lake build
 
 - A claim is a `theorem` in `Claims` or a module under `Claims/`, whose name
   starts with `tabular_`, `linear_`, `credit_`, or `control_`.
+- Claims are listed by importing `Claims`, so `Claims.lean` must import every
+  module under `Claims/` that holds a claim.
 - A claim counts as proved when `lake build` succeeds with `Spec.lean`
   unchanged, and `#print axioms` for it lists only `propext`,
   `Classical.choice`, and `Quot.sound`. `sorry`, new axioms, and

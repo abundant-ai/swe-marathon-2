@@ -145,7 +145,7 @@ def adversarial_cases(salt: int, count: int, budget: int, seeds: int) -> tuple[C
     out = []
     for i in range(count):
         base = salted_seed(salt, f"adversarial-{i}")
-        gamma = (0.9, 0.95, 0.99, 0.995, 0.999)[base % 5]
+        gamma = (0.95, 0.99, 0.995, 0.999)[base % 4]  # the published range
         out.append(Case(id=f"adversarial-{i:02d}", group="stability", family="random_counterexample",
                         params={"seed": base, "gamma": gamma}, mode="evaluation", budget=budget,
                         seeds=tuple(salted_seed(salt, f"adversarial-{i}-run-{j}") for j in range(seeds)),
