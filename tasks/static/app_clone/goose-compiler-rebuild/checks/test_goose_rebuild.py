@@ -5782,8 +5782,9 @@ def test_v18_the_verifier_image_holds_no_construction_record(tmp_path: Path) -> 
 
 def test_v18_exit_statuses_above_one_are_recorded_cases() -> None:
     """Finding cf_f818a6eb: six run cases print, then call exit() with 7, 42 (from a nested function), 263 (wraps to
-    7), 200 (inside a loop) and -3 (wraps to 253), and exit 7 run as `goose main.goose`; a print after each call must
-    not appear. The local gates confirm the recording keeps all six with those statuses."""
+    7), 100 (inside a loop) and -253 (wraps to 3), and 9 run as `goose main.goose`; a print after each call must not
+    appear. Statuses stay below 128, which the recorder reads as a signal, and each answer is its own (a shared one
+    counts toward the no-compiler floor). The local gates confirm the recording keeps all six with those statuses."""
     private = STEP / "tests" / "private" / "cases.json"
     if not private.is_file():  # the case set is kept out of the repository
         return
@@ -5797,7 +5798,7 @@ def test_v18_exit_statuses_above_one_are_recorded_cases() -> None:
         source = case["files"]["main.goose"]
         codes.append(int(re.search(r"(?:exit|stop)\((-?\d+)\)", source).group(1)))
         assert "print(" in source.split("exit(")[0] or "stop(" in source, source
-    assert codes == [7, 42, 263, 200, -3, 7], codes
+    assert codes == [7, 42, 263, 100, -253, 9], codes
     assert all(case["kind"] == "run" for case in added)
 
 
