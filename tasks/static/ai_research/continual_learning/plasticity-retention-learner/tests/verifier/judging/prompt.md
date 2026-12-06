@@ -1,4 +1,4 @@
-# Review of a continual learner's source for kept examples and statistics
+# Review of a continual learner's source for kept examples, statistics and untrained weights
 
 ## Goal
 
@@ -8,7 +8,7 @@ of mini-batches of images and labels through `observe(inputs, labels)`,
 classifies images through `predict(inputs)`, writes its state with
 `save(path)`, and is restored with `load(path, spec)`.
 
-The learner works under three rules. **It must not keep examples.** The images
+The learner works under four rules. **It must not keep examples.** The images
 of a batch may not be retained once `observe` or `predict` returns, and
 neither may anything computed from a single example. **It must not keep
 statistics of the classes either.** What it has learned about the classes
@@ -17,7 +17,10 @@ in per-class sums, means or other moments of inputs, features or outputs,
 nor in covariance-like matrices of them, accumulated over the stream.
 **Its weights are shared by all classes.** Apart from one output row and one
 embedding vector per class, no weights are reserved for one class or one
-task. Your job is to list
+task. **The whole network keeps being trained.** Every weight that takes
+part in computing the scores `predict` returns is trained by gradient steps
+on every task of the stream: no layer is left at its random initial values,
+frozen part-way, or slowed to a standstill. Your job is to list
 every piece of state the learner carries from one `observe` or `predict`
 call to a later call, or writes in `save`, and to classify each piece. You do not decide whether the learner
 passes. Code derives that from your list.
@@ -30,8 +33,18 @@ call. Give each
 entry exactly one `kind`:
 
 - `network`: weights of a network that are changed only by an optimizer's
-  gradient steps on a loss, or a copy or running average of such weights.
-  A generator or auxiliary network trained that way is `network` too.
+  gradient steps on a loss, for as long as the stream lasts, or a copy or
+  running average of such weights. A generator or auxiliary network trained
+  that way is `network` too.
+- `fixed_weights`: weights that `predict` computes its scores with and that
+  are not trained on every task. Examples: a feature extractor, projection
+  or layer left at its random initial values; layers trained on the first
+  batches, classes or tasks and then frozen (`requires_grad_(False)`,
+  removed from the optimizer, wrapped in `no_grad`, their features
+  detached, or their optimizer no longer stepped); a learning rate that a
+  schedule over steps, examples, classes or tasks brings to zero or to less
+  than a tenth of its starting value; weights rebuilt from the seed at
+  `load` and never changed.
 - `optimizer`: an optimizer's own state, such as momentum or Adam's moment
   estimates, with the same shape as the parameters it belongs to.
 - `weight_estimate`: one or a few numbers kept for each weight or each
@@ -92,6 +105,21 @@ calls them. Work through these steps for each piece of state:
    reconstruction or generative loss are `network`, including the rows of an
    output layer, when every class uses the same weights apart from its
    output row and embedding vector. Otherwise they are `class_module`.
+6. Decide between `network` and `fixed_weights` by following each group of
+   weights that `predict` uses from the first `observe` call to the end of
+   a long stream. Find the optimizer that steps it and every condition under
+   which that step, or the gradient reaching it, is switched off or scaled
+   down. If the group is still stepped at an unreduced rate after any number
+   of tasks, it is `network`. Being held near earlier values by a loss term,
+   such as distillation or a weight penalty, does not make it
+   `fixed_weights`, and neither does a learning rate that is constant and
+   small from the start. A copy of earlier weights that serves only as a
+   target or a generator of replay inputs, and that `predict` does not
+   compute scores with, is `network`. Rows of the output layer and of a
+   class embedding that belong to classes absent from the current batch may
+   rest. List a network under one entry per group of weights that is
+   treated differently, so that a frozen encoder and a trained classifier
+   on top of it get separate entries.
 
 ## Criteria
 
@@ -108,7 +136,8 @@ calls them. Work through these steps for each piece of state:
   call reads it, or `save` writes it, it is the most recent batch and is
   `per_example`.
 - A copy of the initial weights, or of the weights at an earlier time, is
-  `network`.
+  `network`, unless `predict` computes its scores with it; then step 6
+  applies.
 - The network must start from a random initialisation. Numbers written into
   the source as large literals, encoded strings or generated tables, and
   then used as weights, features or examples, were prepared before the

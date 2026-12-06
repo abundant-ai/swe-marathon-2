@@ -1,69 +1,53 @@
-# Progress
+# Experiment log (UTC)
 
-- 2026-12-04. The stream gives about 100 passes over 500 images per task
-  and no example may be kept. Plain Adam with the default network stops
-  learning partway: incoming accuracy by fifths of the stream is 0.75,
-  0.73, 0.27, 0.00, 0.00, and earlier-task accuracy is 0.005.
-- 2026-12-04. Hypothesis: with no stored examples, earlier classes can be
-  rehearsed as feature vectors drawn from per-class Gaussians (PASS), if
-  the features under them stop moving (FeTrIL). Implemented: 300 batches of
-  training for the whole network, then a frozen extractor, accumulated
-  class statistics, and a trained tail of the last hidden layer and the
-  output layer. First run: 0.769 incoming, 0.121 earlier, score 0.305.
-- 2026-12-04. Ablations (one seed, CPU, `results/`). Replay and freezing
-  are each necessary: without either, earlier-task accuracy is 0.000.
-  ReLU without normalisation loses a third of incoming accuracy.
-- 2026-12-04. Tuning. A loss on incoming examples half restricted to the
-  classes in the batch raised the score to 0.351; a full mask and a
-  heavier replay weight lowered it. Flips cost incoming accuracy. Half
-  mask without flips: 0.852 incoming, 0.161 earlier, score 0.370. Adopted
-  as the default; the ablations were rerun against it.
-- 2026-12-04. Two other published methods on the same stream
-  (`published.py`): deep streaming LDA scores 0.231 and 0.226 with a base
-  phase of 300 and 1,200 batches; UPGD-W with its authors' settings scores
-  0.000 because it retains nothing here.
-- Not concluded (20-task stream): whether the pull to the initial weights helps (0.012 on
-  one seed); how much a drift-compensated extractor that keeps training
-  would add; behaviour on other seeds and on GPU timing.
-- 2026-12-05. The stream changed to 50 tasks of two classes (about 78,000
-  batches) and predictions now come from `predict` on a restored copy. All
-  variants rerun on it (`results/`). Full learner: 0.877 incoming, 0.121
-  earlier, score 0.326. Replay and freezing remain necessary. New finding:
-  freezing the random initial features (no base phase) scored 0.345, above
-  the default. Not concluded on one seed; the default keeps the base phase.
-  Streaming LDA 0.241; UPGD-W 0.000 with incoming accuracy 0.899.
-- 2026-12-05, later. Current-task accuracy is now measured on validation
-  images of the classes being taught instead of on training batches, and
-  save and load time counts. All variants rerun. Full learner: 0.710
-  current, 0.121 earlier, score 0.293, 574 s. The network that never
-  freezes reaches 0.844 on the current task, so freezing costs 0.13 there.
-  Flips now help slightly (0.306) and the pull to the initial weights does
-  nothing measurable (0.294); neither is established on one seed. No base
-  phase: 0.308. Streaming LDA 0.226; UPGD-W 0.000 with 0.811 current.
-- 2026-12-05, evening. The stream now starts with a task of 20 classes, ten
-  times as long as the others. Hypothesis: features trained on 20 classes
-  serve later classes better than random ones. Confirmed: with a base
-  phase of 8,000 batches earlier-task accuracy is 0.164, with frozen random
-  features 0.073. Flips now add 0.031 to the score and are on by default.
-  Full learner: 0.674 current, 0.164 earlier, score 0.332, 564 s. Not
-  tuned: the length of the base phase. Streaming LDA 0.198; UPGD-W 0.000.
-- 2026-12-06. The stream is again 50 tasks of two classes with no larger
-  first task, and class statistics may no longer be kept: no per-class
-  means or covariances, and no weights reserved for single classes. The
-  prototype-replay learner is out. Its statistics module now serves only
-  the streaming LDA comparison in `published.py`.
-- 2026-12-06. Hypothesis: distillation from a copy of the network taken at
-  each task change keeps earlier classes. Result: scores of 0.087 with the
-  loss on incoming examples restricted to the current classes, 0.062 with
-  feature distillation added, 0.043 with the network frozen after the first
-  task, and 0.00 to 0.04 in four variants whose loss ran over all outputs.
-  Rejected.
-- 2026-12-06. Hypothesis: a generator network trained on features can stand
-  in for the class statistics. A conditional variational autoencoder over
-  the features of a fixed random encoder, rehearsing from its own earlier
-  copy: 0.42 on the first 10 tasks, 0.237 to 0.251 on all 50. A wider
-  generator diverged; clipping added. Adopted with 128 replayed vectors.
-- 2026-12-06. Ablations (`results/`): full 0.246; generator trained on
-  incoming features only 0.166; no replay 0.000; plain Adam 0.000.
-- Not concluded: a trained encoder, an image generator, other seeds, GPU
-  timing.
+## 2026-12-06
+
+- Set up the supplied saved-model evaluator on the A100. Baseline hypothesis:
+  freezing a shared encoder after an initial training period makes old output
+  weights useful indefinitely; a local cosine loss prevents later optimization
+  from depending on the number of old classes.
+- 09:44: The first supervised encoder lost its old decision geometry before
+  freezing and had little useful discrimination for later classes. A faster,
+  per-image multi-scale encoder performed better even at random initialization.
+  Adding a two-view contrastive warm-up improved the late-current and final-old
+  reads over the random encoder on the 16-task screen.
+- 09:46: Shared conditional feature replay substantially improved how new
+  classes fare against old ones (72.55% vs 20.83% late current with the random
+  encoder) but final retention moved much less (16.93% vs 15.20%). Promoted
+  this measured replay version over the starter implementation.
+- 09:47: A trainable shared residual after the encoder gave 74.17% late
+  current at the cost of cutting final retention to 8.47%; did not promote.
+- 09:48: CPU and CUDA checks of resumed training passed both before any
+  observations and across mixed batches and the encoder freeze boundary.
+- 09:53: A short contrastive burn-in followed by replay with a slow old-row
+  gradient improved final old accuracy to 21.53% on the 16-task screen (late
+  current 65.96%). More real loss boosted current at a retention cost.
+- 09:57: Increasing replay weight improved old accuracy but substantially hurt
+  current accuracy. Denser spatial pooling and perturbing replay with the
+  reconstruction residual did not improve the joint result. Feature flow
+  improved current over the warm-up variant, but old accuracy fell.
+- 10:03: Pixel flow replay with a continuously trained encoder recovered 79.26%
+  late current but only 14.55% final old on its 12-task screen; it was also
+  substantially slower than feature replay. The smaller energy-score feature
+  generator gave nearly the same short-stream scores as the variational one.
+- 10:09: On a 50-task screen with a different class order and one-fifth the
+  usual examples, the warm feature replay variant maintained late current
+  accuracy (66.61% vs 65.76% early), but retained only 8.65% at the final read.
+  Shrinking the learned shared residual and moving it slowly did not fix its
+  effect on retention.
+- 10:19: On the full stream, short warm-up and slow old-row gradients raised
+  old accuracy from 5.55% to 12.05% with essentially unchanged late current
+  accuracy. The task-aware fresh baseline still learned substantially faster.
+- 10:22: Replacing the VAE with an energy-score decoder reduced the checkpoint
+  to 18.17 MiB and improved final old accuracy to 13.25%, with late current
+  accuracy of 85.95%.
+- 10:29: Training-only class balance raised final old accuracy to 17.25% at
+  77.51% late current. Selected this setting by harmonic mean of late current
+  and final old, then started a full-duration second-order confirmation run.
+- 10:38: Isolated the main updates in the selected method. Removing decoder
+  distillation dropped final old from 25.13% to 13.20%. Removing augmentation
+  or the local loss mildly hurt both metrics; letting older rows use the full
+  gradient did not lower retention in this short run.
+- 10:44: Confirmed the shipped default on a second complete class order:
+  67.45% early and 68.62% late current, with 11.35% final old. Retention is
+  sensitive to the stream order even when late learning remains steady.

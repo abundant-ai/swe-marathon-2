@@ -1,127 +1,177 @@
-"""The three networks: a fixed encoder, a linear classifier, and a feature generator."""
+"""A shared image representation and cosine classifier."""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
 
 import torch
 from torch import nn
 from torch.nn import functional
 
-TAG_WIDTH = 32
+
+class Block(nn.Module):
+    """A strided convolution followed by a damped residual refinement."""
+
+    def __init__(self, incoming: int, outgoing: int, stride: int) -> None:
+        """Build the two convolutions and their group normalizations.
+
+        Args:
+            incoming: Channels of the input.
+            outgoing: Channels of the output.
+            stride: Stride of the first convolution.
+        """
+        super().__init__()
+        self.conv = nn.Conv2d(
+            incoming, outgoing, 3, stride=stride, padding=1, bias=False
+        )
+        self.norm = nn.GroupNorm(8, outgoing)
+        self.refine = nn.Conv2d(outgoing, outgoing, 3, padding=1, bias=False)
+        self.refine_norm = nn.GroupNorm(8, outgoing)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Apply the block.
+
+        Args:
+            inputs: Activations, shape (batch, incoming, height, width).
+
+        Returns:
+            Activations with `outgoing` channels at the reduced resolution.
+        """
+        features = functional.silu(self.norm(self.conv(inputs)))
+        refined = functional.silu(self.refine_norm(self.refine(features)))
+        return features + 0.5 * refined
 
 
 class Encoder(nn.Module):
-    """Two convolutions whose pooled activations form the feature vector.
+    """Three blocks whose pooled responses and response energies form the features."""
 
-    The weights stay at their random initial values, so the features of an
-    image never change during a stream.
-    """
-
-    def __init__(self, channels: int, width: int) -> None:
-        """Create the convolutions.
+    def __init__(
+        self,
+        channels: int,
+        multiscale: bool = False,
+        fast: bool = False,
+        pyramid: bool = False,
+    ) -> None:
+        """Build the blocks and the projection of their summaries.
 
         Args:
             channels: Channels of the input images.
-            width: Channels of the first convolution; the second has twice
-                as many.
+            multiscale: Return the centered summary of every block next to the
+                projection, not the projection alone.
+            fast: Use narrower blocks and halve the resolution in the first one.
+            pyramid: Pool every block to 4x4 as well as to 2x2.
         """
         super().__init__()
-        self.first = nn.Conv2d(channels, width, 5, padding=2)
-        self.second = nn.Conv2d(width, 2 * width, 3, padding=1)
-        self.features = 12 * width
-        self.requires_grad_(False)
+        widths = (48, 96, 160) if not fast else (32, 64, 128)
+        self.multiscale = multiscale
+        self.pool_sizes = (2, 4) if pyramid else (2,)
+        cells = 1 + sum(size**2 for size in self.pool_sizes)
+        self.dimensions = tuple(cells * width for width in widths)
+        strides = (2 if fast else 1, 2, 2)
+        self.blocks = nn.ModuleList(
+            Block(incoming, outgoing, stride)
+            for incoming, outgoing, stride in zip((channels, *widths), widths, strides)
+        )
+        self.project = nn.Linear(sum(self.dimensions), 384, bias=False)
+        self.dimension = 384 + sum(self.dimensions) if multiscale else 384
 
-    def forward(self, images: torch.Tensor) -> torch.Tensor:
-        """Return one normalised feature vector per image.
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Encode images as unit-length feature vectors.
 
         Args:
-            images: Float images, shape (batch, channels, height, width).
+            inputs: Images in [0, 1], shape (batch, channels, height, width).
 
         Returns:
-            Features of shape (batch, self.features), each row normalised to
-            zero mean and unit variance by itself.
+            Feature vectors, shape (batch, dimension).
         """
-        near = functional.silu(self.first(images))
-        far = functional.silu(self.second(functional.avg_pool2d(near, 2)))
-        pooled = [
-            functional.adaptive_avg_pool2d(maps, 2).flatten(1) for maps in (near, far)
+        activations = inputs.mul(4).sub(2)
+        summaries = []
+        for block in self.blocks:
+            activations = block(activations)
+            spatial = [
+                functional.adaptive_avg_pool2d(activations, size).flatten(1)
+                for size in self.pool_sizes
+            ]
+            energy = activations.square().mean((2, 3)).add(1e-5).sqrt()
+            summaries.append(torch.cat((*spatial, energy), dim=1))
+        if not self.multiscale:
+            projected_input = torch.cat(summaries, dim=1)
+            return functional.normalize(self.project(projected_input).float(), dim=1)
+        centered = [
+            functional.normalize(
+                summary.float() - summary.float().mean(1, keepdim=True), dim=1
+            )
+            for summary in summaries
         ]
-        joined = torch.cat(pooled, dim=1)
-        return functional.layer_norm(joined, joined.shape[1:])
+        projected = self.project(torch.cat(centered, dim=1)).float()
+        projected = functional.normalize(projected, dim=1)
+        return functional.normalize(torch.cat((*centered, projected), dim=1), dim=1)
 
 
-class Generator(nn.Module):
-    """A conditional variational autoencoder over feature vectors.
+class Classifier(nn.Module):
+    """The encoder, a cosine readout, and the optional contrast and residual layers."""
 
-    One set of weights serves every class; a class enters through its
-    embedding vector only.
-    """
-
-    def __init__(self, features: int, classes: int, latent: int, hidden: int) -> None:
-        """Create the recognition and generation halves.
+    def __init__(
+        self, input_shape: tuple[int, ...], n_outputs: int, config: Mapping[str, Any]
+    ) -> None:
+        """Build the modules in a fixed order, which fixes their initial weights.
 
         Args:
-            features: Length of a feature vector.
-            classes: Number of classes that can be named.
-            latent: Length of the latent code.
-            hidden: Width of the hidden layers.
+            input_shape: Shape of one image, channels first.
+            n_outputs: Number of classes.
+            config: Settings. `multiscale`, `fast`, `contrast` and
+                `readout_width` are required; `pyramid` and `readout_scale`
+                are optional.
         """
         super().__init__()
-        self.latent = latent
-        self.tag = nn.Embedding(classes, TAG_WIDTH)
-        self.recognise = nn.Sequential(
-            nn.Linear(features + TAG_WIDTH, hidden),
-            nn.SiLU(),
-            nn.Linear(hidden, 2 * latent),
+        self.encoder = Encoder(
+            input_shape[0],
+            config["multiscale"],
+            config["fast"],
+            config.get("pyramid", False),
         )
-        self.generate = nn.Sequential(
-            nn.Linear(latent + TAG_WIDTH, hidden),
-            nn.SiLU(),
-            nn.Linear(hidden, hidden),
-            nn.SiLU(),
-            nn.Linear(hidden, features),
+        dimension = self.encoder.dimension
+        self.head = nn.Linear(dimension, n_outputs, bias=False)
+        self.contrast = (
+            nn.Linear(dimension, 192, bias=False) if config["contrast"] else None
         )
+        self.readout_scale = config.get("readout_scale", 0.7)
+        width = config["readout_width"]
+        self.readout = None
+        if width:
+            self.readout = nn.Sequential(
+                nn.Linear(dimension, width),
+                nn.LayerNorm(width),
+                nn.SiLU(),
+                nn.Linear(width, dimension),
+            )
 
-    def loss(
-        self,
-        features: torch.Tensor,
-        labels: torch.Tensor,
-        divergence_weight: float,
-        generator: torch.Generator,
-    ) -> torch.Tensor:
-        """Return the reconstruction error plus the weighted divergence.
+    def transform(self, features: torch.Tensor) -> torch.Tensor:
+        """Add the trainable residual to the features, when there is one.
 
         Args:
-            features: Feature vectors, shape (batch, features).
-            labels: Class index of every vector.
-            divergence_weight: Weight of the divergence of the code from a
-                standard normal.
-            generator: Source of the noise added to the code.
+            features: Unit-length feature vectors, shape (batch, dimension).
 
         Returns:
-            A scalar loss.
+            The features, unchanged without a residual readout and renormalized
+            with one.
         """
-        tags = self.tag(labels)
-        mean, log_variance = self.recognise(torch.cat([features, tags], dim=1)).chunk(
-            2, dim=1
-        )
-        noise = torch.randn(mean.shape, generator=generator).to(mean.device)
-        code = mean + noise * (0.5 * log_variance).exp()
-        rebuilt = self.generate(torch.cat([code, tags], dim=1))
-        error = functional.mse_loss(rebuilt, features, reduction="none").sum(1).mean()
-        divergence = -0.5 * (1 + log_variance - mean**2 - log_variance.exp()).sum(1)
-        return error + divergence_weight * divergence.mean()
+        if self.readout is None:
+            return features
+        residual = functional.normalize(self.readout(features).float(), dim=1)
+        return functional.normalize(features + self.readout_scale * residual, dim=1)
 
-    def sample(self, labels: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
-        """Draw one feature vector for each named class.
+    def score(self, features: torch.Tensor, training: bool = False) -> torch.Tensor:
+        """Score every class by the cosine between features and readout rows.
 
         Args:
-            labels: Class indices, shape (count,).
-            generator: Source of the latent codes.
+            features: Unit-length feature vectors, shape (batch, dimension).
+            training: Multiply the cosines by 20 for use in a cross-entropy.
 
         Returns:
-            Feature vectors of shape (count, features).
+            Scores, shape (batch, classes).
         """
-        code = torch.randn(len(labels), self.latent, generator=generator).to(
-            labels.device
-        )
-        return self.generate(torch.cat([code, self.tag(labels)], dim=1))
+        scale = 20.0 if training else 1.0
+        weights = functional.normalize(self.head.weight.float(), dim=1)
+        return scale * (features.float() @ weights.T)

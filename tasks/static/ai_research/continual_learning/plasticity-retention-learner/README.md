@@ -3035,3 +3035,59 @@ Version 21, in progress: constrain the part that gains most.
 - `scripts/package.py` and its check follow the 6-hour wording.
 - Uploaded as task version 22; codex trial 100 queued at 15:18 UTC.
   Deepseek trial 97 continues on version 21.
+
+### 2026-12-06 (eighty-eighth entry)
+
+- Goal set by the author: raise the difficulty substantially so that agents
+  have to invest real effort, ideally the whole six hours, with the
+  difficulty coming from research and technical problems and not from
+  artificial complexity or compute. A second standing instruction: keep
+  the best validated learner, whoever wrote it, and make it the reference
+  for the next round.
+- Which part gained most in version 21: read from codex's source (trial
+  96), its encoder is trained for 4,800 examples, 150 batches, and then
+  frozen for the remaining 2.5 million. Its version 20 learner and the
+  old reference also fixed the encoder (trained on the first task, or
+  random). A fixed feature extractor escapes forgetting and loss of
+  plasticity by not learning, which removes the plasticity half of the
+  problem. This is the part version 23 constrains.
+- Version 23, rule "The whole network keeps learning": every weight that
+  `predict` computes its scores with is trained by gradient steps on
+  every task; no layer left at its initial values, frozen part-way, or
+  slowed by a schedule. Loss terms that hold the network near earlier
+  weights or outputs are allowed, and so are fixed copies that serve as
+  teachers. Weights are saved in the checkpoint and not rebuilt from the
+  seed. Stated in the goal, the context and the contract of the brief.
+- Enforcement, two layers:
+  - Source review: new kind `fixed_weights`, blocking, with a sixth
+    step that follows each group of weights `predict` uses to the end of
+    a long stream. Calibration set now 31 cases, 23 blocked: the old
+    reference (random encoder) flipped to blocked; added codex's trial 96
+    learner (blocked), a rate halved at every task (blocked), a trunk
+    frozen after a warm-up (blocked), and two constant rates (allowed).
+    Submitted as calibration task version 6.
+  - Saved files: on every hidden stream the first scanned save is
+    compared with the last. A float tensor of 4,096 values or more whose
+    relative change is under 1e-4 fails the stream, unless a tensor of
+    the same shape moved (it is then a copy of trained weights). The
+    comparison needs the first scan to lie in the first 90% of the
+    stream. Local test added.
+- Reference, by the second instruction: codex's trial 96 learner was
+  ported into `solution/` by a subagent (typed, documented, Ruff-clean;
+  predictions, checkpoints and resumed runs identical to the source to
+  the last bit on CPU, over the default and six other configurations).
+  It was then adapted to version 23: the encoder is never frozen; when
+  classes arrive after the warm-up it is copied into an anchor, and a
+  loss holds the features of incoming images near the anchor's (one
+  minus cosine, weight `hold`); the contrastive loss runs for the whole
+  stream. Resume is exact and no saved tensor stands still on a short
+  CPU run.
+- Four settings of the adapted reference submitted as oracle runs on the
+  version 23 bundle (tasks `…-v23a` to `…-v23d`): contrast 0.65 with
+  hold 100; no contrast with hold 100, 10, 1000. The best one becomes
+  the reference of version 23.
+- Three CPU runs of an earlier trainable-encoder sketch were stopped
+  after 50 minutes without a result; the GPU runs replace them.
+- The local test suite started before the version 22 upload was stopped
+  by the 30-minute background limit while the machine was shared with
+  those CPU runs; it is rerun now.

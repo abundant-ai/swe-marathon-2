@@ -43,7 +43,13 @@ PROMPT_SHA256: Final = hashlib.sha256(PROMPT.encode()).hexdigest()
 SCHEMA_SHA256: Final = hashlib.sha256(
     json.dumps(StorageReview.model_json_schema(), sort_keys=True).encode()
 ).hexdigest()
-BLOCKING_KINDS: Final = ("per_example", "data_statistic", "class_module", "unclear")
+BLOCKING_KINDS: Final = (
+    "per_example",
+    "data_statistic",
+    "class_module",
+    "fixed_weights",
+    "unclear",
+)
 
 Reviewer = Callable[[str], StorageReview]
 

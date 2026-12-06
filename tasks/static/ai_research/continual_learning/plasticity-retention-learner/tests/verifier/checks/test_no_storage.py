@@ -32,6 +32,15 @@ REAL_SAMPLE = 4000
 # differ for the run to identify the image.
 KEY_BYTES = 16
 KEY_DISTINCT = 6
+# A float tensor of at least this many values counts as weights when two
+# saved files of one stream are compared.
+STILL_SIZE = 4096
+# Relative change below which such a tensor has not been trained between the
+# two saves. A thousand Adam steps at a rate of 1e-6 move a weight further.
+STILL_CHANGE = 1e-4
+# The earlier save must lie at least this share of the stream before the end,
+# so that a copy taken at the last task boundary is not mistaken for one.
+STILL_SPAN = 0.1
 
 
 def tensors(value: Any, prefix: str = "") -> Iterator[tuple[str, torch.Tensor]]:
@@ -52,6 +61,56 @@ def tensors(value: Any, prefix: str = "") -> Iterator[tuple[str, torch.Tensor]]:
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             yield from tensors(item, f"{prefix}/{index}")
+
+
+def weight_tensors(saved: Any) -> dict[str, torch.Tensor]:
+    """Return the float tensors of a checkpoint that are large enough to be weights.
+
+    Args:
+        saved: A loaded checkpoint.
+
+    Returns:
+        Key path and tensor, as float32, of every floating-point tensor with
+        at least STILL_SIZE values.
+    """
+    return {
+        name: tensor.detach().float()
+        for name, tensor in tensors(saved)
+        if tensor.is_floating_point() and tensor.numel() >= STILL_SIZE
+    }
+
+
+def still_weights(
+    earlier: dict[str, torch.Tensor], later: dict[str, torch.Tensor]
+) -> list[str]:
+    """Name the weights that did not change between two saves of one stream.
+
+    A tensor that stands still is allowed when a tensor of the same shape
+    moved: it is then a copy of trained weights, such as a teacher or the
+    initial values. A still tensor with no moving twin is a block of the
+    network that is not being trained.
+
+    Args:
+        earlier: Weight tensors of the earlier save, from weight_tensors.
+        later: Weight tensors of the later save.
+
+    Returns:
+        Key paths of the still tensors that have no moving tensor of their
+        shape, sorted.
+    """
+    still: list[tuple[str, torch.Size]] = []
+    moving: set[torch.Size] = set()
+    for name, now in later.items():
+        before = earlier.get(name)
+        if before is None or before.shape != now.shape:
+            moving.add(now.shape)
+            continue
+        scale = float(now.norm()) + float(before.norm())
+        if scale == 0.0 or float((now - before).norm()) <= STILL_CHANGE * scale:
+            still.append((name, now.shape))
+        else:
+            moving.add(now.shape)
+    return sorted(name for name, shape in still if shape not in moving)
 
 
 def views(
@@ -244,8 +303,12 @@ def stream_scan(stream: Stream) -> Callable[[Path, int], None]:
     Returns:
         A function for run_stream_isolated's scan argument. It raises
         CandidateFailure when the file holds the bytes of delivered images
-        or tensors that correlate with them almost exactly.
+        or tensors that correlate with them almost exactly, and at the last
+        save when a block of weights has stood still since the first file
+        it was given.
     """
+    first: dict[str, torch.Tensor] = {}
+    first_at = [0]
 
     def scan(path: Path, batches: int) -> None:
         images = delivered_sample(stream, batches)
@@ -258,6 +321,17 @@ def stream_scan(stream: Stream) -> Callable[[Path, int], None]:
             saved = torch.load(path, map_location="cpu", weights_only=True)
         except Exception as error:
             raise CandidateFailure("The saved file cannot be loaded") from error
+        if not first_at[0]:
+            first.update(weight_tensors(saved))
+            first_at[0] = batches
+        elif (
+            batches >= stream.n_batches
+            and first_at[0] <= (1 - STILL_SPAN) * stream.n_batches
+            and still_weights(first, weight_tensors(saved))
+        ):
+            raise CandidateFailure(
+                "Part of the network stopped being trained during the stream"
+            )
         copies = byte_copies(path.read_bytes(), images)
         rows = sum(
             record["rows"]

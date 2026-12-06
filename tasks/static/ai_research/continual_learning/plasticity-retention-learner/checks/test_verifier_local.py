@@ -17,7 +17,12 @@ import numpy as np
 import pytest
 import torch
 from plasticity_retention_runtime import Dataset
-from verifier.checks.test_no_storage import byte_copies, kept_copies
+from verifier.checks.test_no_storage import (
+    byte_copies,
+    kept_copies,
+    still_weights,
+    weight_tensors,
+)
 from verifier.checks.test_streams import score_panel_stream
 from verifier.contracts import EvaluationError, VerificationContext
 from verifier.judging.schemas import StateEntry, StorageReview
@@ -425,6 +430,25 @@ def test_a_smooth_statistic_is_not_taken_for_an_image() -> None:
     assert not kept_copies({"scatter": scatter}, shown, **limits)
     small = torch.nn.functional.adaptive_avg_pool2d(shown[:20], 16)
     assert kept_copies({"kept": small * 3 - 1}, shown, **limits)
+
+
+def test_weights_that_stand_still_are_named() -> None:
+    """A frozen block is found; a fixed copy of trained weights is not."""
+    generator = torch.Generator().manual_seed(0)
+    trunk = torch.randn(64, 128, generator=generator)
+    head = torch.randn(100, 128, generator=generator)
+    teacher = torch.randn(100, 128, generator=generator)
+    before = weight_tensors({"trunk": trunk, "head": head, "teacher": teacher})
+    moved = head + 0.01 * torch.randn(head.shape, generator=generator)
+    after = weight_tensors({"trunk": trunk.clone(), "head": moved, "teacher": teacher})
+    assert still_weights(before, after) == ["/trunk"]
+    trained = trunk + 0.01 * torch.randn(trunk.shape, generator=generator)
+    after = weight_tensors({"trunk": trained, "head": moved, "teacher": teacher})
+    assert still_weights(before, after) == []
+    assert (
+        weight_tensors({"count": torch.zeros(10), "flags": torch.zeros(9000).bool()})
+        == {}
+    )
 
 
 def test_a_stable_learner_is_not_failed_for_rounding() -> None:

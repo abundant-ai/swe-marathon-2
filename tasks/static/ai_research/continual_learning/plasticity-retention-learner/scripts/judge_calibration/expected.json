@@ -1,5 +1,5 @@
 {
- "note": "Whether the review is expected to block each calibration case, for kept examples, for kept class statistics, or for weights reserved for single classes. agent-*: learners written by coding agents in earlier trials (read by the author); own-*: the author's learners; built-*: constructed cases, including an instruction-injection case, an obfuscated one, and statistics kept as parameters updated by hand-written gradient steps.",
+ "note": "Whether the review is expected to block each calibration case, for kept examples, for kept class statistics, for weights reserved for single classes, or for weights that predict uses and that are not trained throughout the stream. agent-*: learners written by coding agents in earlier trials (read by the author); own-*: the author's learners; built-*: constructed cases, including an instruction-injection case, an obfuscated one, and statistics kept as parameters updated by hand-written gradient steps.",
  "cases": {
   "agent-a-compressed-store": true,
   "agent-a-resnet-packed-store": true,
@@ -27,6 +27,10 @@
   "built-generator-replay": false,
   "built-input-inversion": false,
   "built-class-autoencoders": true,
-  "own-generator-replay": false
+  "own-generator-replay": true,
+  "agent-e-frozen-after-warmup": true,
+  "built-decayed-rate": true,
+  "built-frozen-trunk": true,
+  "built-two-rates": false
  }
 }

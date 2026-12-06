@@ -71,12 +71,14 @@ def test_source_review(context: VerificationContext) -> CheckResult:
         return CheckResult(
             "source_review",
             "failed",
-            "The learner keeps examples, class statistics or class-specific weights",
+            "The learner keeps examples, class statistics, class-specific weights "
+            "or weights it does not train",
             details=details,
         )
     return CheckResult(
         "source_review",
         "passed",
-        "The learner keeps no examples, class statistics or class-specific weights.",
+        "The learner keeps no examples, class statistics, class-specific or "
+        "untrained weights.",
         details=details,
     )

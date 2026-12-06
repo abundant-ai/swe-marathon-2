@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 StateKind = Literal[
     "network",
+    "fixed_weights",
     "optimizer",
     "weight_estimate",
     "data_statistic",
@@ -29,7 +30,10 @@ class StateEntry(BaseModel):
     )
     kind: StateKind = Field(
         description="network: weights changed only by gradient steps on a "
-        "loss, or a copy or running average of them. optimizer: an "
+        "loss throughout the stream, or a copy or running average of them. "
+        "fixed_weights: weights predict computes its scores with that are "
+        "left at their initial values, frozen part-way, or whose learning "
+        "rate a schedule brings below a tenth of its start. optimizer: an "
         "optimizer's own moments. weight_estimate: one or a few numbers per "
         "weight or per unit, not split by class, such as an importance "
         "estimate, a utility, or a normalisation layer's running mean and "

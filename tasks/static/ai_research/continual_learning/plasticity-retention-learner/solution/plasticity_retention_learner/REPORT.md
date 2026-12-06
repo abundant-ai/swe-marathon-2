@@ -1,79 +1,150 @@
-# Method
+# Plasticity and retention with weight-only feature replay
 
-The learner is generative replay in feature space (Shin et al., NeurIPS
-2017; applied to features by Liu et al., CVPR Workshops 2020, and by van de
-Ven et al., Nature Communications 2020). Earlier classes are rehearsed from
-a trained generator network, not from stored examples and not from stored
-class statistics. Everything it knows about a class is in weights trained by
-gradient steps.
+## Method
 
-1. **Encoder.** Two convolutions (32 and 64 channels) with SiLU; their
-   activations, averaged over a 2x2 grid, form a 384-number feature vector,
-   normalised per image. The encoder stays at its random initial weights, so
-   an image's features never change and nothing below the classifier can be
-   forgotten or lose plasticity.
-2. **Classifier.** One linear layer over the features, trained with Adam
-   (step size 0.001) on cross-entropy over the classes seen so far.
-3. **Generator.** A conditional variational autoencoder over feature
-   vectors: one set of weights for all classes, with a 32-number embedding
-   per class as its only class-specific part. It is trained with Adam on
-   its autoencoding loss (divergence weight 0.1, gradient norm clipped at
-   10).
-4. **Replay.** When a new task begins, the generator is copied. On every
-   step the copy draws 128 feature vectors of earlier classes. The
-   classifier trains on the incoming features and on these, and so does the
-   generator, which is how it keeps the classes it no longer sees.
-5. **Task changes** are read from the labels: a class that appears for the
-   first time after 200 batches without a new class starts a task.
+The classifier uses one shared convolutional encoder and one trainable cosine
+readout row per class. Group normalization is per image. The feature vector
+combines spatially pooled responses and response energy from multiple scales.
+Freezing the encoder gives a stable coordinate system for old and new readout
+weights and makes it possible to generate features rather than images.
+The default encoder is trained on a two-view contrastive loss and the supervised
+loss for an initial 4,800 examples, or until a third distinct label appears,
+whichever comes first. The generator learns only after the encoder has frozen;
+only classes it actually trains on become eligible for replay.
 
-What the learner carries: the classifier, the generator and its copy, two
-Adam states, the classes seen, the classes of earlier tasks, a batch
-counter, and a random-generator state. The encoder is rebuilt from the seed.
+The conditional feature generator learns from the current augmented minibatch.
+It has one gradient-trained embedding per class and a shared decoder. For each
+real feature, it draws two independent samples under that label. Its energy
+score minimizes the average distance to the real feature minus half the
+distance between the draws, so collapsing the two draws does not lower the loss.
+It is not fit to collected features. When unseen labels reach the generator,
+the learner copies the generator's weights. During subsequent training, noise
+and labels sampled uniformly from those seen before the copy produce temporary
+replay features. On these draws, the live decoder learns to match the copy.
+The classifier's local loss directly trains discrimination among labels in
+the real batch; its global loss trains real and synthetic examples to compete
+in one classification space. The replay update gives real examples 45% of
+the global loss weight and uses 20% of the usual gradient on inactive output
+rows. During training only, active scores receive a fraction (0.32) of the
+log sampling-odds adjustment calculated from label counts and loss weights.
+This reduces the effect of the imbalance between the many old classes and
+the few active ones. At prediction time, every seen class competes in one
+space with no task mask, task oracle, or recency offset.
 
-# Why each part is there, and what removing it does
+The checkpoint contains network weights, one generator snapshot, AdamW
+moments, label-presence flags, counters, configuration, and the augmentation
+and replay generator state. No real or synthetic batch, feature, or class
+estimate is persisted. Prediction is read-only and uses neither the training
+optimizer nor the replay generator. CPU and A100 checks compare uninterrupted
+and restored training, including mixed-label transitions, and verify batch
+invariance and state immutability during prediction.
 
-Measured on `cifar100-incremental` (50 tasks of two classes), one seed, CPU,
-with `/app/experiments/ablate.py`; `python /app/experiments/summary.py`
-prints this table from `/app/experiments/results`. "Current" is the
-validation accuracy on the classes being taught, averaged over the saves
-made during each task; "Earlier" is the validation accuracy on earlier
-tasks; the score is the square root of their product.
+## Short-stream screening
 
-| Variant | Current | Earlier | Score |
-| --- | --- | --- | --- |
-| full | 0.450 | 0.134 | 0.246 |
-| generator_not_replayed | 0.671 | 0.041 | 0.166 |
-| plain_adam | 0.575 | 0.000 | 0.000 |
-| no_replay | 0.790 | 0.000 | 0.000 |
+These are separate offline evaluations using the supplied saved-model runner
+and the same stream order (seed 21). Each comparison below is 16 tasks with a
+nominal 10,000 examples per task. Late accuracy averages tasks 13–16; old is
+the last earlier-task read. Neither column uses task IDs at prediction.
 
-- Replay carries retention: without it earlier-task accuracy is 0.000,
-  while accuracy on the classes being taught is the highest (0.790),
-  because nothing competes with them.
-- The generator has to rehearse too. Trained on incoming features only, it
-  forgets the classes it should produce, and earlier-task accuracy falls
-  from 0.134 to 0.041.
-- The fixed encoder trades accuracy for stability. Plain Adam on the
-  starter network learns the current classes better early on, and its
-  accuracy on them falls along the stream; the linear classifier on fixed
-  features does not degrade that way but is bounded by what random features
-  can separate.
+| Variant | Late current | Final old |
+|---|---:|---:|
+| Warm convolutional baseline, then freeze | 7.29% | 10.40% |
+| Random multi-scale encoder, no replay | 20.83% | 15.20% |
+| Three-task contrastive warm-up, no replay | 30.22% | 20.40% |
+| Random multi-scale encoder + variational feature replay | 72.55% | 16.93% |
+| Same replay with a trainable shared residual readout | 74.17% | 8.47% |
+| Short contrastive warm-up; no replay | 26.21% | 19.40% |
+| Short warm-up + replay; slow old rows | 65.96% | 21.53% |
+| Increase the real loss share to 65% | 73.64% | 16.73% |
+| Decrease the real loss share to 18%; full-rate old rows | 42.34% | 25.47% |
+| Class balance adjustment in training; old row rate 40% | 43.21% | 27.73% |
+| Replace the variational generator with feature flow matching | 72.11% | 14.87% |
+| Replace it with the smaller energy-score generator | 65.58% | 22.13% |
+| Energy-score generator with a slow shared residual readout | 75.28% | 5.80% |
+| Larger spatial pyramid | 66.66% | 20.00% |
+| Add current reconstruction residuals to old replay features | 61.44% | 21.53% |
+| Margin on generated targets; old row rate 40% | 62.91% | 21.87% |
+| Longer warm-up plus horizontal-flip prediction averaging | 67.93% | 19.40% |
 
-# What did not work
+Replay markedly increased late current accuracy, but did not monotonically
+increase retention. Making the readout more plastic with a shared trainable
+residual increased current accuracy but sharply reduced retention. The
+multi-task warm-up was also destructive before the encoder froze: the first
+earlier-task read for that run was 0%. Stronger balancing did improve final
+retention but cost a large amount of late learning. The larger spatial pyramid,
+residual perturbations, and replay margin did not provide a useful gain. The
+12-task, 20,000-example-per-task image-flow run reached 79.26% on its final
+three current tasks and 14.55% on its final earlier-task read. It kept the
+encoder plastic but was substantially more expensive and did not solve retention.
 
-- Retention falls along the stream: 0.290, 0.132, 0.089, 0.064, 0.098 at
-  the five reads. The generator is a copy of a copy 49 times over, and each
-  round blurs the earlier classes further.
-- Replay costs plasticity: with 128 generated vectors against 32 incoming
-  ones, accuracy on the classes being taught is 0.450, against 0.651 with
-  64 generated vectors (score 0.237) and 0.790 with none.
-- A wider generator (hidden width 512, latent 64) diverged within the
-  stream and scored 0; gradient clipping was added after that and the
-  smaller generator kept.
-- A stronger divergence weight (0.3) changed little: 0.606 / 0.098, score
-  0.243.
-- Distillation from an earlier copy of a trained network, without any
-  generator, retained little: scores of 0.09 and below on this stream, and
-  0.00 whenever the loss on incoming examples ran over all outputs.
-- Not tried: training the encoder, either before freezing it or throughout
-  with the features of earlier classes kept in place; a generator of
-  images; a second seed.
+### Selected method ablations
+
+Same 16-task screen, starting from the selected energy-score configuration:
+
+| Change | Late current | Final old |
+|---|---:|---:|
+| None | 55.95% | 25.13% |
+| Remove decoder distillation on shared latent draws | 68.25% | 13.20% |
+| Use the full gradient on older output rows | 57.35% | 25.13% |
+| Turn off augmentation of the supervised view | 53.67% | 24.67% |
+| Remove the local discriminative loss | 54.20% | 24.27% |
+
+The decoder teacher buys retention at a plasticity cost. I did not see an
+isolated benefit for slowing old-row gradients in this short run; the small
+current improvement with full-rate updates was not confirmed in a full run.
+Augmentation and the local loss each gave modest gains on this screen.
+
+## Full 50-task runs
+
+Seed 21, nominally 49,920 examples per task. Current accuracy is the mean
+of per-task accuracies averaged over saves during a task. Final old is the
+earlier-task read nearest the end (the supplied runner samples 20 old tasks).
+
+| Variant | First 10 current | Last 10 current | Final old | Learner seconds | Largest save |
+|---|---:|---:|---:|---:|---:|
+| Supplied Adam (`adam-full.json`) | 64.18% | 63.98% | 0.00% | 691.8 | 0.79 MiB |
+| Fresh network at each task, task-aware comparator (`scratch-full.json`) | 92.61% | 94.46% | 0.00% | 1784.8 | 8.81 MiB |
+| Three-task contrastive warm-up, no replay (`contrast-full.json`) | 66.27% | 21.61% | 14.50% | 855.6 | 12.11 MiB |
+| Random encoder + variational replay (`replay-full.json`) | 77.45% | 87.19% | 5.55% | 1556.4 | 27.37 MiB |
+| Short warm-up and slow old rows + variational replay (`replay-warm-full.json`) | 76.69% | 86.99% | 12.05% | 1363.4 | 28.48 MiB |
+| Energy-score replay, no training balance (`energy-full.json`) | 76.73% | 85.95% | 13.25% | 928.7 | 18.17 MiB |
+| **Selected: energy-score replay + training balance** (`energy-balanced-full.json`) | **71.45%** | **77.51%** | **17.25%** | **805.4** | **18.17 MiB** |
+
+Training balance gives up 8.44 points of late current accuracy for 4.00 points
+of final retention relative to otherwise identical energy-score replay. The
+selected setting had the highest harmonic mean of late current and final
+old accuracy among these continual learners. Late learning does not fall
+relative to early learning on this run, but the learner does **not** match the
+fresh task-aware comparator. The comparator can ignore all old classes, unlike
+this learner. Most old examples are still misclassified at the final read.
+
+### Different class order
+
+On the full 50-task stream with seed 42 (`selected-full-seed42.json`), the
+shipped learner achieved **67.45%** first-ten current accuracy, **68.62%**
+last-ten current accuracy, and **11.35%** final old accuracy. The runner
+reported 797.2 learner seconds and a largest save of 18.17 MiB. Late current
+accuracy again did not fall relative to early current accuracy, but retention
+was 5.90 points lower than on seed 21.
+
+The 50-task screen with seed 42 and 10,000 examples per task had 65.76% mean
+current accuracy over its first ten tasks, 66.61% over its last ten, and 8.65%
+at the final old-task read with the variational replay model. On the same
+screen, the selected method achieved 62.61%, 56.31%, and 13.05%, respectively.
+
+## Reproduction
+
+From `/app`, use the supplied environment and evaluator:
+
+```sh
+export PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app
+python experiments/check_contract.py --device cpu
+python experiments/check_contract.py --device cuda
+python experiments/run.py --reload 23 --output /tmp/full.json
+python experiments/reproduce.py experiments/energy-balanced-full.json --output /tmp/selected.json
+python experiments/summarize.py experiments/*.json
+```
+
+Raw counts, stream settings and timing live in `/app/experiments`. Timing is
+for all learner calls with the supplied evaluation schedule and can be
+inflated by other experiments sharing the GPU.

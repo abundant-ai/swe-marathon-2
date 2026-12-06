@@ -33,6 +33,7 @@ def entry(name: str, kind: str, quote: str) -> StateEntry:
         (("weight_estimate", "per_example"), True),
         (("network", "data_statistic"), True),
         (("network", "class_module"), True),
+        (("network", "fixed_weights"), True),
         (("unclear",), True),
         ((), True),
     ],
@@ -47,7 +48,8 @@ def test_examples_statistics_and_unclear_state_block(
     verdict = derive_verdict(review, FILES)
     assert verdict.keeps_examples is blocked
     assert all(
-        kind in ("per_example", "data_statistic", "class_module", "unclear")
+        kind
+        in ("per_example", "data_statistic", "class_module", "fixed_weights", "unclear")
         for _, kind in verdict.blocking
     )
 
