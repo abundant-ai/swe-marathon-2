@@ -118,6 +118,7 @@ class JudgeSettings:
         repair_retries: Times an answer that breaks a content rule is returned
             for repair.
         max_output_tokens: Output token cap per request.
+        theory_samples: Independent theory assessments; the theory score is their mean.
     """
 
     model: str
@@ -126,6 +127,7 @@ class JudgeSettings:
     request_retries: int
     repair_retries: int
     max_output_tokens: int
+    theory_samples: int = 1
 
 
 @dataclass

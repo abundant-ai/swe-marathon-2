@@ -48,6 +48,7 @@ def load_config(path: Path = CONFIG_PATH) -> tuple[ScoringConfig, Limits, JudgeS
     if not (0 <= scoring.formal_lemma_floor <= scoring.formal_full_floor <= 1) or limits.formal_build_seconds <= 0 \
             or limits.formal_memory_bytes < 2**30:
         raise EvaluationError("formal check settings have invalid values")
-    if judge.request_retries < 0 or judge.repair_retries < 0 or judge.max_output_tokens < 1:
+    if judge.request_retries < 0 or judge.repair_retries < 0 or judge.max_output_tokens < 1 \
+            or not 1 <= judge.theory_samples <= 4:
         raise EvaluationError("judge settings have invalid values")
     return scoring, limits, judge

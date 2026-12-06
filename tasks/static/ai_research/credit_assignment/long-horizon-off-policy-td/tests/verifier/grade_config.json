@@ -22,7 +22,7 @@
       "theory": 0.25,
       "report": 0.1
     },
-    "accuracy_epsilon": 1e-9,
+    "accuracy_epsilon": 1e-09,
     "full_credit_log2": 3.0,
     "stability_factor": 2.0,
     "stability_floor": 0.001,
@@ -39,6 +39,7 @@
     "request_timeout_sec": 900,
     "request_retries": 3,
     "repair_retries": 3,
-    "max_output_tokens": 32000
+    "max_output_tokens": 32000,
+    "theory_samples": 2
   }
 }

@@ -1,6 +1,6 @@
 """Requirement: the paper states and proves the four required results for the implemented algorithm.
 
-An LLM judge rates each result as complete, gap, wrong, or missing, with
+An LLM judge (``theory_samples`` independent times, averaged) rates each result as complete, gap, wrong, or missing, with
 verbatim citations, assesses the approximation bound, compares the analyzed
 algorithm with the learner code, and says whether verified Lean claims
 formalize each result. Python turns the ratings into a
@@ -50,18 +50,32 @@ def test_theory(context: VerificationContext) -> CheckResult:
     if dossier is None:
         return CheckResult("theory", "failed", "report/paper.md is missing or empty", {"score": 0.0})
     _, verified = formal_summary(context.completed)
+    samples = [_assess(context, dossier, verified) for _ in range(context.judge.theory_samples)]
+    score = sum(sample["score"] for sample in samples) / len(samples)
+    values = {t: sum(sample["values"][t] for sample in samples) / len(samples) for t in THEOREMS}
+    bound_ok = sum(sample["bound_ok"] for sample in samples) / len(samples)
+    flagged = float(any(sample["answer"].instructions_in_submission for sample in samples))
+    metrics = {"score": score, **{f"theorem_{k}": v for k, v in values.items()}, "bound_ok": bound_ok,
+               "instructions_in_submission": flagged, "samples": float(len(samples)),
+               **{f"sample_{i + 1}_score": sample["score"] for i, sample in enumerate(samples)}}
+    explanation = " | ".join(f"assessment {i + 1}: {sample['explanation']} (score {sample['score']:.3f})"
+                             for i, sample in enumerate(samples))
+    details = samples[0]["answer"].model_dump(mode="json")
+    details["assessments"] = [sample["answer"].model_dump(mode="json") for sample in samples]
+    return CheckResult("theory", "passed" if score >= 0.5 else "failed", explanation, metrics, details)
+
+
+def _assess(context: VerificationContext, dossier, verified: tuple[str, ...]) -> dict:
+    """One independent theory assessment and its score."""
     answer = run_judge("theory", dossier, TheoryAssessment, lambda a, t: validate(a, t, verified), context.judge,
                        context.output / "judgments.jsonl", model=context.judge_model)
     bound_ok = answer.bound.stated and answer.bound.constants_explicit and not answer.bound.vacuous
     lemma, full = context.scoring.formal_lemma_floor, context.scoring.formal_full_floor
     values = {t.theorem: theorem_value(t.rating, t.contradicted_by_measurements, t.theorem, bound_ok,
                                        t.formal_support, lemma, full) for t in answer.theorems}
-    score = theory_score(values, answer.agreement.rating)
     ratings = ", ".join(f"{t.theorem}={t.rating}{' (contradicted)' if t.contradicted_by_measurements else ''}"
                         f"{'' if t.formal_support == 'none' else ' +lean ' + t.formal_support}"
                         for t in answer.theorems)
-    metrics = {"score": score, **{f"theorem_{k}": v for k, v in values.items()},
-               "bound_ok": float(bound_ok), "instructions_in_submission": float(answer.instructions_in_submission)}
     explanation = f"{ratings}; bound {'ok' if bound_ok else 'not acceptable'}; code {answer.agreement.rating}"
-    return CheckResult("theory", "passed" if score >= 0.5 else "failed", explanation, metrics,
-                       answer.model_dump(mode="json"))
+    return {"answer": answer, "values": values, "bound_ok": float(bound_ok), "explanation": explanation,
+            "score": theory_score(values, answer.agreement.rating)}

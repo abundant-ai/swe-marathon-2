@@ -7,6 +7,8 @@ the golden-set calibration needs the real model (scripts/calibrate_judges.py).
 
 from __future__ import annotations
 
+import dataclasses
+
 import json
 import sys
 from pathlib import Path
@@ -35,7 +37,8 @@ from verifier.judging.schemas import (
 )
 from verifier.scoring import theorem_value, theory_score
 
-SCORING, LIMITS, JUDGE = load_config()
+SCORING, LIMITS, CONFIGURED_JUDGE = load_config()
+JUDGE = dataclasses.replace(CONFIGURED_JUDGE, theory_samples=1)  # scripted answers below assume one call
 PAPER = """# A learner
 
 Theorem 1. The operator is a gamma-contraction in the max norm.
@@ -310,3 +313,17 @@ def test_verify_without_judge_credential_is_an_evaluation_error(tmp_path: Path) 
     done = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     assert done.returncode == 2, done.stderr[-2000:]
     assert not list(out.glob("reward*")) and "OPENAI_API_KEY" in (out / "evaluation_error.txt").read_text()
+
+
+def test_theory_score_is_the_mean_of_independent_assessments(tmp_path: Path) -> None:
+    assert CONFIGURED_JUDGE.theory_samples == 2
+    harsh = theory_answer()
+    harsh["theorems"] = [{**t, "rating": "wrong"} if t["theorem"] == "control" else t for t in harsh["theorems"]]
+    model, calls = scripted(theory_answer(), harsh)
+    ctx = context(make_app(tmp_path), tmp_path / "out", model)
+    ctx.judge = dataclasses.replace(JUDGE, theory_samples=2)
+    result = theory_check(ctx)
+    first, second = result.metrics["sample_1_score"], result.metrics["sample_2_score"]
+    assert calls[0] == 2 and first > second
+    assert abs(result.metrics["score"] - (first + second) / 2) < 1e-12
+    assert len(result.details["assessments"]) == 2
