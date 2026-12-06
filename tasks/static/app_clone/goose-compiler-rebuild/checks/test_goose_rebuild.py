@@ -6054,40 +6054,60 @@ def test_v18_goose_check_must_leave_its_files_as_they_were(tmp_path: Path) -> No
 
 
 def test_v18_a_failed_read_of_the_reserve_is_unknown_credit(tmp_path: Path) -> None:
-    """session-b's 03:49 review: the room measurement's reads of fs-reserve's holding report `absent`, their figures,
-    or `unknown` where a read failed, a failed `ls` of the spare-inode directory included (no pipeline hides it). The
-    shell lines are app-manifest's own, run here with stand-ins for stat and ls."""
+    """session-b's 03:49 and 04:23 reviews: each part of fs-reserve's holding is looked up once, by os.lstat, never
+    following a link. A confirmed missing path is `absent`; a lookup or listing that fails any other way (an EIO on the
+    first lookup of the file or of the directory, a failed listing, a program that cannot run) is `unknown`; a lookup
+    that succeeds gives the figures. app-manifest's own shell lines run here with a stand-in for stat (the filesystem's
+    figures) and for the interpreter (to inject the faults), and their record then goes through the last step with
+    session-b's fixture: 10 MiB free and a 32 MiB tree, graded where the credit is unknown, refused where it is absent."""
     hook = (TASK / "environment" / "app-manifest").read_text()
     start = hook.index("room_fs=$(stat -f -c")
     tail = '> "$STATE/room-at-exit" 2>/dev/null || :'
     snippet = hook[start : hook.index(tail, start) + len(tail)]
+    assert "[ ! -e" not in snippet and "ls -A" not in snippet, (
+        "no shell existence test or listing is left"
+    )
     stand_ins = tmp_path / "bin"
     stand_ins.mkdir()
     (stand_ins / "stat").write_text(
         f"#!{sys.executable}\n"
         "import os, sys\n"
         "args = sys.argv[1:]\n"
-        "if args[0] == '-f':\n"
-        "    print('2560 4096 100000')\n"
-        "elif args[1] == '%d %b %B':\n"
-        "    if os.environ.get('FAIL_RESERVE'):\n"
-        "        sys.exit(1)\n"
-        "    print('7 131072 512')\n"
-        "else:\n"
-        "    print('7')\n"
+        "print('2560 4096 100000' if args[0] == '-f' else os.stat(args[-1]).st_dev)\n"
     )
-    real_ls = shutil.which("ls")
-    (stand_ins / "ls").write_text(
-        f'#!/bin/sh\n[ -n "${{FAIL_LS:-}}" ] && exit 2\nexec {real_ls} "$@"\n'
+    (stand_ins / "stat").chmod(0o755)
+    inject = tmp_path / "inject.py"
+    inject.write_text(
+        "import errno, os, sys\n"
+        "args = sys.argv[1:]\n"
+        "code, rest = args[args.index('-c') + 1], args[args.index('-c') + 2 :]\n"
+        "mode = os.environ.get('ROOM_FAULT', '')\n"
+        "if mode == 'cannot-run':\n"
+        "    sys.exit(1)\n"
+        "real_lstat, real_scandir = os.lstat, os.scandir\n"
+        "def lstat(path, *more, **named):\n"
+        "    if (mode, os.path.basename(path)) in (('lstat-file', 'reserve'), ('lstat-dir', 'inodes')):\n"
+        "        raise OSError(errno.EIO, 'Input/output error', path)\n"
+        "    return real_lstat(path, *more, **named)\n"
+        "def scandir(path, *more, **named):\n"
+        "    if mode == 'listing':\n"
+        "        raise OSError(errno.EIO, 'Input/output error', path)\n"
+        "    return real_scandir(path, *more, **named)\n"
+        "os.lstat, os.scandir = lstat, scandir\n"
+        "sys.argv = ['-c', *rest]\n"
+        "exec(compile(code, '<room>', 'exec'), {'__name__': '__main__'})\n"
     )
-    for name in ("stat", "ls"):
-        (stand_ins / name).chmod(0o755)
-    out = {}
-    for label, env, keep in (
-        ("both", {}, True),
-        ("reserve-stat-fails", {"FAIL_RESERVE": "1"}, True),
-        ("spare-ls-fails", {"FAIL_LS": "1"}, True),
-        ("absent", {}, False),
+    interpreter = tmp_path / "python3"
+    interpreter.write_text(f'#!/bin/sh\nexec {sys.executable} {inject} "$@"\n')
+    interpreter.chmod(0o755)
+    rooms = {}
+    for label, fault, keep in (
+        ("measured", "", True),
+        ("lstat-file", "lstat-file", True),
+        ("lstat-dir", "lstat-dir", True),
+        ("listing", "listing", True),
+        ("cannot-run", "cannot-run", True),
+        ("absent", "", False),
     ):
         work = tmp_path / label
         (work / "rebuild").mkdir(parents=True)
@@ -6098,8 +6118,10 @@ def test_v18_a_failed_read_of_the_reserve_is_unknown_credit(tmp_path: Path) -> N
             (work / "lib" / "inodes").mkdir()
             for number in range(1, 65):
                 (work / "lib" / "inodes" / str(number)).write_text("")
-        script = snippet.replace("/app/rebuild", str(work / "rebuild")).replace(
-            "/var/lib/app-manifest", str(work / "lib")
+        script = (
+            snippet.replace("/usr/bin/python3", str(interpreter))
+            .replace("/app/rebuild", str(work / "rebuild"))
+            .replace("/var/lib/app-manifest", str(work / "lib"))
         )
         done = subprocess.run(
             [DASH or "/bin/sh", "-c", f"STATE={work / 'state'}\n{script}"],
@@ -6107,14 +6129,92 @@ def test_v18_a_failed_read_of_the_reserve_is_unknown_credit(tmp_path: Path) -> N
             capture_output=True,
             text=True,
             timeout=60,
-            env=dict(os.environ, PATH=f"{stand_ins}:{os.environ['PATH']}", **env),
+            env=dict(
+                os.environ, PATH=f"{stand_ins}:{os.environ['PATH']}", ROOM_FAULT=fault
+            ),
         )
         assert done.returncode == 0, done.stderr
-        out[label] = (work / "state" / "room-at-exit").read_text().splitlines()
-    assert out["both"] == ["2560 4096 100000", "7", "7 131072 512", "7 64"], out["both"]
-    assert out["reserve-stat-fails"][2:] == ["unknown", "7 64"], out
-    assert out["spare-ls-fails"][2:] == ["7 131072 512", "unknown"], (
-        "a failed ls of the spare inodes is unknown, never zero",
-        out,
+        rooms[label] = (work / "state" / "room-at-exit").read_text()
+    lines = {label: room.splitlines() for label, room in rooms.items()}
+    device = str(os.stat(tmp_path).st_dev)
+    assert lines["measured"][:2] == ["2560 4096 100000", device], lines["measured"]
+    assert (
+        re.fullmatch(rf"{device} \d+ 512", lines["measured"][2])
+        and lines["measured"][3] == f"{device} 64"
+    ), lines
+    assert (
+        lines["lstat-file"][2] == "unknown" and lines["lstat-file"][3] == f"{device} 64"
+    ), lines["lstat-file"]
+    assert (
+        lines["lstat-dir"][2:3] == lines["measured"][2:3]
+        and lines["lstat-dir"][3] == "unknown"
+    ), lines
+    assert lines["listing"][3] == "unknown" and lines["cannot-run"][2:] == [
+        "unknown",
+        "unknown",
+    ], lines
+    assert lines["absent"][2:] == ["absent", "absent"], lines["absent"]
+    # The same records through the last step, with session-b's 32 MiB tree.
+    script = (
+        DELIVERY.split("\nout = {}\n", 1)[0]
+        + "\n"
+        + textwrap.dedent(f"""
+        out = {{}}
+        def large(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            with open(rebuild / "data", "wb") as handle:
+                handle.truncate(32 << 20)
+        for label, room in {rooms!r}.items():
+            app, rebuild = deliver(label, large, room=room)
+            record = json.loads((rebuild / ".manifest.json").read_text())
+            out[label] = [mark(rebuild)[0], record["room_at_exit"]["credit"]]
+        print(json.dumps(out))
+    """)
     )
-    assert out["absent"][2:] == ["absent", "absent"], out
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            script,
+            str(STEP / "tests"),
+            str(TASK / "environment" / "app-manifest"),
+            str(tmp_path / "delivered"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    for label in ("lstat-file", "cannot-run"):
+        assert (
+            out[label][0] == "manifest 2 33554442"
+            and out[label][1]["reserve"] == "unknown"
+        ), (
+            "the reserve's credit unknown: it may be the 64 MB that makes room, so no refusal turns on it",
+            label,
+            out[label],
+        )
+    for label in ("lstat-dir", "listing"):
+        assert (
+            out[label][0] == "refused" and out[label][1]["spare_inodes"] == "unknown"
+        ), (
+            (
+                "the spare inodes' credit unknown, counted at its most (1 MiB): the known 16-byte reserve still leaves "
+                "no room for 32 MiB, so the refusal does not turn on the unknown part"
+            ),
+            label,
+            out[label],
+        )
+    assert out["absent"][0] == "refused" and out["absent"][1]["reserve"] == "absent", (
+        out["absent"]
+    )
+    assert (
+        out["measured"][0] == "refused" and out["measured"][1]["reserve"] == "known"
+    ), (
+        "a lookup that succeeds is measured: this 16-byte reserve is no room for 32 MiB",
+        out["measured"],
+    )

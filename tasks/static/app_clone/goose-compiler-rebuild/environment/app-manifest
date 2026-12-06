@@ -46,27 +46,45 @@ left=$(ps -eLo uid=,stat= 2>/dev/null | awk -v u="$DEV_UID" '$1 == u && $2 !~ /^
 # to an unprivileged user and their size, and the free inodes, of the filesystem holding /app/rebuild (stat -f: %a %S %d),
 # that filesystem's device, and fs-reserve's own holding (its 64 MB file, by device and allocated blocks, and the number of
 # its spare inode files, by device and count), which is root's and is counted back as free where it is on the same
-# filesystem. Each part of that holding is `absent` (not there), its figures, or `unknown` (there, but a read of it
-# failed; no pipeline hides the failure). The last step compares the room with the tree's apparent size (the bytes of its
+# filesystem. Each part of that holding is `absent` (confirmed missing), its figures, or `unknown` (any other outcome
+# of its lookup or listing). The last step compares the room with the tree's apparent size (the bytes of its
 # files, each inode once, as the brief counts the 4 GB limit) and the inodes a copy of it takes; a measurement that cannot
 # be read is unknown, and refuses nothing.
 room_fs=$(stat -f -c '%a %S %d' /app/rebuild 2>/dev/null)
 room_dev=$(stat -c '%d' /app/rebuild 2>/dev/null)
-if [ ! -e /var/lib/app-manifest/reserve ] && [ ! -L /var/lib/app-manifest/reserve ]; then
-  room_reserve=absent
-elif room_reserve=$(stat -c '%d %b %B' /var/lib/app-manifest/reserve 2>/dev/null) && [ -n "$room_reserve" ]; then
-  :
-else
-  room_reserve=unknown
-fi
-if [ ! -e /var/lib/app-manifest/inodes ] && [ ! -L /var/lib/app-manifest/inodes ]; then
-  room_spare=absent
-elif room_spare_dev=$(stat -c '%d' /var/lib/app-manifest/inodes 2>/dev/null) && [ -n "$room_spare_dev" ] \
-    && room_spare_names=$(ls -A /var/lib/app-manifest/inodes 2>/dev/null); then
-  room_spare="$room_spare_dev $(printf '%s' "$room_spare_names" | grep -c '^')"
-else
-  room_spare=unknown
-fi
+# fs-reserve's holding: one checked lookup of each part that never follows a link (os.lstat), and from the same lookup its
+# figures. A path that is confirmed missing (ENOENT) is `absent`; a lookup or a listing that fails any other way, or finds
+# something other than a regular file or a directory, is `unknown`; where the whole program cannot run, both are unknown.
+ROOM_CREDIT='
+import os, stat, sys
+
+
+def part(path, folder):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unknown"
+    try:
+        if folder and stat.S_ISDIR(info.st_mode):
+            with os.scandir(path) as entries:
+                return f"{info.st_dev} {sum(1 for _ in entries)}"
+        if not folder and stat.S_ISREG(info.st_mode):
+            return f"{info.st_dev} {info.st_blocks} 512"
+    except OSError:
+        pass
+    return "unknown"
+
+
+print(part(sys.argv[1], False))
+print(part(sys.argv[2], True))
+'
+room_credit=$(/usr/bin/python3 -I -c "$ROOM_CREDIT" /var/lib/app-manifest/reserve /var/lib/app-manifest/inodes 2>/dev/null) || room_credit=
+room_reserve=$(printf '%s\n' "$room_credit" | sed -n 1p)
+room_spare=$(printf '%s\n' "$room_credit" | sed -n 2p)
+[ -n "$room_reserve" ] || room_reserve=unknown
+[ -n "$room_spare" ] || room_spare=unknown
 printf '%s\n%s\n%s\n%s\n' "$room_fs" "$room_dev" "$room_reserve" "$room_spare" > "$STATE/room-at-exit" 2>/dev/null || :
 printf '%s\n' "$frozen" > "$STATE/processes.txt" 2>/dev/null || :
 # proc-reaper's sleeper, if it is still waiting, is stopped now with its children: it would end every process of dev, and
