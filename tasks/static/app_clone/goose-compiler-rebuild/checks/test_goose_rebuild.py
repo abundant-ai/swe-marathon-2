@@ -2844,7 +2844,7 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     assert (
         out["inodes"][0] == "refused"
         and "No space left on device" in out["inodes"][1]
-        and "there when the user started, is gone" in out["inodes"][1]
+        and "which were free when the user started and are not now" in out["inodes"][1]
     ), out["inodes"]
     assert out["never_room"][0].startswith("manifest ") and any(
         "room the machine did not have" in line for line in out["never_room"]
@@ -5672,6 +5672,18 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
                           notes(copy(rebuild, base / label / "copied"))]
         app, rebuild = deliver("over", small, entries="2")
         out["over"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "over" / "copied"))]
+        # session-b's mixed fault: 8 MiB free (under the old 16 MiB cushion, far over what this tree's archive needs),
+        # 1 GiB free when the user started, inodes to spare, and a tar that fails on an input I/O error, or claims a
+        # full disk the room contradicts: the machine's failure, never a refusal. A disk the user filled is still one.
+        LOW = ("import os\\nclass Low:\\n    f_bavail = 2048\\n    f_frsize = 4096\\n    f_favail = 100000\\n    f_files = 1000000\\n"
+               "    f_blocks = 1000000\\nos.statvfs = lambda path: Low()\\n")
+        for label, tar in (("mixed-eio", "echo 'tar: ./data: Read error at byte 0: Input/output error' >&2; exit 2\\n"),
+                           ("mixed-enospc", "echo 'tar: /tmp/x: Cannot write: No space left on device' >&2; exit 2\\n")):
+            app, rebuild = deliver(label, small, start="262144 4096 100000\\n", tar=tar, prelude=LOW)
+            out[label] = [mark(rebuild)[:2], notes(copy(rebuild, base / label / "copied"))]
+        app, rebuild = deliver("filled", small, start="262144 4096 100000\\n", prelude=FULL,
+                               tar="echo 'tar: /tmp/x: Cannot write: No space left on device' >&2; exit 2\\n")
+        out["filled"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "filled" / "copied"))]
         print(json.dumps(out))
     """)
     )
@@ -5716,6 +5728,33 @@ def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusa
     assert over_notes and over_notes[0].startswith(
         "app-manifest: it holds 2 entries"
     ), "a broken rule is still a refusal, graded as the empty tree it is"
+    for label, cause in (
+        ("mixed-eio", "Read error at byte 0: Input/output error"),
+        ("mixed-enospc", "Cannot write: No space left on device"),
+    ):
+        mixed_mark, mixed_notes = out[label]
+        assert (
+            mixed_mark[0] == "error"
+            and cause in mixed_mark[1]
+            and "in 3 tries" in mixed_mark[1]
+        ), (
+            label,
+            mixed_mark,
+        )
+        assert mixed_notes[0].startswith(
+            "ERROR app-manifest could not complete its check"
+        ), (
+            label,
+            mixed_notes,
+        )
+    filled_mark, filled_notes = out["filled"]
+    assert (
+        filled_mark[0] == "refused"
+        and "which were free when the user started and are not now" in filled_mark[1]
+    ), filled_mark
+    assert filled_notes[0].startswith("app-manifest: the copy's pack of it failed"), (
+        filled_notes
+    )
     hook = (TASK / "environment" / "app-manifest").read_text()
     fallback = hook[
         hook.index(

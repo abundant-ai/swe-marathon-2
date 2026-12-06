@@ -61,8 +61,8 @@ tail -n 20 /var/log/proc-reaper.log > "$STATE/reaper.txt" 2>/dev/null || :
 # Every entry's own times and mode, before anything else here touches the tree: a chmod changes a ctime, and the ctime is
 # the one time the user cannot set, so the record's authoritative times come from here. Then, as root, directories get
 # their owner's rwx back (a read-only folder would stop the link fixer and the copy) and a file its owner cannot read gets
-# u+r; each change is noted, a change that fails refuses the tree, and the record keeps the entry's own mode, which the
-# machine it is copied to gives back.
+# u+r; each change is noted, a change that fails is the machine's failure (the mark says `error`, below), and the record
+# keeps the entry's own mode, which the machine it is copied to gives back.
 if [ -d /app/rebuild ] && [ ! -L /app/rebuild ]; then
 timeout 300 /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_PATH" "$STATE" <<'EOF'
 """Record every entry of /app/rebuild as it stands now (STATE/before.jsonl: path, type, size, mode, owner, mtime, ctime,
@@ -390,7 +390,7 @@ fixer_status=$?
 # refused: provenance's JSON, kept root-owned for the record.
 timeout 120 /usr/local/sbin/provenance check > "$STATE/provenance.json" 2>/dev/null || :
 # Measure, bound, pack once, list and mark, as root, within FINAL_SECONDS: past that, or if it ends with no mark, the
-# tree is moved aside whole and an empty one is marked refused (a tree its own links make too slow to resolve, say).
+# tree is moved aside whole and an empty one is marked `error`, the machine's failure, never `refused`.
 FINAL_SECONDS=600
 timeout "$FINAL_SECONDS" /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$LIMIT_PATH" "$STATE" /tmp "$PACK_SECONDS" "$rounds" "$left" "$STARTED" "$fixer_status" <<'EOF'
 """Measure /app/rebuild, bound it, pack it once, list it and mark it, as root, once nothing of the user's runs.
@@ -401,7 +401,9 @@ extraction judges it) or through other links. A tree over the limits is refused:
 directory and marked `refused`. A step the machine cannot complete (an I/O error while listing, hashing or packing, the
 copy's own pack, tar -czf into /tmp, failing or taking more than PACK_SECONDS, a permission root could not restore) is
 tried again where there is time, and then is the machine's failure, not the user's: the tree is moved aside and the
-mark says `error`. A pack that fails only for want of room or inodes the machine never had is left to the copy. Files are hashed once per inode, within HASH_SECONDS in all; past
+mark says `error`. A pack that fails for want of room is refused only where the disk said it was full, the room the
+archive needs is not free, and it was free when the user started; where the machine never had that room, it is left to
+the copy. Files are hashed once per inode, within HASH_SECONDS in all; past
 that, the remaining files are listed without a hash and the record says so. Each entry's mtime and ctime are the ones
 recorded before anything here touched the tree (STATE/before.jsonl, matched by path and type); where a later step changed
 them, the entry says so and carries the later values apart. The mark's first line is `manifest` with the number of
@@ -565,7 +567,8 @@ for line in state_lines("before.jsonl"):
     except (ValueError, KeyError, TypeError):
         continue
 # Two ends besides a clean one, kept apart. `reason`: the tree broke a stated rule (over a limit), or the user's
-# processes took the room the pack needs that was there when the user started; the tree is refused, taken as empty. `fault`: the machine could not complete the check (an I/O error while listing or
+# processes took the room the pack needs that was there when the user started (shown as the pack step below says); the
+# tree is refused, taken as empty. `fault`: the machine could not complete the check (an I/O error while listing or
 # packing, a pack that timed out, a permission root could not restore), after TRIES tries where a try is quick; the tree
 # is set aside and the mark says `error`: nothing in it counts, and the fault is the machine's.
 TRIES = 3
@@ -602,6 +605,20 @@ for attempt in range(1, TRIES + 1):
 if reason is None and fault is None and prescan.get("chmod_failed"):
     fault = "its permissions could not be restored for its owner (" + "; ".join(map(str, prescan["chmod_failed"][:3])) + ")"
 
+# A failed pack is the machine's (tried again, then `error`) unless it is a shortage of room shown three ways at once:
+# tar or the archive's own creation said the disk is full (ENOSPC or a quota), the room the archive needs (`needed`, the
+# most an uncompressed tar of the tree can take: every byte, a 512-byte header and up to 512 bytes of padding per entry,
+# room for a long-name header, the end blocks, and gzip's worst case on top) is not free now, and it was free when the
+# user started, so that only the user's own processes took it: then the tree is refused. Where the machine never had
+# that room, the pack is left to the copy, with a note. An I/O error, a timeout, or a claim of a full disk with the room
+# there is the machine's failure, whatever is free.
+SPACE_ERRORS = ("No space left on device", "Disk quota exceeded")
+
+
+def needed_room(size, entries):
+    return int((size + entries * 2048 + 10240) * 1.01) + 4096
+
+
 if reason is None and fault is None:
     pack_started = time.monotonic()
     for attempt in range(1, TRIES + 1):
@@ -609,21 +626,25 @@ if reason is None and fault is None:
         if failed is None:
             fault = None
             break
-        disk = os.statvfs(ARCHIVES)
-        need = size + entries * 1024 + (16 << 20)
-        short = disk.f_bavail * disk.f_frsize < need or disk.f_favail < SPARE_INODES
-        try:
-            with open(os.path.join(STATE, "free-at-start")) as text:  # free blocks, block size, free inodes
-                blocks, block, start_inodes = (int(value) for value in text.read().split()[:3])
-            had_room = blocks * block >= need and start_inodes >= SPARE_INODES
-        except (OSError, ValueError):
-            had_room = False
-        if short and not had_room:
-            notes.append(f"{failed}, for want of room the machine did not have when the user started")
-            break
-        if short:  # the room was there when the user started: the user's own processes took it
-            reason = f"{failed}, and the room it needs, there when the user started, is gone"
-            break
+        needed = needed_room(size, entries)
+        if any(text in failed for text in SPACE_ERRORS):
+            disk = os.statvfs(ARCHIVES)
+            short = disk.f_bavail * disk.f_frsize < needed or disk.f_favail < SPARE_INODES
+            try:
+                with open(os.path.join(STATE, "free-at-start")) as text:  # free blocks, block size, free inodes
+                    blocks, block, start_inodes = (int(value) for value in text.read().split()[:3])
+                had_room = blocks * block >= needed and start_inodes >= SPARE_INODES
+            except (OSError, ValueError):
+                had_room = False
+            if short and not had_room:
+                notes.append(f"{failed}, for want of room the machine did not have when the user started")
+                fault = None
+                break
+            if short:  # the room was there when the user started: the user's own processes took it
+                reason = (f"{failed}: the archive needs up to {needed:,} bytes, which were free when the user started "
+                          "and are not now")
+                fault = None
+                break
         fault = f"{failed} in {attempt} tries"
         if time.monotonic() - pack_started > PACK_SECONDS / 2:  # no time for another: FINAL_SECONDS bounds this step
             break
