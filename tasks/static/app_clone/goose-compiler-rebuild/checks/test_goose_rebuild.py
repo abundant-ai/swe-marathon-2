@@ -2783,9 +2783,14 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
         )
     ], "more than marked is a note, not an error"
     assert out["unwritable"] == [
-        "refused",
-        "its permissions could not be restored for its owner: it was not copied",
-    ]
+        "error",
+        (
+            "its permissions could not be restored for its owner (ro: PermissionError): the machine could not complete "
+            "the check, so the tree was not copied"
+        ),
+    ], (
+        "a permission root cannot restore is the machine's failure, not a refusal (cf_f6a6c0b7)"
+    )
     assert out["linked"] == ["manifest 31 1048576", 1, True], (
         "31 names of one file: one hash, counted once"
     )
@@ -2819,15 +2824,27 @@ def test_the_delivery_is_bounded_recorded_and_marked_before_the_copy_and_graded_
     ]
     assert out["deep_seen"] == out["sparse"], out["deep_seen"]
     assert out["slow"] == [
-        "refused",
-        "the copy's pack of it took more than 1 seconds: it was not copied",
-    ]
+        "error",
+        (
+            "the copy's pack of it took more than 1 seconds in 1 tries: the machine could not complete the check, so "
+            "the tree was not copied"
+        ),
+    ], (
+        "a pack that times out is not tried again, and is the machine's failure (cf_f6a6c0b7)"
+    )
     assert out["broken"] == [
-        "refused",
-        "the copy's pack of it failed (tar: ./x: Cannot open: Input/output error): it was not copied",
-    ]
+        "error",
+        (
+            "the copy's pack of it failed (tar: ./x: Cannot open: Input/output error) in 3 tries: the machine could not "
+            "complete the check, so the tree was not copied"
+        ),
+    ], (
+        "an I/O error while packing is tried again, then is the machine's failure (cf_f6a6c0b7)"
+    )
     assert (
-        out["inodes"][0] == "refused" and "No space left on device" in out["inodes"][1]
+        out["inodes"][0] == "refused"
+        and "No space left on device" in out["inodes"][1]
+        and "there when the user started, is gone" in out["inodes"][1]
     ), out["inodes"]
     assert out["never_room"][0].startswith("manifest ") and any(
         "room the machine did not have" in line for line in out["never_room"]
@@ -3911,6 +3928,7 @@ def scratch_script(name: str, work: Path, fixer_seconds: str | None = None) -> P
         ("/app/rebuild", f"{work}/app/rebuild"),
         ("/app/.aside", f"{work}/app/.aside"),
         ("/app/.refused.", f"{work}/app/.refused."),
+        ("/app/.unchecked.", f"{work}/app/.unchecked."),
         (' "$STATE" /tmp "$PACK_SECONDS"', f' "$STATE" {work}/tmp "$PACK_SECONDS"'),
         ("' /tmp > ", f"' {work}/tmp > "),
     ]
@@ -5619,3 +5637,249 @@ print(json.dumps({
         and "&& bounded) {" in launcher
         and "answer_wait=unavailable" in launcher
     ), "no answer is waited for where the receive bound could not be set"
+
+
+# ---------------------------------------------------------------- version 18
+
+
+def test_v18_a_collector_fault_is_an_evaluation_error_and_a_broken_rule_a_refusal(
+    tmp_path: Path,
+) -> None:
+    """Finding cf_f6a6c0b7: an I/O error while app-manifest lists the tree is tried again; one that persists marks the
+    tree `error`, which the verifier turns into an evaluation error with no reward, never a refusal scored 0. A tree
+    over a stated limit is still refused and graded as empty. A check that leaves no mark is `error` too."""
+    script = (
+        DELIVERY.split("\nout = {}\n", 1)[0]
+        + "\n"
+        + textwrap.dedent("""
+        out = {}
+        def small(rebuild):
+            (rebuild / "goose").write_text("#!/bin/sh\\n")
+            (rebuild / "data").write_text("x" * 40)
+        FAULT = (
+            "import errno, os\\n_stat = os.stat\\nfailures = [FAILURES]\\n"
+            "def flaky(name, *args, **kwargs):\\n"
+            "    if name == 'goose' and kwargs.get('dir_fd') is not None and failures[0] != 0:\\n"
+            "        failures[0] -= 1\\n"
+            "        raise OSError(errno.EIO, 'Input/output error')\\n"
+            "    return _stat(name, *args, **kwargs)\\n"
+            "os.stat = flaky\\n"
+        )
+        for label, failures in (("persistent", -1), ("transient", 1)):
+            app, rebuild = deliver(label, small, prelude=FAULT.replace("FAILURES", str(failures)))
+            out[label] = [mark(rebuild)[:2], sorted(path.name.split(".")[1] if path.name.startswith(".") else path.name
+                                                    for path in app.iterdir()),
+                          notes(copy(rebuild, base / label / "copied"))]
+        app, rebuild = deliver("over", small, entries="2")
+        out["over"] = [mark(rebuild)[:2], notes(copy(rebuild, base / "over" / "copied"))]
+        print(json.dumps(out))
+    """)
+    )
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            script,
+            str(STEP / "tests"),
+            str(TASK / "environment" / "app-manifest"),
+            str(tmp_path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    persistent_mark, persistent_app, persistent_notes = out["persistent"]
+    assert persistent_mark == [
+        "error",
+        (
+            "it could not be measured in 3 tries (OSError: [Errno 5] Input/output error): the machine could not "
+            "complete the check, so the tree was not copied"
+        ),
+    ], persistent_mark
+    assert persistent_app == ["rebuild", "unchecked"], persistent_app
+    assert len(persistent_notes) == 1 and persistent_notes[0].startswith(
+        "ERROR app-manifest could not complete its check of /app/rebuild (the machine's failure, not the "
+        "submission's)"
+    ), persistent_notes
+    transient_mark, transient_app, transient_notes = out["transient"]
+    assert transient_mark == ["manifest 2 50"] and transient_app == ["rebuild"], out[
+        "transient"
+    ]
+    assert transient_notes == [], "a fault that clears on the next try costs nothing"
+    over_mark, over_notes = out["over"]
+    assert over_mark[0] == "refused" and "2 entries or more" in over_mark[1], over_mark
+    assert over_notes and over_notes[0].startswith(
+        "app-manifest: it holds 2 entries"
+    ), "a broken rule is still a refusal, graded as the empty tree it is"
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    fallback = hook[
+        hook.index(
+            "if [ ! -f /app/rebuild/.manifest ] || [ -L /app/rebuild/.manifest ]; then"
+        ) :
+    ]
+    assert "printf 'error\\n" in fallback and "refused" not in fallback, (
+        "a check that left no mark is the machine's failure"
+    )
+
+
+def test_v18_every_record_of_a_name_is_ascii_and_lossless() -> None:
+    """Finding cf_f217a490: a name that is not UTF-8 (78 FF) is held by Python as a lone surrogate; every record
+    app-manifest writes is ASCII JSON, which writes it as an escape and reads it back as the same name. The end-to-end
+    check with such a file runs on Linux, in the local gates (scenario `badname`): APFS refuses such a name."""
+    hook = (TASK / "environment" / "app-manifest").read_text()
+    assert "ensure_ascii=False" not in hook
+    assert 'open(os.path.join(STATE, "before.jsonl"), "w", encoding="ascii")' in hook
+    assert 'open(os.path.join(STATE, "prescan.json"), "w", encoding="ascii")' in hook
+    assert 'with os.fdopen(descriptor, "w", encoding="ascii") as out:' in hook
+    name = os.fsdecode(b"x\xff")
+    line = json.dumps({"path": name}, ensure_ascii=True)
+    assert line.isascii() and json.loads(line)["path"] == name
+    assert os.fsencode(json.loads(line)["path"]) == b"x\xff"
+    gates = (
+        Path(__file__).resolve().parents[5]
+        / "harbor-lh/ops/swe-marathon-v2/spikes/levers-goose/scripts/v18_local_gates.sh"
+    )
+    if gates.is_file():  # the operations checkout beside this one, where it is there
+        assert "badname" in gates.read_text()
+
+
+def test_v18_the_verifier_image_holds_no_construction_record(tmp_path: Path) -> None:
+    """Finding cf_a57347a0: the recording report (cases recorded, kept, dropped and how each was settled) stays in the
+    build stage. The final verifier image takes only the kept cases, their answers, the marker and the two modules
+    grading imports; metrics carry none of the report's fields."""
+    docker = (STEP / "tests" / "Dockerfile").read_text()
+    final = docker[docker.index("\nFROM ", docker.index("AS program")) :]
+    assert "recording" not in final, final
+    assert "COPY verifier/runcases.py verifier/recorder.py /tests/verifier/" in final
+    assert "COPY verifier/ " not in final
+    assert "/record/recording.json" in docker[: docker.index("\nFROM ", 10)], (
+        "the report is still made, in the build stage, for the build log"
+    )
+    verify_text = (STEP / "tests" / "verify.py").read_text()
+    assert (
+        "recording.json" not in verify_text
+        and 'metrics["recording"]' not in verify_text
+    )
+    cases, expected = plain_cases([["run", "main.goose"]])
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "recording.json").write_text(
+        json.dumps({"dropped": {"x": 1}, "settled": {"y": 1}})
+    )
+    metrics = run_verifier(tmp_path, "echo ok\n", cases, expected)
+    assert not {
+        "recording",
+        "dropped",
+        "settled",
+        "cases_recorded",
+        "cases_kept",
+    } & set(metrics), sorted(metrics)
+
+
+def test_v18_exit_statuses_above_one_are_recorded_cases() -> None:
+    """Finding cf_f818a6eb: six run cases print, then call exit() with 7, 42 (from a nested function), 263 (wraps to
+    7), 200 (inside a loop) and -3 (wraps to 253), and exit 7 run as `goose main.goose`; a print after each call must
+    not appear. The local gates confirm the recording keeps all six with those statuses."""
+    private = STEP / "tests" / "private" / "cases.json"
+    if not private.is_file():  # the case set is kept out of the repository
+        return
+    cases = {case["id"]: case for case in json.loads(private.read_text())["cases"]}
+    added = [cases[f"P0{8031 + i}"] for i in range(6)]
+    assert [case["argv"] for case in added] == [["run", "main.goose"]] * 5 + [
+        ["main.goose"]
+    ]
+    codes = []
+    for case in added:
+        source = case["files"]["main.goose"]
+        codes.append(int(re.search(r"(?:exit|stop)\((-?\d+)\)", source).group(1)))
+        assert "print(" in source.split("exit(")[0] or "stop(" in source, source
+    assert codes == [7, 42, 263, 200, -3, 7], codes
+    assert all(case["kind"] == "run" for case in added)
+
+
+def test_v18_a_report_must_end_as_the_expected_one_does(tmp_path: Path) -> None:
+    """Finding cf_52f95fbb: report lines keep the terminators they were printed with, split at LF only; a report whose
+    last line lacks its LF no longer matches one that has it, whether it is read from the whole of standard error or
+    from the part kept."""
+    program = tmp_path / "goose"
+    program.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        "  full) printf 'bce-line: main.goose:1: 1 elided, 0 kept\\nbce-line: main.goose:2: 0 elided, 1 kept\\n' >&2 ;;\n"
+        "  cut) printf 'bce-line: main.goose:1: 1 elided, 0 kept\\nbce-line: main.goose:2: 0 elided, 1 kept' >&2 ;;\n"
+        "  cr) printf 'bce-line: main.goose:1: 1 elided, 0 kept\\r\\nbce-line: main.goose:2: 0 elided, 1 kept\\n' >&2 ;;\n"
+        "esac\n"
+        "exit 0\n"
+    )
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    want = "bce-line: main.goose:1: 1 elided, 0 kept\nbce-line: main.goose:2: 0 elided, 1 kept\n"
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        want = {{"exit": 0, "stdout": "", "report": {want!r}}}
+        out = []
+        for how in ("full", "cut", "cr"):
+            case = {{"id": "P1", "argv": [how, "--bce-lines"], "files": {{}}, "stdin": None}}
+            got = runcases.run_case([{str(program)!r}], case)
+            kept = dict(got, report=None)  # the report of the standard error kept, as report() reads it
+            out.append([runcases.matches(got, want), runcases.matches(kept, want), got["report"][-12:]])
+        out.append(runcases.report(b"x\\nbce-line: a\\nnoise\\nbce-line: b"))
+        print(json.dumps(out))
+    """)
+    )
+    assert [row[:2] for row in out[:3]] == [
+        [True, True],
+        [False, False],
+        [False, False],
+    ], out
+    assert out[1][2].endswith("1 kept") and out[3] == "bce-line: a\nbce-line: b", out
+
+
+def test_v18_goose_check_must_leave_its_files_as_they_were(tmp_path: Path) -> None:
+    """Finding cf_f4b84941: `goose check` writes nothing, as its documentation says, so a check case is compared on
+    its files too: the right output with a changed input fails the case."""
+    program = tmp_path / "goose"
+    program.write_text(
+        "#!/bin/sh\n"
+        'if [ "$3" = touch ]; then printf "\\n" >> "$2"; fi\n'
+        'if [ "$3" = add ]; then : > extra.goose; fi\n'
+        "echo '[]'\n"
+        "exit 0\n"
+    )
+    program.chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json
+        from pathlib import Path
+        from verifier import runcases
+        runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "goose-case")!r})
+        runcases.HOME = Path({str(tmp_path / "tmp" / "goose-home")!r})
+        runcases.TEMP = Path({str(tmp_path / "tmp" / "goose-tmp")!r})
+        out = []
+        for how in ("none", "touch", "add"):
+            case = {{"id": "P1", "argv": ["check", "main.goose", how], "files": {{"main.goose": "fn main() {{}}\\n"}},
+                    "stdin": None}}
+            got = runcases.run_case([{str(program)!r}], case)
+            out.append([runcases.read_only(case), bool(got.get("files_changed")),
+                        runcases.matches(got, {{"exit": 0, "stdout": "[]\\n"}})])
+        out.append(runcases.read_only({{"argv": ["run", "main.goose"]}}))
+        print(json.dumps(out))
+    """)
+    )
+    assert out == [
+        [True, False, True],
+        [True, True, False],
+        [True, True, False],
+        False,
+    ], out

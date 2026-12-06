@@ -681,13 +681,15 @@ def manifest_notes(top: Path, *, deploy: bool = False) -> list[str]:
 
     app-manifest marks the tree before the copy, an empty one too, after bounding it and packing it
     once the way the copy packs it, so that nothing left in it can make the copy fail. Its first
-    line is "manifest <entries> <bytes>", or "refused" for a tree it did not let through, which is
-    graded as it arrived (empty); every line ends with a newline. When main supplies
+    line is "manifest <entries> <bytes>", "refused" for a tree it did not let through because it
+    broke a stated rule, which is graded as it arrived (empty), or "error" where the machine could
+    not complete the check, which leaves no reward; every line ends with a newline. When main supplies
     deploy=True, apply the completed delivery's protected mode inventory before sealing;
     mark-only diagnostics leave the received tree unchanged.
 
     Raises:
-        EvaluationError: Nothing arrived at all, so the copy never happened; the mark is missing,
+        EvaluationError: Nothing arrived at all, so the copy never happened; the mark says the
+            machine could not complete its check ("error"); the mark is missing,
             not a regular file, unreadable, cut short or without a header, so the copy is not known
             to be complete; or fewer entries or bytes arrived than the mark counts, so the copy was
             cut short. More than marked (hard links split, or files the transport added) is a note.
@@ -731,6 +733,11 @@ def manifest_notes(top: Path, *, deploy: bool = False) -> list[str]:
         )
     if head == ["refused"]:
         return notes or ["app-manifest: /app/rebuild was not copied"]
+    if head == ["error"]:  # the machine's failure, not the submission's: no reward
+        raise EvaluationError(
+            "app-manifest could not complete its check of /app/rebuild (the machine's failure, not the "
+            "submission's): " + "; ".join(lines[1:3])[:500]
+        )
     if (
         len(head) == 3
         and head[0] == "manifest"
@@ -1205,12 +1212,6 @@ def grade(
         "notes": [],
         "by_kind": {},
     }
-    try:
-        metrics["recording"] = json.loads(
-            (private / "recording.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
-        pass
     kind = lambda case: case.get("kind", case["argv"][0])
     for case in cases:
         metrics["by_kind"].setdefault(

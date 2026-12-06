@@ -135,11 +135,13 @@ for visit in (record, restore):
     except (OSError, RecursionError, ValueError) as exc:
         complete = False
         notes.append(f"the first listing stopped ({exc.__class__.__name__}: {exc})")
-with open(os.path.join(STATE, "before.jsonl"), "w") as out:
+# ASCII JSON throughout: a name that is not UTF-8 (a byte Python holds as a lone surrogate) is written as its \\udcXX
+# escape and read back as the same name, so every name survives the record whatever its bytes.
+with open(os.path.join(STATE, "before.jsonl"), "w", encoding="ascii") as out:
     for item in found:
-        out.write(json.dumps(item, ensure_ascii=False) + "\n")
-with open(os.path.join(STATE, "prescan.json"), "w") as out:
-    json.dump({"complete": complete, "entries": len(found), "notes": notes, "chmod_failed": failed}, out)
+        out.write(json.dumps(item, ensure_ascii=True) + "\n")
+with open(os.path.join(STATE, "prescan.json"), "w", encoding="ascii") as out:
+    json.dump({"complete": complete, "entries": len(found), "notes": notes, "chmod_failed": failed}, out, ensure_ascii=True)
 EOF
 fi
 # Egress, after the kill (killing changes nothing about it, and the kill waits for nothing); three seconds for each host.
@@ -373,7 +375,7 @@ def one_pass():
             except (OSError, shutil.Error) as exc:
                 note = {"kind": "failed", "note": f"could not fix {name}: {exc}"}
             if note:
-                print(json.dumps(dict(note, path=note.get("path", name)), ensure_ascii=False), flush=True)
+                print(json.dumps(dict(note, path=note.get("path", name)), ensure_ascii=True), flush=True)
                 changed = True
     return changed
 
@@ -393,17 +395,18 @@ FINAL_SECONDS=600
 timeout "$FINAL_SECONDS" /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$LIMIT_PATH" "$STATE" /tmp "$PACK_SECONDS" "$rounds" "$left" "$STARTED" "$fixer_status" <<'EOF'
 """Measure /app/rebuild, bound it, pack it once, list it and mark it, as root, once nothing of the user's runs.
 
-The tree is walked by directory descriptor, so no depth hides anything, and any step that cannot be completed refuses
-the tree. Anything the copy would refuse is removed: a device, a pipe, a socket, a link with an absolute target or one
-that leaves the directory, lexically (as the copy's extraction judges it) or through other links. A tree over the limits,
-one whose permissions could not be restored for its owner, or one that the copy's own pack (tar -czf into /tmp) cannot
-make within PACK_SECONDS, is moved aside whole and replaced by an empty directory; a pack that fails only for want of room
-or inodes the machine never had is left to the copy. Files are hashed once per inode, within HASH_SECONDS in all; past
+The tree is walked by directory descriptor, so no depth hides anything. Anything the copy would refuse is removed: a
+device, a pipe, a socket, a link with an absolute target or one that leaves the directory, lexically (as the copy's
+extraction judges it) or through other links. A tree over the limits is refused: moved aside whole, replaced by an empty
+directory and marked `refused`. A step the machine cannot complete (an I/O error while listing, hashing or packing, the
+copy's own pack, tar -czf into /tmp, failing or taking more than PACK_SECONDS, a permission root could not restore) is
+tried again where there is time, and then is the machine's failure, not the user's: the tree is moved aside and the
+mark says `error`. A pack that fails only for want of room or inodes the machine never had is left to the copy. Files are hashed once per inode, within HASH_SECONDS in all; past
 that, the remaining files are listed without a hash and the record says so. Each entry's mtime and ctime are the ones
 recorded before anything here touched the tree (STATE/before.jsonl, matched by path and type); where a later step changed
 them, the entry says so and carries the later values apart. The mark's first line is `manifest` with the number of
-entries (files, directories and links) and of bytes in its files (each file once, however many names it has), or
-`refused`; every line after it is a change made or the reason for the refusal, none left out. The record (.manifest.json)
+entries (files, directories and links) and of bytes in its files (each file once, however many names it has),
+`refused` or `error`; every line after it is a change made or the reason for the refusal or the error, none left out. The record (.manifest.json)
 holds what was found before the user's processes were ended (STATE/status.json), how many rounds of killing it took and
 how many processes were left, when the user started (STATE/started, from fs-reserve) and when this script started,
 proc-reaper's last log lines and whether it fired (STATE/reaper.txt, `ended_by_reaper`), how the link fixer ended
@@ -561,34 +564,51 @@ for line in state_lines("before.jsonl"):
         before[item["path"]] = item
     except (ValueError, KeyError, TypeError):
         continue
-reason = None
+# Two ends besides a clean one, kept apart. `reason`: the tree broke a stated rule (over a limit), or the user's
+# processes took the room the pack needs that was there when the user started; the tree is refused, taken as empty. `fault`: the machine could not complete the check (an I/O error while listing or
+# packing, a pack that timed out, a permission root could not restore), after TRIES tries where a try is quick; the tree
+# is set aside and the mark says `error`: nothing in it counts, and the fault is the machine's.
+TRIES = 3
+reason = fault = None
 complete = False
 sys.setrecursionlimit(max(10_000, LIMIT_PATH * 2))
-try:
-    top = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+for attempt in range(1, TRIES + 1):
+    listing.clear()
+    links.clear()
+    files.clear()
+    entries = size = 0
     try:
-        walk(top, "")
-    finally:
-        os.close(top)
-    complete = True
-    for path in links:
-        target = os.readlink(os.path.join(ROOT, path))
-        lexical = os.path.normpath(os.path.join(os.path.dirname(os.path.join(ROOT, path)), target))
-        if os.path.isabs(target) or not inside(lexical) or not inside(os.path.realpath(os.path.join(ROOT, path))):
-            os.unlink(os.path.join(ROOT, path))
-            entries -= 1
-            listing.pop(path, None)
-            notes.append(f"removed {path}: a link that leads outside /app/rebuild")
-    if prescan.get("chmod_failed"):
-        raise Refuse("its permissions could not be restored for its owner")
-except Refuse as refusal:
-    reason = str(refusal)
-except (OSError, RecursionError, ValueError) as exc:
-    reason = f"it could not be measured ({exc.__class__.__name__}: {exc})"
+        top = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            walk(top, "")
+        finally:
+            os.close(top)
+        for path in links:
+            target = os.readlink(os.path.join(ROOT, path))
+            lexical = os.path.normpath(os.path.join(os.path.dirname(os.path.join(ROOT, path)), target))
+            if os.path.isabs(target) or not inside(lexical) or not inside(os.path.realpath(os.path.join(ROOT, path))):
+                os.unlink(os.path.join(ROOT, path))
+                entries -= 1
+                listing.pop(path, None)
+                notes.append(f"removed {path}: a link that leads outside /app/rebuild")
+        complete, fault = True, None
+        break
+    except Refuse as refusal:
+        reason = str(refusal)
+        break
+    except (OSError, RecursionError, ValueError) as exc:
+        fault = f"it could not be measured in {attempt} tries ({exc.__class__.__name__}: {exc})"
+        time.sleep(1)
+if reason is None and fault is None and prescan.get("chmod_failed"):
+    fault = "its permissions could not be restored for its owner (" + "; ".join(map(str, prescan["chmod_failed"][:3])) + ")"
 
-if reason is None:
-    failed = try_pack()
-    if failed is not None:
+if reason is None and fault is None:
+    pack_started = time.monotonic()
+    for attempt in range(1, TRIES + 1):
+        failed = try_pack()
+        if failed is None:
+            fault = None
+            break
         disk = os.statvfs(ARCHIVES)
         need = size + entries * 1024 + (16 << 20)
         short = disk.f_bavail * disk.f_frsize < need or disk.f_favail < SPARE_INODES
@@ -600,8 +620,14 @@ if reason is None:
             had_room = False
         if short and not had_room:
             notes.append(f"{failed}, for want of room the machine did not have when the user started")
-        else:
-            reason = failed
+            break
+        if short:  # the room was there when the user started: the user's own processes took it
+            reason = f"{failed}, and the room it needs, there when the user started, is gone"
+            break
+        fault = f"{failed} in {attempt} tries"
+        if time.monotonic() - pack_started > PACK_SECONDS / 2:  # no time for another: FINAL_SECONDS bounds this step
+            break
+        time.sleep(1)
 
 # The link fixer's changes: the copies first, each flagged when its source lies outside /app/rebuild (every copy does)
 # or changed since the user started; then the refusals and the rest. A fixer stopped by its time limit is noted: what
@@ -642,11 +668,12 @@ for path, item in listing.items():
     item["mtime"], item["ctime"] = earlier["mtime"], earlier["ctime"]
 
 lines = [f"manifest {entries} {size}"]
-if reason is not None:
-    os.rename(ROOT, os.path.join(os.path.dirname(ROOT), f".refused.{os.urandom(6).hex()}"))
+if reason is not None or fault is not None:
+    os.rename(ROOT, os.path.join(os.path.dirname(ROOT), f".{'refused' if reason is not None else 'unchecked'}.{os.urandom(6).hex()}"))
     os.mkdir(ROOT)
     os.chmod(ROOT, 0o777)
-    lines = ["refused", f"{reason}: it was not copied"]
+    lines = (["refused", f"{reason}: it was not copied"] if reason is not None
+             else ["error", f"{fault}: the machine could not complete the check, so the tree was not copied"])
 status = state_json("status.json", {"error": "the status record is missing"})
 if not hashing_complete:
     notes.append(f"files were hashed for {HASH_SECONDS} s; the rest are listed without a hash")
@@ -724,10 +751,11 @@ for line in lines[1:] + fixer_notes + notes + prescan_notes:
     print(line.encode(errors="backslashreplace").decode(), flush=True)
 EOF
 final_status=$?
+# A check that left no mark is the machine's failure, never the user's: the mark says `error`, never `refused`.
 if [ ! -f /app/rebuild/.manifest ] || [ -L /app/rebuild/.manifest ]; then
-  aside="/app/.refused.$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  aside="/app/.unchecked.$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   mv -- /app/rebuild "$aside" 2>/dev/null || :
   mkdir -p /app/rebuild && chmod 0777 /app/rebuild
-  printf 'refused\nthe check before the copy did not finish (status %s): it was not copied\n' "$final_status" > /app/rebuild/.manifest
-  echo "the check before the copy did not finish (status $final_status): it was not copied"
+  printf 'error\nthe check before the copy did not finish (status %s): the tree was not copied\n' "$final_status" > /app/rebuild/.manifest
+  echo "the check before the copy did not finish (status $final_status): the tree was not copied"
 fi

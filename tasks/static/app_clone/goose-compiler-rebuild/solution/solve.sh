@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The reference: the original compiler, built from its own sources, hardened as the installed one is,
-# and installed in /app/rebuild as a submission is. It shows that the private answers are the
-# original's and that a complete implementation of them scores 1. It is not a model of the work, which
-# has none of these sources.
+# The oracle, a fixture and not a solution of the work: the original compiler, built from its own sources and
+# hardened as the installed one is, installed in /app/rebuild as a submission is. It shows that the private answers
+# are the original's and that a submission reproducing all of them scores 1. It is not an implementation of the task,
+# which is to be written clean-room, without these sources: no agent ever has them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(mktemp -d)"

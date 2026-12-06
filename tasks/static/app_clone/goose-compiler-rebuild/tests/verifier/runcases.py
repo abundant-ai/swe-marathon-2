@@ -23,9 +23,9 @@ ones, and, for a case run with --bce-lines, the lines of its standard error that
 invalid UTF-8 as surrogate escapes, and a report as text the same way. The report is taken from the
 whole of standard error, however much else is written there (RLIMIT_FSIZE bounds it). A run that
 prints more than OUTPUT_LIMIT bytes of standard output, or of report lines, fails with that limit as
-its outcome. `goose format --check` writes nothing, as its documentation says: such a run passes only
-if the case's files, and the directory that holds them, are as they were when it started, times
-included (read_only, snapshot). Where the runner
+its outcome. `goose check` and `goose format --check` write nothing, as their documentation says: such
+a run passes only if the case's files, and the directory that holds them, are as they were when it
+started, times included (read_only, snapshot). Where the runner
 cannot read those files itself, before or after the run, nothing was seen to change: the case is
 marked "setup", as one whose workspace could not be made, and is not counted as failed.
 
@@ -95,9 +95,12 @@ PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
 def read_only(case: dict) -> bool:
-    """Whether a case runs `goose format --check`, which must leave its files as they are."""
+    """Whether a case runs `goose check` or `goose format --check`, which write nothing (their documentation says
+    so): such a case must leave its files as they are."""
     words = [arg for arg in case["argv"] if not arg.startswith("-")]
-    return bool(words) and words[0] == "format" and "--check" in case["argv"]
+    return bool(words) and (
+        words[0] == "check" or (words[0] == "format" and "--check" in case["argv"])
+    )
 
 
 def snapshot(top: Path) -> dict | None:
@@ -413,32 +416,25 @@ def read_output(
 
 
 def scan_report(stream, limit: int = REPORT_LIMIT) -> str | None:
-    """The report (as report() gives it) of everything left in `stream`, read 1 MB at a time, so that
-    no more than one chunk and the report itself is held at once; None where the report's lines pass
-    `limit` bytes."""
-    kept, size, carry, skipping = [], 0, b"", False
-    while True:
-        chunk = stream.read(1 << 20)
-        lines = (carry + chunk).splitlines(keepends=True)
-        carry = b""
-        # The first line may be the rest of one already known not to be part of the report.
-        if skipping and lines:
-            skipping = not lines.pop(0).endswith((b"\n", b"\r"))
-        if chunk and lines and not lines[-1].endswith((b"\n", b"\r")):
-            carry = lines.pop()  # a line the next chunk goes on with
-            if len(carry) >= len(REPORT_PREFIX) and not carry.startswith(REPORT_PREFIX):
-                carry, skipping = b"", True
-            elif len(carry) > limit:
+    """The report (as report() gives it) of everything left in `stream`, read a line at a time and at
+    most 1 MB at a time, so that no more than that and the report itself is held at once; None where
+    the report's lines pass `limit` bytes."""
+    kept, size = [], 0
+    while line := stream.readline(1 << 20):
+        report_line = line.startswith(REPORT_PREFIX)
+        while not line.endswith(b"\n"):  # the rest of a line longer than one read
+            more = stream.readline(1 << 20)
+            if not more:
+                break
+            line = line + more if report_line else more
+            if report_line and len(line) > limit:
                 return None
-        for line in lines:
-            if line.startswith(REPORT_PREFIX):
-                line = line if line.endswith(b"\n") else line + b"\n"
-                size += len(line)
-                if size > limit:
-                    return None
-                kept.append(line)
-        if not chunk:
-            return b"".join(kept).decode(*ENCODING)
+        if report_line:
+            size += len(line)
+            if size > limit:
+                return None
+            kept.append(line)
+    return b"".join(kept).decode(*ENCODING)
 
 
 def stop(proc: subprocess.Popen) -> None:
@@ -591,15 +587,14 @@ def run_case(
 
 
 def report(stderr: bytes | None) -> str:
-    """The report lines of a standard error (those starting with REPORT_PREFIX), as text."""
-    lines = [
-        line
-        for line in (stderr or b"").splitlines(keepends=True)
-        if line.startswith(REPORT_PREFIX)
-    ]
-    return b"".join(
-        line if line.endswith(b"\n") else line + b"\n" for line in lines
-    ).decode(*ENCODING)
+    """The report lines of a standard error (those starting with REPORT_PREFIX), as text, each with
+    the terminator it was printed with: lines end at LF only, and a last line printed without one
+    stays without one, so a report must match the expected one byte for byte."""
+    parts = (stderr or b"").split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    return b"".join(line for line in lines if line.startswith(REPORT_PREFIX)).decode(
+        *ENCODING
+    )
 
 
 def report_of(got: dict) -> str:

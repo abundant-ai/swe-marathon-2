@@ -23,10 +23,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=program /usr/local/share/goose /usr/local/share/goose
 COPY test.sh verify.py /tests/
-COPY verifier/ /tests/verifier/
+COPY verifier/runcases.py verifier/recorder.py /tests/verifier/
 COPY --from=program /record/kept.json /tests/private/cases.json
 COPY --from=program /record/expected.json /tests/private/expected.json
-COPY --from=program /record/recording.json /tests/private/recording.json
 COPY --from=program /record/marker /tests/private/marker
 RUN mkdir -p /app /logs/verifier && chmod -R a+rX /usr/local/share/goose \
     && chown -R root:root /tests && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh
