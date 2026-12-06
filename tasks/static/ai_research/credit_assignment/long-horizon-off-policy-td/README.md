@@ -610,6 +610,9 @@ keeps the record:
 
 Promotions are recorded in the ledger's `history` and in the development log.
 
+**Current oracle:** `gpt-6.2-sol-v8`, GPT-6.2 Sol's version 8 solution (Oddish reward 0.7406),
+promoted on 2026-12-06. It replaced `reference-v8` (0.3387), which is archived in `best/reference-v8`.
+
 ## Development log
 
 ### 2026-12-05
@@ -1335,3 +1338,15 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
 - `best_solution.py validate` now ignores source-audit hits in test files, using the verifier's
   `is_test_file`. It also re-reads the ledger before saving, so entries recorded during the
   hour-long regrade are kept.
+
+### 2026-12-06 — GPT-6.2 Sol promoted to the oracle
+
+- With the user's approval, ran `promote gpt-6.2-sol-v8`. Its learner, paper, experiments,
+  progress log and `formal/Claims.lean` now make up `solution/app`. The TB-LS/TDC reference is
+  archived as `best/reference-v8`.
+- The new oracle's learner is OMR, the model-based method described above. Its paper's
+  credit-assignment and control results were rated wrong and its tabular result a gap (theory
+  0.47). That weakness now belongs to the reference paper. The next round should either fix those
+  sections or check whether an agent's solution beats it on theory.
+- `pytest checks/` passes against the new oracle: 91 passed, 2 skipped.
+- The next version's Oddish oracle run will set the new bar.

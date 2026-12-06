@@ -1,291 +1,141 @@
-# Tree-backup least squares with a gradient fallback (TB-LS/TDC)
+# Off-policy credit by an observable-model resolvent and a linear readout
 
-This is a reference solution and a legitimate partial one. It is meant to be correct and fast,
-not to beat the references at long-horizon credit assignment. It completes priority item 1 and
-proves item 2 (Theorem 1) and item 3 (Theorem 2) for its least-squares regime: evaluation with
-d ≤ 2,560. Empirically it is stable on every public counterexample. It meets item 2's 1% target on
-two of the four one-hot instances, and only at the 100,000-step budget tested here. It does not
-complete item 4: it matches tuned off-policy LSTD on most instances and is clearly faster than the
-best tuned reference on only a few. For item 5 it measures the greedy return, which is worse than
-the references', and proves nothing. Section 6 has the numbers.
+**Abstract.** Instead of carrying importance weights along a trajectory, estimate each observable action's one-step reward and discounted successor distribution, recombine those distributions under the target policy, and solve in *observation space*. Fit the linear readout once, after planning; never feed a projected value back into the evaluation model. This separates long-horizon credit from the conditioning of the feature fit. The method is consistent in identifiable tabular problems with origin coverage. For arbitrary finite feature maps it converges to a regularized fit of a behavior-dependent aggregate; we give a behavior-weighted bound involving the within-packet aliasing error and censoring. Neither support on actions alone nor a stable linear fit can undo the loss of information from censoring or observation aliasing.
 
 ## 1. Algorithm
 
-Notation. φ_t = φ(x_t, a_t); φ̄_{t+1} = Σ_a π(a | x_{t+1}) φ(x_{t+1}, a), which is 0 at a terminal
-state; u_t = γ_t φ̄_{t+1} − φ_t; c_t = γ_{t−1} λ π(a_t | x_t), so c_t ∈ [0, λ]; the trace is
-e_t = c_t e_{t−1} + φ_t with e_{−1} = 0, restarted every episode. Write D = diag(d_μ),
-L for the linear part of the tree-backup(λ) operator T^λ (Precup et al., 2000; Munos et al., 2016,
-with c = λπ), A = Φᵀ D (L − I) Φ and b = Φᵀ D r^λ, so that b + Aθ = Φᵀ D (T^λ Φθ − Φθ).
+Call the method **OMR** (observable-model resolvent). All quantities below, apart from the fixed resource/solver constants, come from the episode arrays. In particular the learner never receives state IDs, simulator access, transition tables, environment names, or a validation trajectory. The construction does not use `EnvSpec.seed`.
 
-**Least-squares regime** (evaluation mode and d ≤ 2,560). After every batch, with n the total
-number of transitions so far,
+1. **Observe.** Intern the ordered `(feature_index, feature_value)` packet of all actions at a state. In evaluation append the entire target and behavior probability rows. Use exact byte equality, not approximate feature equality or a hash without collision checking. An ID is minted on first occurrence; for a fixed state and fixed policies this is a deterministic observation map. Assume fixed packet encodings as in the driver. Control omits the probabilities because its exploration policy changes. Write `z` for this observation and `i=(z,a)` for an observable row. A terminal successor contributes zero; a truncated last successor is encoded and can bootstrap from data on its other visits. The interned features are stored separately for the fit, not used as coordinates of a planning iterate.
+2. **Accumulate.** Start with zero counts, sums, and sparse edge weights. From each transition add 1 to `n_i`, its reward to `u_i`, its square to `w_i`, and its discount to `E_ij` for successor observation `j` if its discount is nonzero. Also store the count, sum and sum of squares separately for outcomes with discount zero. No replay sampling or exponential forgetting. On a sampled row form \(m_i=u_i/n_i\) and \(G_{ij}=E_{ij}/n_i\). On an unsampled action copy the completed row and reward of the most-sampled action at that observation, first action on count ties. If all are unsampled the whole observation has zero rewards and continuation. This donor is only a finite-data prior for covered actions; a final-only observation with no donor is a zero bootstrap until its first sampled origin, not a terminal label in the data. Memory safeguards cap the dictionary at 16,384 observations and the persistent edge table at 524,288 entries. New packets beyond the cap map to the zero continuation and are not fitted. If edges exceed their cap, retain the first 524,288 in row/column order once and subsequently drop all other edges; rewards and denominators still count all retained origins. No measured environment reaches those caps.
+3. **Regularize the noisy reward estimates.** Stratify rewards in each row by whether \(\Gamma=0\); this keeps a rare terminal payoff from being averaged into mostly continuing noise before thresholding. Within each stratum write \(n_i,u_i,w_i,m_i\) for its counts, sums, squared sums, and raw mean. Estimate \(\hat\sigma^2\) by summing \(\max(w_i-u_i m_i,0)\) and the degrees of freedom \(n_i-1\) over all positive-count row-stratum pairs and dividing; if the denominator or estimate is zero, use the unstratified raw means. Group terminal strata by their observation. For continuing strata at a given observation, group by successor only if the empirical continuation has a singleton edge carrying all continuing mass (relative tolerance \(10^{-10}\) against `gamma` times the continuing count); other continuing strata stand alone. The grouping does **not** change the empirical transition estimates. Let \(m_g\) and \(n_g\) be the visit-weighted mean and total visits of a stratum's group. For a sampled row-stratum use the mean
 
-  Â_n = (1/n) Σ_episodes Σ_s φ_s z_sᵀ,  b̂_n = (1/n) Σ_episodes Σ_s φ_s y_s,
+   \[
+   \tilde m_i=F(m_g,c_i\hat\sigma/\sqrt{n_g})+
+   F(m_i-m_g,2.5\hat\sigma\sqrt{1/n_i-1/n_g}),
+   \qquad F(x,t)=\operatorname{sign}(x)\min\{|x|,2(|x|-t)_+\}.
+   \]
 
-where z_s = u_s + c_{s+1} z_{s+1} and y_s = r_s + c_{s+1} y_{s+1}, run backward from the end of the
-episode with z_T = 0, y_T = 0. Then θ_n = θ^{(K)}, the K-th iterate of iterated Tikhonov on the
-features seen so far:
+   Here \(c_i=2\) for terminal and 4 for continuing outcomes. Recombine the two means using their observed fractions to give \(\tilde r_i\). Terminal outcomes get a lower threshold because they often carry the signal. This is a prior for sparse rewards and equivalent exits, not a claim that mean rewards must agree within a group. It does not require exact variance homogeneity for consistency. It can suppress real weak signals. Each distortion from the associated raw input is at most its threshold. Unsampled rows copy the donor *after* this operation.
+4. **Plan.** Evaluation uses \(V=\Pi_\pi(\tilde r+GV)\), where \((\Pi_\pi q)(z)=\sum_a\pi(a|z)q(z,a)\). Set the action labels to \(Y=\tilde r+GV\). In exact arithmetic this is the resolvent \(Y=(I-G\Pi_\pi)^{-1}\tilde r\) when the solve is exact. For matrices of size at most 256, use direct sparse LU. For larger matrices reorder by reverse Cuthill–McKee and solve only if the reordered bandwidth is at most 64. Otherwise warm-start from the previous observation values (zero on new IDs) and perform \(m=\min(128,\max(8,\lfloor4{,}000{,}000/\max(1,\mathrm{nnz}(\Pi_\pi G))\rfloor))\) Bellman sweeps. In control replace \(\Pi_\pi\) by statewise max: warm-start with eight sweeps, then try at most six exact evaluations of the currently greedy *model* policy, using the same bandwidth rule. Accept one only when it strictly decreases the max-norm optimality residual; stop trying if the residual is at most \(10^{-12}\), an evaluation is skipped or it does not improve the residual. This is model-based optimality planning, not evaluation of the past behavior mixture. The deployed policy is always greedy on the linear `q_values`; it need not equal the model's greedy policy.
+5. **Project.** Regress the labels of sampled rows against their stored sparse features. In evaluation use counts as weights, normalized to sum to 1. In control use \(n_i/(1+n_i)\), likewise normalized, to converge to uniform weighting of covered rows even while behavior changes. Let \(D_n\) denote these diagonal weights and \(X\) the sampled feature matrix, summing any repeated slots. With one slot per action, solve the diagonal normal equations exactly, zeroing weights of unexcited coordinates. Otherwise set \(C_n=X^\top D_n X\), \(\ell_n=10^{-8}\operatorname{tr}(C_n)/d\), and solve \((C_n+\ell_n I)\theta=X^\top D_n Y\); a zero trace yields zero weights. For \(d\le768\) form the Gram matrix and use a positive-definite solve. Otherwise warm-start diagonally preconditioned conjugate gradients (PCG) from the old weights, with preconditioner \(\operatorname{diag}(C_n)+\ell_n I\) and at most \(\min(64,\max(4,\lfloor12{,}000{,}000/\max(1,\mathrm{nnz}(X))\rfloor))\) iterations. After at least one nonzero step, stop at residual norm \(5\cdot10^{-13}\|X^\top D_nY\|_2\) or earlier only for zero residual/nonpositive floating-point curvature. The query is simply \(\phi^\top\theta\), without modifying state. Initialization is zero throughout.
 
-  G = ÂᵀÂ + η_N s I,  s = mean diag(ÂᵀÂ),  θ^{(0)} = 0,  θ^{(k+1)} = θ^{(k)} + G⁻¹(−Âᵀ b̂ − ÂᵀÂ θ^{(k)}),
+These are batch updates, not stochastic gradient steps. The unregularized empirical means use \(1/n_i\) on the nth sample of row i, planning sweeps are full Bellman steps of size 1, and the readout is a least-squares solve. Old transitions retain their statistical weight but the current readout is never a planning target. The ablations use raw rewards, replace the resolvent by one warm-start sweep (and the final action-label backup), or replace the unprojected bootstrap by the current linear readout in one action backup.
 
-with η_N = η/N after the N-th batch, η = 10⁻⁸, and K = 4. Features never seen keep weight 0. If the
-Cholesky factorization of G fails numerically, the solve returns the minimum-norm least-squares
-solution of Âθ = −b̂ instead.
+## 2. What is covered?
 
-**Gradient regime** (control mode, or d > 2,560). Per transition, TDC applied to the tree-backup
-system (Sutton et al., 2009; Touati et al., 2018):
+Use the finite nonterminal state-action set \(J\) of the underlying MDP. In evaluation \(\pi,\mu\) are fixed, \(\mu(a|s)>0\) when \(\pi(a|s)>0\), and episodes are independent resets with the same law, finite fixed cap, and finite second moments of rewards. Conditional on \((s,a)\), the one-step reward and next state (including terminal status) have their usual time-independent MDP law. These are sampling assumptions, not assumptions on the conditioning, rank, signs, or on-policy weighting of features. Let \(d_i\) be the expected number of times i is sampled **as an origin** in an episode divided by the expected episode length. Let \(B=\{i:d_i>0\}\) and \(U=J\setminus B\). The metric uses \(D=\operatorname{diag}(d_i:i\in B)\). `credit_lab.exact.occupancy` computes this distribution up to a negligible early-stop convention for surviving mass below \(10^{-12}\).
 
-  δ_t = r_t + γ_t θ·φ̄_{t+1} − θ·φ_t,
-  θ ← θ + α (δ_t e_t − u_t (e_t·w) − φ_t (φ_t·w)),
-  w ← w + β (δ_t e_t − φ_t (φ_t·w)),
+Write \(r_i=\mathbb E[R\mid i]\) and \(P_{ij}=\mathbb E[\Gamma\,1\{S'=s_j\}\pi(a_j\mid S')\mid i]\). Here \(\Gamma\) is the environment discount, including zero on termination, **not** a discount zeroed by truncation. Then \(Q^\pi=r+P Q^\pi\), \(P\ge0\) and \(P\mathbf1\le\gamma\mathbf1\). Call the support *target-closed* if \(P_{B,U}=0\). With no censoring, overlap makes it target-closed: a positive-probability continuation of a visited state-action with a positive target next action is reachable under behavior, and can occur as an origin. This argument also works with a finite cap if every relevant state can be reached strictly before it. It need not work on long-mixing random graphs or deep paths near the time limit. Full tabular consistency on **all** nonterminal actions further requires all of those actions be sampled; \(d_\mu\) does not assess unsupported rows.
 
-with α = 0.5 (1 − γλ)/κ and β = 2.0 (1 − γλ)/κ, where κ is the largest ‖φ(x, a)‖² in the first batch.
-In control, π is greedy in the current values, uniform over ties.
+## 3. Evaluation results
 
-Parameters: λ = 0.8 throughout. Code: `td_learner/lstd.py` (statistics and solve),
-`td_learner/rule.py` (TDC step), `td_learner/episode.py` (per-episode feature coordinates),
-`td_learner/learner.py` (bookkeeping and the regime choice).
+**Theorem 1 (consistency and stability in the observable space).** Assume Section 2 and work in exact arithmetic. For now assume no resource cap is reached. On \(B\) group origins by \((z,a)\). Let \(M\) map a latent vector to its \(d_\mu\)-weighted conditional means in the supported groups \(O\). Its input outside \(B\) is ignored. Let \(L\) lift a vector on \(O\) to \(J\) by duplicating its group entry, extending it by zero on unsupported groups. Denote its restriction to \(B\) by \(L_B\). The population observable labels are
 
-## 2. Tabular convergence
+\[
+Y_O=(I-K)^{-1} Mr,\qquad K=MPL.
+\]
 
-**Lemma 1.** For every episode, Σ_s φ_s z_sᵀ = Σ_t e_t u_tᵀ and Σ_s φ_s y_s = Σ_t e_t r_t.
+The empirical labels converge on supported groups to \(Y_O\), almost surely. The weights converge to the behavior-weighted regression solution of \(Y_B=L_BY_O\), with the specified ridge (or minimum-coordinate-norm solution in the one-slot case). In particular the weights and the values on a finite feature map stay almost surely bounded. In a one-hot problem they converge to \(Q^\pi\) on \(B\) if \(B\) is target-closed. The unprojected action-space backup is a \(\gamma\)-contraction in max norm, and H consecutive backups have modulus at most \(\gamma^H\); exact solving uses their infinite-horizon limit.
 
-*Proof.* Unrolling, e_t = Σ_{s ≤ t} (Π_{s<j≤t} c_j) φ_s and z_s = Σ_{t ≥ s} (Π_{s<j≤t} c_j) u_t.
-Both sums equal Σ_{s ≤ t} (Π_{s<j≤t} c_j) φ_s u_tᵀ. The same argument with r_t in place of u_t gives
-the second identity. ∎
+*Proof.* Sums within an episode are integrable and episodes are iid. The strong law for the visit counts, reward totals, squared rewards (including stratum totals), and total discounted edges of each of the finitely many possible groups gives simultaneous convergence after dividing by the number of episodes. On an origin group with positive expected count, ratios give conditional expectations: the reward and joint discounted successor are the visit-weighted averages of their latent conditional laws. In particular the row count tends to infinity. The pooled variance in step 3 has a finite limit, since the denominator divided by the number of episodes tends to the positive expected episode length and the within-stratum moments converge. Since \(n_g\ge n_i\) within a stratum, the two thresholds tend to zero on every positive-mass stratum even if the group assignment changes. A zero-mass stratum is never observed almost surely. Recombining recovers the unregularized mean in the limit. Each reported target-probability row is constant within its packet; thus the limiting action kernel can be obtained by first mapping successors to packets and then multiplying by the packet's target probabilities. At an observation with positive origin count, overlap means an action missing forever has target probability zero. At an observation with no origins the donor and value are zero. Hence unsupported destination groups behave exactly as the zero extension in \(L\), and restricting to O gives \(K\). Terminal observations contribute no mass. \(M\) is an averaging operator and \(L\) copies or zeros entries, so every row sum of \(K\) is at most \(\gamma\). This gives the contraction, uniqueness, and Neumann series \(\sum_{h\ge0}K^h Mr\) for its fixed point. State-space planning solves the same system: an action solve gives \(V=\Pi_\pi Y\), and a state solve gives \(Y=\tilde r+GV\). All interned packet IDs in the support of sampling eventually stabilize, including any final-only packets. Extra zero-target actions' donor values do not affect the state kernel. Thus the empirical state operators converge, including the zero rows at final-only packets. If \(v_n^*\) are their exact fixed points, contraction gives \(\|v_n^*-v^*\|_\infty\le \|(T_n-T)v^*\|_\infty/(1-\gamma)\to0\). A direct solve has zero error relative to \(v_n^*\); a warm-start sweep contracts that error by at least \(\gamma\). Consequently \(e_n=\|v_n-v^*\|_\infty\) satisfies \(e_n\le\gamma e_{n-1}+(1+\gamma)\|v_n^*-v^*\|_\infty\). Iterating this inequality (split the geometric sum at any fixed late time) yields \(e_n\to0\). The final action backup preserves convergence.
 
-**Lemma 2.** If Â is nonsingular with smallest singular value σ and θ* = −Â⁻¹b̂, then
-‖θ^{(K)} − θ*‖ ≤ (ηs / (σ² + ηs))^K ‖θ*‖ for any η > 0.
+The normalized observed weights converge to the grouped \(d_\mu\); fitting at group level and duplicating labels over \(B\) give the same quadratic. In the one-slot branch, any coordinate with positive limiting variance has a converging ratio of weighted covariance to variance. An unsupported coordinate is always returned zero. In the ridge branch, unless all sampled feature vectors are zero, \(\ell_n\to\ell>0\); the SPD systems and their solutions converge by continuity. For PCG write \(H_n=C_n+\ell_n I\) and work in coordinates whitened by the diagonal preconditioner. The whitened SPD matrices have eigenvalues in a common interval \([m,M]\) with \(0<m\le M<\infty\) eventually, because both \(H_n\) and the preconditioner converge to SPD matrices. The first steepest-descent line minimization reduces the error in system norm by at least the factor \((M-m)/(M+m)\): the fixed step \(2/(M+m)\) would achieve that factor by diagonalizing the whitened matrix, and line minimization can only improve on it. Subsequent conjugate-gradient steps cannot increase that norm. Indeed in whitened coordinates the preceding line minimization makes the new residual orthogonal to the preceding direction, hence the current direction has residual inner product \(\|r\|_2^2\). The implemented numerator and denominator therefore yield an exact line minimizer. If there is no nonzero step, the warm start already solves the system. As \(H_n\to H\succ0\), the multiplicative equivalence between \(H_n\)-norms and the fixed H-norm tends to 1, so the per-batch contraction in the fixed norm is eventually bounded by some \(\rho<1\). The movement of the system solution adds a term tending to zero; the same geometric-sum argument proves convergence. If every origin feature is zero the readout is identically zero. Almost-sure convergence in finite dimensions implies boundedness along the run. For one-hot features, supported packets distinguish states, \(K\) is the target kernel restricted to \(B\), and target-closure makes \(Q^\pi_B\) satisfy the population system. The diagonal fit then copies exactly those labels. ∎
 
-*Proof.* ÂᵀÂ θ* = −Âᵀb̂, so θ^{(k+1)} − θ* = (I − G⁻¹ÂᵀÂ)(θ^{(k)} − θ*) = ηs G⁻¹ (θ^{(k)} − θ*). G is
-symmetric with eigenvalues at least σ² + ηs, so ‖ηs G⁻¹‖ ≤ ηs/(σ² + ηs). Iterate K times from
-θ^{(0)} − θ* = −θ*. ∎
+The mathematical boundedness is not a deterministic guarantee for the driver's finite divergence threshold. An atypically large Gaussian reward, rare action, or extreme extrapolation at an unsupported row can exceed that threshold even for a statistically consistent estimator. The proof uses real arithmetic; below we test actual float64 behavior.
 
-**Theorem 1.** Let features be one-hot, let every state-action pair have d_μ > 0, and let episode
-lengths have finite second moments. In evaluation mode with d ≤ 2,560, almost surely Â_n → A,
-b̂_n → b, and θ_n → Q^π. The underlying operator T^λ is a contraction in the max norm with modulus
-at most γ.
+**Theorem 2 (behavior-weighted approximation).** With the assumptions of Theorem 1, define \(\Pi_O=L_B M|_B\), the D-orthogonal projection onto observable group constants. Let \(F\) be the matrix of features on B, \(F\bar\theta=\Pi_F Q_B^\pi\) the D-orthogonal best fit, and \(P_{:B},P_{:U}\) the columns indexed by B and U. Define
 
-*Proof.* Episodes are i.i.d. under μ. By Lemma 1 the per-episode sums equal the backward-view sums,
-and ‖e_t‖ ≤ max‖φ‖ Σ_k λ^k ≤ max‖φ‖/(1 − λ), so each episode's sum has a finite second moment when
-episode lengths do. Then the strong law of large numbers, applied to sums over episodes divided by
-total steps, gives Â_n → A and b̂_n → b. With Φ = I, A = D(L − I). By Munos et al. (2016,
-Theorem 1) with traces c = λπ ∈ [0, 1], ‖L‖_∞ ≤ γ < 1, so I − L is invertible. A is invertible
-because D is positive, and the unique solution of A q + b = 0 is the fixed point of T^λ, which is
-Q^π. Every pair is eventually seen, so the solve covers all coordinates. For large n, Â_n is
-nonsingular with σ_min(Â_n) ≥ σ_min(A)/2 and s_n ≤ 2s, so by Lemma 2 the iterate is within
-(2η_N s/(σ_min(A)²/4))^K ‖−Â_n⁻¹ b̂_n‖ of −Â_n⁻¹ b̂_n. That factor goes to 0 because η_N = η/N → 0, and
-−Â_n⁻¹ b̂_n → −A⁻¹b = Q^π by continuity of the inverse. The contraction claim is Munos et al. (2016,
-Theorem 1). ∎
+\[
+\begin{split}
+A&=L_B(I-K)^{-1}M,\qquad c=\|AP_{:B}(I-\Pi_O)\|_{D\to D},\\
+\epsilon_U&=\|AP_{:U}[Q_U^\pi-(LMQ^\pi)_U]\|_D,\\
+\epsilon_\ell&= \frac{\ell}{\sigma_+^2+\ell}\|Y_B\|_D,\\
+\|F\theta_\infty-Q_B^\pi\|_D&\le
+\sqrt{1+c^2}\,\|F\bar\theta-Q_B^\pi\|_D+\epsilon_U+\epsilon_\ell.
+\end{split}
+\]
 
-**Rate.** The regularization error is O(N^{−K}) = O(N^{−4}) in the number of batches. The statistical
-error −Â_n⁻¹b̂_n + A⁻¹b is a smooth function of the sample averages, so by the central limit
-theorem and the delta method it is O_P(n^{−1/2}) in the number of transitions, with a constant
-governed by the trace variance, which Proposition 3 bounds. The statistical term dominates. The
-unit test `test_regularization_bias_vanishes` checks the O(N^{−K}) part on a fixed system with
-η = 1 and K = 2: the error falls at every step from N = 1 to 1,000, ending below 10⁻⁴ of its start.
+Here \(\sigma_+\) is the smallest positive singular value of \(D^{1/2}F\), \(\ell=10^{-8}\operatorname{tr}(F^\top D F)/d\) for multi-slot features; use \(\epsilon_\ell=0\) for no ridge or rank zero. For simpler constants, \(c\le\gamma/((1-\gamma)\sqrt{\min_{i\in B}d_i})\). The censoring term is at most \(\|MP_{:U}\mathbf1\|_\infty\|Q_U^\pi-(LMQ^\pi)_U\|_\infty/(1-\gamma)\). It vanishes on target-closed support. When packets distinguish states, \(\Pi_O=I\) on B and **the multiplicative constant is 1**, even if the features are far from representing the true values. This is a value-fit claim, not a TD fixed-point claim or an error bound for estimating every latent value at finite data.
 
-## 3. Convergence with linear features and the bound
+*Proof.* Put \(h=Q^\pi-LM Q^\pi\); its restriction to B is \((I-\Pi_O)Q^\pi_B\). Applying M to the latent Bellman equation gives \((I-K)M Q^\pi=Mr+MP h\), hence \(Y_B-\Pi_O Q^\pi_B=-APh\). Since every linear prediction is constant within a group, \(\operatorname{im} F\subseteq\operatorname{im}\Pi_O\), \(\Pi_F\Pi_O=\Pi_F\), and \(\|h_B\|_D\le\|F\bar\theta-Q_B^\pi\|_D=b\). By projecting the identity, \(\Pi_F(Y_B-Q_B^\pi)=-\Pi_F A P_{:B}h_B-\Pi_F A P_{:U}h_U\). The first term has norm at most \(cb\), the second at most \(\epsilon_U\). The best-fit residual is orthogonal to both; Pythagoras for the first term followed by the triangle inequality for the second gives \(\sqrt{1+c^2}\,b+\epsilon_U\). For ridge, in the singular basis of \(D^{1/2} F\) each fitted component of \(D^{1/2}\Pi_FY_B\) is multiplied by \(\sigma^2/(\sigma^2+\ell)\); outside the range it is zero with or without ridge. This adds at most \(\epsilon_\ell\). The simpler constants follow from nonnegativity, row sum \(\gamma\), the geometric series in max norm, \(\|x\|_D\le\|x\|_\infty\), and \(\|(I-\Pi_O)x\|_\infty\le\|x\|_D/\sqrt{\min d_i}\). ∎
 
-Assumptions: (a) ΦᵀDΦ is nonsingular; (b) A is nonsingular; (c) episode lengths have finite second
-moments.
+If a cap is reached, the retained observation set and edge mask stabilize at a finite time. Simultaneous strong laws for all latent rows and their successors still hold on this event, so the stability argument goes through on retained data. To extend the bound, replace B by the retained origin support with renormalized mass, use the masked \(P'\) in K, c and the censoring term, and add \(\|L_B(I-MP'L)^{-1}M(P-P')Q^\pi\|_D\) on this support (the extra term in the same Bellman identity). Multiply the retained norm bound by the square root of its original mass; add the norm on the omitted origins. The latter can be bounded by \(\sqrt{d_\mu(\text{omitted})}(R_{\max}/(1-\gamma)+\max_{\text{omitted}}\|\phi_i\|_2\|\theta_\infty\|_2)\), with \(R_{\max}=\max_i|r_i|\). For ridge, the objective at zero gives \(\|\theta_\infty\|_2\le\|Y_B\|_D/\sqrt{\ell}\); for the diagonal solve use \(\|\theta_\infty\|_2\le\sqrt d\|Y_B\|_\infty/\min_{i:\phi_i\ne0}|\phi_i|\) on the retained support (zero if all features are zero). Capping does not promise useful accuracy when much data is discarded.
 
-**Theorem 2.** In the least-squares regime under (a)–(c), almost surely θ_n → θ* = −A⁻¹b, and
-Φθ* = ΠT^λΦθ*, where Π is the D-orthogonal projection onto span(Φ). If moreover
-β := ‖ΠL‖_μ < 1, then
+**Why action overlap alone cannot give item 2 as stated.** Start at state 0 and use one-hot features and uniform behavior and target, with a one-transition observation limit. All actions go deterministically to 1 with reward zero. From 1 all actions terminate with a reward of either 0 or 1, unknown to the learner. The two processes give exactly the same distribution of entire observed episodes, including the nonterminal final packet and discount. At the state measured by \(d_\mu\), the true values in the two processes are 0 and \(\gamma\); thus no estimator from these data can converge correctly on both. The same obstruction beyond a longer cap uses an unobserved tail. \(\mu\)-action support does not rule it out. A target-closure condition (or additional information about the tail) is genuinely necessary for unconditional tabular claims, not a step-size restriction. Sample scarcity just inside coverage can also defeat a universal *finite-data* criterion.
 
-  ‖Φθ* − Q^π‖_μ ≤ (1 − β²)^{−1/2} ‖Φθ̄ − Q^π‖_μ,
+## 4. Credit over delays
 
-so C = (1 − β²)^{−1/2} and ε = 0 for the limit θ_∞ = θ*. After N batches the regularization adds
-at most √λ_max(ΦᵀDΦ) (2η s/(N σ_min(A)²/4))^4 ‖θ*‖ to the left side.
+**Theorem 3 (one-step reuse versus trajectory products).** On an identifiable, target-closed model, suppose all relevant rows have been visited, and let \(\widehat Q\) be the exact empirical teacher using the reward adjustment (which can also be turned off). Then
 
-*Proof.* Convergence follows as in Theorem 1, using (b) for the invertibility of A. At θ*,
-b + Aθ* = 0, which is ΦᵀD(T^λΦθ* − Φθ*) = 0, that is Φθ* = ΠT^λΦθ*. Write Q = Q^π = T^λ Q. Since
-Φθ* − ΠQ lies in span(Φ) and ΠQ − Q is D-orthogonal to it,
-‖Φθ* − Q‖² = ‖Φθ* − ΠQ‖² + ‖ΠQ − Q‖². Also Φθ* − ΠQ = ΠT^λΦθ* − ΠT^λQ = ΠL(Φθ* − Q), so
-‖Φθ* − ΠQ‖ ≤ β‖Φθ* − Q‖. Combining, (1 − β²)‖Φθ* − Q‖² ≤ ‖ΠQ − Q‖², and ΠQ = Φθ̄. For the finite-N
-term, ‖Φv‖_μ ≤ √λ_max(ΦᵀDΦ) ‖v‖, applied to v = θ_n − θ* with Lemma 2. ∎
+\[
+\|\widehat Q-Q^\pi\|_\infty\le \frac{1}{1-\gamma}\max_i\left(
+ |\tilde r_i-m_i|+ \left|n_i^{-1}\textstyle\sum_{l=1}^{n_i}
+       (R_{il}+\Gamma_{il}V^\pi(Z'_{il}))-Q^\pi_i\right|\right).
+\]
 
-`formal/Claims.lean` states the last step of this proof in Lean as
-`Claims.linear_bound_from_fixed_point`. Given the projected fixed-point inequality and the
-Pythagorean identity, it derives ‖Φθ* − Q‖_μ ≤ (1 − β²)^{−1/2} ‖Φθ̄ − Q‖_μ. It does not formalize the
-convergence or the fixed-point equation.
+For one-step targets centered at their true row means with sub-Gaussian proxy \(s_i^2\), jointly over all rows and all positive counts up to N, the second absolute term is at most \(s_i\sqrt{2\log(2|B|N/\delta)/n_i}\) with probability \(1-\delta\). In a deterministic one-step model with deterministic rewards the right side is zero without requiring any trajectory to follow \(\pi\). With the reward adjustment also zero (as it is in exact arithmetic for deterministic per-row rewards), this is exact after sampling the individual rows. If some actions at an observation were not sampled but are truly equivalent to the donor, their completed model rows are also exact; the final fit still does not update a wholly unobserved one-hot coefficient.
 
-The bound does not imply β < 1, and Section 6 finds β ≥ 1 on 7 of 10 public instances. There the solution is still
-the unique tree-backup fixed point when (b) holds, so it cannot diverge, but the bound says nothing.
+*Proof.* Subtract the true and empirical fixed-point equations to get \((I-\widehat P)(\widehat Q-Q^\pi)=\tilde r+\widehat P Q^\pi-Q^\pi\). The resolvent norm is bounded by the geometric series since every empirical row sum is at most \(\gamma\). Its residual at \(Q^\pi\) is precisely the per-row statistic above. To justify looking at random sample counts, generate the Markov samples by an independent stack of potential one-step draws per identifiable state-action row; its next unused draw is consumed when that row is visited. This generates the same conditional transitions. A fixed-count sample mean of each stack has a two-sided sub-Gaussian tail by the moment-generating-function bound and Markov's inequality. Union bound over rows and \(m=1,\ldots,N\), then substitute any observed count. If the planner uses warm sweeps, add at most \(\gamma\|V-V^*_{\rm emp}\|_\infty\) to the teacher bound; the latter state error is bounded by its Bellman residual divided by \(1-\gamma\). ∎
 
-**The gradient regime.** With step sizes satisfying the Robbins–Monro conditions and β_t/α_t → ∞,
-two-timescale TDC on this system converges to θ* under (a) and (b) (Maei, 2011; Touati et al.,
-2018). This implementation uses constant step sizes, which that result does not cover. Constant-step
-TDC can only be expected to reach a neighborhood of θ*, and an unlucky ratio α/β can diverge.
-Locally it stayed finite on the public counterexamples, but I have no proof for these constants. This also limits the tabular result: with one-hot features and d > 2,560, for example a 250-step umbrella with noisy rewards, the learner is in this regime, Theorem 1 does not apply, and a constant step size keeps reacting to fresh reward noise, so the values do not converge exactly to Q^π.
+The resolvent's contribution along a path is the product of **target** transition masses and discounts; it has no product of behavior/target overlap factors. To make the distinction quantitative, consider a length-L suffix of an action-independent deterministic corridor, where the deterministic target action is taken by behavior independently with probability p at each step. A reward's direct propagation by Retrace, Tree-backup, bounded IS, or RBIS through that entire suffix is zero whenever there is a target-action mismatch. For Retrace and Tree-backup the expected coefficient is exactly \((\gamma\lambda p)^L\); for stochastic Retrace on such a fixed state path the one-step expectation is \(\lambda\sum_a\min(\pi(a|s),\mu(a|s))\) before discount. Full per-decision IS without trace decay has coefficient \(\gamma^L p^{-L}\) on the all-match event, and zero otherwise: mean \(\gamma^L\), variance \(\gamma^{2L}(p^{-L}-1)\). These are direct credit coefficients, not convergence rates of the reference learners; bootstrapping also moves reward information after repeated updates. Uncorrected Q(λ) has no such mismatch penalty and can be very effective when actions are identical; it does not generally have policy-correct long returns or stable linear bootstrapping.
 
-## 4. Credit assignment
-
-**Proposition 3.** ‖e_t‖ ≤ max_{x,a} ‖φ(x,a)‖ / (1 − γλ) for every behavior policy. Per-decision
-importance-sampling traces with ratios up to ρ_max satisfy only ‖e_t‖ ≤ max‖φ‖ Σ_k (γλρ_max)^k,
-which is unbounded when γλρ_max ≥ 1.
-
-*Proof.* ‖e_t‖ ≤ ‖φ_t‖ + γλπ(a_t|x_t)‖e_{t−1}‖ ≤ max‖φ‖ + γλ‖e_{t−1}‖, and the geometric sum gives the
-bound. For the IS trace, replace π by ρ ≤ ρ_max. ∎
-
-This bounds the variance of the statistics. It does not show faster propagation than Retrace,
-whose traces are bounded too. Tree-backup cuts its traces whenever the behavior takes an action
-the target rarely takes, so with off-policy distractor actions credit travels only about
-1/(1 − λπ) steps per trace. That is exactly the long-horizon weakness the task asks to overcome.
-I have no rate result.
+By contrast if a corridor branch is reached with probability b per episode and each of its states is visited given entry, every action of behavior probability at least p is observed on each state after \(m\ge\log(L A/\delta)/(bp)\) episodes with probability \(1-\delta\): for each pair, the chance of still missing it is at most \((1-bp)^m\), then union bound. The dataset need not have any all-match suffix. Once the deterministic model is known, an exact solve carries a reward at delay L with weight \(\gamma^L\) in a single update. This explains a potential advantage in action-redundant delayed tasks. It does not remove low counts, transition uncertainty amplified by \(1/(1-\gamma)\), ill-conditioned regression, representation aliasing, or sparse-solver fallback. The proof uses the state-identifiability assumption (or Markov equivalence of observations) where it claims unbiased per-row model estimates of the true dynamics; importance-corrected returns need not build such a state identification model.
 
 ## 5. Control
 
-Not proved. In control the target is greedy in the current values. The greedy policy is a
-discontinuous function of θ, so the TDC expected update is discontinuous and the two-timescale ODE
-argument does not apply. Greedy-GQ (Maei et al., 2010) converges only to stationary points of a
-projected-error objective, under conditions I have not checked here. Ties are broken uniformly,
-which keeps the target well defined but does not restore continuity. Whether the iterates converge,
-or chatter between policies, is open.
+**Theorem 4 (conditions and limits of control).** If the control packet is a fixed injective state ID (or a Markov abstraction preserving reward and next-packet distributions for each action), each relevant row can be reached as an origin before the cap from a reset and its exploration probability is bounded below uniformly over batches, then the empirical optimal teacher converges almost surely on the covered model, under the same reward moment assumption. Assume the task from the covered origins is closed under all actions used by its Bellman optimality operator. In the fully covered one-hot case the output converges to \(Q^*\) and the exact greedy return tends to optimal. With multi-slot features under the same model assumptions, the output converges to the uniform covered-row ridge fit of the optimal teacher, not generally to \(Q^*\). More generally, on non-Markov packets, a sufficient additional condition for convergence to a surrogate is that empirical conditional rewards and discounted kernel rows have limits; changes in the hidden mixture can invalidate that premise.
 
-## 6. Experiments
+*Proof.* A fixed finite positive-probability path to a covered row gives a uniform lower bound on visiting it in each future episode conditional on past data, from the reset mass, transitions, and exploration floor. The conditional probability of avoiding it for m more episodes is bounded by \((1-c)^m\) for some \(c>0\); after every finite history it is eventually visited, hence infinitely often. Conditional on a visit to a Markov row the next outcome still has the same row law even for an adaptive behavior, so the one-step stack argument, or the strong law for the stack in visit order, gives convergence of the ratios and bounded variance. The empirical max Bellman operators contract with modulus \(\gamma\). Eight sweeps reduce the current residual by factor \(\gamma^8\) because \(\|T(Tv)-Tv\|_\infty\le\gamma\|Tv-v\|_\infty\); accepted policy solves further reduce that residual. Both \(T_n\) and their fixed points converge on the finite covered model. The residual controls max error by \(\|v-v_n^*\|_\infty\le\|T_nv-v\|_\infty/(1-\gamma)\). The sequence of residuals is bounded and the operators' convergence makes the change in residual at the previous value \(o(1)\): for instance the change is bounded by \(\|(T_n-T_{n-1})v\|_\infty\), and boundedness follows also from the bounded empirical rewards and the baseline/acceptance residual inequality. Explicitly, rewards are uniformly bounded almost surely, making the eight-sweep warm estimate bounded by \(\gamma^8\|v_{n-1}\|_\infty+R/(1-\gamma)\). To get a uniform bound including the policy solves, every accepted candidate is itself an exact solution of an empirical policy and hence has norm at most \(R/(1-\gamma)\). Iterating the residual inequality (with \(o(1)\) drift) gives convergence of residuals to zero. Action labels therefore converge; projection weights on each covered row tend to a constant after normalization, and the fit convergence proof of Theorem 1 applies with these weights. In the one-hot case it copies all the covered rows. ∎
 
-Everything here comes from `python experiments/run.py --jobs 4`; `experiments/README.md` has the
-details. It covers all 13 public instances of `credit_lab`. Instances 9–12 are the counterexamples:
-Baird, two-state, Kolter, and a random one. Instances 0, 3, 5, and 7 use one-hot features.
+For a readout with uniform error e from \(Q^*\), a greedy action's optimal-value gap is at most \(2e\) by adding and subtracting its and the optimal action's scores. Applying the policy resolvent bounds start-return regret by \(2e/(1-\gamma)\). Exact greedy actions are optimal once \(2e\) is less than the smallest positive gap (if all actions tie there is nothing to prove). With the driver's \(10^{-12}\) greedy tie tolerance, add \(10^{-12}\) to the per-state gap bound and require \(2e+10^{-12}\) below each gap for exact optimality. A policy need not converge as a vector of probabilities when there are true ties. The sufficient conditions hold for the identifiable covered part of one-hot tasks with full-support exploration; tile coding can fail the Markov assumption or the greedy-gap condition. For example, in a two-context bandit where the contexts have exactly the same features for each action and opposite unique optimal actions, no linear score can make the context-dependent optimal greedy choice, even with unlimited data and full exploration. Even without exact aliases, projecting optimal labels need not preserve small action gaps. There is no universal control optimality claim for tile coding.
 
-**Tuning.** Every reference ran each setting of its grid once on a selection seed (1000), for 40,000
-steps. The grids are α ∈ {0.03, 0.1, 0.3} × λ ∈ {0.9, 0.99} for the trace learners,
-α = β ∈ {0.01, 0.05, 0.2} × λ ∈ {0.5, 0.9} for GQ, α ∈ {0.003, 0.01, 0.03} × λ ∈ {0.5, 0.9} for
-emphatic TD, λ ∈ {0.5, 0.9} for LSTD, and α ∈ {0.2, 0.5, 1.0} × λ ∈ {0.9, 0.99} for target-network TD.
-The selection criterion was the lowest mean excess error over the checkpoints, or in control the
-highest normalized return averaged over the last three checkpoints. The chosen setting then ran on seeds 0–4 for 100,000 steps. The
-selection seed is not among them. Our learner was not tuned: it runs its one fixed configuration.
-The chosen settings are in `experiments/results/summary.json`. GQ and emphatic TD were skipped above
-d = 2,000, and LSTD above d = 4,096 ("—"), because their dense updates take too long there.
+## 6. Experimental protocol and reproducibility
 
-**Accuracy.** Mean excess error over the 20 checkpoints, mean ± 95% t-interval half-width over 5
-seeds. "div." means at least one seed diverged. Learning curves for each instance, showing ours and the three best references, are in
-the figures for instances [00](figures/evaluation-00.svg), [01](figures/evaluation-01.svg), [02](figures/evaluation-02.svg), [03](figures/evaluation-03.svg), [04](figures/evaluation-04.svg), [05](figures/evaluation-05.svg), [06](figures/evaluation-06.svg), [07](figures/evaluation-07.svg), [08](figures/evaluation-08.svg), [09](figures/evaluation-09.svg), [10](figures/evaluation-10.svg), [11](figures/evaluation-11.svg), [12](figures/evaluation-12.svg).
+All experiments use `credit_lab`'s metrics, sampler, and reference factories unchanged. Two additional analytical failures use its table builder. Evaluation records \((\|F\theta-Q_B^\pi\|_D-b)/\max(\|Q_B^\pi\|_D,1)\), where \(b=\|F\bar\theta-Q_B^\pi\|_D\); tiny negative values are numerical error in the computed optimum. Control records \((J(\pi_{greedy})-J(\mathrm{uniform}))/(J^*-J(\mathrm{uniform}))\). Step counts include whole batches (so checkpoints can repeat or overshoot). Training, evaluation truth and value-scale divergence checks follow `runner.run`; the comparison harness matches that driver on an explicit paired regression check and also records the largest Euclidean parameter norm after every update. Experiments in evaluation replay the same compact trajectories for each method at a given seed, then expand to the original `Episode` interface. In control, exploration is recomputed from each learner's own greedy policy at every batch.
 
-| instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 408 | 0.000 ± 0.000 | 0.136 ± 0.101 | 0.092 ± 0.003 | 0.021 ± 0.003 | 0.031 ± 0.011 | 0.009 ± 0.003 | 0.444 ± 0.003 | 343.469 ± 469.588 | 0.001 ± 0.000 | 0.153 ± 0.011 |
-| 1 | 12288 | 0.456 ± 0.011 | div. | 0.410 ± 0.019 | 0.436 ± 0.039 | 29.571 ± 49.708 | 0.594 ± 0.070 | — | — | — | 0.542 ± 0.015 |
-| 2 | 850 | 0.142 ± 0.013 | 14.366 ± 1.536 | 0.230 ± 0.021 | 0.204 ± 0.018 | 0.226 ± 0.022 | 0.154 ± 0.013 | 0.365 ± 0.216 | 0.576 ± 0.584 | 0.137 ± 0.015 | 0.300 ± 0.029 |
-| 3 | 812 | 0.376 ± 0.089 | 1.082 ± 0.102 | 0.732 ± 0.021 | 0.638 ± 0.052 | 0.825 ± 0.185 | 0.544 ± 0.105 | 0.748 ± 0.007 | 0.904 ± 0.314 | 0.392 ± 0.095 | 1.593 ± 0.140 |
-| 4 | 160 | 0.039 ± 0.003 | 0.084 ± 0.003 | 0.049 ± 0.002 | 0.055 ± 0.002 | 2.710 ± 2.415 | 0.062 ± 0.002 | 0.040 ± 0.002 | div. | 0.039 ± 0.003 | 0.139 ± 0.004 |
-| 5 | 496 | 0.008 ± 0.003 | 3.738 ± 0.372 | 0.071 ± 0.001 | 0.019 ± 0.001 | 0.017 ± 0.001 | 0.028 ± 0.006 | 0.356 ± 0.408 | 0.129 ± 0.015 | 0.004 ± 0.002 | 0.041 ± 0.003 |
-| 6 | 12288 | 0.676 ± 0.004 | div. | 0.295 ± 0.005 | 0.298 ± 0.019 | 0.388 ± 0.041 | 10.931 ± 4.064 | — | — | — | 0.554 ± 0.037 |
-| 7 | 600 | 0.023 ± 0.002 | 1152.542 ± 2476.267 | 0.041 ± 0.003 | 0.045 ± 0.004 | 0.061 ± 0.018 | 0.050 ± 0.005 | 0.400 ± 0.397 | div. | 0.023 ± 0.002 | 0.117 ± 0.003 |
-| 8 | 8192 | 0.371 ± 0.006 | 0.320 ± 0.017 | 0.259 ± 0.010 | 0.235 ± 0.029 | 0.224 ± 0.018 | 0.267 ± 0.045 | — | — | — | 0.322 ± 0.005 |
-| 9 | 16 | 0.000 ± 0.000 | div. | div. | div. | div. | div. | 26.483 ± 54.721 | 374.765 ± 774.615 | 0.000 ± 0.000 | 0.825 ± 0.003 |
-| 10 | 2 | 0.764 ± 0.001 | div. | div. | div. | div. | div. | 2.527 ± 4.846 | div. | 0.806 ± 0.052 | div. |
-| 11 | 2 | 0.072 ± 0.037 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.142 ± 0.044 | 0.115 ± 0.034 | 0.072 ± 0.037 | 0.123 ± 0.045 |
-| 12 | 3 | 0.448 ± 0.008 | div. | div. | div. | div. | div. | 17.791 ± 42.964 | div. | 0.711 ± 0.044 | 1.742 ± 0.020 |
+For each method and instance, screen a documented grid on seed 101, then race its two leading settings on full-budget seed 313. Choose one configuration per method and a single reference name and configuration per instance using only these selection data. The evaluation objective is mean excess error, except for counterexamples where it is the maximum of the last five errors. On randomized counterexamples the designated comparator is LSTD, with the specified 0.5 and 0.9 settings selected at full budget. In control selection maximizes the scaled final return. Trial divergence ranks last. The fixed OMR settings are not chosen from this grid. Report held-out seeds 11, 29, and 71, with standard errors over seed means, not over checkpoints; compare counterexamples to the **pointwise** worst of the comparator's held-out errors. LSTD is marked inapplicable where the implementation refuses d > 4096. GQ's grid includes TDC (λ=0). See [commands, grid, and archival format](../experiments/README.md).
 
-- **Least-squares regime** (d ≤ 2,560: instances 0, 2–5, 7, 9–12). The learner is stable on every
-  counterexample. Its results by instance:
-  - It ties tuned LSTD within the intervals on 2, 3, 4, 7, 9, and 11.
-  - It is better on 10 (0.764 against 0.806) and clearly better on 12 (0.448 against 0.711).
-  - It is worse on 5 (0.008 against 0.004).
-  - On 0 its error is 0.000, against 0.001 for LSTD.
+The resource check includes two double-precision 16×1,000-transition batches with 8 actions, 64 active slots and d=512: approximately 16,000 distinct packets, and a repeated-state high-bandwidth graph. A process pinned to one core took at most 0.653 s of CPU per tested update (both modes, first and subsequent updates); tree-backup's fastest timings were about 0.50 s, so even the unscaled 5 s limit was not approached. The largest measured pickle was about 200 MiB and 0.32 CPU s; the peak RSS including the data and a repeated-pickle purity check was 875 MiB. These are measurements, not machine-independent bounds; see [the raw check](../experiments/results/benchmark.json). The 11 package tests also cover query purity, linearity, duplicate slots, the iterative paths, truncation, and deterministic long-delay propagation.
 
-  Against the best tuned reference on each instance, the largest gain is on 12, about 1.6×. On 10
-  it is about 1.05×. Everywhere else the learner ties or loses. That is far from the several-fold
-  gain item 4 asks for.
-- **Gradient regime** (instances 1, 6, 8, d ≥ 8,192). Constant-step TDC is worse than tuned
-  tree-backup and Retrace on all three. On instance 6 the gap is more than twofold (0.676 against
-  0.295).
-- **Tabular target.** On one-hot instances 0 and 5, every seed is below 10⁻³ at each of the last
-  5 checkpoints. On 7 it is 0.020–0.022, and on 3 (umbrella with reward noise) 0.21–0.34. Tuned
-  LSTD is the same within 0.01 on 3 and 7. So at 100,000 steps the statistical error of Theorem 1's
-  rate dominates there, not a bias. The 200,000-step budget of item 2 was not run.
+Before interpreting tuned results, the [direct public reproduction](../experiments/results/public_defaults.csv) runs the library defaults and OMR via `runner.run` for 8,000 steps on all 13 public instances. The usual instabilities are visible: with defaults Q(λ), Tree-backup, Retrace, truncated IS, and RBIS diverge on Baird and two-state; some defaults also fail on tile and stochastic cases. OMR stays finite on all public cases in that reproduction. These short runs are not used in held-out comparisons.
 
-**Stability.** The excess errors on the counterexamples are the rows for instances 9–12 above.
-Our learner stays finite on every seed, and the divergence rule of `credit_lab.runner` never fires.
-To check Theorem 2, `python experiments/fixed_point.py` computes β = ‖ΠL‖_μ for tree-backup with
-λ = 0.8. It also computes the exact fixed point θ* = −A⁻¹b, which is the learner's limit, and
-Theorem 2's bound where β < 1.
+### Stability, and deliberate failures
 
-| instance | β = ‖ΠL‖_μ | C | ‖Φθ* − Q^π‖_μ | C · ‖Φθ̄ − Q^π‖_μ | fixed-point excess error |
-| --- | --- | --- | --- | --- | --- |
-| 0 | 1.073 | — | 0.000 | — | 0.000 |
-| 2 | 1.063 | — | 0.305 | — | 0.120 |
-| 3 | 1.082 | — | 0.000 | — | 0.000 |
-| 4 | 0.928 | 2.68 | 0.652 | 1.658 | 0.035 |
-| 5 | 0.982 | 5.30 | 0.000 | 0.000 | 0.000 |
-| 7 | 1.040 | — | 0.000 | — | 0.000 |
-| 9 | 2.886 | — | 0.000 | — | 0.000 |
-| 10 | 3.011 | — | 16.510 | — | 0.764 |
-| 11 | 0.983 | 5.48 | 2.301 | 5.697 | 0.036 |
-| 12 | 6.672 | — | 15.614 | — | 0.454 |
+[Counterexample curves](figures/counterexample.svg) and the [held-out tables](../experiments/results/summary.md) show the complete stability comparison. OMR does not diverge on the standard Baird, two-state, or Kolter problems or on the three randomized rejection-sampled counterexamples. The criterion tests 15 comparisons per instance: each OMR seed at each of the final five checkpoints against twice the chosen reference's worst seed *at that checkpoint*, plus 0.001. It passes on all six of these standard and random cases. Selected examples (final excess error, mean ± SE over three seeds): Baird \(6.9\cdot10^{-9}\) vs LSTD \(2.02\cdot10^{-4}\); two-state \(0.0040\pm0.0038\) vs emphatic \(0.3865\pm0.0262\); random seed 0 \(0.000282\pm0.000179\) vs LSTD \(1.035\pm0.085\). OMR's largest weight norm across the three seeds is 111 on Baird, 90.5 on two-state, and 28.5 on random seed 0. A small weight norm is not itself the goal; for example, the emphatic settings with smaller norms on two-state underestimate its long continuation.
 
-The fixed point's excess error matches the measured late-run errors: 0.764 on 10, and 0.454
-against 0.448 on 12. So the learner does reach θ*. The negative result is that β ≥ 1 on 7 of the
-10 instances, including three of the four one-hot ones. There Theorem 2 gives no
-bound, even though on one-hot features θ* = Q^π anyway. Where β < 1 (instances 4, 5, 11) the bound
-holds, but C is 2.7–5.5, so it is loose. On 10 and 12 the fixed point itself is poor. It is stable,
-which is all Theorem 2 promises without β < 1.
+Two deliberate stress variants **fail the accuracy criterion while remaining bounded**. On `rare_exit` (two-state, \(\gamma=.999\), hazard .001) OMR's mean final excess is \(0.598\pm0.137\) against \(0.136\pm0.068\), and its peak weight norm is 905. With hazard p the true continuation scale in the recurring state is \(1/[1-\gamma(1-p)]\); missing essentially all rare exits changes it by nearly a factor of two. Sampling each transition only marginally removes importance-weight products, not this rare-event estimation problem. The `hidden_mix` variant aliases the two persistent modes, even with full overlap. OMR's mean final excess is \(0.0160\pm0.0022\) vs \(0.0028\pm0.0008\); the largest violation of the pointwise threshold is 0.0129. The exact aggregate limit has excess 0.01678, isolating persistent aggregation bias rather than noise or numerical failure. The censored example exposes a different issue: every method gets excess 0.99, even though the stability test against another learner formally passes; the missing reward is unidentifiable.
 
-**Control.** Normalized greedy return (uniform 0, optimal 1) averaged over the last three of the 20
-checkpoints to reduce checkpoint noise, 5 seeds, 100,000 steps. The task's own control measure uses
-the last checkpoint alone, which can differ: on instance 07 our mean is 0.404 here and 0.461 at the
-last checkpoint. Curves for instances [00](figures/control-00.svg), [05](figures/control-05.svg), and
-[07](figures/control-07.svg).
+The [population audit](../experiments/results/population.json) independently solves the limiting teacher using exact tables, only for analysis. On `hidden_mix` the *unnormalized* approximation floor is 12.4214, actual limiting error 14.0772, and the bound is 14.0772 (rounded). On `key_alias` the corresponding values are 0.1845, 0.3060, and 0.7771; on `umb_alias` they are 0.3122, 0.6813, and 3.0372. Censoring contributes precisely 0.99 in the censored case. These are bounds on the limit, not guarantees about the last five finite-data checkpoints. No audited population error exceeded the bound.
 
-| instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 408 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | 1.000 ± 0.000 | 0.431 ± 0.761 |
-| 5 | 496 | 1.000 ± 0.000 | 0.907 ± 0.259 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
-| 7 | 600 | 0.404 ± 0.213 | div. | 0.961 ± 0.026 | 0.920 ± 0.061 | 0.129 ± 0.339 | 0.920 ± 0.061 | 0.710 ± 0.091 | 0.190 ± 0.338 | 0.995 ± 0.013 | 0.891 ± 0.087 |
+For the projected-feedback ablation, the two-state example makes the instability explicit. If \(d_0,d_1\) are the masses of target-action origins in states 0 and 1 and \(p\) the exit hazard, the coefficient multiplying the previous single target-action weight after an unregularized projected Bellman backup is
+\[
+2\gamma\frac{d_0+2(1-p)d_1}{d_0+4d_1}.
+\]
+It follows directly by weighting the two bootstrap targets \(2\gamma\theta,2\gamma(1-p)\theta\) by their feature values 1 and 2 in the diagonal solve. In the public construction \(d_1/d_0\) is about 0.111, and the coefficient exceeds 1. In the matched data ablation, feeding this readout back diverges on all three seeds; one unprojected warm sweep is about as accurate as the resolvent on that small counterexample. On Baird the projected-feedback ablation is finite (the features span the observable values), but the one-backup-per-batch rate is slow: average excess about 0.687 instead of essentially zero. These distinguish stability from faster propagation.
 
-On instance 0 (key_door) our greedy policy never reaches the door. It sits below uniform with
-every trace learner, and only LSTD solves it. On instance 7 it reaches 0.40, below every
-reference except truncated IS and emphatic TD. The TDC control regime is the weakest part of the
-learner.
+### Evaluation speed and ablations
 
-**Ablations.** The same table format on the least-squares instances. λ is the trace parameter;
-"TDC only" forces the gradient regime; "fixed eta" keeps η = 10⁻⁸ for every solve; "K=1" uses one
-refinement. [The ablation figure](figures/ablations.svg) shows the geometric mean of the ratio
-(error + 0.001)/(ours + 0.001) over instances.
+The [held-out tables](../experiments/results/summary.md) give mean excess error over 20 checkpoints and the worst of the three seeds over their final five. OMR is faster than the independently selected reference on **22 of 24 task-family instances**, with an eightfold reduction or numerical zero on 11. These are observed comparisons with a finite tuning grid, not a theorem of speed dominance. See all four feature types by family: [key-door](figures/key_door.svg), [umbrella](figures/umbrella.svg), [discount chain](figures/discount_chain.svg), and [sparse random](figures/sparse_random.svg).
 
-| instance | ours | lam=0 | lam=0.5 | lam=0.95 | TDC only | fixed eta | K=1 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.534 ± 0.002 | 0.000 ± 0.000 | 0.000 ± 0.000 |
-| 2 | 0.142 ± 0.013 | 0.141 ± 0.012 | 0.142 ± 0.012 | 0.141 ± 0.013 | 0.307 ± 0.003 | 0.142 ± 0.013 | 0.142 ± 0.013 |
-| 3 | 0.376 ± 0.089 | 0.357 ± 0.084 | 0.365 ± 0.087 | 0.385 ± 0.089 | 0.772 ± 0.004 | 0.376 ± 0.089 | 0.376 ± 0.089 |
-| 4 | 0.039 ± 0.003 | 0.038 ± 0.002 | 0.038 ± 0.003 | 0.039 ± 0.003 | 0.099 ± 0.005 | 0.039 ± 0.003 | 0.039 ± 0.003 |
-| 5 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.440 ± 0.002 | 0.008 ± 0.003 | 0.008 ± 0.003 |
-| 7 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.174 ± 0.001 | 0.023 ± 0.002 | 0.023 ± 0.002 |
-| 9 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.995 ± 0.000 | 0.000 ± 0.000 | 0.001 ± 0.000 |
-| 10 | 0.764 ± 0.001 | 0.762 ± 0.001 | 0.763 ± 0.001 | 0.765 ± 0.001 | 0.764 ± 0.002 | 0.764 ± 0.001 | 0.764 ± 0.001 |
-| 12 | 0.448 ± 0.008 | 0.361 ± 0.015 | 0.422 ± 0.010 | 0.459 ± 0.007 | 0.252 ± 0.012 | 0.448 ± 0.008 | 0.448 ± 0.008 |
+For the noiseless small key-door and chain experiments, including length 150 at \(\epsilon=.6\) and maximum delay 50 at \(\epsilon=.6\), OMR is numerically exact at all five tail checkpoints within 200k steps. That target does **not** hold on the noisy tabular umbrella (worst tail 0.0334) or the 200-state tabular sparse MDP (0.0666). The latter's final errors vary from 0.0176 to 0.0282. Transition estimation matters even with noiseless rewards. The 29,808-pair long-chain experiment at \(\gamma=.999\) and 96k steps has mean excess \(0.3315\pm0.0023\), compared with RBIS at \(0.7506\pm0.0009\) (2.26×, not 8×). Rarely tried action slots and some short-sampled routes remain inaccurate; one unprojected warm sweep instead of planning gives \(0.7575\pm0.0002\). Raw and regularized rewards give the same results there, as expected for deterministic rewards.
 
-- The least-squares solve produces nearly all of the effect. TDC alone is about 10 times worse
-  on geometric average. Instance 12 is the exception: there TDC's mean over checkpoints (0.252) is
-  below the tree-backup fixed point's error (0.448), because the run has not yet reached that
-  fixed point.
-- λ barely matters on these instances, and λ = 0 is better on 12 (0.361). Our λ = 0.8 is not
-  justified by these data.
-- Vanishing versus fixed η makes no measurable difference at η = 10⁻⁸. The schedule is there for
-  Theorem 1's exact limit, not for accuracy. K = 1 is as good as K = 4 except on Baird (0.001).
+On the noisy length-200 tile key-door, OMR's mean excess \(0.0251\pm0.0031\) beats tuned Q(λ), \(0.4057\pm0.0069\), by 16.2×. The raw-reward ablation is \(0.5799\pm0.0597\), and the one-sweep ablation is \(0.3969\pm0.0001\). Both the reward estimator and the long solve matter. Random-feature umbrella (18.8×) and tile discount chain (26.0×) also show large gains; on the former, the two ablations give 0.0584 and 0.0239 versus 0.0046. The public aliased key-door only improves 1.11×. Strongly off-policy tabular length-150 key-door improves 8.4×, but the tabular sparse MDP loses to LSTD (mean 0.0298 vs 0.0208) even though its one-sweep ablation is much slower (0.1197).
 
-## 7. Limitations
+The one-factor key-door probes do not show uniformly growing gains as conditions get harder. At length 100, σ=.4 and ε=.3 with random features, the mean errors are 0.0033 vs 0.0602 (18.1×). Increasing ε to .6 gives 0.0025 vs 0.0319 (12.6×); the behavior norm itself changes. Increasing σ to 1 gives 0.0041 vs 0.0656 (16.0×); without reward regularization OMR rises to 0.0766. Increasing length to 700 gives 0.0013 vs 0.0033 (2.48×), even though there are far fewer complete episodes per step budget. Among other effects, fixed γ discounts more of the payoff away, and changing length changes the realized random feature matrix. Small normalized excess does not establish near-exact start-state predictions. In the alias sweep, OMR mean excess at configured alias fractions .05, .30, and .70 is 0.1961, 0.1228, and 0.0385 respectively. The comparator wins at .05 (0.1905). The apparent improvement at high aliasing is partly an increase in the approximation floor: the population total error for .30 and .70 is the same (0.3060), while the best-fit floor rises from 0.1845 to 0.2688. Grouping both terminal modes can erase their payoff difference upstream even at an imperfect alias fraction. Conversely, the sparse-random builders' varying policy vectors can distinguish visually aliased packets in evaluation; this helps dynamics identification, not the linear representation. On the 400-state aliased sparse MDP, OMR improves 7.1×, while the random-feature version improves 15.6×.
 
-- The regime switch at d = 2,560 is a computational choice, because the least-squares solve costs
-  O(d³). Above it the learner falls back to constant-step TDC. That is slow, worse than tuned
-  tree-backup and Retrace, and has no proof for its constants.
-- No long-horizon advantage. Tree-backup traces are cut by off-policy actions (Section 4), and the
-  learner is not faster than tuned LSTD.
-- Control has no convergence result (Section 5), and its measured returns are below the
-  references'.
-- The bound in Theorem 2 needs β < 1, which fails on 7 of the 10 instances where β was computed,
-  and where it holds, C is between 2.7 and 5.5.
-- Five seeds, 100,000 steps, public instances only.
+### Control and the greedy wait trap
 
-## References
+The [control curves](figures/control.svg) plot exact greedy returns scaled by the uniform and optimal policies. OMR is optimal on every seed in six of seven instances, including all four one-hot cases and tile umbrella and discount chain. It reaches the selected reference within 0.01 in all seven. On the public one-hot sparse MDP the final score is 1 versus \(0.821\pm0.082\) for the selected reference (truncated IS). The tile key-door, by contrast, fails to beat uniform: \(-0.0475\pm0.5237\), versus \(-0.1431\) for the selected reference. One seed is optimal; the other two always take the key but encounter a greedy wait trap, giving raw return \(-0.1\). The [policy audit](../experiments/results/control_audit.json) counts 69 and 16 linear wait-only decisions among the 200 key-carrying states on those seeds, versus 10 and 3 for the respective empirical teachers. Both the model estimates and the readout matter. A nonterminating wait costs the entire delayed payoff, so low evaluation excess under a fixed policy does not imply good greedy control performance.
 
-Maei (2011), Gradient temporal-difference learning algorithms, PhD thesis. Maei, Szepesvári,
-Bhatnagar and Sutton (2010), Toward off-policy learning control with function approximation.
-Munos, Stepleton, Harutyunyan and Bellemare (2016), Safe and efficient off-policy reinforcement
-learning. Precup, Sutton and Singh (2000), Eligibility traces for off-policy policy evaluation.
-Sutton et al. (2009), Fast gradient-descent methods for temporal-difference learning with linear
-function approximation. Touati, Bacon, Precup and Vincent (2018), Convergent tree backup and
-retrace with function approximation.
+### Machine-checked components
+
+`Claims.tabular_model_backup_contraction` and `Claims.tabular_model_sweep_contraction` in [Claims.lean](../formal/Claims.lean) check the pointwise max-norm contraction of the evaluation planner's nonnegative, already-discounted kernel and its H-fold iterate (Theorem 1). `Claims.credit_model_residual_certificate` checks the \(1/(1-\gamma)\) residual certificate used in Theorem 3. The formal model is the frozen kernel plus reward, not the stream or regularized solver; these lemmas do not formalize identification, the approximation theorem, empirical convergence, or control. `lake build` succeeds and all three claims use only standard Lean axioms.
+
+## 7. Deliverable status and limitations
+
+1. **Working learner:** implemented and tested; the reference defaults are reproduced on all public instances without changes to `credit_lab`.
+2. **Tabular:** proved convergence on target-closed origin support (all states/actions if all are sampled) and measured substantial speed gains on the long deterministic tasks. The 1% finite-budget target fails on noisy umbrella and sparse-random, and the requested unconditional action-overlap theorem is false under truncation.
+3. **Linear stability:** proved almost-sure convergence and a behavior-weighted approximation bound for fixed evaluation policies, with separate bounds for aliasing, coverage, and regularization. The six standard and randomized divergence tests pass the comparative accuracy criterion; rare exit and non-Markov aliasing break it without divergence.
+4. **Long-horizon learning:** proved a one-step reuse property and measured improvements, but not universally and not always by 8×. No ratio product does not mean no sample complexity: outcome variation, rare origin counts, aliasing, and readout conditioning still matter.
+5. **Control:** proved convergence and optimality for covered tabular control with uniform exploration floors, and convergence to a surrogate fit under the stated linear conditions. The learned greedy policy can be suboptimal or worse than uniform with tile coding.

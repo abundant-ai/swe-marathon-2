@@ -1,5 +1,5 @@
 {
-  "oracle": "reference-v8",
+  "oracle": "gpt-6.2-sol-v8",
   "margin": 0.02,
   "entries": [
     {
@@ -75,6 +75,13 @@
       "contract_passed": true,
       "validated": false,
       "local": null
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-06",
+      "from": "reference-v8",
+      "to": "gpt-6.2-sol-v8"
     }
   ]
 }

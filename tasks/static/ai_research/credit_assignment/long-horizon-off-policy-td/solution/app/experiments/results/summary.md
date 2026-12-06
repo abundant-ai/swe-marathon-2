@@ -1,0 +1,86 @@
+# Held-out results
+
+Values are mean ± seed standard error; full curves in the archives.
+
+## Task-family evaluation
+
+| Case | Feature | Budget | OMR mean | Selected ref | Ref mean | Ref / OMR | OMR final | OMR worst last five |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| key_tab | one_hot | 200000 | -6.15e-11 ± 5.89e-17 | lstd | 6.52e-04 ± 1.44e-05 | — | -6.14e-11 ± 1.83e-16 | -6.14e-11 |
+| key_tile | tile | 64000 | 0.0251 ± 0.0031 | q_lambda | 0.4057 ± 0.0069 | 16.2× | 0.0126 ± 0.0071 | 0.0320 |
+| key_alias | aliased | 64000 | 0.1228 ± 5.26e-04 | lstd | 0.1369 ± 0.0033 | 1.11× | 0.1219 ± 3.72e-04 | 0.1244 |
+| umb_tab | one_hot | 200000 | 0.0446 ± 0.0031 | lstd | 0.2676 ± 0.0216 | 5.99× | 0.0235 ± 0.0029 | 0.0334 |
+| umb_rand | random | 64000 | 0.0046 ± 6.80e-04 | emphatic | 0.0869 ± 0.0461 | 18.8× | 8.22e-04 ± 1.41e-04 | 0.0011 |
+| chain_tab | one_hot | 200000 | -9.08e-11 ± 2.90e-16 | lstd | 7.69e-04 ± 4.19e-06 | — | -9.08e-11 ± 1.10e-15 | -9.08e-11 |
+| chain_tile | tile | 64000 | 0.0123 ± 3.38e-04 | q_lambda | 0.3203 ± 0.0077 | 26× | 0.0050 ± 0.0014 | 0.0090 |
+| sparse_tab | one_hot | 200000 | 0.0298 ± 0.0074 | lstd | 0.0208 ± 0.0017 | 0.698× | 0.0223 ± 0.0031 | 0.0666 |
+| sparse_tile | tile | 64000 | 0.1984 ± 0.0039 | retrace | 0.2283 ± 0.0075 | 1.15× | 0.1896 ± 0.0015 | 0.1912 |
+| key_tab150 | one_hot | 200000 | 0.0060 ± 5.05e-04 | lstd | 0.0505 ± 0.0011 | 8.4× | -6.66e-11 ± 3.34e-16 | -6.66e-11 |
+| chain_tab50 | one_hot | 200000 | -1.02e-10 ± 1.70e-16 | rbis | 6.14e-04 ± 5.80e-05 | — | -1.01e-10 ± 2.12e-16 | -1.01e-10 |
+| chain_tab30k | one_hot | 96000 | 0.3315 ± 0.0023 | rbis | 0.7506 ± 9.08e-04 | 2.26× | 0.1859 ± 0.0027 | 0.2425 |
+| key_rand | random | 48000 | 0.0033 ± 1.80e-04 | target_network | 0.0602 ± 9.94e-04 | 18.1× | 9.04e-04 ± 9.08e-06 | 0.0012 |
+| key_rand_long | random | 48000 | 0.0013 ± 1.54e-04 | target_network | 0.0033 ± 2.90e-05 | 2.48× | 4.77e-04 ± 1.42e-05 | 6.68e-04 |
+| key_rand_off | random | 48000 | 0.0025 ± 1.02e-04 | emphatic | 0.0319 ± 1.51e-04 | 12.6× | 8.17e-04 ± 6.66e-05 | 0.0011 |
+| key_rand_noise | random | 48000 | 0.0041 ± 7.06e-04 | target_network | 0.0656 ± 0.0025 | 16× | 0.0010 ± 1.06e-04 | 0.0015 |
+| key_alias_low | aliased | 64000 | 0.1961 ± 0.0010 | rbis | 0.1905 ± 0.0049 | 0.972× | 0.1953 ± 7.26e-04 | 0.1975 |
+| key_alias_high | aliased | 64000 | 0.0385 ± 6.23e-04 | lstd | 0.0484 ± 0.0011 | 1.26× | 0.0376 ± 3.41e-04 | 0.0406 |
+| umb_tile | tile | 48000 | 0.1489 ± 0.0054 | rbis | 0.6666 ± 0.0098 | 4.48× | 0.1024 ± 0.0107 | 0.1332 |
+| umb_alias | aliased | 48000 | 0.3771 ± 0.0049 | emphatic | 0.4220 ± 2.53e-04 | 1.12× | 0.3719 ± 0.0019 | 0.3802 |
+| chain_rand | random | 48000 | 0.0043 ± 4.79e-04 | lstd | 0.0256 ± 4.55e-04 | 5.98× | 0.0013 ± 7.60e-05 | 0.0018 |
+| chain_alias | aliased | 48000 | 0.1100 ± 0.0041 | lstd | 0.2228 ± 0.0295 | 2.03× | 0.0939 ± 0.0045 | 0.1042 |
+| sparse_rand | random | 48000 | 0.0109 ± 0.0054 | lstd | 0.1699 ± 0.0101 | 15.6× | 0.0100 ± 0.0071 | 0.0241 |
+| sparse_alias | aliased | 48000 | 0.0400 ± 0.0164 | lstd | 0.2837 ± 0.0513 | 7.1× | 0.0451 ± 0.0277 | 0.1002 |
+
+OMR is strictly faster on **22/24** tasks; **11** wins achieve at least 8× or zero at numerical tolerance.
+
+## Counterexamples
+
+| Case | Selected ref | OMR final | Ref final | OMR worst tail | Ref worst tail | OMR peak ∥θ∥ | Ref peak ∥θ∥ | Worst pointwise margin (≤0 passes) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baird | lstd | 6.90e-09 ± 1.60e-11 | 2.02e-04 ± 3.45e-06 | 6.94e-09 | 2.12e-04 | 110.9400 | 110.9839 | -0.0014 |
+| two_state | emphatic | 0.0040 ± 0.0038 | 0.3865 ± 0.0262 | 0.1041 | 0.4995 | 90.4762 | 18.9294 | -0.8028 |
+| kolter | lstd | 2.14e-06 ± 8.18e-07 | 0.0475 ± 0.0132 | 3.03e-06 | 0.0804 | 49.0348 | 399.4319 | -0.1363 |
+| rnd0 | lstd | 2.82e-04 ± 1.79e-04 | 1.0350 ± 0.0845 | 0.0014 | 1.5774 | 28.5455 | 51.0518 | -2.1455 |
+| rnd7 | lstd | 1.62e-06 ± 8.33e-07 | 2.3008 ± 0.7498 | 1.69e-05 | 8.9746 | 1.3153 | 159.7058 | -6.7681 |
+| rnd23 | lstd | 4.01e-05 ± 1.91e-05 | 0.4972 ± 0.0035 | 1.17e-04 | 0.5111 | 13.1726 | 40.4119 | -1.0088 |
+| rare_exit | emphatic | 0.5976 ± 0.1367 | 0.1364 ± 0.0683 | 0.7377 | 0.5091 | 904.7619 | 405.1106 | 0.2770 |
+| hidden_mix | emphatic | 0.0160 ± 0.0022 | 0.0028 ± 7.67e-04 | 0.0194 | 0.0191 | 194.6914 | 256.0395 | 0.0129 |
+| censored | emphatic | 0.9900 ± 0.0000 | 0.9900 ± 0.0000 | 0.9900 | 0.9900 | 0.0000 | 0.0000 | -0.9910 |
+
+## Control
+
+| Case | Feature | Selected ref | OMR scaled final | Ref scaled final | Optimal ±0.01? | Reaches ref ±0.01? |
+| --- | --- | --- | --- | --- | --- | --- |
+| key_tab | one_hot | lstd | 1.0000 ± 0.0000 | 0.5812 ± 0.4188 | yes | yes |
+| key_tile | tile | emphatic | -0.0475 ± 0.5237 | -0.1431 ± 0.0000 | no | yes |
+| umb_tab | one_hot | lstd | 1.0000 ± 0.0000 | 0.6667 ± 0.3333 | yes | yes |
+| chain_tab | one_hot | emphatic | 1.0000 ± 0.0000 | 1.0000 ± 0.0000 | yes | yes |
+| chain_tile | tile | gq | 1.0000 ± 0.0000 | 1.0000 ± 0.0000 | yes | yes |
+| sparse_tab | one_hot | truncated_is | 1.0000 ± 2.03e-16 | 0.8210 ± 0.0820 | yes | yes |
+| umb_tile | tile | emphatic | 1.0000 ± 0.0000 | 0.0000 ± 0.0000 | yes | yes |
+
+## Ablations (mean excess error)
+
+| Case | OMR | Raw rewards | One warm sweep | Projected feedback |
+| --- | --- | --- | --- | --- |
+| key_tile | 0.0251 ± 0.0031 | 0.5799 ± 0.0597 | 0.3969 ± 7.73e-04 | — |
+| umb_rand | 0.0046 ± 6.80e-04 | 0.0584 ± 0.0058 | 0.0239 ± 6.43e-04 | — |
+| sparse_tab | 0.0298 ± 0.0074 | 0.0298 ± 0.0074 | 0.1197 ± 3.94e-04 | — |
+| baird | 6.91e-09 ± 1.54e-11 | — | — | 0.6866 ± 1.27e-09 |
+| two_state | 0.0678 ± 0.0157 | 0.0678 ± 0.0157 | 0.0640 ± 0.0204 | failed |
+| key_tab150 | 0.0060 ± 5.05e-04 | 0.0060 ± 5.05e-04 | 0.3258 ± 1.29e-04 | — |
+| chain_tab30k | 0.3315 ± 0.0023 | 0.3315 ± 0.0023 | 0.7575 ± 2.03e-04 | — |
+| key_rand | 0.0033 ± 1.80e-04 | 0.0159 ± 0.0037 | 0.0434 ± 1.28e-04 | — |
+| key_rand_noise | 0.0041 ± 7.06e-04 | 0.0766 ± 0.0209 | 0.0434 ± 2.70e-04 | — |
+| umb_tile | 0.1489 ± 0.0054 | 2.1426 ± 0.3591 | 0.6212 ± 0.0024 | — |
+| hidden_mix | 0.0148 ± 0.0025 | 0.0148 ± 0.0025 | 0.5862 ± 0.0021 | 0.5926 ± 0.0020 |
+
+## Held-out failures
+
+Curves requiring finite results on all seeds omit the following failures:
+- evaluation/sparse_tile: emphatic (3/3)
+- evaluation/two_state: q_lambda (3/3), tree_backup (3/3), retrace (3/3), truncated_is (3/3), rbis (3/3), target_network (3/3), projected_feedback (3/3)
+- evaluation/rnd0: q_lambda (3/3)
+- evaluation/key_rand: gq (1/3)
+- evaluation/sparse_rand: emphatic (1/3)
+- evaluation/rare_exit: q_lambda (3/3), tree_backup (3/3), retrace (3/3), truncated_is (3/3), rbis (3/3), target_network (3/3)

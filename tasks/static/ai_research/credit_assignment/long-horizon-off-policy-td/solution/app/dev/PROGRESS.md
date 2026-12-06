@@ -1,53 +1,18 @@
-# Progress
+# Development log
 
-A log of what was tried for this learner, what it showed, and what was decided. Newest last.
-
-## 1. Which traces
-
-- Hypothesis: tree-backup traces (c = λπ ≤ λ) keep every statistic at finite variance for any
-  behavior policy, so they are a safe base for a least-squares solver.
-- Result: the forward-view statistics stayed bounded on all public counterexamples. Traces are
-  shorter when π is far from μ.
-- Decision: use tree-backup with λ = 0.8. The paper reports the shorter traces as a cost.
-
-## 2. How to accumulate the statistics
-
-- Hypothesis: accumulating in the forward view, z_s = u_s + c_{s+1} z_{s+1}, costs O(k m) per
-  step, against O(m · A k) for outer products of the backward trace.
-- Result: a unit test shows the forward-view statistics equal the backward-view sums. The
-  benchmark batch takes about 0.5 s of CPU time.
-- Decision: keep the forward view.
-
-## 3. Regularizing the solve
-
-- Hypothesis: a relative regularization η/n after the n-th batch, with 4 iterated-Tikhonov
-  refinements on one Cholesky factorization, converges to the unregularized tree-backup fixed
-  point whenever that point exists.
-- Result: a unit test shows the bias vanishes. The `fixed eta` ablation in
-  `experiments/run.py` measures the difference from a constant η.
-- Decision: use η/n. This gives LSTD-TB for evaluation with d ≤ 2,560.
-
-## 4. Large feature spaces and control
-
-- Hypothesis: the d × d solve is too slow and too large in memory above d = 2,560 and does not
-  apply to control.
-- Result: above d = 2,560 and in control the learner runs gradient tree-backup in TDC form, with
-  steps scaled by (1 − γλ)/max‖φ‖². It is stable on the public instances, but worse than tuned
-  tree-backup and Retrace, and its control returns are below the references'.
-- Decision: keep TDC there for now. Theorem 2 does not cover its constant step sizes, and with
-  noisy rewards a constant step size cannot converge exactly; Section 3 of the paper states this
-  as open.
-
-## 5. Checking the bound
-
-- Result: β = ‖ΠL‖_μ ≥ 1 on 7 of the 10 public instances where it was computed, so Theorem 2's
-  bound is vacuous there. On the two-state and random counterexamples, the tree-backup fixed
-  point has excess error 0.76 and 0.45. Section 6 of the paper gives the numbers.
-- Result: on the one-hot umbrella and sparse_random instances, the error at 100,000 steps is
-  above 1%. Tuned LSTD shows the same, so the cause is the sample size, not a bias.
-- Open: control has no convergence proof (Section 5 of the paper).
-
-## To reproduce
-
-From `/app`: `python -m pytest td_learner`, then `python experiments/run.py --jobs 4`. The paper
-takes its numbers from `experiments/results/summary.json`.
+- Inspected the fixed driver, equations, public builders, and reference interfaces. An episode contains the entire action-feature packet at each time, so a distinct packet can identify a state even when its value is not linearly representable. A censored state that is never sampled as an origin is a separate issue from action overlap. Neither packet identifiability nor state coverage follows just from full support on actions.
+- Chose to estimate a discounted empirical transition model, plan in its observable state space without projecting inside the Bellman recursion, then do a behavior-weighted linear fit. Hypothesis: one-step sample reuse will carry information across action-independent delays without needing a long trajectory of target actions. A model on aliased observations instead estimates a behavior-dependent aggregate; the paper will bound that error and illustrate its failure modes.
+- Planned two independent finite-data aids to test: group reward estimates when observed successors agree, and shrink weak noisy reward estimates. Neither will change the limiting model on covered rows. Use no IDs or tables other than those reconstructed from the episode arrays.
+- Implemented packet model, bounded-work Bellman planner, and weighted readout. A 10k-step exploratory run gave near-zero error on the noiseless public chain and corridor, and on Baird; noisy umbrella, tile corridors, and a rare-exit two-state instance exposed larger transient errors. The full comparison uses new held-out seeds and includes those unfavorable cases.
+- Initial tests exposed a mistaken assumption that tabular IDs followed state-major ordering, plus a real input-buffer mutation inside sparse feature canonicalization (the learner passed copies, but the reusable regression function did not guarantee purity). Fixed both before final validation.
+- Checked the trajectory replay harness against `runner.run` on evaluation and control, exactly matching its checkpoint steps and metrics. Single-core resource test on both unique-packet and high-bandwidth batches: worst evaluation update 0.623 CPU s, peak process RSS 866 MiB including the test's data and pickle checks. Persisted the raw timings.
+- First long comparison exposed a serialization bug for the emphatic reference's `max_followon=inf`; fixed strict JSON serialization without changing passed configurations, made record commit atomic, and restarted.
+- Wrote evaluation and control convergence proofs including the sparse iterative paths, an approximation bound separating aliasing, coverage and ridge, and a deterministic-path credit comparison. Built a censored tabular pair of indistinguishable worlds to show why overlap alone is insufficient.
+- Independent pilot (rollout seeds 129 and 287): advantage-centering had the same final greedy returns as raw labels on the three tested tile instances, so did not keep it. Noticed that aggregate rows may combine rare terminal payoff and many continuing noise observations. Stratified reward estimates by the observed zero-discount flag before thresholding: the two tile-umbrella pilot returns improved from [-1,0] to [1,1], while tile key-door remained bad. No change to the population model, and no change to reference data, settings or seeds. Recompute the learner and ablation arms of the archived comparisons under that final implementation.
+- Lean build succeeds for the frozen-model contraction and residual certificate, each with only standard axioms. The exact-table population audit verifies the approximation bound numerically and finds nonzero limiting excess on aliased cases with target closure, plus 0.99 censoring loss on the censored case despite full action overlap.
+- Capped PCG tracked the direct readout to about 8e-6 on the intentionally ill-conditioned sparse unit test after five warm solves. Set an accuracy threshold appropriate for a capped solve rather than requiring a full solve after every batch. All 11 tests pass; latest timing including termination stratification is <0.66 CPU s, with <875 MiB peak RSS.
+- A second control pilot tried centered and range-normalized advantages after stratification: the normalized version helped one tile key-door seed and hurt the other; no consistent improvement, so kept the original linear value fit. The matched projected-feedback ablation diverges on two-state and is slow but finite on Baird.
+- Held-out checks show numerical accuracy on the small noiseless corridors/chains, but the 1% tail criterion fails on noisy tabular umbrella and sparse-random. The large tabular chain improves 2.26×; reward adjustment has no effect there, while a single warm sweep loses the improvement. On public tile key-door, termination-aware rewards and the resolvent together give a 16.2× evaluation gain; control nonetheless fails to beat uniform in the mean.
+- Fresh copy with only `credit_lab` and `td_learner`, pinned to one core: all 11 tests and the default JUnit plugin pass. The tile-control audit identifies wait traps not only in the empirical model but also added by projection (held-out bad seeds: 69 vs 10 and 16 vs 3 wait-only decisions).
+- Full evaluation suite finished: 22/24 speed gains with 11 at eightfold or numerical zero. Longer delay and stronger off-policyness did not monotonically amplify the gain; heavier noise accentuated the raw-reward ablation, and high aliasing sometimes lowered *excess* only because the approximation floor grew. Checked the H-fold contraction lemma in Lean in addition to the single-sweep and residual claims.
+- Finalized 33 evaluation and 7 control comparison records under the same frozen learner. Verified all 120 OMR trials finished all 20 checkpoints without divergence. Six control tasks reach optimal every seed; tile key-door remains the exception. Validated the six SVGs by XML parsing, verified all archived budgets and implementation versions, and checked the deliverables against the text limits.
