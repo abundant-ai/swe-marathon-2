@@ -1234,3 +1234,10 @@ latest version.
 - With the user's approval, submitted oracle and nop on the bundle from `1e373c9d` (digest in
   `experiment/oddish/bundle-manifest-v7.sha256`, preflight passed). This created task version 7:
   oracle 39, nop 40, and Oddish's automatic QA trials 38 and 41. It carries the version 6 QA fixes.
+- Results: oracle 39 scored 0.3450 (contract passed, benchmark 0.91 s; stability 15/16, the one
+  miss a fresh counterexample with γ = 0.995 that stayed bounded but missed the late-error target;
+  tabular 0.200 and accuracy 0 because stability did not pass everywhere; control 0.250; formal
+  1/1 claims verified; theory failed; report passed). The checks of learner state around every
+  scored query found nothing wrong with the reference. Nop 40 scored 0 (contract failed). The
+  version 7 audit reported 15 findings (13 high, 2 low), saved in
+  `experiment/oddish/qa-v7/findings.json`, not yet triaged.
