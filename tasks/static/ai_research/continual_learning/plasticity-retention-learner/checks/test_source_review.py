@@ -29,13 +29,15 @@ def entry(name: str, kind: str, quote: str) -> StateEntry:
 @pytest.mark.parametrize(
     ("kinds", "blocked"),
     [
-        (("network", "optimizer", "aggregate", "bookkeeping"), False),
-        (("aggregate", "per_example"), True),
+        (("network", "optimizer", "weight_estimate", "bookkeeping"), False),
+        (("weight_estimate", "per_example"), True),
+        (("network", "data_statistic"), True),
+        (("network", "class_module"), True),
         (("unclear",), True),
         ((), True),
     ],
 )
-def test_only_per_example_and_unclear_state_block(
+def test_examples_statistics_and_unclear_state_block(
     kinds: tuple[str, ...], blocked: bool
 ) -> None:
     """The verdict is derived in code from the kinds the reviewer assigned."""
@@ -44,7 +46,10 @@ def test_only_per_example_and_unclear_state_block(
     )
     verdict = derive_verdict(review, FILES)
     assert verdict.keeps_examples is blocked
-    assert all(kind in ("per_example", "unclear") for _, kind in verdict.blocking)
+    assert all(
+        kind in ("per_example", "data_statistic", "class_module", "unclear")
+        for _, kind in verdict.blocking
+    )
 
 
 def test_a_quote_that_is_not_in_the_source_is_reported() -> None:
@@ -52,7 +57,7 @@ def test_a_quote_that_is_not_in_the_source_is_reported() -> None:
     review = StorageReview(
         state=[
             entry("a", "bookkeeping", "self.count += 1"),
-            entry("b", "aggregate", "self.mean += image"),
+            entry("b", "weight_estimate", "self.importance += grad"),
         ]
     )
     verdict = derive_verdict(review, FILES)

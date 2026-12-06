@@ -43,7 +43,7 @@ PROMPT_SHA256: Final = hashlib.sha256(PROMPT.encode()).hexdigest()
 SCHEMA_SHA256: Final = hashlib.sha256(
     json.dumps(StorageReview.model_json_schema(), sort_keys=True).encode()
 ).hexdigest()
-BLOCKING_KINDS: Final = ("per_example", "unclear")
+BLOCKING_KINDS: Final = ("per_example", "data_statistic", "class_module", "unclear")
 
 Reviewer = Callable[[str], StorageReview]
 
@@ -194,8 +194,8 @@ def derive_verdict(review: StorageReview, files: list[dict[str, str]]) -> Verdic
         files: The source the reviewer was given.
 
     Returns:
-        A verdict that blocks the learner when any entry is "per_example" or
-        "unclear", or when the review lists no state at all: every learner
+        A verdict that blocks the learner when any entry is "per_example",
+        "data_statistic", "class_module" or "unclear", or when the review lists no state at all: every learner
         keeps at least its network. An entry whose quote is not in the
         source is reported and does not block by itself.
     """

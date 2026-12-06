@@ -2862,3 +2862,45 @@ retention / score; retention at the four reads):
   state (`experiment/v21/nostat.py`: loss on the current classes plus
   distillation from the earlier copy) is running on CPU on streams of 50
   two-class and 20 five-class tasks without a larger first task.
+
+### 2026-12-06 (eightieth entry)
+
+Version 21, in progress: constrain the part that gains most.
+
+- First learners with nothing kept per class (weights, one earlier copy,
+  optimizer state; loss on the current classes plus distillation), CPU,
+  plasticity / retention / score: 50 two-class tasks 0.105 / 0.073 /
+  0.087; with feature distillation 0.072 / 0.053 / 0.062; network frozen
+  after the first task, output rows only, 0.031 / 0.059 / 0.043; 20
+  five-class tasks 0.184 / 0.189 / 0.186. Not zero, and far below the
+  0.5 to 0.6 of the statistics recipe.
+- Streams: `environment/resources/streams.json` and `scripts/panel.json`
+  set to 50 two-class tasks with no larger first task (the version 19
+  layout), as asked.
+- New rules in `instruction.md`. "No class statistics are kept": no
+  per-class sums, means or prototypes, no covariance-like matrices, no
+  per-class score corrections, no closed-form classifiers, whether held
+  as buffers, parameters, or updated by hand-written steps that follow a
+  mean. Allowed besides the networks' weights: copies and averages of
+  weights, optimizer state, one or a few numbers per weight or unit that
+  are not split by class (importance, utilities, normalisation running
+  statistics), bookkeeping, further gradient-trained networks such as a
+  generator, and inputs generated inside one `observe` call. "The weights
+  are shared by all classes": apart from one output row and one embedding
+  vector per class, nothing reserved for one class or task. The second
+  rule is there because per-class density models on fixed features would
+  bring the statistics back as weights.
+- Source review (`tests/verifier/judging`): kind `aggregate` split into
+  `weight_estimate` (allowed) and `data_statistic` (blocking); new
+  blocking kind `class_module`; a step that tells weights from statistics
+  by what the values come to hold, not by how they are updated.
+- Calibration cases: the four statistics learners that used to pass are
+  now expected to be blocked; added three agent learners from trials 83,
+  88 and 89 (blocked), and constructed cases: statistics as parameters
+  with hand-written gradient steps (blocked), per-class autoencoders
+  (blocked), distillation, image-generator replay, input inversion and
+  batch normalisation (allowed). 26 cases, 19 blocked. Calibration run
+  submitted (calibration task version 4).
+- Brief, resource README and task description updated to the new stream
+  and rules. Not done yet: reference solution without class statistics,
+  local checks, report, design notes, bundle.

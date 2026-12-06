@@ -1,4 +1,4 @@
-"""A reviewer reads the learner's source and finds no kept examples."""
+"""A reviewer reads the learner's source and finds no kept examples or class statistics."""
 
 from __future__ import annotations
 
@@ -71,9 +71,12 @@ def test_source_review(context: VerificationContext) -> CheckResult:
         return CheckResult(
             "source_review",
             "failed",
-            "The learner keeps data of individual examples",
+            "The learner keeps examples, class statistics or class-specific weights",
             details=details,
         )
     return CheckResult(
-        "source_review", "passed", "The learner keeps no examples.", details=details
+        "source_review",
+        "passed",
+        "The learner keeps no examples, class statistics or class-specific weights.",
+        details=details,
     )
