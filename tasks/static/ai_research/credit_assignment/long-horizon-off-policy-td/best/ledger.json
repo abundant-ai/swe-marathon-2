@@ -19,7 +19,14 @@
       },
       "contract_passed": true,
       "validated": true,
-      "local": null
+      "local": {
+        "reward": 0.24115382872937477,
+        "stability": 1.0,
+        "tabular": 0.3093258764776673,
+        "accuracy": 0.0022917830183046004,
+        "control": 0.25
+      },
+      "validation_problems": []
     }
   ]
 }
