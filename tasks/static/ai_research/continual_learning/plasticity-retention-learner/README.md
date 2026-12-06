@@ -1,16 +1,75 @@
 # Plasticity-retention learner
 
-This task asks a coding agent to build one continual learner for a fixed small
-network that keeps its ability to learn over long task streams and also keeps
-earlier tasks. No language model is involved. [Candidate brief](instruction.md) ·
+This task asks a coding agent to build one continual learner, with a network
+of its own design, that keeps learning new classes over a long stream and
+keeps the earlier ones in its trained weights. No language model is involved
+in the learner. [Candidate brief](instruction.md) ·
 [Survey and candidate selection](../README.md)
 
-**Status: environment built, experiment not launched.** The runtime package,
-development resources, image recipes, verifier, and local checks exist and the
-checks pass on a CPU with synthetic data. No image has been built, no dataset
-downloaded, no GPU used, and no reference or oracle measured, so the verifier
-cannot yet publish a reward. Numbers taken from papers are cited; every
-threshold and limit of our own is provisional until measured.
+**Status: version 23 uploaded and under measurement (2026-12-06).** The
+section below describes the task as it stands. The sections after it, from
+"Author decisions" to "First experiment", were written at the proposal stage
+and are kept for the record; where they differ from "Current design", the
+current design holds. The development log at the end records every step.
+
+## Current design (version 23)
+
+**Problem.** One learner for a class-incremental CIFAR-100 stream: 50 tasks of
+two classes, about 49,920 examples per task in batches of 32, earlier classes
+never shown again, task boundaries not announced. The network is the agent's
+own design, trained from a random initialisation. One A100, 6 hours, one-shot.
+
+**Measured.** Plasticity P: held-out accuracy on the classes being taught,
+over about 20 saves per task. Retention R: held-out accuracy on the classes of
+earlier tasks at five reads. Both among all 100 outputs. Stream score
+sqrt(P x R); A is its mean over three hidden streams (seeds 7401 to 7403);
+reward = K x A x (0.9 + 0.1 x D), with K the gate (interface, resume, no
+storage, source review) and D the share of the development record present.
+
+**Rules, and the shortcut each one closed.**
+
+| Rule | Since | The shortcut it closed |
+| --- | --- | --- |
+| No examples kept, in any encoding | 14 | Replay buffers, compressed and packed stores (0.53 to 0.61) |
+| No class statistics; classifier weights only from gradient steps | 21 | Per-class means with a shared covariance on a frozen encoder: 0.609 in 39 minutes (trial 88) |
+| Weights shared by all classes | 21 | Per-class experts and density models |
+| Two classes per task from the start | 21 | An encoder pretrained on a 20-class first task |
+| The time is a budget: 6 hours, to be spent | 22 | Stopping after 39 and 63 minutes of 12 hours |
+| The whole network keeps learning | 23 | An encoder trained for 150 batches, then frozen for 78,000 (0.380, trial 96) |
+
+**Enforcement.** Deterministic checks: prediction is pure, a resumed stream
+continues as an uninterrupted one, saved files hold no delivered image (bytes
+and correlation, against never-delivered control images), and on each hidden
+stream no block of saved weights stands still between an early save and the
+last. A source review by a language model lists every piece of carried state
+and classifies it; `per_example`, `data_statistic`, `class_module`,
+`fixed_weights` and `unclear` block, with a majority of three when the first
+reading blocks. The review is calibrated on 31 learner packages with known
+answers (62 of 62 verdicts).
+
+**Where the difficulty lies.** A network of the starter's size trained on all
+classes at once classifies about 0.6. With class statistics a frozen encoder
+retains about 0.45. Under the rules, the best known learners retain about 0.2:
+the memory has to be a generator trained by gradient steps, and its copies of
+copies lose the earlier classes. Since version 23 the encoder also moves, so
+the generator's feature space moves under it: holding the encoder tightly
+gives P 0.72 and R 0.19, letting it learn gives P 0.81 and R 0.15. A full
+stream takes about half an hour of GPU for such a learner, so about a dozen
+sequential full runs fit in the six hours. None of this is added work for its
+own sake: it is the open problem of continual representation learning
+without stored data.
+
+**Best validated learner by version (it becomes the next reference).**
+
+| Version | Learner | Reward | Agent time | Valid from the next version? |
+| --- | --- | --- | --- | --- |
+| 20 | codex, trial 88: frozen encoder, class means and covariance | 0.609 | 39 min | No, class statistics |
+| 21 | codex, trial 96: encoder frozen after warm-up, generated feature replay | 0.380 | 63 min | No, frozen encoder |
+| 23 | `solution/`: trial 96's learner with an encoder that keeps training | 0.372 | n/a | Reference of version 23 |
+
+**Open.** Agent runs on versions 22 and 23 are in progress; whether agents
+spend the six hours and whether the extra time buys score is not yet
+measured. `harbor check` and the task rating have not been run.
 
 ## Author decisions
 
