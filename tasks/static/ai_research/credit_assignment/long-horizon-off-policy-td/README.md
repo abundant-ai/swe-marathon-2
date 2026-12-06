@@ -1131,3 +1131,11 @@ and #7 and #19 as decided. New fixes:
 Also corrected: the instruction's stability reference rule said "lowest mean excess error over the
 last five checkpoints"; the selection uses the largest of those five, and the text now says so.
 
+
+### 2026-12-06 — Oddish version 5 submitted
+
+- With the user's approval, submitted oracle and nop on the bundle from `a31cac73` (digest in
+  `experiment/oddish/bundle-manifest-v5.sha256`, preflight passed). This created task version 5:
+  oracle 31, nop 32, and Oddish's automatic QA trials 30 and 33. It carries the version 3 and 4
+  QA fixes and the Lean resident-memory watchdog. The local rerun of the oracle on this exact code
+  was not done before submission.
