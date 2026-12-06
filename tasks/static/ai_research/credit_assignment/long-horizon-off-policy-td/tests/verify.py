@@ -26,7 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--private", type=Path, default=HERE / "private")
     parser.add_argument("--output", type=Path, default=Path("/logs/verifier"))
     parser.add_argument("--scratch", type=Path, required=True)
-    parser.add_argument("--sandbox-user", default="nobody", help="'' runs the learner as the current user")
+    parser.add_argument("--sandbox-user", default="nobody",
+                        help="comma-separated users for learner processes, one per parallel run; "
+                             "'' runs the learner as the current user")
     parser.add_argument("--salt", type=int, default=None)
     parser.add_argument("--quick", action="store_true", help="skip the fresh counterexample screen")
     parser.add_argument("--formal-template", type=Path, default=Path("/opt/formal"),
@@ -59,21 +61,22 @@ def main(argv: list[str] | None = None) -> int:
             spans = configure(args.output)
         ladder = load_ladder(args.private / "ladder.json")
         references = load_references(args.private / "reference_results.json", ladder)
-        if args.sandbox_user and args.formal_user == args.sandbox_user:
+        users = tuple(u for u in args.sandbox_user.split(",") if u)
+        if args.formal_user and args.formal_user in users:
             raise EvaluationError("the Lean build user must differ from the learner sandbox user")
-        if args.sandbox_user and not args.learner_python.is_file():
+        if users and not args.learner_python.is_file():
             raise EvaluationError(f"learner environment {args.learner_python} is missing")
         args.scratch.mkdir(parents=True, exist_ok=True)
         os.chmod(args.scratch, 0o711)
         context = VerificationContext(
             app=args.app.resolve(), library=args.library.resolve(), worker=args.worker.resolve(),
             private=args.private, output=args.output, scratch=args.scratch.resolve(),
-            sandbox_user=args.sandbox_user or None, limits=limits, scoring=scoring,
+            sandbox_user=users[0] if users else None, sandbox_users=users, limits=limits, scoring=scoring,
             salt=args.salt if args.salt is not None else secrets.randbits(31), quick=args.quick,
             judge=judge, judges_enabled=not args.no_judges,
             formal_template=args.formal_template if args.formal_template.is_dir() else None,
             elan_home=args.elan_home,
-            formal_user=(args.formal_user or None) if args.sandbox_user else None,
+            formal_user=(args.formal_user or None) if users else None,
             learner_python=args.learner_python if args.learner_python.is_file() else None,
             ladder=ladder, references=references)
         result = run_checks(context, CHECKS)

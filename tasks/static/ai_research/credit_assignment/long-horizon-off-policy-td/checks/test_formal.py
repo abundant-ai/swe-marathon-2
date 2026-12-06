@@ -167,3 +167,9 @@ def test_claims_library_builds_the_root_module() -> None:
     config = tomllib.loads((ROOT / "common" / "formal" / "lakefile.toml").read_text())
     claims = next(lib for lib in config["lean_lib"] if lib["name"] == "Claims")
     assert claims["globs"] == ["Claims.*"]
+
+
+def test_scan_accepts_escaped_identifiers() -> None:
+    # «unsafe» is a name, not the unsafe modifier; the bare keyword is still rejected.
+    assert scan([("Claims.lean", "import Spec\ndef «unsafe» : Nat := 0\n")]) == []
+    assert scan([("Claims.lean", "import Spec\nunsafe def f : Nat := 0\n")])

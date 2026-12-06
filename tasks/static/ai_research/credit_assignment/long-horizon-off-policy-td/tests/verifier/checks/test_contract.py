@@ -44,7 +44,7 @@ def test_contract(context: VerificationContext) -> CheckResult:
         problems.append(f"unit tests: {tests['failure']}")
     edited = changed_originals(context.app / "credit_lab", context.library / "credit_lab", ("*.py", "*.md"))
     if edited:
-        problems.append("the provided credit_lab in the workspace was changed: " + ", ".join(edited[:10]))
+        problems.append("the provided credit_lab in the workspace was changed or removed: " + ", ".join(edited[:10]))
     cases = context.ladder["contract"]
     jobs = [(c, c.seeds[0], repeat) for c in cases for repeat in (0, 1)]
     runs = parallel(context, [lambda c=c, s=s, r=r: run_case(context, c, s, probe=r == 0, purity=r == 0,

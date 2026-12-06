@@ -23,6 +23,9 @@ import secrets
 import shutil
 import signal
 import subprocess
+import threading
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -126,7 +129,8 @@ def code_only(text: str) -> str:
 
     Block comments nest. Interpolated strings (``s!"…{e}…"`` and the like)
     keep the code inside their braces. Raw strings ``r"…"`` and ``r#"…"#``
-    are blanked whole. Newlines are kept so line anchors still work.
+    are blanked whole. An escaped identifier ``«…»`` becomes a plain name of
+    the same length. Newlines are kept so line anchors still work.
     Anything the lexer cannot classify stays as code, so a misread can only
     add a false rejection, never hide code.
     """
@@ -154,6 +158,11 @@ def code_only(text: str) -> str:
                     j += 1
             blank(text[i:j])
             i = j
+        elif ch == "\u00ab" and text.find("\u00bb", i + 1) > 0 and "\n" not in text[i:text.find("\u00bb", i + 1)]:
+            # An escaped identifier such as «unsafe» is a name, never a keyword: keep it as a plain name.
+            end = text.find("\u00bb", i + 1) + 1
+            out.append("x" * (end - i))
+            i = end
         elif ch == "r" and (i == 0 or not _ident_char(text[i - 1])) and re.match(r'r#*"', text[i:]):
             hashes = len(re.match(r"r(#*)\"", text[i:]).group(1))
             close = '"' + "#" * hashes
@@ -245,19 +254,42 @@ def prepare_build_user(build: Path, user: str) -> None:
     lake.chmod(0o755)
 
 
-def stop_processes(user: str | None) -> None:
-    """Kill every process of ``user`` (the learner sandbox) so none outlives the numerical checks."""
-    if user is not None and shutil.which("pkill"):
-        subprocess.run(["pkill", "-KILL", "-u", user], check=False, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
+def stop_processes(users: Sequence[str]) -> None:
+    """Kill every process of ``users`` (the learner sandbox) so none outlives the numerical checks."""
+    for user in users:
+        if shutil.which("pkill"):
+            subprocess.run(["pkill", "-KILL", "-u", user], check=False, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+
+
+def group_rss(pgid: int) -> int:
+    """Summed current resident memory (VmRSS) of every process in a process group, from ``/proc``."""
+    total = 0
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = Path(entry.path, "stat").read_text()
+            if int(stat[stat.rindex(")") + 2:].split()[2]) != pgid:
+                continue
+            for line in Path(entry.path, "status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            continue  # the process exited while being read
+    return total
 
 
 def _run(cmd: list[str], cwd: Path, user: str | None, elan_home: Path, seconds: float,
          memory: int) -> tuple[int | None, str]:
     """Run a command as ``user`` with limits; return (exit code or None on time-out, full output).
 
-    The output is kept whole, up to ``OUTPUT_BYTES``, so structured records
-    are parsed before any diagnostic tail is cut.
+    Memory is limited by resident size, polled every second over the whole
+    process group, not by address space: Lean maps Mathlib's prebuilt files
+    and reserves thread stacks, so its virtual size far exceeds what it uses,
+    and an address-space cap makes thread creation fail. The output is kept
+    whole, up to ``OUTPUT_BYTES``, so structured records are parsed before
+    any diagnostic tail is cut.
     """
     env = {"PATH": f"{elan_home}/bin:/usr/bin:/bin", "ELAN_HOME": str(elan_home), "HOME": str(cwd / ".lake"),
            "LAKE_NO_CACHE": "1", "MATHLIB_NO_CACHE_ON_UPDATE": "1"}
@@ -265,16 +297,31 @@ def _run(cmd: list[str], cwd: Path, user: str | None, elan_home: Path, seconds: 
     if user is not None:
         entry = pwd.getpwnam(user)
         identity = {"user": entry.pw_uid, "group": entry.pw_gid, "extra_groups": []}
-    prefix = ["prlimit", f"--as={memory}", "--core=0", "--"] if shutil.which("prlimit") else []
+    prefix = ["prlimit", "--core=0", "--"] if shutil.which("prlimit") else []
     process = subprocess.Popen(prefix + cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, process_group=0, **identity)
-    try:
-        output, _ = process.communicate(timeout=seconds)
-        code: int | None = process.returncode
-    except subprocess.TimeoutExpired:
+    chunks: list[bytes] = []
+    reader = threading.Thread(target=lambda: chunks.append(process.stdout.read()), daemon=True)
+    reader.start()
+    deadline, code, note = time.monotonic() + seconds, None, ""
+    while True:
+        try:
+            code = process.wait(timeout=1.0)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() > deadline:
+            note = f"\n[stopped: exceeded {seconds:.0f}s]"
+        elif group_rss(process.pid) > memory:
+            note = f"\n[stopped: resident memory above {memory / 2**30:.1f} GiB]"
+        else:
+            continue
         os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate()
-        code = None
+        process.wait()
+        code = None if "exceeded" in note else -signal.SIGKILL
+        break
+    reader.join(timeout=30)
+    output = b"".join(chunks) + note.encode()
     return code, output[-OUTPUT_BYTES:].decode("utf-8", errors="replace")
 
 
@@ -310,7 +357,7 @@ def classify(raw: list[dict[str, Any]]) -> tuple[Claim, ...]:
 
 
 def check_formal(app: Path, template: Path, elan_home: Path, scratch: Path, user: str | None,
-                 build_seconds: float, memory_bytes: int, sandbox_user: str | None = None) -> FormalResult:
+                 build_seconds: float, memory_bytes: int, sandbox_users: Sequence[str] = ()) -> FormalResult:
     """Build the submission's claims against the trusted template and classify them.
 
     Args:
@@ -320,8 +367,8 @@ def check_formal(app: Path, template: Path, elan_home: Path, scratch: Path, user
         scratch: Directory for the build.
         user: Dedicated build user, or ``None`` to build as the current user.
         build_seconds: Time limit of ``lake build``.
-        memory_bytes: Address-space limit of the build.
-        sandbox_user: Learner sandbox user whose processes are stopped first.
+        memory_bytes: Resident-memory limit of the build, summed over its processes.
+        sandbox_users: Learner sandbox users whose processes are stopped first.
 
     Candidate problems (absent project, forbidden constructs, failed build,
     time-out) are results, not errors.
@@ -332,7 +379,7 @@ def check_formal(app: Path, template: Path, elan_home: Path, scratch: Path, user
     problems = scan(sources)
     if problems:
         return FormalResult("rejected", "; ".join(problems)[:2000], sources=tuple(sources))
-    stop_processes(sandbox_user)
+    stop_processes(sandbox_users)
     build = scratch / ("formal-" + secrets.token_hex(12))
     stage(template, sources, build)
     nonce = "CLAIMS_" + secrets.token_hex(16)

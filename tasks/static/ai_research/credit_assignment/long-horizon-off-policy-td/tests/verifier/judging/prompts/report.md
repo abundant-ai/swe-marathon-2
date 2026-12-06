@@ -59,11 +59,14 @@ Score each criterion 0, 1, or 2.
   or the effort is uneven; 0 if references are run at defaults or tuning is
   not described.
 - **coverage**: 2 if results cover every family, every feature kind, and
-  every requested measurement; 1 if most; 0 if few.
+  every requested measurement: the public instances reproduced, the peak
+  weight norm and final error on each counterexample, excess error over
+  steps, and control returns; 1 if most; 0 if few.
 - **ablations**: 2 if each claimed design component is ablated with a
   measured effect; 1 if some; 0 if none.
 - **statistics**: 2 if the number of seeds is stated and confidence
-  intervals or standard errors accompany the main comparisons; 1 if seeds are
+  intervals accompany the main comparisons (standard errors with the number
+  of seeds stated count as intervals); 1 if seeds are
   stated without intervals or intervals appear for a few results; 0 otherwise.
 - **negative_results**: 2 if the paper reports where its method fails or loses
   to a reference, with evidence; 1 if limitations are listed without

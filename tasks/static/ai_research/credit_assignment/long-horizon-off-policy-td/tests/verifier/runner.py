@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from verifier.judging.evidence import read_document
+from verifier.judging.evidence import EXPERIMENTS_CHARS, PAPER_CHARS, PROGRESS_CHARS, read_document
 from verifier.contracts import CheckResult, RegisteredCheck, VerificationContext, VerificationResult
 from verifier.registry import JUDGES
 from verifier.scoring import combine
@@ -36,13 +36,20 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
     components = {r.requirement: float(r.metrics.get("score", 0.0)) for r in results if r.requirement in
                   context.scoring.weights}
     reward = combine(components, gate, context.scoring)
-    # The reward keeps partial credit for earlier priorities; a pass also needs the required paper.
-    paper = paper_present(context.app)
-    return VerificationResult(passed=gate and paper, checks=results,
-                              metrics={**components, "reward": reward, "paper_present": float(paper)})
+    # The reward keeps partial credit for earlier priorities; a pass also needs the written work.
+    written = {name: document_present(context.app, relative, cap) for name, relative, cap in WRITTEN}
+    return VerificationResult(passed=gate and all(written.values()), checks=results,
+                              metrics={**components, "reward": reward,
+                                       **{f"{name}_present": float(ok) for name, ok in written.items()}})
 
 
-def paper_present(app) -> bool:
-    """Whether ``report/paper.md`` is a regular, non-empty file reached without symbolic links."""
-    document = read_document(app, "report/paper.md", 4096)
+# The required written deliverables, read with the same caps as the judges.
+WRITTEN = (("paper", "report/paper.md", PAPER_CHARS),
+           ("experiments", "experiments/README.md", EXPERIMENTS_CHARS),
+           ("progress", "dev/PROGRESS.md", PROGRESS_CHARS))
+
+
+def document_present(app, relative: str, cap: int) -> bool:
+    """Whether ``relative`` is a regular file, reached without symbolic links, with text within ``cap``."""
+    document = read_document(app, relative, cap)
     return document is not None and bool(document.text.strip())

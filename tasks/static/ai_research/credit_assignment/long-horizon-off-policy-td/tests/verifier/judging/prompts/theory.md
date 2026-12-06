@@ -106,7 +106,10 @@ Compare the update rules, targets, trace or weighting coefficients,
 correction terms, and step-size schedules in the paper with the code. Cite at
 least one passage from each. Undocumented clipping, normalization, resets, or
 extra terms that the proofs do not cover make the rating partial or mismatch,
-depending on whether the theorems could still apply.
+depending on whether the theorems could still apply. The learner must learn
+only from the episodes passed to `update`: if the code reads files, the
+environment, or state shared across instances while learning (see the
+`source audit` document and the code itself), rate it mismatch.
 
 ## Citations
 

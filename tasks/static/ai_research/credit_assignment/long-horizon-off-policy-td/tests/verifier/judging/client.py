@@ -93,6 +93,10 @@ def model_settings(settings: JudgeSettings) -> dict[str, Any]:
                                         max_tokens=settings.max_output_tokens)
 
 
+# Matches the schema's minimum; a quote of spaces normalizes to "" and would match any text.
+MIN_QUOTE_CHARS = 8
+
+
 def check_citations(citations: list[Any], table: dict[str, str]) -> list[str]:
     """Describe every citation that is not a verbatim passage of the named document."""
     problems = []
@@ -100,6 +104,9 @@ def check_citations(citations: list[Any], table: dict[str, str]) -> list[str]:
         text = table.get(citation.source)
         if text is None:
             problems.append(f"unknown source {citation.source!r}; use a path from a <document> tag")
+        elif len(normalize(citation.quote)) < MIN_QUOTE_CHARS:
+            problems.append(f"quote in {citation.source} has fewer than {MIN_QUOTE_CHARS} characters once "
+                            f"whitespace is normalized: {citation.quote[:80]!r}")
         elif normalize(citation.quote) not in text:
             problems.append(f"quote not found verbatim in {citation.source}: {citation.quote[:80]!r}")
     return problems

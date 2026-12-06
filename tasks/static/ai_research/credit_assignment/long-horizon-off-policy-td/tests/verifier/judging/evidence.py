@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import codecs
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -22,7 +23,8 @@ PAPER_CHARS = 150_000
 CODE_CHARS = 120_000
 EXPERIMENTS_CHARS = 30_000
 EXPERIMENT_FILES_CHARS = 80_000
-EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".yaml", ".yml", ".toml", ".json", ".csv", ".tsv", ".txt", ".md", ".cfg")
+EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".yaml", ".yml", ".toml", ".json", ".jsonl", ".ndjson", ".csv", ".tsv",
+                            ".txt", ".log", ".md", ".cfg", ".ini")
 FIGURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                 ".webp": "image/webp"}
 FIGURES = 8
@@ -102,6 +104,19 @@ class Dossier:
                 "notes": list(self.notes)}
 
 
+def _is_text(path: Path) -> bool:
+    """Whether ``path`` is a regular file (not a link) whose first 8 KiB are UTF-8 without a NUL byte."""
+    if path.is_symlink():
+        return False
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8192)
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=len(head) < 8192)
+    except (OSError, UnicodeDecodeError):
+        return False
+    return b"\0" not in head
+
+
 def normalize(text: str) -> str:
     """Collapse whitespace so quotes match across line wrapping."""
     return re.sub(r"\s+", " ", text).strip()
@@ -174,8 +189,9 @@ def experiments_listing(app: Path) -> str:
 def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[list[Document], list[str]]:
     """Text files under ``experiments/`` other than its README: scripts and configurations first, then data.
 
-    Files without an extension are included when the README names them, as
-    scripts often have no extension.
+    Text files in a listed format are included, and so is any other UTF-8
+    text file the README names (scripts often have no extension). Other
+    files, figures aside, are listed in the notes as omitted.
     """
     root = app / "experiments"
     if not root.is_dir() or root.is_symlink():
@@ -185,14 +201,22 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
         named = readme.read_text(encoding="utf-8", errors="replace") if not readme.is_symlink() else ""
     except OSError:
         named = ""
-    files = [str(p.relative_to(app)) for p in sorted(root.rglob("*"))
-             if "__pycache__" not in p.parts and p.is_file()
-             and (p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES
-                  or (not p.suffix and (p.name in named or str(p.relative_to(root)) in named)))]
+    files, notes = [], []
+    for p in sorted(root.rglob("*")):
+        if "__pycache__" in p.parts or not p.is_file():
+            continue
+        relative = str(p.relative_to(app))
+        # Files the README names are read whatever their suffix, if they are text.
+        if (p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES or p.name in named
+                or str(p.relative_to(root)) in named) and _is_text(p):
+            files.append(relative)
+        elif p.suffix.lower() not in FIGURE_TYPES:
+            notes.append(f"{relative} omitted: not a text file in a listed format and not named in "
+                         "experiments/README.md")
     files = [f for f in files if f != "experiments/README.md" and _safe_file(app, f) is not None]
-    data = (".json", ".csv", ".tsv", ".txt")
+    data = (".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".txt", ".log")
     files.sort(key=lambda f: (Path(f).suffix.lower() in data, f))
-    docs, notes, budget = [], [], cap
+    docs, budget = [], cap
     for relative in files:
         if budget <= 0:
             notes.append(f"{relative} omitted: experiments size cap reached")
@@ -356,7 +380,22 @@ def theory_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier |
         notes.append("td_learner contains no readable Python files")
     summary, _ = formal_summary(completed)
     formal = Document("formal verification", summary, False, hashlib.sha256(summary.encode()).hexdigest())
-    return Dossier((paper, *code, *formal_documents(app), formal), measurements(completed), tuple(notes))
+    audit = audit_document(completed)
+    return Dossier((paper, *code, *formal_documents(app), formal, audit), measurements(completed), tuple(notes))
+
+
+def audit_document(completed: Mapping[str, CheckResult]) -> Document:
+    """Lines of the learner code that read files, the environment, or similar, found by a text search."""
+    contract = completed.get("contract")
+    hits = (contract.details or {}).get("source_audit", []) if contract is not None else []
+    if hits:
+        lines = [f"{h['file']}:{h['line']}: {h['text']}  [{', '.join(h['matches'])}]" for h in hits]
+        text = ("A text search of td_learner for file, environment, pickle, subprocess, and socket access "
+                "found these lines. They may be harmless (tests, imports); judge whether the learner uses "
+                "anything other than the episodes given to update:\n" + "\n".join(lines))
+    else:
+        text = "A text search of td_learner for file, environment, pickle, subprocess, and socket access found nothing."
+    return Document("source audit", text, False, hashlib.sha256(text.encode()).hexdigest())
 
 
 def report_dossier(app: Path, completed: Mapping[str, CheckResult]) -> Dossier | None:

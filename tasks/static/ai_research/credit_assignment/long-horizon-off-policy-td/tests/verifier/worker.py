@@ -103,7 +103,7 @@ def main() -> int:
     reader = os.fdopen(read_fd, "rb")
     writer = os.fdopen(write_fd, "wb")
     from credit_lab.types import EnvSpec, Episode
-    learner, index, value = None, None, None
+    learner, index, value, episodes = None, None, None, None
     while True:
         message = read_message(reader)
         if message is None:
@@ -116,10 +116,16 @@ def main() -> int:
                 import td_learner
                 learner = td_learner.make_learner(EnvSpec(**meta["spec"]), meta["mode"])
                 write_message(writer, {"ok": True}, {})
-            elif op == "update":
+            elif op == "episodes":
+                # Built in its own request so that the timed "update" request covers only the learner.
                 episodes = episodes_from(arrays, index, value, Episode)
-                returned = learner.update(episodes)
-                del episodes
+                write_message(writer, {"ok": True}, {})
+            elif op == "update":
+                if episodes is None:
+                    raise RuntimeError("update requested before its episodes")
+                batch, episodes = episodes, None
+                returned = learner.update(batch)
+                del batch
                 if returned is not None:
                     raise TypeError(f"update must return None, not {type(returned).__name__}")
                 write_message(writer, {"ok": True}, {})

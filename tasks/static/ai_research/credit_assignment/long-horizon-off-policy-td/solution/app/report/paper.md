@@ -118,7 +118,7 @@ the unique tree-backup fixed point when (b) holds, so it cannot diverge, but the
 two-timescale TDC on this system converges to θ* under (a) and (b) (Maei, 2011; Touati et al.,
 2018). This implementation uses constant step sizes, which that result does not cover. Constant-step
 TDC can only be expected to reach a neighborhood of θ*, and an unlucky ratio α/β can diverge.
-Locally it stayed finite on the public counterexamples, but I have no proof for these constants.
+Locally it stayed finite on the public counterexamples, but I have no proof for these constants. This also limits the tabular result: with one-hot features and d > 2,560, for example a 250-step umbrella with noisy rewards, the learner is in this regime, Theorem 1 does not apply, and a constant step size keeps reacting to fresh reward noise, so the values do not converge exactly to Q^π.
 
 ## 4. Credit assignment
 

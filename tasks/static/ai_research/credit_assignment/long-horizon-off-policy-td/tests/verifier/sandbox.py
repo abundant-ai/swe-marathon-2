@@ -209,11 +209,13 @@ class RemoteLearner:
 
     def update(self, trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
                behavior: np.ndarray, target: np.ndarray | None, seconds: float) -> float:
-        """Forward one ``update`` batch; return the learner process group's CPU seconds for the call.
+        """Forward one ``update`` batch; return the learner process group's CPU seconds in ``update``.
 
-        Measured by the verifier from ``/proc``; it includes decoding the batch in the worker.
+        Measured by the verifier from ``/proc``. The worker first builds the batch's ``Episode``
+        objects in a separate request, so the returned time covers only ``learner.update``.
         """
-        self._call({"op": "update"}, pack_trajectories(trajectories, behavior, target), seconds)
+        self._call({"op": "episodes"}, pack_trajectories(trajectories, behavior, target), seconds)
+        self._call({"op": "update"}, {}, seconds)
         return self.last_seconds
 
     def snapshot(self, seconds: float) -> str | None:

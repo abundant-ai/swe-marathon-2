@@ -37,4 +37,4 @@ lake build
   only as far as that operator is the one the paper and `/app/td_learner`
   describe. Give each claim a docstring naming the paper's theorem it
   formalizes, and say in the paper which claims formalize which results.
-- Building may take at most 30 minutes and 12 GiB of memory on one machine.
+- Building may take at most 30 minutes and 12 GiB of resident memory on one machine.

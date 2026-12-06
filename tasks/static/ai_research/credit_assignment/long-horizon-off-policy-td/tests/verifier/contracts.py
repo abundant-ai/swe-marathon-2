@@ -72,7 +72,7 @@ class Limits:
         min_call_seconds: Floor on any call's time limit.
         workers: Parallel runs.
         formal_build_seconds: Time limit of the Lean build of the claims.
-        formal_memory_bytes: Address-space limit of the Lean build.
+        formal_memory_bytes: Resident-memory limit of the Lean build, summed over its processes.
     """
 
     memory_bytes: int
@@ -139,6 +139,8 @@ class VerificationContext:
         private: Private inputs: ladder and reference results.
         output: Result directory.
         scratch: Writable scratch directory for the sandbox.
+        sandbox_users: Users that parallel learner processes run as, one per
+            process at a time; empty to use ``sandbox_user`` alone.
         sandbox_user: User the submission runs as, or ``None`` to run as the
             current user (local development only).
         limits: Resource limits.
@@ -172,6 +174,7 @@ class VerificationContext:
     scoring: ScoringConfig
     salt: int
     quick: bool = False
+    sandbox_users: tuple[str, ...] = ()
     judge: JudgeSettings | None = None
     judge_model: Any = None
     judges_enabled: bool = True

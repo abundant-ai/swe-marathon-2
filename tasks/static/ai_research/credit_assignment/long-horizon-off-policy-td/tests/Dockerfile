@@ -29,7 +29,10 @@ COPY verifier/worker.py /opt/verifier-lib/worker.py
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY private/ /tests/private/
+# tdsand0-3: one user per parallel learner process (grade_config "workers": 4), so concurrent runs
+# cannot signal or read each other's processes.
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin leanbuild \
+    && for i in 0 1 2 3; do useradd --system --no-create-home --shell /usr/sbin/nologin "tdsand$i"; done \
     && mkdir -p /app /logs/verifier /var/lib/td-scratch \
     && chown -R root:root /tests /opt/verifier-lib /var/lib/td-scratch \
     && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh \
