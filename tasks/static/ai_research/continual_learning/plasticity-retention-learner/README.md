@@ -3236,3 +3236,41 @@ Version 21, in progress: constrain the part that gains most.
   newest output rows outgrow the old ones). This learner would be valid
   under version 23 as it stands, and it shows what the version 23 rule
   leaves without a generator: retention of about 0.02.
+
+### 2026-12-06 (ninety-third entry)
+
+- Codex trial 100 (version 22) finished: reward 0, agent time 5 h 59 min.
+  Interface, resume, storage and development record passed; the source
+  review failed in three of three readings on one entry,
+  `self.network.orientation.filters`, kind `unclear`: a bank of 36
+  oriented filters computed from a formula in `wavelets.py` and used as
+  convolution weights. The streams were not run.
+- How it used the time, from its `PROGRESS.md`: first line is the start
+  time (15:21:15 UTC), entries run from +00:00 to +05:58, and the
+  experiments folder holds 329 result files. It tried conditional flow
+  replay of features, image diffusion replay, classifier inversion, a
+  masked-prediction encoder and distilled supervised branches, and found
+  each worse than or equal to a head-only learner on fixed features. The
+  delivered learner has no trained feature extractor at all: seeded random
+  convolution banks, hand-built colour, contour and wavelet descriptors,
+  random Fourier features, all rebuilt from the seed at load, and one
+  SGD-trained output row per class with an anchored ranking loss.
+- Its own full-stream numbers for the delivered defaults (orders 67, 173,
+  317): mean current 0.725 / 0.716 / 0.712, final earlier 0.189 / 0.168 /
+  0.149. On the same two measures trial 96 reported 0.71 to 0.77 and 0.17
+  / 0.11. Six hours did not move the result past the 63-minute one. Not
+  regraded with the review set aside: the learner is invalid from version
+  23 on in any case (no weight below the output rows is trained).
+- Was the block right under version 22? The version 22 brief asks for a
+  network "trained from a random initialisation" and forbids "weights,
+  features, statistics, or class information prepared beforehand"; a
+  formula-built filter bank is neither. The review's rule was written for
+  smuggled pretrained tables, and it stretched to this case. Version 23
+  states the rule outright (every weight that computes a prediction is
+  trained on every task; weights are saved, not rebuilt from the seed), so
+  the same learner is blocked there on stated grounds.
+- What the two version 22 facts say about the goal: the brief change makes
+  the agent spend the six hours, and six hours of search did not find a
+  better learner than one hour did. The remaining easy route in both runs
+  was a fixed feature extractor, which version 23 closes. Codex trial 103
+  on version 23 runs until about 00:35 UTC.
