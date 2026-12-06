@@ -1269,3 +1269,10 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
 - With the user's approval, submitted oracle and nop on the bundle from `125f2c08` (digest in
   `experiment/oddish/bundle-manifest-v8.sha256`, preflight passed). This created task version 8:
   oracle 47, nop 48, and Oddish's automatic QA trials 46 and 49. It carries the version 7 QA fixes.
+- Results: oracle 47 scored 0.3387 (contract passed; benchmark batches 0.84–0.90 s in evaluation
+  and 1.28–1.31 s in control on a machine 2.53 times slower than the reference, limit 12.7 s;
+  stability 15/16, the one miss a fresh counterexample with γ = 0.95; tabular 0.200 and accuracy 0
+  because stability did not pass everywhere; control 0.250; formal 1/1 claims verified; theory 0.14,
+  now with "bound ok" under the revised vacuous rule; report 0.8125). Nop 48 scored 0. The
+  version 8 audit reported 18 findings (16 high, 2 low), saved in
+  `experiment/oddish/qa-v8/findings.json`, not yet triaged.
