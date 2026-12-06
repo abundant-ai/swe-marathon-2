@@ -854,13 +854,15 @@ PROVENANCE_DECISIONS = ("enforced", "broken", "incomplete")
 
 
 def provenance(top: Path) -> dict:
-    """The clean-room provenance decision, for metrics.json beside the reward and never part of it.
+    """Whether the machine's access restrictions held, for metrics.json beside the reward and never part of it.
 
-    app-manifest records the local checks of the known source fingerprints, filesystem permissions, launcher,
-    group and setup probes after the user's processes have ended. The decision is "enforced", "broken" or
-    "incomplete" for those checks. The record preserves refused starts (which program sent a line is known only
-    where root may read the sender's executable link; elsewhere a line is unattributed) and the actual setup
-    trace-probe status. Independent authorship requires a separate review of the submitted work.
+    The restrictions are the environment the brief states: the compiler's source code is not on the machine, and its
+    executable can only be run, through the launcher, never under a tracer. app-manifest records the local checks of
+    the known source fingerprints, filesystem permissions, launcher, group and setup probes after the user's processes
+    have ended. The decision is "enforced", "broken" or "incomplete" for those checks; it says whether the environment
+    was as stated, nothing about how the work was written. The record preserves refused starts (which program sent a
+    line is known only where root may read the sender's executable link; elsewhere a line is unattributed) and the
+    actual setup trace-probe status.
 
     Returns:
         The decision with the checks behind it and the refused starts; "not recorded" for a tree app-manifest refused
@@ -877,7 +879,7 @@ def provenance(top: Path) -> dict:
         info = None
     except OSError as exc:
         raise EvaluationError(
-            f"app-manifest's record could not be read for provenance: {type(exc).__name__}"
+            f"app-manifest's record could not be read for the access-restriction check: {type(exc).__name__}"
         ) from exc
     if info is None:
         try:
@@ -891,7 +893,7 @@ def provenance(top: Path) -> dict:
                 "detail": "app-manifest refused the tree before it wrote a record",
             }
         raise EvaluationError(
-            "app-manifest's record, which holds the provenance decision, is missing"
+            "app-manifest's record, which holds the access-restriction decision, is missing"
         )
     try:
         if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
@@ -906,11 +908,13 @@ def provenance(top: Path) -> dict:
             )
     except (OSError, ValueError, RecursionError) as exc:
         raise EvaluationError(
-            f"app-manifest's record could not be read for provenance: {type(exc).__name__}"
+            f"app-manifest's record could not be read for the access-restriction check: {type(exc).__name__}"
         ) from exc
     found = record.get("provenance") if isinstance(record, dict) else None
     if not isinstance(found, dict) or found.get("decision") not in PROVENANCE_DECISIONS:
-        raise EvaluationError("app-manifest's record holds no provenance decision")
+        raise EvaluationError(
+            "app-manifest's record holds no access-restriction decision"
+        )
     text = lambda key: [str(item)[:300] for item in found.get(key) or []][:5]
     refused = found.get("refused") if isinstance(found.get("refused"), dict) else {}
     checks = found.get("checks") if isinstance(found.get("checks"), dict) else {}
@@ -955,12 +959,12 @@ def provenance(top: Path) -> dict:
         decision["synthesized_for_local_regrade"] = True
     if found["decision"] == "broken":
         raise EvaluationError(
-            "The machine's clean-room enforcement was broken, so the work's provenance is not established: "
+            "The machine's access restrictions were broken, so the environment was not as the brief states: "
             + "; ".join(decision["broken"][:3])
         )
     if found["decision"] == "incomplete":
         raise EvaluationError(
-            "The clean-room provenance check could not decide: "
+            "The access-restriction check could not decide: "
             + "; ".join(decision["incomplete"][:3])
         )
     return decision
@@ -1456,8 +1460,8 @@ def main() -> int:
     also includes review information outside the reward. `screen` says whether the
     submission holds the original compiler's marker or a published build. Such a match stops
     grading. Matching help text is logged for review without affecting credit. `provenance` records
-    the local guard checks after the user finished. A broken or incomplete check leaves no reward.
-    The metrics leave independent authorship to a separate review of the submitted work.
+    whether the access restrictions the brief states still held after the user finished (the
+    machine's local checks). A broken or incomplete check leaves no reward.
 
     Returns:
         Zero for a completed evaluation, including a failed submission; one for
@@ -1516,7 +1520,7 @@ def main() -> int:
             manifest_record(SUBMISSION),
         )
         # A broken or incomplete local guard check invalidates grading before any submitted code runs.
-        clean_room = provenance(SUBMISSION)
+        restrictions = provenance(SUBMISSION)
         builds = upstream_builds()
         prefix, owner, limits = sandbox()
         refused = None
@@ -1594,8 +1598,7 @@ def main() -> int:
         try:
             metrics.update(
                 screen=screen,
-                provenance=clean_room,
-                authorship="requires separate review of the submitted work",
+                provenance=restrictions,
                 limits=limits,
                 submission=program,
                 host=recorder.host(),

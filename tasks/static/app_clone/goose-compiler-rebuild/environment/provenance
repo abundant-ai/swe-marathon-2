@@ -1,10 +1,10 @@
 #!/usr/bin/python3 -I
-"""Record local controls that support clean-room compiler work.
+"""Check and record the access restrictions around the installed compiler, which the brief states.
 
 The image and final filesystem scans look for exact files from the known compiler source inventory. The installed
 compiler is mode 0710 root:goose and the task user runs it through the set-group-id launcher. The launcher rejects
 traced starts it detects and reports refused starts to a root-owned listener. The setup record preserves whether a
-trace probe ran. Independent authorship requires a separate review of the submitted work.
+trace probe ran. The decision says whether these restrictions held, nothing about how the work was written.
 
 usage:
   provenance sources OUT DIR... [--shipped DIR]...

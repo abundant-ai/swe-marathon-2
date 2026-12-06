@@ -2,8 +2,8 @@
 
 Author notes. Nothing in this file is shipped to the agent or to either image.
 
-**Status:** the files here are version 16's source (2026-12-05; see the development log), prepared and not
-uploaded. Version 13 is on Oddish as version 11, version 11 as version 10. Oracle validation is **pending** (see
+**Status:** the files here are version 19's source (2026-12-06; see the development log), prepared and not
+uploaded. Version 18 is on Oddish as version 14, version 13 as version 11, version 11 as version 10. Oracle validation is **pending** (see
 Initial feasibility). `scripts/package_step.py`
 builds the uploaded bundle from them byte for byte, given the private cases, the visible examples and the build
 marker, none of which are in Git. Version 6 was accepted on Oddish (QA verdict accept, high confidence); version 7,
@@ -74,10 +74,50 @@ could not assess another (DeepSeek 60); neither changed the verdict.
 
 ## Development log
 
+### 2026-12-06 (version 19, continued: the authorship requirement leaves the task)
+
+**Owner decision.** The two remaining version-14 findings are resolved by removing the ungradable authorship
+requirement from the task. No authorship grader is added. The findings are `cf_d32fd26e` (the reference is not
+clean-room, T4-01) and `cf_e2d19277` (the reward has no authorship decision, T6-13). The same two findings came back
+under new ids in every version: `cf_405c7718` and `cf_c3801af5` in v13, `cf_be023856` and `cf_695a310b` before.
+Authorship cannot be graded from what a run delivers, and an exception would have to be granted again for each
+version.
+
+What changed:
+
+- **The brief.** It no longer says the lawyers require a clean-room implementation, written "never from the
+  compiler's source code or its executable". The first bullet of "What you have" now states the environment and no
+  rule: the source code is not provided, and the executable can only be run, through `goose`, because file
+  permissions refuse reading or copying it and `goose` will not start it under a tracer. "Your implementation must
+  not call the sandboxed compiler. It will run where that compiler is not installed." is unchanged. Everything else
+  in the brief is byte-identical.
+- **The verifier.** The access-restriction check is still the reward's precondition, unchanged. If the compiler or
+  its launcher is not as built, or compiler source is on the machine, the result is "broken": an evaluation error
+  with no reward. A check that cannot decide is "incomplete", with the same result. Only wording changed:
+  - the messages say "access restrictions" instead of "clean-room enforcement" and "provenance";
+  - `metrics.json` no longer has the `authorship` field.
+
+  The `provenance` key in `metrics.json` keeps its name. It is also the name of the machine's check program.
+- **Other files.** `solution/solve.sh` is labelled the expected-output oracle; its "written clean-room" line is gone.
+  `environment/provenance` and a comment in `environment/app-manifest` say "access restrictions". The restrictions
+  themselves are unchanged: the compiler's mode and group, the launcher, the no-source scan and `compiler-check`.
+  So are scoring, cases and weights.
+
+**Shortcut assessment.** Without an authorship rule, the routes to the original's behaviour are the same as before:
+- running `goose`, which is allowed and unchanged;
+- a model's recall, which is unchanged (Goose was published after current models' training data);
+- reading the binary, which is still refused by its mode and group, the launcher's tracer and no_new_privs refusals,
+  and the compiler not being dumpable (hackability row 1).
+
+The source is not on the machine and there is no network. A delivered copy or published build of the original is
+still refused (row 4), and deployment still forbids calling the compiler. There is no new shortcut, so the difficulty
+evidence carries over. Fresh Opus x3 calibration on the uploaded version is still required.
+
 ### 2026-12-06 (version 19: five of the Oddish version-14 findings)
 
 Oddish's QA of version 18 (Oddish v14, bundle `f707ac8d`) returned seven findings. Version 19 answers five of them.
-The two clean-room findings (`cf_d32fd26e`, `cf_e2d19277`) are with the owner, and the brief is unchanged.
+The other two, the clean-room findings (`cf_d32fd26e`, `cf_e2d19277`), are answered by the owner's decision in the
+entry above.
 
 - **Statuses from 128** (`cf_5bb20080`): the recorder reads only a negative return code, a signal, as a crash. An
   exit status from 128 to 255 is a status the program chose, and is an answer. New run cases cover exit 128, 200
@@ -1239,9 +1279,8 @@ twice from the original, without crashing. Partial progress is the share of case
 
 ### Realism
 
-A clean-room implementation, written from the manual and the released binary by a team that may
-not read the source, is how compatible second implementations are made (Wine, Samba, the PC
-BIOS). The exact bar has real consumers: golden files recorded from the compiler and editor
+The situation is the one compatible second implementations start from (Wine, Samba, the PC
+BIOS): a manual and a binary that runs, with no source. The exact bar has real consumers: golden files recorded from the compiler and editor
 tooling that parses its JSON diagnostics. The documentation, samples and standard library are
 the upstream's own; cases include programs that do not compile, programs over several files
 (LangArena's benchmarks among them), every standard-library module written in Goose, and code to
@@ -1268,10 +1307,10 @@ measured 16 to 19% and 27% for the previous cases.
 ### Initial feasibility
 
 Oracle validation: **pending**. The original compiler, built by `solve.sh`, passes every kept case: a positive
-control of the recorded answers and of the delivery path, not a legitimate implementation in the brief's sense
-(platform findings `cf_be023856` and `cf_695a310b` stay open). Validation needs an independently written
-implementation, or a reviewed rollout with recorded provenance, to pass the real verifier in a fresh container
-(resources/requirement.md, "Verification and solvability"). For an agent, the best run on version 6 passed 813 of
+control of the recorded answers and of the delivery path (the expected-output oracle), not an implementation of the
+task: no agent is given these sources. Validation needs an implementation built in the agent's environment, such as
+a reviewed rollout, to pass the real verifier in a fresh container (resources/requirement.md, "Verification and
+solvability"). For an agent, the best run on version 6 passed 813 of
 1,495 cases (Opus 5.5).
 
 ## Workload
@@ -1358,7 +1397,8 @@ reward = cases_passed / cases_kept
 - Implementation: `tests/verify.py` and `tests/verifier/runcases.py`; `tests/verifier/recording.py`
   describes the recording (cases kept by kind, cases left out and why, how each was settled, run
   times, the baselines, the link) for `metrics.json`. `metrics.json` also carries `screen` (the original-compiler
-  screen) and `provenance` (the clean-room decision the machine recorded; version 17), apart from the reward.
+  screen) and `provenance` (whether the access restrictions the brief states held; version 17; "broken" or
+  "incomplete" is an evaluation error), apart from the reward.
 - Floor: see Difficulty; measured by `scripts/recording_floors.py` on the image's kept cases and answers (version 13:
   no longer in `recording.json` or `metrics.json`).
 
@@ -1447,10 +1487,10 @@ Their seeds are private too.
   detach or loop a fetch.
 - Owner question (version 12): the agent allowance stays `timeout_sec = 34560` (9.6 h) and `proc-reaper` arms at
   34,680 s. A 12-hour cohort needs `timeout_sec = 43200` and the reaper moved or removed together; neither changed.
-- Findings `cf_be023856` and `cf_695a310b` (clean-room reference and certification): since version 17 the machine's
-  enforcement is checked and recorded (`provenance` in `metrics.json`; a broken enforcement voids the evaluation).
-  Reads and copies of the compiler's file are refused by the kernel and not logged; the trajectory review remains
-  the only check of how the work itself was written.
+- Findings `cf_be023856` and `cf_695a310b`, later `cf_405c7718`/`cf_c3801af5` and `cf_d32fd26e`/`cf_e2d19277`
+  (clean-room reference and authorship): resolved in version 19 by the owner's decision to remove the authorship
+  requirement (see the development log). The access restrictions are still checked and recorded (`provenance` in
+  `metrics.json`; a broken check voids the evaluation).
 - Take the reaper (`proc-reaper`) out, and the one-attempt setting back to two, once the
   platform grades a turn that runs into the cap (the `cap-agent` and `cap-long` canaries are its
   proof tests).

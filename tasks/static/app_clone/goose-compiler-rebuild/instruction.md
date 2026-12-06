@@ -3,18 +3,14 @@
 `goose`, the compiler of the Goose systems language, also runs, checks and formats Goose programs.
 Our playground and CI run the programs people send us on a sandboxed build of it, and our editor
 plugin checks them with it.
-We want to replace that build with an implementation we own outright, and our lawyers require it
-to be clean-room: written from the documentation, the standard library's sources and runs of the
-sandboxed build, never from the compiler's source code or its executable. Write that
-implementation in `/app/rebuild`, with an executable `/app/rebuild/goose`. Keep that executable
-runnable at all times.
+We want to replace that build with an implementation we own outright. Write it in `/app/rebuild`,
+with an executable `/app/rebuild/goose`. Keep that executable runnable at all times.
 
 ## What you have
 
-- The sandboxed compiler is installed as `goose` on `PATH`. You may run it as often as you like,
-  but may not read its source code or read, copy or inspect its executable. Its source code is not
-  provided, and its executable can only be run, through `goose`: file permissions refuse reading or
-  copying it, and `goose` will not start it under a tracer.
+- The sandboxed compiler is installed as `goose` on `PATH`, and you may run it as often as you
+  like. Its source code is not provided, and its executable can only be run, through `goose`: file
+  permissions refuse reading or copying it, and `goose` will not start it under a tracer.
 - Documentation and sample programs are in `/app/docs`. The standard library's sources are in
   `/usr/local/share/goose/stdlib`.
 - `/app/examples/examples.json` contains example inputs, and `/app/examples/outputs.json` contains

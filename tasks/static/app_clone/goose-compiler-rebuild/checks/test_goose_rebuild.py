@@ -4285,21 +4285,20 @@ def test_the_hooks_own_shell_and_main_run_end_to_end_with_root_and_linux_stood_i
             and metrics["submission"]["size"] == len(GOOSE_STAND_IN)
             and built["left"] == ["metrics.json", "reward.txt", "score_raw.json"]
         )
-        clean_room = metrics["provenance"]
+        restrictions = metrics["provenance"]
         assert (
-            clean_room["decision"] == "enforced"
-            and all(clean_room["checks"].values())
-            and clean_room["refused_starts"]
+            restrictions["decision"] == "enforced"
+            and all(restrictions["checks"].values())
+            and restrictions["refused_starts"]
             == 1
-            == clean_room["refused_starts_from_launcher"]
-            and metrics["authorship"]
-            == "requires separate review of the submitted work"
-        ), clean_room
+            == restrictions["refused_starts_from_launcher"]
+            and "authorship" not in metrics
+        ), restrictions
 
         # The same tree where the enforcement was broken, or could not be checked: no reward either way.
         for decision, said in (
-            ("broken", "The machine's clean-room enforcement was broken"),
-            ("incomplete", "The clean-room provenance check could not decide"),
+            ("broken", "The machine's access restrictions were broken"),
+            ("incomplete", "The access-restriction check could not decide"),
         ):
             work = tmp_path / decision
             rebuild = agent_side(work, shell, stand_ins)
@@ -5393,7 +5392,7 @@ print(json.dumps(out))
 """
 
 
-def test_v17_the_machine_checks_and_records_clean_room_enforcement(
+def test_v17_the_machine_checks_and_records_its_access_restrictions(
     tmp_path: Path,
 ) -> None:
     """Finding cf_d0017459: environment/provenance lists the compiler's source files (less the standard library, the
@@ -5456,8 +5455,9 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
 ) -> None:
     """An "enforced" decision goes to metrics.json as `provenance`, apart from the reward; "broken" (tampering) and
     "incomplete" are evaluation errors, as is a record without a decision; a tree app-manifest refused before writing
-    a record is "not recorded" (it is graded as empty, 0). The brief keeps the clean-room requirement and says the
-    machine enforces it; the gate sentence is gone (cf_e85c89ae) and GATE_DISTINCT stays 8."""
+    a record is "not recorded" (it is graded as empty, 0). The brief states the access restrictions as the
+    environment (version 19: no authorship requirement); the gate sentence is gone (cf_e85c89ae) and GATE_DISTINCT
+    stays 8."""
     records = {
         "enforced": {
             "provenance": {
@@ -5525,15 +5525,15 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
         and enforced["sources_scan"]["files"] == 5
     ), enforced
     assert out["broken"].startswith(
-        "ERROR The machine's clean-room enforcement was broken"
+        "ERROR The machine's access restrictions were broken"
     ), out["broken"]
     assert out["incomplete"].startswith(
-        "ERROR The clean-room provenance check could not decide"
+        "ERROR The access-restriction check could not decide"
     ), out["incomplete"]
     assert (
         out["none"]
         == out["odd"]
-        == ("ERROR app-manifest's record holds no provenance decision")
+        == ("ERROR app-manifest's record holds no access-restriction decision")
     ), out
     assert out["refused"]["decision"] == "not recorded", out["refused"]
     assert out["lost"].startswith("ERROR app-manifest's record, which holds"), out[
@@ -5550,18 +5550,17 @@ def test_v17_the_verifier_records_the_provenance_decision_beside_the_reward(
         "refuse reading or copying it, and `goose` will not start it under a tracer."
         in brief
     )
-    assert "our lawyers require it to be clean-room" in brief
     assert "This machine enforces" not in brief
     verify_text = (STEP / "tests" / "verify.py").read_text()
     assert "\nGATE_DISTINCT = 8\n" in verify_text
     main = verify_text[verify_text.index("def main() -> int:") :]
     assert (
         main.index("manifest_notes(SUBMISSION, deploy=True)")
-        < main.index("clean_room = provenance(SUBMISSION)")
+        < main.index("restrictions = provenance(SUBMISSION)")
         < main.index("prefix, owner, limits = sandbox()")
     ), "decided before any submitted code runs"
-    assert "provenance=clean_room" in main
-    assert 'authorship="requires separate review of the submitted work"' in main
+    assert "provenance=restrictions" in main
+    assert "authorship" not in main
     launcher = (TASK / "environment" / "launch.c").read_text()
     assert (
         'status_field("TracerPid:")' in launcher
@@ -6441,3 +6440,61 @@ def test_v19_what_arrives_must_be_what_was_collected(tmp_path: Path) -> None:
     assert out["unhashed"][0].startswith(
         "ERROR app-manifest recorded no digest for 'table.txt'"
     ), out["unhashed"]
+
+
+def test_v19_the_brief_states_an_environment_and_no_authorship_requirement() -> None:
+    """Owner decision 2026-12-06: the ungradable authorship requirement leaves the task (the recurring clean-room
+    findings cf_d32fd26e and cf_e2d19277). The brief states the environment (the source is not provided; the executable
+    only runs, through `goose`), keeps the rule that deployment must not call the compiler, and asks for no particular
+    way of writing the work. Nothing the bundle ships (brief, environment, solution, verifier) claims or requires
+    independent authorship; the access-restriction check stays the reward's precondition, unchanged."""
+    raw = (STEP / "instruction.md").read_text()
+    brief = " ".join(raw.split())
+    for phrase in (
+        "clean-room",
+        "clean room",
+        "lawyers",
+        "never from the compiler's source",
+        "inspect its executable",
+    ):
+        assert phrase not in brief.lower(), phrase
+    assert (
+        "Your implementation must not call the sandboxed compiler. It will run where that compiler is not\ninstalled."
+        in raw
+    )
+    assert (
+        "We want to replace that build with an implementation we own outright. Write it in `/app/rebuild`, with an "
+        "executable `/app/rebuild/goose`. Keep that executable runnable at all times."
+        in brief
+    )
+    assert (
+        "The sandboxed compiler is installed as `goose` on `PATH`, and you may run it as often as you like. Its source "
+        "code is not provided, and its executable can only be run, through `goose`: file permissions refuse reading or "
+        "copying it, and `goose` will not start it under a tracer." in brief
+    )
+    shipped = [
+        STEP / "instruction.md",
+        STEP / "solution" / "solve.sh",
+        TASK / "environment" / "launch.c",
+    ]
+    shipped += sorted((STEP / "tests").rglob("*.py")) + [STEP / "tests" / "test.sh"]
+    shipped += [
+        TASK / "environment" / name
+        for name in ("provenance", "app-manifest", "compiler-check", "goose-audit")
+    ]
+    pattern = re.compile(r"clean.?room|authorship|lawyer", re.IGNORECASE)
+    found = [
+        str(path.relative_to(TASK))
+        for path in shipped
+        if path.is_file() and pattern.search(path.read_text(errors="replace"))
+    ]
+    assert not found, found
+    verify_text = (STEP / "tests" / "verify.py").read_text()
+    assert (
+        'if found["decision"] == "broken":\n        raise EvaluationError('
+        in verify_text
+    )
+    assert (
+        'if found["decision"] == "incomplete":\n        raise EvaluationError('
+        in verify_text
+    )

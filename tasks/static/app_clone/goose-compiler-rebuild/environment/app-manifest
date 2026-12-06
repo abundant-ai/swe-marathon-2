@@ -436,7 +436,7 @@ for _ in range(10):
         break
 EOF
 fixer_status=$?
-# Whether the machine still enforced the clean-room conditions once the user finished (the compiler and its launcher as
+# Whether the machine still enforced the access restrictions once the user finished (the compiler and its launcher as
 # the image was built, the group goose without members, no compiler source anywhere), and the starts the launcher
 # refused: provenance's JSON, kept root-owned for the record.
 timeout 120 /usr/local/sbin/provenance check > "$STATE/provenance.json" 2>/dev/null || :
