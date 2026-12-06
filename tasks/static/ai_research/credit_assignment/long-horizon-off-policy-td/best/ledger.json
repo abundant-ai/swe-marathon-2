@@ -44,8 +44,18 @@
         "report": 0.875
       },
       "contract_passed": true,
-      "validated": false,
-      "local": null
+      "validated": true,
+      "local": {
+        "reward": 0.5356237118458386,
+        "stability": 1.0,
+        "tabular": 0.5791197886612528,
+        "accuracy": 0.6888924080425863,
+        "control": 1.0
+      },
+      "validation_problems": [],
+      "validation_notes": [
+        "source audit hits were only pickle round-trips in td_learner/tests/test_learner.py; the learner modules read no files or environment (reviewed by hand 2026-12-06)"
+      ]
     },
     {
       "id": "deepseek-v4.1-flash-v8",

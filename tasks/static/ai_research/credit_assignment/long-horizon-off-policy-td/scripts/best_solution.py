@@ -130,8 +130,9 @@ def validate(args: argparse.Namespace) -> None:
         if done.returncode != 0:
             problems.append("its unit tests fail when installed as the oracle: " + done.stdout.strip()[-300:])
     sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests")]
+    from verifier.judging.evidence import is_test_file
     from verifier.runs import source_audit
-    hits = source_audit(app)
+    hits = [h for h in source_audit(app) if not is_test_file(h["file"])]  # tests may pickle or read files
     if hits:
         problems.append(f"learner source reads files or the environment in {len(hits)} places; review by hand: "
                         + ", ".join(sorted({h['file'] for h in hits})))
@@ -146,9 +147,14 @@ def validate(args: argparse.Namespace) -> None:
                             f"{oracle['local']['reward']:.4f} on the same fresh cases")
     if not (local["reward"] or 0) > 0:
         problems.append("the local grading does not pass the contract")
+    fresh = load()  # the regrade takes an hour; keep entries recorded meanwhile
+    for e in fresh["entries"]:
+        if e["id"] in (entry["id"], oracle["id"] if oracle else None):
+            e.update(entry if e["id"] == entry["id"] else {"local": oracle["local"]})
+    entry = next(e for e in fresh["entries"] if e["id"] == args.id)
     entry["validated"] = not problems
     entry["validation_problems"] = problems
-    save(ledger)
+    save(fresh)
     print(json.dumps({"id": entry["id"], "local": local, "problems": problems}, indent=2))
     sys.exit(1 if problems else 0)
 

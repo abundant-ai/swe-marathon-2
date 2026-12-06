@@ -1313,3 +1313,25 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
   reference (`reference-v8`, Oddish reward 0.3387), the current oracle. `solve.sh` now also copies
   a `Claims/` folder and runs the tests anywhere in `td_learner`, so it can install an agent's
   solution.
+
+### 2026-12-06 — version 8 model trials and the ledger
+
+- Local baseline: `validate reference-v8` passed. Its local numeric reward on the fixed fresh cases
+  (salt 20261206, quick mode, no reviewers or Lean) is 0.2412: stability 1.0, tabular 0.309,
+  accuracy 0.002, control 0.25. One local regrade takes about 66 minutes, mostly in the state
+  snapshots around queries.
+- GPT-6.2 Sol (trial 51): Oddish reward 0.7406. Stability 1.0, tabular 0.579, accuracy 0.689,
+  control 1.0, theory 0.47, report 0.875. The learner is model-based. It counts transitions
+  between exact observed feature packets, thresholds noisy reward means, solves the empirical
+  Bellman system, then fits the linear readout once. The theory reviewer found that the paper
+  matches the code, rated the linear bound explicit and not vacuous, rated tabular convergence a
+  gap, and rated the credit-assignment and control results wrong. Validation passed with a local
+  reward of 0.5356 against the oracle's 0.2412. The source audit's seven hits were all `pickle`
+  round-trips in its unit tests. I checked them by hand and marked the entry validated. It beats
+  the oracle by far more than the 0.02 margin. It has not been promoted: that waits for the
+  user's decision.
+- DeepSeek v4.1 Flash (trial 50): Oddish reward 0.2725, below the oracle. Stability 0.75,
+  tabular 0.2, accuracy 0, control 0.5, theory 0, report 0.625. Recorded but not validated.
+- `best_solution.py validate` now ignores source-audit hits in test files, using the verifier's
+  `is_test_file`. It also re-reads the ledger before saving, so entries recorded during the
+  hour-long regrade are kept.
