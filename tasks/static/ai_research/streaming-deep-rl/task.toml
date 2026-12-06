@@ -1,0 +1,38 @@
+schema_version = "1.4"
+artifacts = ["/app/streamer", "/app/REPORT.md", "/app/experiments"]
+
+[task]
+name = "abundant/swe-m2_ai-research_streaming-deep-rl-s"
+description = "Build a streaming deep reinforcement learning learner for continuous control from scratch (small scale)."
+authors = [{name = "Qingyuan"}]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 7200
+user = "candidate"
+network_mode = "no-network"
+
+[environment]
+network_mode = "no-network"
+cpus = 32
+memory_mb = 65536
+storage_mb = 102400
+gpus = 1
+build_timeout_sec = 3600
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+timeout_sec = 7200
+network_mode = "no-network"
+
+[verifier.environment]
+cpus = 32
+memory_mb = 65536
+storage_mb = 51200
+build_timeout_sec = 1800
+network_mode = "no-network"
+workdir = "/app"

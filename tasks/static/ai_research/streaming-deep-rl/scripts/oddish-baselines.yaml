@@ -1,0 +1,6 @@
+agents:
+  - name: nop
+    n_trials: 1
+  - name: oracle
+    n_trials: 1
+max_trial_attempts: 1

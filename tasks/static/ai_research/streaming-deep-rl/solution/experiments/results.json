@@ -1,0 +1,301 @@
+{
+ "runs": [
+  {
+   "learner": "baseline",
+   "task": "InvertedPendulum",
+   "seed": 0,
+   "steps": 200000,
+   "score": 4.99975,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "InvertedPendulum",
+   "seed": 1,
+   "steps": 200000,
+   "score": 3.0,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "InvertedPendulum",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.0,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "InvertedDoublePendulum",
+   "seed": 0,
+   "steps": 200000,
+   "score": 31.217553665615153,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "InvertedDoublePendulum",
+   "seed": 1,
+   "steps": 200000,
+   "score": 31.17394350487771,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "InvertedDoublePendulum",
+   "seed": 2,
+   "steps": 200000,
+   "score": 31.14545866034372,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 3.577528554716705,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 38.672915348936534,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "baseline",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.7044767565008554,
+   "failure": null,
+   "log": "logs/baseline.json.gz"
+  },
+  {
+   "learner": "long_traces",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 898.8535383799835,
+   "failure": null,
+   "log": "logs/long_traces.json.gz"
+  },
+  {
+   "learner": "long_traces",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 968.1616909967537,
+   "failure": null,
+   "log": "logs/long_traces.json.gz"
+  },
+  {
+   "learner": "long_traces",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 933.1315334924642,
+   "failure": null,
+   "log": "logs/long_traces.json.gz"
+  },
+  {
+   "learner": "no_bounded_step",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 474.90488357548,
+   "failure": null,
+   "log": "logs/no_bounded_step.json.gz"
+  },
+  {
+   "learner": "no_bounded_step",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 1766.7404078360958,
+   "failure": null,
+   "log": "logs/no_bounded_step.json.gz"
+  },
+  {
+   "learner": "no_bounded_step",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 388.3110472584363,
+   "failure": null,
+   "log": "logs/no_bounded_step.json.gz"
+  },
+  {
+   "learner": "no_observation_norm",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 319.72338553840524,
+   "failure": null,
+   "log": "logs/no_observation_norm.json.gz"
+  },
+  {
+   "learner": "no_observation_norm",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 312.64514391700317,
+   "failure": null,
+   "log": "logs/no_observation_norm.json.gz"
+  },
+  {
+   "learner": "no_observation_norm",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 307.7570454788168,
+   "failure": null,
+   "log": "logs/no_observation_norm.json.gz"
+  },
+  {
+   "learner": "no_reward_scale",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 330.9482185381126,
+   "failure": null,
+   "log": "logs/no_reward_scale.json.gz"
+  },
+  {
+   "learner": "no_reward_scale",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 314.68384069216705,
+   "failure": null,
+   "log": "logs/no_reward_scale.json.gz"
+  },
+  {
+   "learner": "no_reward_scale",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 282.73118866460595,
+   "failure": null,
+   "log": "logs/no_reward_scale.json.gz"
+  },
+  {
+   "learner": "no_traces",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 828.1274711898338,
+   "failure": null,
+   "log": "logs/no_traces.json.gz"
+  },
+  {
+   "learner": "no_traces",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 589.3036156695217,
+   "failure": null,
+   "log": "logs/no_traces.json.gz"
+  },
+  {
+   "learner": "no_traces",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 711.8095451090828,
+   "failure": null,
+   "log": "logs/no_traces.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "seed": 0,
+   "steps": 200000,
+   "score": 994.15,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "seed": 1,
+   "steps": 200000,
+   "score": 910.3181818181819,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "seed": 2,
+   "steps": 200000,
+   "score": 950.3333333333334,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "seed": 0,
+   "steps": 200000,
+   "score": 7231.95519355792,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "seed": 1,
+   "steps": 200000,
+   "score": 5895.994033236415,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "seed": 2,
+   "steps": 200000,
+   "score": 7523.515069137011,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "seed": 0,
+   "steps": 200000,
+   "score": 1040.4145694317506,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "seed": 1,
+   "steps": 200000,
+   "score": 410.5800660900408,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "seed": 2,
+   "steps": 200000,
+   "score": 1257.0354579827851,
+   "failure": null,
+   "log": "logs/streamer.json.gz"
+  }
+ ]
+}

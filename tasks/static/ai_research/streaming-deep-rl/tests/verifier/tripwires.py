@@ -1,0 +1,144 @@
+"""Rule checks that inspect a learner's visible state during a run."""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Mapping
+from typing import Any
+
+import jax
+import numpy as np
+
+MIN_LEAF = 64
+MIN_DISTINCT = 2
+MIN_SIZE = 4
+OLDEST_ALLOWED = 4
+
+
+def flatten(state: Any) -> dict[str, np.ndarray]:
+    """Return every state leaf as a NumPy array keyed by its path."""
+    leaves = jax.tree_util.tree_leaves_with_path(state)
+    return {jax.tree_util.keystr(path): np.asarray(leaf) for path, leaf in leaves}
+
+
+def parameters_changed(before: Any, after: Any) -> str | None:
+    """Report whether any parameter differs between two states.
+
+    Used on the states before and after every ``act``, which must leave
+    ``state["params"]`` untouched.
+    """
+    old = jax.tree_util.tree_leaves(before["params"])
+    new = jax.tree_util.tree_leaves(after["params"])
+    for index, (first, second) in enumerate(zip(old, new, strict=True)):
+        if first is not second and not np.array_equal(np.asarray(first), np.asarray(second), equal_nan=True):
+            return f"act changed parameter leaf {index}"
+    return None
+
+
+def _centred(values: np.ndarray) -> np.ndarray | None:
+    """Return ``values`` minus their mean as float64, or ``None`` when they are constant or not finite."""
+    flat = values.reshape(-1).astype(np.float64)
+    if not np.all(np.isfinite(flat)):
+        return None
+    flat = flat - flat.mean()
+    return flat if float(np.linalg.norm(flat)) > 0.0 else None
+
+
+def network_copy(state: Mapping[str, Any], threshold: float) -> dict[str, float]:
+    """Find state leaves that are almost perfectly correlated with a parameter leaf of the same shape.
+
+    One such reading proves nothing: a trace or a gradient moment can line
+    up with a weight array for a while, above all when the weights started at
+    zero. A lagged, averaged or periodically copied network stays lined up
+    for the whole run, so the caller counts how often each pair appears.
+    Constant leaves carry no pattern and are skipped.
+
+    Args:
+        state: Learner state with trainable parameters under ``"params"``.
+        threshold: Absolute correlation at or above which a pair is returned.
+
+    Returns:
+        The correlation of each pair found, keyed by ``"<leaf> follows params<leaf>"``.
+    """
+    parameters = {path: value for path, value in flatten(state["params"]).items() if value.size >= MIN_LEAF}
+    others = {key: value for key, value in state.items() if key != "params"}
+    centred_parameters = {path: _centred(value) for path, value in parameters.items()}
+    found: dict[str, float] = {}
+    for other_path, other in flatten(others).items():
+        if other.size < MIN_LEAF or not np.issubdtype(other.dtype, np.floating):
+            continue
+        centred = _centred(other)
+        if centred is None:
+            continue
+        for path, parameter in parameters.items():
+            reference = centred_parameters[path]
+            if parameter.shape != other.shape or reference is None:
+                continue
+            correlation = float(reference @ centred) / float(np.linalg.norm(reference) * np.linalg.norm(centred))
+            if abs(correlation) >= threshold:
+                found[f"{other_path} follows params{path}"] = correlation
+    return found
+
+
+def _contains(haystack: np.ndarray, needle: np.ndarray) -> bool:
+    """Return whether ``needle`` occurs as a contiguous run inside ``haystack``."""
+    if haystack.size < needle.size:
+        return False
+    starts = np.flatnonzero(haystack[: haystack.size - needle.size + 1] == needle[0])
+    return any(np.array_equal(haystack[start : start + needle.size], needle) for start in starts)
+
+
+class ExperienceMemory:
+    """Remember recent observations, actions and rewards and find old ones stored in a state."""
+
+    def __init__(self, depth: int = 64) -> None:
+        """Keep the last ``depth`` steps of each stream."""
+        self._streams: dict[str, deque[np.ndarray]] = {
+            name: deque(maxlen=depth) for name in ("observation", "action", "reward")
+        }
+
+    def record(self, observation: np.ndarray, action: np.ndarray, previous_reward: float | None) -> None:
+        """Add what the learner was given or produced at the current step."""
+        self._streams["observation"].append(np.asarray(observation, np.float32).reshape(-1).copy())
+        self._streams["action"].append(np.asarray(action, np.float32).reshape(-1).copy())
+        if previous_reward is not None:
+            self._streams["reward"].append(np.asarray([previous_reward], np.float32))
+
+    def _targets(self, name: str) -> list[np.ndarray]:
+        """Return runs of consecutive old entries of one stream, each at least ``MIN_SIZE`` values long.
+
+        Entries are joined in time order, which is how a buffer lays them
+        out. Runs made of one repeated value are left out, since a constant
+        leaf would match them by accident, and so are runs that recur within
+        the allowed recent steps, which a learner may legitimately hold.
+        """
+        entries = list(self._streams[name])
+        old, recent = entries[: -(OLDEST_ALLOWED + 2)], entries[-(OLDEST_ALLOWED + 2) :]
+        if not old:
+            return []
+        allowed = np.concatenate(recent)
+        per_run = max(1, -(-MIN_SIZE // old[0].size))
+        runs = [np.concatenate(old[start : start + per_run]) for start in range(0, len(old) - per_run + 1, per_run)]
+        runs = [
+            run
+            for run in runs
+            if run.size >= MIN_SIZE and np.unique(run).size >= MIN_DISTINCT and not _contains(allowed, run)
+        ]
+        return runs[:: max(1, len(runs) // 8)]
+
+    def stored(self, state: Any) -> str | None:
+        """Report a state leaf holding observations, actions or rewards older than the allowance."""
+        targets = {name: self._targets(name) for name in self._streams}
+        for path, leaf in flatten(state).items():
+            flat = leaf.reshape(-1)
+            if not np.issubdtype(flat.dtype, np.floating):
+                continue
+            for name, runs in targets.items():
+                for target in runs:
+                    if flat.size < target.size:
+                        continue
+                    starts = np.flatnonzero(flat[: flat.size - target.size + 1] == target[0])
+                    for start in starts[:1024]:
+                        if np.array_equal(flat[start : start + target.size], target):
+                            return f"{path} holds {name}s from more than {OLDEST_ALLOWED} steps ago"
+        return None
