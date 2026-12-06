@@ -1276,3 +1276,6 @@ Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
   now with "bound ok" under the revised vacuous rule; report 0.8125). Nop 48 scored 0. The
   version 8 audit reported 18 findings (16 high, 2 low), saved in
   `experiment/oddish/qa-v8/findings.json`, not yet triaged.
+- Model trials: with the user's approval, submitted DeepSeek v4.1 Flash (mini-swe-agent, trial 50)
+  and GPT-6.2 Sol (codex, maximum reasoning effort, trial 51) on the unchanged version 8 bundle,
+  profile `scripts/oddish/agents-v8.yaml`, one attempt each, in the Q1 experiment only.
