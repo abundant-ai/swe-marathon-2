@@ -1431,3 +1431,14 @@ this.
     0.765 (tree-backup).
 - The retrace verifier fixture gained an experiment script and a linked figure, as the new
   completion rule requires. `pytest checks/`: 96 passed, 2 skipped.
+
+### 2026-12-06 — Oddish version 10 submitted
+
+- Submitted oracle and nop under the standing overnight instruction, on the bundle from `54ffc46f`
+  (digest in `experiment/oddish/bundle-manifest-v10.sha256`). This created task version 10:
+  oracle 65, nop 66, and Oddish's QA trials 64 and 67. The first preflight failed: it flagged
+  the `make_learner` test floor as a brittle anti-cheat regex. That scan is a published
+  requirement, not a defense, so it is annotated `anti-cheat-ok` with that reason. Preflight
+  then passed.
+- The version 10 model trials (`scripts/oddish/agents-v10.yaml`: GPT-6.2 Sol at maximum effort,
+  Claude Opus 5) go in once the oracle passes on this version.
