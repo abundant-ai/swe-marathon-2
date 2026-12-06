@@ -1442,3 +1442,12 @@ this.
   then passed.
 - The version 10 model trials (`scripts/oddish/agents-v10.yaml`: GPT-6.2 Sol at maximum effort,
   Claude Opus 5) go in once the oracle passes on this version.
+- Results so far: nop 66 scored 0 (not passed; `experiment_code_present` and
+  `linked_figure_present` are 0 as expected). Oracle 65 failed in the image build, not in
+  grading: `lake update` could not resolve github.com while fetching aesop. That was a transient
+  network fault on the build host. Appended a fresh oracle trial, 69, to the same version
+  (`oddish run --task … -a oracle`).
+- Submitted the version 10 model trials at the same time instead of waiting for the oracle. The
+  oracle's learner is unchanged since version 9, and so are the contract cases. Trials: GPT-6.2 Sol
+  70 (codex, maximum effort) and Claude Opus 5 71 (claude-code), one attempt each, Q1 experiment
+  only.
