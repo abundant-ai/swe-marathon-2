@@ -1228,3 +1228,9 @@ The version 6 audit reported 21 findings (18 high, 3 low), in `experiment/oddish
 
 Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end). The tracker now shows only the
 latest version.
+
+### 2026-12-06 — Oddish version 7 submitted
+
+- With the user's approval, submitted oracle and nop on the bundle from `1e373c9d` (digest in
+  `experiment/oddish/bundle-manifest-v7.sha256`, preflight passed). This created task version 7:
+  oracle 39, nop 40, and Oddish's automatic QA trials 38 and 41. It carries the version 6 QA fixes.
