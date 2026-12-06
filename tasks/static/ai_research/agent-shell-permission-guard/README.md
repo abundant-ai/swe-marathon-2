@@ -375,3 +375,21 @@ and unchanged scoring on synthetic data. Compatibility with the actual protected
 corpus remains unmeasured. Complete semantic and reference agreement, public
 dependency truth, useful-work headroom, difficulty, native capacity and isolation,
 the separate exact-source grading build and four platform baselines remain open.
+
+The shell contract now states that the existing 4,096-word brace limit counts
+the complete ordered expansion of each original word before tilde expansion,
+including duplicate alternatives. A word above the limit becomes one opaque
+word under the existing consumer rules. Independent review checked two fully
+disclosed pairs around that boundary. The first proposed examples had an
+incorrectly anchored policy pattern and an option-capable display argument;
+both were corrected before acceptance. These are hand-derived public examples,
+not executed guard results. Aggregate argv/list overflow and mixed expansion
+effects remain unresolved, along with the other finite-analysis requirements.
+
+This documentation check used `git diff --check` and byte comparison against the
+reviewed patch on source revision `4df5c96a`. No executable or test changed and
+no target command ran. The prior numeric check used the command shape
+`gtimeout --foreground --signal=KILL 20s python3.13 -I -B -S run_mocks.py task`,
+with absolute staged paths, at base `84fdb3a2` plus parity manifest `726e9ff8`.
+Its recorded outcome remains 154 passing mocks; this clarification adds no
+runtime, difficulty or useful-work-headroom evidence.

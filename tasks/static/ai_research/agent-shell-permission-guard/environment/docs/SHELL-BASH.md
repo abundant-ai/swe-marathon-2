@@ -92,8 +92,14 @@ default step is one toward the endpoint. A zero explicit step acts as one.
 Use the absolute step magnitude in the endpoint's direction. Preserve leading
 zero width when either numeric endpoint has it. A brace word without a comma
 or valid range remains literal. Prefixes and suffixes are distributed over the
-alternatives. Quoted or escaped braces do not expand. More than 4,096 generated
-words makes that word opaque with UNSUPPORTED_SYNTAX.
+alternatives. Quoted or escaped braces do not expand.
+
+Count the complete brace expansion of each original word before tilde expansion.
+Adjacent and nested brace expressions contribute to that one count, and each
+occurrence counts even when several produce identical words. A count of 4,096
+is within the limit. Above 4,096, replace the entire expansion of that word
+with one opaque word carrying UNSUPPORTED_SYNTAX. Apply the consuming role's
+rules in REASONS.md.
 
 Leading `~` expands to HOME; `~+` to cwd; `~-` to OLDPWD. Named-user tildes are
 opaque because no account database is supplied. A missing required variable
