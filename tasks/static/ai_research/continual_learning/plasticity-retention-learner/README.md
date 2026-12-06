@@ -2808,3 +2808,19 @@ retention / score; retention at the four reads):
   appearances of classes), one classifier row per class fitted only while
   the class arrives, and per-class running feature means.
 - Results page updated.
+
+### 2026-12-06 (seventy-eighth entry)
+
+- Results page rewritten to show version 20 only, as asked: stream
+  figure and caption (20-class first task, 40 two-class tasks), held-out
+  plasticity definition, development-stream table from
+  `solution/experiments/results`, and the three graded runs of version 20
+  (codex 0.609, reference 0.362, deepseek 0). Earlier versions' rows and
+  notes removed.
+- Asked to redesign the task to be much harder; direction chosen: break
+  the "frozen features plus class statistics" recipe. First estimate on
+  CPU, random convolution features with class statistics on 50 two-class
+  tasks: full LDA at 1,536 features scores about 0.39; a rank-256 form
+  with a fifth of the numbers scores 0.38, rank-64 0.32, class means alone
+  0.18. A cap on the saved state alone therefore does not break the
+  recipe. Further estimates in progress.
