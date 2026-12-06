@@ -25,4 +25,5 @@ testpaths = [
     "tasks/static/app_clone/basedpl-interpreter-rebuild-no-examples/checks",
     "tasks/static/app_clone/openfoam-rebuild/checks",
     "tasks/static/game_dev/jax/nine-floors/checks",
+    "tasks/static/ai_research/kev-finetune/checks",
 ]
