@@ -7,6 +7,7 @@ BLAS (`OMP_NUM_THREADS=1`).
 | --- | --- |
 | `python -m pytest td_learner` | Unit tests |
 | `python experiments/run.py --jobs 4` | `experiments/results/runs.jsonl` (every run's curve), `experiments/results/summary.json`, the tables printed at the end, and the SVG figures in `report/figures/` |
+| `python experiments/fixed_point.py` | `experiments/results/fixed_point.json` and the β table in Section 6: β = ‖ΠL‖_μ, Theorem 2's constant C, and the exact tree-backup fixed point's error on the least-squares instances (a few seconds) |
 | `python experiments/run.py --instances 0 2 --seeds 2 --steps 4000 --tune-steps 2000` | A quick check of the pipeline on two instances |
 
 `run.py` works in three phases:

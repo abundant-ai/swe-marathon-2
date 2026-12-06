@@ -203,7 +203,10 @@ def fmt(cell: tuple[float, float, float], digits: int = 3) -> str:
     mean, lo, hi = cell
     if not math.isfinite(mean):
         return "div."
-    return f"{mean:.{digits}f} ± {(hi - lo) / 2:.{digits}f}"
+    text = f"{mean:.{digits}f}"
+    if float(text) == 0.0:  # rounding noise around the best fit prints as 0, not -0
+        text = f"{0.0:.{digits}f}"
+    return f"{text} ± {(hi - lo) / 2:.{digits}f}"
 
 
 def print_tables(summary: dict) -> None:
@@ -243,24 +246,26 @@ def figures(summary: dict, root: Path, line_chart, bar_chart) -> None:
                 series[name] = (learners[name]["steps_at"], [c[0] for c in curve], [c[1] for c in curve],
                                 [c[2] for c in curve])
             ylabel = "normalized greedy return" if mode == "control" else "excess error"
-            line_chart(root / f"{mode}-{int(i):02d}.svg", f"{mode} instance {i}: {entry['notes'][:60]}",
+            title = f"{mode} instance {i}" + (f": {entry['notes'][:60]}" if entry["notes"] else "")
+            line_chart(root / f"{mode}-{int(i):02d}.svg", title,
                        "environment steps", ylabel, series, log_y=mode == "evaluation")
     if summary["ablation"]:
+        # Ratio (error + 0.001) / (ours + 0.001) per instance; geometric mean and t-interval over instances.
+        floor = 1e-3
         names = list(ABLATIONS)
-        ratios = {n: [] for n in names}
-        for entry in summary["ablation"].values():
-            base = entry["ours"]["value"][0]
-            for n in names:
-                value = entry[n]["value"][0]
-                ratios[n].append(value / base if math.isfinite(value) and base > 0 else math.inf)
         bars = {}
         for n in names:
-            finite = [r for r in ratios[n] if math.isfinite(r)]
-            diverged = len(ratios[n]) - len(finite)
+            logs, diverged = [], 0
+            for entry in summary["ablation"].values():
+                base, value = entry["ours"]["value"][0], entry[n]["value"][0]
+                if math.isfinite(value):
+                    logs.append(math.log((value + floor) / (base + floor)))
+                else:
+                    diverged += 1
             label = f"{n} ({diverged} div.)" if diverged else n
-            bars[label] = interval(finite) if finite else (math.inf, math.inf, math.inf)
-        bar_chart(root / "ablations.svg", "Ablations: mean excess error relative to ours (geometric instances)",
-                  "ratio to ours", bars)
+            bars[label] = tuple(math.exp(x) for x in interval(logs)) if logs else (math.inf,) * 3
+        bar_chart(root / "ablations.svg", "Ablations: mean excess error relative to ours, geometric mean over instances",
+                  "ratio to ours (errors + 0.001)", bars)
 
 
 if __name__ == "__main__":

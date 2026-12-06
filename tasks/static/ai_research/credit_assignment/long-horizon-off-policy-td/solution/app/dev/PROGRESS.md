@@ -26,8 +26,13 @@
 
 ## Known limitations
 
-- On one random counterexample, the tree-backup fixed point is worse than the importance-sampling
-  LSTD fixed point. Theorem 2's condition β < 1 fails there. Section 6 reports the numbers.
+- β = ‖ΠL‖_μ ≥ 1 on 7 of the 10 public instances where it was computed, so Theorem 2's bound is
+  vacuous there. On the two-state and random counterexamples the tree-backup fixed point has
+  excess error 0.76 and 0.45. Section 6 reports the numbers.
+- On the one-hot umbrella and sparse_random instances, the error at 100,000 steps is above 1%.
+  Tuned LSTD shows the same, so the cause is the sample size, not a bias.
+- Above d = 2,560, TDC is worse than tuned tree-backup and Retrace, and control returns are
+  below the references'.
 - Control has no convergence proof (Section 5 of the paper).
 
 ## To reproduce

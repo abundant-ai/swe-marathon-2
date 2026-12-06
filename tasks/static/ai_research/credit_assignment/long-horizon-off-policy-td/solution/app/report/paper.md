@@ -1,10 +1,13 @@
 # Tree-backup least squares with a gradient fallback (TB-LS/TDC)
 
 This is a reference solution and a legitimate partial one. It is meant to be correct and fast,
-not to beat the references at long-horizon credit assignment. It completes priority item 1, item 2
-in its least-squares regime, and item 3 for d ≤ 2,560 in evaluation. It does not complete item 4:
-Section 6 reports where it does and does not beat the tuned references. For item 5 it measures the
-greedy return but proves nothing.
+not to beat the references at long-horizon credit assignment. It completes priority item 1 and
+proves item 2 (Theorem 1) and item 3 (Theorem 2) for its least-squares regime: evaluation with
+d ≤ 2,560. Empirically it is stable on every public counterexample. It meets item 2's 1% target on
+two of the four one-hot instances, and only at the 100,000-step budget tested here. It does not
+complete item 4: it matches tuned off-policy LSTD on most instances and is clearly faster than the
+best tuned reference on only a few. For item 5 it measures the greedy return, which is worse than
+the references', and proves nothing. Section 6 has the numbers.
 
 ## 1. Algorithm
 
@@ -108,7 +111,7 @@ term, ‖Φv‖_μ ≤ √λ_max(ΦᵀDΦ) ‖v‖, applied to v = θ_n − θ* 
 Pythagorean identity, it derives ‖Φθ* − Q‖_μ ≤ (1 − β²)^{−1/2} ‖Φθ̄ − Q‖_μ. It does not formalize the
 convergence or the fixed-point equation.
 
-The bound does not imply β < 1, and β ≥ 1 on some counterexamples. There the solution is still
+The bound does not imply β < 1, and Section 6 finds β ≥ 1 on 7 of 10 public instances. There the solution is still
 the unique tree-backup fixed point when (b) holds, so it cannot diverge, but the bound says nothing.
 
 **The gradient regime.** With step sizes satisfying the Robbins–Monro conditions and β_t/α_t → ∞,
@@ -143,48 +146,136 @@ or chatter between policies, is open.
 
 ## 6. Experiments
 
-`experiments/compare.py` runs the learner and every reference in `credit_lab` on all 13 public
-instances. It uses 40,000 steps and 2 seeds, which is too few seeds for confidence intervals; the
-table reports the mean final excess error. References use library defaults with λ = 0.9 for the
-trace learners. They were not tuned, and that is a limitation of this comparison. GQ and emphatic
-TD were skipped above d = 2,000 because their dense per-step updates take minutes. LSTD was skipped
-above d = 4,096, its limit.
+Everything here comes from `python experiments/run.py --jobs 4`; `experiments/README.md` has the
+details. It covers all 13 public instances of `credit_lab`. Instances 9–12 are the counterexamples:
+Baird, two-state, Kolter, and a random one. Instances 0, 3, 5, and 7 use one-hot features.
 
-Mean final excess error (40,000 steps, 2 seeds; "div." = a seed diverged; "—" = skipped). Instances
-9–12 are the counterexamples (Baird, two-state, Kolter, random).
+**Tuning.** Every reference ran each setting of its grid once on a selection seed (1000), for 40,000
+steps. The grids are α ∈ {0.03, 0.1, 0.3} × λ ∈ {0.9, 0.99} for the trace learners,
+α = β ∈ {0.01, 0.05, 0.2} × λ ∈ {0.5, 0.9} for GQ, α ∈ {0.003, 0.01, 0.03} × λ ∈ {0.5, 0.9} for
+emphatic TD, λ ∈ {0.5, 0.9} for LSTD, and α ∈ {0.2, 0.5, 1.0} × λ ∈ {0.9, 0.99} for target-network TD.
+The selection criterion was the lowest mean excess error over the checkpoints, or in control the
+highest final normalized return. The chosen setting then ran on seeds 0–4 for 100,000 steps. The
+selection seed is not among them. Our learner was not tuned: it runs its one fixed configuration.
+The chosen settings are in `experiments/results/summary.json`. GQ and emphatic TD were skipped above
+d = 2,000, and LSTD above d = 4,096 ("—"), because their dense updates take too long there.
+
+**Accuracy.** Mean excess error over the 20 checkpoints, mean ± 95% t-interval half-width over 5
+seeds. "div." means at least one seed diverged. Learning curves for each instance are in
+`report/figures/evaluation-NN.svg`, showing ours and the three best references.
 
 | instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 408 | 0.000 | 0.084 | 0.357 | 0.092 | 0.032 | 0.014 | 0.551 | 0.896 | 0.002 | 0.261 |
-| 1 | 12288 | 0.457 | div. | 0.473 | 0.671 | div. | 1.184 | — | — | — | div. |
-| 2 | 850 | 0.137 | 106.507 | 0.284 | 0.234 | 0.265 | 0.138 | 0.306 | 1.167 | 0.137 | 0.337 |
-| 3 | 812 | 0.268 | 1.522 | 0.681 | 0.607 | 1.250 | 0.529 | 0.727 | 2.076 | 0.277 | 2.193 |
-| 4 | 160 | 0.038 | 0.223 | 0.072 | 0.095 | div. | 0.133 | 0.054 | div. | 0.038 | 0.177 |
-| 5 | 496 | 0.000 | 7.530 | 0.247 | 0.079 | 0.042 | 0.073 | 0.512 | 0.271 | 0.002 | 0.010 |
-| 6 | 12288 | 0.686 | div. | 0.466 | 0.266 | 1.010 | 27.465 | — | — | — | div. |
-| 7 | 600 | 0.020 | 107210.154 | 0.082 | 0.038 | 0.042 | 0.041 | 0.165 | div. | 0.020 | 0.128 |
-| 8 | 8192 | 0.372 | 0.297 | 0.225 | 0.207 | 0.298 | 0.260 | — | — | — | div. |
-| 9 | 16 | 0.000 | div. | div. | div. | div. | div. | div. | div. | 0.000 | 0.858 |
-| 10 | 2 | 0.765 | div. | div. | div. | div. | div. | div. | div. | 0.826 | div. |
-| 11 | 2 | 0.079 | 0.076 | 0.076 | 0.076 | 0.076 | 0.076 | 0.079 | 0.167 | 0.079 | 0.060 |
-| 12 | 3 | 0.451 | div. | div. | div. | div. | div. | 1.138 | 0.955 | 0.742 | 1.334 |
+| 0 | 408 | 0.000 ± 0.000 | 0.136 ± 0.101 | 0.092 ± 0.003 | 0.021 ± 0.003 | 0.031 ± 0.011 | 0.009 ± 0.003 | 0.444 ± 0.003 | 343.469 ± 469.588 | 0.001 ± 0.000 | 0.153 ± 0.011 |
+| 1 | 12288 | 0.456 ± 0.011 | div. | 0.410 ± 0.019 | 0.436 ± 0.039 | 29.571 ± 49.708 | 0.594 ± 0.070 | — | — | — | 0.542 ± 0.015 |
+| 2 | 850 | 0.142 ± 0.013 | 14.366 ± 1.536 | 0.230 ± 0.021 | 0.204 ± 0.018 | 0.226 ± 0.022 | 0.154 ± 0.013 | 0.365 ± 0.216 | 0.576 ± 0.584 | 0.137 ± 0.015 | 0.300 ± 0.029 |
+| 3 | 812 | 0.376 ± 0.089 | 1.082 ± 0.102 | 0.732 ± 0.021 | 0.638 ± 0.052 | 0.825 ± 0.185 | 0.544 ± 0.105 | 0.748 ± 0.007 | 0.904 ± 0.314 | 0.392 ± 0.095 | 1.593 ± 0.140 |
+| 4 | 160 | 0.039 ± 0.003 | 0.084 ± 0.003 | 0.049 ± 0.002 | 0.055 ± 0.002 | 2.710 ± 2.415 | 0.062 ± 0.002 | 0.040 ± 0.002 | div. | 0.039 ± 0.003 | 0.139 ± 0.004 |
+| 5 | 496 | 0.008 ± 0.003 | 3.738 ± 0.372 | 0.071 ± 0.001 | 0.019 ± 0.001 | 0.017 ± 0.001 | 0.028 ± 0.006 | 0.356 ± 0.408 | 0.129 ± 0.015 | 0.004 ± 0.002 | 0.041 ± 0.003 |
+| 6 | 12288 | 0.676 ± 0.004 | div. | 0.295 ± 0.005 | 0.298 ± 0.019 | 0.388 ± 0.041 | 10.931 ± 4.064 | — | — | — | 0.554 ± 0.037 |
+| 7 | 600 | 0.023 ± 0.002 | 1152.542 ± 2476.267 | 0.041 ± 0.003 | 0.045 ± 0.004 | 0.061 ± 0.018 | 0.050 ± 0.005 | 0.400 ± 0.397 | div. | 0.023 ± 0.002 | 0.117 ± 0.003 |
+| 8 | 8192 | 0.371 ± 0.006 | 0.320 ± 0.017 | 0.259 ± 0.010 | 0.235 ± 0.029 | 0.224 ± 0.018 | 0.267 ± 0.045 | — | — | — | 0.322 ± 0.005 |
+| 9 | 16 | 0.000 ± 0.000 | div. | div. | div. | div. | div. | 26.483 ± 54.721 | 374.765 ± 774.615 | 0.000 ± 0.000 | 0.825 ± 0.003 |
+| 10 | 2 | 0.764 ± 0.001 | div. | div. | div. | div. | div. | 2.527 ± 4.846 | div. | 0.806 ± 0.052 | div. |
+| 11 | 2 | 0.072 ± 0.037 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.114 ± 0.038 | 0.142 ± 0.044 | 0.115 ± 0.034 | 0.072 ± 0.037 | 0.123 ± 0.045 |
+| 12 | 3 | 0.448 ± 0.008 | div. | div. | div. | div. | div. | 17.791 ± 42.964 | div. | 0.711 ± 0.044 | 1.742 ± 0.020 |
 
-In the least-squares regime (d ≤ 2,560: instances 0, 2–5, 7, 9–12) the learner matches or beats
-off-policy LSTD everywhere except instance 11, where all methods are within 0.02 of each other. It is
-also the only method besides LSTD that stays finite on every counterexample, and on instance 12 its
-tree-backup fixed point is better than LSTD's (0.451 against 0.742). In the TDC regime
-(instances 1, 6, 8, d ≥ 8,192) it is worse than Retrace and tree-backup on 6 and 8: constant-step TDC
-learns slowly, the weakness reported in Section 7. Nothing here tests long delays beyond the public
-instances.
+- **Least-squares regime** (d ≤ 2,560: instances 0, 2–5, 7, 9–12). The learner is stable on every
+  counterexample. Its results by instance:
+  - It ties tuned LSTD within the intervals on 2, 3, 4, 7, 9, and 11.
+  - It is better on 10 (0.764 against 0.806) and clearly better on 12 (0.448 against 0.711).
+  - It is worse on 5 (0.008 against 0.004).
+  - On 0 its error is 0.000, against 0.001 for LSTD.
+
+  Against the best tuned reference on each instance, the largest gain is on 12, about 1.6×. On 10
+  it is about 1.05×. Everywhere else the learner ties or loses. That is far from the several-fold
+  gain item 4 asks for.
+- **Gradient regime** (instances 1, 6, 8, d ≥ 8,192). Constant-step TDC is worse than tuned
+  tree-backup and Retrace on all three. On instance 6 the gap is more than twofold (0.676 against
+  0.295).
+- **Tabular target.** On one-hot instances 0 and 5, every seed is below 10⁻³ at each of the last
+  5 checkpoints. On 7 it is 0.020–0.022, and on 3 (umbrella with reward noise) 0.21–0.34. Tuned
+  LSTD is the same within 0.01 on 3 and 7. So at 100,000 steps the statistical error of Theorem 1's
+  rate dominates there, not a bias. The 200,000-step budget of item 2 was not run.
+
+**Stability.** The excess errors on the counterexamples are the rows for instances 9–12 above.
+Our learner stays finite on every seed, and the divergence rule of `credit_lab.runner` never fires.
+To check Theorem 2, `python experiments/fixed_point.py` computes β = ‖ΠL‖_μ for tree-backup with
+λ = 0.8. It also computes the exact fixed point θ* = −A⁻¹b, which is the learner's limit, and
+Theorem 2's bound where β < 1.
+
+| instance | β = ‖ΠL‖_μ | C | ‖Φθ* − Q^π‖_μ | C · ‖Φθ̄ − Q^π‖_μ | fixed-point excess error |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1.073 | — | 0.000 | — | 0.000 |
+| 2 | 1.063 | — | 0.305 | — | 0.120 |
+| 3 | 1.082 | — | 0.000 | — | 0.000 |
+| 4 | 0.928 | 2.68 | 0.652 | 1.658 | 0.035 |
+| 5 | 0.982 | 5.30 | 0.000 | 0.000 | 0.000 |
+| 7 | 1.040 | — | 0.000 | — | 0.000 |
+| 9 | 2.886 | — | 0.000 | — | 0.000 |
+| 10 | 3.011 | — | 16.510 | — | 0.764 |
+| 11 | 0.983 | 5.48 | 2.301 | 5.697 | 0.036 |
+| 12 | 6.672 | — | 15.614 | — | 0.454 |
+
+The fixed point's excess error matches the measured late-run errors: 0.764 on 10, and 0.454
+against 0.448 on 12. So the learner does reach θ*. The negative result is that β ≥ 1 on 7 of the
+10 instances, including three of the four one-hot ones. There Theorem 2 gives no
+bound, even though on one-hot features θ* = Q^π anyway. Where β < 1 (instances 4, 5, 11) the bound
+holds, but C is 2.7–5.5, so it is loose. On 10 and 12 the fixed point itself is poor. It is stable,
+which is all Theorem 2 promises without β < 1.
+
+**Control.** Normalized final greedy return (uniform 0, optimal 1), 5 seeds, 100,000 steps;
+curves in `report/figures/control-NN.svg`.
+
+| instance | d | ours | q_lambda | tree_backup | retrace | truncated_is | rbis | gq | emphatic | lstd | target_network |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 408 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | -0.256 ± 0.000 | 1.000 ± 0.000 | 0.431 ± 0.761 |
+| 5 | 496 | 1.000 ± 0.000 | 0.907 ± 0.259 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| 7 | 600 | 0.404 ± 0.213 | div. | 0.961 ± 0.026 | 0.920 ± 0.061 | 0.129 ± 0.339 | 0.920 ± 0.061 | 0.710 ± 0.091 | 0.190 ± 0.338 | 0.995 ± 0.013 | 0.891 ± 0.087 |
+
+On instance 0 (key_door) our greedy policy never reaches the door. It sits below uniform with
+every trace learner, and only LSTD solves it. On instance 7 it reaches 0.40, below every
+reference except truncated IS and emphatic TD. The TDC control regime is the weakest part of the
+learner.
+
+**Ablations.** The same table format on the least-squares instances. λ is the trace parameter;
+"TDC only" forces the gradient regime; "fixed eta" keeps η = 10⁻⁸ for every solve; "K=1" uses one
+refinement. `report/figures/ablations.svg` shows the geometric mean of the ratio
+(error + 0.001)/(ours + 0.001) over instances.
+
+| instance | ours | lam=0 | lam=0.5 | lam=0.95 | TDC only | fixed eta | K=1 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.534 ± 0.002 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| 2 | 0.142 ± 0.013 | 0.141 ± 0.012 | 0.142 ± 0.012 | 0.141 ± 0.013 | 0.307 ± 0.003 | 0.142 ± 0.013 | 0.142 ± 0.013 |
+| 3 | 0.376 ± 0.089 | 0.357 ± 0.084 | 0.365 ± 0.087 | 0.385 ± 0.089 | 0.772 ± 0.004 | 0.376 ± 0.089 | 0.376 ± 0.089 |
+| 4 | 0.039 ± 0.003 | 0.038 ± 0.002 | 0.038 ± 0.003 | 0.039 ± 0.003 | 0.099 ± 0.005 | 0.039 ± 0.003 | 0.039 ± 0.003 |
+| 5 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.008 ± 0.003 | 0.440 ± 0.002 | 0.008 ± 0.003 | 0.008 ± 0.003 |
+| 7 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.023 ± 0.002 | 0.174 ± 0.001 | 0.023 ± 0.002 | 0.023 ± 0.002 |
+| 9 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.995 ± 0.000 | 0.000 ± 0.000 | 0.001 ± 0.000 |
+| 10 | 0.764 ± 0.001 | 0.762 ± 0.001 | 0.763 ± 0.001 | 0.765 ± 0.001 | 0.764 ± 0.002 | 0.764 ± 0.001 | 0.764 ± 0.001 |
+| 12 | 0.448 ± 0.008 | 0.361 ± 0.015 | 0.422 ± 0.010 | 0.459 ± 0.007 | 0.252 ± 0.012 | 0.448 ± 0.008 | 0.448 ± 0.008 |
+
+- The least-squares solve produces nearly all of the effect. TDC alone is about 10 times worse
+  on geometric average. Instance 12 is the exception: there TDC's mean over checkpoints (0.252) is
+  below the tree-backup fixed point's error (0.448), because the run has not yet reached that
+  fixed point.
+- λ barely matters on these instances, and λ = 0 is better on 12 (0.361). Our λ = 0.8 is not
+  justified by these data.
+- Vanishing versus fixed η makes no measurable difference at η = 10⁻⁸. The schedule is there for
+  Theorem 1's exact limit, not for accuracy. K = 1 is as good as K = 4 except on Baird (0.001).
 
 ## 7. Limitations
 
-- The regime switch at d = 2,560 is a computational choice: the least-squares solve costs O(d³).
-  Above it the learner falls back to constant-step TDC, which is slow and has no proof for its
-  constants.
-- No long-horizon advantage: tree-backup traces are cut by off-policy actions (Section 4).
-- Control has no convergence result (Section 5).
-- Two seeds, untuned references, no ablations.
+- The regime switch at d = 2,560 is a computational choice, because the least-squares solve costs
+  O(d³). Above it the learner falls back to constant-step TDC. That is slow, worse than tuned
+  tree-backup and Retrace, and has no proof for its constants.
+- No long-horizon advantage. Tree-backup traces are cut by off-policy actions (Section 4), and the
+  learner is not faster than tuned LSTD.
+- Control has no convergence result (Section 5), and its measured returns are below the
+  references'.
+- The bound in Theorem 2 needs β < 1, which fails on 7 of the 10 instances where β was computed,
+  and where it holds, C is between 2.7 and 5.5.
+- Five seeds, 100,000 steps, public instances only.
 
 ## References
 

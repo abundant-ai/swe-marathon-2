@@ -903,3 +903,31 @@ New fixtures: `untested`, `mutating`, `nanprobe`, `optimistic`, `bloated`, `over
 
 Still open: the judge prompt changes need recalibration (no `OPENAI_API_KEY` here), the Lean
 isolation has not run on a built image, and no fix is on Oddish yet.
+
+### 2026-12-06 — tuned calibration and oracle results
+
+- **Reference calibration** (`--grid tuned`, 4 jobs): 1,480 selection runs plus 180 held-out
+  finalist runs, about 11 hours wall time. Most of it was GQ on the large tier-3 tile cases, at up
+  to 90 minutes per run. `tests/private/` now holds the full 39-case ladder and these references.
+  The previous quick-ladder files are kept in `experiment/` as backups.
+  - Stability: LSTD is the best stable reference on 7 of 8 fixed counterexamples, and target-network
+    TD on the eighth.
+  - Accuracy: the best reference varies by case (RBIS, Retrace, tree-backup, truncated IS, LSTD,
+    GQ), so per-case selection matters.
+  - Control: on `control-00` and `control-02` the best reference already reaches the optimal
+    return, so those cases can only give parity credit. On `control-01` every reference is below
+    uniform, so the anchor is the uniform floor.
+- **Oracle experiments** (`experiments/run.py`, 5 seeds, 100,000 steps, tuning on seed 1000 at
+  40,000 steps; about 0.8 CPU-hours). `experiments/fixed_point.py` computes β = ‖ΠL‖_μ.
+  - The oracle ties tuned LSTD on most least-squares instances and beats it on two
+    counterexamples (0.764 against 0.806, 0.448 against 0.711).
+  - It loses to tuned tree-backup and Retrace in the TDC regime (d ≥ 8,192) and in control.
+  - β ≥ 1 on 7 of 10 instances, so Theorem 2's bound is often vacuous. The paper reports all of
+    this, and says it completes items 1–3 only in its least-squares regime.
+- **Local grading of the bundle** (`package.py --verify --fixture oracle`, quick ladder, no
+  judges): reward 0.2332. Contract passed, stability 8/8, tabular 2/5, accuracy improvement 0.002,
+  control 0.125. The oracle's benchmark batch took 4.58 s, under the published 5 s, but with little
+  margin. A slower grading machine could push it over the 7.5 s enforced limit.
+- `checks/conftest.py` keeps the fixtures' own unit tests out of `pytest checks/` without hiding
+  them from the contract check. 73 checks pass, 2 skipped. `oddish preflight` on the bundle:
+  no findings.
