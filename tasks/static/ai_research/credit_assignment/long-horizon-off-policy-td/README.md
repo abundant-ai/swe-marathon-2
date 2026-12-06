@@ -931,3 +931,20 @@ isolation has not run on a built image, and no fix is on Oddish yet.
 - `checks/conftest.py` keeps the fixtures' own unit tests out of `pytest checks/` without hiding
   them from the contract check. 73 checks pass, 2 skipped. `oddish preflight` on the bundle:
   no findings.
+
+### 2026-12-06 — Oddish version 2 baseline and QA
+
+- Submitted with the user's approval: oracle and nop on the bundle from `f93a4684` (manifest digest
+  in `experiment/oddish/bundle-manifest-v2.sha256`). This created task version 2. Oddish's
+  automatic QA ran on it as trials 4 and 7. Results are in `experiment/oddish/baseline-run-v2.*`
+  and `experiment/oddish/qa-v2/findings.json`.
+- **Oracle 0.0, nop 0.0.** The oracle failed the contract benchmark: 8.96 s per batch on Oddish's
+  machine, against 4.58 s locally and a 7.5 s enforced limit. That machine is about 2× slower than
+  this container.
+- **Fix.** `td_learner/lstd.py` built the statistics with 64,000 small `np.add.at` calls per batch.
+  It now uses one scatter per episode, a dense backward recursion, and one sparse-dense product.
+  The result matches the old code to within 1e-15 relative. The benchmark batch takes 0.49 s
+  directly and 0.96 s through the verifier, down from 4.58 s. Rerunning the experiments gives
+  identical tables. Local bundle grading is unchanged apart from the timing. Not yet on Oddish.
+- **QA on version 2:** 27 findings, all pre-trial, 18 rated high. The task-level verdict was still
+  pending when exported.

@@ -14,33 +14,41 @@ the limit is the tree-backup projected fixed point A theta = -b exactly whenever
 from __future__ import annotations
 
 import numpy as np
+import scipy.sparse as sp
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 
-from .episode import LocalEpisode, expected_next
+from .episode import LocalEpisode
 
 
 def episode_statistics(local: LocalEpisode, actions: np.ndarray, rewards: np.ndarray, discounts: np.ndarray,
                        target: np.ndarray, lam: float) -> tuple[np.ndarray, np.ndarray]:
-    """Local ``(A, b)`` of one episode in evaluation mode, shapes ``(m, m)`` and ``(m,)``."""
+    """Local ``(A, b)`` of one episode in evaluation mode, shapes ``(m, m)`` and ``(m,)``.
+
+    Builds every u_s as a dense row of U (T x m) in one scatter, runs the backward recursion
+    z_s = u_s + c_{s+1} z_{s+1} over rows, and forms A = sum_s phi_s z_s^T as one sparse-dense
+    product. The cost is O(T m) memory and O(T k m) time.
+    """
     m, T = local.support.size, actions.size
-    A, b = np.zeros((m, m)), np.zeros(m)
-    z, y = np.zeros(m), 0.0
+    steps = np.arange(T)
+    # c_{s+1} = gamma_s lam pi(a_{s+1} | x_{s+1}) multiplies the tail z_{s+1}; there is no tail after T-1.
+    carry = np.zeros(T)
+    carry[:-1] = discounts[:-1] * lam * target[steps[1:], actions[1:]]
+    # u_s = gamma_s phi_bar_{s+1} - phi_s, with phi_bar_{s+1} = sum_a pi(a | x_{s+1}) phi(x_{s+1}, a).
+    U = np.zeros((T, m))
+    bar = local.value[1:T + 1] * target[1:T + 1, :, None] * discounts[:, None, None]
+    np.add.at(U, (np.broadcast_to(steps[:, None, None], bar.shape), local.index[1:T + 1]), bar)
+    phi_ix, phi_v = local.index[steps, actions], local.value[steps, actions]  # (T, k)
+    np.add.at(U, (np.broadcast_to(steps[:, None], phi_ix.shape), phi_ix), -phi_v)
+    Z, y = U, np.empty(T)  # Z overwrites U in place, from the end
+    tail = 0.0
     for s in range(T - 1, -1, -1):
         if s + 1 < T:
-            c_next = discounts[s] * lam * target[s + 1, actions[s + 1]]
-            z *= c_next
-            y *= c_next
-        else:
-            z[:] = 0.0
-        a = actions[s]
-        phi_ix, phi_v = local.index[s, a], local.value[s, a]
-        bar_ix, bar_v = expected_next(local.index[s + 1], local.value[s + 1], target[s + 1])
-        np.add.at(z, bar_ix, discounts[s] * bar_v)
-        np.add.at(z, phi_ix, -phi_v)
-        y += rewards[s]
-        np.add.at(A, phi_ix, phi_v[:, None] * z[None, :])
-        np.add.at(b, phi_ix, phi_v * y)
-    return A, b
+            Z[s] += carry[s] * Z[s + 1]
+        tail = rewards[s] + carry[s] * tail
+        y[s] = tail
+    rows = np.broadcast_to(steps[:, None], phi_ix.shape).ravel()
+    Phi = sp.csr_matrix((phi_v.ravel(), (phi_ix.ravel(), rows)), shape=(m, T))  # columns phi_s
+    return Phi @ Z, Phi @ y
 
 
 def solve(A: np.ndarray, b: np.ndarray, eta: float, refinements: int) -> np.ndarray:
