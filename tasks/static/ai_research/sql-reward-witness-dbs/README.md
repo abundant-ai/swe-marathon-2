@@ -496,3 +496,27 @@ database covered first-pass invalid input, agreement only on the last of 66 load
 timeouts, and the removal of stale scores on a trusted failure. Both solution copies match the grader sources,
 and all 37 shared rule definitions match the maintainer checker. The tests ran without DuckDB. Native
 validation against generated cases remains open.
+
+### 2026-12-06 — program collection
+
+The collector counted folders against the 10,000-file limit. A program with 10,000 regular files split
+across folders could therefore lose all credit. It also removed a regular file if opening it failed.
+The collector now counts regular files, checks their identity and length, and publishes the record only
+after a successful scan and write. Review caught a directory swap that could redirect a path-based
+walk. The revised collector checks each directory's identity and opens, reads and removes entries
+relative to the open directory. It still records unsupported entries and size violations. An earlier
+record must be cleared before collection can proceed. The image supplies a fresh private directory.
+If a reused directory contained a record the host could not remove, collection would stop, but the
+old record could still be copied. The separate grader treats a missing record as a delivery failure
+and writes neither reward nor raw score.
+
+Reviewed the file-count rule and traced the missing-record path in the source at `d6cf82bb`.
+The new checks in `checks/test_collect.py` passed all 13 methods on exact staged source, including
+four directory-swap scenarios and the unchanged grader's missing-delivery path. The isolated command
+was `python3.13 -I -B -S <sealed-packet>/run_checks.py`, under a 15-second outer timeout and a
+five-CPU-second limit. Packet SHA-256: `4c81ae1af21d62bcb60f8f2beb06113ade9faa1a72275b2a89108e40ff05a22b`.
+The run took 0.119 seconds wall time and 0.075 seconds child CPU, with a 32,915,456-byte observed
+peak. No skips, audit denials, changed inputs or scratch residue were found. Pinned Ruff 0.17.6
+formatting and lint passed. Independent review covered the source, fixtures and observer before the
+run. R1's directory finding and R2's lint failure remain recorded. Linux process handling, actual
+artifact transfer and the full case build remain unverified.
