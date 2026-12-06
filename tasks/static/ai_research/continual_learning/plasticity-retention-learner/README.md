@@ -2824,3 +2824,15 @@ retention / score; retention at the four reads):
   with a fifth of the numbers scores 0.38, rank-64 0.32, class means alone
   0.18. A cap on the saved state alone therefore does not break the
   recipe. Further estimates in progress.
+- Results page: the development-stream table removed and the reference
+  row of the graded runs now names its method, as asked.
+- Second redesign estimate on CPU (small three-layer CNN, 400 images per
+  class, features frozen and classified with LDA; scores are approximate
+  stream scores computed from held-out accuracy). Frozen after the first
+  2 classes: 0.45 on two-class tasks. Frozen after 5 classes: 0.49 on
+  five-class tasks. After 10 classes: 0.51 on ten-class tasks. After 20
+  classes: 0.53 to 0.55. Trained jointly on all 100 classes, the same
+  network scores 0.59 to 0.60 by itself. So at this data scale the recipe
+  sits close to joint training of the same network whatever the first task
+  or the task size, and it barely depends on the early data, which is why
+  neither a state cap nor a change of image domain breaks it.
