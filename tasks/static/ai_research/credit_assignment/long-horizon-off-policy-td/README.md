@@ -1241,3 +1241,25 @@ latest version.
   scored query found nothing wrong with the reference. Nop 40 scored 0 (contract failed). The
   version 7 audit reported 15 findings (13 high, 2 low), saved in
   `experiment/oddish/qa-v7/findings.json`, not yet triaged.
+
+### 2026-12-06 — version 7 QA findings and fixes
+
+The version 7 audit reported 15 findings (13 high, 2 low), in `experiment/oddish/qa-v7/findings.json`.
+
+| # | Finding | Action |
+| --- | --- | --- |
+| 1 | Repeat runs compared at 10⁻⁹, purity at exact values; the instruction gave only 10⁻⁶ | Instruction states 10⁻⁹ for repeat runs and exact equality of bytes and values around queries |
+| 2 | State checked only around checkpoint queries | Also around the first query after an update and one other query per run, chosen from the run's seed |
+| 3 | Rubric called finite instance-dependent constants vacuous | Vacuous now means infinite or undefined on an admitted instance, or no better than trivial; prompt and schema updated |
+| 4 | Benchmark timed only evaluation mode | It now also times three control-mode batches (ε-soft greedy behavior, no target). The reference takes about 0.75 s per control batch |
+| 5 | Control rubric required a failed step for an open result | A precise statement of what is proved, what is left, and why the proof stops is enough |
+| 6 | Reference workload time undisclosed | Instruction states the workload, the fastest-of-three statistic, 0.25 s on the reference machine, and that limits never shrink |
+| 7 | pip absent from the grader's Python | Instruction: tests may use only the locked packages (NumPy, SciPy, pytest), not pip or system tools |
+| 12 | Counterexamples never scored for speed | Instruction: speed is compared on the four task families; counterexamples are for stability |
+| 14 | Instruction named the grader's test-counting source | Sentence reduced to "leave the `junitxml` plugin enabled"; "not a checked rule" removed |
+| 15 | Freeing the batch counted in the timed update | The worker keeps the batch until the next request, so the timed request covers `learner.update` and a small reply |
+| 8, 11, 13 | `passed` flag; fixed-configuration rule not gating; self-written test report | Kept, as decided for versions 5 and 6 |
+| 9 | Reference not convergent on large noisy one-hot cases | Kept; its paper states this |
+| 10 | Reference control table uses a three-checkpoint mean | Already relabeled in version 7, with the last-checkpoint value shown |
+
+Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).

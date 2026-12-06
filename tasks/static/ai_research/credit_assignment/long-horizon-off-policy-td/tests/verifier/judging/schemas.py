@@ -59,8 +59,9 @@ class BoundAssessment(BaseModel):
     constants_explicit: bool = Field(description="True if C and eps are given as explicit expressions in "
                                                  "quantities such as gamma, the policies, the features, and the "
                                                  "algorithm's parameters.")
-    vacuous: bool = Field(description="True if C or eps is infinite, unbounded over the stated ranges, or makes "
-                                      "the bound no better than a trivial one.")
+    vacuous: bool = Field(description="True if C or eps is infinite or undefined on some instance the stated "
+                                      "assumptions admit, or makes the bound no better than a trivial one. A finite, "
+                                      "instance-dependent C or eps is not vacuous.")
     constant_c: str = Field(description="C as written in the paper, or an empty string.")
     epsilon: str = Field(description="eps as written in the paper, or an empty string.")
     citations: list[Citation]

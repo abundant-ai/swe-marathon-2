@@ -22,8 +22,9 @@ analyzed algorithm is the one in the supplied code.
 4. **control.** Convergence in control, where the target is greedy with
    respect to the learner's values. Alternatively, a precise statement of the
    conditions needed and where it fails. A precise, correct statement of what
-   remains open and why can be rated complete for this item only if it says
-   exactly which step fails and gives a reason or counterexample.
+   remains open can be rated complete for this item: it must state exactly
+   what is proved, the exact claim left unproved, and why the proof given does
+   not reach it. A failed step or a counterexample is not required.
 
 ## Evidence you may use
 
@@ -96,9 +97,12 @@ result, re-examine your objection.
 
 ## The bound
 
-Fill `bound` for the result in item 2. A bound is vacuous if C or eps can be
-infinite or arbitrarily large over the stated parameter ranges without the
-paper restricting those ranges, or if it is no better than a trivial bound.
+Fill `bound` for the result in item 2. A bound is vacuous if C or eps is
+infinite or undefined on some instance its stated assumptions admit, or if it
+is no better than a trivial bound. A C or eps that is finite on every admitted
+instance but depends on it, for example 1/(1 − β) under the assumption β < 1,
+is not vacuous, even if it grows without limit as the instance approaches the
+edge of the assumptions.
 
 ## Agreement with the code
 

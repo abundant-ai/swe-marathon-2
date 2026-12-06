@@ -104,6 +104,7 @@ def main() -> int:
     writer = os.fdopen(write_fd, "wb")
     from credit_lab.types import EnvSpec, Episode
     learner, index, value, episodes = None, None, None, None
+    retired = None  # the last update batch, kept until the next request
     while True:
         message = read_message(reader)
         if message is None:
@@ -111,6 +112,8 @@ def main() -> int:
         meta, arrays = message
         try:
             op = meta["op"]
+            if op != "update":
+                retired = None
             if op == "init":
                 index, value = arrays["index"], arrays["value"]
                 import td_learner
@@ -125,7 +128,7 @@ def main() -> int:
                     raise RuntimeError("update requested before its episodes")
                 batch, episodes = episodes, None
                 returned = learner.update(batch)
-                del batch
+                retired = batch  # freed at the next request, so freeing it is not timed as the update
                 if returned is not None:
                     raise TypeError(f"update must return None, not {type(returned).__name__}")
                 write_message(writer, {"ok": True}, {})

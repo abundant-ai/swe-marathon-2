@@ -560,7 +560,8 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                 else:
                     q = remote.q_all((S, A), call_seconds)
                 diverged = divergent(q, scale, updated=False)
-                steps_done = 0
+                steps_done, batches = 0, 0
+                extra_watch = {1, int(np.random.default_rng([seed, 7]).integers(2, 41))}
                 while not diverged and len(metric_out) < CHECKPOINTS:
                     if case.mode == "evaluation":
                         behavior, target = instance.behavior(), instance.target
@@ -573,8 +574,10 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
                     # With purity on, the state is compared around every checkpoint query, the last included.
+                    # Also the first query and one other query that only steers the next batch's policy.
+                    batches += 1
                     watched = (purity and pure_problem is None and len(metric_out) < CHECKPOINTS
-                               and steps_done >= marks[len(metric_out)])
+                               and (steps_done >= marks[len(metric_out)] or batches in extra_watch))
                     before = remote.snapshot(snapshot_seconds) if watched else None
                     q = remote.q_all((S, A), call_seconds)
                     if watched:
@@ -646,6 +649,9 @@ def benchmark_instance(salt: int) -> Instance:
 def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     """Time ``update`` on the published benchmark, one learner on one core, nothing else running.
 
+    Runs a fresh learner in evaluation mode, then one in control mode with
+    ε-soft greedy behavior and no target, three batches each.
+
     Every batch's CPU time in ``update`` must stay below ``benchmark_seconds``
     times ``benchmark_slack`` times the machine's ``speed_factor``.
     """
@@ -661,23 +667,33 @@ def run_benchmark(context: VerificationContext) -> dict[str, Any]:
     times: list[float] = []
     ticks: list[int] = []
     failure, peak = None, 0
-    scratch = _scratch(context)
-    try:
-        with _core() as cpu, _sandbox_user(context) as user, remote_learner(context, scratch, cpu, user) as remote:
-            try:
-                remote.init(env_spec(instance, seed), "evaluation", instance.features, INIT_SECONDS * slack)
-                for _ in range(BENCHMARK_BATCHES):
-                    batch = sample_trajectories(instance, instance.behavior(), BATCH_EPISODES, rng)
-                    if any(len(t[1]) != 1000 for t in batch):
-                        raise RuntimeError("benchmark episodes are not 1,000 steps long")
-                    times.append(remote.update(batch, instance.behavior(), instance.target,
-                                               max(allowed, limits.min_call_seconds) * slack))
-                    ticks.append(remote.last_ticks)
-            except CandidateFailure as exc:
-                failure = str(exc)[-1000:]
-            peak = remote.peak_rss
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    for mode in ("evaluation", "control"):  # the limit holds in both modes
+        if failure is not None:
+            break
+        scratch = _scratch(context)
+        try:
+            with (_core() as cpu, _sandbox_user(context) as user,
+                  remote_learner(context, scratch, cpu, user) as remote):
+                try:
+                    remote.init(env_spec(instance, seed), mode, instance.features, INIT_SECONDS * slack)
+                    shape = instance.features.index.shape[:2]
+                    for _ in range(BENCHMARK_BATCHES):
+                        if mode == "evaluation":
+                            behavior, target = instance.behavior(), instance.target
+                        else:
+                            q = remote.q_all(shape, limits.min_call_seconds * slack)
+                            behavior, target = instance.behavior(exact.greedy(q)), None
+                        batch = sample_trajectories(instance, behavior, BATCH_EPISODES, rng)
+                        if any(len(t[1]) != 1000 for t in batch):
+                            raise RuntimeError("benchmark episodes are not 1,000 steps long")
+                        times.append(remote.update(batch, behavior, target,
+                                                   max(allowed, limits.min_call_seconds) * slack))
+                        ticks.append(remote.last_ticks)
+                except CandidateFailure as exc:
+                    failure = f"{mode} mode: " + str(exc)[-1000:]
+                peak = max(peak, remote.peak_rss)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
     slowest = max(times, default=0.0)
     # Compared in whole clock ticks, so no float rounding decides a batch at the limit.
     # One tick is allowed for the worker's own message handling around ``update``.
