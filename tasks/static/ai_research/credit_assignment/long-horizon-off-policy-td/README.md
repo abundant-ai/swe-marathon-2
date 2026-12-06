@@ -1263,3 +1263,9 @@ The version 7 audit reported 15 findings (13 high, 2 low), in `experiment/oddish
 | 10 | Reference control table uses a three-checkpoint mean | Already relabeled in version 7, with the last-checkpoint value shown |
 
 Checks: `pytest checks/` 91 passed, 2 skipped (Lean end-to-end).
+
+### 2026-12-06 — Oddish version 8 submitted
+
+- With the user's approval, submitted oracle and nop on the bundle from `125f2c08` (digest in
+  `experiment/oddish/bundle-manifest-v8.sha256`, preflight passed). This created task version 8:
+  oracle 47, nop 48, and Oddish's automatic QA trials 46 and 49. It carries the version 7 QA fixes.
