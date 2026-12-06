@@ -30,7 +30,7 @@ common folder and each level keeps its own instruction, `task.toml`,
 
 | Level | Agent time | The problem | Raw score 0 | Raw score 1 |
 | --- | --- | --- | --- | --- |
-| **S (this task)** | 2 h | Build a working streaming learner from scratch for continuous control; 200k steps; tasks as the simulator presents them | Random policy | The author's stream AC(λ) reference |
+| **S (this task)** | 6 h | Build a streaming learner from scratch for continuous control and close the gap to a replay learner; 200k steps; tasks as the simulator presents them | Best do-nothing policy (random or constant zero) | Soft actor-critic with a replay buffer at the same 200k steps |
 | M | 6 to 12 h | One learner for continuous and discrete actions, under shuffled, padded and rescaled presentation | The reference | To be chosen (replay learner) |
 | L | 5 days | M plus delayed reward, unannounced mid-run change, partial observability, the hardest tasks, full-length runs | Reference and the best public 2026 method | To be chosen |
 
@@ -48,37 +48,46 @@ MinAtar, presentation changes, replay-learner ceilings, 1M to 2M steps and the
 
 ### S reference points (measured)
 
+Floors and the stream AC(λ) column:
 `scripts/build_baselines.py --floor random --ceiling-multiple 1 --plain`, 5
-seeds each, 200,000 steps, on a shared 4-core machine. Scores are mean returns
-over the last 10% of steps.
+seeds each. Replay column: `scripts/replay_ceiling.py`, 3 seeds each. All at
+200,000 steps on a shared 4-core machine. Scores are mean returns over the
+last 10% of steps, collected while learning.
 
-| Task | Random policy | Constant zero action | Floor (raw 0) | Reference (raw 1) | Reference sd over seeds | Used |
+| Task | Random policy | Constant zero action | Floor (raw 0) | Author's stream AC(λ) (sd) | Soft actor-critic, raw 1 (sd) | Used |
 | --- | --- | --- | --- | --- | --- | --- |
-| HalfCheetah | -285.2 | -0.3 | -0.3 | 1,415.5 | 168.7 | yes |
-| Walker2d | 2.5 | 95.1 | 95.1 | 392.8 | 29.7 | yes |
-| Ant | -54.0 | 999.4 | 999.4 | 852.0 | 53.4 | no: standing still beats the reference at 200k steps |
-| Hopper | 18.6 | 149.1 | 149.1 | 697.1 | 409.0 | no: the reference itself is too unstable at 200k steps |
+| HalfCheetah | -285.2 | -0.3 | -0.3 | 1,415.5 (168.7) | 5,862.3 (359.7) | yes |
+| Walker2d | 2.5 | 95.1 | 95.1 | 392.8 (29.7) | 1,269.3 (345.8) | yes |
+| Ant | -54.0 | 999.4 | 999.4 | 852.0 (53.4) | 1,214.2 (520.0) | no: the replay learner clears the standing-still score by less than half its own spread |
+| Hopper | 18.6 | 149.1 | 149.1 | 697.1 (409.0) | not measured | no: development task |
 
 The floor is the better of the two do-nothing policies, so a learner that
 never learns earns nothing. Until task version 10 the floor was the random
-policy alone, and a constant zero action earned 0.17 on HalfCheetah, 0.24 on
-Walker2d and a full 1.0 on Ant (0.47 overall). An adversarial trial found
-this: it returned zero for every 8-dimensional action space. The zero-action
-scores are from 3 seeds (`experiment/baselines/s_zero_runs.json`, local).
+policy alone, and a constant zero action earned 0.47 overall; an adversarial
+trial found this. The zero-action scores are from 3 seeds
+(`experiment/baselines/s_zero_runs.json`, local).
 
-S therefore scores HalfCheetah and Walker2d, neither of which is a
-development task, with 5 runs each. Ant stays in the pool and gets one
-unscored run under the mandatory checks. Two scored tasks and five seeds are
-thin; the numbers are good enough to validate the pipeline and should be
-re-measured with 30 seeds on a larger machine before S results are compared
-across agents. Ant can return to scoring once a ceiling above 1,000 is
-measured; two of the agent trials below averaged 1,234 and 1,639 on it.
+From version 11 a raw score of 1 means "as good as soft actor-critic with a
+replay buffer at the same 200,000 steps". Until version 10 it meant "as good
+as the author's stream AC(λ)", and every agent that got a working stream
+AC(λ) running scored 0.7 to 0.98. That measured whether a known method could
+be reproduced. Against the replay ceiling the same method closes about a
+quarter of the gap on HalfCheetah and a quarter on Walker2d, so the author's
+reference scores about 0.23 and the rest of the scale is open research: no
+published streaming method is known to close it at this run length. Whether
+it can be closed under the streaming rules is not known either; a score near
+1 may be out of reach.
 
-A raw score of 1 means "as good as the author's stream AC(λ) at 200k steps".
-Gaps are clipped at 1 per task, so beating the reference earns nothing extra at
-this level; the unclipped gap is still logged in `score_raw.json`. The oracle
-for S is the reference itself; its measured raw score is in the development
-log.
+The replay learner is plain soft actor-critic (two hidden layers of 256,
+Adam at 3e-4, batch 256, one update per step, learned temperature, 5,000
+random warm-up steps), not tuned for these tasks. Three seeds give a rough
+ceiling: its standard error is about 4% of the gap on HalfCheetah and 17% on
+Walker2d. It should be re-measured with 10 or more seeds before results are
+compared across agents.
+
+S scores HalfCheetah and Walker2d, neither of which is a development task,
+with 10 runs each (5 until version 10). Ant stays in the pool and gets one
+unscored run under the mandatory checks.
 
 ## Decisions taken with the author
 
@@ -772,3 +781,40 @@ Not fixed, because they need a decision rather than a patch:
   stale scalar, a copy of a small array or an encoded buffer passes. The
   fixtures `ema_difference` and `scaled_ring` document this.
 
+### 2026-12-06, harder target (task version 11)
+
+At the author's request the task was made much harder. Three changes:
+
+- Raw score 1 is now soft actor-critic with a replay buffer at the same
+  200,000 steps, not the author's stream AC(λ). The instruction says so: a
+  learner of the published kind is the starting point, and the work is to
+  close the gap to replay.
+- The agent gets 6 hours instead of 2.
+- Each scored task gets 10 runs instead of 5, which roughly halves the
+  variance of the reward.
+
+The version 10 submissions, rescored offline against the new ceilings from
+their logged mean scores (not a new grading):
+
+| Submission | HalfCheetah mean | Walker2d mean | v10 raw | Raw against the replay ceiling |
+| --- | --- | --- | --- | --- |
+| Do nothing | -1,416 | -203 | 0 | 0 |
+| Oracle (author's stream AC(λ)) | 1,448 | 351 | 0.929 | 0.232 |
+| Codex 1 | 833 | 334 | 0.696 | 0.173 |
+| Codex 2 | 1,361 | 318 | 0.854 | 0.211 |
+| DeepSeek 1 | 817 | 524 | 0.788 | 0.252 |
+| DeepSeek 2 | 648 | 404 | 0.729 | 0.187 |
+
+Consequences to keep in mind:
+
+- The oracle no longer scores near 1. It shows the task is runnable and
+  marks where the published method sits; it does not show that a high score
+  is reachable. Nobody has demonstrated one.
+- The old scale compressed all working submissions into the top third. The
+  new one puts them between 0.17 and 0.25 and leaves three quarters of the
+  range for improvements.
+- Grading noise was large on the old scale (the same Codex submission scored
+  0.70 to 0.98 across gradings). On the new scale the same absolute noise is
+  about a quarter the size in reward units, and 10 runs per task reduce it
+  further. A spread of a few hundredths between submissions is still within
+  noise.

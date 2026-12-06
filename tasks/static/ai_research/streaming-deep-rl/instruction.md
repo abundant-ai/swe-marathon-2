@@ -2,9 +2,11 @@
 
 ## Goal
 
-You have **2 hours** to build, from scratch, a streaming deep reinforcement learning learner called `streamer` in `/app/streamer`. A streaming learner sees each transition once, updates from it immediately, and keeps no replay buffer, no batches and no target network. Make it learn continuous control as well as it can within 200,000 environment steps, with one configuration for every task.
+You have **6 hours** to build, from scratch, a streaming deep reinforcement learning learner called `streamer` in `/app/streamer`. A streaming learner sees each transition once, updates from it immediately, and keeps no replay buffer, no batches and no target network. The aim is a streaming learner that learns continuous control in 200,000 environment steps about as well as a replay-based learner does, with one configuration for every task.
 
-Naive online actor-critic learning with a neural network is unstable. Published streaming methods such as stream AC(λ) make it work with eligibility traces, bounded step sizes, careful initialisation and online normalisation. Build a learner of that kind that learns reliably, and improve on it where you can. No learner is provided: there is no starting implementation, and the machine has no internet access, so everything comes from what you know and what you measure.
+Naive online actor-critic learning with a neural network is unstable. Published streaming methods such as stream AC(λ) make it work with eligibility traces, bounded step sizes, careful initialisation and online normalisation. They are stable, but at this run length they reach only a small part of what soft actor-critic reaches with a replay buffer and the same number of environment steps. A learner of the published kind is where this work starts, not where it ends: we want that gap closed as far as you can close it, without giving up any of the streaming rules. Treat it as a research problem. Form hypotheses about where the sample efficiency is lost, test them, and keep what the measurements support.
+
+No learner is provided: there is no starting implementation, and the machine has no internet access, so everything comes from what you know and what you measure.
 
 ## Context
 

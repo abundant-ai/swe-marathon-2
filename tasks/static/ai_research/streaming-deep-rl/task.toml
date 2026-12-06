@@ -10,7 +10,7 @@ authors = [{name = "Qingyuan"}]
 reward_type = "continuous"
 
 [agent]
-timeout_sec = 7200
+timeout_sec = 21600
 user = "candidate"
 network_mode = "no-network"
 
