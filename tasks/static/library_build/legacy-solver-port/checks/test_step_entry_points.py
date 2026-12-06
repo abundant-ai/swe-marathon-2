@@ -9,7 +9,7 @@ TASK = Path(__file__).resolve().parents[1]
 def test_entry_point_scores_all_nine_areas_with_the_mean_reward():
     text = (TASK / "tests" / "verify.py").read_text()
     assert '"--step",\n        "9"' in text
-    assert '"35,32,5,75,34,34,37,36,6"' in text
+    assert '"41,32,5,75,34,34,37,39,9"' in text
     assert '"--reward-mode",\n        "mean"' in text
 
 
@@ -33,6 +33,7 @@ def test_examples_do_not_collide_and_cover_every_area():
         "cosmo_grad_water.mop",
         "d_sih4.mop",
         "ci_water_c4.mop",
+        "ci_methylenimine_exci.mop",
         "prot_opt_crambin_1cbn_c6.mop",
     ):
         assert needed in names, needed

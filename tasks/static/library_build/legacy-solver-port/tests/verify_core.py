@@ -73,7 +73,7 @@ DSP = {
 }
 DOPT = dict(OPT)
 # Configuration interaction and excited states (area 8): single points with C.I.=, OPEN(m,n), EXCI or BIRAD. The original's
-# own value moves by up to CI_SPREAD (see scripts/make_step8.py) when the input is only rotated; the limits are set from that.
+# own value moves by up to a few 1e-4 when the input is only rotated (its SCF stops at a loose criterion for a closed-shell C.I.).
 # The multiplicities and the number of configurations are integers and must be equal.
 CI = {
     "heat_of_formation": 2e-3,
@@ -86,12 +86,10 @@ CI = {
     "state_multiplicities": 0,
     "n_configurations": 0,
 }
-# Protein geometry optimization with a fixed number of cycles (area 9): the original's own result moves when the input is only
-# rotated and translated (its SCF stops early far from a minimum and the optimizer amplifies the stop error through the first
-# quasi-Newton step). scripts/make_step9.py keeps a case only if, for its n, the heat moves by less than half of the limit
-# (0.5 kcal/mol) and every interatomic distance by less than half of the limit (3e-3 A) between the input and rotated copies
-# or a run with one thread; the kept cases move by up to 0.23 kcal/mol and 1.2e-3 A. More than two thirds of the 240 windows of
-# bacteriorhodopsin that were tried move by more than 1e-2 A and are not used (scripts/refs_excluded/step9_candidates.txt).
+# Protein geometry optimization with a fixed number of cycles (area 9): the original's own result moves by up to 0.23 kcal/mol
+# in the heat and 1.2e-3 A in an interatomic distance when the input is only rotated and translated (its SCF stops early far
+# from a minimum and the optimizer amplifies the stop error through the first quasi-Newton step); the limits are 0.5 kcal/mol
+# and 3e-3 A (all interatomic distances are compared, so the frame does not matter).
 POPT = {"heat_of_formation": 0.5, "geometry": 3e-3}
 # The solver is the candidate's code: when the verifier runs as root it is executed as this unprivileged user, so it
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
@@ -185,6 +183,21 @@ def tolerances(ref):
     raise ValueError(k)
 
 
+def copy_artifact(src, dst):
+    """Copy the candidate's solver folder as plain files and folders. Links, devices and other special entries are not
+    copied (a link could point at a file the candidate must not read, and the copy is made with the verifier's privileges)."""
+    os.makedirs(dst, exist_ok=True)
+    for entry in os.scandir(src):
+        target = os.path.join(dst, entry.name)
+        if entry.is_symlink():
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            copy_artifact(entry.path, target)
+        elif entry.is_file(follow_symlinks=False):
+            shutil.copyfile(entry.path, target, follow_symlinks=False)
+            shutil.copymode(entry.path, target, follow_symlinks=False)
+
+
 def purge_solver_files(root):
     """Remove what the candidate's solver left in a shared folder, so that a case cannot use files made by an earlier case."""
     for entry in os.scandir(root):
@@ -216,6 +229,10 @@ def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def check_schema(got, fields):
     """The output contract: numbers are JSON numbers, vector fields are flat lists of numbers, internal_coordinates
     is a list of [distance, angle, dihedral] rows. A value of another type or shape fails the job."""
@@ -227,7 +244,6 @@ def check_schema(got, fields):
         "volume",
         "state_energy",
         "excitation_energy",
-        "n_configurations",
     )
     flat = (
         "gradients",
@@ -241,6 +257,18 @@ def check_schema(got, fields):
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
             raise ValueError(k)
+    # integer-valued fields are written as JSON integers (no decimal point or exponent): a float token is rounded to the
+    # nearest binary64 before any comparison, so "36.000000000000001" would read as 36
+    if (
+        "n_configurations" in fields
+        and "n_configurations" in got
+        and not is_int(got["n_configurations"])
+    ):
+        raise ValueError("n_configurations")
+    if "state_multiplicities" in fields and "state_multiplicities" in got:
+        v = got["state_multiplicities"]
+        if not isinstance(v, list) or not all(is_int(x) for x in v):
+            raise ValueError("state_multiplicities")
     for k in flat:
         if k in fields and k in got:
             v = got[k]
@@ -369,7 +397,14 @@ def main(argv=None):
         default="",
         help="comma-separated hidden case counts of areas 1..N; a different count is a harness error",
     )
+    ap.add_argument(
+        "--time-budget",
+        type=float,
+        default=0.0,
+        help="seconds after the start of the suite beyond which jobs that have not started count as failed (0: no budget)",
+    )
     a = ap.parse_args(argv)
+    t_start = time.time()
     if not os.path.isdir(a.solver):
         os.makedirs(a.solver, exist_ok=True)
     if not os.path.exists(os.path.join(a.solver, "run.py")):
@@ -378,7 +413,10 @@ def main(argv=None):
     tmp = tempfile.mkdtemp(prefix="solver_")
     os.chmod(tmp, 0o755)
     solver = os.path.join(tmp, "solver")
-    shutil.copytree(a.solver, solver)
+    if os.path.islink(a.solver):
+        os.makedirs(solver)  # a link in place of the folder is not followed: no solver
+    else:
+        copy_artifact(a.solver, solver)
     for root, dirs, files in os.walk(solver):
         for n in dirs + files:
             mode = os.stat(os.path.join(root, n)).st_mode
@@ -410,6 +448,15 @@ def main(argv=None):
         rows = []
         for group, files in (("hidden", hidden),):
             for jf in files:
+                if a.time_budget and time.time() - t_start > a.time_budget:
+                    # the suite budget is spent: a job that has not started counts as failed
+                    name = os.path.basename(jf)[:-5]
+                    rows.append((group, name, "SKIPPED", 0.0, False, {}))
+                    print(
+                        f"step{s} {group:7s} {name:28s} not started: suite time budget spent",
+                        flush=True,
+                    )
+                    continue
                 name, rc, el, ok_all, ok = run_case(solver, jf)
                 rows.append((group, name, rc, el, ok_all, ok))
                 print(

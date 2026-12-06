@@ -252,6 +252,20 @@ def test_ci_area_compares_the_spectrum_and_the_integers(tmp_path):
         == 0.0
     )
     assert verify_core.CI["state_multiplicities"] == 0
+    # the integer fields are JSON integers: a float token that happens to be integral is not accepted
+    assert (
+        _ci_area_score(
+            tmp_path / "k", "v['n_configurations'] = float(v['n_configurations'])"
+        )
+        == 0.0
+    )
+    assert (
+        _ci_area_score(
+            tmp_path / "l",
+            "v['state_multiplicities'] = [float(x) for x in v['state_multiplicities']]",
+        )
+        == 0.0
+    )
 
 
 POPT_ANSWER = {
@@ -384,3 +398,41 @@ def test_nan_in_the_output_is_rejected(tmp_path):
     link.symlink_to(path)
     with pytest.raises(ValueError):
         verify_core.read_output(str(link), [])
+
+
+def test_artifact_links_and_special_files_are_not_staged(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("reference values")
+    src = tmp_path / "artifact"
+    (src / "pkg").mkdir(parents=True)
+    (src / "run.py").write_text("print('ok')\n")
+    (src / "pkg" / "mod.py").write_text("x = 1\n")
+    (src / "leak.txt").symlink_to(secret)
+    (src / "pkg" / "leakdir").symlink_to(tmp_path)
+    dst = tmp_path / "staged"
+    verify_core.copy_artifact(str(src), str(dst))
+    assert (dst / "run.py").read_text() == "print('ok')\n"
+    assert (dst / "pkg" / "mod.py").is_file()
+    assert not (dst / "leak.txt").exists() and not (dst / "leak.txt").is_symlink()
+    assert not (dst / "pkg" / "leakdir").exists()
+
+
+def test_a_solver_folder_that_is_a_link_is_not_followed(tmp_path):
+    refs = tmp_path / "refs"
+    make_refs(refs)
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "run.py").write_text(GOOD)
+    solver = tmp_path / "solver"
+    solver.symlink_to(real)
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        ["--step", "1", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+    )
+    assert json.loads(out.read_text())["reward"] == 0.0
+
+
+def test_jobs_not_started_within_the_suite_budget_fail(tmp_path):
+    result = run(tmp_path, GOOD, extra=("--time-budget", "1e-9"))
+    assert result["reward"] == 0.0 and result["hidden_total"] == 2
+    assert run(tmp_path / "b", GOOD, extra=("--time-budget", "3600"))["reward"] == 1.0

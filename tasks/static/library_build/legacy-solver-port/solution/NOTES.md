@@ -38,8 +38,8 @@ the same with and without `GRAD` in the original, so all energy-only COSMO quant
 
 ## Accuracy against the original (`mopac-linref`), `check6.py`
 
-Test sets in `g/`: a (89: all small molecules of steps 1/2 perturbed, EPS 2-80, ions, UHF doublets/triplets, 30 complexes 15-30 atoms),
-b (95, other seed), c and d (2 x 54: trimers up to 45 atoms, tight and compressed complexes), e (24: four ~80-atom clusters, ten
+Test sets in `g/`: a (89: small molecules with perturbed geometries, EPS 2-80, ions, UHF doublets/triplets, 30 complexes 15-30 atoms),
+b (95, a second set of the same kind), c and d (2 x 54: trimers up to 45 atoms, tight and compressed complexes), e (24: four ~80-atom clusters, ten
 24-45-atom tetramers, tiny systems Cl-, Br-, HCl, N2, CO2, HCN, CS2, F2, exactly symmetric benzene); every input has `GRAD`, references
 are the `GRADIENTS` and the energy-only COSMO quantities printed by the original.
 
@@ -83,7 +83,7 @@ Dispersion (`PM6_DH_Disp`) has parameters only for Co and I of the new elements;
 Si-O has a special core-core term (already in `ccrep`).
 Not ported: the fallback convergers (Pulay, Camp-King, shift 10) that the original switches on after ~190 plain iterations.
 Molecules for which it prints "ALL CONVERGERS ARE NOW FORCED ON" (for example AlCl3, Fe(CO)5, Cr(CO)6, Mo(CO)6) fail here, and
-their reference is not reproducible by rotating the input, so they are not part of the task.  FORCE and COSMO are not tested
+the original's own result for them depends on the orientation of the input.  FORCE and COSMO are not tested
 with these elements.
 Accuracy against the original on the 6 visible + 37 hidden references: heat <= 1.3e-6
 kcal/mol, gradients <= 5.4e-7, charges <= 1.8e-9, IP <= 2.6e-9 eV, dipole <= 1.5e-7 D, optimized interatomic distances <= 2.3e-8 A;
@@ -118,7 +118,7 @@ Jobs: `1SCF` single points (Cartesian) with `C.I.=n`, `C.I.=(n,m)`, `OPEN(m,n)`,
 7. **Density and output**. The state vectors of the states within 0.01 eV above the root (at most 5) are averaged and the density correction `deltap` is added to the SCF density (`MECIP`) before the atomic
    charges and the dipole are computed. The ionization potential is the Koopmans value of the SCF, plus half of `<11|11>` when there is a single open level.
 8. **What the original does with symmetry and the solver does not**. The original labels the states with the irreducible representations of the point group it finds and counts the members of a degenerate
-   manifold as one level; the solver treats every state as its own level. This agrees with the original whenever no states are (numerically) degenerate, which is how the reference cases were chosen; for a
+   manifold as one level; the solver treats every state as its own level. This agrees with the original whenever no states are (numerically) degenerate; for a
    symmetric top or a linear molecule the root counting differs.
 
 Accuracy against the original on the 6 visible + 36 other references: heat <= 5.8e-7 kcal/mol, charges <= 8.7e-10, dipole <= 4.7e-9 D, state energy <= 2.8e-9 eV, spectrum <= 5e-7 eV (the original prints it

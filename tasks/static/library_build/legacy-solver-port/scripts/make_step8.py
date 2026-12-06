@@ -1,7 +1,7 @@
 """Build the area-8 (configuration interaction and excited states) references with the original MOPAC.
 Run inside the mopac-linref image:
 
-  docker run --rm -v <task>/scripts:/scripts:ro -v <out>:/out mopac-linref python3 /scripts/make_step8.py /out [pool]
+  docker run --rm -v <task>/scripts:/scripts:ro -v <out>:/out mopac-linref python3 /scripts/make_step8.py /out [pool|extra|extra-pool]
 
 Jobs: PM7 single points (1SCF, Cartesian) with the keywords that make the original run its multi-electron configuration
 interaction (src/meci): C.I.=n or C.I.=(n,m) on closed-shell molecules (ground state, ROOT=k, SINGLET, TRIPLET), OPEN(2,2) /
@@ -22,6 +22,9 @@ logged to /out/generation_log.json: names and spreads only) when
     quantities (multiplicities, number of configurations) differ, or the repeated runs differ.
 Output layout: /out/{visible,hidden}/<case>/<case>.{mop,json} (and .aux for visible cases); with the argument `pool` every
 candidate that passes is written to /out/pool/<case>/ instead (used to choose the sets below).
+The arguments `extra` and `extra-pool` (added after the first reference set was frozen, 2026-12-05) generate a second, separate
+candidate list with the same checks: BIRAD-only and EXCI jobs on neutral closed-shell molecules that occur in neither of the
+first two sets (EXTRA_VISIBLE, EXTRA_HIDDEN below). The first list and its seeds are unchanged.
 """
 
 import json
@@ -38,7 +41,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
-POOL = len(sys.argv) > 2 and sys.argv[2] == "pool"
+EXTRA = len(sys.argv) > 2 and sys.argv[2].startswith("extra")
+POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool")
 MOPAC = "/build/mopac"
 LISTED = 10  # states of the spectrum that are compared
 
@@ -615,6 +619,25 @@ def candidates():
     return out
 
 
+def candidates_extra():
+    """Second candidate list: BIRAD alone (the singlet ground state of a two-electron, two-level job) and EXCI (the second
+    singlet) on every neutral closed-shell molecule that is not in the sets of the first list."""
+    used = {
+        mol
+        for mol in MOLS
+        for name in VISIBLE | HIDDEN
+        if name.startswith(f"ci_{mol}_")
+    }
+    out = []
+    for mol in sorted(MOLS):
+        el = [r[0] for r in MOLS[mol]]
+        if mol in used or mol in RADICALS or nelec(el, 0) % 2:
+            continue
+        for tag, kw in (("birad", "BIRAD"), ("exci", "EXCI")):
+            out.append((f"ci_{mol}_{tag}", mol, 0, tag, kw))
+    return out
+
+
 # ------------------------------------------------------------------ running the original program
 def fl(block):
     return [float(x.replace("D", "E")) for x in block.split()]
@@ -977,9 +1000,20 @@ HIDDEN = {
 }
 
 
+# Sets chosen from the second list (`extra-pool`), same rules: one case per molecule, no molecule in both sets or in the first sets.
+# The public EXCI example: the second state overall is a triplet, so the second singlet (what EXCI asks for) is another state.
+EXTRA_VISIBLE = {"ci_methylenimine_exci"}
+EXTRA_HIDDEN = {
+    "ci_difluoromethane_birad",
+    "ci_dimethyl_sulfide_birad",
+    "ci_vinyl_chloride_birad",
+}
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    cands = candidates()
+    cands = candidates_extra() if EXTRA else candidates()
+    visible, hidden = (EXTRA_VISIBLE, EXTRA_HIDDEN) if EXTRA else (VISIBLE, HIDDEN)
     with ThreadPoolExecutor(3) as ex:
         results = list(ex.map(process, cands))
     logs = []
@@ -989,9 +1023,9 @@ def main():
         if POOL:
             group = "pool"
         else:
-            group = "visible" if name in VISIBLE else "hidden"
+            group = "visible" if name in visible else "hidden"
         log["group"] = group
-        if res is not None and not POOL and name not in VISIBLE and name not in HIDDEN:
+        if res is not None and not POOL and name not in visible and name not in hidden:
             log["kept"] = False
             log["note"] = "passes every check, not selected"
             print(f"{name:44s} passes, not selected", flush=True)
