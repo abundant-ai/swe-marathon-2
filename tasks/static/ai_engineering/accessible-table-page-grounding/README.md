@@ -2,6 +2,16 @@
 
 The reader retrieves a logical table cell by source identifier or by a physical point on a complete technical page. It speaks only the header relationships the source supports. The natural tagged PDF, its canonical source HTML and the corresponding raster pages are lawful document-analysis inputs.
 
+## Current status
+
+Closed as a hard-task candidate on 2026-12-06. The lawful source-reprint route
+recovered all 66 eligible cells in the measured 26-page chapter, and public HTML
+and catalogues reproduced the color-marked HTML inputs for all 34 documents. This supports
+a reusable ownership method without establishing a complete-edition score.
+There is no demonstrated recurring residual that justifies further difficulty
+development under the current contract. The source and measurements are retained.
+No task release, model score or useful-work headroom is claimed.
+
 ## Source and release prerequisites
 
 This checkout contains the maintained reader, transfer hooks, separate grader and public-input reference solution. It is not a runnable release bundle. A release still needs a sealed, complete rendered edition; the public documents and byte limits staged for the agent; the protected edition and its hash staged only for the grader; and the shared `navigation_format.py` copied into the grader build context. The agent Dockerfile must use a digest-pinned image with the legitimate publisher, PDF, raster, OCR and font toolchain. No substitute agent Dockerfile or generated publication data is included here. The separate grader Dockerfile describes its required generated inputs.
@@ -65,3 +75,25 @@ Checks performed: exact membership of the 17 maintained files; Python 3.12 synta
 The independent source review `accessible-table-build9-reference-glyphs-independent-astra-20261205.md` (SHA-256 `e75b838efeb493a44a10dfad91bd1b519482e91ffb579ae67e5cb62955a4038b`) accepted the glyph correction within its synthetic scope. The separate handoff review `accessible-table-build6-handoff-status-independent-sol-20261205.md` covers the completed-transfer distinction described above. Those reviews do not establish native reference coverage or container isolation.
 
 A release assembly must bind this maintained checkout, including its current metadata and source changes. Reusing the earlier sealed assembly script unchanged would read its older customer snapshot. Complete edition rendering and visual inspection, exact-source agent and separate-grader image builds, native account cleanup and transfer, lawful full-edition controls, and two oracle plus two nop hosted trials remain pending. No model score, useful engineering headroom or task admission is claimed.
+
+### 2026-12-06 — current scope closed
+
+A permitted color-only reprint associated all 152 cell words with the 66 eligible
+cells in a cached 26-page chapter. Independent review checked the emitted word
+rectangles and public text/header matches. The natural and colored prints aligned
+on all 55,844 visible glyphs. Public HTML and catalogues also reproduced the
+color-marked input for every document in the 34-document edition.
+
+The chapter contains only two tables and covers about 0.53% of the held cell
+population. Four page canvas dimensions were directly observed and 22 were
+inferred. The diagnostic reused a cached print and did not run the complete
+private grader. A separate full-render attempt stopped on an annotation-induced
+pixel mismatch in the truth-building path. These limits preclude a whole-edition
+score or measured model-difficulty claim.
+
+Three independent model reviews recommended closing further hard-task
+development under the current contract. No fair difficulty increase with
+substantial independent useful work was supported. The earlier complete-held
+shortcut condition remains unmeasured; this is an allocation decision. Runtime,
+source history and all previous evidence are preserved. Only this README changes
+for closure; none of the release obligations above is represented as completed.
