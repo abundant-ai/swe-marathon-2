@@ -1019,3 +1019,24 @@ stability `stable_curve`, final-checkpoint control). It reused the cached select
 tuned tabular reference is LSTD on all five tabular cases, and the new one-hot cases are won by GQ
 (two) and tree-backup (one). `checks/test_verifier.py`: 22 tests pass, including the new
 `skipped`, `returning`, and `counting` fixtures.
+
+### 2026-12-06 — Oddish version 3 baseline
+
+- Submitted with the user's approval: oracle and nop on the bundle from `52995326` (manifest digest in
+  `experiment/oddish/bundle-manifest-v3.sha256`). This created task version 3. Oddish queued its own
+  QA audit (trials 12 and 15). Model trials 18 (DeepSeek v4.1 Flash, mini-swe-agent) and 19 (GPT-6.2
+  Sol, codex, max effort) were submitted with the user's approval before the baseline finished.
+- **Oracle 0.3135, nop 0.0.** The baseline gate is green. Verifier output is in
+  `experiment/oddish/trial-13` and `trial-14`.
+- Oracle details: contract passed (1.02 s per batch; speed factor 2.0, so the limit was 10.0 s).
+  Stability 12/16: the oracle failed 4 of the 8 freshly drawn adversarial cases, where its late
+  error sat 3–50× above the best stable reference (the allowed band is 2× + 0.001). Tabular 0.309,
+  accuracy 0.002, control 0.25. The report judge passed it. The theory judge rated tabular "gap",
+  linear "wrong", credit "missing" and control "complete".
+- **Formal check: still `build_failed`, a verifier bug.** Lake's glob `Claims.+` selects only the
+  submodules of `Claims`, never `Claims.lean` itself (`Glob.submodules` in Lake's `Glob.lean`). The
+  build succeeded with nothing to compile, and `Check.lean` could not import `Claims`. The
+  2026-12-05 fix (always staging `Claims/`) removed the first error but not this one. No run has
+  ever had its Lean claims checked. Fixed in `common/formal/lakefile.toml`: `globs = ["Claims.*"]`,
+  Claims and its submodules. `checks/test_formal.py` now asserts the glob. Not yet on Oddish; it
+  needs a version 4.

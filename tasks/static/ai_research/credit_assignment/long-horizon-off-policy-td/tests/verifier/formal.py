@@ -228,7 +228,7 @@ def stage(template: Path, sources: list[tuple[str, str]], dest: Path) -> None:
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    # Lake's ``Claims.+`` glob lists the ``Claims/`` directory and fails when it is missing.
+    # The ``Claims.*`` glob (Claims and its submodules) lists ``Claims/`` and fails when it is missing.
     (dest / "Claims").mkdir(exist_ok=True)
     (dest / ".lake").mkdir()
     (dest / ".lake" / "packages").symlink_to(template / ".lake" / "packages")

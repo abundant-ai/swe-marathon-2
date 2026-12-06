@@ -158,3 +158,12 @@ def test_lean_build(tmp_path: Path, fixture: str, status: str, verified: list[st
     result = check_formal(app_with(tmp_path, fixture), template, elan, tmp_path, None, 1800, 12 * 2**30)
     assert result.status == status, result.log_tail
     assert [c.name for c in result.verified] == verified
+
+
+def test_claims_library_builds_the_root_module() -> None:
+    # Lake's ``Claims.+`` selects only submodules, so ``Claims.lean`` would never be compiled
+    # and the check could not import it. ``Claims.*`` selects Claims and its submodules.
+    import tomllib
+    config = tomllib.loads((ROOT / "common" / "formal" / "lakefile.toml").read_text())
+    claims = next(lib for lib in config["lean_lib"] if lib["name"] == "Claims")
+    assert claims["globs"] == ["Claims.*"]

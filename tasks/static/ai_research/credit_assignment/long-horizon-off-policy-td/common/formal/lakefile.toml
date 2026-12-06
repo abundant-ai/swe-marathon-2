@@ -11,4 +11,4 @@ name = "Spec"
 
 [[lean_lib]]
 name = "Claims"
-globs = ["Claims.+"]
+globs = ["Claims.*"]
