@@ -1,4 +1,4 @@
-"""Continual learner that keeps class statistics of features instead of examples."""
+"""Continual learner that recalls earlier classes from a trained feature generator."""
 
 from plasticity_retention_learner.learner import Learner, Settings
 

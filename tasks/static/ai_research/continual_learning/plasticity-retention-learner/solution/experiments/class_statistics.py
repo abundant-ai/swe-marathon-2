@@ -1,4 +1,4 @@
-"""Class statistics of features, accumulated over the stream.
+"""Class statistics of features, used only by the streaming LDA comparison.
 
 Only sums over many examples are kept: per-class counts and feature sums,
 and one scatter matrix shared by all classes. No example or per-example

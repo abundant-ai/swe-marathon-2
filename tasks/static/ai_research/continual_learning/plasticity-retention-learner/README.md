@@ -2904,3 +2904,27 @@ Version 21, in progress: constrain the part that gains most.
 - Brief, resource README and task description updated to the new stream
   and rules. Not done yet: reference solution without class statistics,
   local checks, report, design notes, bundle.
+
+### 2026-12-06 (eighty-first entry)
+
+- More learners without class statistics on 50 two-class tasks (CPU).
+  Distillation with part or all of the loss over every seen output: 0.84
+  plasticity, retention 0.00 in all four variants; so distillation alone
+  stays at 0.09 or below.
+- Replay of features from a shared conditional generator (a variational
+  autoencoder over the features of a fixed random encoder, trained by
+  gradient steps on incoming features and on its own earlier copy's
+  samples): 0.42 on the first 10 tasks; on all 50, plasticity / retention
+  / score 0.651 / 0.087 / 0.237 (divergence weight 0.1), 0.606 / 0.098 /
+  0.243 (0.3), 0.461 / 0.137 / 0.251 (128 replayed vectors per step). A
+  wider generator diverged (score 0), so the generator step is clipped.
+  Retention falls along the stream as the generator copies itself 49
+  times.
+- Reference solution rewritten on that method, with no class statistics:
+  `network.py` (fixed encoder, feature generator), `classes.py` (classes
+  seen and task changes), `update.py`, `checkpoint.py`, `learner.py`.
+  `statistics.py` moved to `solution/experiments/class_statistics.py`,
+  where only the streaming LDA comparison uses it. Ablation list in
+  `ablate.py` replaced. Runs on the example stream in progress; old result
+  files removed.
+- Calibration run of the revised review still verifying on Oddish.

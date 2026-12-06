@@ -5,6 +5,9 @@ mean per class and one shared covariance of the features under the output
 layer and sets the output layer in closed form. UPGD-W (Elsayed and Mahmood,
 ICLR 2024) is a gradient step with weight decay and noise, both scaled down
 for weights with high utility.
+
+Streaming LDA keeps class statistics, which the learner itself may not; it
+is here to show what those statistics are worth.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import torch
-from plasticity_retention_learner.statistics import ClassStatistics
+from class_statistics import ClassStatistics
 from plasticity_retention_runtime import StreamSpec, build_network
 
 
