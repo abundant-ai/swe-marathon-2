@@ -47,3 +47,23 @@
   features 0.073. Flips now add 0.031 to the score and are on by default.
   Full learner: 0.674 current, 0.164 earlier, score 0.332, 564 s. Not
   tuned: the length of the base phase. Streaming LDA 0.198; UPGD-W 0.000.
+- 2026-12-06. The stream is again 50 tasks of two classes with no larger
+  first task, and class statistics may no longer be kept: no per-class
+  means or covariances, and no weights reserved for single classes. The
+  prototype-replay learner is out. Its statistics module now serves only
+  the streaming LDA comparison in `published.py`.
+- 2026-12-06. Hypothesis: distillation from a copy of the network taken at
+  each task change keeps earlier classes. Result: scores of 0.087 with the
+  loss on incoming examples restricted to the current classes, 0.062 with
+  feature distillation added, 0.043 with the network frozen after the first
+  task, and 0.00 to 0.04 in four variants whose loss ran over all outputs.
+  Rejected.
+- 2026-12-06. Hypothesis: a generator network trained on features can stand
+  in for the class statistics. A conditional variational autoencoder over
+  the features of a fixed random encoder, rehearsing from its own earlier
+  copy: 0.42 on the first 10 tasks, 0.237 to 0.251 on all 50. A wider
+  generator diverged; clipping added. Adopted with 128 replayed vectors.
+- 2026-12-06. Ablations (`results/`): full 0.246; generator trained on
+  incoming features only 0.166; no replay 0.000; plain Adam 0.000.
+- Not concluded: a trained encoder, an image generator, other seeds, GPU
+  timing.

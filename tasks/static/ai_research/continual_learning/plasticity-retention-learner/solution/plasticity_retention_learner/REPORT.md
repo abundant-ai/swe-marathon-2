@@ -1,109 +1,79 @@
 # Method
 
-The learner is prototype replay on a frozen feature extractor, two published
-ideas for class-incremental learning without stored examples: the extractor
-is frozen after a base phase (FeTrIL, Petit et al., WACV 2023), and
-earlier classes are rehearsed as feature vectors drawn from Gaussians around
-their class means (PASS, Zhu et al., CVPR 2021). It keeps no example.
+The learner is generative replay in feature space (Shin et al., NeurIPS
+2017; applied to features by Liu et al., CVPR Workshops 2020, and by van de
+Ven et al., Nature Communications 2020). Earlier classes are rehearsed from
+a trained generator network, not from stored examples and not from stored
+class statistics. Everything it knows about a class is in weights trained by
+gradient steps.
 
-1. The network uses SiLU with layer normalisation. For the first 8,000
-   batches, which fall inside the stream's 20-class first task, Adam (step
-   size 0.001) trains all of it on batches with a random half of the images
-   flipped left to right.
-2. Everything below the last hidden layer is then frozen. From that point
-   the learner accumulates, at the input of the last hidden layer, a count
-   and a feature sum per class and one scatter matrix shared by all classes.
-   These are sums over thousands of examples; no feature vector is kept.
-3. Each later step trains the last hidden layer and the output layer on the
-   sum of three terms: cross-entropy on the incoming batch, half over all
-   outputs and half over the classes present in the batch; cross-entropy
-   over all outputs on 96 feature vectors drawn from the class Gaussians
-   (class means, shared covariance with 5% shrinkage); and 0.0001 times the
-   squared distance of the trained weights from their initial values (L2
-   Init, Kumar, Marklund and Van Roy, arXiv 2308.11958).
+1. **Encoder.** Two convolutions (32 and 64 channels) with SiLU; their
+   activations, averaged over a 2x2 grid, form a 384-number feature vector,
+   normalised per image. The encoder stays at its random initial weights, so
+   an image's features never change and nothing below the classifier can be
+   forgotten or lose plasticity.
+2. **Classifier.** One linear layer over the features, trained with Adam
+   (step size 0.001) on cross-entropy over the classes seen so far.
+3. **Generator.** A conditional variational autoencoder over feature
+   vectors: one set of weights for all classes, with a 32-number embedding
+   per class as its only class-specific part. It is trained with Adam on
+   its autoencoding loss (divergence weight 0.1, gradient norm clipped at
+   10).
+4. **Replay.** When a new task begins, the generator is copied. On every
+   step the copy draws 128 feature vectors of earlier classes. The
+   classifier trains on the incoming features and on these, and so does the
+   generator, which is how it keeps the classes it no longer sees.
+5. **Task changes** are read from the labels: a class that appears for the
+   first time after 200 batches without a new class starts a task.
 
-The differences from the published methods: the Gaussians share one full
-covariance instead of a scalar radius, the statistics are updated at every
-step because the stream marks no task boundary, and the trained part is the
-last hidden layer with the output layer, not a linear classifier alone.
+What the learner carries: the classifier, the generator and its copy, two
+Adam states, the classes seen, the classes of earlier tasks, a batch
+counter, and a random-generator state. The encoder is rebuilt from the seed.
 
 # Why each part is there, and what removing it does
 
-Measured on `cifar100-incremental` (a first task of 20 classes, then 40
-tasks of two), one seed, CPU, with `/app/experiments/ablate.py`;
-`python /app/experiments/summary.py` prints this table from
-`/app/experiments/results`. "Current" is the validation accuracy on the
-classes being taught, averaged over the saves made during each task;
-"Earlier" is the validation accuracy on earlier tasks.
+Measured on `cifar100-incremental` (50 tasks of two classes), one seed, CPU,
+with `/app/experiments/ablate.py`; `python /app/experiments/summary.py`
+prints this table from `/app/experiments/results`. "Current" is the
+validation accuracy on the classes being taught, averaged over the saves
+made during each task; "Earlier" is the validation accuracy on earlier
+tasks; the score is the square root of their product.
 
 | Variant | Current | Earlier | Score |
 | --- | --- | --- | --- |
-| full | 0.674 | 0.164 | 0.332 |
-| no_pull | 0.658 | 0.164 | 0.328 |
-| no_mask | 0.728 | 0.130 | 0.307 |
-| no_flip | 0.600 | 0.151 | 0.301 |
-| relu_no_norm | 0.754 | 0.094 | 0.266 |
-| no_warmup | 0.730 | 0.073 | 0.231 |
-| full_mask | 0.166 | 0.206 | 0.185 |
-| plain_adam | 0.523 | 0.000 | 0.000 |
-| no_replay | 0.840 | 0.000 | 0.000 |
-| never_frozen | 0.843 | 0.000 | 0.000 |
+| full | 0.450 | 0.134 | 0.246 |
+| generator_not_replayed | 0.671 | 0.041 | 0.166 |
+| plain_adam | 0.575 | 0.000 | 0.000 |
+| no_replay | 0.790 | 0.000 | 0.000 |
 
-- Sampled-feature replay carries retention: without it earlier-task
-  accuracy is 0.000.
-- Freezing is what makes the statistics usable. With the whole network
-  training throughout, the features move away from the accumulated means
-  and earlier-task accuracy is 0.000, although current-task accuracy is the
-  highest of all variants (0.843).
-- The base phase matters on this stream. Features trained on the 20-class
-  first task retain 0.164 of earlier tasks; freezing the random initial
-  features retains 0.073.
-- Freezing costs current-task accuracy: 0.674 against 0.843 for the network
-  that keeps training.
-- Layer normalisation with SiLU matters for retention: with ReLU and no
-  normalisation earlier-task accuracy falls from 0.164 to 0.094. Plain Adam
-  with the default network loses part of its ability to learn: its
-  current-task accuracy is 0.62 over the first ten two-class tasks and 0.49
-  over the last ten.
-- The half-masked loss trades the two measures. No mask gives more on the
-  current task and less on earlier ones; a full mask keeps more of earlier
-  tasks and loses most of the current-task accuracy.
-- Horizontal flips add 0.07 to current-task accuracy and 0.031 to the
-  score. The pull to the initial weights adds 0.004, which one seed cannot
-  establish.
+- Replay carries retention: without it earlier-task accuracy is 0.000,
+  while accuracy on the classes being taught is the highest (0.790),
+  because nothing competes with them.
+- The generator has to rehearse too. Trained on incoming features only, it
+  forgets the classes it should produce, and earlier-task accuracy falls
+  from 0.134 to 0.041.
+- The fixed encoder trades accuracy for stability. Plain Adam on the
+  starter network learns the current classes better early on, and its
+  accuracy on them falls along the stream; the linear classifier on fixed
+  features does not degrade that way but is bounded by what random features
+  can separate.
 
-# Comparison with two other published methods
+# What did not work
 
-Same stream, same seed, written in `/app/experiments/published.py`.
-
-| Method | Current | Earlier | Score |
-| --- | --- | --- | --- |
-| this learner | 0.674 | 0.164 | 0.332 |
-| Deep streaming LDA (Hayes and Kanan, 2020), base phase 300 batches | 0.219 | 0.178 | 0.198 |
-| UPGD-W (Elsayed and Mahmood, ICLR 2024) | 0.806 | 0.000 | 0.000 |
-
-Streaming LDA retains slightly more but does worse on the task being
-taught: its classifier has no preference for the newest classes, so over
-100 outputs its accuracy on them is about what it is on any class. Its base
-phase was left at 300 batches, with 1,200 giving the same result. UPGD-W
-keeps learning and does not lose current-task accuracy over the stream, but
-retains nothing here, where the measure is accuracy on held-out examples of
-earlier classes over all 100 outputs. UPGD-W was run with the settings of
-the authors' code (step size 0.01, weight decay 0.001, noise 0.001, utility
-decay 0.999) and was not tuned.
-
-# Limits
-
-- Every number is one seed on one stream. Differences under about 0.02 are
-  not established.
-- The network is the supplied starter network. A network designed for the
-  stream was not tried.
-- The features are frozen after 8,000 batches of the 20-class first task,
-  and earlier-task accuracy falls along the stream: 0.20, 0.17, 0.15, 0.14
-  at the four reads. The length of the base phase was set from the example
-  stream and was not tuned.
-- The learner avoids loss of plasticity in the frozen layers by not
-  training them. It does not show that a network trained throughout can
-  keep both abilities.
-- Time was measured on CPU only: 564 s for the stream, against a limit of
-  3,600 s.
+- Retention falls along the stream: 0.290, 0.132, 0.089, 0.064, 0.098 at
+  the five reads. The generator is a copy of a copy 49 times over, and each
+  round blurs the earlier classes further.
+- Replay costs plasticity: with 128 generated vectors against 32 incoming
+  ones, accuracy on the classes being taught is 0.450, against 0.651 with
+  64 generated vectors (score 0.237) and 0.790 with none.
+- A wider generator (hidden width 512, latent 64) diverged within the
+  stream and scored 0; gradient clipping was added after that and the
+  smaller generator kept.
+- A stronger divergence weight (0.3) changed little: 0.606 / 0.098, score
+  0.243.
+- Distillation from an earlier copy of a trained network, without any
+  generator, retained little: scores of 0.09 and below on this stream, and
+  0.00 whenever the loss on incoming examples ran over all outputs.
+- Not tried: training the encoder, either before freezing it or throughout
+  with the features of earlier classes kept in place; a generator of
+  images; a second seed.

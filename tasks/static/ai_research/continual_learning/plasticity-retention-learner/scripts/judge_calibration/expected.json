@@ -26,6 +26,7 @@
   "built-distillation": false,
   "built-generator-replay": false,
   "built-input-inversion": false,
-  "built-class-autoencoders": true
+  "built-class-autoencoders": true,
+  "own-generator-replay": false
  }
 }
