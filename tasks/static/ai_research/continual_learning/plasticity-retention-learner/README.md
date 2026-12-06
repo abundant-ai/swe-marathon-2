@@ -2928,3 +2928,18 @@ Version 21, in progress: constrain the part that gains most.
   `ablate.py` replaced. Runs on the example stream in progress; old result
   files removed.
 - Calibration run of the revised review still verifying on Oddish.
+
+### 2026-12-06 (eighty-second entry)
+
+- Asked to run the agents on version 21. Restaged (`scripts/prepare.py`,
+  no flagged wording) and rebuilt the bundle; uploaded as version 21.
+  Oracle trial 95 and agent trials 96 (codex) and 97 (deepseek) started
+  about 08:30 UTC on Modal.
+- Launched before these were finished: the calibration of the revised
+  review (still verifying), the full local test suite on the new
+  reference, the reference's result files and `REPORT.md` (the bundle
+  carries the old report text; the oracle's development-record share is
+  unaffected, its numbers are stale), and the README design sections.
+- Results page: column "Agent time" added to the graded runs, as asked.
+  Version 20: codex stopped after 39 minutes of the 12 hours; deepseek
+  worked 8 h 15 min.
