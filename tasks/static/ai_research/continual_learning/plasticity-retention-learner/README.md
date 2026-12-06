@@ -3216,3 +3216,23 @@ Version 21, in progress: constrain the part that gains most.
   and 21 the same agent stopped after 39 and 63 minutes.
 - README: "Current design (version 23)" section added at the top; the
   proposal-stage sections are marked as superseded where they differ.
+
+### 2026-12-06 (ninety-second entry)
+
+- Codex trial 100 (version 22, the brief that makes the time a budget):
+  agent phase 15:21:06 to 21:20:12 UTC, 21,546 seconds, 5 h 59 min of the
+  6 hours. Versions 20 and 21: 39 and 63 minutes. Measurement started at
+  21:20.
+- Deepseek trial 97 (version 21) finished: every check passed, reward
+  0.131, agent time 38,212 seconds (10 h 37 min of 12 hours). Streams
+  (plasticity / retention / score / learner seconds): 0.774 / 0.030 /
+  0.153 / 626; 0.751 / 0.019 / 0.120 / 629; 0.770 / 0.019 / 0.121 / 616.
+  The review blocked nothing (network, teacher copy, anchors, per-weight
+  importance and utility, normalisation running statistics).
+- Its method, from its report: the whole network is trained throughout,
+  with distillation from a teacher copy, a per-weight importance penalty,
+  unit utilities, and a ceiling on output-row norms; no replay of any
+  kind. Its report measures why naive training retains exactly zero (the
+  newest output rows outgrow the old ones). This learner would be valid
+  under version 23 as it stands, and it shows what the version 23 rule
+  leaves without a generator: retention of about 0.02.
