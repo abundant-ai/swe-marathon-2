@@ -22,7 +22,7 @@ DEFAULTS: dict[str, Any] = {
     "warm_classes": 2,
     "global_weight": 0.5,
     "augment": True,
-    "contrast": 0.65,
+    "contrast": 0.0,
     "multiscale": True,
     "fast": True,
     "old_row_rate": 0.0,
@@ -45,7 +45,7 @@ DEFAULTS: dict[str, Any] = {
     "energy_generator": True,
     "readout_rate": 0.001,
     "readout_scale": 0.7,
-    "hold": 100.0,
+    "hold": 1000.0,
 }
 """The configuration of the learner; `config` entries replace these one by one.
 

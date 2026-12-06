@@ -5,12 +5,34 @@
 The classifier uses one shared convolutional encoder and one trainable cosine
 readout row per class. Group normalization is per image. The feature vector
 combines spatially pooled responses and response energy from multiple scales.
-Freezing the encoder gives a stable coordinate system for old and new readout
-weights and makes it possible to generate features rather than images.
-The default encoder is trained on a two-view contrastive loss and the supervised
-loss for an initial 4,800 examples, or until a third distinct label appears,
-whichever comes first. The generator learns only after the encoder has frozen;
-only classes it actually trains on become eligible for replay.
+
+The whole network trains on every batch of the stream. An earlier version of
+this learner trained the encoder for 4,800 examples and then froze it, which
+gave old and new readout rows a fixed coordinate system and made it possible
+to generate features instead of images. That version is the one behind the
+screening and ablation tables below. A fixed encoder is not allowed here, so
+the coordinate system is now kept by a loss instead of by freezing:
+
+- The encoder has a short warm-up of 4,800 examples, or until a third
+  distinct label appears, on the supervised loss alone.
+- After the warm-up, each time unseen labels arrive, the encoder is copied
+  into an anchor. This is the moment the generator is copied too, so the
+  generator's copy and the anchor describe the same feature space.
+- On every later batch the encoder takes an AdamW step, at its unchanged
+  rate of 0.001, on the classification losses plus 1,000 times one minus the
+  cosine between its features of the incoming images and the anchor's
+  features of the same images. The encoder can keep fitting the arriving
+  classes in the directions that leave the features of incoming images in
+  place; it cannot drift away from the space the generator was trained in.
+- The anchor never computes a prediction. It is a target only.
+
+With this weight the features move little between two task changes, and the
+learner behaves much like the frozen one while every weight is still being
+trained. A weight of 100 together with the two-view contrastive loss, kept
+on for the whole stream, learned the arriving classes better and kept the
+earlier ones worse (see "The encoder that keeps training" below). The
+generator learns only after the warm-up; only classes it actually trains on
+become eligible for replay.
 
 The conditional feature generator learns from the current augmented minibatch.
 It has one gradient-trained embedding per class and a shared decoder. For each
@@ -31,7 +53,7 @@ This reduces the effect of the imbalance between the many old classes and
 the few active ones. At prediction time, every seen class competes in one
 space with no task mask, task oracle, or recency offset.
 
-The checkpoint contains network weights, one generator snapshot, AdamW
+The checkpoint contains network weights, the anchor encoder, one generator snapshot, AdamW
 moments, label-presence flags, counters, configuration, and the augmentation
 and replay generator state. No real or synthetic batch, feature, or class
 estimate is persisted. Prediction is read-only and uses neither the training
@@ -39,7 +61,39 @@ optimizer nor the replay generator. CPU and A100 checks compare uninterrupted
 and restored training, including mixed-label transitions, and verify batch
 invariance and state immutability during prediction.
 
+## The encoder that keeps training
+
+Three full streams with class orders other than the example stream's, 50
+tasks of about 49,920 examples each, measured from saved files. Current is
+the accuracy on the classes being taught, averaged over the saves of each
+task; earlier is the accuracy on the classes of earlier tasks, averaged
+over five reads spread along the stream. Both are among all 100 outputs.
+
+| Encoder | Current | Earlier | Learner seconds per stream |
+|---|---:|---:|---:|
+| Frozen after 4,800 examples (the earlier version) | 69.2% | 20.9% | about 975 |
+| Trained throughout, drift weight 1,000, no contrastive loss (**shipped**) | 72.5% | 19.1% | about 1,770 |
+| Trained throughout, drift weight 100, contrastive loss kept on | 81.5% | 14.8% | about 1,960 |
+
+Training the encoder throughout under a strong drift penalty costs nothing
+in current accuracy and about two points on earlier classes, and it nearly
+doubles the time. A weaker penalty with the contrastive loss learns arriving
+classes clearly better, by twelve points, and loses four to six points on
+earlier classes: the features move further than the generator's copy can
+follow. The geometric mean of the two accuracies favours the strong penalty
+(0.372 against 0.347), so that is the default. Two further settings, drift
+weights 10 and 100 without the contrastive loss, were started and lost to a
+machine failure before they reported; they are not measured.
+
+What this does not solve: most earlier examples are still misclassified.
+The limit is the replay generator, not the encoder. A network of this size
+trained on all classes together classifies about 60% of held-out images.
+
 ## Short-stream screening
+
+The tables in this section and the next were measured with the earlier,
+frozen-encoder version of the learner.
+
 
 These are separate offline evaluations using the supplied saved-model runner
 and the same stream order (seed 21). Each comparison below is 16 tasks with a

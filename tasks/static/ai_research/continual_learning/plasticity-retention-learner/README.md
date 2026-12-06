@@ -3091,3 +3091,47 @@ Version 21, in progress: constrain the part that gains most.
 - The local test suite started before the version 22 upload was stopped
   by the 30-minute background limit while the machine was shared with
   those CPU runs; it is rerun now.
+
+### 2026-12-06 (eighty-ninth entry)
+
+- Local test suite with the version 23 changes: 54 passed (27 min 41 s).
+- Calibration of the review with the `fixed_weights` kind (calibration
+  task version 6, trial 14): 31 cases, each reviewed twice, agreement 1.0,
+  62 of 62 verdicts as expected. The frozen-after-warm-up learner of trial
+  96, the halving rate, the frozen trunk and the old random-encoder
+  reference were blocked; two constant rates passed.
+- Adapted reference on the version 23 checks (three hidden streams;
+  plasticity / retention / score / learner seconds):
+  - `v23d`, hold 1,000, no contrastive loss: reward 0.372. 0.721 / 0.200
+    / 0.380 / 1764; 0.724 / 0.192 / 0.373 / 1811; 0.731 / 0.181 / 0.364 /
+    1727. Review blocked nothing; no stream failed the saved-weights
+    comparison.
+  - `v23a`, hold 100, contrastive loss kept on: reward 0.347. 0.812 /
+    0.169 / 0.371 / 1974; 0.813 / 0.149 / 0.348 / 1980; 0.820 / 0.127 /
+    0.322 / 1923. Review blocked nothing.
+  - `v23b` and `v23c` (hold 100 and 10 without the contrastive loss)
+    failed after 2 h 5 min with "Modal Sandbox … not found … already shut
+    down", both at 18:19:24 UTC. An infrastructure failure, no result.
+    Not rerun.
+- Reading: with a strong hold the trained-throughout encoder matches the
+  frozen one (0.372 against 0.380), so the rule by itself does not lower
+  the best known score. What it changes: the quick recipe is no longer
+  admissible as written, a learner has to manage a moving encoder against
+  a generator trained in an earlier feature space, and a full stream now
+  takes about 1,750 learner seconds instead of 975, so each full
+  experiment costs about half an hour of GPU. The loose-hold run shows the
+  research problem plainly: plasticity rises from 0.72 to 0.81 and
+  retention falls from 0.19 to 0.15.
+- Best validated learner so far, by version: 20, codex trial 88, 0.609
+  (class statistics, now forbidden); 21 and 22, codex trial 96, 0.380
+  (frozen encoder, forbidden from 23); 23, `v23d`, 0.372. `v23d` is the
+  reference in `solution/` (contrast 0, hold 1,000). Its report and
+  progress log describe the change and give the two measured settings.
+- Uploaded as task version 23. Trials 102 (reference) and 103 (codex,
+  6-hour limit) queued at 18:30 UTC.
+- Codex trial 100 (version 22) is still working at 18:30 UTC, 3 h 10 min
+  in; on versions 20 and 21 it stopped after 39 and 63 minutes. Deepseek
+  trial 97 (version 21) still running.
+- A CPU run of the reference on the example stream is in progress, for a
+  development-stream row in its report.
+- Results page rewritten for version 23.

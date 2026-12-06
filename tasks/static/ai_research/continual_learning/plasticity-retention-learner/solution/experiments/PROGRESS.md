@@ -51,3 +51,23 @@
 - 10:44: Confirmed the shipped default on a second complete class order:
   67.45% early and 68.62% late current, with 11.35% final old. Retention is
   sensitive to the stream order even when late learning remains steady.
+
+## Second round: the encoder keeps training
+
+- A fixed encoder is no longer acceptable: every weight that computes a
+  prediction has to be trained on every task. Hypothesis: an encoder that
+  keeps taking steps, held near a copy of itself taken when new classes
+  arrive (the same moment the generator is copied), keeps the feature space
+  the generator was trained in and loses little.
+- Implemented as one minus cosine between the features of incoming images
+  under the encoder and under the copy, weight `hold`. Resume from a saved
+  file is exact on CPU, and no saved weight tensor stands still.
+- Four settings on three full streams with new class orders: hold 1,000
+  without the contrastive loss, 0.372 (current 72.5%, earlier 19.1%); hold
+  100 with the contrastive loss kept on, 0.347 (current 81.5%, earlier
+  14.8%); hold 100 and hold 10 without the contrastive loss were lost to a
+  machine failure and are not measured.
+- Conclusion: the strong penalty is shipped. The weaker penalty shows that a
+  moving encoder learns new classes much better, and that the generator's
+  copy does not follow it; closing that gap is the open problem.
+
