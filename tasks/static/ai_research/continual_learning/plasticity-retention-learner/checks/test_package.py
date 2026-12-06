@@ -14,10 +14,10 @@ from package import debug_brief, debug_config
 
 
 def test_debug_brief_states_thirty_minutes_everywhere() -> None:
-    """Every statement of the time changes and no 12-hour mention is left."""
+    """Every statement of the time changes and no 6-hour mention is left."""
     brief = debug_brief((ROOT / "instruction.md").read_text(), 30)
     assert "within **30 minutes**" in brief and "30-minute mark" in brief
-    assert "12" not in brief.split("## Context")[0]
+    assert "6 hours" not in brief and "6-hour" not in brief
 
 
 def test_debug_config_sets_the_agent_limit() -> None:

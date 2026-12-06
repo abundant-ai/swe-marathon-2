@@ -1,7 +1,7 @@
 """Assemble the runtime bundle that is submitted for remote trials.
 
 Run scripts/prepare.py first. From the task root:
-    python scripts/package.py                     # 12-hour bundle
+    python scripts/package.py                     # 6-hour bundle
     python scripts/package.py --debug-minutes 30  # debugging bundle
     python scripts/package.py --references 3      # reference-measurement bundle
 
@@ -25,11 +25,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "swe-m2_ai-research_plasticity-retention-learner"
-FULL_SECONDS = 43200
+FULL_SECONDS = 21600
 # Each phrase of the brief that states the time, and how it reads for N minutes.
 TIME_PHRASES = (
-    ("within **12 hours**", "within **{minutes} minutes**"),
-    ("at the 12-hour mark", "at the {minutes}-minute mark"),
+    ("within **6 hours**", "within **{minutes} minutes**"),
+    ("at the 6-hour mark", "at the {minutes}-minute mark"),
 )
 REFERENCE_SECONDS = 43200
 REFERENCE_SCRIPT = """#!/usr/bin/env bash
@@ -78,14 +78,14 @@ def debug_brief(brief: str, minutes: int) -> str:
 
     Raises:
         ValueError: A time phrase is missing or repeated, or another mention
-            of 12 hours would be left behind.
+            of 6 hours would be left behind.
     """
     for phrase, replacement in TIME_PHRASES:
         if brief.count(phrase) != 1:
             raise ValueError(f"Expected exactly one {phrase!r} in the brief")
         brief = brief.replace(phrase, replacement.format(minutes=minutes))
-    if re.search(r"12[\s-]hours?", brief):
-        raise ValueError("The brief still mentions 12 hours")
+    if re.search(r"\b6[\s-]hours?", brief):
+        raise ValueError("The brief still mentions 6 hours")
     return brief
 
 
@@ -100,11 +100,11 @@ def debug_config(config: str, minutes: int) -> str:
         The rewritten configuration.
 
     Raises:
-        ValueError: The 12-hour agent limit is not found exactly once.
+        ValueError: The 6-hour agent limit is not found exactly once.
     """
     line = f"timeout_sec = {FULL_SECONDS}"
     if config.count(line) != 1:
-        raise ValueError("Expected exactly one 12-hour agent limit in task.toml")
+        raise ValueError("Expected exactly one 6-hour agent limit in task.toml")
     return config.replace(line, f"timeout_sec = {minutes * 60}")
 
 
@@ -186,7 +186,7 @@ def assemble(target: Path, debug_minutes: int | None) -> None:
 
     Args:
         target: Folder to create; replaced when it exists.
-        debug_minutes: Debugging time, or None for the 12-hour bundle.
+        debug_minutes: Debugging time, or None for the 6-hour bundle.
 
     Raises:
         FileNotFoundError: scripts/prepare.py has not staged its outputs.

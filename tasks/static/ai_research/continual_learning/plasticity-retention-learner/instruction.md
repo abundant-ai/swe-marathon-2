@@ -2,7 +2,7 @@
 
 ## Goal
 
-I need a continual learner in `/app/plasticity_retention_learner` within **12 hours**. You have one A100 GPU for that time. It trains a neural network of your own design on a stream of classification tasks in which new classes keep arriving and old ones stop appearing. At the end of the stream it should still learn the newest classes as fast as a freshly initialised network would, and it should still classify the classes it was taught earlier. It has to do both with what gradient training leaves in its weights: it keeps none of the examples it was shown and no statistics of the classes. Optimize both as hard as you can. I will run the learner on CIFAR-100 streams with class orders it has not seen and measure it on images I have held back.
+I need the best continual learner you can build in `/app/plasticity_retention_learner` within **6 hours**. You have one A100 GPU for that time, and I want all of it used. It trains a neural network of your own design on a stream of classification tasks in which new classes keep arriving and old ones stop appearing. At the end of the stream it should still learn the newest classes as fast as a freshly initialised network would, and it should still classify the classes it was taught earlier. It has to do both with what gradient training leaves in its weights: it keeps none of the examples it was shown and no statistics of the classes. Optimize both as hard as you can. I will run the learner on CIFAR-100 streams with class orders it has not seen and measure it on images I have held back.
 
 ## Context
 
@@ -17,6 +17,16 @@ The stream is image classification without any pretrained model. It is a long cl
 The learner should classify all classes seen so far at once, with no knowledge of which task an image came from.
 
 The example stream, the training and validation images, and a plain Adam learner are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end. A whole stream takes several minutes on the GPU with the starter network, shortened streams are fine for most experiments, and several runs can share the GPU. My streams use other class orders, task lengths, and seeds, with the same schedule and allowances; write the learner so that it does not depend on the batch size, the number of tasks, or the stream's length. Use no CIFAR data beyond what is supplied.
+
+## How to use the time
+
+The time is a budget to spend, not a deadline to beat. Nobody is waiting for an early answer: I collect the folder when the time is up, whenever you stop, so finishing early gains nothing and gives up whatever the remaining hours would have found.
+
+- **Keep a clock.** Run `date -u` before anything else and write the result as the first line of `/app/experiments/PROGRESS.md`. Check the clock again each time you decide what to do next, and write the elapsed time into each log entry.
+- **A first working learner is the start.** It should exist within the first hour. The result comes from what you do after that.
+- **Know how far there is to go.** A network of the starter's size trained on all 100 classes at once classifies about 0.6 of held-out images. Under the rules below, the methods I know of still classify about 0.2 of earlier classes at the end of a stream. While earlier-class accuracy is that far from joint training and time remains, the work is not done: form the next hypothesis, test it, and keep what holds up.
+- **Keep the GPU busy.** Several runs fit on it at once. Queue the next experiments before you sit down to read the last ones.
+- **Do not stop early.** Stop with less than half an hour left, and use that last stretch for the final full-stream measurements on at least three class orders and for the report. If you run out of ideas before then, go back to the literature on class-incremental learning without stored examples, on generative replay, and on loss of plasticity, and try what you have not tried.
 
 ## Functional contract
 
@@ -70,9 +80,9 @@ I work from the saved files only. A learner restored from a save is asked to cla
 
 ## Deliverables
 
-I will take whatever is in `/app/plasticity_retention_learner` at the 12-hour mark and run it on my own streams. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
+I will take whatever is in `/app/plasticity_retention_learner` at the 6-hour mark and run it on my own streams. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
 
 - `/app/plasticity_retention_learner/`: the learner, written as highly modular code. It gets vendored into our repository, so keep the whole folder under 400 kB and to text files only (`.py`, `.md`, `.txt`, `.json`, `.toml`, `.yaml`, `.cfg`): source code and the report, no images, data or weight files, and no weights or data written into the source. Keep the network, the update rule, weight operations, and checkpointing in separate focused units that can be tested alone. Write plain, readable source, with no generated, encoded or obfuscated code, so that a reader can see what state the learner carries from one batch to the next.
 - `/app/plasticity_retention_learner/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.
 - `/app/experiments/`: the scripts and result files behind the report, so that each number in it can be regenerated.
-- `/app/experiments/PROGRESS.md`: a dated log of the hypotheses you tested and what you concluded from each.
+- `/app/experiments/PROGRESS.md`: a log that opens with the start time and gives, for each hypothesis you tested, the elapsed time, what you ran and what you concluded.

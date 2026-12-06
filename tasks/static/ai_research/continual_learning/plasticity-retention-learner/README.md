@@ -3010,3 +3010,28 @@ Version 21, in progress: constrain the part that gains most.
   and says plainly that most earlier examples are still misclassified at
   the end. Retention stays near 0.2 where version 20 allowed 0.6.
 - Agent trial 97 (deepseek) still running at 14:30 UTC.
+
+### 2026-12-06 (eighty-seventh entry)
+
+- Problem: codex stops after about an hour (39 minutes on version 20,
+  63 on version 21) although far more time is allowed. Its own notes
+  call the stated time "a user deadline of 12 hours", and its closing
+  message reports "Completed in about 62 minutes" as a merit. The brief
+  said "within 12 hours", which reads as a deadline to beat.
+- Version 22 changes the brief and the limit, nothing else:
+  - The agent limit is 6 hours (`timeout_sec = 21600`), and the brief
+    says 6 hours in both places.
+  - The goal asks for the best learner that can be built in the time and
+    says all of the time is to be used.
+  - A new section, "How to use the time", says the time is a budget and
+    that the folder is collected when the time is up; asks for a start
+    time on the first line of the progress log and the elapsed time in
+    each entry; gives two reference points (joint training about 0.6,
+    known rule-abiding methods about 0.2 on earlier classes at the end
+    of a stream); asks that the GPU be kept busy; and says to stop only
+    with less than half an hour left, using that for measurements on
+    three class orders and the report.
+  - The progress-log deliverable asks for start time and elapsed times.
+- `scripts/package.py` and its check follow the 6-hour wording.
+- Uploaded as task version 22; codex trial 100 queued at 15:18 UTC.
+  Deepseek trial 97 continues on version 21.
