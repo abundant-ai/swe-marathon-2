@@ -3203,3 +3203,16 @@ Version 21, in progress: constrain the part that gains most.
   reads 0.337, 0.193, 0.153, 0.106, 0.159. Result file added to
   `solution/experiments/`, and the row to the reference's report. The
   bundle uploaded as version 23 has the report without this paragraph.
+
+### 2026-12-06 (ninety-first entry)
+
+- Reference trial 102 on version 23: every check passed, reward 0.372,
+  the same three stream results as `v23d` to the last digit (0.721 /
+  0.200 / 0.380; 0.724 / 0.192 / 0.373; 0.731 / 0.181 / 0.364). The
+  review blocked nothing and no stream failed the saved-weights
+  comparison.
+- Codex trial 100 (version 22) was still in its agent phase at 21:09 UTC,
+  5 h 48 min after it started at 15:21; the limit is 21:21. On versions 20
+  and 21 the same agent stopped after 39 and 63 minutes.
+- README: "Current design (version 23)" section added at the top; the
+  proposal-stage sections are marked as superseded where they differ.
