@@ -1189,3 +1189,11 @@ the address-space cap, `Claims.linear_bound_from_fixed_point` builds and is list
 axioms only. Under the #18 fix the oracle's tabular credit falls to its convergence half (0.2),
 because stability did not pass; that lowers the reward by about 0.005.
 
+
+### 2026-12-06 — Oddish version 6 submitted
+
+- With the user's approval, submitted oracle and nop on the bundle from `f2cc1af3` (digest in
+  `experiment/oddish/bundle-manifest-v6.sha256`, preflight passed). This created task version 6:
+  oracle 35, nop 36, and Oddish's automatic QA trials 34 and 37. It carries the version 5 QA
+  fixes. Nop finished at 0. The version 6 audit reported 21 findings (18 high, 3 low), saved in
+  `experiment/oddish/qa-v6/findings.json`; they are not yet triaged.
