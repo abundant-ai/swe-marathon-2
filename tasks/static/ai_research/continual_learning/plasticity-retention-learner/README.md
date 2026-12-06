@@ -2836,3 +2836,29 @@ retention / score; retention at the four reads):
   sits close to joint training of the same network whatever the first task
   or the task size, and it barely depends on the early data, which is why
   neither a state cap nor a change of image domain breaks it.
+
+### 2026-12-06 (seventy-ninth entry)
+
+- The redesign proposals (reward above a baseline, or harder data) were
+  not taken. Direction given instead: find which part of the winning
+  solutions gains most, and constrain that part. Also asked: can the first
+  task have 2 classes instead of 20. It can; that is the version 19
+  stream (50 two-class tasks), where the codex run scored 0.525.
+- Where the score comes from, from the runs and estimates so far (50
+  two-class tasks unless noted):
+  - nothing accumulated per class (plain Adam, UPGD-W, the reference
+    without replay or never frozen): retention 0.00, score 0.00;
+  - class means on fixed random features: about 0.18;
+  - class means and one shared covariance (LDA) on the same features:
+    about 0.39;
+  - the same with an encoder trained on the first 2 classes: about 0.45;
+    on a 20-class first task: about 0.55; codex's own version of that with
+    a self-supervised loss and an averaged encoder: 0.61 graded.
+  The accumulated class statistics are the part that gains most: every
+  method without them retains nothing, and the covariance alone is worth
+  about 0.2. The size of the first task is worth about 0.1.
+- To see what is left when that part is removed, an experimental learner
+  that keeps only weights, one earlier copy of the network and optimizer
+  state (`experiment/v21/nostat.py`: loss on the current classes plus
+  distillation from the earlier copy) is running on CPU on streams of 50
+  two-class and 20 five-class tasks without a larger first task.
