@@ -2790,3 +2790,21 @@ retention / score; retention at the four reads):
   trial 88 and is no longer failed. The codex result on version 20 is
   recorded as 0.609.
 - Trial 89 (deepseek, version 20) still running at 22:00 UTC.
+
+### 2026-12-06 (seventy-seventh entry)
+
+- Trial 89 (deepseek, version 20) finished 01:59 UTC: reward 0, gate 0.
+  The interface, resume and storage checks passed; the source review
+  blocked it in three of three readings. Its `PrototypeBank` keeps four
+  centres per class and seeds them with the feature vectors of the first
+  four examples of the class (`self.centres[value, :take] =
+  chosen[:take]`); a centre that receives no later assignment stays one
+  example's features. The brief forbids keeping "activations, features or
+  gradients of individual examples", so the block follows the stated rule.
+  The hidden streams are not run after a failed review, so there is no
+  measured score for this learner.
+- Its design otherwise: trunk trained during the first task and then held
+  still (the end of the first task is detected from gaps between first
+  appearances of classes), one classifier row per class fitted only while
+  the class arrives, and per-class running feature means.
+- Results page updated.
