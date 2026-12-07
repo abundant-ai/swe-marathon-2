@@ -3364,3 +3364,16 @@ Version 21, in progress: constrain the part that gains most.
   set aside (task `…-regrade-107-c1a0b311`, submitted 09:25 UTC).
 - Two session restarts during the wait (08:07 and 08:55 UTC) lost nothing:
   all work was committed and the runs are remote.
+
+### 2026-12-07 (ninety-eighth entry)
+
+- The regrade of deepseek trial 107 with the review set aside finished
+  (task `…-regrade-107-c1a0b311`). Streams: 0.092, 0.093 and 0.050; mean
+  0.078. Performance 0.865 / 0.861 / 0.867, retention 0.010 / 0.010 /
+  0.003, about 2,300 seconds per stream. The learner follows each new task
+  well and keeps almost nothing: its image generator did not hold earlier
+  classes. Five hours of work under the version 23 rules produced a learner
+  far below the reference (0.372) and below the first codex run (0.298).
+- Second codex run on version 23 (trial 108): agent phase 04:04:57 to
+  10:04:27 UTC, 21,570 seconds (5 h 59 min of 6 hours). Measurement began
+  at 10:04:31 and was still running at 12:55 UTC.
