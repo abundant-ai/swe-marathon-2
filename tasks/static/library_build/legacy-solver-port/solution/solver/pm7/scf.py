@@ -175,6 +175,7 @@ def run_scf(
     limscf=False,
     force=False,
     fock_hook=None,
+    pbc=0,
 ):
     """One call of ITER.  ``atheat`` is MOPAC's atheat (kcal/mol) at the time of the call;
     it only enters through energy differences.  Returns ScfResult; ``st`` is updated."""
@@ -255,6 +256,9 @@ def run_scf(
         elif precise or nopen != nclose:
             scf_crt = scf_crt * 0.01
         scf_crt = max(scf_crt, 1.0e-12)
+        if pbc == 3:
+            # solids: the criterion is that of a system of about 20 atoms
+            scf_crt = scf_crt * len(el.z) / 20
         st._scfcrt = scf_crt
         st.nscf = 0
     else:
@@ -363,7 +367,11 @@ def run_scf(
                 else:
                     shiftb = shftbo
                     shift = shfto
-                eigs[ihomo:] = eigs[ihomo:] + shift
+                if pbc:
+                    # periodic systems: a constant shift of the virtual levels
+                    shift = -80.0
+                else:
+                    eigs[ihomo:] = eigs[ihomo:] + shift
                 f0 = h + shift * pa + 1.0e-16 * packed_index
                 f0 = f0 - shift * eye
             elif niter < 2 and not last:

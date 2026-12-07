@@ -21,6 +21,11 @@ def bangle(xyz, i, j, k):
     d2ij = float(np.sum((xyz[i] - xyz[j]) ** 2))
     d2jk = float(np.sum((xyz[j] - xyz[k]) ** 2))
     d2ik = float(np.sum((xyz[i] - xyz[k]) ** 2))
+    return angle_from_squares(d2ij, d2jk, d2ik)
+
+
+def angle_from_squares(d2ij, d2jk, d2ik):
+    """BANGLE from the three squared distances (law of cosines)."""
     xy = math.sqrt(d2ij * d2jk)
     if xy < 1e-20:
         return 0.0
@@ -55,9 +60,14 @@ def _dang(a1, a2, b1, b2):
 
 def dihed(xyz, i, j, k, l):
     """Dihedral angle i-j-k-l in [0, 2 pi) with MOPAC's sign convention (non-periodic)."""
-    xi1, yi1, zi1 = xyz[i] - xyz[k]
-    xj1, yj1, zj1 = xyz[j] - xyz[k]
-    xl1, yl1, zl1 = xyz[l] - xyz[k]
+    return dihed_from_vectors(xyz[i] - xyz[k], xyz[j] - xyz[k], xyz[l] - xyz[k])
+
+
+def dihed_from_vectors(vi, vj, vl):
+    """DIHED from the positions of atoms i, j and l relative to atom k."""
+    xi1, yi1, zi1 = vi
+    xj1, yj1, zj1 = vj
+    xl1, yl1, zl1 = vl
     dist = math.sqrt(xj1 * xj1 + yj1 * yj1 + zj1 * zj1)
     cosa = zj1 / dist
     cosa = min(1.0, cosa)
@@ -251,8 +261,24 @@ class HBondList:
         return len(self.rows)
 
 
-def find_hbonds(z, xyz):
+def _metric(metric):
+    """distance and squared distance between two atoms: plain (molecules) or over the images (periodic cells)."""
+    if metric is None:
+        return _dist, lambda xyz, a, b: float(np.sum((xyz[a] - xyz[b]) ** 2))
+    return metric.dist, metric.dist2
+
+
+def _angles(metric):
+    """bond angle and dihedral: plain (molecules) or from the nearest images in the neighbouring cells (periodic)."""
+    if metric is None:
+        return bangle, dihed
+    return metric.bangle, metric.dihed
+
+
+def find_hbonds(z, xyz, metric=None):
     n = len(z)
+    _, d2 = _metric(metric)
+    bangle_, _ = _angles(metric)
     # find_XH_bonds
     rah = 1.4
     acc = []
@@ -263,7 +289,7 @@ def find_hbonds(z, xyz):
             acc.append(i)
             for j in range(n):
                 if z[j] == 1 and not used[j]:
-                    if float(np.sum((xyz[i] - xyz[j]) ** 2)) < rah**2:
+                    if d2(xyz, i, j) < rah**2:
                         hb.append(j)
                         used[j] = True
     # find_H__Y_bonds
@@ -271,12 +297,12 @@ def find_hbonds(z, xyz):
     pairs = []  # (i=donor X, j=H, k=acceptor Y)
     for i in acc:
         for j in hb:
-            if float(np.sum((xyz[i] - xyz[j]) ** 2)) < rah**2:
+            if d2(xyz, i, j) < rah**2:
                 for k in acc:
                     if k == i:
                         continue
-                    if float(np.sum((xyz[k] - xyz[i]) ** 2)) < cutoff**2:
-                        if bangle(xyz, k, j, i) > PI * 0.5:
+                    if d2(xyz, k, i) < cutoff**2:
+                        if bangle_(xyz, k, j, i) > PI * 0.5:
                             if any(
                                 p[1] == j and p[0] == k and p[2] == i for p in pairs
                             ):
@@ -289,7 +315,8 @@ def find_hbonds(z, xyz):
     return pairs
 
 
-def setup_dh_plus(z, xyz, pairs):
+def setup_dh_plus(z, xyz, pairs, metric=None):
+    _d, _ = _metric(metric)
     rows = []
     n = len(z)
 
@@ -301,15 +328,15 @@ def setup_dh_plus(z, xyz, pairs):
         hb[1], hb[9], hb[5] = A, H, B
         bl1, bl2 = [], []
         for j in range(n):
-            xa = _dist(xyz, j, A)
-            xb = _dist(xyz, j, B)
+            xa = _d(xyz, j, A)
+            xb = _d(xyz, j, B)
             if xa < bonding(j, A) and A != j:
                 bl1.append(j)
                 if len(bl1) == 5:
                     s = 0.0
                     l = -1
                     for kk in range(5):
-                        s1 = _dist(xyz, A, bl1[kk])
+                        s1 = _d(xyz, A, bl1[kk])
                         if s < s1:
                             s = s1
                             l = kk
@@ -320,7 +347,7 @@ def setup_dh_plus(z, xyz, pairs):
                     s = 0.0
                     l = -1
                     for kk in range(5):
-                        s1 = _dist(xyz, B, bl2[kk])
+                        s1 = _d(xyz, B, bl2[kk])
                         if s < s1:
                             s = s1
                             l = kk
@@ -342,48 +369,48 @@ def setup_dh_plus(z, xyz, pairs):
             if nr in (3, 4):
                 old = -1.0
                 for kk in bl:
-                    d = _dist(xyz, kk, H)
+                    d = _d(xyz, kk, H)
                     if d > old:
                         old = d
                         hb[c2] = kk
                 old = -1.0
                 for kk in bl:
-                    d = _dist(xyz, kk, H)
+                    d = _d(xyz, kk, H)
                     if d > old and kk != hb[c2]:
                         old = d
                         hb[c3] = kk
                 old = -1.0
                 for kk in bl:
-                    d = _dist(xyz, kk, H)
+                    d = _d(xyz, kk, H)
                     if d > old and kk != hb[c2] and kk != hb[c3]:
                         old = d
                         hb[c4] = kk
             elif nr == 2:
                 old = -1.0
                 for kk in bl:
-                    d = _dist(xyz, kk, H)
+                    d = _d(xyz, kk, H)
                     if d > old:
                         old = d
                         hb[c2] = kk
                 for kk in bl:
                     if kk != hb[c2]:
                         hb[c3] = kk
-                hb[c4] = H if _dist(xyz, A_, H) < bonding_(A_, H) else A_
+                hb[c4] = H if _d(xyz, A_, H) < bonding_(A_, H) else A_
             elif nr == 1:
                 hb[c2] = bl[0]
                 bc = []
                 for kk in range(n):
-                    if _dist(xyz, kk, hb[c2]) < bonding_(kk, hb[c2]) and hb[c2] != kk:
+                    if _d(xyz, kk, hb[c2]) < bonding_(kk, hb[c2]) and hb[c2] != kk:
                         bc.append(kk)
                 old = -1.0
                 for kk in bc:
-                    d = _dist(xyz, kk, H)
+                    d = _d(xyz, kk, H)
                     if d > old:
                         old = d
                         hb[c3] = kk
-                hb[c4] = H if _dist(xyz, A_, H) < bonding_(A_, H) else A_
+                hb[c4] = H if _d(xyz, A_, H) < bonding_(A_, H) else A_
             elif nr == 0:
-                v = H if _dist(xyz, A_, H) < bonding_(A_, H) else A_
+                v = H if _d(xyz, A_, H) < bonding_(A_, H) else A_
                 hb[c2] = hb[c3] = hb[c4] = v
 
         side(bl1, A, (2, 3, 4), bonding)
@@ -392,7 +419,7 @@ def setup_dh_plus(z, xyz, pairs):
     return rows
 
 
-def eh_plus(z, xyz, rec):
+def eh_plus(z, xyz, rec, metric=None):
     """EH_plus for one hydrogen bond (PM7 branch), kcal/mol."""
     hb = rec["hb"]
     nra, nrb = rec["nra"], rec["nrb"]
@@ -405,11 +432,13 @@ def eh_plus(z, xyz, rec):
     if hb[10] == -666:
         return 0.0
     A, H, B = hb[1], hb[9], hb[5]
-    angle_cos = -math.cos(bangle(xyz, A, H, B))
+    bangle_, dihed_ = _angles(metric)
+    angle_cos = -math.cos(bangle_(xyz, A, H, B))
     if angle_cos <= 0:
         return 0.0
-    torsion = lambda a, b, c, d: dihed(xyz, a, b, c, d)
-    dist = lambda a, b: _dist(xyz, a, b)
+    torsion = lambda a, b, c, d: dihed_(xyz, a, b, c, d)
+    _d, _ = _metric(metric)
+    dist = lambda a, b: _d(xyz, a, b)
 
     def target(donor, nr):
         torsion_check = 0.0
@@ -460,7 +489,7 @@ def eh_plus(z, xyz, rec):
             a_s = a_s - PI / (180.0 / ((54.74 - tcheck) / 54.74 * 19.48))
             a_s2 = a_s
             tcheck = tbac
-        angle2 = bangle(xyz, hb[c2], hb[c1], H)
+        angle2 = bangle_(xyz, hb[c2], hb[c1], H)
         a2c = math.cos(a_s - angle2)
         a2c2 = math.cos(a_s2 - angle2)
         if a2c2 > a2c:
@@ -561,18 +590,19 @@ def eh_plus(z, xyz, rec):
     return e
 
 
-def hbond_energy_and_gradient(z, xyz, want_grad, delta=1.0e-5):
+def hbond_energy_and_gradient(z, xyz, want_grad, delta=1.0e-5, metric=None):
     """E_hb (kcal/mol) and (optionally) its gradient as computed in Hydrogen_bond_corrections."""
     n = len(z)
     if not any(zz in (7, 8) for zz in z):
         return 0.0, np.zeros((n, 3))
     xyz = np.array(xyz, float)
-    pairs = find_hbonds(z, xyz)
-    rows = setup_dh_plus(z, xyz, pairs)
+    pairs = find_hbonds(z, xyz, metric)
+    rows = setup_dh_plus(z, xyz, pairs, metric)
+    _, d2 = _metric(metric)
     grad = np.zeros((n, 3))
     ehb = 0.0
     for rec in rows:
-        s = eh_plus(z, xyz, rec)
+        s = eh_plus(z, xyz, rec, metric)
         ehb += s
         if want_grad and s < -0.01:
             hb = rec["hb"]
@@ -582,10 +612,10 @@ def hbond_energy_and_gradient(z, xyz, want_grad, delta=1.0e-5):
                     dlist.append(hb[c])
             H = hb[9]
             for k in dlist:
-                if float(np.sum((xyz[H] - xyz[k]) ** 2)) < 8.0**2:
+                if d2(xyz, H, k) < 8.0**2:
                     for i in range(3):
                         xyz[k, i] += delta
-                        s1 = eh_plus(z, xyz, rec)
+                        s1 = eh_plus(z, xyz, rec, metric)
                         if abs(s1) > 1.0e-5:
                             s1 = (s1 - s) / delta
                             grad[k, i] += s1

@@ -131,7 +131,7 @@ def test_mean_mode_weighs_each_area_once(tmp_path):
         "import sys\nif 'areatwo' in sys.argv[1]:\n    raise SystemExit(3)\n" + GOOD
     )
     rewards = {}
-    for mode in ("pooled", "mean"):
+    for mode in ("pooled", "mean", "area"):
         out = tmp_path / f"{mode}.json"
         verify_core.main(
             [
@@ -157,6 +157,10 @@ def test_mean_mode_weighs_each_area_once(tmp_path):
     assert rewards["mean"]["score_pooled"] == pytest.approx(0.75)
     assert rewards["mean"]["hidden_pass"] == 3
     assert rewards["mean"]["hidden_total"] == 4
+    # mode area: area 1 (all pass) counts, area 2 (its one case fails) does not; the area mean is the raw score
+    assert rewards["area"]["reward"] == pytest.approx(0.5)
+    assert rewards["area"]["score_raw"] == pytest.approx(0.5)
+    assert rewards["area"]["score_pooled"] == pytest.approx(0.75)
 
 
 def _d_area_reward(tmp_path, kind, shift):
@@ -318,6 +322,70 @@ def test_popt_area_compares_the_heat_and_the_distances(tmp_path):
     nested = "v['optimized_geometry'] = [v['optimized_geometry'][0:3], v['optimized_geometry'][3:6], v['optimized_geometry'][6:9]]"
     assert _popt_area_score(tmp_path / "h", nested) == 0.0
     assert verify_core.TIMEOUT["popt"] == 1800
+
+
+def _pbc_area_score(tmp_path, change):
+    """Score of area 10 (kind pbc) for a solver that returns the reference after `change` (python statements on v)."""
+    refs = tmp_path / "refs"
+    for step in range(1, 11):  # areas 1..9 are plain single points answered exactly
+        name = "pbccase" if step == 10 else f"plain{step}"
+        d = refs / f"step{step}" / "hidden" / name
+        d.mkdir(parents=True)
+        (d / f"{name}.mop").write_text(
+            f"PM7 1SCF GRAD\n{name}\nanswer: {json.dumps(ANSWER)}\n"
+        )
+        kind = "pbc" if step == 10 else "sp"
+        (d / f"{name}.json").write_text(json.dumps({"kind": kind, **ANSWER}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        GOOD.replace(
+            "json.dump(v,", f"if 'pbccase' in sys.argv[1]:\n    {change}\njson.dump(v,"
+        )
+    )
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        [
+            "--step",
+            "10",
+            "--solver",
+            str(solver),
+            "--refs",
+            str(refs),
+            "--out",
+            str(out),
+            "--reward-mode",
+            "mean",
+        ]
+    )
+    reward = json.loads(out.read_text())
+    assert reward["reward"] == (9 + reward["step10_score"]) / 10
+    return reward["step10_score"]
+
+
+def test_pbc_area_compares_heat_gradients_charges_and_ip(tmp_path):
+    assert _pbc_area_score(tmp_path / "a", "pass") == 1.0
+    # limits (inclusive): heat 1e-3, gradients 5e-3, charges 5e-4, ionization potential 5e-4
+    assert _pbc_area_score(tmp_path / "b", "v['heat_of_formation'] += 1e-3") == 1.0
+    assert _pbc_area_score(tmp_path / "c", "v['heat_of_formation'] += 1.1e-3") == 0.0
+    assert _pbc_area_score(tmp_path / "d", "v['gradients'][1] += 5e-3") == 1.0
+    assert _pbc_area_score(tmp_path / "e", "v['gradients'][1] += 6e-3") == 0.0
+    assert _pbc_area_score(tmp_path / "f", "v['atom_charges'][0] -= 5e-4") == 1.0
+    assert _pbc_area_score(tmp_path / "g", "v['atom_charges'][0] -= 6e-4") == 0.0
+    assert _pbc_area_score(tmp_path / "h", "v['ionization_potential'] += 6e-4") == 0.0
+    # the dipole is not compared for a cell (the original does not report one)
+    assert _pbc_area_score(tmp_path / "i", "v['dipole'] = [1, 2]") == 1.0
+    # the gradients are required and a flat list
+    assert _pbc_area_score(tmp_path / "j", "del v['gradients']") == 0.0
+    assert _pbc_area_score(tmp_path / "k", "v['gradients'] = [v['gradients']]") == 0.0
+    assert _pbc_area_score(tmp_path / "l", "v['gradients'] = v['gradients'][:1]") == 0.0
+    assert verify_core.TIMEOUT["pbc"] == 900
+    assert set(verify_core.PBC) == {
+        "heat_of_formation",
+        "gradients",
+        "atom_charges",
+        "ionization_potential",
+    }
 
 
 def with_output(heat="v['heat_of_formation']", extra=""):

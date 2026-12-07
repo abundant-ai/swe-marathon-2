@@ -1,4 +1,4 @@
-# Reference solver notes (PM7, FORCE, proteins, input formats, COSMO and its gradients, d-orbital elements, configuration interaction, protein optimization with a fixed number of cycles)
+# Reference solver notes (PM7, FORCE, proteins, input formats, COSMO and its gradients, d-orbital elements, configuration interaction, protein optimization with a fixed number of cycles, periodic systems)
 
 COSMO notes (cavity, SCF, bit-level tie emulation) and the gradient part:
 
@@ -147,3 +147,38 @@ Jobs: `PM7 CYCLES=n CHARGE=q` on a protein (H, C, N, O, S, more than 250 atoms h
    (which are not exact derivatives; this matters: the exact derivative differs by 0.3 kcal/mol/A on one hydrogen). Against the original at the input geometry of crambin: rms 3e-4, largest 1.7e-3 kcal/mol/A (the original's own SCF error).
    With the library SCF (stopped by `stall`) the gradient is off by 0.16 on sulfur atoms: the SCF has to be converged or emulated.
 6. **Limits.** The ITER port is dense: up to `DENSE_OPT_MAX` (3000) orbitals, about 1050 atoms; above that the divide-and-conquer SCF is used (converged to 2e-4, no emulation, no claim of the original's path beyond cycle 3).
+
+# Area 10 - polymers, layers and crystals (`pm7/periodic.py`, `pm7/pbc_corrections.py`, `pm7/pbc_gradient.py`)
+
+Jobs: `PM7 1SCF GRAD` (crystals also `GEO-OK`) on a unit cell: Cartesian atoms followed by one, two or three `Tv` lines (translation vectors, flags 0).
+Fields: `heat_of_formation`, `gradients` (atoms only), `atom_charges`, `ionization_potential`. Specification: `src/moldat.F90` (`setcup`), `src/integrals/hcore.F90`,
+`src/integrals/solrot.F90` (`solrot`, `point`, `trunk`), `src/SCF/fock2.F90` (periodic branch), `src/SCF/iter.F90`, `src/forces/dcart.F90`, `dhc.F90`, `jcarin.F90`,
+`src/corrections/` (dispersion, hydrogen bonds, `set_up_dentate`), `src/geometry/bangle.F90` and `dihed.F90`.
+
+The original treats the cell as one large molecule ("cluster" or Gamma-point treatment, no k points):
+
+1. **Lattice box** (`setcup`): CUTOFP = 30 A; the number of cells in each direction is `ceil(|r_k| CUTOFP + span of the atoms along k)` with the reciprocal vectors
+   `r_k` (for a polymer or a layer the missing vectors are made orthogonal first). Every pair interacts with all images in the box.
+2. **Integrals** (`hcore` + `solrot`): for every pair i > j and for every atom with its own images (i = j, `ione = 0`): resonance integrals summed over the images (overlaps
+   vanish beyond 15 A); NDDO two-electron and core integrals summed over the images up to CLOWER = 17 A, point charges `ev a0 / trunk(r)` beyond
+   (`trunk`: r up to 17 A, a quadratic up to CUPPER = 30 A, constant beyond); the exchange integrals of a pair are those of the image with the largest (ss|ss) (first in loop order),
+   none for an atom with its own images; the core-core term of an atom with its own images is halved, the core attractions are added half to each index.
+3. **Fock matrix** (`fock2`, `id > 0`): Coulomb with the image sums, exchange with the nearest image; for an atom with its own images the packed loop over ij >= kl adds
+   `bb W P(kl)` to F(ij) and `aa W P(ij)` to F(kl), so the (ij|ij) integral with i != j counts twice (`PeriodicHamiltonian.coulomb`; numerically tiny for cells of 7 A and more).
+4. **SCF** (`scf.run_scf(pbc=id)`): the level shift is a constant -80 eV (`F = H - 80 P_alpha + 80`) instead of the molecular formula, and with three translation vectors the criterion
+   is multiplied by numat/20. Without the constant shift the SCF stops elsewhere (charges off by up to 1.6e-3 on a 64-atom crystal cell).
+5. **Corrections** (`pbc_corrections.py`): bonds over the neighbouring cells; dispersion for pairs i < j only, images in the neighbouring cells, up to 6.5 A, times
+   `1 - exp(-(R - 6.5)^2)`; hydrogen bonds with the molecular code, but every distance is the shortest over the lattice box (`distance`), and the angles and dihedrals
+   use the nearest images in the neighbouring cells (`bangle`, `dihed` of a cell). The C-C triple-bond term uses the coordinates without images (not reached by the jobs:
+   no bonded C-C pair closer than 1.34 A).
+6. **Gradient** (`pbc_gradient.py`): the molecular forward-difference stencil on the pair energies for every image within 20 A, with point-charge integrals beyond 17 A,
+   no overlap beyond 15 A and exchange only when (ss|ss) of that image is at least 4 eV; beyond 20 A the derivative of `q_i q_j / trunk(r)` (Mulliken charges, `derp`).
+   An atom with its own images cancels in its gradient. The dispersion gradient of atom k is filed under entry k of the array of all atoms in all cells, i.e. added to atom
+   `k // l123` (0-based): the printed gradient of an atom does not contain its own dispersion term (with the correct filing the gradients differ by 3e-2 to 0.15 kcal/mol/A).
+   The gradient of a translation vector (printed by the original only when the vector is flagged) inherits this filing and is not computed.
+
+Accuracy against the original on all 45 references of the area: heat <= 1.7e-4 kcal/mol (cells with many phosphorus
+atoms: the core-core and electronic energies are each about 5e5 eV and their sums are rounded in a different order; most cells <= 3e-5), charges <= 1.1e-10, IP <= 7e-9 eV, gradients <= 4e-6 kcal/mol/A; 0.1 s to about 2 min per job (the slowest are
+crystals of 40 to 64 atoms). Not ported: charged and open-shell cells (the point-charge sums are then not neutral and depend on the box), optimization of the atoms or
+of the cell, `MERS`, k points (`BZ`), MOZYME for solids.
+

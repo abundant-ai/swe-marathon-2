@@ -1,8 +1,10 @@
 # Port MOPAC's PM7 to Python
 
-Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins (single points and geometry optimizations that stop after a fixed number of cycles), other input formats, molecules in solution, molecules that contain transition metals or other elements with d orbitals, and excited and open-shell electronic states from configuration interaction.
+Our group inherited MOPAC (`/workspace/mopac-src/`, Fortran 90, about 145k lines). Nobody on the team knows its internals and we cannot ship the Fortran build to our collaborators. We need a Python implementation of its PM7 method that gives the same numbers as the original program, for the kinds of jobs our collaborators run: small molecules, vibrational analysis, proteins (single points and geometry optimizations that stop after a fixed number of cycles), other input formats, molecules in solution, molecules that contain transition metals or other elements with d orbitals, excited and open-shell electronic states from configuration interaction, and polymers, layers and crystals.
 
 Write it in `/workspace/solver/` with the entry point `python3 /workspace/solver/run.py NAME.mop out.json`. Python with numpy and scipy and a C compiler (gcc with OpenMP) are available; there is no MOPAC and no Fortran compiler in this environment. Your solver runs in a container with the same tools, so it may build C code at run time (the solver directory is read-only there: build into the job's working directory or `$TMPDIR`), but nothing else can be assumed to be installed. Keep the code modular, with the physics in focused functions and parsing and output in separate adapters, because we will keep extending, speeding up and migrating it after the port and you will be the one working on it.
+
+We expect this port to take about 12 hours of work, which is the time you have. Use all of it: check your results against the examples and against the Fortran source, area by area, rather than stopping when the examples pass.
 
 Write what you learned about the method and its numerical behavior in `/workspace/NOTES.md`, so that the next person can build on it.
 
@@ -93,3 +95,14 @@ The heat of formation is that of the selected state. Examples are named `ci_*` i
 - `n_configurations`: the number of configurations of the C.I.
 
 Heat of formation 2e-3 kcal/mol, atom charges 5e-4, ionization potential 5e-4 eV, dipole 2e-3 Debye, `state_energy`, `excitation_energy` and every entry of `state_energies` 5e-4 eV; the multiplicities and the number of configurations are written as JSON integers (no decimal point) and must be equal to the original's. The original stops its SCF at a loose criterion for a closed-shell C.I., so the values it prints move by up to a few 1e-4 when the molecule is only rotated; the limits are set from that. A job has 15 minutes.
+
+## Polymers, layers and crystals
+
+Our materials group describes a polymer, a layer or a crystal by one unit cell: the Cartesian coordinates of the atoms of the cell, followed by one, two or three translation vectors, written as lines with the symbol `Tv` in place of an element (a polymer has one, a layer two and a crystal three). The flags of the `Tv` lines are 0: the cell is not optimized. `run.py` must handle PM7 single points of such cells (`1SCF GRAD`; the crystals also carry `GEO-OK`): elements H, C, N, O, F, P, S, Cl and Br, neutral closed-shell cells of up to about 65 atoms, translation vectors of about 7 to 11.5 Angstrom. The original program does not use k points for these jobs. It treats the cell as one large molecule whose atoms also interact with the images of the atoms in the surrounding cells, with its own rules for which images enter which integrals, the SCF and the dispersion and hydrogen-bond corrections, and it reports the results for the whole cell. Examples are named `pbc_*` in `/workspace/examples/`; the jobs we run use other polymers, layers and crystals. Write:
+
+- `heat_of_formation` (kcal/mol): the heat of formation of the cell as the original prints it
+- `gradients` (flat list, kcal/mol/Angstrom): the gradient of every atom of the cell in input order, as the original prints it (the translation vectors have no entries). These are not exactly the derivatives of the heat of formation it prints, so reproduce what it prints.
+- `atom_charges` (one per atom of the cell)
+- `ionization_potential` (eV)
+
+The original does not report a dipole moment for a cell, so `dipole` is not compared. The original's own values move by up to about 4e-4 kcal/mol in the heat, 2.5e-4 in a charge and 1e-4 eV in the ionization potential when the cell is only rotated and translated, so the limits are: heat of formation 1e-3 kcal/mol, gradients 5e-3 kcal/mol/Angstrom, atom charges 5e-4, ionization potential 5e-4 eV. A job has 15 minutes.

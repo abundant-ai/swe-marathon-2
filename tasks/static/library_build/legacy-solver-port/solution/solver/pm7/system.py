@@ -47,6 +47,7 @@ class Job:
     nspa: int = None
     disex: float = None
     ci: dict = None  # configuration-interaction / half-electron request (ci.parse_ci), None: plain SCF
+    tvec: list = None  # translation vectors (Tv lines) of a polymer, layer or crystal; None: a molecule
 
     @property
     def z(self):
@@ -189,10 +190,21 @@ def read_mop(path):
     atoms = []
     flags = []
     elems = []
+    tvec = []
     for ln in lines[3:]:
         if not ln.strip():
             continue
         t = ln.split()
+        if re.sub(r"[^A-Za-z]", "", t[0]).upper() == "TV":
+            # translation vector of a periodic system (its flags are not used: the cell is not optimized)
+            tvec.append(
+                [
+                    num(t[1]),
+                    num(t[3] if len(t) >= 7 else t[2]),
+                    num(t[5] if len(t) >= 7 else t[3]),
+                ]
+            )
+            continue
         elems.append(re.sub(r"[^A-Za-z]", "", t[0]))
         if len(t) >= 7:
             vals = [num(t[1]), num(t[3]), num(t[5])]
@@ -223,6 +235,7 @@ def read_mop(path):
         nspa=None if k["nspa"] is None else int(round(k["nspa"])),
         disex=k["disex"],
         ci=k["ci"],
+        tvec=tvec or None,
     )
     for z in job.z:
         if z not in SUPPORTED:

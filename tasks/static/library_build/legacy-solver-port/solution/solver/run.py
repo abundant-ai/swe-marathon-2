@@ -2,7 +2,8 @@
 """Command line entry:  python3 run.py job.mop out.json
 
 Standalone PM7 port (H, C, N, O, F, P, S, Cl, Br and the d-orbital elements Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag;
-protein single points and fixed-cycle protein optimizations).
+protein single points and fixed-cycle protein optimizations; single points of polymers, layers and crystals given with
+translation vectors).
 Needs only numpy.
 Inputs: Cartesian .mop, Z-matrix (dummy atoms, fixed flags), PDB through GEO_DAT.
 """
@@ -63,6 +64,23 @@ def main(argv):
     if job is None:
         job = read_mop(argv[1])
     xall = None
+    if job.tvec:
+        # polymer, layer or crystal (translation vectors): single point of the cell (pm7/periodic.py)
+        from pm7 import periodic
+
+        res = periodic.single_point_periodic(job)
+        with open(argv[2], "w") as f:
+            json.dump(
+                {
+                    "kind": "pbc",
+                    "elements": list(job.elements),
+                    "keywords": job.keywords,
+                    **res,
+                },
+                f,
+                indent=1,
+            )
+        return 0
     cycles = re.search(r" CYCLES=(\d+)", " " + job.keywords.upper())
     if (
         cycles

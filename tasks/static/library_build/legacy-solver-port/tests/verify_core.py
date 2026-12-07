@@ -1,6 +1,6 @@
 """Verifier for legacy-solver-port (MOPAC PM7).
 
-usage: verify_core.py --step N --solver DIR --refs DIR [--out reward.json] [--reward-mode pooled|mean]
+usage: verify_core.py --step N --solver DIR --refs DIR [--out reward.json] [--reward-mode pooled|mean|area]
 
 REFS layout (private, made with the original MOPAC, never shipped to the solver):
   REFS/step1/{visible,hidden}/<case>/<case>.{mop,json}      sp and opt references (kind = sp | opt)
@@ -11,12 +11,14 @@ REFS layout (private, made with the original MOPAC, never shipped to the solver)
   REFS/step7/...                                            elements with d orbitals (kind = dsp | dopt)
   REFS/step8/...                                            configuration interaction and excited states (kind = ci)
   REFS/step9/...                                            protein optimization with a fixed number of cycles (kind = popt)
-Area N scores the areas 1..N (named step1..step9 in the references: PM7 points and optimization, FORCE, protein scale,
+  REFS/step10/...                                           periodic systems with translation vectors (kind = pbc)
+Area N scores the areas 1..N (named step1..step10 in the references: PM7 points and optimization, FORCE, protein scale,
 input formats, COSMO, COSMO gradients, elements with d orbitals, configuration interaction, protein optimization with a
-fixed number of cycles). Only hidden cases count toward the reward; the denominator of each area is its
+fixed number of cycles, periodic systems). Only hidden cases count toward the reward; the denominator of each area is its
 number of hidden cases (fixed, no matter how many jobs crash). Visible cases are reported only. Reward mode `pooled`:
 hidden cases passed over all hidden cases; `mean`: the mean of the per-area scores, so that an area with few cases
-(protein scale: 5) weighs as much as one with many (input formats: 75).
+(protein scale: 5) weighs as much as one with many (input formats: 75); `area`: the fraction of areas in which every
+hidden case passes (an area counts only when all of its jobs are right), with the `mean` value kept as `score_raw`.
 A case passes when every quantity is within tolerance. Any harness error exits non-zero and writes no reward.
 The solver directory is copied alone into a clean temp dir; jobs run with a minimal environment.
 """
@@ -91,6 +93,16 @@ CI = {
 # from a minimum and the optimizer amplifies the stop error through the first quasi-Newton step); the limits are 0.5 kcal/mol
 # and 3e-3 A (all interatomic distances are compared, so the frame does not matter).
 POPT = {"heat_of_formation": 0.5, "geometry": 3e-3}
+# Periodic systems (area 10): single points of polymers, layers and crystals given with translation vectors. The original's
+# own values move by up to 4.3e-4 kcal/mol in the heat, 2.4e-4 in a charge and 1e-4 eV in the IP when the input is only
+# rotated and translated (SCF stop); its atom gradients move by less than 1e-4 under translation, another choice of the
+# atoms of the cell and one thread.
+PBC = {
+    "heat_of_formation": 1e-3,
+    "gradients": 5e-3,
+    "atom_charges": 5e-4,
+    "ionization_potential": 5e-4,
+}
 # The solver is the candidate's code: when the verifier runs as root it is executed as this unprivileged user, so it
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
@@ -109,6 +121,7 @@ TIMEOUT = {
     "dopt": 900,
     "ci": 900,
     "popt": 1800,
+    "pbc": 900,
 }
 
 
@@ -171,6 +184,8 @@ def tolerances(ref):
         return CI
     if k == "popt":
         return POPT
+    if k == "pbc":
+        return PBC
     if k == "cosmo":
         return COSMO
     if k == "cosmograd":
@@ -405,7 +420,9 @@ def main(argv=None):
     ap.add_argument("--solver", required=True)
     ap.add_argument("--refs", required=True)
     ap.add_argument("--out", default="reward.json")
-    ap.add_argument("--reward-mode", choices=("pooled", "mean"), default="pooled")
+    ap.add_argument(
+        "--reward-mode", choices=("pooled", "mean", "area"), default="pooled"
+    )
     ap.add_argument(
         "--expected-hidden",
         default="",
@@ -487,18 +504,23 @@ def main(argv=None):
         }
     total = sum(v["hidden_total"] for v in result["steps"].values())
     passed = sum(v["hidden_pass"] for v in result["steps"].values())
-    if a.reward_mode == "mean":
-        # fixed denominators: every area counts once, whatever its number of cases
-        result["reward"] = sum(v["score"] for v in result["steps"].values()) / len(
-            result["steps"]
+    n_areas = len(result["steps"])
+    # fixed denominators: every area counts once, whatever its number of cases
+    area_mean = sum(v["score"] for v in result["steps"].values()) / n_areas
+    if a.reward_mode == "area":
+        # an area counts only when every one of its hidden cases passes
+        result["reward"] = (
+            sum(v["hidden_pass"] == v["hidden_total"] for v in result["steps"].values())
+            / n_areas
         )
+        result["score_raw"] = area_mean
+    elif a.reward_mode == "mean":
+        result["reward"] = result["score_raw"] = area_mean
     else:
-        result["reward"] = passed / total  # every hidden case of areas 1..N
+        result["reward"] = result["score_raw"] = passed / total  # every hidden case
     # Harbor needs reward.json to hold flat numbers only; per-case detail goes to a separate file.
-    # score_raw is the score before any threshold or transform is applied to make the final reward, so a
-    # different threshold can be applied later to the stored trials without re-running them. Today the
-    # reward equals score_raw. score_pooled counts every hidden case once.
-    result["score_raw"] = result["reward"]
+    # score_raw is the score before the all-cases-of-an-area threshold (mode area), so a different threshold can be
+    # applied later to the stored trials without re-running them. score_pooled counts every hidden case once.
     flat = {"reward": result["reward"], "score_raw": result["score_raw"]}
     flat["score_pooled"] = passed / total
     flat["hidden_pass"] = passed
