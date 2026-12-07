@@ -21,7 +21,7 @@ verify_core.main(
         "--reward-mode",
         "mean",
         "--expected-hidden",
-        "41,32,5,75,34,34,37,39,9",
+        "43,32,5,75,34,34,45,39,9",
         "--time-budget",
         "34000",
     ]

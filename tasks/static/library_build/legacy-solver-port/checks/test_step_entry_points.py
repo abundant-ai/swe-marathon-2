@@ -9,7 +9,7 @@ TASK = Path(__file__).resolve().parents[1]
 def test_entry_point_scores_all_nine_areas_with_the_mean_reward():
     text = (TASK / "tests" / "verify.py").read_text()
     assert '"--step",\n        "9"' in text
-    assert '"41,32,5,75,34,34,37,39,9"' in text
+    assert '"43,32,5,75,34,34,45,39,9"' in text
     assert '"--reward-mode",\n        "mean"' in text
 
 

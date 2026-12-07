@@ -14,7 +14,11 @@ reason logged to /out/generation_log.json, names and spreads only) when
     dipole 1e-3; the gradients of single points are not compared between frames because the original's forward
     difference depends on the frame by about 0.02 kcal/mol/A, the reference is the value in the input frame), or the
     repeated runs (same input, one thread) are not identical to 1e-9 (heat) / half the smallest tolerance.
+  * (optimizations) the original did not report its gradient test as passed (GRADIENT IS LESS THAN CUTOFF) in every
+    run, or the optimized structure falls apart into fragments (added 2026-12-06; the earlier optimization cases pass it).
 Output layout: /out/{visible,hidden}/<case>/<case>.{mop,json,aux} (aux only for visible cases).
+Subset mode: `make_step7.py /out name1,name2,...` runs only the named cases; one that passes every check and is not visible
+or in HIDDEN goes to /out/pool/<case>/ (with its aux), the log to /out/generation_log_names.json.
 """
 
 import json
@@ -218,6 +222,65 @@ def _moof4():
     m.add("O", [0, 0, 1.66])
     for d in SQP:
         m.add("F", 1.85 * unit(d + np.array([0, 0, -0.35])))
+    return m
+
+
+def _moocl4():
+    m = M("Mo")
+    m.add("O", [0, 0, 1.67])
+    for d in SQP:
+        m.add("Cl", 2.30 * unit(d + np.array([0, 0, -0.35])))
+    return m
+
+
+def _disilane():
+    m = M("Si")
+    m.add("Si", [0, 0, 2.34])
+    for e, p in cone(np.zeros(3), Z, 3, 1.48, "H", 0):
+        m.add(e, p)
+    for e, p in cone(np.array([0, 0, 2.34]), -Z, 3, 1.48, "H", 60):
+        m.add(e, p)
+    return m
+
+
+def _methylarsine():
+    m = M("As")
+    m.methyl(0, TD[0], 1.96)
+    m.add("H", 1.52 * TD[1])
+    m.add("H", 1.52 * TD[2])
+    return m
+
+
+def _cu_oh2():
+    """Cu(OH)2, linear O-Cu-O with bent hydroxyls (trans)."""
+    m = M("Cu")
+    for s in (1, -1):
+        m.add("O", [s * 1.80, 0, 0])
+    for s in (1, -1):
+        m.add("H", [s * (1.80 + 0.33), s * 0.91, 0])
+    return m
+
+
+def _hcoco4():
+    """HCo(CO)4: H axial, one CO trans to it, three equatorial."""
+    m = M("Co")
+    m.add("H", [0, 0, 1.52])
+    m.diatomic_ligand(0, "C", "O", -Z, 1.80, 1.15)
+    for d in TRI:
+        m.diatomic_ligand(0, "C", "O", d + np.array([0, 0, 0.15]), 1.80, 1.15)
+    return m
+
+
+def _trans_ml2cl2(metal, donor, r_ml, r_dh, r_mcl=2.30):
+    """trans-MCl2L2 with L = NH3 (donor N) or PH3 (donor P)."""
+    m = M(metal)
+    for s in (1, -1):
+        m.add("Cl", [s * r_mcl, 0, 0])
+    for s in (1, -1):
+        pos = np.array([0, s * r_ml, 0])
+        m.add(donor, pos)
+        for e, p in cone(pos, np.array([0, -s, 0]), 3, r_dh, "H", 30 if s > 0 else 90):
+            m.add(e, p)
     return m
 
 
@@ -466,6 +529,181 @@ CASES = {
         "opt",
     ),
     "dicyanoargentate": (lambda: M("Ag").ligands(0, "C", LIN, 2.05), -1, S1, "sp"),
+    # optimization coverage additions (2026-12-06; run with the `names` argument, see main): Si, Ti, Cu, Co, Mo, Pd, As and
+    # UHF doublet, triplet and quartet optimizations; molecules that are not hidden single points or public examples
+    "methylsilane_opt": (lambda: methylmetal("Si", 1, "H", 1.87, 1.48), 0, S1, "opt"),
+    "dichlorosilane_opt": (
+        lambda: mixed("Si", ["Cl", "Cl", "H", "H"], TD, [2.05, 2.05, 1.48, 1.48]),
+        0,
+        S1,
+        "opt",
+    ),
+    "disilane_opt": (_disilane, 0, S1, "opt"),
+    "trifluorosilyl_radical_opt": (
+        lambda: ax("Si", "F", TD[:3], 1.58),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "titanium_trichloride_opt": (
+        lambda: ax("Ti", "Cl", TRI, 2.20),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "titanium_difluoride_triplet_opt": (
+        lambda: ax("Ti", "F", np.array([[1, 0, 0.4], [-1, 0, 0.4]]), 1.80),
+        0,
+        "UHF TRIPLET",
+        "opt",
+    ),
+    "titanium_oxide_dichloride_opt": (
+        lambda: mixed("Ti", ["O", "Cl", "Cl"], TRI, [1.62, 2.20, 2.20]),
+        0,
+        S1,
+        "opt",
+    ),
+    "copper_dichloride_opt": (
+        lambda: ax("Cu", "Cl", LIN, 2.10),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "trichlorocuprate_opt": (
+        lambda: ax("Cu", "Cl", TRI, 2.15),
+        -1,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "tetrachlorocuprate_opt": (
+        lambda: ax("Cu", "Cl", TD, 2.25),
+        -2,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "methylcopper_opt": (_mecu, 0, S1, "opt"),
+    "chloro_carbonyl_copper_opt": (
+        lambda: linear(("Cl", 0.0), ("Cu", 2.10), ("C", 1.80), ("O", 1.15)),
+        0,
+        S1,
+        "opt",
+    ),
+    "cobalt_dichloride_opt": (
+        lambda: ax("Co", "Cl", LIN, 2.12),
+        0,
+        "UHF QUARTET",
+        "opt",
+    ),
+    "tetrachlorocobaltate_opt": (
+        lambda: ax("Co", "Cl", TD, 2.28),
+        -2,
+        "UHF QUARTET",
+        "opt",
+    ),
+    "cobalt_trichloride_opt": (
+        lambda: ax("Co", "Cl", TRI, 2.15),
+        0,
+        "UHF TRIPLET",
+        "opt",
+    ),
+    "cobalt_tetracarbonyl_hydride_opt": (_hcoco4, 0, S1, "opt"),
+    "molybdenum_oxotetrachloride_opt": (_moocl4, 0, S1, "opt"),
+    "molybdenum_dioxodifluoride_opt": (
+        lambda: mixed("Mo", ["O", "O", "F", "F"], TD, [1.70, 1.70, 1.85, 1.85]),
+        0,
+        S1,
+        "opt",
+    ),
+    "tetrathiomolybdate_opt": (lambda: ax("Mo", "S", TD, 2.18), -2, S1, "opt"),
+    "molybdenum_trichloride_opt": (
+        lambda: ax("Mo", "Cl", TRI, 2.25),
+        0,
+        "UHF QUARTET",
+        "opt",
+    ),
+    "molybdenum_oxotrichloride_opt": (
+        lambda: mixed("Mo", ["O", "Cl", "Cl", "Cl"], TD, [1.68, 2.28, 2.28, 2.28]),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "diamminedichloropalladium_opt": (
+        lambda: _trans_ml2cl2("Pd", "N", 2.05, 1.02),
+        0,
+        S1,
+        "opt",
+    ),
+    "dichlorobisphosphinepalladium_opt": (
+        lambda: _trans_ml2cl2("Pd", "P", 2.33, 1.42),
+        0,
+        S1,
+        "opt",
+    ),
+    "palladium_dihydride_opt": (lambda: ax("Pd", "H", LIN, 1.55), 0, S1, "opt"),
+    "arsenic_trifluoride_opt": (lambda: ax("As", "F", TD[:3], 1.74), 0, S1, "opt"),
+    "arsenic_trichloride_opt": (lambda: ax("As", "Cl", TD[:3], 2.17), 0, S1, "opt"),
+    "arsenic_pentafluoride_opt": (
+        lambda: M("As").ligands(0, "F", np.vstack([LIN, TRI]), 1.70),
+        0,
+        S1,
+        "opt",
+    ),
+    "methylarsine_opt": (_methylarsine, 0, S1, "opt"),
+    "dichloroarsino_radical_opt": (
+        lambda: ax("As", "Cl", np.array([[0.7, 0, 0.7], [-0.7, 0, 0.7]]), 2.17),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "copper_difluoride_opt": (
+        lambda: ax("Cu", "F", LIN, 1.75),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "trifluorocuprate_opt": (
+        lambda: ax("Cu", "F", TRI, 1.82),
+        -1,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "tetrafluorocuprate_opt": (
+        lambda: ax("Cu", "F", SQP, 1.92),
+        -2,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "copper_dihydroxide_opt": (_cu_oh2, 0, "UHF DOUBLET", "opt"),
+    "copper_monoxide_opt": (
+        lambda: linear(("Cu", 0.0), ("O", 1.75)),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "diamminedichlorocopper_opt": (
+        lambda: _trans_ml2cl2("Cu", "N", 2.02, 1.02, 2.28),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "molybdenum_trifluoride_opt": (
+        lambda: ax("Mo", "F", TRI, 1.90),
+        0,
+        "UHF QUARTET",
+        "opt",
+    ),
+    "molybdenum_oxotrifluoride_opt": (
+        lambda: mixed("Mo", ["O", "F", "F", "F"], TD, [1.68, 1.88, 1.88, 1.88]),
+        0,
+        "UHF DOUBLET",
+        "opt",
+    ),
+    "arsinidene_triplet_opt": (
+        lambda: linear(("As", 0.0), ("H", 1.52)),
+        0,
+        "UHF TRIPLET",
+        "opt",
+    ),
 }
 
 
@@ -478,8 +716,9 @@ VISIBLE = {
     "titanium_dichloride",
 }
 
-# Hidden set: 37 of the cases that pass every check (the others are kept out so that no molecule appears both as a single
-# point and as an optimization, and to keep the area at a size comparable to the others).
+# Hidden set: 45 of the cases that pass every check (37, plus 8 optimizations added 2026-12-06; the others are kept out so
+# that no molecule appears both as a single point and as an optimization, and to keep the area at a size comparable to the
+# others).
 HIDDEN = {
     # single points
     "alcl",
@@ -520,6 +759,16 @@ HIDDEN = {
     "silver_fluoride_opt",
     "zirconium_tetrafluoride_opt",
     "iodine_monochloride_opt",
+    # optimizations added 2026-12-06 (subset mode; extra coverage of Si, Ti, Cu, Co, Mo, Pd, As and of UHF doublet, triplet
+    # and quartet optimizations)
+    "dichlorosilane_opt",
+    "titanium_difluoride_triplet_opt",
+    "trifluorocuprate_opt",
+    "tetrachlorocobaltate_opt",
+    "molybdenum_trifluoride_opt",
+    "molybdenum_oxotrifluoride_opt",
+    "dichlorobisphosphinepalladium_opt",
+    "arsenic_pentafluoride_opt",
 }
 
 NAMES = {k: "d_" + k for k in CASES}
@@ -586,6 +835,7 @@ def run_mopac(kw, el, xyz, threads=None, keep=None):
         }
         if r["heat_of_formation"] is None or r["atom_charges"] is None:
             return {"error": "incomplete aux"}
+        r["converged"] = bool(re.search(r"GRADIENT\s*=.*IS LESS THAN CUTOFF", out))
         bad = [
             w
             for w in (
@@ -622,6 +872,19 @@ def rot(seed):
 def dist(x):
     x = np.array(x, float).reshape(-1, 3)
     return np.linalg.norm(x[:, None] - x[None], axis=-1)
+
+
+def connected(x, bond=3.0):
+    """True when every atom is linked to the others by a chain of distances below `bond` A."""
+    d = dist(x)
+    seen, todo = {0}, [0]
+    while todo:
+        i = todo.pop()
+        for j in range(len(d)):
+            if j not in seen and d[i, j] < bond:
+                seen.add(j)
+                todo.append(j)
+    return len(seen) == len(d)
 
 
 def keywords(charge, mult, kind):
@@ -683,6 +946,14 @@ def process(name):
     if "error" in ref:
         log["dropped"] = "reference run: " + ref["error"]
         return log, None
+    if kind == "opt" and not ref["converged"]:
+        log["dropped"] = (
+            "reference run: the optimization did not report GRADIENT < CUTOFF"
+        )
+        return log, None
+    if kind == "opt" and not connected(ref["x_opt"]):
+        log["dropped"] = "the optimized structure falls apart into fragments"
+        return log, None
     runs = [
         run_mopac(kw, el, x @ rot(s).T + np.array([0.3, -0.2, 0.1])) for s in (1, 2, 3)
     ]
@@ -691,6 +962,9 @@ def process(name):
     for r in runs + [again, one]:
         if "error" in r:
             log["dropped"] = "rotated/repeated run: " + r["error"]
+            return log, None
+        if kind == "opt" and not r["converged"]:
+            log["dropped"] = "rotated/repeated run: not converged"
             return log, None
     tol = SP_TOL if kind == "sp" else OPT_TOL
     worst = {}
@@ -731,14 +1005,19 @@ def process(name):
 
 
 def main():
+    """All cases, or (second argument) only the comma-separated names given; in that mode a case that passes every check and
+    is neither visible nor in HIDDEN is written to /out/pool/ (with its aux) so that it can be inspected and selected."""
     os.makedirs(OUT, exist_ok=True)
-    names = sorted(CASES)
+    only = sys.argv[2].split(",") if len(sys.argv) > 2 else None
+    names = sorted(only or CASES)
     with ThreadPoolExecutor(4) as ex:
         results = list(ex.map(process, names))
     logs = []
-    kept = {"visible": 0, "hidden": 0}
+    kept = {"visible": 0, "hidden": 0, "pool": 0}
     for name, (log, res) in zip(names, results):
         group = "visible" if name in VISIBLE else "hidden"
+        if only and group == "hidden" and name not in HIDDEN:
+            group = "pool"
         log["group"] = group
         if res is not None and group == "hidden" and name not in HIDDEN:
             log["kept"] = False
@@ -752,16 +1031,15 @@ def main():
             os.makedirs(d, exist_ok=True)
             open(f"{d}/{NAMES[name]}.mop", "w").write(mop_text)
             json.dump(rec, open(f"{d}/{NAMES[name]}.json", "w"), indent=1)
-            if group == "visible":
+            if group in ("visible", "pool"):
                 shutil.copy(aux, f"{d}/{NAMES[name]}.aux")
             kept[group] += 1
             log["kept"] = True
         status = "kept" if res is not None else "DROPPED " + log["dropped"]
         print(f"{group:7s} {name:34s} {status}", flush=True)
         logs.append(log)
-    json.dump(
-        {"kept": kept, "cases": logs}, open(f"{OUT}/generation_log.json", "w"), indent=1
-    )
+    log_name = "generation_log_names.json" if only else "generation_log.json"
+    json.dump({"kept": kept, "cases": logs}, open(f"{OUT}/{log_name}", "w"), indent=1)
     print(kept)
 
 

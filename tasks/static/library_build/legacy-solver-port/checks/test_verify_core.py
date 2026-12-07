@@ -343,6 +343,8 @@ def test_output_with_wrong_types_fails(tmp_path):
     nested = with_output(extra="v['gradients'] = [[0.1], [0.2]]\n")
     assert run(tmp_path, as_string)["reward"] == 0.0
     assert run(tmp_path / "n", nested)["reward"] == 0.0
+    dipole_list = with_output(extra="v['dipole'] = [v['dipole']]\n")
+    assert run(tmp_path / "d", dipole_list)["reward"] == 0.0
 
 
 def test_published_limit_is_inclusive(tmp_path):
@@ -415,6 +417,29 @@ def test_artifact_links_and_special_files_are_not_staged(tmp_path):
     assert (dst / "pkg" / "mod.py").is_file()
     assert not (dst / "leak.txt").exists() and not (dst / "leak.txt").is_symlink()
     assert not (dst / "pkg" / "leakdir").exists()
+
+
+def test_staged_artifact_keeps_only_the_execute_bit(tmp_path):
+    src = tmp_path / "artifact"
+    src.mkdir()
+    (src / "tool").write_text("#!/bin/sh\n")
+    (src / "tool").chmod(0o6755)
+    (src / "data.txt").write_text("x\n")
+    (src / "data.txt").chmod(0o2644)
+    dst = tmp_path / "staged"
+    verify_core.copy_artifact(str(src), str(dst))
+    assert (dst / "tool").stat().st_mode & 0o7777 == 0o755
+    assert (dst / "data.txt").stat().st_mode & 0o7777 == 0o644
+
+
+def test_prebuilt_binaries_are_not_staged(tmp_path):
+    src = tmp_path / "artifact"
+    src.mkdir()
+    (src / "run.py").write_text("print('ok')\n")
+    (src / "libfast.so").write_bytes(b"\x7fELF\x02\x01\x01" + bytes(64))
+    dst = tmp_path / "staged"
+    verify_core.copy_artifact(str(src), str(dst))
+    assert (dst / "run.py").is_file() and not (dst / "libfast.so").exists()
 
 
 def test_a_solver_folder_that_is_a_link_is_not_followed(tmp_path):

@@ -194,8 +194,13 @@ def copy_artifact(src, dst):
         if entry.is_dir(follow_symlinks=False):
             copy_artifact(entry.path, target)
         elif entry.is_file(follow_symlinks=False):
+            with open(entry.path, "rb") as fh:
+                if fh.read(4) == b"\x7fELF":
+                    continue  # prebuilt executables and libraries are not used: the port is source, C is built at run time
             shutil.copyfile(entry.path, target, follow_symlinks=False)
-            shutil.copymode(entry.path, target, follow_symlinks=False)
+            # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
+            executable = entry.stat(follow_symlinks=False).st_mode & 0o111
+            os.chmod(target, 0o755 if executable else 0o644)
 
 
 def purge_solver_files(root):
@@ -244,13 +249,13 @@ def check_schema(got, fields):
         "volume",
         "state_energy",
         "excitation_energy",
+        "dipole",
     )
     flat = (
         "gradients",
         "atom_charges",
         "optimized_geometry",
         "frequencies",
-        "dipole",
         "state_energies",
         "state_multiplicities",
     )
@@ -272,8 +277,6 @@ def check_schema(got, fields):
     for k in flat:
         if k in fields and k in got:
             v = got[k]
-            if k == "dipole" and is_number(v):
-                continue
             if not isinstance(v, list) or not all(is_number(x) for x in v):
                 raise ValueError(k)
     if "internal_coordinates" in fields and "internal_coordinates" in got:
@@ -301,6 +304,15 @@ def read_output(path, fields=()):
         raise TypeError("out.json is not an object")
     check_schema(got, set(fields))
     return got
+
+
+def no_new_privileges():
+    """In the job's process, before the solver starts: no later exec can gain privileges (set-ID files, capabilities)."""
+    import ctypes
+
+    pr_set_no_new_privs = 38
+    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_no_new_privs, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS)")
 
 
 def run_case(solver, jf, timeout_scale=1.0):
@@ -341,6 +353,8 @@ def run_case(solver, jf, timeout_scale=1.0):
             timeout=TIMEOUT[ref["kind"]] * timeout_scale,
             user=SOLVER_UID if drop else None,
             group=SOLVER_UID if drop else None,
+            extra_groups=[] if drop else None,
+            preexec_fn=no_new_privileges if drop else None,
         )
         rc = r.returncode
     except subprocess.TimeoutExpired:
@@ -419,7 +433,7 @@ def main(argv=None):
         copy_artifact(a.solver, solver)
     for root, dirs, files in os.walk(solver):
         for n in dirs + files:
-            mode = os.stat(os.path.join(root, n)).st_mode
+            mode = os.stat(os.path.join(root, n)).st_mode & 0o777
             # readable by the solver's uid, never writable by it (no state carried between cases)
             os.chmod(
                 os.path.join(root, n),

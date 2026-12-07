@@ -2,14 +2,14 @@
 
 COSMO notes (cavity, SCF, bit-level tie emulation) and the gradient part:
 
-| file | change |
+| file | role |
 |---|---|
-| `pm7/cosmo.py` | `_ansude` also returns the distance derivatives of the two ring areas; `_surclo` records `isude/sude` (rings with `sumphi>1e-10`); `Cavity.isude/sude`; new `CosmoModel.gradient(p)` (port of DIEGRD) |
-| `pm7/driver.py` | `single_point_cosmo` adds `gradients` when `GRAD` is present |
-| `run.py` | `kind` is `"cosmograd"` for EPS+GRAD jobs |
+| `pm7/cosmo.py` | cavity (`_surclo`, `_ansude`: ring areas and their distance derivatives, `Cavity.isude/sude` for rings with `sumphi>1e-10`), screening, and `CosmoModel.gradient(p)` (port of DIEGRD) |
+| `pm7/driver.py` | `single_point_cosmo`: the solvated single point; writes `gradients` when `GRAD` is present |
+| `run.py` | job dispatch; `kind` is `"cosmograd"` for EPS+GRAD jobs |
 
-Jobs without `EPS=` and EPS jobs without `GRAD` give the same `out.json` as the energy-only path.  The energy of a job is
-the same with and without `GRAD` in the original, so all energy-only COSMO quantities are unchanged.
+In the original the energy of a job is the same with and without `GRAD`, so the energy-only COSMO quantities do not
+depend on whether the gradient is requested.
 
 ## How the original builds the gradient (compfg -> deriv -> dcart)
 
@@ -79,7 +79,7 @@ transition metals (`main_group = .false.`) and need four things that the main-gr
    on the other atom, and the matching core-attraction terms, are shifted to equal <ss|ss> (`twocenter._pm7_d_balance`).
 4. `moldat`: the starting density of a transition metal puts 2 electrons in s, then the d shell, the rest in p
    (`system.Electrons`); the SCF stops at an iterate that depends on this guess.
-Dispersion (`PM6_DH_Disp`) has parameters only for Co and I of the new elements; for the others the atom is skipped.
+Dispersion (`PM6_DH_Disp`) has parameters only for Co and I of the d-orbital elements; for the others the atom is skipped.
 Si-O has a special core-core term (already in `ccrep`).
 Not ported: the fallback convergers (Pulay, Camp-King, shift 10) that the original switches on after ~190 plain iterations.
 Molecules for which it prints "ALL CONVERGERS ARE NOW FORCED ON" (for example AlCl3, Fe(CO)5, Cr(CO)6, Mo(CO)6) fail here, and

@@ -14,3 +14,18 @@ methylamine_cation_triplet (7 atoms, charge +1, TRIPLET): candidate list error (
 nitromethane_radical_anion (7 atoms, charge -1, DOUBLET): the optimization did not report GRADIENT < CUTOFF
 protonated_dimethyl_ether (10 atoms, charge +1, closed shell): moves by more than half the tolerance: geometry  spreads: geometry 2.5e-03, heat_of_formation 3.2e-06, atom_charges 4.5e-05, ionization_potential 1.0e-04, dipole 1.0e-05
 # 42 of 55 passed the screen; 6 were chosen as hidden cases (closed-shell cation, closed-shell anion, radical anion, radical cation, neutral doublet with Br, neutral triplet), the others passed too and are not used. The reference solver also passes all 42.
+# 2026-12-06: 12 fluorine-containing candidates (end of CANDS in scripts/make_step1_ions.py), same screen (5 rotated copies, repeat, one thread; half the tolerance).
+# 11 of 12 passed; 2 were chosen as hidden cases (trifluoroacetate_opt: closed-shell anion with CF3; fluoropyridine_opt: neutral F-aromatic, 11 atoms).
+# The reference solver passes the 2 chosen cases and trifluoromethyl_radical_opt (the only other one run).
+trifluoroacetate (7 atoms, charge -1, closed shell): SELECTED (hidden trifluoroacetate_opt)  spreads: geometry 6.9e-05, heat_of_formation 4.5e-08, atom_charges 1.8e-06, ionization_potential 1.1e-05, dipole 4.7e-05
+fluoroacetate (7 atoms, charge -1, closed shell): the optimization did not report GRADIENT < CUTOFF
+trifluoromethoxide (5 atoms, charge -1, closed shell): passes, not selected  spreads: geometry 4.3e-06, heat_of_formation 8.2e-09, atom_charges 1.9e-06, ionization_potential 3.4e-06, dipole 4.5e-06
+bifluoride (3 atoms, charge -1, closed shell): passes, not selected  spreads: geometry 4.3e-06, heat_of_formation 1.2e-08, atom_charges 2.9e-06, ionization_potential 5.1e-06, dipole 2.1e-05
+fluoroacetonitrile (6 atoms, charge +0, closed shell): passes, not selected  spreads: geometry 4.9e-05, heat_of_formation 1.0e-07, atom_charges 2.1e-06, ionization_potential 1.5e-05, dipole 5.9e-05
+difluoroethylene (6 atoms, charge +0, closed shell): passes, not selected  spreads: geometry 1.1e-05, heat_of_formation 4.2e-08, atom_charges 9.7e-07, ionization_potential 2.5e-06, dipole 1.3e-05
+tetrafluoroethylene (6 atoms, charge +0, closed shell): passes, not selected  spreads: geometry 2.5e-05, heat_of_formation 5.2e-07, atom_charges 2.2e-06, ionization_potential 6.3e-06, dipole 4.0e-05
+vinyl_fluoride (6 atoms, charge +0, closed shell): passes, not selected  spreads: geometry 5.6e-07, heat_of_formation 1.3e-08, atom_charges 4.3e-08, ionization_potential 2.8e-07, dipole 4.9e-07
+formyl_fluoride (4 atoms, charge +0, closed shell): passes, not selected  spreads: geometry 1.3e-06, heat_of_formation 2.5e-09, atom_charges 2.6e-07, ionization_potential 1.1e-06, dipole 5.1e-06
+fluoropyridine (11 atoms, charge +0, closed shell): SELECTED (hidden fluoropyridine_opt)  spreads: geometry 2.3e-05, heat_of_formation 3.4e-07, atom_charges 5.3e-06, ionization_potential 1.2e-05, dipole 1.5e-05
+trifluoromethyl_radical (4 atoms, charge +0, DOUBLET): passes, not selected  spreads: geometry 1.1e-06, heat_of_formation 3.8e-09, atom_charges 8.0e-07, ionization_potential 1.1e-05, dipole 9.2e-06
+difluoromethyl_radical (4 atoms, charge +0, DOUBLET): passes, not selected  spreads: geometry 1.7e-05, heat_of_formation 6.1e-07, atom_charges 5.2e-05, ionization_potential 2.4e-04, dipole 4.5e-05

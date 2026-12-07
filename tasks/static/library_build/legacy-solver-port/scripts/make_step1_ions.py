@@ -8,7 +8,8 @@ Run inside the mopac-linref image:
 Why: the scope of the area names ions (CHARGE=n) and UHF doublets and triplets, but the first set of hidden optimization cases
 (make_pilot4.py) was neutral and closed-shell. The jobs here use the same keywords as those cases,
 `PM7 [CHARGE=n] [UHF DOUBLET|TRIPLET] PRECISE EF GNORM=0.01 AUX(PRECISION=9) NOINTER XYZ T=1200`, Cartesian coordinates with
-all flags 1, a geometry that is a once-relaxed structure plus seeded noise of 0.08 A (as make_pilot4.py).
+all flags 1, a geometry that is a once-relaxed structure plus seeded noise of 0.08 A (as make_pilot4.py). The candidates at the
+end of CANDS (added 2026-12-06) are fluorine-containing molecules and ions: no hidden area-1 optimization had an F atom.
 
 Screen (same practice as scripts/check_opt_reproducibility.py, with the stricter rule of half the tolerance): the original is run
 on the input, on 5 randomly rotated and translated copies, again unchanged and with one OpenMP thread. A candidate is dropped
@@ -300,6 +301,117 @@ CANDS = {
     "formamide_triplet": (M["formamide"], 0, "TRIPLET"),
     "methylamine_cation_triplet": (M["methylamine"], +1, "TRIPLET"),
     "formate_anion_triplet": (M["formate"], -1, "TRIPLET"),
+    # fluorine-containing optimizations (added 2026-12-06: the hidden area-1 optimizations had no F atom)
+    "trifluoroacetate": (
+        [
+            ("C",),
+            ("O", 0, 1.25),
+            ("O", 0, 1.25, 1, 128.0),
+            ("C", 0, 1.55, 1, 116.0, 2, 180.0),
+            ("F", 3, 1.35, 0, 111.0, 1, 0.0),
+            ("F", 3, 1.35, 0, 111.0, 1, 120.0),
+            ("F", 3, 1.35, 0, 111.0, 1, -120.0),
+        ],
+        -1,
+        None,
+    ),
+    "fluoroacetate": (
+        [
+            ("C",),
+            ("O", 0, 1.26),
+            ("O", 0, 1.26, 1, 125.0),
+            ("C", 0, 1.54, 1, 117.0, 2, 180.0),
+            ("F", 3, 1.38, 0, 112.0, 1, 0.0),
+            ("H", 3, 1.09, 0, 110.0, 1, 120.0),
+            ("H", 3, 1.09, 0, 110.0, 1, -120.0),
+        ],
+        -1,
+        None,
+    ),
+    "trifluoromethoxide": (
+        [
+            ("C",),
+            ("O", 0, 1.23),
+            ("F", 0, 1.40, 1, 115.0),
+            ("F", 0, 1.40, 1, 115.0, 2, 120.0),
+            ("F", 0, 1.40, 1, 115.0, 2, -120.0),
+        ],
+        -1,
+        None,
+    ),
+    "bifluoride": ([("F",), ("H", 0, 1.14), ("F", 1, 1.14, 0, 179.0)], -1, None),
+    "fluoroacetonitrile": (
+        [
+            ("C",),
+            ("C", 0, 1.46),
+            ("N", 1, 1.16, 0, 179.0),
+            ("F", 0, 1.38, 1, 110.0, 2, 0.0),
+            ("H", 0, 1.09, 1, 109.5, 3, 120.0),
+            ("H", 0, 1.09, 1, 109.5, 3, -120.0),
+        ],
+        0,
+        None,
+    ),
+    "difluoroethylene": (
+        [
+            ("C",),
+            ("C", 0, 1.32),
+            ("F", 0, 1.33, 1, 125.0),
+            ("F", 0, 1.33, 1, 125.0, 2, 180.0),
+            ("H", 1, 1.08, 0, 120.0, 2, 0.0),
+            ("H", 1, 1.08, 0, 120.0, 2, 180.0),
+        ],
+        0,
+        None,
+    ),
+    "tetrafluoroethylene": (
+        [
+            ("C",),
+            ("C", 0, 1.33),
+            ("F", 0, 1.33, 1, 123.5),
+            ("F", 0, 1.33, 1, 123.5, 2, 180.0),
+            ("F", 1, 1.33, 0, 123.5, 2, 0.0),
+            ("F", 1, 1.33, 0, 123.5, 2, 180.0),
+        ],
+        0,
+        None,
+    ),
+    "vinyl_fluoride": (M["vinyl_fluoride"], 0, None),
+    "formyl_fluoride": (M["formyl_fluoride"], 0, None),
+    "fluoropyridine": (
+        [
+            ("C",),
+            ("N", 0, 1.34),
+            ("C", 1, 1.34, 0, 120.0),
+            ("C", 2, 1.39, 1, 120.0, 0, 0.0),
+            ("C", 3, 1.39, 2, 120.0, 1, 0.0),
+            ("C", 4, 1.39, 3, 120.0, 2, 0.0),
+            ("F", 0, 1.35, 1, 118.0, 2, 180.0),
+        ]
+        + [ring_h(i) for i in range(2, 6)],
+        0,
+        None,
+    ),
+    "trifluoromethyl_radical": (
+        [
+            ("C",),
+            ("F", 0, 1.32),
+            ("F", 0, 1.32, 1, 111.0),
+            ("F", 0, 1.32, 1, 111.0, 2, 120.0),
+        ],
+        0,
+        "DOUBLET",
+    ),
+    "difluoromethyl_radical": (
+        [
+            ("C",),
+            ("F", 0, 1.34),
+            ("F", 0, 1.34, 1, 112.0),
+            ("H", 0, 1.08, 1, 115.0, 2, 140.0),
+        ],
+        0,
+        "DOUBLET",
+    ),
 }
 
 
