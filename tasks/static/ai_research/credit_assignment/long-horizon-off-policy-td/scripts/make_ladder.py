@@ -140,7 +140,43 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     cases = [Case(c.id, c.group, c.family, {**c.params, "relabel_seed": _seed(relabel)}, c.mode, c.budget, c.seeds,
                   c.tier) if c.group == "control" else c for c in cases]
     cases += version14_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    cases += version15_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    # Version 15 retires six injective-feature accuracy cases. With tile or random features each state has its
+    # own feature vector, every solution so far rebuilt the tabular model from them and earned full credit, so
+    # these cases separated nothing. One tile and one random case per tier stay. Filtering after generation
+    # keeps every other case's draws unchanged.
+    cases = [c for c in cases if c.id not in RETIRED]
     return cases
+
+
+RETIRED = frozenset({"accuracy-t1-04-umbrella-tile", "accuracy-t1-05-discount_chain-random",
+                     "accuracy-t2-02-key_door-tile", "accuracy-t2-03-umbrella-random",
+                     "accuracy-t3-01-key_door-random", "accuracy-t3-03-discount_chain-tile"})
+
+
+def version15_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 15: learning speed when the features do not identify the state.
+
+    Eight aliased-feature accuracy cases, two per family, with half or more of the states
+    merged into another state's features (the earlier aliased cases merge 30%). A single step's
+    features then say little about the state, and a learner has to recover the state from the
+    episode's history to approach the best weights the features allow. Long runs of merged
+    states mean that the informative observation can lie several steps back.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    plan = [(2, "key_door", 0.5), (3, "key_door", 0.6), (2, "umbrella", 0.5), (3, "umbrella", 0.6),
+            (2, "discount_chain", 0.5), (3, "discount_chain", 0.6), (2, "sparse_random", 0.5),
+            (3, "sparse_random", 0.7)]
+    out = []
+    for j, (tier, family, alias) in enumerate(plan):
+        while True:
+            params = {**evaluation_params(rng, family, tier, "aliased"), "alias_fraction": alias}
+            case = Case(f"accuracy-t{tier}-p{j}-{family}-aliased", "accuracy", family, params, "evaluation",
+                        TIERS[tier]["budget"], seeds2(), tier)
+            if build(case).features.dim <= MAX_DIM and not outside_published(case):
+                break
+        out.append(case)
+    return out
 
 
 def version14_cases(rng: np.random.Generator) -> list[Case]:
@@ -245,6 +281,8 @@ def outside_published(case: Case) -> list[str]:
         value = case.params.get(name, default)
         if value is None or not low <= value <= high:
             problems.append(f"{case.id}: {name}={value} outside {low}-{high}")
+    if case.params.get("feature") == "aliased" and not 0.1 <= case.params.get("alias_fraction", 0.3) <= 0.7:
+        problems.append(f"{case.id}: alias_fraction outside 0.1-0.7")
     gamma, epsilon = case.params.get("gamma", 0.99), case.params.get("epsilon", 0.3)
     if not 0.95 <= gamma <= 0.999:
         problems.append(f"{case.id}: gamma={gamma} outside 0.95-0.999")

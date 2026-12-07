@@ -1946,3 +1946,50 @@ The agent limit is 12 hours (`timeout_sec = 43200`) and the verifier limit is 6 
   use GPT-6.2 Sol (codex, maximum reasoning effort) and DeepSeek v4.1 Flash (mini-swe-agent,
   its platform default), next to the oracle and nop baselines.
 - `scripts/oddish/agents-v14.yaml` now lists only those four agents.
+
+### 2026-12-07 — difficulty goal: where the headroom is
+
+The user set a new goal: make the task substantially harder, so that a strong agent needs most of
+a six-hour budget, with the difficulty coming from research rather than from overhead. Agents
+finish in 20–50 minutes today, and GPT-6.2 Sol matched the oracle at 0.85.
+
+Per-case accuracy credit on version 13 (oracle trial 96 against GPT-6.2 Sol trial 98):
+
+- **Injective features are solved.** Every tile-coded and random-projection case earns 1.0
+  for both. The features identify the state, so a learner can rebuild the tabular model from
+  the feature vectors, plan in it, and project the result. Both solutions do this.
+- **Aliased features are not solved.** On the nine aliased cases both earn about 0.1, and
+  their errors agree to three digits: both converge to the aliased model's fixed point, which
+  is worse than LSTD on key-door.
+- **The other components show little headroom.** Theory (1.0 for both) and stability (16 of
+  16) do not separate a strong agent from a quick one.
+
+Measurements on the aliased cases (scratch experiments, area = mean excess error over the
+checkpoints):
+
+| Learner on key-door t1-03 aliased | Area |
+| --- | --- |
+| best tuned reference (LSTD λ = 0.9) | 0.069 (plateaus at 0.060 with 8× the budget: TD fixed-point bias) |
+| version 13 oracle (packet model) | 0.106 |
+| off-policy Monte-Carlo regression, unbiased | 1.14 (variance) |
+| same with a model control variate | 81 (variance explodes) |
+| packet model given the true hidden states | 0.011 (the ceiling for this approach) |
+| model over the last 5 distinct packets of history | 0.0018 |
+
+- **History resolves the aliasing.** The last few distinct observations identify the hidden
+  state almost exactly, without fragmenting the data. On key-door, 5 distinct runs leave 0.1%
+  of visits ambiguous, with 826 contexts for 706 observations. Sparse random needs only 1–2
+  runs, and deeper contexts there fragment its data.
+- **No fixed memory works everywhere.** At depth 5, sparse random loses all credit; at depth
+  3, key-door does.
+- **The memory has to be value-relevant.** An adaptive tree that only tests next-observation
+  distributions left 0.1% of key-door visits ambiguous, all next to the door. There the
+  with-key and without-key states share the next observation (the terminal) but have
+  opposite rewards, so the error spreads backward through the Bellman equation. Adding a
+  reward test fixed it, with a final excess of 0.001 against 0.074.
+
+This is the research problem to make central: off-policy evaluation from non-Markov
+observations. It combines latent-state inference from history, data-efficient adaptive
+memory, value-relevant distinctions, and a final linear readout that must approach θ̄.
+It is a genuine open problem. It is objectively measured against θ̄, and it is not
+computation-heavy.

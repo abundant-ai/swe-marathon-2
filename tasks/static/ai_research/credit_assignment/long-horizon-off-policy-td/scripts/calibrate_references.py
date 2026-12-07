@@ -26,6 +26,14 @@ interrupted calibration resumes. Run locally; never shipped.
 
 from __future__ import annotations
 
+import os
+
+# One BLAS thread per job, as in the verifier's workers. Without this each job starts a thread per
+# core, and on a busy machine the spinning threads multiply the run time many times over.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+              "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_name, "1")
+
 import argparse
 import hashlib
 import itertools

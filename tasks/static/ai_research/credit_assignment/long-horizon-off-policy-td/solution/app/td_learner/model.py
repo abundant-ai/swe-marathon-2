@@ -1,4 +1,4 @@
-"""Packet interning, sufficient statistics, and finite-sample regularization."""
+"""Model statistics over memory states, and finite-sample regularization."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from scipy import sparse
 if TYPE_CHECKING:
     from credit_lab.types import Episode, EnvSpec
 
-MAX_OBSERVATIONS = 16_384
 MAX_EDGES = 524_288
 
 
@@ -27,7 +26,7 @@ class EmpiricalModel:
         self.slots = spec.max_active
         self.gamma = spec.gamma
         self.evaluation = evaluation
-        self.ids: dict[bytes, int] = {}
+        self.states = 0
         self.index = np.empty((0, self.actions, self.slots), dtype=np.int32)
         self.features = np.empty_like(self.index, dtype=np.float64)
         self.policy = np.empty((0, self.actions), dtype=np.float64)
@@ -43,7 +42,7 @@ class EmpiricalModel:
 
     @property
     def size(self) -> int:
-        return len(self.ids)
+        return self.states
 
     def _reserve(self, capacity: int) -> None:
         old = self.index.shape[0]
@@ -55,48 +54,26 @@ class EmpiricalModel:
             grown[:old * factor] = arr
             setattr(self, name, grown)
 
-    def _encode(self, episode: Episode) -> np.ndarray:
-        """Intern exact packets (not hashes alone) in order of first occurrence."""
-        index, values, policy = episode.feature_index, episode.feature_value, episode.target_probs
-        behavior = episode.behavior_probs
-        encoded = np.full(index.shape[0], -1, dtype=np.int32)
-        end = len(encoded) - int(episode.discounts[-1] == 0)
-        for tick in range(end):
-            key = index[tick].tobytes() + values[tick].tobytes()
-            if self.evaluation:
-                assert policy is not None
-                key += policy[tick].tobytes() + behavior[tick].tobytes()
-            known = self.ids.get(key)
-            if known is None:
-                known = self.size
-                if known == MAX_OBSERVATIONS:
-                    continue
-                if known == self.index.shape[0]:
-                    self._reserve(min(known * 2, MAX_OBSERVATIONS))
-                self.ids[key] = known
-                self.index[known], self.features[known] = index[tick], values[tick]
-                if self.evaluation:
-                    self.policy[known] = policy[tick]
-            encoded[tick] = known
-        return encoded
+    def register(self, index: np.ndarray, features: np.ndarray, policy: np.ndarray | None) -> None:
+        """Append model states with the given packet features (and target policy in evaluation)."""
+        first, count = self.size, len(index)
+        if first + count > self.index.shape[0]:
+            capacity = self.index.shape[0]
+            while capacity < first + count:
+                capacity *= 2
+            self._reserve(capacity)
+        self.index[first:first + count], self.features[first:first + count] = index, features
+        if self.evaluation:
+            self.policy[first:first + count] = policy
+        self.states = first + count
 
-    def add(self, episodes: Sequence[Episode]) -> bool:
-        row_parts, next_parts, reward_parts, discount_parts = [], [], [], []
-        for episode in episodes:
-            if not episode.actions.size:
-                continue
-            encoded = self._encode(episode)
-            keep = encoded[:-1] >= 0
-            row_parts.append(encoded[:-1][keep] * self.actions + episode.actions[keep])
-            next_parts.append(encoded[1:][keep])
-            reward_parts.append(episode.rewards[keep])
-            discount_parts.append(episode.discounts[keep])
-        if not row_parts:
+    def add(self, state: np.ndarray, action: np.ndarray, successor: np.ndarray, reward: np.ndarray,
+            discount: np.ndarray) -> bool:
+        """Count transitions given as model-state ids (``successor`` -1 at a terminal state)."""
+        if not state.size:
             return False
-        rows = np.concatenate(row_parts)
-        successors = np.concatenate(next_parts)
-        reward = np.concatenate(reward_parts)
-        discount = np.concatenate(discount_parts)
+        rows = state * self.actions + action
+        successors = successor
         nrows = self.size * self.actions
         self.count[:nrows] += np.bincount(rows, minlength=nrows)
         self.total[:nrows] += np.bincount(rows, weights=reward, minlength=nrows)

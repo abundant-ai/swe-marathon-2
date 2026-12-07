@@ -1,4 +1,11 @@
-"""Observable-model resolvent targets for off-policy linear value learning."""
+"""Adaptive-memory model targets for off-policy linear value learning.
+
+The learner keeps every step's packet (its features and, in evaluation, the policies' probabilities)
+and a short history of the distinct packets before it. A context tree (``memory``) decides how much
+of that history each step's state needs; the tree's leaves are the states of an empirical model,
+which is solved exactly for the target policy (or greedily in control) and projected onto the
+features with the behavior data's visit weights.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from .memory import future_hashes, grow, leaves, prefix_hashes, run_history
 from .model import EmpiricalModel
 from .planning import plan
 from .projection import fit
@@ -16,22 +24,131 @@ if TYPE_CHECKING:
 
 __all__ = ["Learner", "make_learner"]
 
+# The memory tree is relearned whenever the stored data has grown by this factor since the last time.
+REBUILD_GROWTH = 1.25
+
 
 class Learner:
-    """Plan from cumulative one-step statistics; expose only a linear readout."""
+    """Plan on a model whose states are adaptive-memory contexts; expose only a linear readout."""
 
     def __init__(self, spec: EnvSpec, mode: Literal["evaluation", "control"]):
         if mode not in ("evaluation", "control"):
             raise ValueError(f"unsupported mode: {mode!r}")
-        self.model = EmpiricalModel(spec, mode == "evaluation")
+        self.spec, self.evaluation = spec, mode == "evaluation"
+        self.model = EmpiricalModel(spec, self.evaluation)
         self.theta = np.zeros(spec.feature_dim, dtype=np.float64)
         self.value = np.empty(0, dtype=np.float64)
         self.reward_regularization = True
         self.one_backup = False
+        # packets
+        self.packet_ids: dict[bytes, int] = {}
+        self.packet_index: list[np.ndarray] = []
+        self.packet_features: list[np.ndarray] = []
+        self.packet_policy: list[np.ndarray] = []
+        # stored steps (one row per time index, the final state of each episode included)
+        self.packet = np.empty(0, dtype=np.int64)
+        self.hashes = np.empty((0, 8), dtype=np.uint64)
+        self.action = np.empty(0, dtype=np.int64)
+        self.reward = np.empty(0, dtype=np.float64)
+        self.discount = np.empty(0, dtype=np.float64)
+        self.has_next = np.empty(0, dtype=bool)
+        self.future = np.empty((0, 4), dtype=np.uint64)
+        self.splits: list[tuple[np.ndarray, np.ndarray]] = []
+        self.built_at = 0
+        self.leaf_ids: dict[int, int] = {}
+
+    def _packets(self, episode: Episode) -> np.ndarray:
+        index, values, policy, behavior = (episode.feature_index, episode.feature_value, episode.target_probs,
+                                           episode.behavior_probs)
+        out = np.full(index.shape[0], -1, dtype=np.int64)
+        end = len(out) - int(episode.discounts[-1] == 0)
+        for tick in range(end):
+            key = index[tick].tobytes() + values[tick].tobytes()
+            if self.evaluation:
+                key += policy[tick].tobytes() + behavior[tick].tobytes()
+            known = self.packet_ids.get(key)
+            if known is None:
+                known = self.packet_ids[key] = len(self.packet_index)
+                self.packet_index.append(index[tick])
+                self.packet_features.append(values[tick])
+                if self.evaluation:
+                    self.packet_policy.append(policy[tick])
+            out[tick] = known
+        return out
+
+    def _states(self, leaf: np.ndarray, packet: np.ndarray) -> np.ndarray:
+        """Model-state ids of leaf hashes, registering new ones with their packet's features."""
+        out = np.full(len(leaf), -1, dtype=np.int64)
+        valid = packet >= 0
+        unique, first = np.unique(leaf[valid], return_index=True)
+        new = [(int(h), int(packet[valid][i])) for h, i in zip(unique, first) if int(h) not in self.leaf_ids]
+        if new:
+            base = self.model.size
+            for offset, (h, _) in enumerate(new):
+                self.leaf_ids[h] = base + offset
+            pk = np.array([p for _, p in new])
+            self.model.register(np.array(self.packet_index)[pk], np.array(self.packet_features)[pk],
+                                np.array(self.packet_policy)[pk] if self.evaluation else None)
+        lookup = np.fromiter((self.leaf_ids[int(h)] for h in leaf[valid]), np.int64, int(valid.sum()))
+        out[valid] = lookup
+        return out
+
+    def _count(self, first: int) -> None:
+        """Add the transitions of stored steps from ``first`` on to the model."""
+        leaf = leaves(self.hashes[first:], self.splits)
+        state = self._states(leaf, self.packet[first:])
+        step = np.flatnonzero(self.has_next[first:] & (state >= 0))
+        nxt = state[step + 1]
+        self.model.add(state[step], self.action[first:][step], nxt, self.reward[first:][step],
+                       self.discount[first:][step])
+
+    def _carry(self, end: int, splits: list[tuple[np.ndarray, np.ndarray]], ids: dict[int, int], value: np.ndarray) -> np.ndarray:
+        """Warm start after a rebuild: each new state takes the old value of the old state it refines."""
+        rows = np.flatnonzero(self.packet[:end] >= 0)
+        warm = np.zeros(self.model.size, dtype=np.float64)
+        if not value.size or not rows.size:
+            return warm
+        pairs = np.unique(np.stack([leaves(self.hashes[rows], splits), leaves(self.hashes[rows], self.splits)]),
+                          axis=1)
+        old = np.fromiter((ids.get(int(h), -1) for h in pairs[0]), np.int64, pairs.shape[1])
+        new = np.fromiter((self.leaf_ids[int(h)] for h in pairs[1]), np.int64, pairs.shape[1])
+        keep = (old >= 0) & (old < value.size)
+        warm[new[keep]] = value[old[keep]]
+        return warm
 
     def update(self, episodes: Sequence[Episode]) -> None:
-        if not self.model.add(episodes):
+        start = len(self.packet)
+        parts = []
+        for episode in episodes:
+            if not episode.actions.size:
+                continue
+            packets = self._packets(episode)
+            T = episode.length
+            history = run_history(np.where(packets >= 0, packets, -1))
+            parts.append((packets, prefix_hashes(history), np.append(episode.actions, 0),
+                          np.append(episode.rewards, 0.0), np.append(episode.discounts, 0.0),
+                          np.arange(T + 1) < T, future_hashes(np.where(packets >= 0, packets, -1))))
+        if not parts:
             return
+        self.packet = np.concatenate([self.packet, *[p[0] for p in parts]])
+        self.hashes = np.concatenate([self.hashes, *[p[1] for p in parts]])
+        self.action = np.concatenate([self.action, *[p[2] for p in parts]])
+        self.reward = np.concatenate([self.reward, *[p[3] for p in parts]])
+        self.discount = np.concatenate([self.discount, *[p[4] for p in parts]])
+        self.has_next = np.concatenate([self.has_next, *[p[5] for p in parts]])
+        self.future = np.concatenate([self.future, *[p[6] for p in parts]])
+        if len(self.packet) >= REBUILD_GROWTH * self.built_at:
+            counted = self.has_next & (self.packet >= 0)
+            outcome = (self.future ^ (self.action.astype(np.uint64) * np.uint64(0x9E37))[:, None]).view(np.int64)
+            old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
+            self.splits = grow(self.hashes, outcome, counted, self.action, self.reward)
+            self.built_at = len(self.packet)
+            self.model = EmpiricalModel(self.spec, self.evaluation)
+            self.leaf_ids = {}
+            self._count(0)
+            self.value = self._carry(start, old_splits, old_ids, old_value)
+        else:
+            self._count(start)
         reward, continuation = self.model.estimate(self.reward_regularization)
         policy = self.model.policy[:self.model.size] if self.model.evaluation else None
         self.value, labels = plan(reward, continuation, policy, self.value, self.one_backup)
