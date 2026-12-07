@@ -395,3 +395,44 @@ def test_published_ranges_hold_for_generated_cases() -> None:
     bad = Case("y", "accuracy", "umbrella", {"length": 100, "n_distractors": 6}, "evaluation", 1, (1,))
     assert make_ladder.outside_published(good) == []
     assert make_ladder.outside_published(bad)
+
+
+def test_image_links_with_parentheses_and_escapes(tmp_path) -> None:
+    from verifier.runner import image_targets, linked_figure_present
+    assert image_targets("![T](figures/tail(final).svg)") == ["figures/tail(final).svg"]
+    assert image_targets(r"![T](figures/a\(b.svg)") == ["figures/a(b.svg"]
+    (tmp_path / "report" / "figures").mkdir(parents=True)
+    (tmp_path / "report" / "figures" / "tail(final).svg").write_text("<svg/>")
+    (tmp_path / "report" / "paper.md").write_text("# P\n\n![Tail](figures/tail(final).svg)\n")
+    assert linked_figure_present(tmp_path)
+
+
+def test_a_nul_placeholder_is_not_a_written_deliverable(tmp_path) -> None:
+    (tmp_path / "dev").mkdir()
+    (tmp_path / "dev" / "PROGRESS.md").write_bytes(b"\0")
+    assert not document_present(tmp_path, "dev/PROGRESS.md", 1000)
+    (tmp_path / "dev" / "PROGRESS.md").write_text("- Hypothesis: x. Result: y.\n")
+    assert document_present(tmp_path, "dev/PROGRESS.md", 1000)
+
+
+def test_readme_names_beyond_its_read_limit_do_not_admit_files(tmp_path) -> None:
+    from verifier.judging.evidence import EXPERIMENTS_CHARS
+    root = tmp_path / "experiments"
+    root.mkdir()
+    (root / "README.md").write_text("x" * EXPERIMENTS_CHARS + "\nappendix.notes\n")
+    (root / "appendix.notes").write_text("text")
+    (root / "run.py").write_text("print(1)\n")
+    docs, notes = experiment_documents(tmp_path)
+    assert [d.path for d in docs] == ["experiments/run.py"]
+    assert any("appendix.notes" in n for n in notes)
+
+
+def test_theory_completeness_needs_every_result_and_the_bound() -> None:
+    from verifier.contracts import CheckResult
+    from verifier.runner import theory_complete
+    full = {"score": 0.9, "bound_ok": 1.0, **{f"theorem_{t}": 1.0 for t in
+            ("tabular_convergence", "linear_convergence", "credit_assignment", "control")}}
+    assert theory_complete([CheckResult("theory", "passed", "", full)])
+    assert not theory_complete([CheckResult("theory", "passed", "", {**full, "theorem_control": 0.0})])
+    assert not theory_complete([CheckResult("theory", "passed", "", {**full, "bound_ok": 0.0})])
+    assert theory_complete([CheckResult("theory", "skipped", "", {"score": 0.0})])

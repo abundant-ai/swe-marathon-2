@@ -169,10 +169,10 @@ def _safe_file(app: Path, relative: str) -> Path | None:
 
 
 def read_document(app: Path, relative: str, cap: int) -> Document | None:
-    """Read one submitted text file with a character cap, or ``None`` if absent or unsafe."""
+    """Read one submitted text file with a character cap, or ``None`` if absent, unsafe, or not text."""
     path = _safe_file(app, relative)
-    if path is None:
-        return None
+    if path is None or not _is_text(path):
+        return None  # a file with a NUL in its first 8 KiB is listed by name and size only, never read
     raw = path.read_bytes()
     text = raw.decode("utf-8", errors="replace")
     return Document(relative, text[:cap], len(text) > cap, hashlib.sha256(raw).hexdigest())
@@ -236,7 +236,9 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
         return [], []
     readme = app / "experiments" / "README.md"
     try:
-        named = readme.read_text(encoding="utf-8", errors="replace") if not readme.is_symlink() else ""
+        # Only the part of the README within its published read limit can name files.
+        named = readme.read_text(encoding="utf-8", errors="replace")[:EXPERIMENTS_CHARS] \
+            if not readme.is_symlink() else ""
     except OSError:
         named = ""
     files, notes, unlisted = [], [], set()

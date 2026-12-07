@@ -137,7 +137,25 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     relabel = np.random.default_rng(int(rng.integers(0, 2**31 - 1)))
     cases = [Case(c.id, c.group, c.family, {**c.params, "relabel_seed": _seed(relabel)}, c.mode, c.budget, c.seeds,
                   c.tier) if c.group == "control" else c for c in cases]
+    cases += version14_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     return cases
+
+
+def version14_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 14: control at the long end of the published horizons, one-hot and relabeled.
+
+    Earlier control cases stop at corridor length 250 and chain delay 200. These reach key-door
+    length 1,500, umbrella length 900 and chain delay 900, with 400,000 steps each.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    control = [
+        ("key_door", {"length": 1500, "n_distractors": 3, "noise": 0.3, "gamma": 0.999, "epsilon": 0.3}),
+        ("umbrella", {"length": 900, "n_distractors": 3, "noise": 1.0, "gamma": 0.999, "epsilon": 0.3}),
+        ("discount_chain", {"n_chains": 5, "max_delay": 900, "noise": 0.3, "gamma": 0.999, "epsilon": 0.3}),
+    ]
+    return [Case(f"control-{i:02d}-{f}-long", "control", f,
+                 {**p, "feature": "one_hot", "seed": _seed(rng), "relabel_seed": _seed(rng)}, "control", 400_000,
+                 seeds2()) for i, (f, p) in enumerate(control, start=9)]
 
 
 def version13_cases(rng: np.random.Generator) -> list[Case]:

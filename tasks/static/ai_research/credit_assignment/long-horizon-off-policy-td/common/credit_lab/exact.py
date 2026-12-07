@@ -68,7 +68,7 @@ def greedy(q: np.ndarray) -> np.ndarray:
     return best / best.sum(axis=-1, keepdims=True)
 
 
-def q_star(mdp: FiniteMDP, gamma: float, max_iterations: int = 200) -> np.ndarray:
+def q_star(mdp: FiniteMDP, gamma: float, max_iterations: int = 20_000) -> np.ndarray:
     """Exact Q* by policy iteration.
 
     An action changes only when another improves on it by more than a
@@ -77,8 +77,9 @@ def q_star(mdp: FiniteMDP, gamma: float, max_iterations: int = 200) -> np.ndarra
     Args:
         mdp: The MDP.
         gamma: Discount factor.
-        max_iterations: Cap on improvement steps; policy iteration on these
-            sizes converges in far fewer.
+        max_iterations: Cap on improvement steps. An improvement can travel back
+            only one state per step through states whose current action waits,
+            so a corridor of length L can take about L steps.
 
     Returns:
         ``(S, A)`` optimal action values.

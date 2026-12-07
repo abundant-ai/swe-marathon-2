@@ -650,7 +650,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                 initial_q = q.copy() if keep_checkpoints else None
                 diverged = divergent(q, scale, updated=False)
                 steps_done, batches = 0, 0
-                extra_watch = {1, int(np.random.default_rng([seed, 7]).integers(2, 41))}
+                extra_watch = {1, *(int(b) for b in np.random.default_rng([seed, 7]).integers(2, 401, size=6))}
                 while not diverged and len(metric_out) < CHECKPOINTS:
                     if replay is not None:
                         if batches >= len(replay):
@@ -671,7 +671,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
                     # With purity on, the state is compared around every checkpoint query, the last included.
-                    # Also the first query and one other query that only steers the next batch's policy.
+                    # Also the first query and up to six seed-drawn queries that only steer the next batch.
                     batches += 1
                     watched = (purity and pure_problem is None and len(metric_out) < CHECKPOINTS
                                and (steps_done >= marks[len(metric_out)] or batches in extra_watch))

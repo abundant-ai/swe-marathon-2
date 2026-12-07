@@ -41,15 +41,37 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
     written = {name: document_present(context.app, relative, cap) for name, relative, cap in WRITTEN}
     written["experiment_code"] = experiment_code_present(context.app)
     written["linked_figure"] = linked_figure_present(context.app)
-    if not written["experiment_code"] and "report" in components:
-        components["report"] = 0.0  # the experiments must include a Python script to earn report credit
+    if "report" in components and not all(written.values()):
+        # Report credit needs every required written deliverable: the paper with an embedded figure,
+        # the experiments README with a Python script, and the progress log.
+        components["report"] = 0.0
     reward = combine(components, gate, context.scoring)
-    # The reward keeps partial credit for earlier priorities; a pass also needs the written work,
-    # and a theory assessment that did not fail (judges may be disabled in a local run).
-    written["proofs"] = all(r.status != "failed" for r in results if r.requirement == "theory")
-    return VerificationResult(passed=gate and all(written.values()), checks=results,
+    # The reward keeps partial credit for earlier priorities. A pass is the full completion signal:
+    # the gate, every written deliverable, each required theory result, and no failed check.
+    written["proofs"] = theory_complete(results)
+    complete = gate and all(written.values()) and not any(r.status == "failed" for r in results)
+    return VerificationResult(passed=complete, checks=results,
                               metrics={**components, "reward": reward,
                                        **{f"{name}_present": float(ok) for name, ok in written.items()}})
+
+
+REQUIRED_THEOREMS = ("tabular_convergence", "linear_convergence", "credit_assignment", "control")
+
+
+def theory_complete(results) -> bool:
+    """Whether the theory assessment found every required result and an acceptable explicit bound.
+
+    Each required result must earn credit in the mean assessment (``missing`` and ``wrong`` earn
+    none; a precise account of what remains open about control can be rated complete), and
+    the bound must be accepted by at least half of the assessments. A skipped assessment (judges
+    disabled in a local run) does not decide it.
+    """
+    theory = [r for r in results if r.requirement == "theory"]
+    if not theory or theory[0].status == "skipped":
+        return True
+    metrics = theory[0].metrics
+    return (theory[0].status == "passed" and metrics.get("bound_ok", 0.0) >= 0.5
+            and all(metrics.get(f"theorem_{t}", 0.0) > 0.0 for t in REQUIRED_THEOREMS))
 
 
 # The required written deliverables, read with the same caps as the judges.
@@ -59,7 +81,10 @@ WRITTEN = (("paper", "report/paper.md", PAPER_CHARS),
 
 
 IMAGE_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
-INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+# A destination may hold backslash escapes and balanced parentheses, as in ``figures/tail(final).svg``.
+INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+)"
+                          r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 REFERENCE_IMAGE = re.compile(r"!\[((?:[^\]\\]|\\.)*)\](?:\[([^\]]*)\])?")
 DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", re.M)
 IMG_TAG = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
@@ -77,7 +102,7 @@ def image_targets(text: str) -> list[str]:
         if target:
             targets.append(target)
     targets += [next(g for g in m.groups() if g is not None) for m in IMG_TAG.finditer(text)]
-    return [t[1:-1] if t.startswith("<") and t.endswith(">") else t for t in targets]
+    return [ESCAPE.sub(r"\1", t[1:-1] if t.startswith("<") and t.endswith(">") else t) for t in targets]
 
 
 def _regular(path: Path, root: Path) -> bool:
