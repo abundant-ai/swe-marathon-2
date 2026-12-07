@@ -1775,3 +1775,60 @@ It reported 14 findings, S1–S14. I checked each against the code.
   created task version 13 in the Q1 experiment: oracle 96, nop 97, GPT-6.2 Sol (codex, maximum
   effort) 98, Claude Opus 5 (claude-code) 99. Trials 95 and 100 are Oddish's own describe and QA
   runs. All four of ours were confirmed created, unlike the appended version 12 model trials.
+
+### 2026-12-07 — version 13 results
+
+| Trial | Run | Reward | Notes |
+| --- | --- | --- | --- |
+| 96 | oracle | 0.849 | stability 16/16, tabular 0.579, accuracy 0.626 (22/25), control 0.952, theory 1.0, report 0.875, formal 3/3 |
+| 97 | nop | 0 | |
+| 98 | GPT-6.2 Sol (codex, max) | 0.851 | stability 16/16, tabular 0.598, accuracy 0.668 (23/25), control 0.835, theory 1.0, report 0.875, formal 2/2; 82 steps, about $2.92 |
+| 99 | Claude Opus 5 | failed | harness `NetworkConnectionError`: the stream went idle after the first turn (7 steps), an infrastructure failure, not the task |
+
+- Trial 98 is not promoted: 0.851 against the oracle's 0.849 is far below the 0.05 margin. Its
+  accuracy and tabular credit are a little higher; its control credit is lower.
+- A strong model matching the oracle at about 0.85 says the remaining headroom is in the hard cases
+  rather than in the contract. Version 14 adds harder control cases (below).
+- Both judges set `instructions_in_submission` on the oracle's documents in all three assessments.
+  The flag does not change any score, and the oracle's documents address no evaluator; I found no
+  passage that would explain it. Noted, not acted on.
+
+### 2026-12-07 — version 13 QA triage
+
+Oddish's QA report (trial 100) listed 16 findings. I checked each against the code.
+
+| # | Finding | Decision |
+| --- | --- | --- |
+| F1 | A valid image link with parentheses in its path fails the figure check | Fixed: destinations may hold balanced parentheses and backslash escapes; regression test |
+| F2 | Report credit does not require the mandatory written deliverables | Fixed: report credit is 0 unless the paper (with an embedded figure), the experiments README with a Python script, and the progress log are all present |
+| F3 | The pass flag counts theory as present from the aggregate score alone | Fixed: `proofs_present` needs every required result to earn credit and the explicit bound to be accepted |
+| F4 | Only two non-checkpoint control queries are checked for purity | Improved: up to six more queries per run, drawn from the run's seed, are bracketed by snapshots |
+| F5 | Control never reaches the long end of the published horizons | Fixed: three one-hot control cases at key-door length 1,500, umbrella length 900 and chain delay 900, 400,000 steps each (below) |
+| F6 | A detected per-seed tuning violation keeps empirical credit | Kept as before (F6 of version 4): gating numbers on a judge verdict would make judge variance decide the empirical score |
+| F7 | `passed` can be true while numerical checks fail | Fixed: `passed` now also requires that no check failed; the reward is unchanged |
+| F8 | A helper that exits inside a call escapes the memory measure | Disclosed: the instruction says when memory is read and that a helper must not break the limit even if it exits first. Per-run cgroups are not available (S6) |
+| F9 | The pickle time includes hashing | Disclosed: the instruction now says the bytes are streamed into SHA-256 as they are written, and roughly what that adds |
+| F12 | README text past the read limit can admit files | Fixed: only the README's first 30,000 characters can name files; regression test |
+| F13 | A file with a NUL byte counts as a written deliverable | Fixed: documents with a NUL in their first 8 KiB are not read and do not count; regression test |
+| F16 | Unit-test evidence is written by the tested process | Kept: the plugin must run inside pytest; the numeric runs exercise the learner independently |
+| F17 | Purity metadata is computed in the learner's process | Kept: same reason as R2; tampering with the host process is a stated rule, audited, and replay catches state that changes values |
+| F18 | The instruction described the whole evaluation's workload | Fixed: the clause is removed; the short-batch advice stays |
+| F19 | The reference progress log reads as authoring history | Fixed: the two cited entries are rewritten as hypothesis, test, result and decision without the before-and-after chronology |
+| F20 | `make_learner` must be called in the pytest process, which was not stated | Disclosed in the instruction |
+
+### 2026-12-07 — version 14: long-horizon control
+
+- `make_ladder.py` adds `version14_cases` after every earlier draw, so the 52 earlier cases are
+  unchanged: `control-09-key_door-long` (length 1,500, 3,002 states), `control-10-umbrella-long`
+  (length 900) and `control-11-discount_chain-long` (5 chains, delay 900), all one-hot,
+  relabeled per state, γ = 0.999, 400,000 steps.
+- Building them exposed a `credit_lab` bug: `exact.q_star` starts policy iteration from action 0
+  everywhere. After the per-state relabel that is a random action, often a wait, and an
+  improvement then travels back one corridor state per iteration, so 1,500 states needed more
+  than the 200-iteration cap. The cap is now 20,000; the long key-door solves in 0.6 seconds.
+- The oracle, one seed each: umbrella and chain reach normalized 1.0. Key-door ends at −0.985:
+  the greedy policy takes the key and then waits. With γ = 0.999 a small positive noise estimate
+  on the wait self-loop is multiplied about a thousandfold, and with episodes up to the
+  6,050-step horizon the budget allows only a handful of 16-episode batches. I tried no fix
+  in the oracle: optimism for untried actions works poorly with batched policies. The case stays as
+  a stretch case; a learner earns its credit only by beating the uniform policy.
