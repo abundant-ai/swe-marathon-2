@@ -1616,3 +1616,22 @@ recorded; a test that only mentions it and a failing test that calls it are not.
 - Decision: validate trial 70 first, choose the version 12 oracle, then grade it with
   `package.py --verify --sandbox` with nothing else running. That run checks the chosen oracle
   under image conditions and settles whether the miss repeats.
+
+### 2026-12-07 — trial 70 not promoted; version 12 keeps the OMR oracle
+
+- I regraded trial 70 locally in quick mode with salt 20261206 on the current 51 cases. Its
+  reward came out at 0.503, against the oracle's 0.536 on the same cases. It misses the 0.05
+  promotion margin, and is in fact below the oracle.
+
+  | Component | Oracle (`gpt-6.2-sol-v10`) | Trial 70 |
+  | --- | --- | --- |
+  | Stability | 1.00 | 1.00 |
+  | Tabular | 0.579 | 0.581 |
+  | Accuracy | 0.689 | 0.662 |
+  | Control | 1.00 | 0.754 |
+
+- The 0.824 Oddish reward for trial 70 came from a favorable draw of fresh counterexamples. On
+  a fixed set it loses ground in control, where the OMR learner reaches every target.
+- Decision: the version 12 oracle stays `gpt-6.2-sol-v10`. The ledger records trial 70's local
+  numbers and why it failed validation. The sandboxed bundle check of the oracle is running
+  alone.

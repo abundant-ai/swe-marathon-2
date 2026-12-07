@@ -150,7 +150,16 @@
       },
       "contract_passed": true,
       "validated": false,
-      "local": null
+      "local": {
+        "reward": 0.5031222853791794,
+        "stability": 1.0,
+        "tabular": 0.5811780365537488,
+        "accuracy": 0.6623722797249741,
+        "control": 0.7535169963399966
+      },
+      "validation_problems": [
+        "local numeric reward 0.5031 is below the oracle's 0.5356 on the same fresh cases"
+      ]
     }
   ],
   "history": [
