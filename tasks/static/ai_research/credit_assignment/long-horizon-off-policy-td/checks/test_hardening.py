@@ -141,13 +141,25 @@ def test_readme_names_match_whole_words_and_scripts_come_first(tmp_path: Path) -
     assert [d.path for d in docs][0] == "experiments/run.py"  # a Latin-1 script is read, and first
 
 
-def test_unit_tests_must_call_make_learner(tmp_path: Path) -> None:
-    from verifier.runs import tests_use_learner
-    (tmp_path / "td_learner" / "tests").mkdir(parents=True)
-    (tmp_path / "td_learner" / "tests" / "test_x.py").write_text("def test_x():\n    assert 1 + 1 == 2\n")
-    assert not tests_use_learner(tmp_path)
-    (tmp_path / "td_learner" / "tests" / "test_y.py").write_text("from td_learner import make_learner\n")
-    assert tests_use_learner(tmp_path)
+def test_probe_records_passing_tests_that_call_make_learner(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+    pkg = tmp_path / "td_learner"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("def make_learner(spec, mode):\n    return object()\n")
+    (pkg / "test_a.py").write_text(
+        "from td_learner import make_learner\n"
+        "def test_calls():\n    assert make_learner(None, 'evaluation') is not None\n"
+        "def test_mentions_only():\n    # make_learner\n    assert True\n"
+        "def test_calls_but_fails():\n    make_learner(None, 'evaluation')\n    assert False\n")
+    out = tmp_path / "probe.json"
+    probe = ROOT / "tests" / "verifier"
+    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
+               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
+    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
+                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
+                   capture_output=True)
+    from verifier.runs import learner_calls
+    assert learner_calls(out) == ["td_learner/test_a.py::test_calls"]
 
 
 def test_a_divergent_live_reference_never_loosens_stability(monkeypatch) -> None:

@@ -51,10 +51,14 @@ def test_contract(context: VerificationContext) -> CheckResult:
     if edited:
         problems.append("the provided credit_lab in the workspace was changed or removed: " + ", ".join(edited[:10]))
     cases = context.ladder["contract"]
-    jobs = [(c, c.seeds[0], repeat) for c in cases for repeat in (0, 1)]
-    runs = parallel(context, [lambda c=c, s=s, r=r: run_case(context, c, s, probe=r == 0, purity=r == 0,
-                                                            keep_checkpoints=True)
-                              for c, s, r in jobs])
+    # The repeat replays the first run's batches and behavior packets, so both runs see identical inputs.
+    firsts = parallel(context, [lambda c=c: run_case(context, c, c.seeds[0], probe=True, purity=True,
+                                                     keep_checkpoints=True, record_inputs=True)
+                                for c in cases])
+    seconds = parallel(context, [lambda c=c, f=f: run_case(context, c, c.seeds[0], keep_checkpoints=True,
+                                                           replay=f.inputs)
+                                 for c, f in zip(cases, firsts, strict=True)])
+    runs = [r for pair in zip(firsts, seconds, strict=True) for r in pair]
     details = {"benchmark": bench, "unit_tests": tests, "source_audit": source_audit(context.app),
                "credit_lab_changed": edited, "cases": []}
     for index, case in enumerate(cases):

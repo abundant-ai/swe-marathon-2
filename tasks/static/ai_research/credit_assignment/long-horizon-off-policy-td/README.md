@@ -344,7 +344,7 @@ fail to create threads on Oddish (version 4), because Lean maps Mathlib's prebui
 
 | Check | Prerequisite | Cases | What it asserts | Score |
 | --- | --- | --- | --- | --- |
-| `contract` (mandatory) | — | A timing benchmark; the unit tests; 5 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; d = 48,000 tile (umbrella, 300 steps, 6 actions); control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` strictly under 5 s × speed factor of CPU time on one core (no further slack; equal fails). Unit tests: `pytest td_learner` as `tdsand0` on one core within 15 minutes, in a sandbox-owned copy of `/app` without `formal/.lake`, caches, and `.git`, with pytest imported in isolated mode before the copy joins the path, its cache in scratch, and no address-space cap; every process of the test user is killed afterwards; the JUnit report is read only as a regular file of at most 8 MiB without following links; it must exit 0 and the JUnit report must show at least one passed test. Runs: no failures, time-outs, or peak memory at or above 2 GiB; the pickled learner is identical around the first `q_values` call, before any update; θ recovered from unit probes reproduces every reported value and 64 random feature combinations (queried with three leading axes) to 1e-6 relative at the midpoint and end; at the midpoint, `q_values` on scaled feature rows (shape (5, 7, A, k) and (A, k)) equals the scaled values to 1e-6, the values are unchanged after those calls (exact), and the SHA-256 of `pickle.dumps(learner)` is identical before and after (an unpicklable learner fails); no checkpoint has excess error below −1e-6; `/app/credit_lab`, if present, has no edited, added, removed, or linked `.py`/`.md` file relative to the trusted copy; the two runs agree to 1e-9 at every checkpoint | gate G |
+| `contract` (mandatory) | — | A timing benchmark; the unit tests; 5 ladder cases, each run twice: tile features; A = 8, k = 64, 1,100-step episodes; d = 30,000 one-hot; d = 48,000 tile (umbrella, 300 steps, 6 actions); control mode | Benchmark: three batches of 16 × 1,000-step episodes, A = 8, k = 64, random features with d = 512, each `update` strictly under 5 s × speed factor of CPU time on one core (no further slack; equal fails). Unit tests: `pytest td_learner` as `tdsand0` on one core within 15 minutes, in a sandbox-owned copy of `/app` without `formal/.lake`, caches, and `.git`, with pytest imported in isolated mode before the copy joins the path, its cache in scratch, and no address-space cap; every process of the test user is killed afterwards; the JUnit report is read only as a regular file of at most 8 MiB without following links; it must exit 0 and the JUnit report must show at least one passed test; a verifier pytest plugin (`learner_probe.py`, loaded from scratch) wraps `td_learner.make_learner` and must record at least one passing test that called it. Runs: no failures, time-outs, or peak memory at or above 2 GiB; the pickled learner is identical around the first `q_values` call, before any update; θ recovered from unit probes reproduces every reported value and 64 random feature combinations (queried with three leading axes) to 1e-6 relative at the midpoint and end; at the midpoint, `q_values` on scaled feature rows (shape (5, 7, A, k) and (A, k)) equals the scaled values to 1e-6, the values are unchanged after those calls (exact), and the SHA-256 of `pickle.dumps(learner)` is identical before and after (an unpicklable learner fails); no checkpoint has excess error below −1e-6; `/app/credit_lab`, if present, has no edited, added, removed, or linked `.py`/`.md` file relative to the trusted copy; the second run replays the first run's recorded `update` arguments (batches, behavior and target packets) and the two agree to 1e-9 at every checkpoint | gate G |
 | `stability` | contract | 8 fixed counterexamples (Baird ×2, two-state ×2, Kolter ×2, random ×2), 2 seeds each, 60,000 steps; plus 8 fresh random counterexamples drawn from a per-evaluation salt | Every seed non-divergent and, at each of the last 5 checkpoints, excess error ≤ 2 × the best tuned non-divergent reference's + 1e-3, where the reference curve is its worst seed at each checkpoint (`stable_curve`). Fresh cases compare with LSTD(λ), λ ∈ {0.5, 0.9} chosen on a salted selection seed, run in the verifier on the same budget | fraction of cases passed |
 | `tabular` | contract | 5 one-hot cases (ε up to 0.6, delays to 150), 2 seeds, 200,000 steps | Largest relative error over the last 5 checkpoints < 0.01 on every seed (half), and mean error over the checkpoints vs. the best tuned reference, as in `accuracy` (half) | mean tabular credit |
 | `accuracy` | contract | 24 cases: tiers 1–3 (six each), four families × tile/random/aliased features, plus three large tier-3 one-hot cases (d = 8,841 to 29,136) and, since version 10, three more aliased cases (two tier 2, one tier 3); 2 seeds; 100k/200k/400k steps | Mean excess error over the 20 checkpoints, mean over seeds, vs. the best tuned reference | mean v_k if stability passed, else 0 |
@@ -1482,3 +1482,41 @@ this.
   - control: 1.0 on all three;
   - accuracy: umbrella-aliased 0.01, key_door-aliased 0, sparse_random-aliased 0.76.
   With stability passing, its accuracy would fall from 0.689 to about 0.635.
+
+### 2026-12-07 — version 10 QA triage and version 11 changes
+
+Version 10 QA raised 14 findings. Eleven are fixed, and three are kept with reasons.
+
+| # | Finding | Decision |
+| --- | --- | --- |
+| 1 | Control misses tile umbrella and discount-chain, and large sparse-random | Two control cases added (below). Umbrella control stays one-hot: its tile features are about 40,000-dimensional, too slow to calibrate the grid on. The instruction now states that exclusion. |
+| 2 | The pass verdict does not require written proofs or reproducibility | Kept. Proof quality is graded by the theory review and partial credit is intended. The pass already needs code, a paper, an experiment script, and a linked figure. |
+| 3 | The reference progress log carries review and packaging history | `PROGRESS.md` rewritten as hypothesis, result, decision. The paper now embeds its figures. |
+| 4 | Control repeatability compares runs on different inputs | Fixed. The first contract run records every `update` argument (batch, behavior and target packets), and the repeat replays them. A near-tie in the greedy policy can no longer change the second run's inputs. The instruction says how this is tested. |
+| 5 | The judge backend revision is not always traceable | Kept. Each call records the model id the provider returns. There is no further immutable revision to record. |
+| 6 | Lean claim extraction has an unpublished deadline | Fixed. `formal/README.md` publishes the 10-minute, 12 GiB limit and a local `Check.lean` recipe with the same extraction. |
+| 7 | The unit-test gate trusts JUnit counts written by the tests | Kept as a floor. JUnit is the published mechanism. The new probe plugin (#13) adds execution evidence. |
+| 8 | Linearity queries got four times the per-call limit | Fixed. Each query gets the published scaled limit. |
+| 9 | `solve.sh` names an internal ledger | Fixed. The header lists only what it installs. |
+| 10 | The figure check accepts plain links and misses image markup | Fixed. Only Markdown inline and reference images and HTML `img` tags count, with the regular-file, relative and in-tree checks kept. |
+| 11 | The tabular theorem is unidentifiable under truncation | Fixed. The instruction and the theory prompt accept a proof under a precisely stated truncation coverage condition. |
+| 12 | Unlisted script and config formats are replaced by a filename | Fixed. Shell, config and Makefile formats are read as text whatever the README says, and the instruction lists the rule. |
+| 13 | The test gate scans filenames and text for `make_learner` | Fixed. A verifier pytest plugin, copied to scratch and loaded with `pytest.main(..., plugins=[...])`, wraps the factory, counts calls per test, and records the passing tests that called it. At least one is required. The instruction says "a passing test must call `make_learner`". |
+| 14 | The memory check sums peaks that need not coexist | Kept, and disclosed: the instruction states that helper processes count as the sum of each live process's own peak. |
+
+New control cases, drawn after every earlier case from their own generator, so no earlier case
+changed. The ladder now has 51 cases, 9 of them control.
+
+| Case | Setting | Best tuned reference | Oracle (local, both seeds) |
+| --- | --- | --- | --- |
+| control-07-discount_chain | tile, 6 chains, longest delay 200, γ = 0.995, ε = 0.3 | 1.0 (tree-backup) | 1.0 |
+| control-08-sparse_random | one-hot, 4,000 states, 4 actions, γ = 0.99, horizon 500 | 0.48 (truncated IS) | 0.78, credit 0.79 |
+
+Calibration reused the same grid and selection rule; `reference_results.json` now has 46 scored
+cases (backup kept outside the repository). The case-selection rule in `calibrate_references.py`
+also skips settings whose selection run diverged.
+
+Checks: `pytest checks/` gives 96 passed and 2 skipped, including the reference fixture contract
+with the replayed repeat. The hardening test for the old text scan is replaced by one that runs
+pytest with the probe plugin. In that test, only the passing test that calls the factory is
+recorded; a test that only mentions it and a failing test that calls it are not.

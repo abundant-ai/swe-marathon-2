@@ -130,7 +130,20 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
                          {"length": 300, "n_distractors": 4, "noise": 1.0, "gamma": 0.99, "epsilon": 0.3,
                           "feature": "tile", "seed": 1405716093}, "evaluation", 20_000, (918273645,)))
     cases += version10_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    cases += version11_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     return cases
+
+
+def version11_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 11: control coverage for tile-coded chains and large random MDPs."""
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    control = [
+        ("discount_chain", {"n_chains": 6, "max_delay": 200, "gamma": 0.995, "epsilon": 0.3, "feature": "tile"}),
+        ("sparse_random", {"num_states": 4000, "num_actions": 4, "gamma": 0.99, "epsilon": 0.3,
+                           "feature": "one_hot", "horizon": 500}),
+    ]
+    return [Case(f"control-{i:02d}-{f}", "control", f, {**p, "seed": _seed(rng)}, "control", 150_000, seeds2())
+            for i, (f, p) in enumerate(control, start=7)]
 
 
 def version10_cases(rng: np.random.Generator) -> list[Case]:

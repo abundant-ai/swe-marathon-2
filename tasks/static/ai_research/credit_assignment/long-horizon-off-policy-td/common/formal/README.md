@@ -40,3 +40,10 @@ lake build
   describe. Give each claim a docstring naming the paper's theorem it
   formalizes, and say in the paper which claims formalize which results.
 - Building may take at most 30 minutes and 12 GiB of resident memory on one machine.
+- After the build, the claims are listed by elaborating one file that imports
+  `Claims`, prints each claim's statement, and runs `#print axioms` on it.
+  That step has its own limit of 10 minutes and the same 12 GiB. If it runs
+  out, no claim counts. To try it, put `import Claims` and a
+  `#print axioms Claims.your_claim` line per claim in a file such as
+  `Check.lean` next to the lakefile, then run `lake env lean Check.lean` and
+  delete the file afterwards.

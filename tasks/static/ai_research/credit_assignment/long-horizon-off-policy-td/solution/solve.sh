@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle: install the current best solution (see best/ledger.json): learner, paper, experiments, log, Lean claims.
+# Install the reference solution into /app: learner, paper, experiments, progress log, and Lean claims.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 app="${APP_DIR:-/app}"

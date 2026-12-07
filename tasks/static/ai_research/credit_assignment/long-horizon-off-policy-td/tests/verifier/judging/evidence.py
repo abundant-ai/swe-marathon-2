@@ -23,8 +23,9 @@ PAPER_CHARS = 150_000
 CODE_CHARS = 120_000
 EXPERIMENTS_CHARS = 30_000
 EXPERIMENT_FILES_CHARS = 80_000
-EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".yaml", ".yml", ".toml", ".json", ".jsonl", ".ndjson", ".csv", ".tsv",
-                            ".txt", ".log", ".cfg", ".ini")  # other files, Markdown included, only if named
+EXPERIMENT_TEXT_SUFFIXES = (".py", ".sh", ".bash", ".yaml", ".yml", ".toml", ".json", ".jsonl", ".ndjson", ".csv",
+                            ".tsv", ".txt", ".log", ".cfg", ".ini", ".conf", ".properties")
+EXPERIMENT_TEXT_NAMES = ("Makefile", "makefile")  # other files, Markdown included, only if the README names them
 FIGURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                 ".webp": "image/webp"}
 FIGURES = 8
@@ -239,7 +240,7 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
             continue
         relative = str(p.relative_to(app))
         # Files the README names are read whatever their suffix, if they are text.
-        listed = p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES
+        listed = p.suffix.lower() in EXPERIMENT_TEXT_SUFFIXES or p.name in EXPERIMENT_TEXT_NAMES
         if (listed or _mentions(named, p.name) or _mentions(named, str(p.relative_to(root)))) and _is_text(p):
             files.append(relative)
             if not listed:

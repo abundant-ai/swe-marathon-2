@@ -55,7 +55,25 @@ WRITTEN = (("paper", "report/paper.md", PAPER_CHARS),
 
 
 IMAGE_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
-LINK = re.compile(r"\]\(\s*<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\s*\)|src=[\"']([^\"']+)[\"']")
+INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+REFERENCE_IMAGE = re.compile(r"!\[((?:[^\]\\]|\\.)*)\](?:\[([^\]]*)\])?")
+DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", re.M)
+IMG_TAG = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+
+
+def image_targets(text: str) -> list[str]:
+    """Destinations of image markup only: inline and reference-style Markdown images, and ``<img src>``."""
+    targets = [m.group(1) for m in INLINE_IMAGE.finditer(text)]
+    definitions = {" ".join(m.group(1).lower().split()): m.group(2) for m in DEFINITION.finditer(text)}
+    for m in REFERENCE_IMAGE.finditer(text):
+        if text[m.end():m.end() + 1] == "(":
+            continue  # an inline image, handled above
+        label = m.group(2) if m.group(2) else m.group(1)
+        target = definitions.get(" ".join(label.lower().split()))
+        if target:
+            targets.append(target)
+    targets += [next(g for g in m.groups() if g is not None) for m in IMG_TAG.finditer(text)]
+    return [t[1:-1] if t.startswith("<") and t.endswith(">") else t for t in targets]
 
 
 def _regular(path: Path, root: Path) -> bool:
@@ -81,13 +99,13 @@ def experiment_code_present(app: Path) -> bool:
 
 
 def linked_figure_present(app: Path) -> bool:
-    """Whether the paper links an image file that exists under ``report/figures/``."""
+    """Whether the paper embeds, with image markup, an image file that exists under ``report/figures/``."""
     paper = read_document(app, "report/paper.md", PAPER_CHARS)
     if paper is None:
         return False
     figures = (app / "report" / "figures").resolve()
-    for match in LINK.finditer(paper.text):
-        target = unquote((match.group(1) or match.group(2)).split("#")[0].split("?")[0])
+    for raw in image_targets(paper.text):
+        target = unquote(raw.split("#")[0].split("?")[0])
         if not target.lower().endswith(IMAGE_SUFFIXES) or "://" in target:
             continue
         path = app / "report" / target.lstrip("/") if not target.startswith("/app/") else app / target[5:]

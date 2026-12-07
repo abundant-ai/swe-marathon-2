@@ -9,7 +9,12 @@ analyzed algorithm is the one in the supplied code.
 1. **tabular_convergence.** With one-hot features, the learner converges to
    Q^pi for any behavior policy with full support where the target policy has
    support. The result must state the rate or the contraction modulus of the
-   underlying operator.
+   underlying operator. Episodes can be truncated at a time limit, which hides
+   what lies beyond it, so a coverage condition is needed: a proof under a
+   precisely stated condition of that kind (for example, every target-reachable
+   nonterminal state-action pair is visited before the limit with positive
+   probability) can be rated complete. A stronger condition than that needs a
+   reason in the paper.
 2. **linear_convergence.** With linear features, conditions on step sizes,
    coverage, features, and policies under which the learner converges, and a
    bound ||Phi theta_inf - Q^pi||_mu <= C ||Phi theta_bar - Q^pi||_mu + eps with
