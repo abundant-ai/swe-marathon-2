@@ -3465,3 +3465,12 @@ Version 21, in progress: constrain the part that gains most.
   has; it does not touch the changed lines.
 - No agent has run on version 24. The results in "Current design" are for
   the 6-hour versions.
+
+### 2026-12-07 (hundred-and-third entry)
+
+- Version 24 uploaded and two 12-hour agent runs submitted at 20:57 UTC on
+  the author's instruction: codex (trial 112) and deepseek (trial 113).
+  Both queued. Trial 111 is the service's own short "describe" trial, not
+  a solver run.
+- Expected: agent phase up to 12 hours, then one and a half to four hours
+  of scoring, so results on 2026-12-08 between about 10:30 and 13:00 UTC.
