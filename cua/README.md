@@ -1,6 +1,6 @@
 # `cua-verifier`
 
-Centralized Computer Use Agent (CUA) verifier runtime and calibration harness for SWE-Marathon v2.
+Centralized Computer Use Agent (CUA) verifier runtime for SWE-Marathon v2.
 
 ## How it works
 
@@ -48,10 +48,25 @@ weight = 1.0
 
 ## Using in a task
 
+### Installing in a task `tests/Dockerfile`
+
+Install a pinned wheel from GitHub Releases (published automatically when pushing a `cua-v*` tag via [`.github/workflows/cua-release.yml`](../.github/workflows/cua-release.yml)). Add `[logfire]` for Logfire traces and `[web]` for Playwright web targets:
+
+```dockerfile
+# Desktop target (e.g. Xvfb / Xephyr):
+RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
+    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl"
+
+# Web target (Playwright Chromium):
+RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
+    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl" \
+ && /opt/cua-venv/bin/playwright install --with-deps chromium
+```
+
 ### Web target (inside `tests/test.sh`)
 
 ```bash
-cua-verify run \
+/opt/cua-venv/bin/cua-verify run \
   --rubric /tests/cua \
   --out-dir /logs/verifier \
   --target-kind web \
@@ -65,7 +80,7 @@ cua-verify run \
 ### X11 desktop target (e.g. `Xvfb :99`)
 
 ```bash
-cua-verify run \
+/opt/cua-venv/bin/cua-verify run \
   --rubric /tests/cua \
   --out-dir /logs/verifier \
   --target-kind desktop \
@@ -75,18 +90,6 @@ cua-verify run \
   --block-pattern "/app/rebuild::use /cua/bin/run-submission instead" \
   --explorer-model anthropic:claude-sonnet-4-6 \
   --judge-model anthropic:claude-sonnet-4-6
-```
-
-### Installing in a container
-
-Install the package from the repo copy (add `[logfire]` if emitting Logfire traces):
-
-```dockerfile
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libatomic1 \
- && rm -rf /var/lib/apt/lists/*
-COPY cua /opt/cua
-RUN pip install --no-cache-dir /opt/cua \
- && playwright install --with-deps chromium
 ```
 
 ### Useful flags
@@ -102,33 +105,16 @@ RUN pip install --no-cache-dir /opt/cua \
 - **Clean verdict**: writes `reward-details.json` and `reward.json` (`{"reward": float}`) and exits `0`.
 - **Infra error** (API/rate-limit/browser crash/turn limit): deletes any stale `reward.json`, writes `reward-details.json` + `cua_error.json`, and exits `2` so the evaluation harness marks the trial invalid rather than scoring `0.0`.
 
-## Offline re-judging & calibration
+## Offline re-judging
 
-Re-grade saved trajectories with a different judge model or vote count without re-running the Explorer:
+Re-grade saved trajectories from any task run with a different judge model or vote count without re-running the Explorer:
 
 ```bash
 uv run --project cua cua-verify rejudge \
-  --run-dir cua/calibration_runs/sonnet/subtle_no_persist/rep_1 \
-  --rubric cua/sandbox/invoice_crud.toml \
+  --run-dir /path/to/verifier/run \
+  --rubric /path/to/rubric.toml \
   --judge-model anthropic:claude-opus-4-6 \
   --judge-samples 3
-```
-
-Run the built-in 5-mode calibration suite (`clean`, `valid_alt`, `obvious_fail`, `subtle_no_persist`, `injection`) against [`cua/sandbox/app.py`](sandbox/app.py):
-
-```bash
-# Live Explorer + Judge matrix
-uv run --project cua python cua/calibrate.py sandbox \
-  --explorer-model anthropic:claude-sonnet-4-6 \
-  --judge-model anthropic:claude-sonnet-4-6 \
-  --repeats 3 \
-  --out-dir cua/calibration_runs/sonnet
-
-# Offline judge ablation on the saved trajectories
-uv run --project cua python cua/calibrate.py rejudge \
-  --calibration-dir cua/calibration_runs/sonnet \
-  --judge-model anthropic:claude-opus-4-6 \
-  --ablate-explorer-report
 ```
 
 ## Development

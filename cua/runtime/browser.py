@@ -6,21 +6,27 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
-from playwright.async_api import (
-    Browser,
-    BrowserContext,
-    ConsoleMessage,
-    Dialog,
-    Page,
-    Playwright,
-    Response,
-    async_playwright,
-)
-from playwright.async_api import (
-    Error as PlaywrightError,
-)
+if TYPE_CHECKING:
+    from playwright.async_api import (
+        Browser,
+        BrowserContext,
+        ConsoleMessage,
+        Dialog,
+        Page,
+        Playwright,
+        Response,
+    )
+
+try:
+    from playwright.async_api import Error as PlaywrightError
+except ImportError:  # pragma: no cover - desktop-only installs
+
+    class PlaywrightError(Exception):  # type: ignore[no-redef]
+        """Fallback when playwright is not installed."""
+
+
 from pydantic_ai.computer_use import (
     Click,
     ComputerToolAction,
@@ -130,6 +136,13 @@ class BrowserSession:
         return {k: list(v) for k, v in self._named_shots.items()}
 
     async def __aenter__(self) -> Self:
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError as exc:
+            raise RuntimeError(
+                "Web targets require Playwright: install 'cua-verifier[web]' "
+                "and run 'playwright install chromium'."
+            ) from exc
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._pw = await async_playwright().start()
         launch_args = (

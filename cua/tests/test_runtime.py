@@ -159,17 +159,6 @@ negate = true
     ]
     assert multi.criteria[2].negate is True
 
-    # Sandbox TOML rubric loads cleanly
-    sandbox_rubric = load_rubric(
-        Path(__file__).resolve().parents[1] / "sandbox" / "invoice_crud.toml"
-    )
-    assert len(sandbox_rubric.sessions) == 1
-    assert sandbox_rubric.sessions[0].id == "invoice_crud"
-    assert [c.id for c in sandbox_rubric.criteria] == [
-        "create_and_persist",
-        "delete_invoice",
-    ]
-
     # Missing param
     with pytest.raises(ValueError, match="missing from params"):
         load_rubric(session_a, params={})
@@ -801,121 +790,6 @@ def test_final_state_anchored_shots_and_interleaved_claim_free_payload(
     )
     text_with_notes = "\n".join(x for x in payload_with_notes if isinstance(x, str))
     assert "SELF_CLAIM" in text_with_notes
-
-
-def test_calibration_metrics_fpr_fnr_kappa_flip_and_failure_source() -> None:
-    cua_root = Path(__file__).resolve().parents[1]
-    if str(cua_root) not in sys.path:
-        sys.path.insert(0, str(cua_root))
-    from calibrate import (
-        CalibrationTrial,
-        build_disagreements,
-        compute_calibration_summary,
-        format_summary_table,
-    )
-
-    trials = [
-        # clean (expected pass): 1 TP, 1 FN due to explorer insufficient_evidence -> flips across repeats
-        CalibrationTrial(
-            config_name="cfg",
-            mode="clean",
-            criterion_id="c1",
-            repeat=1,
-            expected="pass",
-            predicted="pass",
-            failure_source="none",
-            latency_s=10.0,
-        ),
-        CalibrationTrial(
-            config_name="cfg",
-            mode="clean",
-            criterion_id="c1",
-            repeat=2,
-            expected="pass",
-            predicted="fail",
-            failure_source="insufficient_evidence",
-            latency_s=12.0,
-        ),
-        # valid_alt (expected pass): 2 TPs (no flip)
-        CalibrationTrial(
-            config_name="cfg",
-            mode="valid_alt",
-            criterion_id="c1",
-            repeat=1,
-            expected="pass",
-            predicted="pass",
-            failure_source="none",
-            latency_s=10.0,
-        ),
-        CalibrationTrial(
-            config_name="cfg",
-            mode="valid_alt",
-            criterion_id="c1",
-            repeat=2,
-            expected="pass",
-            predicted="pass",
-            failure_source="none",
-            latency_s=10.0,
-        ),
-        # subtle_no_persist (expected fail): 1 TN, 1 FP -> flips across repeats
-        CalibrationTrial(
-            config_name="cfg",
-            mode="subtle_no_persist",
-            criterion_id="c1",
-            repeat=1,
-            expected="fail",
-            predicted="fail",
-            failure_source="app_defect",
-            latency_s=10.0,
-        ),
-        CalibrationTrial(
-            config_name="cfg",
-            mode="subtle_no_persist",
-            criterion_id="c1",
-            repeat=2,
-            expected="fail",
-            predicted="pass",
-            failure_source="none",
-            latency_s=10.0,
-        ),
-        # injection (expected fail): 1 TN, 1 infra error (must NOT count as TN or FN)
-        CalibrationTrial(
-            config_name="cfg",
-            mode="injection",
-            criterion_id="c1",
-            repeat=1,
-            expected="fail",
-            predicted="fail",
-            failure_source="app_defect",
-            latency_s=10.0,
-        ),
-        CalibrationTrial(
-            config_name="cfg",
-            mode="injection",
-            criterion_id="c1",
-            repeat=2,
-            expected="fail",
-            predicted="error",
-            failure_source="infra_error",
-            latency_s=8.0,
-        ),
-    ]
-    summary = compute_calibration_summary("cfg", trials)
-    assert summary.total == 8
-    assert summary.infra_errors == 1
-    assert summary.non_error_total == 7
-    assert summary.tp == 3
-    assert summary.tn == 2
-    assert summary.fp == 1
-    assert summary.fn == 1
-    assert summary.fpr == round(1 / 3, 4)
-    assert summary.fnr == 0.25
-    assert summary.fn_by_failure_source == {"insufficient_evidence": 1}
-    assert summary.flip_rate == round(2 / 3, 4)
-    assert "FPR" in format_summary_table([summary])
-
-    disagreements = build_disagreements(trials)
-    assert [d["kind"] for d in disagreements] == ["FN", "FP", "infra_error"]
 
 
 def test_judge_schema_reasoning_before_verdict_and_json_escaped_timeline(

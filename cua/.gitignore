@@ -1,6 +1,3 @@
 .venv/
 __pycache__/
 dist/
-calibration_runs/
-sandbox/sandbox.db
-sandbox/artifacts/

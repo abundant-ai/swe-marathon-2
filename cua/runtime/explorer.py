@@ -11,7 +11,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from playwright.async_api import Error as PlaywrightError
 from pydantic_ai import Agent, BinaryContent, BinaryImage, Tool, ToolReturn, UsageLimits
 from pydantic_ai.capabilities import (
     Caching,
@@ -31,7 +30,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.native_tools import ComputerTool
 
-from runtime.browser import BrowserSession
+from runtime.browser import BrowserSession, PlaywrightError
 from runtime.desktop import DesktopSession
 from runtime.schema import Criterion, SessionEvidence, StepRecord, TokenUsage
 from runtime.session import BashPolicy, ComputerSession, run_guarded_bash
