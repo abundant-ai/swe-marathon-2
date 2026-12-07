@@ -374,12 +374,13 @@ def test_update_cpu_rate_holds_in_runs() -> None:
     from verifier.contracts import CandidateFailure
     from verifier.runs import check_update_cpu
     from verifier.sandbox import TICKS
-    check_update_cpu(int(4.9 * TICKS), 16, 5.0)  # small batch: the full five seconds
-    check_update_cpu(int(9.9 * TICKS), 32_000, 5.0)  # twice the benchmark's steps: twice the time
+    check_update_cpu(int(7.4 * TICKS), 16, 5.0)  # small batch: the five seconds with 1.5x slack
+    check_update_cpu(int(14.9 * TICKS), 32_000, 5.0)  # twice the benchmark's steps: twice the time
+    check_update_cpu(int(7.5 * TICKS) + 1, 16, 5.0, calls=2)  # one overhead tick per call
     with pytest.raises(CandidateFailure):
-        check_update_cpu(int(5.0 * TICKS) + 1, 100, 5.0)
+        check_update_cpu(int(7.5 * TICKS) + 1, 100, 5.0)
     with pytest.raises(CandidateFailure):
-        check_update_cpu(int(10.0 * TICKS) + 1, 32_000, 5.0)
+        check_update_cpu(int(15.0 * TICKS) + 1, 32_000, 5.0)
 
 
 def test_processes_are_found_by_status_uid() -> None:
@@ -399,8 +400,9 @@ def test_published_ranges_hold_for_generated_cases() -> None:
 
 def test_image_links_with_parentheses_and_escapes(tmp_path) -> None:
     from verifier.runner import image_targets, linked_figure_present
-    assert image_targets("![T](figures/tail(final).svg)") == ["figures/tail(final).svg"]
-    assert image_targets(r"![T](figures/a\(b.svg)") == ["figures/a(b.svg"]
+    # The strict reading comes first; the loose one may add partial targets that resolve to nothing.
+    assert image_targets("![T](figures/tail(final).svg)")[0] == "figures/tail(final).svg"
+    assert image_targets(r"![T](figures/a\(b.svg)")[0] == "figures/a(b.svg"
     (tmp_path / "report" / "figures").mkdir(parents=True)
     (tmp_path / "report" / "figures" / "tail(final).svg").write_text("<svg/>")
     (tmp_path / "report" / "paper.md").write_text("# P\n\n![Tail](figures/tail(final).svg)\n")
@@ -436,3 +438,55 @@ def test_theory_completeness_needs_every_result_and_the_bound() -> None:
     assert not theory_complete([CheckResult("theory", "passed", "", {**full, "theorem_control": 0.0})])
     assert not theory_complete([CheckResult("theory", "passed", "", {**full, "bound_ok": 0.0})])
     assert theory_complete([CheckResult("theory", "skipped", "", {"score": 0.0})])
+
+
+def test_image_markup_with_unusual_alt_text_and_titles_counts(tmp_path) -> None:
+    from verifier.runner import linked_figure_present
+    (tmp_path / "report" / "figures").mkdir(parents=True)
+    (tmp_path / "report" / "figures" / "x.svg").write_text("<svg/>")
+    for markup in ("![a [b] c](figures/x.svg)", '![a](figures/x.svg "say \\"hi\\"")',
+                   "one `tick\n\nlater ![z](figures/x.svg) and ` here"):
+        (tmp_path / "report" / "paper.md").write_text(f"# Paper\n\n{markup}\n")
+        assert linked_figure_present(tmp_path), markup
+    (tmp_path / "report" / "paper.md").write_text("# Paper\n\n`![z](figures/x.svg)`\n")
+    assert not linked_figure_present(tmp_path)
+
+
+def test_document_reads_are_bounded(tmp_path) -> None:
+    import hashlib
+
+    from verifier.judging.evidence import read_document
+    data = ("é" * 50 + "\n") * 2000
+    (tmp_path / "big.md").write_text(data, encoding="utf-8")
+    document = read_document(tmp_path, "big.md", 100)
+    assert document.truncated and document.text == data[:100]
+    assert document.sha256 == hashlib.sha256(data.encode()).hexdigest()
+    small = read_document(tmp_path, "big.md", 10 ** 7)
+    assert not small.truncated and small.text == data
+
+
+def test_failed_formal_check_does_not_block_a_pass() -> None:
+    from verifier.runner import OPTIONAL_CHECKS
+    assert OPTIONAL_CHECKS == {"formal"}
+
+
+def test_cpu_of_waited_children_counts_once() -> None:
+    import subprocess
+    import time
+
+    from verifier.sandbox import TICKS, ProcessUsage
+    burn = "import time\nend = time.process_time() + 0.6\nwhile time.process_time() < end: pass"
+    parent = subprocess.Popen([sys.executable, "-c",
+                               "import subprocess, sys, time\n"
+                               f"p = subprocess.Popen([sys.executable, '-c', {burn!r}])\n"
+                               "time.sleep(0.4)\np.wait()\ntime.sleep(1.0)"],
+                              start_new_session=True)
+    usage = ProcessUsage(parent.pid, None)
+    start, _ = usage.read()
+    readings = []
+    while parent.poll() is None:
+        readings.append(usage.read()[0])
+        time.sleep(0.05)
+    used = (readings[-1] - start) / TICKS
+    assert all(b >= a - 1 for a, b in zip(readings, readings[1:]))  # never drops back
+    assert 0.5 <= used <= 1.2, used  # the child's 0.6 s plus start-up, counted once

@@ -150,7 +150,9 @@ def statuses(metrics: dict) -> dict[str, str]:
 def test_reference_fixture_passes_contract(private: Path, tmp_path: Path) -> None:
     status, metrics = grade("retrace", private, tmp_path)
     assert status == 0 and metrics is not None
-    assert metrics["passed"] and statuses(metrics)["contract"] == "passed"
+    assert statuses(metrics)["contract"] == "passed"
+    # Retrace diverges on the stability counterexample, and a failed scored check rules out a pass.
+    assert statuses(metrics)["stability"] == "failed" and not metrics["passed"]
     assert 0.0 < metrics["metrics"]["reward"] <= 1.0
     assert json.loads((tmp_path / "out" / "reward.json").read_text())["reward"] == metrics["metrics"]["reward"]
 

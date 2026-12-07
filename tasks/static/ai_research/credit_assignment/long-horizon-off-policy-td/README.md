@@ -1832,3 +1832,54 @@ Oddish's QA report (trial 100) listed 16 findings. I checked each against the co
   6,050-step horizon the budget allows only a handful of 16-episode batches. I tried no fix
   in the oracle: optimism for untried actions works poorly with batched policies. The case stays as
   a stretch case; a learner earns its credit only by beating the uniform policy.
+
+### 2026-12-07 — version 14 control cases revised
+
+- Key-door at length 1,500 stayed out of reach. Neither the oracle nor any reference reached
+  the door, with or without noise, so the case measured nothing. It is now length 1,000
+  without noise.
+- The long discount chain was dropped. With five chains and γ = 0.999 the one-step chain is
+  already optimal, so a myopic learner gets full credit and the case tests no long-horizon
+  credit assignment.
+- Umbrella stays at length 900, with its noise lowered from 1.0 to 0.3.
+- Both cases keep the per-state relabel, γ = 0.999, and 400,000 steps.
+- The oracle reaches normalized 1.0 on both scored seeds of each case. Key-door gets there only
+  at the last checkpoints.
+- The ladder now has 54 cases. The 52 earlier cases and their references are unchanged.
+- The two new cases are calibrating against the reference learners on held-out seeds.
+
+### 2026-12-07 — independent review before version 14
+
+A reviewer agent read the verifier and the instruction cold. It confirmed the version 13 fixes
+and raised eleven findings (T1–T11). T1 and T3 were the relabel and `q_star` issues fixed above.
+
+- **T2, CPU check under load.** The every-batch CPU check had no slack. Four runs in parallel
+  share the machine, and contention inflates CPU time a little. The run check now allows 1.5×
+  the benchmark rate. The benchmark itself is unchanged.
+- **T4, `q_values` outside the rate.** Only `update` was held to the rate, so a learner could
+  move its work into the `q_values` call that follows. A batch is now `update` plus that
+  `q_values` call, with one overhead tick per call. The instruction says so.
+- **T5, process accounting.** CPU ticks were the sum over the processes alive at each reading.
+  A helper that exited without being waited for took its ticks with it, which could make a
+  reading drop. The count is now cumulative per process. A process reaped by a counted parent
+  hands its count back, because its time reappears in the parent's `cutime`. A test checks
+  that a waited child's 0.6 seconds are counted once. The memory reading at the start of a
+  call now counts toward the peak, as the instruction already said.
+- **T6, the formal check blocked a pass.** A failed optional formal check failed the whole
+  pass rule. It no longer does. Its credit is unchanged.
+- **T7, image markup.** Brackets in alt text and escaped quotes in titles defeated the strict
+  image pattern, and a stray backtick could hide an image several paragraphs later. A looser
+  pattern now runs alongside the strict one, and code spans stop at a blank line.
+- **T8, test probe timing.** The probe only counts `make_learner` calls made while tests run.
+  The instruction now says to call it inside a test function or fixture.
+- **T9, unbounded reads.** `read_document` read whole files before truncating them. It now
+  reads at most four bytes per character of its cap and hashes the rest in chunks. The
+  experiments README goes through the same reader, so a binary README names no files.
+- **T10, docstring ranges.** The `credit_lab` builder docstrings gave wider ranges than the
+  instruction's table. They now match it. `make_ladder.py` still draws distractors from 1–6
+  so the existing cases stay reproducible, and `outside_published` refuses any draw outside
+  the published ranges.
+- **T11, recorded and kept.** The reviewer suggested a forced `/proc` scan at every call. That
+  is what made version 13's verification take more than two hours. The 0.25-second rescan
+  stays. A helper started inside a shorter call is picked up by the next scan, and its ticks
+  are charged then.

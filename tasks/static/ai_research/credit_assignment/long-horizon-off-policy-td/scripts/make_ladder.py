@@ -45,6 +45,8 @@ def evaluation_params(rng: np.random.Generator, family: str, tier: int, feature:
               "feature": feature, "seed": _seed(rng)}
     if feature == "random":
         common["random_dim"] = int(rng.choice([16, 32, 64]))
+    # The distractor draws are wider than the published ranges; ``outside_published`` refuses a
+    # ladder whose draws fall outside them, so the drawn values stay as they are for reproducibility.
     if family == "key_door":
         return {"length": int(rng.integers(*t["length"])), "n_distractors": int(rng.integers(1, 7)),
                 "noise": round(float(rng.uniform(0, t["noise"])), 3), **common}
@@ -144,14 +146,16 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
 def version14_cases(rng: np.random.Generator) -> list[Case]:
     """Added in version 14: control at the long end of the published horizons, one-hot and relabeled.
 
-    Earlier control cases stop at corridor length 250 and chain delay 200. These reach key-door
-    length 1,500, umbrella length 900 and chain delay 900, with 400,000 steps each.
+    Earlier control cases stop at corridor length 250. These reach key-door length 1,000 and
+    umbrella length 900, with 400,000 steps each. Key-door has no reward noise: at this length the
+    gap between moving and waiting is a few 1e-4 per state, far below any noise a learner could
+    average out in the budget. At length 1,500 even the noiseless case was not solved in the budget. A long discount chain is not included: with rewards near 1, the
+    one-step chain is optimal whenever the second delay is long, so it would not test long delays.
     """
     seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
     control = [
-        ("key_door", {"length": 1500, "n_distractors": 3, "noise": 0.3, "gamma": 0.999, "epsilon": 0.3}),
-        ("umbrella", {"length": 900, "n_distractors": 3, "noise": 1.0, "gamma": 0.999, "epsilon": 0.3}),
-        ("discount_chain", {"n_chains": 5, "max_delay": 900, "noise": 0.3, "gamma": 0.999, "epsilon": 0.3}),
+        ("key_door", {"length": 1000, "n_distractors": 3, "noise": 0.0, "gamma": 0.999, "epsilon": 0.3}),
+        ("umbrella", {"length": 900, "n_distractors": 3, "noise": 0.3, "gamma": 0.999, "epsilon": 0.3}),
     ]
     return [Case(f"control-{i:02d}-{f}-long", "control", f,
                  {**p, "feature": "one_hot", "seed": _seed(rng), "relabel_seed": _seed(rng)}, "control", 400_000,

@@ -96,11 +96,12 @@ TICKS = os.sysconf("SC_CLK_TCK")
 RESCAN_SECONDS = 0.25
 
 
-def _member_usage(pid: int, pgid: int, uid: int | None) -> tuple[int, int] | None:
-    """``(ticks, peak)`` of one process if it is in the group or owned by ``uid``, else ``None``."""
+def _member_usage(pid: int, pgid: int, uid: int | None) -> tuple[int, int, int, int] | None:
+    """``(own ticks, waited children's ticks, peak, parent pid)`` of one process if it is in the group
+    or owned by ``uid``, else ``None``."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-        fields = stat[stat.rindex(")") + 2:].split()  # fields[0] is the state; [2] is the process group
+        fields = stat[stat.rindex(")") + 2:].split()  # [0] state, [1] parent, [2] process group
         in_group = int(fields[2]) == pgid
         if not in_group and uid is None:
             return None
@@ -109,9 +110,10 @@ def _member_usage(pid: int, pgid: int, uid: int | None) -> tuple[int, int] | Non
             owner = next((int(line.split()[1]) for line in status if line.startswith("Uid:")), None)
             if owner != uid:
                 return None
-        ticks = sum(int(x) for x in fields[11:15])  # utime, stime, cutime, cstime, in clock ticks
+        own = int(fields[11]) + int(fields[12])  # utime, stime, in clock ticks
+        children = int(fields[13]) + int(fields[14])  # cutime, cstime: children already waited for
         peak = sum(int(line.split()[1]) * 1024 for line in status if line.startswith("VmHWM:"))
-        return ticks, peak
+        return own, children, peak, int(fields[1])
     except (OSError, ValueError, IndexError):
         return None  # the process exited while being read
 
@@ -123,12 +125,23 @@ class ProcessUsage:
     process of that user, so a helper that leaves the group is still counted.
     Each run holds its own sandbox user. Read by the verifier, never reported by
     the learner. CPU time includes the time of children already waited for.
+
+    The tick count is cumulative, so it never goes back when a process exits: each
+    reading adds every process's growth since the last reading that saw it. A
+    process that disappears while its parent is still counted was waited for, and
+    its time reappears in the parent's children's time, so what was counted for it
+    is taken back then rather than counted twice.
     """
 
     def __init__(self, pgid: int, uid: int | None) -> None:
         self.pgid, self.uid = pgid, uid
-        self.members: set[int] = set()
+        self.seen: dict[int, tuple[int, int, int]] = {}  # pid -> (own, children, parent) at its last reading
+        self.total = 0
         self.scanned = -math.inf
+
+    @property
+    def members(self) -> set[int]:
+        return set(self.seen)
 
     def read(self) -> tuple[int, int]:
         now = time.monotonic()
@@ -136,16 +149,22 @@ class ProcessUsage:
             self.scanned = now
             candidates = [int(e.name) for e in os.scandir("/proc") if e.name.isdigit()]
         else:
-            candidates = sorted(self.members | {self.pgid})
-        ticks, peak, members = 0, 0, set()
+            candidates = sorted(set(self.seen) | {self.pgid})
+        peak, seen = 0, {}
         for pid in candidates:
             usage = _member_usage(pid, self.pgid, self.uid)
-            if usage is not None:
-                members.add(pid)
-                ticks += usage[0]
-                peak += usage[1]
-        self.members = members
-        return ticks, peak
+            if usage is None:
+                continue
+            own, children, size, parent = usage
+            old_own, old_children, _ = self.seen.get(pid, (0, 0, 0))
+            self.total += max(own - old_own, 0) + max(children - old_children, 0)
+            seen[pid] = (max(own, old_own), max(children, old_children), parent)
+            peak += size
+        for pid, (own, children, parent) in self.seen.items():
+            if pid not in seen and parent in seen:
+                self.total -= own + children  # reaped by a counted parent: now in its children's time
+        self.seen = seen
+        return self.total, peak
 
 
 def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:
@@ -216,7 +235,8 @@ class RemoteLearner:
         """Send one request and wait for its reply within ``seconds``."""
         if not self.alive:
             raise CandidateFailure("learner process is not running")
-        cpu_before, _ = self.usage.read()
+        cpu_before, peak_before = self.usage.read()
+        self.peak_rss = max(self.peak_rss, peak_before)  # the start reading counts toward the limit too
         try:
             self._write_all(encode(meta, arrays))
             head = self._read_exact(8, time.monotonic() + seconds)

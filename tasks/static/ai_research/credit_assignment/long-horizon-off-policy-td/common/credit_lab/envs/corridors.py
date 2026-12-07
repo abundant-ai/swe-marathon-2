@@ -30,8 +30,8 @@ def key_door(length: int, n_distractors: int = 2, noise: float = 0.0, gamma: flo
     probability 0.9.
 
     Args:
-        length: Corridor length (10 to 2,000 in the task ranges).
-        n_distractors: Number of distractor actions (1 to 6).
+        length: Corridor length (20 to 2,000 in the task ranges).
+        n_distractors: Number of distractor actions (2 to 6 in the task ranges).
         noise: Reward noise standard deviation on corridor steps.
         gamma: Discount factor.
         epsilon: Weight of the exploration policy in the behavior.
@@ -108,8 +108,8 @@ def umbrella(length: int, n_distractors: int = 2, noise: float = 1.0, gamma: flo
     uniform policy, giving the uniform part weight ``target_spread``.
 
     Args:
-        length: Chain length (10 to 1,000).
-        n_distractors: Distractor actions (1 to 6); in the chain they act like
+        length: Chain length (40 to 1,000 in the task ranges).
+        n_distractors: Distractor actions (2 to 4 in the task ranges); in the chain they act like
             every other action.
         noise: Reward noise standard deviation on chain steps (0 to 2).
         gamma: Discount factor.
@@ -179,7 +179,7 @@ def discount_chain(n_chains: int, max_delay: int, noise: float = 0.0, gamma: flo
 
     Args:
         n_chains: Number of chains and of actions (2 to 8).
-        max_delay: Longest chain (1 to 1,000).
+        max_delay: Longest chain (30 to 1,000 in the task ranges).
         noise: Reward noise on chain steps.
         gamma: Discount factor.
         epsilon: Weight of exploration (uniform) in the behavior.

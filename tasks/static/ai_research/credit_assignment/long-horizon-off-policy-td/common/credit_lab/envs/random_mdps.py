@@ -25,8 +25,8 @@ def sparse_random(num_states: int, num_actions: int = 3, branching: int = 3, loc
     uniform.
 
     Args:
-        num_states: S (50 to 5,000).
-        num_actions: A (2 to 6).
+        num_states: S (150 to 5,000 in the task ranges).
+        num_actions: A (3 to 6 in the task ranges).
         branching: Successors per pair.
         locality: Maximum ring distance of a successor.
         reward_density: Fraction of pairs with nonzero mean reward.

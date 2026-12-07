@@ -173,9 +173,17 @@ def read_document(app: Path, relative: str, cap: int) -> Document | None:
     path = _safe_file(app, relative)
     if path is None or not _is_text(path):
         return None  # a file with a NUL in its first 8 KiB is listed by name and size only, never read
-    raw = path.read_bytes()
+    # Read at most four bytes per kept character (the longest UTF-8 sequence) plus one, so a huge
+    # file costs no more than its cap; the digest still covers the whole file, read in chunks.
+    digest, more = hashlib.sha256(), False
+    with path.open("rb") as handle:
+        raw = handle.read(4 * cap + 1)
+        digest.update(raw)
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+            more = True
     text = raw.decode("utf-8", errors="replace")
-    return Document(relative, text[:cap], len(text) > cap, hashlib.sha256(raw).hexdigest())
+    return Document(relative, text[:cap], len(text) > cap or more, digest.hexdigest())
 
 
 def _python_files(app: Path, package: str) -> list[str]:
@@ -237,8 +245,8 @@ def experiment_documents(app: Path, cap: int = EXPERIMENT_FILES_CHARS) -> tuple[
     readme = app / "experiments" / "README.md"
     try:
         # Only the part of the README within its published read limit can name files.
-        named = readme.read_text(encoding="utf-8", errors="replace")[:EXPERIMENTS_CHARS] \
-            if not readme.is_symlink() else ""
+        document = read_document(app, "experiments/README.md", EXPERIMENTS_CHARS)
+        named = document.text if document is not None else ""
     except OSError:
         named = ""
     files, notes, unlisted = [], [], set()

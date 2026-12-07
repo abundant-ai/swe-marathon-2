@@ -667,7 +667,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     n = sum(len(t[1]) for t in batch)
                     limit = max(limits.min_call_seconds, limits.update_seconds_per_kstep * n / 1000) * slack
                     elapsed = remote.update(batch, behavior, target, limit)
-                    check_update_cpu(remote.last_ticks, n, cpu_scale)
+                    update_ticks = remote.last_ticks
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
                     # With purity on, the state is compared around every checkpoint query, the last included.
@@ -677,6 +677,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                                and (steps_done >= marks[len(metric_out)] or batches in extra_watch))
                     before = remote.snapshot(snapshot_seconds) if watched else None
                     q = remote.q_all((S, A), call_seconds)
+                    check_update_cpu(update_ticks + remote.last_ticks, n, cpu_scale, calls=2)
                     if watched:
                         after = remote.snapshot(snapshot_seconds)
                         if before is None or after is None:
@@ -732,24 +733,26 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
 
 
 BENCHMARK_BATCHES = 3
+RUN_CPU_SLACK = 1.5  # runs share the machine, so their batches get more room than the benchmark
 BENCHMARK_OVERHEAD_TICKS = 1  # the worker decoding the request and encoding the reply
 BENCHMARK_STEPS = BATCH_EPISODES * 1000
 
 
-def check_update_cpu(ticks: int, steps: int, cpu_scale: float) -> None:
-    """Hold one ``update`` call of a run to the benchmark's CPU rate.
+def check_update_cpu(ticks: int, steps: int, cpu_scale: float, calls: int = 1) -> None:
+    """Hold one batch of a run (its ``update`` and the ``q_values`` call after it) to the benchmark's CPU rate.
 
-    The limit is the benchmark limit (``cpu_scale`` seconds, already scaled for this machine) for
-    a batch of up to the benchmark's 16,000 steps, and proportionally more for a longer batch.
-    Compared in whole clock ticks, with one tick for the worker's message handling; equal fails.
+    The limit is ``RUN_CPU_SLACK`` times the benchmark limit (``cpu_scale`` seconds, already scaled
+    for this machine) for a batch of up to the benchmark's 16,000 steps, and proportionally more
+    for a longer batch. The slack covers the noise of runs sharing the machine. Compared in whole
+    clock ticks, with one tick per call for the worker's message handling; equal fails.
 
     Raises:
-        CandidateFailure: The call used the limit or more.
+        CandidateFailure: The batch used the limit or more.
     """
-    allowed = cpu_scale * max(1.0, steps / BENCHMARK_STEPS)
-    if ticks - BENCHMARK_OVERHEAD_TICKS >= allowed * TICKS:
-        raise CandidateFailure(f"update used {ticks / TICKS:.2f}s of CPU time on a batch of {steps:,} steps; "
-                               f"the limit on this machine is {allowed:.2f}s")
+    allowed = RUN_CPU_SLACK * cpu_scale * max(1.0, steps / BENCHMARK_STEPS)
+    if ticks - calls * BENCHMARK_OVERHEAD_TICKS >= allowed * TICKS:
+        raise CandidateFailure(f"update and q_values used {ticks / TICKS:.2f}s of CPU time on a batch of "
+                               f"{steps:,} steps; the limit on this machine is {allowed:.2f}s")
 
 
 def benchmark_instance(salt: int) -> Instance:

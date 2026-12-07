@@ -47,14 +47,17 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
         components["report"] = 0.0
     reward = combine(components, gate, context.scoring)
     # The reward keeps partial credit for earlier priorities. A pass is the full completion signal:
-    # the gate, every written deliverable, each required theory result, and no failed check.
+    # the gate, every written deliverable, each required theory result, and no failed check other
+    # than the optional formal proofs.
     written["proofs"] = theory_complete(results)
-    complete = gate and all(written.values()) and not any(r.status == "failed" for r in results)
+    complete = gate and all(written.values()) and not any(
+        r.status == "failed" for r, c in zip(results, checks, strict=True) if c.name not in OPTIONAL_CHECKS)
     return VerificationResult(passed=complete, checks=results,
                               metrics={**components, "reward": reward,
                                        **{f"{name}_present": float(ok) for name, ok in written.items()}})
 
 
+OPTIONAL_CHECKS = frozenset({"formal"})  # extra credit: a failed formal check never blocks a pass
 REQUIRED_THEOREMS = ("tabular_convergence", "linear_convergence", "credit_assignment", "control")
 
 
@@ -87,6 +90,9 @@ INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|(?:\\.|[^\s()\\]|
 ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 REFERENCE_IMAGE = re.compile(r"!\[((?:[^\]\\]|\\.)*)\](?:\[([^\]]*)\])?")
 DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", re.M)
+# A looser reading of an inline image, so unusual alt text or titles still count: ``![`` and later
+# ``](`` within one paragraph, then a destination up to whitespace or the closing parenthesis.
+LOOSE_IMAGE = re.compile(r"!\[(?:(?!\n[ \t]*\n).)*?\]\(\s*<?([^\s<>]+?)>?(?=[\s)])", re.S)
 IMG_TAG = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
 
 
@@ -102,6 +108,7 @@ def image_targets(text: str) -> list[str]:
         if target:
             targets.append(target)
     targets += [next(g for g in m.groups() if g is not None) for m in IMG_TAG.finditer(text)]
+    targets += [m.group(1) for m in LOOSE_IMAGE.finditer(text)]
     return [ESCAPE.sub(r"\1", t[1:-1] if t.startswith("<") and t.endswith(">") else t) for t in targets]
 
 
@@ -149,7 +156,7 @@ def linked_figure_present(app: Path) -> bool:
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.S | re.M)
-CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+CODE_SPAN = re.compile(r"(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.S)  # never across a blank line
 
 
 def displayed(text: str) -> str:
