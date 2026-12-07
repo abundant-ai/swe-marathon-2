@@ -3414,3 +3414,24 @@ Version 21, in progress: constrain the part that gains most.
   `solution/` stays and nothing is ported.
 - "Current design" gained a table of the agent runs under the six-hour
   rule; the results page has the two new rows (version `1796651945-c530`).
+
+### 2026-12-07 (hundredth entry)
+
+- `harbor check` attempted. Harbor needs no separate install: the
+  repository pins it in `uv.lock`, and `uv run --frozen harbor check
+  --help` works.
+- First run failed with a full disk: Harbor copies the whole task folder,
+  including the 47 GB git-ignored `experiment/` folder. Later runs use a
+  copy of the tracked files only (`git archive HEAD <task>`, 1.8 MB).
+- The Docker daemon was not running; started `dockerd` by hand. Docker Hub
+  refused the base image (429); pulled `python:3.13-slim` from
+  `mirror.gcr.io` and tagged it.
+- The check then stopped while installing the reviewer inside the
+  container: containers do not reach the session's network proxy, so `apt`
+  found no packages. Harbor's `extra_docker_compose_paths` option can give
+  the container host networking and the proxy's certificate; not yet done.
+- The remaining block is a credential. The check's reviewer is Claude Code
+  and needs a model key; this environment has none, and a key for
+  Anthropic's hosts cannot be saved as a network secret (only as an
+  environment variable, by the owner). No report was produced, so no
+  rating is recorded: `task.toml` and the rating sections are unchanged.
