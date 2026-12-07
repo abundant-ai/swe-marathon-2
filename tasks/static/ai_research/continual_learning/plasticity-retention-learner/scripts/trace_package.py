@@ -23,15 +23,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests" / "private")]
 
-from plasticity_retention_runtime import (  # noqa: E402
+from plasticity_retention_runtime import (
     StreamConfig,
     build_stream,
     load_dataset,
     spec_for,
 )
-from verifier.judging.executed import prune  # noqa: E402
-from verifier.judging.review import collect_source  # noqa: E402
-from verifier.worker_main import start_trace  # noqa: E402
+from verifier.judging.executed import prune
+from verifier.judging.review import collect_source
+from verifier.worker_main import start_trace
 
 RESOURCES = ROOT / "environment"
 
