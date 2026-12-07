@@ -3610,3 +3610,57 @@ without waiting.
 - Dropped from step 4: a deterministic check that the saved state does not
   grow. A network that grows for all classes at once is allowed by the
   rules and would be failed by it.
+
+### 2026-12-07 (hundred-and-sixth entry)
+
+- Two false starts of the diagnosis trial: the first two submissions ended
+  after seconds because the oracle's shell has no `python` on its path
+  (`/opt/venv/bin` must be added by hand). Diagnosis bundles now also
+  replace the measurement by a script that writes a zero reward, so the
+  files come back as soon as the runs end. A timing probe (`…-time1`) was
+  cut off after 15 minutes with an unexplained `TimeoutError`; resubmitted
+  with a heartbeat line (`…-time2`).
+- Diagnosis, first round (task `…-diag3-d91cc309`, example stream, seed
+  21, six runs side by side, 31 to 40 minutes each). "R" is accuracy among
+  all outputs on earlier tasks, averaged over the audits after tasks 10,
+  20, 30, 40 and 50. "Pair" is accuracy between a task's own two outputs.
+
+  | Run | Replay material | Encoder | Current, end of task | R | Pair | Right task | To newest |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | generated-held (reference) | generated features | held | 0.584 | 0.213 | 0.862 | 0.219 | 0.338 |
+  | features-held | stored features | held | 0.609 | 0.226 | 0.874 | 0.231 | 0.365 |
+  | images-held | stored images, no gradient | held | 0.592 | 0.239 | 0.877 | 0.244 | 0.329 |
+  | generated-free | generated features | free | 0.891 | 0.010 | 0.707 | 0.011 | 0.940 |
+  | images-free | stored images, no gradient | free | 0.639 | 0.045 | 0.759 | 0.047 | 0.492 |
+  | rehearsal-free | stored images, with gradient | free | 0.482 | 0.461 | 0.920 | 0.469 | 0.032 |
+
+- What it shows.
+  - The generator is not the bottleneck. Replacing generated features by
+    the true ones lifts R from 0.213 to 0.226, and by true images in the
+    current feature space to 0.239.
+  - Earlier classes are not forgotten inside their task: 86% between a
+    task's own two outputs. They are lost between tasks: only 22% of
+    predictions land in the right task. The loss of retention is a failure
+    to compare across tasks.
+  - A map that carries old features into the current space cannot be the
+    repair. Its upper bound is images-free, which already has perfect
+    features in the current space and collapses (R 0.045): an encoder
+    trained only on the current pair stops separating the others. The
+    planned step 3(b) is dropped; a candidate built for it
+    (`experiment/v25/cand_b`, option `translate`) was not run.
+  - Rehearsal with gradient into the encoder reaches R 0.461. The gain
+    comes from training the representation on all classes, which features
+    replayed after the encoder cannot do.
+- Consequence for the plan. Two questions decide the next reference: how
+  much the held encoder's features could support under a better output
+  stage, and whether such a stage can be trained by gradient steps on
+  generated features. Second round submitted (task `…-diag4-d9ff4cc0`,
+  eight runs):
+  - a probe at the end of each run fits closed-form classifiers (nearest
+    class mean, linear discriminants with a shared covariance, ridge) on
+    stored images of every class, as an upper bound on what the features
+    support. It uses statistics no learner may keep and is analysis only;
+  - a trained shared projection in front of the cosine output rows
+    (option `project`, linear or with one hidden layer), with generated
+    features (allowed) and with stored images (upper bound).
+- `solution/experiments/diagnose.py` updated with `--module` and the probe.

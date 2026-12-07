@@ -9,6 +9,7 @@ are upper bounds for analysis and never part of the learner.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import random
 import sys
@@ -87,7 +88,7 @@ def install(learner: Any, variant: str) -> None:
     """
     if variant == "generated":
         return
-    from plasticity_retention_learner.update import augment
+    augment = importlib.import_module(type(learner).__module__ + ".update").augment
 
     store = Store(learner.spec.n_outputs, 0)
     replay = learner.replay
@@ -124,6 +125,109 @@ def install(learner: Any, variant: str) -> None:
 
     replay.step = stored_step
     learner.observe = remembered_observe
+
+
+def watch(learner: Any) -> Store:
+    """Keep images of every class beside a learner, for the final probe only.
+
+    The learner never reads the store.
+
+    Args:
+        learner: Any learner.
+
+    Returns:
+        The store that fills as the learner observes.
+    """
+    store = Store(learner.spec.n_outputs, 1)
+    observe = learner.observe
+
+    def watched_observe(inputs: torch.Tensor, labels: torch.Tensor) -> None:
+        store.add(inputs, labels)
+        observe(inputs, labels)
+
+    learner.observe = watched_observe
+    return store
+
+
+@torch.no_grad()
+def ceiling(learner: Any, store: Store, stream: Stream, device: str) -> dict[str, Any]:
+    """Measure what closed-form classifiers reach on the final encoder's features.
+
+    These classifiers use class means and a covariance of stored images, which
+    a valid learner may not keep. They show how much the features could
+    support, whatever the trained output layer makes of them.
+
+    Args:
+        learner: A learner whose network has an `encoder`.
+        store: Images of every class, from watch().
+        stream: The stream that was taught.
+        device: Torch device of the learner.
+
+    Returns:
+        Accuracy among all outputs over every task's held-out images for the
+        nearest class mean, for linear discriminants with a shared covariance
+        at several shrinkages, and for ridge regression on class indicators.
+        Empty when the learner has no encoder attribute.
+    """
+    encoder = getattr(getattr(learner, "network", None), "encoder", None)
+    if encoder is None or store.table is None:
+        return {}
+
+    def encode(images: torch.Tensor) -> torch.Tensor:
+        parts = []
+        for part in images.split(500):
+            with learner.precision():
+                parts.append(
+                    encoder(part.contiguous(memory_format=torch.channels_last))
+                )
+        return torch.cat(parts).double()
+
+    classes = [c for c, count in enumerate(store.counts) if count]
+    train = torch.cat(
+        [encode(store.table[c, : min(store.counts[c], PER_CLASS)]) for c in classes]
+    )
+    train_labels = torch.cat(
+        [
+            torch.full((min(store.counts[c], PER_CLASS),), c, device=device)
+            for c in classes
+        ]
+    )
+    held = [stream.test_set(index) for index in range(stream.config.n_tasks)]
+    test = encode(torch.cat([inputs for inputs, _ in held]).to(device))
+    test_labels = torch.cat([labels for _, labels in held]).to(device)
+    n_classes = learner.spec.n_outputs
+    one_hot = torch.nn.functional.one_hot(train_labels, n_classes).double()
+    counts = one_hot.sum(0).clamp_min(1)
+    means = (one_hot.T @ train) / counts[:, None]
+    present = one_hot.sum(0) > 0
+
+    def accuracy(scores: torch.Tensor) -> float:
+        scores = scores.masked_fill(~present, -float("inf"))
+        return float((scores.argmax(1) == test_labels).double().mean())
+
+    unit_means = torch.nn.functional.normalize(means, dim=1)
+    result: dict[str, Any] = {
+        "nearest_mean": accuracy(test @ unit_means.T),
+        "discriminant": {},
+        "ridge": {},
+    }
+    centred = train - means[train_labels]
+    within = centred.T @ centred / max(1, len(train) - len(classes))
+    eye = torch.eye(within.shape[0], device=device, dtype=torch.float64)
+    scale = within.diagonal().mean()
+    for shrink in (0.001, 0.01, 0.1, 1.0):
+        weights = torch.linalg.solve(within + shrink * scale * eye, means.T)
+        offsets = 0.5 * (means * weights.T).sum(1)
+        result["discriminant"][str(shrink)] = accuracy(test @ weights - offsets)
+    mean = train.mean(0)
+    gram = (train - mean).T @ (train - mean) / len(train)
+    cross = (train - mean).T @ (one_hot - one_hot.mean(0)) / len(train)
+    for penalty in (0.0001, 0.001, 0.01):
+        weights = torch.linalg.solve(
+            gram + penalty * gram.diagonal().mean() * eye, cross
+        )
+        result["ridge"][str(penalty)] = accuracy((test - mean) @ weights)
+    return result
 
 
 @torch.no_grad()
@@ -183,6 +287,7 @@ def audit(learner: Any, stream: Stream, newest: int, device: str) -> dict[str, A
 def main() -> None:
     """Run one variant over the example stream and write its audits."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--module", default="plasticity_retention_learner")
     parser.add_argument("--variant", choices=VARIANTS, default="generated")
     parser.add_argument("--settings", type=json.loads, default={})
     parser.add_argument("--tasks", type=int)
@@ -195,7 +300,7 @@ def main() -> None:
     args = parser.parse_args()
     sys.path[:0] = [str(ROOT), str(RESOURCES)]
     torch.set_num_threads(1)
-    from plasticity_retention_learner import Learner
+    learner_class = importlib.import_module(args.module).Learner
 
     stream_args = json.loads((RESOURCES / "streams.json").read_text())[0]
     for name in ("class_pattern", "conv_channels", "hidden_sizes"):
@@ -210,10 +315,11 @@ def main() -> None:
             stream_args[name] = value
     dataset = load_dataset(RESOURCES / "datasets/cifar100.npz")
     stream = build_stream(StreamConfig(**stream_args), dataset)
-    learner = Learner(
+    learner = learner_class(
         spec_for(stream, args.device), args.learner_seed, config=args.settings
     )
     install(learner, args.variant)
+    store = watch(learner)
     ends = {
         stream.batches_until_task_ends(index): index
         for index in range(stream.config.n_tasks)
@@ -226,7 +332,12 @@ def main() -> None:
         if count in ends:
             audits.append(audit(learner, stream, ends[count], args.device))
             audits[-1]["seconds"] = time.perf_counter() - started
+            last = ends[count] + 1 == stream.config.n_tasks
             result = {
+                "ceiling": ceiling(learner, store, stream, args.device) if last else {},
+                "own_all": sum(e["all"] for e in audits[-1]["per_task"])
+                / len(audits[-1]["per_task"]),
+                "module": args.module,
                 "variant": args.variant,
                 "settings": args.settings,
                 "stream": stream_args,
@@ -236,6 +347,8 @@ def main() -> None:
             args.output.write_text(json.dumps(result, indent=1) + "\n")
             summary = {k: v for k, v in audits[-1].items() if k != "per_task"}
             print(json.dumps(summary), flush=True)
+            if last:
+                print(json.dumps(result["ceiling"]), result["own_all"], flush=True)
 
 
 if __name__ == "__main__":
