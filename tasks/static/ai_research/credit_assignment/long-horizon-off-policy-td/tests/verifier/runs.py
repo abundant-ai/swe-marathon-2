@@ -91,6 +91,7 @@ class CaseRun:
         max_value_ratio: Largest ``max |Q| / scale`` seen at checkpoints.
         final_q: Values on the feature map at the end, for determinism checks.
         checkpoint_q: Values on the feature map at every checkpoint, when kept.
+        initial_q: Values on the feature map before the first update, when checkpoints are kept.
         linear_gap: Largest relative mismatch between ``q_values`` and
             ``Φθ`` for θ recovered from unit probes, on the feature map and on
             random feature combinations, when probed.
@@ -111,6 +112,7 @@ class CaseRun:
     max_value_ratio: float
     final_q: np.ndarray | None = None
     checkpoint_q: tuple[np.ndarray, ...] = ()
+    initial_q: np.ndarray | None = None
     linear_gap: float | None = None
     purity_gap: float | None = None
     returns: tuple[float, float] | None = None
@@ -342,7 +344,8 @@ def learner_code(context: VerificationContext) -> Path:
                 if data is not None:
                     link.write_bytes(data)
             for path in sorted(root.rglob("*"), reverse=True):
-                path.chmod(0o755 if path.is_dir() else 0o644)
+                executable = path.is_dir() or path.stat().st_mode & 0o111
+                path.chmod(0o755 if executable else 0o644)  # read-only to the learner; execute bits kept
             root.chmod(0o755)
             atexit.register(shutil.rmtree, holder, True)
             _CODE[context.app] = root
@@ -556,6 +559,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     recorded: list[tuple[Any, Any, Any]] = []
     diverged, failure, slowest, max_ratio, peak = False, None, 0.0, 0.0, 0
     final_q, lin_gap, pure_gap, pure_problem = None, None, None, None
+    initial_q = None
     scratch = _scratch(context)
     try:
         with _core() as cpu, _sandbox_user(context) as user, remote_learner(context, scratch, cpu, user) as remote:
@@ -572,6 +576,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                         pure_problem = "q_values changed the learner's state before the first update"
                 else:
                     q = remote.q_all((S, A), call_seconds)
+                initial_q = q.copy() if keep_checkpoints else None
                 diverged = divergent(q, scale, updated=False)
                 steps_done, batches = 0, 0
                 extra_watch = {1, int(np.random.default_rng([seed, 7]).integers(2, 41))}
@@ -649,7 +654,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                    f"{min(below):.2e}), so they are not a linear function of the features")
     return CaseRun(case=case.id, seed=seed, steps=np.asarray(steps_out), metric=np.asarray(metric_out, float),
                    diverged=diverged, failure=failure, slowest_ms_per_kstep=slowest,
-                   max_value_ratio=max_ratio, final_q=final_q, checkpoint_q=tuple(kept), linear_gap=lin_gap,
+                   max_value_ratio=max_ratio, final_q=final_q, checkpoint_q=tuple(kept), initial_q=initial_q, linear_gap=lin_gap,
                    purity_gap=pure_gap, returns=returns, peak_rss=peak,
                    inputs=tuple(recorded))
 

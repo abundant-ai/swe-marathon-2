@@ -162,6 +162,60 @@ def test_probe_records_passing_tests_that_call_make_learner(tmp_path: Path, monk
     assert learner_calls(out) == ["td_learner/test_a.py::test_calls"]
 
 
+def test_probe_sees_a_factory_bound_by_a_conftest_fixture(tmp_path: Path) -> None:
+    import subprocess
+    pkg = tmp_path / "td_learner"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("def make_learner(spec, mode):\n    return object()\n")
+    (pkg / "conftest.py").write_text(
+        "import pytest\nfrom td_learner import make_learner as factory\n"
+        "@pytest.fixture\ndef build():\n    return factory\n")
+    (pkg / "test_b.py").write_text("def test_fixture(build):\n    assert build(None, 'evaluation') is not None\n")
+    out = tmp_path / "probe.json"
+    probe = ROOT / "tests" / "verifier"
+    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
+               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
+    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
+                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
+                   capture_output=True)
+    from verifier.runs import learner_calls
+    assert learner_calls(out) == ["td_learner/test_b.py::test_fixture"]
+
+
+def test_figure_check_ignores_commented_code_and_empty_images(tmp_path: Path) -> None:
+    from verifier.runner import linked_figure_present
+    (tmp_path / "report" / "figures").mkdir(parents=True)
+    (tmp_path / "report" / "figures" / "empty.svg").write_bytes(b"")
+    (tmp_path / "report" / "figures" / "real.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    paper = tmp_path / "report" / "paper.md"
+    paper.write_text("![a](figures/empty.svg)\n<!-- ![b](figures/real.svg) -->\n```\n![c](figures/real.svg)\n```\n")
+    assert not linked_figure_present(tmp_path)
+    paper.write_text(paper.read_text() + "![d](figures/real.svg)\n")
+    assert linked_figure_present(tmp_path)
+
+
+def test_readme_names_files_with_path_prefixes() -> None:
+    from verifier.judging.evidence import _mentions
+    for command in ("run.py settings.custom", "run.py ./settings.custom", "run.py /app/experiments/settings.custom"):
+        assert _mentions(command, "settings.custom")
+    assert not _mentions("run.py other/settings.custom", "settings.custom")
+
+
+def test_snapshot_uses_default_protocol_and_times_only_pickling() -> None:
+    import pickle
+
+    from verifier.worker import state_digest
+
+    class Protocol4Only:
+        def __reduce_ex__(self, protocol):
+            if protocol > pickle.DEFAULT_PROTOCOL:
+                raise ValueError("unsupported protocol")
+            return (dict, ())  # rebuilt as a builtin, so the local class need not be importable
+
+    digest, seconds = state_digest(Protocol4Only())
+    assert digest is not None and 0.0 <= seconds < 5.0
+
+
 def test_a_divergent_live_reference_never_loosens_stability(monkeypatch) -> None:
     import math
 

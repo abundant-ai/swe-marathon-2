@@ -38,11 +38,15 @@ def run_checks(context: VerificationContext, checks: Sequence[RegisteredCheck]) 
     gate = all(r.status == "passed" for r, c in zip(results, checks, strict=True) if c.mandatory)
     components = {r.requirement: float(r.metrics.get("score", 0.0)) for r in results if r.requirement in
                   context.scoring.weights}
-    reward = combine(components, gate, context.scoring)
-    # The reward keeps partial credit for earlier priorities; a pass also needs the written work.
     written = {name: document_present(context.app, relative, cap) for name, relative, cap in WRITTEN}
     written["experiment_code"] = experiment_code_present(context.app)
     written["linked_figure"] = linked_figure_present(context.app)
+    if not written["experiment_code"] and "report" in components:
+        components["report"] = 0.0  # the experiments must include a Python script to earn report credit
+    reward = combine(components, gate, context.scoring)
+    # The reward keeps partial credit for earlier priorities; a pass also needs the written work,
+    # and a theory assessment that did not fail (judges may be disabled in a local run).
+    written["proofs"] = all(r.status != "failed" for r in results if r.requirement == "theory")
     return VerificationResult(passed=gate and all(written.values()), checks=results,
                               metrics={**components, "reward": reward,
                                        **{f"{name}_present": float(ok) for name, ok in written.items()}})
@@ -104,7 +108,7 @@ def linked_figure_present(app: Path) -> bool:
     if paper is None:
         return False
     figures = (app / "report" / "figures").resolve()
-    for raw in image_targets(paper.text):
+    for raw in image_targets(displayed(paper.text)):
         target = unquote(raw.split("#")[0].split("?")[0])
         if not target.lower().endswith(IMAGE_SUFFIXES) or "://" in target:
             continue
@@ -113,9 +117,21 @@ def linked_figure_present(app: Path) -> bool:
             inside = path.resolve().is_relative_to(figures)
         except OSError:
             continue
-        if inside and _regular(path, app):
+        if inside and _regular(path, app) and path.stat().st_size > 0:
             return True
     return False
+
+
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.S | re.M)
+CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+
+
+def displayed(text: str) -> str:
+    """``text`` without HTML comments, fenced code blocks, and code spans, where image markup is not shown."""
+    for pattern in (HTML_COMMENT, FENCE, CODE_SPAN):
+        text = pattern.sub(" ", text)
+    return text
 
 
 def document_present(app, relative: str, cap: int) -> bool:

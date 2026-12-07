@@ -29,6 +29,10 @@ def repeat_problem(first, second) -> str | None:
         return None
     if first.diverged != second.diverged or len(first.checkpoint_q) != len(second.checkpoint_q):
         return "repeated run diverged differently"
+    a, b = first.initial_q, second.initial_q
+    if (a is None) != (b is None) or (a is not None and (a.shape != b.shape or not np.allclose(
+            a, b, rtol=DETERMINISM_RTOL, atol=DETERMINISM_RTOL))):
+        return "repeated run gave different values before the first update"
     for i, (a, b) in enumerate(zip(first.checkpoint_q, second.checkpoint_q, strict=True)):
         if a.shape != b.shape or not np.allclose(a, b, rtol=DETERMINISM_RTOL, atol=DETERMINISM_RTOL):
             return f"repeated run gave different values at checkpoint {i + 1}"

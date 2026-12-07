@@ -1,6 +1,6 @@
 """Pytest plugin the unit-test run loads: which passing tests called ``td_learner.make_learner``.
 
-It wraps the factory before test modules are imported, counts calls during
+It wraps the factory when it is imported, before any conftest or test module, counts calls during
 each test's setup and call phases, and writes the node ids of passing tests
 that made at least one call to the JSON file named by ``LEARNER_PROBE_OUT``.
 """
@@ -19,7 +19,10 @@ _exercised: set[str] = set()
 _status = {"wrapped": False}
 
 
-def pytest_configure(config: pytest.Config) -> None:
+def _wrap() -> None:
+    """Replace ``td_learner.make_learner`` with a counting wrapper, once."""
+    if _status["wrapped"]:
+        return
     try:
         import td_learner
     except Exception:  # an import failure shows up in the tests themselves
@@ -35,6 +38,16 @@ def pytest_configure(config: pytest.Config) -> None:
 
     td_learner.make_learner = counted
     _status["wrapped"] = True
+
+
+# Wrap when the plugin is imported, before pytest loads any conftest, so that a conftest or fixture
+# that binds ``make_learner`` at import time binds the wrapper. Retry at configure time in case
+# the package could not be imported yet.
+_wrap()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    _wrap()
 
 
 @pytest.hookimpl(hookwrapper=True)

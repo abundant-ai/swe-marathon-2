@@ -1650,3 +1650,45 @@ recorded; a test that only mentions it and a failing test that calls it are not.
   oracle 88, nop 89, and Oddish's QA trial 87. GPT-6.2 Sol (codex, maximum effort) is trial 90.
   The Claude Opus 5 (claude-code) submission returned success, but no trial for it was listed
   a minute later; I am checking on it.
+
+### 2026-12-07 — version 12 results
+
+| Trial | Run | Reward |
+| --- | --- | --- |
+| 88 | oracle | 0.861: stability 16/16, tabular 0.579, accuracy 0.635 (21/24 cases), control 0.977, theory 1.0, report 0.938, formal 3/3 |
+| 89 | nop | 0 |
+| 87, 90 | Oddish QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | 1.0 means the report is complete, not a solve |
+| 91, 92 | DeepSeek v4.1 Flash difficulty probes | running at the time of writing |
+
+- I first read trial 90's 1.0 as a GPT-6.2 Sol solve. Its pull shows the QA audit steps
+  (`pod_spec`, `pod_sec_pkg`, `pod_ref_setup`, `recheck`) and a `report_complete` reward key, so
+  it is Oddish's own QA run on that model.
+- None of the model trials I appended to version 12 were created: GPT-6.2 Sol twice and Claude
+  Opus 5 once. Each `oddish run --task … -a … -m …` call returned success and `trials_count: 1`,
+  but version 12 still lists only trials 87–92. On version 11 the same command created trials 81
+  and 82. Decision: stop resubmitting, and put the model agents in the version 13 run's config,
+  the way version 10 created trial 70.
+
+### 2026-12-07 — version 12 QA triage
+
+Oddish's QA report (trial 90) has 17 findings, F1–F18 with no F7.
+
+| # | Finding | Decision |
+| --- | --- | --- |
+| F1 | UTF-16 experiment text is dropped from the report evidence | Disclosed: text files are read as UTF-8 with undecodable bytes replaced; a NUL byte in the first 8 KiB lists the file by name and size only |
+| F2 | The probe misses a factory bound by a conftest at import time | Fixed: the plugin wraps `make_learner` when it is imported, before pytest loads any conftest; regression test added |
+| F3 | Report credit without the required Python script | Fixed: report credit is 0 without a non-empty Python script under `/app/experiments` |
+| F4 | Replay never compares values before the first update | Fixed: the contract repeat also compares the initial values |
+| F5 | No accuracy case near 30,000 one-hot pairs | Fixed: new case `accuracy-t3-a3-sparse_random-one_hot`, 5,000 states × 6 actions, 400,000 steps, appended from its own generator so earlier cases are unchanged |
+| F6 | Seed-dependent settings keep empirical credit | Kept. `EnvSpec.seed` is the run seed and names no instance, and the graded seeds are unknown, so tuning on it cannot target a case. A different-seed rerun cannot detect it either, because a fixed configuration with seeded initialization also changes with the seed. The theory judge still rates it |
+| F8 | The 60 s pickling limit also counts hashing and the reply | Fixed: the worker times only `pickle.dumps`; the reply has its own watchdog of twice the limit plus 30 s |
+| F9 | The oracle misses the 1% tabular tail on two instances | Kept: the oracle's paper reports both misses, and tabular credit is partial by design |
+| F10 | `/tmp` is not writable for unit tests | Disclosed: `/tmp` is not writable; `TMPDIR` names a private directory, which `tempfile` and `tmp_path` use by default |
+| F11 | Staging strips execute bits from learner helpers | Fixed: files that were executable stay 0755; others 0644 |
+| F12 | A commented-out or empty figure passes the figure check | Fixed: HTML comments, fenced code and code spans are removed before matching, and the image must be non-empty; regression test added |
+| F13 | README names with `./` or `/app/experiments/` are not matched | Fixed: those prefixes and `experiments/` are accepted; regression test added |
+| F14 | `passed` can be true when the theory assessment failed | Fixed: `passed` also needs a theory check that did not fail |
+| F15 | The probe's report is written under the learner's identity | Kept. The tests' own code runs in the same process as any in-process probe, so no probe there is tamper-proof. A forged report is deliberate and visible in the source the judges read, and the numerical contract checks the learner directly |
+| F16 | The formal README explains an internal grading step | Fixed: rewritten as a plain requirement (a file importing `Claims` and printing each claim's axioms must elaborate within 10 minutes and 12 GiB), with the local check kept |
+| F17 | The oracle's `PROGRESS.md` includes its repair history | Fixed: rewritten as hypotheses, results and decisions, with no debugging chronology |
+| F18 | Snapshots force pickle protocol 5; the default is 4 | Fixed: the default protocol, and the instruction says so; regression test added |

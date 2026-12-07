@@ -142,6 +142,7 @@ class RemoteLearner:
         self.last_seconds = 0.0
         self.last_ticks = 0
         self.last_digest: str | None = None
+        self.last_pickle_seconds = 0.0
 
     def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> dict[str, np.ndarray]:
         """Send one request and wait for its reply within ``seconds``."""
@@ -178,6 +179,8 @@ class RemoteLearner:
         self.last_ticks = max(cpu_after - cpu_before, 0)  # integer ticks: no float rounding at the limit
         self.last_seconds = self.last_ticks / TICKS
         self.last_digest = header.get("digest")
+        pickle_seconds = header.get("pickle_seconds", 0.0)
+        self.last_pickle_seconds = float(pickle_seconds) if isinstance(pickle_seconds, (int, float)) else 0.0
         return reply
 
     def _write_all(self, data: bytes) -> None:
@@ -221,8 +224,16 @@ class RemoteLearner:
         return self.last_seconds
 
     def snapshot(self, seconds: float) -> str | None:
-        """Digest of the pickled learner state, or ``None`` if the learner cannot be pickled."""
-        self._call({"op": "snapshot"}, {}, seconds)
+        """Digest of the pickled learner state, or ``None`` if the learner cannot be pickled.
+
+        ``seconds`` bounds the ``pickle.dumps`` call alone, as the worker times it.
+        Hashing and the reply get their own watchdog of twice that plus 30 seconds.
+        """
+        self._call({"op": "snapshot"}, {}, 2 * seconds + 30.0)
+        if self.last_pickle_seconds >= seconds:
+            self.close()
+            raise CandidateFailure(f"pickling the learner took {self.last_pickle_seconds:.1f} s, "
+                                   f"above the {seconds:.0f} s limit")
         return self.last_digest
 
     def q_all(self, shape: tuple[int, int], seconds: float) -> np.ndarray:

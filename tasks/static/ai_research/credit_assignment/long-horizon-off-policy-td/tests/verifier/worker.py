@@ -26,6 +26,7 @@ import hashlib
 import pickle
 import struct
 import sys
+import time
 import traceback
 
 import numpy as np
@@ -83,12 +84,19 @@ def checked_q(q: object) -> np.ndarray:
     return q.astype(np.float64, copy=False)
 
 
-def state_digest(learner: object) -> str | None:
-    """SHA-256 of the pickled learner, or ``None`` if it cannot be pickled."""
+def state_digest(learner: object) -> tuple[str | None, float]:
+    """SHA-256 of the learner pickled with the default protocol, and the seconds ``pickle.dumps`` took.
+
+    The digest is ``None`` if the learner cannot be pickled. Only the
+    ``pickle.dumps`` call is timed; hashing and the reply are not.
+    """
+    start = time.perf_counter()
     try:
-        return hashlib.sha256(pickle.dumps(learner, protocol=5)).hexdigest()
+        data = pickle.dumps(learner)
     except Exception:  # noqa: BLE001 - any learner that cannot be pickled
-        return None
+        return None, time.perf_counter() - start
+    elapsed = time.perf_counter() - start
+    return hashlib.sha256(data).hexdigest(), elapsed
 
 
 def main() -> int:
@@ -138,7 +146,8 @@ def main() -> int:
                 q = learner.q_values(arrays["feature_index"], arrays["feature_value"])
                 write_message(writer, {"ok": True}, {"q": checked_q(q)})
             elif op == "snapshot":
-                write_message(writer, {"ok": True, "digest": state_digest(learner)}, {})
+                digest, seconds = state_digest(learner)
+                write_message(writer, {"ok": True, "digest": digest, "pickle_seconds": seconds}, {})
             else:
                 write_message(writer, {"ok": False, "error": "unknown request"}, {})
         except BaseException:  # report the learner's failure and keep serving

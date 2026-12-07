@@ -137,8 +137,13 @@ def _is_text(path: Path) -> bool:
 
 
 def _mentions(text: str, name: str) -> bool:
-    """Whether ``text`` names ``name`` as a whole word or path, not as part of a longer word."""
-    return re.search(rf"(?<![\w.\-/]){re.escape(name)}(?![\w\-])", text) is not None
+    """Whether ``text`` names ``name`` as a whole word or path, not as part of a longer word.
+
+    ``name`` is relative to the experiments directory; it may be written with a
+    leading ``./``, ``experiments/``, or ``/app/experiments/``.
+    """
+    prefix = r"(?:\./|(?:/app/)?experiments/)?"
+    return re.search(rf"(?<![\w.\-/]){prefix}{re.escape(name)}(?![\w\-])", text) is not None
 
 
 def normalize(text: str) -> str:

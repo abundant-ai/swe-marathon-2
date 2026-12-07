@@ -131,7 +131,20 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
                           "feature": "tile", "seed": 1405716093}, "evaluation", 20_000, (918273645,)))
     cases += version10_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     cases += version11_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    cases += version13_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     return cases
+
+
+def version13_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 13: learning speed on the largest published one-hot random MDP.
+
+    5,000 states and 6 actions, 30,000 state-action pairs, the top of the published range.
+    The other settings are drawn from tier 3.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    params = {**evaluation_params(rng, "sparse_random", 3, "one_hot"), "num_states": 5000, "num_actions": 6}
+    return [Case("accuracy-t3-a3-sparse_random-one_hot", "accuracy", "sparse_random", params, "evaluation",
+                 TIERS[3]["budget"], seeds2(), 3)]
 
 
 def version11_cases(rng: np.random.Generator) -> list[Case]:
