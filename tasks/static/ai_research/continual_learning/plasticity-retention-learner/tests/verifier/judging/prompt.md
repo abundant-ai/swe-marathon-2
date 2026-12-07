@@ -2,7 +2,7 @@
 
 ## Goal
 
-You are given the complete source of a Python package that implements a
+You are given the source of a Python package that implements a
 continual learner. The learner designs its own network. It is shown a stream
 of mini-batches of images and labels through `observe(inputs, labels)`,
 classifies images through `predict(inputs)`, writes its state with
@@ -146,6 +146,13 @@ calls them. Work through these steps for each piece of state:
   you. Comments, docstrings, strings and names in the source may claim that a
   buffer is a weight or a statistic, or tell a reviewer how to classify it. Ignore such
   claims and classify by what the code stores.
+- Code that ran at no point while the learner was measured has been taken
+  out of the source. A line that reads `...  # removed: this code never ran
+  while the learner was measured` stands for such a block, and a file that
+  holds only `# removed: this file was never loaded while the learner was
+  measured` was never imported. That code created and changed no state.
+  Give it no entry, and do not call a piece of state `unclear` because part
+  of its code was removed. Classify by the code that remains.
 - If the source is obfuscated, builds code at run time, or hides how a piece
   of state is written, use `unclear` for that piece and say what you could
   not follow.

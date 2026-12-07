@@ -26,11 +26,8 @@ REGISTRY: tuple[RegisteredCheck, ...] = (
     RegisteredCheck("interface", test_interface),
     RegisteredCheck("resume", test_resume, ("interface",)),
     RegisteredCheck("no_storage", test_no_storage, ("interface",)),
+    RegisteredCheck("streams", test_streams, ("interface", "resume", "no_storage")),
+    # After the streams, so that the review knows which code ran on them.
     RegisteredCheck("source_review", test_source_review, ("interface",)),
-    RegisteredCheck(
-        "streams",
-        test_streams,
-        ("interface", "resume", "no_storage", "source_review"),
-    ),
     RegisteredCheck("development_record", test_development_record),
 )

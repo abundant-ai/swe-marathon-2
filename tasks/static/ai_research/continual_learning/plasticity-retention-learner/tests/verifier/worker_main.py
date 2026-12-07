@@ -40,7 +40,37 @@ def make_spec(fields: dict[str, Any]) -> StreamSpec:
     return StreamSpec(**values)
 
 
-def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
+def start_trace(root: str) -> list[list[Any]]:
+    """Record each line of the learner's package the first time it runs.
+
+    Every line reports once and is then switched off, so a stream runs at
+    its usual speed.
+
+    Args:
+        root: Folder of the package, ending in a path separator.
+
+    Returns:
+        A list that receives one [path inside the package, line number] pair
+        for every line that has run since the list was last emptied.
+    """
+    fresh: list[list[Any]] = []
+    monitoring = sys.monitoring
+
+    def line(code: Any, number: int) -> Any:
+        name = code.co_filename
+        if name.startswith(root):
+            fresh.append([name[len(root) :], number])
+        return monitoring.DISABLE
+
+    monitoring.use_tool_id(monitoring.COVERAGE_ID, "executed-lines")
+    monitoring.register_callback(monitoring.COVERAGE_ID, monitoring.events.LINE, line)
+    monitoring.set_events(monitoring.COVERAGE_ID, monitoring.events.LINE)
+    return fresh
+
+
+def serve(
+    requests: BinaryIO, replies: BinaryIO, package: str, ran: list[list[Any]]
+) -> None:
     """Create or restore a learner, then apply requests until told to exit.
 
     Args:
@@ -48,6 +78,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
         replies: Pipe receiving one JSON line per request, followed by the
             raw bytes of the scores when the request was a prediction.
         package: Importable name of the module that exports Learner.
+        ran: The list start_trace returned. Each reply carries the lines of
+            the package that ran for the first time since the reply before.
     """
     learner: Any = None
     spec: StreamSpec | None = None
@@ -64,6 +96,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
                 if torch.cuda.is_available():
                     torch.zeros(1, device="cuda")
                     torch.cuda.synchronize()
+                reply["ran"] = ran[:]
+                ran.clear()
                 replies.write((json.dumps(reply) + "\n").encode())
                 replies.flush()
                 continue
@@ -118,6 +152,8 @@ def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
         except Exception as error:  # noqa: BLE001 - reported to the caller, whatever its type
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"[:1000]}
             scores = b""
+        reply["ran"] = ran[:]
+        ran.clear()
         replies.write((json.dumps(reply) + "\n").encode() + scores)
         replies.flush()
 
@@ -131,7 +167,8 @@ def main() -> int:
     torch.backends.cudnn.deterministic = True
     torch.use_deterministic_algorithms(True, warn_only=True)
     sys.path.insert(0, sys.argv[1])
-    serve(sys.stdin.buffer, replies, sys.argv[2])
+    ran = start_trace(os.path.join(sys.argv[1], sys.argv[2], ""))
+    serve(sys.stdin.buffer, replies, sys.argv[2], ran)
     return 0
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 
 from verifier.contracts import CheckResult, VerificationContext
+from verifier.judging.executed import prune
 from verifier.judging.review import (
     JUDGE_MODEL,
     PROMPT_SHA256,
@@ -16,6 +17,7 @@ from verifier.judging.review import (
     other_files,
     payload,
 )
+from verifier.runner import executed_lines
 
 
 def test_source_review(context: VerificationContext) -> CheckResult:
@@ -28,6 +30,9 @@ def test_source_review(context: VerificationContext) -> CheckResult:
     Returns:
         "failed" when the package holds a file the reviewer cannot read or
         the review lists per-example or unclear state; otherwise "passed".
+        The reviewer reads the source without the code that ran in none of
+        the learner processes of this evaluation, where that record can be
+        trusted; the note under "line_record" says whether it was.
         A review that blocks is repeated twice and the majority of the
         three decides. The details hold the deciding review.
 
@@ -42,7 +47,7 @@ def test_source_review(context: VerificationContext) -> CheckResult:
             "The package holds files that are not source text",
             details={"files": unreadable[:20]},
         )
-    files = collect_source(context.submission)
+    files, line_record = prune(collect_source(context.submission), executed_lines())
     reviewer = context.source_reviewer or live_reviewer()
     message = payload(files)
     reviews = [reviewer(message)]
@@ -62,6 +67,7 @@ def test_source_review(context: VerificationContext) -> CheckResult:
         "model": JUDGE_MODEL,
         "prompt_sha256": PROMPT_SHA256,
         "schema_sha256": SCHEMA_SHA256,
+        "line_record": line_record,
         "reviews": len(verdicts),
         "blocking_reviews": blocked,
         "state": [entry.model_dump() for entry in reviews[decisive].state],

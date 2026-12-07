@@ -74,6 +74,40 @@ TIME_ENFORCEMENT_FACTOR = 1.5
 DIVERGENCE_FLOOR = 0.02
 
 
+# Lines of the learner's package that have run in any worker of this
+# evaluation, by path inside the package.
+EXECUTED: dict[str, set[int]] = {}
+
+
+def note_executed(pairs: Any) -> None:
+    """Add the lines a worker reports as run for the first time.
+
+    Args:
+        pairs: [path inside the package, line number] pairs from a reply.
+            Anything of another form is ignored.
+    """
+    if not isinstance(pairs, list):
+        return
+    for pair in pairs:
+        if (
+            isinstance(pair, list)
+            and len(pair) == 2
+            and isinstance(pair[0], str)
+            and isinstance(pair[1], int)
+        ):
+            EXECUTED.setdefault(pair[0], set()).add(pair[1])
+
+
+def executed_lines() -> dict[str, frozenset[int]]:
+    """Return the lines of the package that have run so far, by file."""
+    return {name: frozenset(lines) for name, lines in EXECUTED.items()}
+
+
+def forget_executed() -> None:
+    """Forget the recorded lines, at the start of an evaluation."""
+    EXECUTED.clear()
+
+
 def enforced_seconds(spec: StreamSpec) -> float:
     """Return the learner time at which a stream is stopped.
 
@@ -378,6 +412,7 @@ class Worker:
             raise CandidateFailure(
                 "The learner process sent an unreadable reply"
             ) from error
+        note_executed(reply.pop("ran", None))
         if not reply.get("ok"):
             raise CandidateFailure(
                 f"{header['op']} failed: {reply.get('error', 'unknown')}"

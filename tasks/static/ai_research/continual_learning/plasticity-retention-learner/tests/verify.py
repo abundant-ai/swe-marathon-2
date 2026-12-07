@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import torch
 from verifier.contracts import CheckResult, VerificationContext, VerificationResult
 from verifier.registry import REGISTRY
+from verifier.runner import forget_executed
 from verifier.scoring import final_reward
 
 WORKER_USER = "learner"
@@ -76,6 +77,7 @@ def verify(context: VerificationContext) -> VerificationResult:
         must then publish no reward.
     """
     results: dict[str, CheckResult] = {}
+    forget_executed()
     for check in REGISTRY:
         blocked = [
             name for name in check.prerequisites if results[name].status != "passed"

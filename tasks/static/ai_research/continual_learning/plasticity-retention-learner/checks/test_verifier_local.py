@@ -102,7 +102,15 @@ KEEPS_IMAGES = (
         '        learner.kept = saved["kept"].cpu()\n',
     )
 )
+# Carries a store of batches that its shipped settings never switch on.
+UNUSED_STORE = ADAM.replace(
+    "        self.network.train()\n",
+    "        if KEEP_BATCHES:\n"
+    "            MEMORY.append((inputs.clone(), labels.clone()))\n"
+    "        self.network.train()\n",
+).replace("\nclass Learner", "\nKEEP_BATCHES = False\nMEMORY = []\n\n\nclass Learner")
 for changed in (
+    UNUSED_STORE,
     OVERSIZED,
     WIDER,
     SHORT_SCORES,
@@ -305,6 +313,46 @@ def test_a_review_that_finds_a_store_earns_zero(tmp_path: Path) -> None:
     assert review["status"] == "failed"
     assert review["details"]["blocking"] == [["self.kept", "per_example"]]
     assert result["metrics"]["gate"] == 0.0
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_the_review_reads_only_code_that_ran(tmp_path: Path) -> None:
+    """A branch the measured learner never took does not reach the reviewer.
+
+    The streams run before the review, so the reviewer's input is the source
+    without the store that the shipped settings leave off, and without a
+    helper module that nothing imports.
+    """
+    seen: list[str] = []
+
+    def reviewer(message: str) -> StorageReview:
+        seen.append(message)
+        return no_state_found(message)
+
+    context = make_context(tmp_path, UNUSED_STORE, with_dataset=True, reviewer=reviewer)
+    (context.submission / "archive.py").write_text("COPIES = {}\n")
+    result = report(context)
+    review = result["by_requirement"]["source_review"]
+    assert review["status"] == "passed"
+    assert review["details"]["line_record"]["applied"] is True
+    assert review["details"]["line_record"]["removed_lines"] >= 1
+    assert "MEMORY.append" not in seen[0] and "COPIES" not in seen[0]
+    assert "if KEEP_BATCHES:" in seen[0] and "never ran" in seen[0]
+    names = [check["requirement"] for check in result["checks"]]
+    assert names.index("streams") < names.index("source_review")
+    assert result["metrics"]["gate"] == 1.0
+
+
+def test_a_blocked_learner_is_still_measured(tmp_path: Path) -> None:
+    """The streams of a learner the review blocks are run and reported; it earns 0."""
+    context = make_context(tmp_path, ADAM, with_dataset=True, reviewer=finds_a_store)
+    result = report(context)
+    stream = result["by_requirement"]["streams"]["details"]["streams"][
+        "private-permuted"
+    ]
+    assert stream["failure"] is None and stream["raw_plasticity"] > 0
+    assert result["by_requirement"]["source_review"]["status"] == "failed"
+    assert result["metrics"]["accuracy"] > 0 and result["metrics"]["raw_score"] == 0
     assert result["reward_file"] == {"reward": 0.0}
 
 

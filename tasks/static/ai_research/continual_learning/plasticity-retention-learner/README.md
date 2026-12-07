@@ -3549,3 +3549,64 @@ Version 21, in progress: constrain the part that gains most.
   challenges and plan for the next round as "Goal of the next round
   (version 25)" near the top of this file. No code or task file changed.
 - The two 12-hour runs (112 and 113) were running at 20:59 UTC.
+
+### 2026-12-07 (hundred-and-fifth entry)
+
+Work on the version 25 goal began, on the author's instruction to proceed
+without waiting.
+
+- Step 2 (diagnosis). `solution/experiments/diagnose.py` audits a learner
+  every five tasks on the held-out images of every task seen: accuracy
+  among all outputs, between the task's own two outputs, with the newest
+  task's outputs removed, and the share of predictions that land in the
+  right task and in the newest task. Three variants swap generated replay
+  for material a valid learner may not keep, as upper bounds: stored
+  feature vectors (a perfect generator in the old feature space), stored
+  images encoded by the current encoder without gradient (a perfect
+  generator in the current space), and stored images with gradient
+  (rehearsal). Smoke-tested on the CPU. Submitted as one oracle trial with
+  six runs side by side on the GPU (task `…-diag1-506551c2`, 22:00 UTC):
+  generated/held, generated/free, features/held, images/held, images/free,
+  rehearsal/free, where "held" is the shipped drift penalty and "free" is
+  none.
+- Step 4 (measurement), first item: the review now reads only code that
+  ran.
+  - `tests/verifier/worker_main.py` records every line of the package the
+    first time it runs (`sys.monitoring`, each line reports once and is
+    then switched off; measured cost about 0.25 s per process and nothing
+    per step) and sends the new lines with each reply.
+    `tests/verifier/runner.py` collects them over all learner processes of
+    an evaluation.
+  - `tests/verifier/judging/executed.py` replaces every block in which no
+    line ran by one note, and a file that was never loaded by another.
+    Module and class top levels always stay. Nothing is removed when the
+    entry file has no record or when the source uses code the record does
+    not follow (other processes, `torch.compile`, `torch.jit`, `exec`,
+    `importlib` and similar); the package is then reviewed whole, as
+    before. A learner's own text that imitates the note is reworded.
+  - The streams now run before the review (`registry.py`), so the record
+    covers the hidden streams. A learner the review blocks is still
+    measured and its stream results are in the report; its reward is 0 as
+    before. This costs GPU time for blocked learners and ends the manual
+    regrades "with the review set aside".
+  - `prompt.md` explains the note. The opening no longer says "complete
+    source".
+  - Tests: `checks/test_executed.py` (8 cases) and two end-to-end cases in
+    `checks/test_verifier_local.py`.
+  - On trial 107's package (blocked for an archive its settings leave
+    off) the record removes 416 lines: `DecoderArchive.__init__` and every
+    other method body of the archive never ran.
+- Step 4, calibration set: 45 cases (was 31), 28 blocked and 17 allowed
+  (was 23 and 8). New: the packages of trials 100 (blocked), 103 and 108
+  (allowed), 107 as traced (allowed) and 107 with its archive switched on
+  (blocked), the current reference (allowed), and eight built cases: a
+  trained map between score spaces, predictions from a running average of
+  the weights, a trained output bias, distillation on noise images, a
+  traced unused store (all allowed); per-task gains, a column added per
+  task, and score offsets averaged from outputs (all blocked).
+  `scripts/trace_package.py` builds a traced case. Calibration submitted
+  with three readings per case (`…-judge-calibration`, version 7, 22:30
+  UTC).
+- Dropped from step 4: a deterministic check that the saved state does not
+  grow. A network that grows for all classes at once is allowed by the
+  rules and would be failed by it.
