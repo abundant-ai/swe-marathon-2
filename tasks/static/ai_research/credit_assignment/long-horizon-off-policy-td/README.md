@@ -1911,3 +1911,31 @@ A second reviewer agent read commit `c3bc3fea` cold and measured its edge cases.
 - **Kept.** Work in the `episodes` and `snapshot` requests, and between calls, is not charged
   to a batch. Charging snapshots would bill a learner for the verifier's own pickling. The
   formal-pass test only checks the constant. Each of these is small and bounded.
+
+### 2026-12-07 — coding agent runtime
+
+Agent and verifier times for every coding-agent trial so far, from the `agent_execution` and
+`verifier` timestamps in each trial's `result.json`. "Total" also includes environment setup.
+The agent limit is 12 hours (`timeout_sec = 43200`) and the verifier limit is 6 hours.
+
+| Trial | Version | Harness | Model | Agent | Verifier | Total | Reward |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 50 | 8 | mini-swe-agent | DeepSeek v4.1 Flash | 123.4 min | 31.6 min | 158.8 min | 0.273 |
+| 51 | 8 | codex (max effort) | GPT-6.2 Sol | 51.3 min | 21.0 min | 76.8 min | 0.741 |
+| 70 | 10 | codex (max effort) | GPT-6.2 Sol | 27.2 min | 25.9 min | 57.5 min | 0.824 |
+| 71 | 10 | claude-code | Claude Opus 5 | 13.5 min | 3.9 min | 22.3 min | 0 (API error) |
+| 91 | 12 | mini-swe-agent | DeepSeek v4.1 Flash (Morph) | 20.2 min | 18.0 min | 46.2 min | 0.303 |
+| 92 | 12 | mini-swe-agent | DeepSeek v4.1 Flash (Morph) | 20.5 min | 15.5 min | 43.4 min | 0.285 |
+| 98 | 13 | codex (max effort) | GPT-6.2 Sol | 30.0 min | 22.7 min | 57.3 min | 0.851 |
+| 99 | 13 | claude-code | Claude Opus 5 | 69.0 min | 3.4 min | 77.9 min | 0 (stream idle timeout) |
+
+- No agent came close to the 12-hour limit. The longest was trial 50 at 2.1 hours, about
+  17% of it. The agents stop on their own, so a time limit is not what holds their rewards
+  back.
+- GPT-6.2 Sol's agent time fell from 51 minutes on version 8 to 27–30 minutes on versions
+  10 and 13, while its reward rose. A longer run was not a better one.
+- Both Opus 5 runs ended in infrastructure errors. Their verifier times are short only because
+  the learner was missing or incomplete. Version 14 raises the harness stream and API timeouts
+  to 30 minutes.
+- For comparison, the oracle's verifier time on version 13 (trial 96) was 25.5 minutes.
+- Every later results entry records the agent, verifier and total time of each trial.
