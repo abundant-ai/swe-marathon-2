@@ -3329,3 +3329,11 @@ Version 21, in progress: constrain the part that gains most.
 - Best validated learner under version 23 rules stays the reference in
   `solution/` (0.372); trial 103 does not replace it.
 - Results page updated.
+
+### 2026-12-07 (ninety-sixth entry)
+
+- One agent run per version is thin evidence. Two more runs on version 23
+  were started at 04:02 UTC: deepseek (trial 107, running, 6-hour limit)
+  and a second codex run (trial 108, queued). The first request created
+  only the deepseek trial, because one codex trial already exists on this
+  version; a second request with `n_trials: 2` created trial 108.
