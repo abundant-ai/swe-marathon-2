@@ -1602,3 +1602,17 @@ recorded; a test that only mentions it and a failing test that calls it are not.
 - Note for pulling older trials: `oddish pull <trial> --type trial` is needed once a newer task
   version exists; without `--type`, the ID was read as an experiment. `best_solution.py record`
   takes the pull's top directory, not the trial subdirectory.
+
+### 2026-12-07 — the oracle's sandboxed stability miss was not numerical
+
+- The sandboxed bundle check graded the oracle at stability 7/8 on the fixed counterexamples. All
+  other local runs had 8/8. Rerun as root with the same salt, stability passed 8/8. Every case
+  stayed far inside its allowance: the closest, a two-state case, reached 24% of it, and the
+  rest under 4%.
+- So the miss was a run that failed outright, not one whose error went over the allowance. The
+  likely cause is a learner call over its time limit: I had run the 6-minute `pytest checks/`
+  suite on the same 4 cores at the same time. The details were in a temporary directory and were
+  lost, so this is not confirmed.
+- Decision: validate trial 70 first, choose the version 12 oracle, then grade it with
+  `package.py --verify --sandbox` with nothing else running. That run checks the chosen oracle
+  under image conditions and settles whether the miss repeats.
