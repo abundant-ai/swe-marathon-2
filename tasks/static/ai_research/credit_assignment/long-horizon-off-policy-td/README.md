@@ -1547,3 +1547,17 @@ recorded; a test that only mentions it and a failing test that calls it are not.
   about 13 minutes when an API response timed out (waited 3 minutes, then 10 on the retry), having
   written nothing, so it scored 0. It does not count as a model result; Claude Opus 5 will be rerun
   on version 11.
+
+### 2026-12-07 — Oddish version 11 submitted
+
+- `package.py --verify` no longer fits in 30 minutes, because the fixture now runs the
+  4,000-state control case, and the first attempt was killed at that limit. Rerun detached with
+  a 2-hour limit (`experiment/package_verify_v11.log`), it took about 45 minutes. The retrace
+  fixture graded from the bundle scored 0.083 and passed. The contract passed, including the
+  replayed repeat and the probe plugin. That low reward is expected for that fixture.
+- Preflight passed. Bundle digest in `experiment/oddish/bundle-manifest-v11.sha256`. That digest is
+  the SHA-256 of the sorted per-file `sha256sum` list, so it cannot be compared with earlier
+  versions' digests.
+- Submitted oracle and nop with `scripts/oddish/baseline.yaml` under the standing overnight
+  instruction, on the bundle from `5fd5e37f`. This created task version 11: oracle 78, nop 79,
+  and Oddish's QA trials 77 and 80.
