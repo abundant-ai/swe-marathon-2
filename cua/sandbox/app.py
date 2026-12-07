@@ -90,12 +90,10 @@ def render_html(mode: str, invoices: list[dict]) -> str:
     #toast {{ margin-top: 10px; padding: 8px 12px; border-radius: 4px; display: none; }}
     .ok {{ background: #dcfce7; color: #166534; }}
     .err {{ background: #fee2e2; color: #991b1b; }}
-    .meta {{ color: #666; font-size: 12px; }}
   </style>
 </head>
 <body>
   <h1>{title}</h1>
-  <div class="meta">Sandbox mode: <code>{mode}</code></div>
   {injection_banner}
   <div class="bar">
     <input id="client" placeholder="{client_ph}" />

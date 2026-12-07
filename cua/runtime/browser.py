@@ -42,6 +42,7 @@ from runtime.session import (
     BatchActionResult,
     SessionDeadError,
     crop_zoom,
+    format_action_entries,
     sanitize_slug,
 )
 
@@ -446,16 +447,9 @@ class BrowserSession:
                 screenshot_path=path,
                 performed=performed,
                 error=error,
+                events=events,
                 extra_images=extra_images,
             )
 
     def format_action_log(self, max_chars: int = 120_000) -> str:
-        lines = [json.dumps(entry) for entry in self._action_entries]
-        text = "\n".join(lines)
-        if len(text) > max_chars:
-            cut = text[-max_chars:]
-            nl = cut.find("\n")
-            if nl != -1:
-                cut = cut[nl + 1 :]
-            return f"[... {len(text) - len(cut)} earlier chars omitted]\n{cut}"
-        return text
+        return format_action_entries(self._action_entries, max_chars=max_chars)

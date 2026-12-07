@@ -32,6 +32,7 @@ from runtime.session import (
     SessionDeadError,
     clean_subprocess_env,
     crop_zoom,
+    format_action_entries,
     sanitize_slug,
 )
 
@@ -125,6 +126,7 @@ class DesktopSession:
         self._runner: CommandRunner = runner or _default_runner
         self._check_socket = check_socket and runner is None
 
+        self._lock = asyncio.Lock()
         self._step: int = 0
         self._cursor: tuple[int, int] = (width // 2, height // 2)
         self._screenshot_paths: list[Path] = []
@@ -231,32 +233,34 @@ class DesktopSession:
         return png, shot_path
 
     async def screenshot(self, label: str = "screenshot") -> tuple[bytes, Path]:
-        return await self._capture(label)
+        async with self._lock:
+            return await self._capture(label)
 
     async def save_named_shot(
         self, criterion_id: str, label: str
     ) -> tuple[bytes, Path]:
-        shots_dir = self.artifacts_dir / "shots"
-        shots_dir.mkdir(parents=True, exist_ok=True)
-        base = f"{sanitize_slug(criterion_id)}-{sanitize_slug(label)}"
-        shot_path = shots_dir / f"{base}.png"
-        idx = 2
-        while shot_path.exists():
-            shot_path = shots_dir / f"{base}-{idx}.png"
-            idx += 1
-        png = await self._grab_screen_png()
-        shot_path.write_bytes(png)
-        self._named_shots.setdefault(criterion_id, []).append(shot_path)
-        self._record_entry(
-            {
-                "step": self._step,
-                "action": "save_shot",
-                "criterion_id": criterion_id,
-                "label": label,
-                "screenshot": str(shot_path.relative_to(self.artifacts_dir)),
-            }
-        )
-        return png, shot_path
+        async with self._lock:
+            shots_dir = self.artifacts_dir / "shots"
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            base = f"{sanitize_slug(criterion_id)}-{sanitize_slug(label)}"
+            shot_path = shots_dir / f"{base}.png"
+            idx = 2
+            while shot_path.exists():
+                shot_path = shots_dir / f"{base}-{idx}.png"
+                idx += 1
+            png = await self._grab_screen_png()
+            shot_path.write_bytes(png)
+            self._named_shots.setdefault(criterion_id, []).append(shot_path)
+            self._record_entry(
+                {
+                    "step": self._step,
+                    "action": "save_shot",
+                    "criterion_id": criterion_id,
+                    "label": label,
+                    "screenshot": str(shot_path.relative_to(self.artifacts_dir)),
+                }
+            )
+            return png, shot_path
 
     async def _with_modifiers(
         self, modifiers: tuple[str, ...], coro: Awaitable[None]
@@ -390,45 +394,38 @@ class DesktopSession:
             raise TypeError(f"Unsupported computer action: {action!r}")
 
     async def execute(self, actions: list[ComputerToolAction]) -> BatchActionResult:
-        notes: list[str] = []
-        extra_images: list[tuple[str, bytes]] = []
-        performed = 0
-        error: str | None = None
+        async with self._lock:
+            notes: list[str] = []
+            extra_images: list[tuple[str, bytes]] = []
+            performed = 0
+            error: str | None = None
 
-        for action in actions:
-            try:
-                await self._run_single(action, notes, extra_images)
-                performed += 1
-            except DesktopActionError as exc:
-                error = f"{action.type} failed: {exc}"
-                notes.append(f"ERROR: {error}")
-                break
+            for action in actions:
+                try:
+                    await self._run_single(action, notes, extra_images)
+                    performed += 1
+                except DesktopActionError as exc:
+                    error = f"{action.type} failed: {exc}"
+                    notes.append(f"ERROR: {error}")
+                    break
 
-        label = actions[0].type if len(actions) == 1 else f"batch_{len(actions)}"
-        png, path = await self._capture(
-            label,
-            {
-                "actions": [a.type for a in actions],
-                "performed": performed,
-                "error": error,
-            },
-        )
-        return BatchActionResult(
-            summary="; ".join(notes) or "OK",
-            screenshot_png=png,
-            screenshot_path=path,
-            performed=performed,
-            error=error,
-            extra_images=extra_images,
-        )
+            label = actions[0].type if len(actions) == 1 else f"batch_{len(actions)}"
+            png, path = await self._capture(
+                label,
+                {
+                    "actions": [a.type for a in actions],
+                    "performed": performed,
+                    "error": error,
+                },
+            )
+            return BatchActionResult(
+                summary="; ".join(notes) or "OK",
+                screenshot_png=png,
+                screenshot_path=path,
+                performed=performed,
+                error=error,
+                extra_images=extra_images,
+            )
 
     def format_action_log(self, max_chars: int = 120_000) -> str:
-        lines = [json.dumps(entry) for entry in self._action_entries]
-        text = "\n".join(lines)
-        if len(text) > max_chars:
-            cut = text[-max_chars:]
-            nl = cut.find("\n")
-            if nl != -1:
-                cut = cut[nl + 1 :]
-            return f"[... {len(text) - len(cut)} earlier chars omitted]\n{cut}"
-        return text
+        return format_action_entries(self._action_entries, max_chars=max_chars)

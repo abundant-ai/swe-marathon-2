@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from runtime.backends.base import CuaExplorer
+from runtime.explorer import CuaExplorer
 from runtime.judge import MultimodalJudge, aggregate_verdicts, majority_decided
 from runtime.schema import (
     Criterion,

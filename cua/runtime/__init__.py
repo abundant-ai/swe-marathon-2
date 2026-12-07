@@ -1,10 +1,5 @@
 """Centralized CUA verifier runtime for SWE-Marathon v2."""
 
-from runtime.backends import (
-    CuaExplorer,
-    PydanticAiExplorer,
-    prune_screenshot_history,
-)
 from runtime.browser import BrowserSession
 from runtime.desktop import DesktopSession
 from runtime.executor import (
@@ -13,6 +8,11 @@ from runtime.executor import (
     RetryPolicy,
     run_cua,
     write_reward_outputs,
+)
+from runtime.explorer import (
+    CuaExplorer,
+    PydanticAiExplorer,
+    prune_screenshot_history,
 )
 from runtime.judge import (
     MultimodalJudge,

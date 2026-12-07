@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 from collections.abc import Callable
@@ -34,6 +35,7 @@ class BatchActionResult:
     screenshot_path: Path
     performed: int
     error: str | None = None
+    events: list[str] = field(default_factory=list)
     extra_images: list[tuple[str, bytes]] = field(default_factory=list)
 
 
@@ -67,6 +69,20 @@ class ComputerSession(Protocol):
 def sanitize_slug(text: str) -> str:
     slug = _SAFE_LABEL_RE.sub("_", text.strip().lower()).strip("_")
     return slug or "shot"
+
+
+def format_action_entries(
+    entries: list[dict[str, object]], max_chars: int = 120_000
+) -> str:
+    """Format JSONL action entries bounded to the trailing `max_chars` characters."""
+    text = "\n".join(json.dumps(entry) for entry in entries)
+    if len(text) > max_chars:
+        cut = text[-max_chars:]
+        nl = cut.find("\n")
+        if nl != -1:
+            cut = cut[nl + 1 :]
+        return f"[... {len(text) - len(cut)} earlier chars omitted]\n{cut}"
+    return text
 
 
 def crop_zoom(

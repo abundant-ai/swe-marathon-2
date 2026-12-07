@@ -255,6 +255,8 @@ def _sum_usage(verdicts: list[CriterionVerdict]) -> TokenUsage | None:
 def aggregate_verdicts(verdicts: list[CriterionVerdict]) -> CriterionVerdict:
     """Aggregate repeated verdicts via majority/median score and agreement."""
     valid = [v for v in verdicts if v.status != "error"]
+    if not valid:
+        return verdicts[0]
     scores = [_verdict_score(v) for v in valid]
     counts = Counter(scores)
     top_score, top_count = counts.most_common(1)[0]

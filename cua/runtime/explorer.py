@@ -1,4 +1,4 @@
-"""Pydantic AI explorer using native ComputerTool (COMPUTER_KIND) over web or X11 sessions."""
+"""Stage-1 UI explorer using Pydantic AI's native ComputerTool over web or X11 sessions."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from playwright.async_api import Error as PlaywrightError
 from pydantic_ai import Agent, BinaryContent, BinaryImage, Tool, ToolReturn, UsageLimits
@@ -38,10 +38,29 @@ from runtime.session import BashPolicy, ComputerSession, run_guarded_bash
 from runtime.target import AppTarget
 from runtime.trajectory import write_atif_trajectory
 
-DEFAULT_EXPLORER_PROMPT = (
-    Path(__file__).resolve().parent.parent / "prompts" / "explorer.md"
-)
+DEFAULT_EXPLORER_PROMPT = Path(__file__).resolve().parent / "prompts" / "explorer.md"
 _PRUNED_IMAGE_PLACEHOLDER = "(earlier screenshot removed to save context)"
+
+
+@runtime_checkable
+class CuaExplorer(Protocol):
+    """Stage-1 explorer that drives the UI for one session of criteria and records evidence."""
+
+    name: str
+    model: str
+    system_prompt_sha256: str
+
+    async def explore_session(
+        self,
+        target: AppTarget,
+        session_id: str,
+        criteria: list[Criterion],
+        *,
+        max_turns: int,
+        artifacts_dir: Path,
+        rubric_description: str = "",
+        instruction_override: str | None = None,
+    ) -> SessionEvidence: ...
 
 
 def _is_image_item(item: Any) -> bool:
@@ -234,10 +253,13 @@ class PydanticAiExplorer:
             async def computer(actions: list[ComputerToolAction]) -> ToolReturn:
                 """Perform mouse, keyboard, wait, screenshot, or zoom actions on the screen."""
                 outcome = await session.execute(actions)
+                step_events = list(outcome.events)
+                if outcome.error:
+                    step_events.append(f"error: {outcome.error}")
                 _record(
                     "computer",
                     outcome.summary,
-                    events=[f"error: {outcome.error}"] if outcome.error else [],
+                    events=step_events,
                     screenshot_path=outcome.screenshot_path,
                 )
                 content: list[str | BinaryImage] = [outcome.summary]
@@ -254,7 +276,18 @@ class PydanticAiExplorer:
 
             async def save_shot(criterion_id: str, label: str) -> ToolReturn:
                 """Save a named screenshot as visual evidence for a specific criterion."""
-                cid = criterion_id if criterion_id in known_ids else criteria[0].id
+                if criterion_id in known_ids:
+                    cid = criterion_id
+                elif len(criteria) == 1:
+                    cid = criteria[0].id
+                else:
+                    valid = ", ".join(sorted(known_ids))
+                    return ToolReturn(
+                        return_value=(
+                            f"Unknown criterion_id {criterion_id!r}. "
+                            f"Use one of: {valid}."
+                        )
+                    )
                 png, path = await session.save_named_shot(cid, label)
                 _record(
                     "save_shot",

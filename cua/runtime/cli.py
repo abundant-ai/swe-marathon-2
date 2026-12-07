@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from runtime.backends.pydantic_ai import PydanticAiExplorer
 from runtime.executor import (
     CuaInfraError,
     Policy,
@@ -17,6 +16,7 @@ from runtime.executor import (
     run_cua,
     write_reward_outputs,
 )
+from runtime.explorer import PydanticAiExplorer
 from runtime.judge import MultimodalJudge, rejudge_run
 from runtime.schema import load_rubric
 from runtime.session import BashPolicy
