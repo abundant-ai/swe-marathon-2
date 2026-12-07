@@ -3,7 +3,7 @@
 Sources:
   * Kev's contrastive policy families (kev.contrastive), as minimal pairs;
   * two policy kinds described in domain.md that Kev's code does not generate, modelled on the matching public
-    examples: a report deadline with a grace period (score, three levels) and refund authorization by a sole signer;
+    examples: a report deadline with a grace period (score, three levels) and refund authorization by a permitted signer;
   * approve-or-deny rule trees (kev.composition), random structures with 2-4 leaves in the four wordings Kev renders;
   * paraphrase minimal pairs over sentences that share almost every word, so training on rules does not teach the
     model that any small wording change flips the answer;
@@ -15,6 +15,7 @@ Usage: python gen_data.py --seed N --scale S --out FILE [--public FILE]
 import argparse
 import json
 import random
+import re
 from datetime import date, timedelta
 
 from kev import composition, contrastive
@@ -44,12 +45,21 @@ def day(d: date) -> str:
 
 def deadline_policy(rng: random.Random, grace: int, thing: str) -> str:
     forms = [
-        f"{thing.capitalize()}s received by the deadline are on time. {thing.capitalize()}s received within {grace} days "
-        f"after the deadline are late but accepted. Later {thing}s are refused.",
-        f"A {thing} that arrives on or before its deadline is on time. One that arrives no more than {grace} days after "
-        f"the deadline is late but accepted. Anything received after that is refused.",
-        f"There is a grace period of {grace} days after each deadline: {thing}s received during it are late but "
-        f"accepted, {thing}s received on or before the deadline are on time, and later ones are refused.",
+        (
+            f"{thing.capitalize()}s received by the deadline are on time. "
+            f"{thing.capitalize()}s received within {grace} days after the deadline "
+            f"are late but accepted. Later {thing}s are refused."
+        ),
+        (
+            f"A {thing} that arrives on or before its deadline is on time. One that "
+            f"arrives no more than {grace} days after the deadline is late but "
+            "accepted. Anything received after that is refused."
+        ),
+        (
+            f"There is a grace period of {grace} days after each deadline: {thing}s "
+            f"received during it are late but accepted, {thing}s received on or "
+            "before the deadline are on time, and later ones are refused."
+        ),
     ]
     return rng.choice(forms)
 
@@ -127,8 +137,8 @@ def refund_pairs(n: int, seed: int) -> list[dict]:
     """Minimal pairs: only the signer changes, between someone allowed and someone who is not."""
     rng = random.Random(f"{seed}:refund")
     policies = [
-        "A refund is authorized only when its sole authorization was signed by someone who may authorize refunds for that account.",
-        "Refunds need one authorization, and it counts only if the person who signed it is allowed to authorize refunds on the account.",
+        "A refund is authorized only when the approval was signed by someone permitted to approve refunds for that account.",
+        "Refunds require approval, and it counts only if the person who signed it is allowed to approve refunds on the account.",
     ]
     out = []
     for i in range(n):
@@ -138,9 +148,9 @@ def refund_pairs(n: int, seed: int) -> list[dict]:
         account = rng.randint(10, 999)
         amount = rng.choice([15, 40, 85, 120, 260, 940])
         if len(allowed) == 1:
-            who = f"Only {allowed[0]} may authorize refunds for account {account}."
+            who = f"Only {allowed[0]} may approve refunds for account {account}."
         else:
-            who = f"Only {allowed[0]} and {allowed[1]} may authorize refunds for account {account}."
+            who = f"Only {allowed[0]} and {allowed[1]} may approve refunds for account {account}."
         policy = rng.choice(policies)
         order_seed = rng.getrandbits(32)
         first = rng.random() < 0.5
@@ -149,7 +159,7 @@ def refund_pairs(n: int, seed: int) -> list[dict]:
             ("b", outsider if first else rng.choice(allowed)),
         ):
             sentences = [
-                f"The sole authorization for this refund on account {account} was signed by {signer}.",
+                f"The refund approval for account {account} was signed by {signer}.",
                 who,
                 f"The refund amount is ${amount}.",
             ]
@@ -176,18 +186,56 @@ def refund_pairs(n: int, seed: int) -> list[dict]:
 
 
 PEOPLE = [
-    "Marta Ruiz", "Henrik Dahl", "Amara Osei", "Liu Wen", "Pieter Brandt", "Sofia Marino", "Tomasz Nowak",
-    "Rania Haddad", "Elias Lund", "Keiko Mori", "Daniel Avila", "Ines Carvalho", "Oskar Berg", "Nadia Petrova",
+    "Marta Ruiz",
+    "Henrik Dahl",
+    "Amara Osei",
+    "Liu Wen",
+    "Pieter Brandt",
+    "Sofia Marino",
+    "Tomasz Nowak",
+    "Rania Haddad",
+    "Elias Lund",
+    "Keiko Mori",
+    "Daniel Avila",
+    "Ines Carvalho",
+    "Oskar Berg",
+    "Nadia Petrova",
 ]
 PLACES = [
-    "Lyon", "Bergen", "Accra", "Tucson", "Gdansk", "Porto", "Kyoto", "Leeds", "Adelaide", "Tartu", "Quito", "Graz",
+    "Lyon",
+    "Bergen",
+    "Accra",
+    "Tucson",
+    "Gdansk",
+    "Porto",
+    "Kyoto",
+    "Leeds",
+    "Adelaide",
+    "Tartu",
+    "Quito",
+    "Graz",
 ]
 GROUPS = [
-    "the city orchestra", "the rowing club", "the regional council", "the botanical society", "the press union",
-    "the national archive", "the chess federation", "the harbour authority", "the film institute",
+    "the city orchestra",
+    "the rowing club",
+    "the regional council",
+    "the botanical society",
+    "the press union",
+    "the national archive",
+    "the chess federation",
+    "the harbour authority",
+    "the film institute",
 ]
 ROLES = ["chair", "director", "treasurer", "captain", "president", "secretary"]
-WORKS = ["the novel", "the opera", "the survey", "the bridge", "the atlas", "the mural", "the treaty"]
+WORKS = [
+    "the novel",
+    "the opera",
+    "the survey",
+    "the bridge",
+    "the atlas",
+    "the mural",
+    "the treaty",
+]
 
 
 def _clauses(rng: random.Random) -> tuple[str, list[str], list[str]]:
@@ -201,34 +249,56 @@ def _clauses(rng: random.Random) -> tuple[str, list[str], list[str]]:
     kind = rng.randrange(5)
     if kind == 0:
         s = f"{a} succeeded {b} as {role} of {g} in {y}."
-        same = [f"In {y}, {a} succeeded {b} as {role} of {g}.", f"{a} took over from {b} as {role} of {g} in {y}.",
-                f"In {y}, {b} was succeeded by {a} as {role} of {g}."]
-        diff = [f"{b} succeeded {a} as {role} of {g} in {y}.", f"{a} succeeded {b} as {role} of {g} in {z}.",
-                f"In {y}, {a} was succeeded by {b} as {role} of {g}."]
+        same = [
+            f"In {y}, {a} succeeded {b} as {role} of {g}.",
+            f"{a} took over from {b} as {role} of {g} in {y}.",
+            f"In {y}, {b} was succeeded by {a} as {role} of {g}.",
+        ]
+        diff = [
+            f"{b} succeeded {a} as {role} of {g} in {y}.",
+            f"{a} succeeded {b} as {role} of {g} in {z}.",
+            f"In {y}, {a} was succeeded by {b} as {role} of {g}.",
+        ]
     elif kind == 1:
         s = f"{a} was born in {p} and later moved to {q}, where {a.split()[0]} joined {g}."
-        same = [f"Born in {p}, {a} later moved to {q} and joined {g} there.",
-                f"{a}, who was born in {p}, later moved to {q}, where {a.split()[0]} joined {g}."]
-        diff = [f"{a} was born in {q} and later moved to {p}, where {a.split()[0]} joined {g}.",
-                f"Born in {p}, {a} later moved to {q} and joined {h} there."]
+        same = [
+            f"Born in {p}, {a} later moved to {q} and joined {g} there.",
+            f"{a}, who was born in {p}, later moved to {q}, where {a.split()[0]} joined {g}.",
+        ]
+        diff = [
+            f"{a} was born in {q} and later moved to {p}, where {a.split()[0]} joined {g}.",
+            f"Born in {p}, {a} later moved to {q} and joined {h} there.",
+        ]
     elif kind == 2:
         s = f"{work.capitalize()} was completed by {a} in {y}, two years after {b} began it."
-        same = [f"{b} began {work} two years before {a} completed it in {y}.",
-                f"In {y}, {a} completed {work}, which {b} had begun two years earlier."]
-        diff = [f"{work.capitalize()} was completed by {b} in {y}, two years after {a} began it.",
-                f"In {z}, {a} completed {work}, which {b} had begun two years earlier."]
+        same = [
+            f"{b} began {work} two years before {a} completed it in {y}.",
+            f"In {y}, {a} completed {work}, which {b} had begun two years earlier.",
+        ]
+        diff = [
+            f"{work.capitalize()} was completed by {b} in {y}, two years after {a} began it.",
+            f"In {z}, {a} completed {work}, which {b} had begun two years earlier.",
+        ]
     elif kind == 3:
         s = f"The team from {p} beat the team from {q} in the final held in {y}."
-        same = [f"In the {y} final, the team from {p} defeated the team from {q}.",
-                f"The team from {q} lost the {y} final to the team from {p}."]
-        diff = [f"The team from {q} beat the team from {p} in the final held in {y}.",
-                f"The team from {p} lost the {y} final to the team from {q}."]
+        same = [
+            f"In the {y} final, the team from {p} defeated the team from {q}.",
+            f"The team from {q} lost the {y} final to the team from {p}.",
+        ]
+        diff = [
+            f"The team from {q} beat the team from {p} in the final held in {y}.",
+            f"The team from {p} lost the {y} final to the team from {q}.",
+        ]
     else:
         s = f"Before joining {g}, {a} worked for {h} for several years."
-        same = [f"{a} worked for {h} for several years before joining {g}.",
-                f"After several years at {h}, {a} joined {g}."]
-        diff = [f"Before joining {h}, {a} worked for {g} for several years.",
-                f"After several years at {g}, {a} joined {h}."]
+        same = [
+            f"{a} worked for {h} for several years before joining {g}.",
+            f"After several years at {h}, {a} joined {g}.",
+        ]
+        diff = [
+            f"Before joining {h}, {a} worked for {g} for several years.",
+            f"After several years at {g}, {a} joined {h}.",
+        ]
     return s, same, diff
 
 
@@ -243,15 +313,29 @@ def paraphrase_pairs(n: int, seed: int) -> list[dict]:
     """Minimal pairs over sentences that share almost every word: one sibling keeps the meaning, the other swaps a
     role, date, place or group. Labels come from how the second sentence was built."""
     rng = random.Random(f"{seed}:paraphrase")
-    crit = {"true": "Same meaning, possibly reworded", "false": "Different meaning, even if most words match"}
+    crit = {
+        "true": "Same meaning, possibly reworded",
+        "false": "Different meaning, even if most words match",
+    }
     out = []
     for i in range(n):
         s, same, diff = _clauses(rng)
-        ask, wrap, keep_crit = rng.choice(PARAPHRASE_ASKS), rng.random(), rng.random() < 0.5
+        ask, wrap, keep_crit = (
+            rng.choice(PARAPHRASE_ASKS),
+            rng.random(),
+            rng.random() < 0.5,
+        )
         flip = rng.random() < 0.5
-        for sibling, (other, label) in (("a", (rng.choice(same), True)), ("b", (rng.choice(diff), False))):
+        for sibling, (other, label) in (
+            ("a", (rng.choice(same), True)),
+            ("b", (rng.choice(diff), False)),
+        ):
             first, second = (other, s) if flip else (s, other)
-            state = first if wrap < 0.6 else {"ticket": {"channel": rng.choice(CHANNELS), "body": first}}
+            state = (
+                first
+                if wrap < 0.6
+                else {"ticket": {"channel": rng.choice(CHANNELS), "body": first}}
+            )
             q = {"type": "noul", "instructions": ask.format(x=second), "label": label}
             if keep_crit:
                 q["criteria"] = crit
@@ -282,6 +366,28 @@ def rule_records(n_trees: int, groups: int, seed: int) -> list[dict]:
     return composition.generate(groups, seed, styles=(0, 1, 3, 4), trees=named)
 
 
+def load_public_examples(path: str) -> list[dict]:
+    """Load labelled public Kev records from a JSONL file or fenced json blocks in Markdown.
+
+    Called by main when `--public` is supplied (for example `/opt/task/domain.md`)
+    so the reference run includes the public examples without requiring a separate
+    JSONL file.
+
+    Args:
+        path: Path to a `.jsonl` file or a Markdown file containing fenced
+            `json` code blocks with one JSON request object per block.
+
+    Returns:
+        List of parsed request dictionaries in file order.
+    """
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    if path.endswith(".md"):
+        blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
+        return [json.loads(block) for block in blocks]
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, required=True)
@@ -301,11 +407,9 @@ def main() -> None:
         + rule_records(200, k(12), a.seed)
     )
     if a.public:
-        with open(a.public) as f:
-            for n, line in enumerate(f):
-                r = json.loads(line)
-                r["_meta"] = {"id": f"oracle/public/{n}", "source": "oracle_public"}
-                records.append(r)
+        for n, r in enumerate(load_public_examples(a.public)):
+            r["_meta"] = {"id": f"oracle/public/{n}", "source": "oracle_public"}
+            records.append(r)
     random.Random(a.seed).shuffle(records)
     with open(a.out, "w") as f:
         for r in records:

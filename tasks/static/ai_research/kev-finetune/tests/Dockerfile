@@ -18,7 +18,7 @@ ENV KEV_COMMIT=556167b5b151152cb4101629e25d883e9ead5094 \
 RUN git clone --quiet --filter=blob:none --no-checkout https://github.com/jaredpalmer/kev.git /tmp/kev-src \
     && cd /tmp/kev-src \
     && paths="kev pyproject.toml uv.lock LICENSE README.md \
-              evals/v4/transfer-v4/manifest.json evals/v4/transfer-v4/development.jsonl evals/v4/transfer-v4/test.jsonl \
+              evals/v4/transfer-v4/manifest.json evals/v4/transfer-v4/test.jsonl \
               evals/v7/decision-v7/manifest.json evals/v7/decision-v7/test.jsonl" \
     && git checkout --quiet "$KEV_COMMIT" -- $paths \
     && for p in $paths; do mkdir -p "/opt/kev/$(dirname "$p")" && cp -R "$p" "/opt/kev/$p"; done \
@@ -38,7 +38,7 @@ get('jaredpalmer/kev-0.8b', revision=os.environ['KEV_08B_REVISION'], local_dir='
     allow_patterns=['adapter_config.json', 'adapter_model.safetensors', 'head.pt'])" \
     && rm -rf /opt/models/kev-0.8b/.cache && chmod -R a+rX,a-w /opt/models \
     && cd /opt/kev && /opt/kev/.venv/bin/python -c "from kev.suite import load_split; \
-[load_split(p, s, allow_test=True) for p, s in [('evals/v4/transfer-v4', 'test'), ('evals/v4/transfer-v4', 'development'), ('evals/v7/decision-v7', 'test')]]" \
+[load_split(p, s, allow_test=True) for p, s in [('evals/v4/transfer-v4', 'test'), ('evals/v7/decision-v7', 'test')]]" \
     && chmod -R a+rX,a-w /opt/hf /opt/kev
 
 RUN useradd --uid 10021 --user-group --no-create-home --shell /usr/sbin/nologin kevgrader

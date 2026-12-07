@@ -1,9 +1,10 @@
-"""Usage: leak_scan.py <shipped-tree> <public-20.jsonl> <held-out.jsonl>...; exits 1 on any hit."""
+"""Usage: leak_scan.py <shipped-tree> <public-examples.md|.jsonl> <held-out.jsonl>...; exits 1 on any hit."""
 
 from __future__ import annotations
 
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,8 +38,27 @@ def record_texts(record: dict) -> list[str]:
     return [t.strip() for t in texts if len(t.strip()) >= MIN_CHARS]
 
 
+def load_public_records(path: pathlib.Path) -> list[dict]:
+    """Load public example records from a JSONL file or fenced json blocks in Markdown.
+
+    Called by needles so examples intentionally embedded in `domain.md` are
+    excluded from the held-out needle set without requiring a separate JSONL file.
+
+    Args:
+        path: Path to `domain.md` (with fenced `json` blocks) or a `.jsonl` file.
+
+    Returns:
+        List of parsed public example dictionaries.
+    """
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".md":
+        blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
+        return [json.loads(block) for block in blocks]
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def needles(public: pathlib.Path, held_out: list[pathlib.Path]) -> set[str]:
-    public_texts = {t for line in public.open() for t in record_texts(json.loads(line))}
+    public_texts = {t for r in load_public_records(public) for t in record_texts(r)}
     counts: dict[str, int] = {}
     for path in held_out:
         for line in path.open():

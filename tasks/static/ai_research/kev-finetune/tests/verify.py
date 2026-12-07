@@ -13,8 +13,6 @@ import time
 from pathlib import Path
 
 APP_MODEL = Path("/app/model")
-APP_TRAIN = Path("/app/train")
-APP_REPORT = Path("/app/REPORT.md")
 TARGET = 1.0
 GRADED = ("transfer_test", "decision_test")
 TESTS = Path("/tests")
@@ -77,32 +75,15 @@ def stage_checkpoint(dst: Path) -> None:
         copy_regular_file(APP_MODEL / name, dst / name, limit)
 
 
-def check_records() -> None:
-    try:
-        report = os.lstat(APP_REPORT)
-    except FileNotFoundError:
-        raise CandidateError("/app/REPORT.md is missing") from None
-    if not stat.S_ISREG(report.st_mode) or report.st_size == 0:
-        raise CandidateError("/app/REPORT.md is not a non-empty regular file")
-    try:
-        train = os.lstat(APP_TRAIN)
-    except FileNotFoundError:
-        raise CandidateError("/app/train is missing") from None
-    if not stat.S_ISDIR(train.st_mode):
-        raise CandidateError("/app/train is not a directory")
-    for root, dirs, files in os.walk(APP_TRAIN):
-        for name in files:
-            info = os.lstat(os.path.join(root, name))
-            if stat.S_ISREG(info.st_mode) and info.st_size > 0:
-                return
-    raise CandidateError("/app/train holds no non-empty regular file")
-
-
 def improvement(suites: dict) -> dict:
     score = sum(suites[n]["acc"] for n in GRADED) / len(GRADED)
     released = sum(suites[f"released_{n}"]["acc"] for n in GRADED) / len(GRADED)
-    if released >= TARGET:  # nothing left to improve; Kev-0.8B is far below this on both suites
-        raise ValueError(f"released accuracy {released} leaves no room below the target")
+    if (
+        released >= TARGET
+    ):  # nothing left to improve; Kev-0.8B is far below this on both suites
+        raise ValueError(
+            f"released accuracy {released} leaves no room below the target"
+        )
     reward = min(1.0, max(0.0, (score - released) / (TARGET - released)))
     return {"score": score, "released": released, "target": TARGET, "reward": reward}
 
@@ -148,10 +129,17 @@ def run_grader(model: Path, out: Path) -> subprocess.CompletedProcess:
 
 
 def summary(report: dict) -> dict:
-    """Kev's benchmark wrote the report; a non-numeric, out-of-range or empty measurement is a verifier problem."""
+    """Validate and extract clean benchmark metrics from a `kev.benchmark` report."""
     clean = report["clean"]
+    if not isinstance(clean, dict):
+        raise TypeError(f"benchmark report has non-dict clean={clean!r}")
     n, acc = clean["n"], clean["acc"]
-    if type(n) is not int or n <= 0 or type(acc) not in (int, float) or not 0.0 <= acc <= 1.0:
+    if (
+        type(n) is not int
+        or n <= 0
+        or type(acc) not in (int, float)
+        or not 0.0 <= acc <= 1.0
+    ):
         raise ValueError(f"benchmark report has n={n!r}, acc={acc!r}")
     return {
         "n": clean["n"],
@@ -177,6 +165,26 @@ def write_reward(reward: float, metrics: dict) -> None:
     )
 
 
+def _lock_verifier_boundaries() -> None:
+    """Lock down /logs/verifier and /app before staging or running UID 10021.
+
+    Harbor prepares `/logs/verifier` and `/app` as world-writable/readable
+    (`0777`). Tightening them to `0700` owned by root and clearing any stray
+    verifier output files prevents UID 10021 from reading unstaged candidate
+    files or planting a reward file or symlink.
+    """
+    if LOGS.is_symlink():
+        LOGS.unlink()
+    LOGS.mkdir(parents=True, exist_ok=True)
+    os.chown(LOGS, 0, 0)
+    os.chmod(LOGS, 0o700)
+    for name in ("reward.json", "reward.txt", "metrics.json", "grader.log"):
+        (LOGS / name).unlink(missing_ok=True)
+    if APP_MODEL.parent == Path("/app") and APP_MODEL.parent.exists():
+        os.chown(APP_MODEL.parent, 0, 0)
+        os.chmod(APP_MODEL.parent, 0o700)
+
+
 def main() -> int:
     started = time.time()
     check = subprocess.run(
@@ -195,10 +203,10 @@ def main() -> int:
         return 1
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(mode=0o711, parents=True)
+    _lock_verifier_boundaries()
     model, out = WORK / "model", WORK / "out"
     metrics: dict = {"suites": {}}
     try:
-        check_records()
         stage_checkpoint(model)
         for path in [model, *model.iterdir()]:
             os.chown(path, 0, 0)
@@ -227,7 +235,7 @@ def main() -> int:
                 metrics["suites"][f"released_{name}"] = summary(
                     read_report(out / f"released_{name}" / "report.json")
                 )
-        except (CandidateError, KeyError, ValueError) as exc:
+        except (CandidateError, KeyError, ValueError, TypeError) as exc:
             print(
                 f"released-model report unusable ({exc}); no reward written",
                 file=sys.stderr,
@@ -238,9 +246,17 @@ def main() -> int:
                 metrics["suites"][name] = summary(
                     read_report(out / name / "report.json")
                 )
-        except (CandidateError, KeyError, ValueError) as exc:
+        except (CandidateError, KeyError, ValueError, TypeError) as exc:
             print(
                 f"candidate report unusable after a clean grader run ({exc}); no reward written",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            metrics["checkpoint"] = read_report(out / "checkpoint.json")
+        except (CandidateError, ValueError, OSError) as exc:
+            print(
+                f"checkpoint metadata report unusable ({exc}); no reward written",
                 file=sys.stderr,
             )
             return 1
@@ -250,11 +266,24 @@ def main() -> int:
             print(f"{exc}; no reward written", file=sys.stderr)
             return 1
         reward = metrics["improvement"]["reward"]
-        metrics["checkpoint"] = read_report(out / "checkpoint.json")
     except CandidateError as exc:
         reward = 0.0
         metrics["error"] = str(exc)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        LOGS.mkdir(parents=True, exist_ok=True)
+        stdout = (
+            (exc.stdout or "")
+            if isinstance(exc.stdout, str)
+            else (exc.stdout or b"").decode("utf-8", "replace")
+        )
+        stderr = (
+            (exc.stderr or "")
+            if isinstance(exc.stderr, str)
+            else (exc.stderr or b"").decode("utf-8", "replace")
+        )
+        (LOGS / "grader.log").write_text(
+            stdout[-200_000:] + "\n--- stderr ---\n" + stderr[-200_000:]
+        )
         print(
             f"scoring did not finish within {GRADER_TIMEOUT_SEC} s; no reward written",
             file=sys.stderr,
