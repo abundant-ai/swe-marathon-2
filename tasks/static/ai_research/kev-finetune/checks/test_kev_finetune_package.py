@@ -462,8 +462,18 @@ def test_grader_rejects_full_weight_smuggling_and_dos_payloads(
         return grader.checkpoint_facts(model)
 
     # Exact PEFT 0.21.0 kev-0.8b adapter_config.json (including megatron_core default),
-    # bf16 weights_dtype, and legacy omitted weights default must all be accepted.
+    # ordinary alpha_pattern / bounded rank_pattern, bf16 weights_dtype, and legacy
+    # omitted weights default must all be accepted.
     assert run_case(good_meta, json.dumps(good_adapter)) is not None
+    assert (
+        run_case(
+            good_meta,
+            json.dumps(
+                {**good_adapter, "alpha_pattern": {"q_proj": 32, "v_proj": 16.5}}
+            ),
+        )
+        is not None
+    )
     assert (
         run_case({**good_meta, "weights_dtype": "bf16"}, json.dumps(good_adapter))
         is not None
@@ -479,10 +489,24 @@ def test_grader_rejects_full_weight_smuggling_and_dos_payloads(
     bad_cases = [
         (good_meta, {**good_adapter, "modules_to_save": ["embed_tokens", "layers"]}),
         (good_meta, {**good_adapter, "peft_type": "XLORA"}),
+        (good_meta, {**good_adapter, "bias": "all"}),
+        (good_meta, {**good_adapter, "bias": "lora_only"}),
+        (good_meta, {**good_adapter, "lora_alpha": 0}),
+        (good_meta, {**good_adapter, "lora_alpha": -16}),
+        (good_meta, {**good_adapter, "lora_alpha": True}),
+        (good_meta, {**good_adapter, "alpha_pattern": {"q_proj": 0}}),
+        (good_meta, {**good_adapter, "alpha_pattern": {"q_proj": -8}}),
+        (good_meta, {**good_adapter, "alpha_pattern": {"q_proj": True}}),
+        (good_meta, {**good_adapter, "alpha_pattern": {"": 32}}),
+        (good_meta, {**good_adapter, "alpha_pattern": [32]}),
+        (good_meta, {**good_adapter, "rank_pattern": {".*": 1024}}),
+        (good_meta, {**good_adapter, "rank_pattern": {"q_proj": 0}}),
+        (good_meta, {**good_adapter, "rank_pattern": {"q_proj": True}}),
+        (good_meta, {**good_adapter, "rank_pattern": {"": 32}}),
+        (good_meta, {**good_adapter, "rank_pattern": [32]}),
         (good_meta, {**good_adapter, "megatron_config": {"x": 1}}),
         (good_meta, {**good_adapter, "megatron_core": "evil.module"}),
         (good_meta, {**good_adapter, "trainable_token_indices": [0, 1]}),
-        (good_meta, {**good_adapter, "rank_pattern": {".*": 1024}}),
         (good_meta, {**good_adapter, "layer_replication": [[0, 1]]}),
         (good_meta, {**good_adapter, "use_dora": True}),
         (good_meta, {**good_adapter, "target_parameters": ["embed_tokens"]}),
@@ -497,6 +521,28 @@ def test_grader_rejects_full_weight_smuggling_and_dos_payloads(
     ]
     for meta, adapter in bad_cases:
         assert run_case(meta, json.dumps(adapter)) is None
+
+    # Bounded per-module rank_pattern allows tensors up to the pattern's max rank (<= 128)
+    # while still rejecting tensors exceeding that max rank.
+    _write_fake_safetensors(
+        model / "adapter_model.safetensors",
+        {
+            "base_model.model.layers.0.self_attn.q_proj.lora_A.weight": {
+                "dtype": "F32",
+                "shape": [32, 1024],
+                "data_offsets": [0, 16],
+            }
+        },
+    )
+    facts_rp = run_case(
+        good_meta, json.dumps({**good_adapter, "rank_pattern": {"q_proj": 32}})
+    )
+    assert facts_rp is not None and facts_rp["max_adapter_r"] == 32
+    with pytest.raises(ValueError, match="exceeds configured r"):
+        run_case(
+            good_meta, json.dumps({**good_adapter, "rank_pattern": {"q_proj": 24}})
+        )
+    _write_fake_safetensors(model / "adapter_model.safetensors", good_safetensors)
 
     with pytest.raises(ValueError):
         run_case(good_meta, '{"peft_type": "LORA", "r": NaN}')

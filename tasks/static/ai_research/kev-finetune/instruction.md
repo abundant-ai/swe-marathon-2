@@ -9,8 +9,8 @@ well as possible. A large part of the research is generating the training data t
 
 You may train the model however you like; Kev's training code at `/opt/kev` and the released Kev-0.8B checkpoint at
 `/opt/models/kev-0.8b` are provided as a reference. You have 12 hours of wall-clock time on one H100; use them, and
-plan your runs so `/app/model/` is in place before they run out. Keep datasets, logs, and intermediate runs in
-`/scratch` so `/app` holds only `/app/model/`.
+plan your runs so `/app/model/` is in place before they run out. Use `/scratch` for datasets, logs, and intermediate
+runs to keep `/app` clean.
 
 ## Deliverables
 
@@ -18,6 +18,6 @@ plan your runs so `/app/model/` is in place before they run out. Keep datasets, 
   `adapter_model.safetensors`, `head.pt`), on the same base model and revision as the released Kev-0.8B. It must load with
   `python -m kev.benchmark --run /app/model ...`. `/app/model` must be a real directory and the three files regular
   files, not symbolic links; `adapter_config.json` may be up to 1 MiB, `adapter_model.safetensors` up to 4 GiB and
-  `head.pt` up to 256 MiB. Only standard LoRA adapters (`peft_type: "LORA"`, rank `1` to `128`, `head_dim` up to `4096`,
-  `weights_dtype` `"fp32"` or `"bf16"`, without `modules_to_save`, extra trained token embeddings, or full-weight
-  checkpoints) are accepted.
+  `head.pt` up to 256 MiB. Only standard LoRA adapters (`peft_type: "LORA"`, low-rank A/B weights only, rank `1` to
+  `128`, `head_dim` up to `4096`, `weights_dtype` `"fp32"` or `"bf16"`, without `modules_to_save`, extra trained token
+  embeddings, LoRA variants/extensions, or full-weight checkpoints) are accepted.

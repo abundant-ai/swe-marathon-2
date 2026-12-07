@@ -1,5 +1,5 @@
 schema_version = "1.4"
-artifacts = ["/app"]
+artifacts = ["/app/model"]
 
 [task]
 name = "abundant/swe-m2_ai-research_kev-finetune"

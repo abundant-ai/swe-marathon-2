@@ -32,8 +32,6 @@ FORBIDDEN_ADAPTER_KEYS = (
     "megatron_config",
     "auto_mapping",
     "trainable_token_indices",
-    "rank_pattern",
-    "alpha_pattern",
     "layer_replication",
     "loftq_config",
     "use_dora",
@@ -87,6 +85,55 @@ def _reject_json_constant(token: str) -> None:
 def _is_plain_int(value: object) -> bool:
     """Return True iff value is an int and not a bool."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_positive_finite_number(value: object) -> bool:
+    """Return True iff value is a finite positive int or float (excluding bool)."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def _validate_alpha_pattern(alpha_pattern: object) -> bool:
+    """Return True iff `alpha_pattern` is None or maps non-empty module names to finite positive alphas."""
+    if alpha_pattern is None:
+        return True
+    if not isinstance(alpha_pattern, dict):
+        return False
+    return all(
+        isinstance(key, str) and bool(key) and _is_positive_finite_number(val)
+        for key, val in alpha_pattern.items()
+    )
+
+
+def _validate_rank_pattern(rank_pattern: object) -> int | None:
+    """Validate `rank_pattern` and return its max configured rank (0 if empty) or None if invalid.
+
+    Args:
+        rank_pattern: Value of `adapter_config.json["rank_pattern"]`.
+
+    Returns:
+        Maximum integer rank in `rank_pattern` (guaranteed `<= MAX_LORA_RANK`),
+        `0` when `rank_pattern` is `None` or empty, or `None` when invalid.
+    """
+    if rank_pattern is None or rank_pattern == {}:
+        return 0
+    if not isinstance(rank_pattern, dict):
+        return None
+    max_rank = 0
+    for key, val in rank_pattern.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or not _is_plain_int(val)
+            or not (1 <= val <= MAX_LORA_RANK)
+        ):
+            return None
+        max_rank = max(max_rank, val)
+    return max_rank
 
 
 def _check_head_archive_size(head_path: Path) -> None:
@@ -192,9 +239,11 @@ def checkpoint_facts(model: Path) -> dict | None:
 
     Called by `main` before running `kev.benchmark`. Enforces the pinned base,
     pinned revision, LoRA-only PEFT configuration (blocking full-weight
-    `modules_to_save` smuggling, non-LoRA PEFT types, and unbounded rank /
-    `head_dim` OOM payloads), fp32 evaluation parity, and strict scalar types
-    so `json.dumps(..., allow_nan=False)` cannot blow up or emit invalid JSON.
+    `modules_to_save` smuggling, non-LoRA PEFT types/variants, and unbounded
+    rank / `head_dim` OOM payloads while allowing standard LoRA `alpha_pattern`
+    and bounded `rank_pattern`), supported `weights_dtype` (`'fp32'` or
+    `'bf16'`), and strict scalar types so `json.dumps(..., allow_nan=False)`
+    cannot blow up or emit invalid JSON.
 
     Args:
         model: Directory holding the staged `head.pt`, `adapter_config.json`,
@@ -225,6 +274,10 @@ def checkpoint_facts(model: Path) -> dict | None:
 
     peft_type = adapter.get("peft_type")
     adapter_r = adapter.get("r")
+    lora_alpha = adapter.get("lora_alpha")
+    bias = adapter.get("bias")
+    alpha_pattern = adapter.get("alpha_pattern")
+    rank_pattern = adapter.get("rank_pattern")
     modules_to_save = adapter.get("modules_to_save")
     megatron_core = adapter.get("megatron_core")
 
@@ -243,6 +296,24 @@ def checkpoint_facts(model: Path) -> dict | None:
         return None
     if peft_type != "LORA":
         print(f"unsupported peft_type={peft_type!r} (expected 'LORA')", file=sys.stderr)
+        return None
+    if bias not in (None, "none"):
+        print(
+            f"unsupported adapter_config bias={bias!r} (expected 'none')",
+            file=sys.stderr,
+        )
+        return None
+    if lora_alpha is not None and not _is_positive_finite_number(lora_alpha):
+        print(f"invalid adapter_config lora_alpha={lora_alpha!r}", file=sys.stderr)
+        return None
+    if not _validate_alpha_pattern(alpha_pattern):
+        print(
+            f"invalid adapter_config alpha_pattern={alpha_pattern!r}", file=sys.stderr
+        )
+        return None
+    rank_pattern_max = _validate_rank_pattern(rank_pattern)
+    if rank_pattern_max is None:
+        print(f"invalid adapter_config rank_pattern={rank_pattern!r}", file=sys.stderr)
         return None
     if modules_to_save not in (None, []):
         print(f"modules_to_save is not permitted: {modules_to_save!r}", file=sys.stderr)
@@ -270,17 +341,13 @@ def checkpoint_facts(model: Path) -> dict | None:
     ):
         print(f"invalid head_dim={head_dim!r}", file=sys.stderr)
         return None
-    if temperature is not None and (
-        isinstance(temperature, bool)
-        or not isinstance(temperature, (int, float))
-        or not math.isfinite(temperature)
-        or temperature <= 0
-    ):
+    if temperature is not None and not _is_positive_finite_number(temperature):
         print(f"invalid temperature={temperature!r}", file=sys.stderr)
         return None
 
+    max_allowed_rank = max(adapter_r, rank_pattern_max)
     tensor_count = _check_safetensors_header(
-        model / "adapter_model.safetensors", adapter_r
+        model / "adapter_model.safetensors", max_allowed_rank
     )
 
     return {
@@ -293,6 +360,7 @@ def checkpoint_facts(model: Path) -> dict | None:
         "head_dim": head_dim,
         "temperature": temperature,
         "adapter_r": adapter_r,
+        "max_adapter_r": max_allowed_rank,
         "adapter_tensors": tensor_count,
         "adapter_bytes": (model / "adapter_model.safetensors").stat().st_size,
     }

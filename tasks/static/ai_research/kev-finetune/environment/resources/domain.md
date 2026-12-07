@@ -8,7 +8,7 @@ A Kev model implements a fixed-option decision function over an input `state` an
 f(state, questions) -> answers
   state:     str | dict | list        # short text (one sentence to a few hundred words) or structured JSON record
   questions: dict[str, Question]      # 1 or more questions answered independently against state
-  answers:   dict[str, Distribution]  # calibrated probability distribution over each question's fixed options
+  answers:   dict[str, Distribution]  # probability distribution over each question's fixed options
 ```
 
 The model never generates free text. Each question in `questions` is evaluated independently against `state` and has one of three `type` values (`Question = Choice | Noul | Score`):
