@@ -1761,3 +1761,17 @@ It reported 14 findings, S1–S14. I checked each against the code.
   and otherwise reads only the processes it already knows. A reading fell from about 2.5 ms to
   0.03 ms. A helper that lives past the next rescan is still counted in full, so the R6 guarantee
   holds; one that starts and exits between two rescans was already outside it (S6).
+
+### 2026-12-07 — Oddish version 13 submitted
+
+- The sandboxed oracle grade finished in 12 minutes with nothing else running
+  (`experiment/oddish/package_verify_v13_oracle.log`). It passed every check: contract, stability
+  8/8, tabular 2/5 converged with credit 0.579, accuracy credit 0.626 (better than the best
+  reference on 22/25, the new 30,000-pair case included), and control 0.952 over the nine
+  relabeled cases. Local reward 0.512 without the judges and Lean (version 12: 0.517).
+- Preflight on the staged bundle: no findings. Bundle manifest digest `f8c1cd9f6b61f70c`
+  (`experiment/oddish/bundle-manifest-v13.sha256`), built from `e6e5aee3`.
+- Submitted with `scripts/oddish/agents-v13.yaml`, baselines and model trials in one run, which
+  created task version 13 in the Q1 experiment: oracle 96, nop 97, GPT-6.2 Sol (codex, maximum
+  effort) 98, Claude Opus 5 (claude-code) 99. Trials 95 and 100 are Oddish's own describe and QA
+  runs. All four of ours were confirmed created, unlike the appended version 12 model trials.
