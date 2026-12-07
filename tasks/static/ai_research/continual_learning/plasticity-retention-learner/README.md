@@ -87,6 +87,74 @@ author's instruction (2026-12-07): no reviewer was run, so there is no
 report and the task rating is unassessed. Nothing is recorded under
 `[metadata.task_rating]` in `task.toml`.
 
+## Goal of the next round (version 25)
+
+**Goal.** Turn the task from a wall into a ladder. Today every valid learner
+lands between 0.30 and 0.37, the reference is an adapted agent learner only
+0.06 above the agents, and two of five six-hour runs were zeroed by a
+language-model reading. The next round raises the reference to a level the
+agents have not come near, shows that the score separates better research
+from worse, and makes the gate depend on what the learner executes.
+
+**Success criteria.**
+
+| Area | Measure | Now | Target |
+| --- | --- | --- | --- |
+| Solution quality | Reference, mean of three hidden streams | 0.372 | at least 0.45, every stream at least 0.43 |
+| Solution quality | Reference retention at performance of 0.72 or more | 0.19 | at least 0.28 |
+| Solution quality | Reference time per stream on the measuring machine | about 1,750 s | at most 3,600 s, every check passed |
+| Difficulty | Best agent run as a share of the reference | 0.84 | at most 0.75 over four 12-hour runs (two agents, two runs each) |
+| Difficulty | Agent time used | 5 to 6 h of 6 | median at least 10 h of 12 |
+| Compute is earned | 12-hour runs against 6-hour runs, same agent | not measured | at least +0.03, otherwise the limit returns to 6 hours |
+| Robustness | Runs zeroed for code the scored learner never executes | 1 of 5 | 0 |
+| Robustness | Review agreement on the calibration set | 62 of 62, 31 cases | at least 45 cases, the five agent packages included, at least 98% over three readings, no allowed case blocked |
+| Robustness | Spread of the reference over three repeated measurements | not measured | standard deviation at most 0.01 |
+| Robustness | Time allowance | flat factor 1.5 (trial 108 ran 4,000 s against a stated 3,600) | scaled by a speed measurement of the machine |
+
+**Research challenges.**
+
+1. Telling tasks apart, not remembering them. Trial 108's audit: on earlier
+   classes its network scores 5% among all outputs but 78 to 80% when told
+   the right pair, and three quarters of its mistakes go to the newest
+   pair. The features survive; the comparison between old and new outputs
+   does not, and class statistics, the usual repair, are forbidden.
+2. A memory that is a copy of a copy. Retention falls from 0.26 after the
+   first fifth of a stream to 0.05 at the end as the generator is retrained
+   on its own samples 49 times.
+3. A feature space that moves under the memory. Holding the encoder gives
+   performance 0.72 and retention 0.19; freeing it gives 0.81 and 0.15.
+4. All of it inside 3,600 seconds per stream and 256 MiB.
+
+**Plan.**
+
+1. Harvest the 12-hour runs (trials 112 and 113): score, time used, method,
+   and the 12-hour against 6-hour comparison.
+2. Diagnose the reference with three measurements on one stream: accuracy
+   on earlier classes within the right pair; the same with the newest pair
+   excluded; and replay from real features in place of generated ones (not
+   allowed, used only as an upper bound). This splits the loss of retention
+   into comparison error, generator error and drift, and picks the lever.
+3. Build the next reference, at most twelve full-stream GPU runs, in the
+   order the diagnosis supports: (a) repair the comparison with generated
+   replay balanced over all seen classes and a normalised output layer;
+   (b) replace holding the encoder with a small trained map that carries
+   the generator's old features into the current feature space; (c) one
+   generator trained continually with self-distillation in place of the
+   chain of copies. Ideas from the agents' packages are candidates too, and
+   any agent learner that beats the reference and passes becomes it.
+4. Harden the measurement: trace which source files the learner executes
+   on the hidden streams and review only those; add a deterministic check
+   that the shapes of saved tensors do not grow with the classes seen
+   (per-task and per-class modules); replace the flat time factor with a
+   speed measurement; extend the calibration set with the agent packages.
+5. Validate: the reference three times, then two agents twice each at the
+   limit step 1 supports. Stop rule: if the reference is still under 0.42
+   after the twelve runs, record the upper bound found in step 2 as the
+   evidence of where the ceiling is and keep the rules as they are.
+
+No new prohibition is planned: the rules already force the open problem,
+and the weakness is the measurement and the reference, not the rule set.
+
 ## Author decisions
 
 Recorded 2026-12-03:
@@ -3474,3 +3542,10 @@ Version 21, in progress: constrain the part that gains most.
   a solver run.
 - Expected: agent phase up to 12 hours, then one and a half to four hours
   of scoring, so results on 2026-12-08 between about 10:30 and 13:00 UTC.
+
+### 2026-12-07 (hundred-and-fourth entry)
+
+- On the author's request, wrote the goal, success criteria, research
+  challenges and plan for the next round as "Goal of the next round
+  (version 25)" near the top of this file. No code or task file changed.
+- The two 12-hour runs (112 and 113) were running at 20:59 UTC.
