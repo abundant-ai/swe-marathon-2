@@ -1,16 +1,42 @@
-name: Release cua-verifier wheel
+name: CUA verifier CI & release
 
 on:
+  pull_request:
+    paths:
+      - "cua/**"
+      - ".github/workflows/cua-release.yml"
   push:
     tags:
       - "cua-v*"
 
-permissions:
-  contents: write
-
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Lint and format check
+        run: |
+          uv run --frozen ruff format --check cua/
+          uv run --frozen ruff check cua/
+
+      - name: Run unit tests
+        env:
+          PYDANTIC_AI_NO_BANNER: "1"
+        run: |
+          uv run --project cua --frozen playwright install --with-deps chromium
+          uv run --project cua --frozen pytest -v cua/tests/test_runtime.py
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/cua-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -26,13 +52,6 @@ jobs:
             echo "Tag version ($tag_version) != cua/pyproject.toml version ($pkg_version)" >&2
             exit 1
           fi
-
-      - name: Run unit tests
-        env:
-          PYDANTIC_AI_NO_BANNER: "1"
-        run: |
-          uv run --project cua --frozen playwright install --with-deps chromium
-          uv run --project cua --frozen pytest -v cua/tests/test_runtime.py
 
       - name: Build wheel
         run: uv build cua/ --wheel --out-dir dist

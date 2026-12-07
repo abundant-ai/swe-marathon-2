@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import time
 from contextlib import nullcontext
@@ -12,22 +13,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from runtime.explorer import CuaExplorer
-from runtime.judge import MultimodalJudge, aggregate_verdicts, majority_decided
-from runtime.schema import (
+from cua_verifier.explorer import CuaExplorer
+from cua_verifier.judge import MultimodalJudge, aggregate_verdicts, majority_decided
+from cua_verifier.schema import (
     Criterion,
     CriterionVerdict,
     CuaReport,
     Rubric,
     SessionEvidence,
 )
-from runtime.session import SessionDeadError
-from runtime.target import AppTarget
+from cua_verifier.session import SessionDeadError
+from cua_verifier.target import AppTarget
 
 _TRANSIENT_MARKERS = (
     "RateLimitError",
     "rate_limit",
-    "429",
     "InternalServerError",
     "ServiceUnavailable",
     "APIConnectionError",
@@ -40,11 +40,10 @@ _TRANSIENT_MARKERS = (
     "Overloaded",
     "Server disconnected",
     "Connection reset",
-    "502",
-    "503",
-    "529",
 )
-_RATE_LIMIT_MARKERS = ("RateLimitError", "ModelRateLimitError", "rate_limit", "429")
+_TRANSIENT_STATUS_RE = re.compile(r"(?<!:)\b(?:429|502|503|529)\b")
+_RATE_LIMIT_MARKERS = ("RateLimitError", "ModelRateLimitError", "rate_limit")
+_RATE_LIMIT_STATUS_RE = re.compile(r"(?<!:)\b429\b")
 _NON_RETRYABLE_TYPES = (
     ValueError,
     TypeError,
@@ -72,15 +71,16 @@ class RetryPolicy:
         if isinstance(exc, (TimeoutError, SessionDeadError)):
             return True
         text = f"{type(exc).__name__}: {exc}"
-        return any(marker in text for marker in _TRANSIENT_MARKERS)
+        return any(marker in text for marker in _TRANSIENT_MARKERS) or bool(
+            _TRANSIENT_STATUS_RE.search(text)
+        )
 
     def delay_for(self, exc: Exception, attempt: int) -> float:
         text = f"{type(exc).__name__}: {exc}"
-        base = (
-            self.rate_limit_backoff_s
-            if any(m in text for m in _RATE_LIMIT_MARKERS)
-            else self.transient_backoff_s
+        is_rl = any(m in text for m in _RATE_LIMIT_MARKERS) or bool(
+            _RATE_LIMIT_STATUS_RE.search(text)
         )
+        base = self.rate_limit_backoff_s if is_rl else self.transient_backoff_s
         return base * attempt
 
 
@@ -95,7 +95,7 @@ class Policy:
     samples: int = 1
     judge_samples: int = 1
     timeout_s: float = 900.0
-    on_turn_limit: Literal["error", "judge"] = "error"
+    on_turn_limit: Literal["error", "judge"] = "judge"
     retry: RetryPolicy = field(default_factory=RetryPolicy)
 
     def __post_init__(self) -> None:
@@ -370,6 +370,7 @@ def write_reward_outputs(
             f"CUA verifier infrastructure error on {len(errors)} criterion(s): {errors}"
         )
 
+    (verifier_dir / "cua_error.json").unlink(missing_ok=True)
     reward = (
         (1.0 if report.all_passed else 0.0)
         if scoring == "all_or_nothing"

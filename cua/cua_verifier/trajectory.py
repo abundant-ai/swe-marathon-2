@@ -74,6 +74,8 @@ def write_atif_trajectory(
                             "content": _strip_binary(part.content),
                         }
                     )
+            if observations and steps and steps[-1].get("source") == "agent":
+                steps[-1]["observation"] = {"results": observations}
             if user_texts:
                 steps.append(
                     {
@@ -83,8 +85,6 @@ def write_atif_trajectory(
                         "message": "\n".join(user_texts),
                     }
                 )
-            if observations and steps and steps[-1].get("source") == "agent":
-                steps[-1]["observation"] = {"results": observations}
 
         elif isinstance(msg, ModelResponse):
             texts: list[str] = []

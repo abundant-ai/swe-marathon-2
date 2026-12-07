@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import shutil
 import sys
 import threading
 from contextlib import asynccontextmanager
@@ -13,6 +14,34 @@ from pathlib import Path
 from typing import Any, Self
 
 import pytest
+from cua_verifier import (
+    AppTarget,
+    BashPolicy,
+    Criterion,
+    CriterionVerdict,
+    CuaInfraError,
+    DesktopSession,
+    MultimodalJudge,
+    Policy,
+    PydanticAiExplorer,
+    RetryPolicy,
+    Rubric,
+    SessionEvidence,
+    SessionSpec,
+    StepRecord,
+    aggregate_verdicts,
+    build_judge_payload,
+    load_rubric,
+    prune_screenshot_history,
+    rejudge_run,
+    run_cua,
+    run_guarded_bash,
+    select_shots_for_criterion,
+    write_reward_outputs,
+)
+from cua_verifier.cli import _parse_params
+from cua_verifier.desktop import _x11_key
+from cua_verifier.judge import _BinaryJudgeOutput, _RubricJudgeOutput
 from PIL import Image
 from pydantic_ai import BinaryImage
 from pydantic_ai.computer_use import (
@@ -36,31 +65,6 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from runtime import (
-    AppTarget,
-    BashPolicy,
-    Criterion,
-    CriterionVerdict,
-    CuaInfraError,
-    DesktopSession,
-    MultimodalJudge,
-    Policy,
-    PydanticAiExplorer,
-    RetryPolicy,
-    Rubric,
-    SessionEvidence,
-    SessionSpec,
-    StepRecord,
-    build_judge_payload,
-    load_rubric,
-    prune_screenshot_history,
-    rejudge_run,
-    run_cua,
-    run_guarded_bash,
-    select_shots_for_criterion,
-    write_reward_outputs,
-)
-from runtime.judge import _BinaryJudgeOutput, _RubricJudgeOutput
 
 
 def _make_png(
@@ -196,28 +200,52 @@ negate = true
 
 def test_prune_screenshot_history_keeps_last_three() -> None:
     img = BinaryImage(data=_make_png(), media_type="image/png")
-    messages: list[ModelMessage] = []
-    for i in range(5):
-        messages.append(
-            ModelRequest(
-                parts=[
-                    ToolReturnPart(
-                        tool_name="computer",
-                        content=[f"step {i}", img],
-                        tool_call_id=f"c{i}",
-                    )
-                ]
-            )
-        )
-        messages.append(ModelResponse(parts=[TextPart(content=f"ack {i}")]))
 
-    pruned = prune_screenshot_history(messages, keep_last=3)
+    def _build_msgs(n: int) -> list[ModelMessage]:
+        out: list[ModelMessage] = []
+        for i in range(n):
+            out.append(
+                ModelRequest(
+                    parts=[
+                        ToolReturnPart(
+                            tool_name="computer",
+                            content=[f"step {i}", img],
+                            tool_call_id=f"c{i}",
+                        )
+                    ]
+                )
+            )
+            out.append(ModelResponse(parts=[TextPart(content=f"ack {i}")]))
+        return out
+
+    # Strict sliding window (prune_stride=1)
+    pruned = prune_screenshot_history(_build_msgs(5), keep_last=3, prune_stride=1)
     req_parts = [m.parts[0] for m in pruned if isinstance(m, ModelRequest)]
-    assert not any(isinstance(x, BinaryImage) for x in req_parts[0].content)
-    assert not any(isinstance(x, BinaryImage) for x in req_parts[1].content)
-    assert any(isinstance(x, BinaryImage) for x in req_parts[2].content)
-    assert any(isinstance(x, BinaryImage) for x in req_parts[3].content)
-    assert any(isinstance(x, BinaryImage) for x in req_parts[4].content)
+    assert [any(isinstance(x, BinaryImage) for x in p.content) for p in req_parts] == [
+        False,
+        False,
+        True,
+        True,
+        True,
+    ]
+
+    # Default chunked pruning (prune_stride=4) keeps prefix stable across turns 7..10
+    full = _build_msgs(11)
+    p7 = prune_screenshot_history(full[:14], keep_last=3, prune_stride=4)
+    p8 = prune_screenshot_history(full[:16], keep_last=3, prune_stride=4)
+    p11 = prune_screenshot_history(full, keep_last=3, prune_stride=4)
+
+    def _has_img(msgs: list[ModelMessage]) -> list[bool]:
+        return [
+            any(isinstance(x, BinaryImage) for x in m.parts[0].content)
+            for m in msgs
+            if isinstance(m, ModelRequest)
+        ]
+
+    assert _has_img(p7) == [False, False, False, False, True, True, True]
+    assert _has_img(p8) == [False, False, False, False, True, True, True, True]
+    assert p8[: len(p7)] == p7  # Prefix unchanged -> prompt cache hit
+    assert _has_img(p11) == [False] * 8 + [True] * 3
 
 
 def test_guarded_bash_scrubs_secrets_and_blocks_patterns(
@@ -428,19 +456,40 @@ def test_explorer_judge_and_offline_rejudge_end_to_end(tmp_path: Path) -> None:
         assert report.sessions[0].usage is not None
         assert judge_images_seen >= 2
         assert report.sessions[0].trajectory_path is not None
-        assert Path(report.sessions[0].trajectory_path).is_file()
+        traj_file = (
+            Path(report.sessions[0].artifacts_dir) / report.sessions[0].trajectory_path
+        )
+        assert traj_file.is_file()
+        traj_data = json.loads(traj_file.read_text(encoding="utf-8"))
+        # ToolReturn with BinaryImage (save_shot, reload) must keep ATIF tool observations.
+        tool_obs_steps = [
+            s
+            for s in traj_data["steps"]
+            if s.get("source") == "agent" and s.get("tool_calls")
+        ]
+        assert len(tool_obs_steps) >= 3
+        assert all("observation" in s for s in tool_obs_steps)
 
         verifier_dir = tmp_path / "verifier"
+        verifier_dir.mkdir(parents=True, exist_ok=True)
+        (verifier_dir / "cua_error.json").write_text('{"stale": true}\n')
         reward = write_reward_outputs(report, verifier_dir)
         assert reward == 1.0
         assert json.loads((verifier_dir / "reward.json").read_text()) == {"reward": 1.0}
         assert (verifier_dir / "reward-details.json").is_file()
+        assert not (verifier_dir / "cua_error.json").exists()
 
-        # Re-judge offline without touching the browser or explorer.
-        rejudged = asyncio.run(rejudge_run(out_dir, rubric, judge))
+        # Relocate run dir and remove original to simulate downloaded Oddish artifacts.
+        relocated = tmp_path / "downloaded_run"
+        shutil.copytree(out_dir, relocated)
+        shutil.rmtree(out_dir)
+        judge_images_seen = 0
+        rejudged = asyncio.run(rejudge_run(relocated, rubric, judge))
         assert rejudged.backend == "rejudge"
         assert rejudged.reward == 1.0
         assert rejudged.verdicts[0].status == "pass"
+        assert judge_images_seen >= 2
+        assert "dialog_flow-after_confirm.png" in rejudged.verdicts[0].shots_judged
     finally:
         server.shutdown()
 
@@ -709,6 +758,15 @@ def test_turn_limit_error_policy(tmp_path: Path) -> None:
             )
         )
         assert report.sessions[0].hit_turn_limit
+        assert report.sessions[0].trajectory_path is not None
+        traj_file = (
+            Path(report.sessions[0].artifacts_dir) / report.sessions[0].trajectory_path
+        )
+        assert traj_file.is_file()
+        assert (
+            json.loads(traj_file.read_text())["extra"]["early_termination_reason"]
+            == "max_turns_reached"
+        )
         assert report.has_infra_error
         assert report.verdicts[0].status == "error"
         verifier_dir = tmp_path / "turn_limit_verifier"
@@ -718,6 +776,41 @@ def test_turn_limit_error_policy(tmp_path: Path) -> None:
             write_reward_outputs(report, verifier_dir)
         assert not (verifier_dir / "reward.json").exists()
         assert (verifier_dir / "cua_error.json").exists()
+
+        # Default policy (on_turn_limit='judge') grades partial evidence instead of voiding.
+        def failing_judge(
+            messages: list[ModelMessage], info: AgentInfo
+        ) -> ModelResponse:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name=info.output_tools[0].name,
+                        args={
+                            "observed_before": "initial page",
+                            "observed_after": "explorer looped without completing",
+                            "persistence_checked": False,
+                            "reason": "Broken flow caused turn limit exhaustion.",
+                            "passed": False,
+                            "failure_source": "app_defect",
+                        },
+                    )
+                ]
+            )
+
+        assert Policy().on_turn_limit == "judge"
+        graded = asyncio.run(
+            run_cua(
+                AppTarget(kind="web", url=url),
+                rubric,
+                tmp_path / "turn_limit_graded",
+                explorer=PydanticAiExplorer(FunctionModel(looping_model)),
+                judge=MultimodalJudge(FunctionModel(failing_judge)),
+            )
+        )
+        assert graded.sessions[0].hit_turn_limit
+        assert not graded.has_infra_error
+        assert graded.reward == 0.0
+        assert graded.verdicts[0].status == "fail"
     finally:
         server.shutdown()
 
@@ -1001,7 +1094,7 @@ def test_judge_samples_early_stop_majority_and_agreement(tmp_path: Path) -> None
 
 def test_explorer_executes_multi_tool_turns_sequentially(tmp_path: Path) -> None:
     """Models using computer_toolset_20260801 emit multiple UI tool calls in one turn; verify no overlap."""
-    from runtime.session import BatchActionResult
+    from cua_verifier.session import BatchActionResult
 
     overlap_detected = False
     active = 0
@@ -1143,3 +1236,92 @@ def test_app_target_reset_cmd_accepts_str_and_list(tmp_path: Path) -> None:
     asyncio.run(t_str.reset())
     assert marker_a.read_text() == "ok"
     assert marker_b.read_text() == "ok"
+
+
+def test_negated_criterion_fails_closed_on_insufficient_evidence(
+    tmp_path: Path,
+) -> None:
+    shot = tmp_path / "step_01.png"
+    shot.write_bytes(_make_png())
+    ev = SessionEvidence(
+        session_id="s1",
+        criterion_ids=["no_crash"],
+        screenshots=[shot.name],
+        artifacts_dir=str(tmp_path),
+    )
+
+    def unverified_judge(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> ModelResponse:
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "observed_before": "blank screen",
+                        "observed_after": "app never loaded",
+                        "persistence_checked": False,
+                        "reason": "Could not test saving because app never loaded.",
+                        "passed": False,
+                        "failure_source": "insufficient_evidence",
+                    },
+                )
+            ]
+        )
+
+    criterion = Criterion(
+        id="no_crash",
+        description="Application crashes when saving.",
+        negate=True,
+    )
+    verdict, _ = asyncio.run(
+        MultimodalJudge(FunctionModel(unverified_judge)).grade_criterion(criterion, ev)
+    )
+    assert verdict.score == 0.0
+    assert verdict.status == "fail"
+    assert verdict.failure_source == "insufficient_evidence"
+
+
+def test_split_votes_fail_closed_and_missing_rejudge_shots_error(
+    tmp_path: Path,
+) -> None:
+    def _v(score: float) -> CriterionVerdict:
+        return CriterionVerdict(
+            criterion_id="c1",
+            status="pass" if score >= 1.0 else "fail",
+            score=score,
+            reason="vote",
+        )
+
+    assert aggregate_verdicts([_v(0.0), _v(1.0)]).score == 0.0
+    assert aggregate_verdicts([_v(1.0), _v(0.0)]).score == 0.0
+    assert aggregate_verdicts([_v(0.0), _v(0.0), _v(1.0), _v(1.0)]).score == 0.0
+    assert aggregate_verdicts([_v(0.0), _v(1.0), _v(1.0)]).score == 1.0
+
+    # Missing recorded screenshots must raise/error instead of silently grading blind.
+    ev = SessionEvidence(
+        session_id="s1",
+        criterion_ids=["c1"],
+        screenshots=["/nonexistent/step_01.png"],
+        artifacts_dir=str(tmp_path),
+    )
+    with pytest.raises(FileNotFoundError):
+        select_shots_for_criterion(ev, "c1")
+
+
+def test_long_params_json_x11_punctuation_and_transient_status_regex() -> None:
+    long_payload = json.dumps({"note": "x" * 350, "n": 42})
+    assert len(long_payload) > 300
+    assert _parse_params(long_payload)["n"] == 42
+
+    assert _x11_key("/") == "slash"
+    assert _x11_key("+") == "plus"
+    assert _x11_key("-") == "minus"
+    assert _x11_key("ctrl") == "Control_L"
+
+    retry = RetryPolicy()
+    assert not retry.is_transient(
+        RuntimeError("Failed connecting to http://127.0.0.1:5030/api")
+    )
+    assert retry.is_transient(RuntimeError("HTTP 503 Service Unavailable"))
+    assert retry.is_transient(RuntimeError("status_code=429 too many requests"))

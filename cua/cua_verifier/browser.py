@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
@@ -44,7 +45,7 @@ from pydantic_ai.computer_use import (
     Zoom,
 )
 
-from runtime.session import (
+from cua_verifier.session import (
     BatchActionResult,
     SessionDeadError,
     crop_zoom,
@@ -135,6 +136,12 @@ class BrowserSession:
     def named_shots(self) -> dict[str, list[Path]]:
         return {k: list(v) for k, v in self._named_shots.items()}
 
+    async def _settle_page(self, page: Page) -> None:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=2000)
+        except PlaywrightError:
+            pass
+
     async def __aenter__(self) -> Self:
         try:
             from playwright.async_api import async_playwright
@@ -144,31 +151,48 @@ class BrowserSession:
                 "and run 'playwright install chromium'."
             ) from exc
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        self._pw = await async_playwright().start()
-        launch_args = (
-            ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
-            if sys.platform.startswith("linux")
-            else []
-        )
-        self._browser = await self._pw.chromium.launch(
-            headless=self.headless, args=launch_args
-        )
-        self._context = await self._browser.new_context(
-            viewport={"width": self.width, "height": self.height}
-        )
-        self._page = await self._context.new_page()
-        self._page.set_default_timeout(self.action_timeout_ms)
-        self._attach_listeners(self._page)
-        await self._page.goto(self.url, wait_until="networkidle")
-        return self
+        try:
+            self._pw = await async_playwright().start()
+            launch_args = (
+                ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+                if sys.platform.startswith("linux")
+                else []
+            )
+            self._browser = await self._pw.chromium.launch(
+                headless=self.headless, args=launch_args
+            )
+            self._context = await self._browser.new_context(
+                viewport={"width": self.width, "height": self.height}
+            )
+            self._context.on("page", self._on_new_page)
+            self._page = await self._context.new_page()
+            self._page.set_default_timeout(self.action_timeout_ms)
+            self._attach_listeners(self._page)
+            await self._page.goto(self.url, wait_until="load")
+            await self._settle_page(self._page)
+            return self
+        except BaseException:
+            await self.__aexit__()
+            raise
 
     async def __aexit__(self, *_: object) -> None:
-        if self._context is not None:
-            await self._context.close()
-        if self._browser is not None:
-            await self._browser.close()
-        if self._pw is not None:
-            await self._pw.stop()
+        for attr, method in (
+            ("_context", "close"),
+            ("_browser", "close"),
+            ("_pw", "stop"),
+        ):
+            obj = getattr(self, attr)
+            setattr(self, attr, None)
+            if obj is not None:
+                with suppress(Exception):
+                    await getattr(obj, method)()
+        self._page = None
+
+    def _on_new_page(self, page: Page) -> None:
+        page.set_default_timeout(self.action_timeout_ms)
+        self._attach_listeners(page)
+        self._page = page
+        self._pending_events.append(f"new_tab: {page.url or '(loading)'}")
 
     def _attach_listeners(self, page: Page) -> None:
         async def _on_dialog(dialog: Dialog) -> None:
@@ -200,9 +224,14 @@ class BrowserSession:
         return events
 
     def _require_page(self) -> Page:
-        if self._page is None or self._page.is_closed():
-            raise SessionDeadError("BrowserSession page is closed or not started")
-        return self._page
+        if self._page is not None and not self._page.is_closed():
+            return self._page
+        if self._context is not None:
+            open_pages = [p for p in self._context.pages if not p.is_closed()]
+            if open_pages:
+                self._page = open_pages[-1]
+                return self._page
+        raise SessionDeadError("BrowserSession page is closed or not started")
 
     def _record_entry(self, entry: dict[str, Any]) -> None:
         self._action_entries.append(entry)
@@ -270,7 +299,8 @@ class BrowserSession:
     async def navigate(self, url: str) -> tuple[bytes, Path, list[str]]:
         async with self._lock:
             page = self._require_page()
-            await page.goto(url, wait_until="networkidle")
+            await page.goto(url, wait_until="load")
+            await self._settle_page(page)
             events = self._drain_events()
             png, path = await self._capture("navigate", {"url": url, "events": events})
             return png, path, events
@@ -278,7 +308,8 @@ class BrowserSession:
     async def reload(self) -> tuple[bytes, Path, list[str]]:
         async with self._lock:
             page = self._require_page()
-            await page.reload(wait_until="networkidle")
+            await page.reload(wait_until="load")
+            await self._settle_page(page)
             events = self._drain_events()
             png, path = await self._capture("reload", {"events": events})
             return png, path, events

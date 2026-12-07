@@ -97,13 +97,13 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
 - `--samples N` — rollout samples per session with early-stop majority voting (default `1`).
 - `--judge-samples N` — judge votes per criterion on the same evidence with early-stop majority voting (default `1`).
 - `--scoring weighted_mean|all_or_nothing` — how criterion verdicts combine into `reward.json` (default `weighted_mean`).
-- `--on-turn-limit error|judge` — treat Explorer turn-budget exhaustion as an infra error (default) or grade partial evidence.
+- `--on-turn-limit judge|error` — grade partial evidence on Explorer turn-budget exhaustion (default) or treat it as an infra error.
 - `--trace-name swem2.<task>.test_accuracy.jugde.<name>` — optional Logfire span name (no-op unless `logfire` is installed and configured).
 
 ## Verifier output contract
 
 - **Clean verdict**: writes `reward-details.json` and `reward.json` (`{"reward": float}`) and exits `0`.
-- **Infra error** (API/rate-limit/browser crash/turn limit): deletes any stale `reward.json`, writes `reward-details.json` + `cua_error.json`, and exits `2` so the evaluation harness marks the trial invalid rather than scoring `0.0`.
+- **Infra error** (API/rate-limit/browser crash, or turn limit with `--on-turn-limit error`): deletes any stale `reward.json`, writes `reward-details.json` + `cua_error.json`, and exits `2` so the evaluation harness marks the trial invalid rather than scoring `0.0`.
 
 ## Offline re-judging
 

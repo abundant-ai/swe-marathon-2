@@ -15,7 +15,7 @@ from pydantic_ai.capabilities import Caching, RetryOnModelErrors
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import Model
 
-from runtime.schema import (
+from cua_verifier.schema import (
     SCORE_MAP,
     Criterion,
     CriterionVerdict,
@@ -79,6 +79,25 @@ class _RubricJudgeOutput(BaseModel):
     )
 
 
+def _resolve_shot_path(raw: str, base_dir: Path | None) -> Path | None:
+    """Resolve a recorded screenshot path directly or relative to a relocated artifacts_dir."""
+    p = Path(raw)
+    if p.is_file():
+        return p
+    if base_dir is None:
+        return None
+    candidates: list[Path] = []
+    if not p.is_absolute():
+        candidates.append(base_dir / p)
+    candidates.append(base_dir / p.name)
+    if p.parent.name == "shots":
+        candidates.append(base_dir / "shots" / p.name)
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
 def select_shots_for_criterion(
     evidence: SessionEvidence,
     criterion_id: str,
@@ -91,10 +110,25 @@ def select_shots_for_criterion(
     Preserves (up to `max_shots`): initial frame, all named shots for `criterion_id`,
     last `min(tail_anchor, max_shots - 1)` terminal frames, and evenly spaced middle frames.
     """
-    all_existing = [Path(p) for p in evidence.screenshots if Path(p).is_file()]
-    named_existing = [
-        Path(p) for p in evidence.named_shots.get(criterion_id, []) if Path(p).is_file()
+    base_dir = Path(evidence.artifacts_dir) if evidence.artifacts_dir else None
+    recorded_named = evidence.named_shots.get(criterion_id, [])
+    all_existing = [
+        p
+        for raw in evidence.screenshots
+        if (p := _resolve_shot_path(raw, base_dir)) is not None
     ]
+    named_existing = [
+        p
+        for raw in recorded_named
+        if (p := _resolve_shot_path(raw, base_dir)) is not None
+    ]
+    if (evidence.screenshots or recorded_named) and not (
+        all_existing or named_existing
+    ):
+        raise FileNotFoundError(
+            f"None of the recorded screenshots for session {evidence.session_id!r} "
+            f"exist on disk (artifacts_dir={evidence.artifacts_dir!r})"
+        )
 
     if not all_existing:
         if len(named_existing) <= max_shots:
@@ -182,6 +216,7 @@ def build_judge_payload(
         )
 
     payload: list[Any] = ["\n\n".join(header_parts)]
+    base_dir = Path(evidence.artifacts_dir) if evidence.artifacts_dir else None
     selected_map = {str(p): p for p in shots}
     attached: set[str] = set()
 
@@ -198,17 +233,19 @@ def build_judge_payload(
             if rec.criterion_id:
                 entry["criterion_id"] = rec.criterion_id
             payload.append(f"[Step {rec.step}] {json.dumps(entry)}")
-            if (
-                rec.screenshot_path
-                and rec.screenshot_path in selected_map
-                and rec.screenshot_path not in attached
-            ):
-                shot_path = selected_map[rec.screenshot_path]
+            resolved_shot = (
+                _resolve_shot_path(rec.screenshot_path, base_dir)
+                if rec.screenshot_path
+                else None
+            )
+            shot_key = str(resolved_shot) if resolved_shot is not None else None
+            if shot_key and shot_key in selected_map and shot_key not in attached:
+                shot_path = selected_map[shot_key]
                 payload.append(f"Screenshot ({shot_path.name}):")
                 payload.append(
                     BinaryImage(data=shot_path.read_bytes(), media_type="image/png")
                 )
-                attached.add(rec.screenshot_path)
+                attached.add(shot_key)
 
         for shot_path in shots:
             key = str(shot_path)
@@ -264,7 +301,7 @@ def aggregate_verdicts(verdicts: list[CriterionVerdict]) -> CriterionVerdict:
         chosen_score = top_score
     else:
         ordered = sorted(scores)
-        chosen_score = ordered[len(ordered) // 2]
+        chosen_score = ordered[(len(ordered) - 1) // 2]
 
     agree_count = sum(1 for s in scores if s == chosen_score)
     agreement = round(agree_count / len(scores), 4) if scores else None
@@ -381,7 +418,10 @@ class MultimodalJudge:
         else:
             raw_score = 1.0 if out.passed else 0.0
 
-        score = round(1.0 - raw_score, 4) if criterion.negate else raw_score
+        if criterion.negate and out.failure_source == "insufficient_evidence":
+            score = 0.0
+        else:
+            score = round(1.0 - raw_score, 4) if criterion.negate else raw_score
         status = status_from_score(score)
         if status == "pass":
             failure_source: Literal["none", "app_defect", "insufficient_evidence"] = (
@@ -464,6 +504,7 @@ async def rejudge_run(
         if "-failed" in str(ev_file):
             continue
         ev = SessionEvidence.model_validate_json(ev_file.read_text(encoding="utf-8"))
+        ev = ev.model_copy(update={"artifacts_dir": str(ev_file.parent)})
         evidences.append(ev)
         for cid in ev.criterion_ids:
             evidence_by_criterion[cid] = ev
@@ -484,14 +525,26 @@ async def rejudge_run(
                     )
                 )
                 continue
-            verdict, resolved = await judge.grade_criterion(
-                criterion,
-                ev,
-                rubric_description=session.description,
-                samples=judge_samples,
-            )
-            judge_resolved = resolved
-            verdicts.append(verdict)
+            try:
+                verdict, resolved = await judge.grade_criterion(
+                    criterion,
+                    ev,
+                    rubric_description=session.description,
+                    samples=judge_samples,
+                )
+                judge_resolved = resolved
+                verdicts.append(verdict)
+            except Exception as exc:  # noqa: BLE001
+                verdicts.append(
+                    CriterionVerdict(
+                        criterion_id=criterion.id,
+                        status="error",
+                        failure_source="infra_error",
+                        weight=criterion.weight,
+                        reason=f"{type(exc).__name__}: {exc}",
+                        artifacts_dir=ev.artifacts_dir,
+                    )
+                )
 
     rubric_sha = hashlib.sha256(rubric.model_dump_json().encode("utf-8")).hexdigest()[
         :12

@@ -27,7 +27,7 @@ from pydantic_ai.computer_use import (
     Zoom,
 )
 
-from runtime.session import (
+from cua_verifier.session import (
     BatchActionResult,
     SessionDeadError,
     clean_subprocess_env,
@@ -60,12 +60,45 @@ _X11_KEY_MAP: dict[str, str] = {
     "left": "Left",
     "right": "Right",
     "space": "space",
+    " ": "space",
     "capslock": "Caps_Lock",
     "numlock": "Num_Lock",
     "scrolllock": "Scroll_Lock",
     "pause": "Pause",
     "printscreen": "Print",
     "menu": "Menu",
+    "/": "slash",
+    "\\": "backslash",
+    "+": "plus",
+    "-": "minus",
+    "=": "equal",
+    ".": "period",
+    ",": "comma",
+    ";": "semicolon",
+    ":": "colon",
+    "'": "apostrophe",
+    '"': "quotedbl",
+    "`": "grave",
+    "~": "asciitilde",
+    "[": "bracketleft",
+    "]": "bracketright",
+    "{": "braceleft",
+    "}": "braceright",
+    "|": "bar",
+    "!": "exclam",
+    "@": "at",
+    "#": "numbersign",
+    "$": "dollar",
+    "%": "percent",
+    "^": "asciicircum",
+    "&": "ampersand",
+    "*": "asterisk",
+    "(": "parenleft",
+    ")": "parenright",
+    "_": "underscore",
+    "<": "less",
+    ">": "greater",
+    "?": "question",
 }
 for _fn in range(1, 13):
     _X11_KEY_MAP[f"f{_fn}"] = f"F{_fn}"
@@ -75,7 +108,7 @@ _SCROLL_BUTTON_NUM: dict[str, str] = {"up": "4", "down": "5", "left": "6", "righ
 
 
 def _x11_key(key: str) -> str:
-    return _X11_KEY_MAP.get(key.lower(), key)
+    return _X11_KEY_MAP.get(key, _X11_KEY_MAP.get(key.lower(), key))
 
 
 async def _default_runner(

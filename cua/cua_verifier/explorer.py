@@ -30,12 +30,12 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.native_tools import ComputerTool
 
-from runtime.browser import BrowserSession, PlaywrightError
-from runtime.desktop import DesktopSession
-from runtime.schema import Criterion, SessionEvidence, StepRecord, TokenUsage
-from runtime.session import BashPolicy, ComputerSession, run_guarded_bash
-from runtime.target import AppTarget
-from runtime.trajectory import write_atif_trajectory
+from cua_verifier.browser import BrowserSession, PlaywrightError
+from cua_verifier.desktop import DesktopSession
+from cua_verifier.schema import Criterion, SessionEvidence, StepRecord, TokenUsage
+from cua_verifier.session import BashPolicy, ComputerSession, run_guarded_bash
+from cua_verifier.target import AppTarget
+from cua_verifier.trajectory import write_atif_trajectory
 
 DEFAULT_EXPLORER_PROMPT = Path(__file__).resolve().parent / "prompts" / "explorer.md"
 _PRUNED_IMAGE_PLACEHOLDER = "(earlier screenshot removed to save context)"
@@ -91,8 +91,13 @@ def prune_screenshot_history(
     messages: list[ModelMessage],
     *,
     keep_last: int = 3,
+    prune_stride: int = 4,
 ) -> list[ModelMessage]:
-    """Keep images only in the latest `keep_last` image-bearing requests to bound vision tokens."""
+    """Keep recent images while advancing the prune cutoff in chunks so prompt caches hit.
+
+    Bounds retained images to at most `keep_last + max(prune_stride - 1, 0)`. Pass
+    `prune_stride=1` for strict sliding-window pruning.
+    """
     image_indices: list[int] = []
     for idx, msg in enumerate(messages):
         if not isinstance(msg, ModelRequest):
@@ -105,10 +110,15 @@ def prune_screenshot_history(
                 image_indices.append(idx)
                 break
 
-    if len(image_indices) <= keep_last:
+    excess = len(image_indices) - keep_last
+    if excess <= 0:
+        return messages
+    stride = max(prune_stride, 1)
+    drop_count = (excess // stride) * stride
+    if drop_count <= 0:
         return messages
 
-    drop_indices = set(image_indices[:-keep_last])
+    drop_indices = set(image_indices[:drop_count])
     pruned: list[ModelMessage] = []
     for idx, msg in enumerate(messages):
         if idx not in drop_indices or not isinstance(msg, ModelRequest):
@@ -228,6 +238,14 @@ class PydanticAiExplorer:
             extra_log_lines: list[str] = []
             timeline: list[StepRecord] = []
 
+            def _rel_shot(path: Path | None) -> str | None:
+                if path is None:
+                    return None
+                try:
+                    return str(path.relative_to(artifacts_dir))
+                except ValueError:
+                    return str(path)
+
             def _record(
                 tool: str,
                 summary: str,
@@ -242,9 +260,7 @@ class PydanticAiExplorer:
                         tool=tool,
                         summary=summary,
                         events=list(events or []),
-                        screenshot_path=str(screenshot_path)
-                        if screenshot_path
-                        else None,
+                        screenshot_path=_rel_shot(screenshot_path),
                         criterion_id=criterion_id,
                     )
                 )
@@ -312,89 +328,70 @@ class PydanticAiExplorer:
 
             if isinstance(session, BrowserSession):
 
-                async def reload() -> ToolReturn:
-                    """Perform a full browser reload to check backend persistence."""
+                async def _browser_tool(
+                    tool_name: str,
+                    action_coro: Any,
+                    ok_note: str,
+                    ok_summary: str,
+                    fail_summary: str,
+                    error_label: str,
+                ) -> ToolReturn:
                     try:
-                        png, shot_path, events = await session.reload()
-                        note = "Reloaded page."
+                        png, shot_path, events = await action_coro
+                        note = ok_note
                         if events:
                             note += " Events: " + "; ".join(events)
                         _record(
-                            "reload",
-                            "reloaded page",
+                            tool_name,
+                            ok_summary,
                             events=events,
                             screenshot_path=shot_path,
                         )
                     except PlaywrightError as exc:
-                        png, shot_path = await session.screenshot("reload_error")
-                        note = f"Reload failed ({exc}). Inspect screenshot."
+                        png, shot_path = await session.screenshot(error_label)
+                        note = f"{fail_summary} ({exc}). Inspect screenshot."
                         _record(
-                            "reload",
-                            "reload failed",
+                            tool_name,
+                            fail_summary,
                             events=[f"playwright_error: {exc}"],
                             screenshot_path=shot_path,
                         )
                     return ToolReturn(
                         return_value=note,
                         content=[BinaryImage(data=png, media_type="image/png")],
+                    )
+
+                async def reload() -> ToolReturn:
+                    """Perform a full browser reload to check backend persistence."""
+                    return await _browser_tool(
+                        "reload",
+                        session.reload(),
+                        "Reloaded page.",
+                        "reloaded page",
+                        "reload failed",
+                        "reload_error",
                     )
 
                 async def navigate(url: str) -> ToolReturn:
                     """Navigate the browser to a URL."""
-                    try:
-                        png, shot_path, events = await session.navigate(url)
-                        note = f"Navigated to {url}."
-                        if events:
-                            note += " Events: " + "; ".join(events)
-                        _record(
-                            "navigate",
-                            f"navigated to {url}",
-                            events=events,
-                            screenshot_path=shot_path,
-                        )
-                    except PlaywrightError as exc:
-                        png, shot_path = await session.screenshot("navigate_error")
-                        note = (
-                            f"Navigate to {url!r} failed ({exc}). Inspect screenshot."
-                        )
-                        _record(
-                            "navigate",
-                            f"navigate to {url} failed",
-                            events=[f"playwright_error: {exc}"],
-                            screenshot_path=shot_path,
-                        )
-                    return ToolReturn(
-                        return_value=note,
-                        content=[BinaryImage(data=png, media_type="image/png")],
+                    return await _browser_tool(
+                        "navigate",
+                        session.navigate(url),
+                        f"Navigated to {url}.",
+                        f"navigated to {url}",
+                        f"navigate to {url} failed",
+                        "navigate_error",
                     )
 
                 async def upload_file(selector: str, file_path: str) -> ToolReturn:
                     """Attach a local file to a file input matching a CSS selector."""
-                    try:
-                        png, shot_path, events = await session.upload_file(
-                            selector, file_path
-                        )
-                        note = f"Uploaded {file_path} to {selector}."
-                        if events:
-                            note += " Events: " + "; ".join(events)
-                        _record(
-                            "upload_file",
-                            f"uploaded {file_path} to {selector}",
-                            events=events,
-                            screenshot_path=shot_path,
-                        )
-                    except PlaywrightError as exc:
-                        png, shot_path = await session.screenshot("upload_error")
-                        note = f"Upload failed ({exc}). Inspect screenshot."
-                        _record(
-                            "upload_file",
-                            f"upload to {selector} failed",
-                            events=[f"playwright_error: {exc}"],
-                            screenshot_path=shot_path,
-                        )
-                    return ToolReturn(
-                        return_value=note,
-                        content=[BinaryImage(data=png, media_type="image/png")],
+                    return await _browser_tool(
+                        "upload_file",
+                        session.upload_file(selector, file_path),
+                        f"Uploaded {file_path} to {selector}.",
+                        f"uploaded {file_path} to {selector}",
+                        f"upload to {selector} failed",
+                        "upload_error",
                     )
 
                 tools.extend(
@@ -474,28 +471,37 @@ class PydanticAiExplorer:
             hit_turn_limit = False
             report_text = ""
             all_messages: list[ModelMessage] = []
-            token_usage: TokenUsage | None = None
+            run_usage: Any = None
             try:
-                result = await agent.run(
+                async with agent.iter(
                     [
                         prompt_text,
                         BinaryImage(data=initial_png, media_type="image/png"),
                     ],
                     usage_limits=UsageLimits(request_limit=max_turns),
-                )
-                report_text = str(result.output)
-                all_messages = result.all_messages()
-                run_usage = result.usage
-                token_usage = TokenUsage(
-                    input_tokens=run_usage.input_tokens or 0,
-                    output_tokens=run_usage.output_tokens or 0,
-                    cache_read_tokens=run_usage.cache_read_tokens or 0,
-                )
+                ) as agent_run:
+                    async for _ in agent_run:
+                        all_messages = list(agent_run.all_messages())
+                        run_usage = agent_run.usage
+                    all_messages = list(agent_run.all_messages())
+                    run_usage = agent_run.usage
+                    if agent_run.result is not None:
+                        report_text = str(agent_run.result.output)
             except UsageLimitExceeded:
                 hit_turn_limit = True
                 report_text = (
                     f"(explorer reached max_turns={max_turns} before finishing)"
                 )
+
+            token_usage = (
+                TokenUsage(
+                    input_tokens=run_usage.input_tokens or 0,
+                    output_tokens=run_usage.output_tokens or 0,
+                    cache_read_tokens=run_usage.cache_read_tokens or 0,
+                )
+                if run_usage is not None
+                else None
+            )
 
             resolved = _resolved_model_name(all_messages, self.model)
             traj_path: str | None = None
@@ -509,7 +515,7 @@ class PydanticAiExplorer:
                     if hit_turn_limit
                     else "task_complete",
                 )
-                traj_path = str(tp)
+                traj_path = tp.name
 
             action_log = session.format_action_log()
             if extra_log_lines:
@@ -521,9 +527,9 @@ class PydanticAiExplorer:
                 report=report_text,
                 action_log=action_log,
                 timeline=timeline,
-                screenshots=[str(p) for p in session.screenshot_paths],
+                screenshots=[_rel_shot(p) or str(p) for p in session.screenshot_paths],
                 named_shots={
-                    cid: [str(p) for p in paths]
+                    cid: [_rel_shot(p) or str(p) for p in paths]
                     for cid, paths in session.named_shots.items()
                 },
                 steps=session.step_count,

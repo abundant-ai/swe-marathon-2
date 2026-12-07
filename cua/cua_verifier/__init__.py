@@ -1,20 +1,20 @@
 """Centralized CUA verifier runtime for SWE-Marathon v2."""
 
-from runtime.browser import BrowserSession
-from runtime.desktop import DesktopSession
-from runtime.executor import (
+from cua_verifier.browser import BrowserSession
+from cua_verifier.desktop import DesktopSession
+from cua_verifier.executor import (
     CuaInfraError,
     Policy,
     RetryPolicy,
     run_cua,
     write_reward_outputs,
 )
-from runtime.explorer import (
+from cua_verifier.explorer import (
     CuaExplorer,
     PydanticAiExplorer,
     prune_screenshot_history,
 )
-from runtime.judge import (
+from cua_verifier.judge import (
     MultimodalJudge,
     aggregate_verdicts,
     build_judge_payload,
@@ -22,7 +22,7 @@ from runtime.judge import (
     rejudge_run,
     select_shots_for_criterion,
 )
-from runtime.schema import (
+from cua_verifier.schema import (
     Criterion,
     CriterionVerdict,
     CuaReport,
@@ -34,13 +34,13 @@ from runtime.schema import (
     load_rubric,
     status_from_score,
 )
-from runtime.session import (
+from cua_verifier.session import (
     BashPolicy,
     ComputerSession,
     SessionDeadError,
     run_guarded_bash,
 )
-from runtime.target import AppTarget, TargetResetError
+from cua_verifier.target import AppTarget, TargetResetError
 
 __all__ = [
     "AppTarget",

@@ -9,25 +9,32 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from runtime.executor import (
+from cua_verifier.executor import (
     CuaInfraError,
     Policy,
     RetryPolicy,
     run_cua,
     write_reward_outputs,
 )
-from runtime.explorer import PydanticAiExplorer
-from runtime.judge import MultimodalJudge, rejudge_run
-from runtime.schema import load_rubric
-from runtime.session import BashPolicy
-from runtime.target import AppTarget
+from cua_verifier.explorer import PydanticAiExplorer
+from cua_verifier.judge import MultimodalJudge, rejudge_run
+from cua_verifier.schema import load_rubric
+from cua_verifier.session import BashPolicy
+from cua_verifier.target import AppTarget
 
 
 def _parse_params(raw: str | None) -> dict[str, Any]:
     if not raw:
         return {}
+    stripped = raw.lstrip()
+    if stripped.startswith("{"):
+        return dict(json.loads(stripped))
     path = Path(raw)
-    if path.is_file():
+    try:
+        is_file = path.is_file()
+    except OSError:
+        is_file = False
+    if is_file:
         return dict(json.loads(path.read_text(encoding="utf-8")))
     return dict(json.loads(raw))
 
