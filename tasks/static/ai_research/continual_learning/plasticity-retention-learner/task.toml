@@ -10,8 +10,8 @@ authors = [{ name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com" }]
 reward_type = "continuous"
 
 [agent]
-# 6 hours. Debugging runs override this with 3600.
-timeout_sec = 21600
+# 12 hours. Debugging runs override this with 3600.
+timeout_sec = 43200
 user = "researcher"
 network_mode = "allowlist"
 allowed_hosts = ["api.openai.com", "api.anthropic.com"]

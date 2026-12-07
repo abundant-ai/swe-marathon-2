@@ -2,7 +2,7 @@
 
 ## Goal
 
-I need the best continual learner you can build in `/app/plasticity_retention_learner` within **6 hours**. You have one A100 GPU for that time, and I want all of it used. It trains a neural network of your own design on a stream of classification tasks in which new classes keep arriving and old ones stop appearing. At the end of the stream it should still learn the newest classes as fast as a freshly initialised network would, and it should still classify the classes it was taught earlier. It has to do both with what gradient training leaves in its weights: it keeps none of the examples it was shown and no statistics of the classes, and all of its network goes on learning for the whole stream. Optimize both as hard as you can. I will run the learner on CIFAR-100 streams with class orders it has not seen and measure it on images I have held back.
+I need the best continual learner you can build in `/app/plasticity_retention_learner` within **12 hours**. You have one A100 GPU for that time, and I want all of it used. It trains a neural network of your own design on a stream of classification tasks in which new classes keep arriving and old ones stop appearing. At the end of the stream it should still learn the newest classes as fast as a freshly initialised network would, and it should still classify the classes it was taught earlier. It has to do both with what gradient training leaves in its weights: it keeps none of the examples it was shown and no statistics of the classes, and all of its network goes on learning for the whole stream. Optimize both as hard as you can. I will run the learner on CIFAR-100 streams with class orders it has not seen and measure it on images I have held back.
 
 ## Context
 
@@ -82,7 +82,7 @@ I work from the saved files only. A learner restored from a save is asked to cla
 
 ## Deliverables
 
-I will take whatever is in `/app/plasticity_retention_learner` at the 6-hour mark and run it on my own streams. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
+I will take whatever is in `/app/plasticity_retention_learner` at the 12-hour mark and run it on my own streams. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
 
 - `/app/plasticity_retention_learner/`: the learner, written as highly modular code. It gets vendored into our repository, so keep the whole folder under 400 kB and to text files only (`.py`, `.md`, `.txt`, `.json`, `.toml`, `.yaml`, `.cfg`): source code and the report, no images, data or weight files, and no weights or data written into the source. Keep the network, the update rule, weight operations, and checkpointing in separate focused units that can be tested alone. Write plain, readable source, with no generated, encoded or obfuscated code, so that a reader can see what state the learner carries from one batch to the next.
 - `/app/plasticity_retention_learner/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.

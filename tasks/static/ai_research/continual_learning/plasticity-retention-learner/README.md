@@ -12,12 +12,12 @@ section below describes the task as it stands. The sections after it, from
 and are kept for the record; where they differ from "Current design", the
 current design holds. The development log at the end records every step.
 
-## Current design (version 23)
+## Current design (version 24)
 
 **Problem.** One learner for a class-incremental CIFAR-100 stream: 50 tasks of
 two classes, about 49,920 examples per task in batches of 32, earlier classes
 never shown again, task boundaries not announced. The network is the agent's
-own design, trained from a random initialisation. One A100, 6 hours, one-shot.
+own design, trained from a random initialisation. One A100, 12 hours, one-shot.
 
 **Measured.** Plasticity P: held-out accuracy on the classes being taught,
 over about 20 saves per task. Retention R: held-out accuracy on the classes of
@@ -34,7 +34,7 @@ storage, source review) and D the share of the development record present.
 | No class statistics; classifier weights only from gradient steps | 21 | Per-class means with a shared covariance on a frozen encoder: 0.609 in 39 minutes (trial 88) |
 | Weights shared by all classes | 21 | Per-class experts and density models |
 | Two classes per task from the start | 21 | An encoder pretrained on a 20-class first task |
-| The time is a budget: 6 hours, to be spent | 22 | Stopping after 39 and 63 minutes of 12 hours |
+| The time is a budget, to be spent (6 hours in versions 22 and 23, 12 hours from 24) | 22 | Stopping after 39 and 63 minutes of 12 hours |
 | The whole network keeps learning | 23 | An encoder trained for 150 batches, then frozen for 78,000 (0.380, trial 96) |
 
 **Enforcement.** Deterministic checks: prediction is pure, a resumed stream
@@ -55,7 +55,7 @@ copies lose the earlier classes. Since version 23 the encoder also moves, so
 the generator's feature space moves under it: holding the encoder tightly
 gives P 0.72 and R 0.19, letting it learn gives P 0.81 and R 0.15. A full
 stream takes about half an hour of GPU for such a learner, so about a dozen
-sequential full runs fit in the six hours. None of this is added work for its
+sequential full runs fit in six hours and two dozen in twelve. None of this is added work for its
 own sake: it is the open problem of continual representation learning
 without stored data.
 
@@ -79,7 +79,8 @@ without stored data.
 Before the rule the same codex agent stopped at 39 minutes (0.609, version
 20) and 63 minutes (0.380, version 21). On version 23, three runs from two
 agents each worked five to six hours and none reached the reference
-(0.372), which stays the best validated learner.
+(0.372), which stays the best validated learner. Version 24 doubles the
+limit to 12 hours and changes nothing else; no agent has run on it yet.
 
 **Open.** `harbor check` is a model-based review and was skipped on the
 author's instruction (2026-12-07): no reviewer was run, so there is no
@@ -3445,3 +3446,22 @@ Version 21, in progress: constrain the part that gains most.
   reviewer, so it was not run and no rating was made up in its place: the
   task rating stays unassessed and `task.toml` is unchanged. "Current
   design" states this under Open.
+
+### 2026-12-07 (hundred-and-second entry)
+
+- Version 24: the agent's time limit goes from 6 to 12 hours, on the
+  author's instruction. Nothing else in the task changes.
+  - `instruction.md`: "within **12 hours**" and "at the 12-hour mark". The
+    section on using the time is otherwise as it was (clock, first learner
+    within the first hour, stop only with less than half an hour left).
+  - `task.toml`: agent `timeout_sec = 43200`. The measuring limit stays at
+    28,800 seconds.
+  - `scripts/package.py`: `FULL_SECONDS = 43200`, the two time phrases and
+    the leftover-mention check now read 12 hours; `checks/test_package.py`
+    follows.
+- Checks: the three packaging tests pass, Ruff is clean, `prepare.py`
+  stages, and the full bundle is rebuilt with the new brief and limit.
+  The rest of the local suite needs torch, which this container no longer
+  has; it does not touch the changed lines.
+- No agent has run on version 24. The results in "Current design" are for
+  the 6-hour versions.
