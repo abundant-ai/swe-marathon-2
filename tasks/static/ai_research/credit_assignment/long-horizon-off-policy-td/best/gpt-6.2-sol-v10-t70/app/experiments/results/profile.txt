@@ -1,0 +1,7 @@
+Tree-backup (ticks): [53, 55, 56]; scaled strict budget = 10.6 s
+evaluation
+  sampled: build 0, updates [10, 9, 9], pickle 1, query 1 ticks; 4.1 MiB pickle, 205.6 MiB process peak
+  all distinct: build 0, updates [72, 34, 32], pickle 42, query 0 ticks; 289.8 MiB pickle, 1326.7 MiB process peak
+control
+  sampled: build 0, updates [7, 8, 7], pickle 0, query 0 ticks; 2.0 MiB pickle, 1326.7 MiB process peak
+  all distinct: build 0, updates [65, 35, 37], pickle 36, query 0 ticks; 287.7 MiB pickle, 1431.5 MiB process peak

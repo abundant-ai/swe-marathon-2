@@ -1585,3 +1585,20 @@ recorded; a test that only mentions it and a failing test that calls it are not.
     `tdsand0`–`tdsand3` users, root-only tests, a separate readable library copy, and a 0711 scratch
     root. Submissions from now on run this on the oracle first.
 - `pytest checks/`: 97 passed, 2 skipped.
+
+### 2026-12-07 — version 10 GPT-6.2 Sol trial: a promotion candidate
+
+- Trial 70 (codex, GPT-6.2 Sol at maximum effort) finished on version 10 with reward **0.824**.
+  The oracle scored 0.615 on the same version. Components: stability 16/16, tabular 0.581,
+  accuracy 0.662 (better than the best reference in 22 of 24 cases), control 0.714, formal 3/3,
+  theory 0.90, report 1.0. Cost $3.02.
+- It is a separate implementation of the same idea as the oracle: plan on an episode model, then
+  fit a linear readout. It is not a copy.
+- It is stronger than the oracle on the fresh counterexamples, where the oracle missed one, and
+  weaker in control (0.714 against 1.0). The fresh cases differ between runs, so the rewards are
+  not a like-for-like comparison.
+- Recorded as `gpt-6.2-sol-v10-t70` and archived under `best/`. Next: `validate` on the current
+  51-case ladder. Promotion needs it to pass and beat the oracle by 0.05 there.
+- Note for pulling older trials: `oddish pull <trial> --type trial` is needed once a newer task
+  version exists; without `--type`, the ID was read as an experiment. `best_solution.py record`
+  takes the pull's top directory, not the trial subdirectory.

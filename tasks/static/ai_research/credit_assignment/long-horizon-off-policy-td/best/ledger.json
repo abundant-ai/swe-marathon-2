@@ -132,6 +132,25 @@
         "the version 9 oracle with Theorems 3 and 4 amended; learner unchanged",
         "stability 15/16: fresh counterexample adversarial-02 (gamma 0.95) missed, which gates accuracy to 0"
       ]
+    },
+    {
+      "id": "gpt-6.2-sol-v10-t70",
+      "source": "Oddish trial 70, codex GPT-6.2 Sol max effort, task version 10",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-70",
+      "task_version": 10,
+      "recorded": "2026-12-07",
+      "reward": 0.8241991571737511,
+      "components": {
+        "stability": 1.0,
+        "tabular": 0.5811780365537488,
+        "accuracy": 0.6623722797249741,
+        "control": 0.7142857142857143,
+        "theory": 0.9,
+        "report": 1.0
+      },
+      "contract_passed": true,
+      "validated": false,
+      "local": null
     }
   ],
   "history": [
