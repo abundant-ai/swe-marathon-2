@@ -1451,3 +1451,34 @@ this.
   oracle's learner is unchanged since version 9, and so are the contract cases. Trials: GPT-6.2 Sol
   70 (codex, maximum effort) and Claude Opus 5 71 (claude-code), one attempt each, Q1 experiment
   only.
+
+### 2026-12-07 — version 10 oracle result: a fresh counterexample miss
+
+- Oracle 69 scored **0.615** and passed. Stability 15/16, tabular 0.2, accuracy 0, control 1.0,
+  theory 0.92 (both independent assessments agreed), report 0.875. Recorded as
+  `gpt-6.2-sol-v10`.
+- The miss: fresh counterexample `adversarial-02` (instance seed 918590736, γ = 0.95). Over the
+  last five checkpoints, OMR's excess error was 0.29 to 0.40; the allowance, twice the live
+  LSTD(λ) reference plus 0.001, was 0.18 to 0.26. One miss gates accuracy and the tabular
+  improvement half to 0, so the same learner scored 0.866 on version 9 and 0.615 here. The fresh
+  draws differ between runs.
+- Diagnosis, run locally on that instance:
+  - The target puts 0.975 on actions that behavior takes with probability 0.002 (state 1) and
+    0.001 (state 4). OMR estimates those rows from very few samples, or from the donor row before
+    the first sample arrives.
+  - At 240,000 steps OMR's error falls to 0.003 to 0.10 on three seeds, so it is slow, not
+    unstable.
+  - LSTD(0.5) does better at 60,000 steps but worse with more data (0.16 to 0.50 at 240,000).
+    LSTD(0.9) blows up (errors 2 to 42).
+  - Turning off OMR's reward thresholding changed nothing: this instance's rewards are
+    deterministic.
+  - The criterion is working as written: it measures finite-sample error at 60,000 steps. This
+    is a real weakness of the current best solution, and a target for the next one.
+- Consequence for promotion: Oddish rewards of one solution can differ by about 0.25 between runs,
+  because the fresh cases change. The local validation uses a fixed salt but quick mode, which
+  draws no fresh cases. A promotion decision must therefore look at the components (stability
+  misses especially), not the reward alone.
+- Local preview of the oracle on the six version 10 cases (both seeds):
+  - control: 1.0 on all three;
+  - accuracy: umbrella-aliased 0.01, key_door-aliased 0, sparse_random-aliased 0.76.
+  With stability passing, its accuracy would fall from 0.689 to about 0.635.

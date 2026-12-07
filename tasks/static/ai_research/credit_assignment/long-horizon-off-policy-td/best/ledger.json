@@ -1,5 +1,5 @@
 {
-  "oracle": "gpt-6.2-sol-v9",
+  "oracle": "gpt-6.2-sol-v10",
   "margin": 0.05,
   "entries": [
     {
@@ -103,6 +103,35 @@
       "validation_notes": [
         "the same solution as gpt-6.2-sol-v8, run as the version 9 oracle; validated there"
       ]
+    },
+    {
+      "id": "gpt-6.2-sol-v10",
+      "source": "oracle run (gpt-6.2-sol-v8 with the no-cap amendment)",
+      "trial": "swe-m2_ai-research_long-horizon-off-policy-td-2d027956-69",
+      "task_version": 10,
+      "recorded": "2026-12-07",
+      "reward": 0.615,
+      "components": {
+        "stability": 0.9375,
+        "tabular": 0.2,
+        "accuracy": 0.0,
+        "control": 1.0,
+        "theory": 0.9199999999999999,
+        "report": 0.875
+      },
+      "contract_passed": true,
+      "validated": true,
+      "local": {
+        "reward": 0.5356237118458386,
+        "stability": 1.0,
+        "tabular": 0.5791197886612528,
+        "accuracy": 0.6888924080425863,
+        "control": 1.0
+      },
+      "validation_notes": [
+        "the version 9 oracle with Theorems 3 and 4 amended; learner unchanged",
+        "stability 15/16: fresh counterexample adversarial-02 (gamma 0.95) missed, which gates accuracy to 0"
+      ]
     }
   ],
   "history": [
@@ -116,6 +145,12 @@
       "from": "gpt-6.2-sol-v8",
       "to": "gpt-6.2-sol-v9",
       "note": "same solution; the ledger's oracle now points at its latest-version run"
+    },
+    {
+      "date": "2026-12-07",
+      "from": "gpt-6.2-sol-v9",
+      "to": "gpt-6.2-sol-v10",
+      "note": "same learner; ledger oracle pointer follows the latest-version run"
     }
   ]
 }
