@@ -1635,3 +1635,18 @@ recorded; a test that only mentions it and a failing test that calls it are not.
 - Decision: the version 12 oracle stays `gpt-6.2-sol-v10`. The ledger records trial 70's local
   numbers and why it failed validation. The sandboxed bundle check of the oracle is running
   alone.
+
+### 2026-12-07 — Oddish version 12 submitted
+
+- The sandboxed bundle check of the oracle ran with nothing else on the machine
+  (`experiment/oddish/package_verify_v12_oracle.log`). All checks passed: the contract
+  (including the probe plugin under `tdsand0`), and stability 8/8. Tabular converged on 2/5
+  with credit 0.579; accuracy credit 0.635, beating the best reference on 21/24; control 0.977.
+  Local reward 0.517, without the judges and Lean. The earlier 7/8 did not repeat, which fits CPU
+  contention as the cause.
+- Preflight on the staged bundle reported no findings. Bundle digest in
+  `experiment/oddish/bundle-manifest-v12.sha256`, built from `ee8b1ce3`.
+- Submitted oracle and nop with `scripts/oddish/baseline.yaml`, creating task version 12:
+  oracle 88, nop 89, and Oddish's QA trial 87. GPT-6.2 Sol (codex, maximum effort) is trial 90.
+  The Claude Opus 5 (claude-code) submission returned success, but no trial for it was listed
+  a minute later; I am checking on it.
