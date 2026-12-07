@@ -35,11 +35,14 @@ def audit() -> dict:
         model = learner.model
         reward, continuation = model.estimate(regularize=True)
         teacher = reward + (continuation @ learner.value).reshape(reward.shape)
-        known = [model.ids[packet] for state in carrying_key
-                 if (packet := features.index[state].tobytes() + features.value[state].tobytes()) in model.ids]
+        packets = {learner.packet_ids[key] for state in carrying_key
+                   if (key := features.index[state].tobytes() + features.value[state].tobytes()) in learner.packet_ids}
+        # memory states whose current packet is a key-carrying state's packet
+        known = np.flatnonzero(np.isin(learner.state_packet, list(packets)))
         predicted_wait = int(np.count_nonzero(policy[carrying_key, 1] == 1.0))
         teacher_wait = int(np.count_nonzero(exact.greedy(teacher[known])[:, 1] == 1.0))
-        outcome[seed] = {"start_takes_key": float(policy[0, 0]), "covered_key_carrying_states": len(known),
+        outcome[seed] = {"start_takes_key": float(policy[0, 0]), "covered_key_carrying_packets": len(packets),
+                         "memory_states_of_those_packets": int(known.size),
                          "linear_wait_only_states": predicted_wait, "teacher_wait_only_states": teacher_wait,
                          "raw_greedy_return": exact.policy_return(instance.mdp, policy, instance.gamma)}
     return outcome

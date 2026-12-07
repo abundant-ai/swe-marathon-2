@@ -17,7 +17,7 @@ Use `taskset -c <one allowed CPU>` before `python -m experiments.check` to pin t
 
 ## Protocol and tuning
 
-`cases.py` defines the complete predeclared instance matrix, including every `public_instances()` case, four feature types across the four task families, a roughly 30,000-pair tabular case, one-factor sweeps around `key_rand` and `key_alias`, extra randomized divergence cases, a censored task, and an unidentifiable hidden-mixture task. Seeds in that file are instance construction seeds, not rollout seeds.
+`cases.py` defines the complete predeclared instance matrix, including every `public_instances()` case, four feature types across the four task families, a roughly 30,000-pair tabular case, one-factor sweeps around `key_rand` and `key_alias`, extra randomized divergence cases, a censored task, and a hidden-mixture task that a memoryless model cannot separate. Seeds in that file are instance construction seeds, not rollout seeds.
 
 `run.py:candidates` is the full search space. Each reference gets its library default and 2–5 additional combinations of step sizes/λ (relationship to feature norms is explicit), or the prescribed 0.5 vs 0.9 LSTD comparison on fresh random counterexamples. TDC is GQ at λ=0 and is included in that method's search. LSTD is not run when its library constructor does not support the dimension (>4096). Target-network settings also vary freeze interval, regression steps and ridge; GQ varies both step sizes; LSTD varies λ, clipping and ridge. Emphatic's unbounded `max_followon` is preserved as the string `"inf"` in strict JSON; pass `float("inf")` to the reference to reconstruct it.
 

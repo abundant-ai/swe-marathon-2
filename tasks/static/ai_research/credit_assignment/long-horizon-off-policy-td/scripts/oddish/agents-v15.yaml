@@ -1,0 +1,19 @@
+# Version 15: baselines and model trials together. Prepared on 2026-12-07 but NOT submitted:
+# the user asked not to submit Oddish experiments for now and to review each submission first.
+# Only GPT and DeepSeek are evaluated, per the user's instruction of 2026-12-07.
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+  - name: mini-swe-agent
+    model_name: relace/deepseek-v4.1-flash
+    n_trials: 1
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1

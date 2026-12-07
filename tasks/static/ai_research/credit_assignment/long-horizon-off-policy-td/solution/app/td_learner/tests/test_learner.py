@@ -164,3 +164,34 @@ def test_sparse_terminal_payoff_survives_a_mixed_observation():
     learner.update(episodes)
     expected = (1.0 / 51.0) / (1 - 0.95 * 50 / 51)
     np.testing.assert_allclose(learner.q_values(index[:1], feature[:1]), [[expected]], atol=1e-12)
+
+
+def test_reward_test_ignores_rounding_in_deterministic_rewards():
+    from td_learner.memory import _reward_test
+    rng = np.random.default_rng(0)
+    child = rng.integers(0, 5, 2000).astype(np.uint64)
+    reward = np.full(2000, -0.41)  # sums of equal values differ by rounding only
+    kept = _reward_test(np.zeros(2000, dtype=np.uint64), child, np.zeros(2000, dtype=np.int64), reward, 1e-4)
+    assert kept.size == 0
+    reward[child == 0] = 1.0  # a real difference with zero noise is still found
+    kept = _reward_test(np.zeros(2000, dtype=np.uint64), child, np.zeros(2000, dtype=np.int64), reward, 1e-4)
+    assert kept.size == 1
+
+
+def test_time_limit_censors_by_time_only():
+    from td_learner.memory import CENSORED, WINDOW, future_hashes
+    packets = np.arange(WINDOW + 10) % 3
+    cut, ended = future_hashes(packets, truncated=True), future_hashes(packets, truncated=False)
+    late = np.arange(len(packets)) + WINDOW > len(packets) - 1
+    assert np.all(cut[late] == CENSORED) and not np.any(cut[~late] == CENSORED)
+    assert np.array_equal(cut[~late], ended[~late]) and not np.any(ended == CENSORED)
+
+
+def test_markov_counterexample_keeps_one_state_per_packet():
+    """On a Markov problem with long runs, cut episodes and deterministic rewards, memory adds nothing."""
+    instance = envs.two_state(gamma=0.995)
+    learner = make_learner(runner.env_spec(instance, 3), "evaluation")
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        learner.update(sample_episodes(instance, instance.behavior(), instance.target, 16, rng))
+    assert learner.model.size == len(learner.packet_ids)

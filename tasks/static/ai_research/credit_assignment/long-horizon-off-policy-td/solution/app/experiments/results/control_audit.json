@@ -1,23 +1,26 @@
 {
   "11": {
     "start_takes_key": 1.0,
-    "covered_key_carrying_states": 200,
+    "covered_key_carrying_packets": 76,
+    "memory_states_of_those_packets": 76,
     "linear_wait_only_states": 0,
     "teacher_wait_only_states": 0,
     "raw_greedy_return": 0.2669578217261671
   },
   "29": {
     "start_takes_key": 1.0,
-    "covered_key_carrying_states": 200,
-    "linear_wait_only_states": 69,
-    "teacher_wait_only_states": 10,
+    "covered_key_carrying_packets": 76,
+    "memory_states_of_those_packets": 76,
+    "linear_wait_only_states": 18,
+    "teacher_wait_only_states": 3,
     "raw_greedy_return": -0.1
   },
   "71": {
     "start_takes_key": 1.0,
-    "covered_key_carrying_states": 200,
+    "covered_key_carrying_packets": 76,
+    "memory_states_of_those_packets": 76,
     "linear_wait_only_states": 16,
-    "teacher_wait_only_states": 3,
+    "teacher_wait_only_states": 2,
     "raw_greedy_return": -0.1
   }
 }

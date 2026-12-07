@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from .memory import future_hashes, grow, leaves, prefix_hashes, run_history
+from .memory import future_hashes, grow, leaves, outcomes, prefix_hashes, run_history
 from .model import EmpiricalModel
 from .planning import plan
 from .projection import fit
@@ -53,9 +53,11 @@ class Learner:
         self.discount = np.empty(0, dtype=np.float64)
         self.has_next = np.empty(0, dtype=bool)
         self.future = np.empty((0, 4), dtype=np.uint64)
+        self.first = np.empty(0, dtype=bool)  # the step starts a run
         self.splits: list[tuple[np.ndarray, np.ndarray]] = []
         self.built_at = 0
         self.leaf_ids: dict[int, int] = {}
+        self.state_packet = np.empty(0, dtype=np.int64)  # the packet of each model state
 
     def _packets(self, episode: Episode) -> np.ndarray:
         index, values, policy, behavior = (episode.feature_index, episode.feature_value, episode.target_probs,
@@ -87,6 +89,7 @@ class Learner:
             for offset, (h, _) in enumerate(new):
                 self.leaf_ids[h] = base + offset
             pk = np.array([p for _, p in new])
+            self.state_packet = np.concatenate([self.state_packet, pk])
             self.model.register(np.array(self.packet_index)[pk], np.array(self.packet_features)[pk],
                                 np.array(self.packet_policy)[pk] if self.evaluation else None)
         lookup = np.fromiter((self.leaf_ids[int(h)] for h in leaf[valid]), np.int64, int(valid.sum()))
@@ -117,38 +120,8 @@ class Learner:
         return warm
 
     def update(self, episodes: Sequence[Episode]) -> None:
-        start = len(self.packet)
-        parts = []
-        for episode in episodes:
-            if not episode.actions.size:
-                continue
-            packets = self._packets(episode)
-            T = episode.length
-            history = run_history(np.where(packets >= 0, packets, -1))
-            parts.append((packets, prefix_hashes(history), np.append(episode.actions, 0),
-                          np.append(episode.rewards, 0.0), np.append(episode.discounts, 0.0),
-                          np.arange(T + 1) < T, future_hashes(np.where(packets >= 0, packets, -1))))
-        if not parts:
+        if not self.ingest(episodes):
             return
-        self.packet = np.concatenate([self.packet, *[p[0] for p in parts]])
-        self.hashes = np.concatenate([self.hashes, *[p[1] for p in parts]])
-        self.action = np.concatenate([self.action, *[p[2] for p in parts]])
-        self.reward = np.concatenate([self.reward, *[p[3] for p in parts]])
-        self.discount = np.concatenate([self.discount, *[p[4] for p in parts]])
-        self.has_next = np.concatenate([self.has_next, *[p[5] for p in parts]])
-        self.future = np.concatenate([self.future, *[p[6] for p in parts]])
-        if len(self.packet) >= REBUILD_GROWTH * self.built_at:
-            counted = self.has_next & (self.packet >= 0)
-            outcome = (self.future ^ (self.action.astype(np.uint64) * np.uint64(0x9E37))[:, None]).view(np.int64)
-            old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
-            self.splits = grow(self.hashes, outcome, counted, self.action, self.reward)
-            self.built_at = len(self.packet)
-            self.model = EmpiricalModel(self.spec, self.evaluation)
-            self.leaf_ids = {}
-            self._count(0)
-            self.value = self._carry(start, old_splits, old_ids, old_value)
-        else:
-            self._count(start)
         reward, continuation = self.model.estimate(self.reward_regularization)
         policy = self.model.policy[:self.model.size] if self.model.evaluation else None
         self.value, labels = plan(reward, continuation, policy, self.value, self.one_backup)
@@ -159,6 +132,46 @@ class Learner:
         index = self.model.index.reshape(-1, self.model.slots)[rows]
         value = self.model.features.reshape(-1, self.model.slots)[rows]
         self.theta = fit(index, value, weights, labels.ravel()[rows], self.theta)
+
+    def ingest(self, episodes: Sequence[Episode]) -> bool:
+        """Store the episodes and update the memory tree and model counts; False if nothing was new."""
+        start = len(self.packet)
+        parts = []
+        for episode in episodes:
+            if not episode.actions.size:
+                continue
+            packets = self._packets(episode)
+            T = episode.length
+            history = run_history(np.where(packets >= 0, packets, -1))
+            parts.append((packets, prefix_hashes(history), np.append(episode.actions, 0),
+                          np.append(episode.rewards, 0.0), np.append(episode.discounts, 0.0),
+                          np.arange(T + 1) < T,
+                          future_hashes(np.where(packets >= 0, packets, -1), bool(episode.discounts[-1] != 0)),
+                          np.r_[True, packets[1:] != packets[:-1]]))
+        if not parts:
+            return False
+        self.packet = np.concatenate([self.packet, *[p[0] for p in parts]])
+        self.hashes = np.concatenate([self.hashes, *[p[1] for p in parts]])
+        self.action = np.concatenate([self.action, *[p[2] for p in parts]])
+        self.reward = np.concatenate([self.reward, *[p[3] for p in parts]])
+        self.discount = np.concatenate([self.discount, *[p[4] for p in parts]])
+        self.has_next = np.concatenate([self.has_next, *[p[5] for p in parts]])
+        self.future = np.concatenate([self.future, *[p[6] for p in parts]])
+        self.first = np.concatenate([self.first, *[p[7] for p in parts]])
+        if len(self.packet) >= REBUILD_GROWTH * self.built_at:
+            counted = self.has_next & (self.packet >= 0)
+            old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
+            self.splits = grow(self.hashes, outcomes(self.future, self.action), counted, self.action, self.reward,
+                               self.first)
+            self.built_at = len(self.packet)
+            self.model = EmpiricalModel(self.spec, self.evaluation)
+            self.leaf_ids = {}
+            self.state_packet = np.empty(0, dtype=np.int64)
+            self._count(0)
+            self.value = self._carry(start, old_splits, old_ids, old_value)
+        else:
+            self._count(start)
+        return True
 
     def q_values(self, feature_index: np.ndarray, feature_value: np.ndarray) -> np.ndarray:
         return np.einsum("...k,...k->...", self.theta[feature_index], feature_value,

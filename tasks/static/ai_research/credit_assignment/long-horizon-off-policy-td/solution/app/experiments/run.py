@@ -29,7 +29,7 @@ CHECKPOINTS = 20
 ABLATIONS = {"key_tab150", "key_tile", "key_rand", "key_rand_noise", "umb_rand",
              "umb_tile", "chain_tab30k", "sparse_tab", "two_state", "hidden_mix"}
 FEEDBACK_CASES = {"two_state", "baird", "hidden_mix"}
-IMPLEMENTATION = "omr-2"
+IMPLEMENTATION = "omr-memory-3"
 
 
 def candidates(case: Case, name: str) -> list[dict[str, Any]]:
@@ -195,7 +195,7 @@ class ProjectedFeedback(Learner):
     """Same stats and fit, but bootstrap each batch from the projected readout."""
 
     def update(self, episodes) -> None:
-        if not self.model.add(episodes):
+        if not self.ingest(episodes):
             return
         reward, continuation = self.model.estimate(regularize=True)
         size = self.model.size

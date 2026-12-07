@@ -1993,3 +1993,69 @@ observations. It combines latent-state inference from history, data-efficient ad
 memory, value-relevant distinctions, and a final linear readout that must approach θ̄.
 It is a genuine open problem. It is objectively measured against θ̄, and it is not
 computation-heavy.
+
+### 2026-12-07 — version 15: adaptive-memory oracle
+
+The oracle now models aliased observations with memory, following the findings above. Code:
+`solution/app/td_learner/memory.py` and `__init__.py`; the paper's step 1b, Corollary 1 and
+Proposition 2; `dev/PROGRESS.md`.
+
+- **Method.** Each stored step keeps its run history (the packets of its own run and the seven
+  runs before it). A context tree over those histories is regrown whenever the data grows by
+  1.25×. A context is extended when its extensions, up to five runs deeper, differ in the law
+  of (action, next 1/2/4/6 runs) under a BIC-penalized likelihood ratio, or in some action's
+  mean reward under a one-way ANOVA. Extensions with fewer than 10 visits stay pooled. The
+  tree's leaves are the model's states; planning and the readout are unchanged.
+- **Faults found on Markov data, and a failed extension.** The experiments' random
+  counterexample rnd23 (5 states, γ = 0.995, 50-step episodes) grew 415 memory states from 5
+  packets. Three faults: the ANOVA divided rounding noise by the zero variance of
+  deterministic rewards; the time limit looked like an outcome; and each step of a long run
+  recounted the run's shared future. Fixed with deviation-based sums and a relative variance
+  floor, a 32-step outcome window with a time-only censoring rule, and one row per run. rnd23
+  is back to its version 13 error. Separately, the public aliased key-door stays at 0.12
+  excess (true states give 0.0013): its tail positions are all aliased, so no test sees a
+  difference until the door. Two remedies that pass splits backward (next memory state as an
+  outcome; a variance test on r + γV) fixed it but made the tree cascade on Markov problems,
+  so neither shipped. The paper reports it as open.
+- **Theory.** The pair (state, run history) is a finite Markov chain with the same Q^π, so
+  Theorems 1 and 2 carry over for a fixed tree. The excess error is at most c times the value
+  spread within memory states. Proposition 2 states when the grown tree eventually has zero
+  spread: memory within 8 runs, and splits visible to one of the two tests.
+- **Accuracy credit, all 17 aliased cases of the version 15 ladder.** Mean 0.816, against
+  about 0.2 for the version 13 oracle on the nine older ones. Per case: umbrella t1 1.00,
+  key-door t1 1.00, sparse random t2 0.62, discount chain t2 1.00, umbrella t3 0.73, key-door
+  t3 0.00, umbrella t2 1.00, key-door t2 1.00, sparse random t3 0.74; new cases: key-door
+  t2 1.00, key-door t3 0.45, umbrella t2 0.80, umbrella t3 0.57, discount chain t2 1.00 and
+  t3 1.00, sparse random t2 0.97 and t3 1.00. The eight new cases' references were
+  calibrated on the same grid and merged into `tests/private/`.
+- **Non-aliased cases.** Unchanged from version 13 on the cases measured so far, including
+  sparse random with tile features (0.68). That case first fell to 0.19: its 3,916 states
+  share 244 packets, so it is aliased in effect, and early trees made rare contexts into
+  states with extreme values. The 10-visit pooling rule fixed it.
+- **The unsolved case.** Aliased key-door t3 has 3,812 states, and the memory states match
+  them with no ambiguous visit; the final excess is 0.032. Its area (0.104) still loses to
+  the tuned reference's 0.094, because the early checkpoints have too little data for a
+  model over thousands of states. This is headroom left for a stronger method.
+- **Cost.** Per batch, at most 5.9 CPU seconds for a 32,000-step batch and 4.2 for a
+  7,000-step one on the heaviest aliased runs. That is inside the rate (7.5 seconds per
+  16,000 steps, at least 7.5 per batch), with a margin of 1.8 at worst; a 400,000-step run
+  takes about 20 seconds.
+- **Oracle experiments refreshed.** All 40 learner curves were rerun with the final memory
+  tests. OMR is now faster than the selected reference on 23 of 24 task-family instances (22
+  before), with 12 eightfold-or-exact wins (11 before). Aliased key-door at alias fraction
+  0.05 went from losing (0.196 vs 0.191) to 45× faster; aliased umbrella and discount chain
+  went from 1.12× and 2.03× to 5.34× and 5.59×. The hidden-mixture counterexample, which the
+  paper used to present as a deliberate failure, now passes (final excess 2.7e-5 vs 0.0028),
+  since its two modes leave different run histories. The public aliased key-door stays at
+  1.13×. The packaged resource benchmark now peaks at 1.09 CPU seconds per update (0.65
+  before) and 1,246 MiB RSS, inside the 5-second and 2 GiB limits. The paper's results
+  section was rewritten to match.
+- **Thread thrash found in local tooling.** My sweeps and the reference calibration ran
+  NumPy and SciPy with a BLAS thread per core on a busy 4-core machine, and the spinning
+  threads made some runs about 140 times slower. GQ calibration runs had taken 1.5 to 2 hours
+  each. The verifier already pins workers to one thread, so trials were not affected.
+  `scripts/calibrate_references.py` now sets one thread per job; after that the remaining
+  version 14 calibration finished in minutes.
+- **Agent time.** The goal asks for work that fills about six hours. `task.toml` keeps the
+  12-hour agent limit the user chose on 2026-12-05; the change is in the difficulty, not the
+  limit.

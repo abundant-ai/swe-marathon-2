@@ -6,7 +6,8 @@ extensions by one to ``LOOK`` runs differ in either of two ways, tested within t
 
 - what follows: the action together with the packets of the next h runs, for each h in
   ``HORIZONS``, compared by a likelihood-ratio statistic G against the penalty
-  ``BIC_SCALE * dof * log(n)``;
+  ``BIC_SCALE * dof * log(n)``. Only runs that begin within ``WINDOW`` steps count, and steps
+  too close to a time limit are left out;
 - the reward, per action, by a one-way analysis of variance at level ``ALPHA``, corrected for
   the number of tests. Without it, states that lead to the same terminal observation with
   opposite payoffs would stay merged.
@@ -30,6 +31,7 @@ BIC_SCALE = 0.5  # outcome test: split when G exceeds BIC_SCALE * dof * log(n)
 LOOK = 5  # how many runs further back an extension is compared
 MIN_VISITS = 10  # a smaller extension stays pooled with its parent's other rare extensions
 _MULT = np.uint64(0x9E3779B97F4A7C15)
+CENSORED_OUTCOME = np.int64(-1)  # a censored outcome after the action is mixed in (``outcomes``)
 
 
 def run_history(packets: np.ndarray, depth: int = MAX_DEPTH) -> np.ndarray:
@@ -47,30 +49,56 @@ def run_history(packets: np.ndarray, depth: int = MAX_DEPTH) -> np.ndarray:
 
 
 HORIZONS = (1, 2, 4, 6)
+WINDOW = 32  # steps within which the next runs must begin to count as an outcome
 
 
-def future_hashes(packets: np.ndarray) -> np.ndarray:
-    """``(T, len(HORIZONS))`` uint64: the packets of the next h distinct runs, for each h in HORIZONS."""
-    columns = [future_hash(packets, h) for h in HORIZONS]
-    return np.stack(columns, axis=1)
+CENSORED = np.uint64(0)  # the next h runs pass the end of a truncated episode: no outcome to compare
+
+
+def future_hashes(packets: np.ndarray, truncated: bool) -> np.ndarray:
+    """``(T, len(HORIZONS))`` uint64: the packets of the next h distinct runs, for each h in HORIZONS.
+
+    Only runs that begin within ``WINDOW`` steps count; a later or missing run is "incomplete",
+    and after a termination the runs end with an end marker. Both are real outcomes. When the
+    time limit cut the episode, a step with fewer than ``WINDOW`` steps left is ``CENSORED`` for
+    every horizon. The rule depends on time alone, never on what happened later, so dropping
+    those steps does not select some outcomes over others.
+    """
+    out = np.stack([future_hash(packets, h) for h in HORIZONS], axis=1)
+    if truncated:
+        out[np.arange(len(packets)) + WINDOW > len(packets) - 1] = CENSORED
+    return out
 
 
 def future_hash(packets: np.ndarray, ahead: int) -> np.ndarray:
     """``(T,)`` uint64 identifying the packets of the ``ahead`` distinct runs after each step's run."""
     new = np.ones(len(packets), dtype=bool)
     new[1:] = packets[1:] != packets[:-1]
-    runs = packets[new]
+    runs, starts = packets[new], np.flatnonzero(new)
     position = np.cumsum(new) - 1
+    tick = np.arange(len(packets))
     h = np.full(len(packets), 0x2F0D3, dtype=np.uint64)
     with np.errstate(over="ignore"):
         for step in range(1, ahead + 1):
             source = position + step
-            ok = source < len(runs)
-            value = np.full(len(packets), -4, dtype=np.int64)
-            value[ok] = runs[source[ok]]
-            h = (h ^ (value + 5).astype(np.uint64)) * _MULT
+            exists = source < len(runs)
+            value = np.full(len(packets), -4, dtype=np.int64)  # after the last run: the episode ended
+            soon = exists.copy()
+            soon[exists] = starts[source[exists]] < tick[exists] + WINDOW
+            value[soon] = runs[source[soon]]
+            value[exists & ~soon] = -6  # begins too late to count
+            h = (h ^ (value + 7).astype(np.uint64)) * _MULT
             h ^= h >> np.uint64(31)
     return h
+
+
+def outcomes(future: np.ndarray, action: np.ndarray) -> np.ndarray:
+    """``(N, len(HORIZONS))`` int64 ids of (action, next h runs); censored entries stay ``CENSORED_OUTCOME``."""
+    with np.errstate(over="ignore"):
+        mixed = (future ^ (action.astype(np.uint64) * np.uint64(0x9E37))[:, None]).view(np.int64)
+    mixed[mixed == CENSORED_OUTCOME] = 0  # a genuine id that collides with the sentinel
+    mixed[future == CENSORED] = CENSORED_OUTCOME
+    return mixed
 
 
 def prefix_hashes(history: np.ndarray) -> np.ndarray:
@@ -120,18 +148,20 @@ def _reward_test(parent_hash: np.ndarray, child_hash: np.ndarray, action: np.nda
     cell_keys, cell = np.unique(child * (int(group.max()) + 1) + group, return_inverse=True)
     cell_group = cell_keys % (int(group.max()) + 1)
     n = np.bincount(cell).astype(float)
-    s = np.bincount(cell, weights=reward)
+    cell_mean = np.bincount(cell, weights=reward) / n
     group_n = np.bincount(group).astype(float)
-    group_s = np.bincount(group, weights=reward)
-    group_ss = np.bincount(group, weights=reward**2)
+    group_mean = np.bincount(group, weights=reward) / np.maximum(group_n, 1)
     cells_per_group = np.bincount(cell_group, minlength=len(group_n))
-    between = np.bincount(cell_group, weights=s**2 / n, minlength=len(group_n)) - group_s**2 / np.maximum(group_n, 1)
-    within = group_ss - np.bincount(cell_group, weights=s**2 / n, minlength=len(group_n))
+    # sums of squared deviations, not differences of large sums: exact zeros stay zero
+    between = np.bincount(cell_group, weights=n * (cell_mean - group_mean[cell_group]) ** 2, minlength=len(group_n))
+    within = np.bincount(group, weights=(reward - cell_mean[cell]) ** 2, minlength=len(group_n))
     k = cells_per_group.astype(float)
     df1, df2 = k - 1, group_n - k
     ok = (df1 >= 1) & (df2 >= 1)
     stat = np.zeros_like(group_n)
-    stat[ok] = (np.maximum(between[ok], 0) / df1[ok]) / np.maximum(within[ok] / df2[ok], 1e-12)
+    # variance floor relative to the reward scale, so that rounding is never a difference
+    floor = 1e-12 * (1.0 + float(np.mean(reward**2)) if reward.size else 1.0)
+    stat[ok] = (between[ok] / df1[ok]) / np.maximum(within[ok] / df2[ok], floor)
     significant = np.zeros_like(ok)
     significant[ok] = f_dist.sf(stat[ok], df1[ok], df2[ok]) < alpha
     split = np.zeros(len(parent_keys), dtype=bool)
@@ -140,7 +170,7 @@ def _reward_test(parent_hash: np.ndarray, child_hash: np.ndarray, action: np.nda
 
 
 def grow(hashes: np.ndarray, outcome: np.ndarray, counted: np.ndarray, action: np.ndarray,
-         reward: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+         reward: np.ndarray, first: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
     """Per depth ``d``, the depth-``d`` contexts to extend and the depth-``d + 1`` extensions kept.
 
     An extension becomes its own context only with at least ``MIN_VISITS`` counted steps; the
@@ -160,8 +190,11 @@ def grow(hashes: np.ndarray, outcome: np.ndarray, counted: np.ndarray, action: n
             found = []
             for column in reach:
                 for horizon in range(outcome.shape[1]):
-                    keys, split = _g_test(hashes[rows, depth - 1], hashes[rows, column], outcome[rows, horizon])
-                    found.append(keys[split])
+                    # once per run: every step of a run shares the runs that follow it
+                    use = rows[first[rows] & (outcome[rows, horizon] != CENSORED_OUTCOME)]
+                    if use.size:
+                        keys, split = _g_test(hashes[use, depth - 1], hashes[use, column], outcome[use, horizon])
+                        found.append(keys[split])
                 found.append(_reward_test(hashes[rows, depth - 1], hashes[rows, column], action[rows],
                                           reward[rows], ALPHA / tests))
             chosen = np.unique(np.concatenate(found))
