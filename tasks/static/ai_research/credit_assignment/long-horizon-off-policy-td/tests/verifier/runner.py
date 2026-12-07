@@ -85,14 +85,16 @@ WRITTEN = (("paper", "report/paper.md", PAPER_CHARS),
 
 IMAGE_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
 # A destination may hold backslash escapes and balanced parentheses, as in ``figures/tail(final).svg``.
-INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+)"
-                          r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+INLINE_IMAGE = re.compile(r"!\[(?:[^\]\\]|\\.){0,1000}\]\(\s*(<[^>\n]{0,1000}>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]){0,300}\)){1,1000})"
+                          r"(?:\s+(?:\"[^\"]{0,1000}\"|'[^']{0,1000}'|\([^)]{0,1000}\)))?\s*\)")
 ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-REFERENCE_IMAGE = re.compile(r"!\[((?:[^\]\\]|\\.)*)\](?:\[([^\]]*)\])?")
+REFERENCE_IMAGE = re.compile(r"!\[((?:[^\]\\]|\\.){0,1000})\](?:\[([^\]]{0,1000})\])?")  # bounded: linear time
 DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", re.M)
-# A looser reading of an inline image, so unusual alt text or titles still count: ``![`` and later
-# ``](`` within one paragraph, then a destination up to whitespace or the closing parenthesis.
-LOOSE_IMAGE = re.compile(r"!\[(?:(?!\n[ \t]*\n).)*?\]\(\s*<?([^\s<>]+?)>?(?=[\s)])", re.S)
+# A looser reading of an inline image, so unusual alt text or titles still count: alt text on one
+# line with at most one level of balanced brackets, then a destination and an optional title that
+# close on the same line. Every part is bounded, so matching stays linear in the paper's length.
+LOOSE_IMAGE = re.compile(r"!\[((?:[^\[\]\\\n]|\\[^\n]|\[(?:[^\[\]\\\n]|\\[^\n]){0,500}\]){0,500})\]"
+                         r"\([ \t]*<?([^\s<>()]{1,300})>?(?:[ \t]+[^)\n]{0,300})?[ \t]*\)")
 IMG_TAG = re.compile(r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
 
 
@@ -108,7 +110,7 @@ def image_targets(text: str) -> list[str]:
         if target:
             targets.append(target)
     targets += [next(g for g in m.groups() if g is not None) for m in IMG_TAG.finditer(text)]
-    targets += [m.group(1) for m in LOOSE_IMAGE.finditer(text)]
+    targets += [m.group(2) for m in LOOSE_IMAGE.finditer(text)]
     return [ESCAPE.sub(r"\1", t[1:-1] if t.startswith("<") and t.endswith(">") else t) for t in targets]
 
 

@@ -1881,5 +1881,33 @@ and raised eleven findings (T1–T11). T1 and T3 were the relabel and `q_star` i
   the published ranges.
 - **T11, recorded and kept.** The reviewer suggested a forced `/proc` scan at every call. That
   is what made version 13's verification take more than two hours. The 0.25-second rescan
-  stays. A helper started inside a shorter call is picked up by the next scan, and its ticks
-  are charged then.
+  stays. A helper started inside a shorter call is picked up by the next scan.
+
+### 2026-12-07 — second review of the version 14 fixes
+
+A second reviewer agent read commit `c3bc3fea` cold and measured its edge cases.
+
+- **The looser image pattern could hang the verifier.** On an adversarial paper it backtracked
+  quadratically: 20 seconds at 60,000 characters, and hours for crafted mixes of `![` and `](`.
+  Timing the older strict patterns showed the same problem there, since their alt text and
+  destinations were unbounded. All three now bound every repeated part. Alt text and the
+  destination must stay on one line, and the closing parenthesis must be on the same line.
+  The worst input tried at the 150,000-character cap now takes 4.5 seconds.
+- **The looser pattern accepted text that is not an image.** `Great![1] see [the plot](x.svg)`
+  counted as an embedded figure. The bounded pattern rejects it, and it rejects a link with
+  no closing parenthesis.
+- **Orphaned helpers escaped CPU accounting.** Version 13 had the same gap. A double-forked
+  helper that finished inside one call was reaped by init and never charged. The reviewer
+  reproduced 0.8 seconds charged as zero. The worker now makes itself a child subreaper
+  before it imports the learner, so orphans reparent to it. It never waits for them, so they
+  stay readable zombies with their CPU time until the run's processes are killed. A test
+  double-forks a 0.6-second helper and checks that it is charged.
+- **The per-process refund from the first fix had races.** With the subreaper in place, every
+  helper's time is in a live process, a zombie, or a counted parent's `cutime`. So the plain
+  sum over the processes is consistent again, and it replaces the refund logic and its races.
+  Processes are read in ascending pid order, parents usually first. A child reaped during a
+  reading is at worst missed until the next reading, and never counted twice. The
+  reaped-child test still passes.
+- **Kept.** Work in the `episodes` and `snapshot` requests, and between calls, is not charged
+  to a batch. Charging snapshots would bill a learner for the verifier's own pickling. The
+  formal-pass test only checks the constant. Each of these is small and bounded.

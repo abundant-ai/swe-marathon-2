@@ -106,6 +106,18 @@ def state_digest(learner: object) -> tuple[str | None, float]:
     return digest.hexdigest(), time.perf_counter() - start
 
 
+def become_subreaper() -> None:
+    """Make orphaned descendants of the learner reparent to this process instead of init.
+
+    The worker never waits for them, so each stays a zombie, with its CPU time
+    readable in ``/proc``, until the run's processes are killed.
+    """
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "could not become a child subreaper")
+
+
 def main() -> int:
     """Serve requests until the input stream closes."""
     library, app, read_fd, write_fd = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
@@ -114,6 +126,7 @@ def main() -> int:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if cpu >= 0:
         os.sched_setaffinity(0, {cpu})
+    become_subreaper()
     sys.path[:0] = [library, app]
     reader = os.fdopen(read_fd, "rb")
     writer = os.fdopen(write_fd, "wb")

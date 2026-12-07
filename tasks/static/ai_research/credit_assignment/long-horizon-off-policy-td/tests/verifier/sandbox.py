@@ -124,47 +124,38 @@ class ProcessUsage:
     Counts every process in the process group and, when ``uid`` is given, every
     process of that user, so a helper that leaves the group is still counted.
     Each run holds its own sandbox user. Read by the verifier, never reported by
-    the learner. CPU time includes the time of children already waited for.
+    the learner.
 
-    The tick count is cumulative, so it never goes back when a process exits: each
-    reading adds every process's growth since the last reading that saw it. A
-    process that disappears while its parent is still counted was waited for, and
-    its time reappears in the parent's children's time, so what was counted for it
-    is taken back then rather than counted twice.
+    A process's ticks are its own CPU time plus that of the children it has
+    waited for. The worker is a child subreaper and never waits, so an orphaned
+    helper stays visible as a zombie, with its time, until the run ends; a helper
+    waited for by a counted parent moves its time into that parent's. Either way
+    the sum keeps every helper's time. Processes are read in ascending pid order,
+    parents usually first, so a child reaped during a reading is at worst
+    missed until the next one rather than counted twice.
     """
 
     def __init__(self, pgid: int, uid: int | None) -> None:
         self.pgid, self.uid = pgid, uid
-        self.seen: dict[int, tuple[int, int, int]] = {}  # pid -> (own, children, parent) at its last reading
-        self.total = 0
+        self.members: set[int] = set()
         self.scanned = -math.inf
-
-    @property
-    def members(self) -> set[int]:
-        return set(self.seen)
 
     def read(self) -> tuple[int, int]:
         now = time.monotonic()
         if now - self.scanned >= RESCAN_SECONDS:
             self.scanned = now
-            candidates = [int(e.name) for e in os.scandir("/proc") if e.name.isdigit()]
+            candidates = sorted(int(e.name) for e in os.scandir("/proc") if e.name.isdigit())
         else:
-            candidates = sorted(set(self.seen) | {self.pgid})
-        peak, seen = 0, {}
+            candidates = sorted(self.members | {self.pgid})
+        ticks, peak, members = 0, 0, set()
         for pid in candidates:
             usage = _member_usage(pid, self.pgid, self.uid)
-            if usage is None:
-                continue
-            own, children, size, parent = usage
-            old_own, old_children, _ = self.seen.get(pid, (0, 0, 0))
-            self.total += max(own - old_own, 0) + max(children - old_children, 0)
-            seen[pid] = (max(own, old_own), max(children, old_children), parent)
-            peak += size
-        for pid, (own, children, parent) in self.seen.items():
-            if pid not in seen and parent in seen:
-                self.total -= own + children  # reaped by a counted parent: now in its children's time
-        self.seen = seen
-        return self.total, peak
+            if usage is not None:
+                members.add(pid)
+                ticks += usage[0] + usage[1]
+                peak += usage[2]
+        self.members = members
+        return ticks, peak
 
 
 def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:

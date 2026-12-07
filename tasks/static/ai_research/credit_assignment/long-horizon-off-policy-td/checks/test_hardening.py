@@ -490,3 +490,28 @@ def test_cpu_of_waited_children_counts_once() -> None:
     used = (readings[-1] - start) / TICKS
     assert all(b >= a - 1 for a, b in zip(readings, readings[1:]))  # never drops back
     assert 0.5 <= used <= 1.2, used  # the child's 0.6 s plus start-up, counted once
+
+
+def test_cpu_of_orphaned_helpers_is_kept() -> None:
+    import subprocess
+    import time
+
+    from verifier.sandbox import TICKS, ProcessUsage
+    script = ("import os, sys, time\n"
+              f"sys.path.insert(0, {str(ROOT / 'tests')!r})\n"
+              "from verifier.worker import become_subreaper\n"
+              "become_subreaper()\n"
+              "if os.fork() == 0:\n"
+              "    if os.fork() == 0:\n"
+              "        end = time.process_time() + 0.6\n"
+              "        while time.process_time() < end: pass\n"
+              "    os._exit(0)\n"
+              "os.wait()\n"
+              "time.sleep(1.5)\n")
+    worker = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+    usage = ProcessUsage(worker.pid, None)
+    start, _ = usage.read()
+    time.sleep(1.2)  # the grandchild has finished, orphaned, and was never waited for
+    used = (usage.read()[0] - start) / TICKS
+    worker.wait()
+    assert used >= 0.5, used
