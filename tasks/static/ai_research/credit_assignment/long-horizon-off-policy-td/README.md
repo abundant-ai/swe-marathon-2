@@ -1939,3 +1939,10 @@ The agent limit is 12 hours (`timeout_sec = 43200`) and the verifier limit is 6 
   to 30 minutes.
 - For comparison, the oracle's verifier time on version 13 (trial 96) was 25.5 minutes.
 - Every later results entry records the agent, verifier and total time of each trial.
+
+### 2026-12-07 — model trials: GPT and DeepSeek only
+
+- At the user's request, Claude Opus 5 is no longer evaluated. Model trials from version 14 on
+  use GPT-6.2 Sol (codex, maximum reasoning effort) and DeepSeek v4.1 Flash (mini-swe-agent,
+  its platform default), next to the oracle and nop baselines.
+- `scripts/oddish/agents-v14.yaml` now lists only those four agents.

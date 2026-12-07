@@ -1,6 +1,6 @@
 # Version 14 in one run: baselines and model trials together, under the user's standing overnight
-# instruction (2026-12-06). Claude Opus 5 failed on version 13 with a stream idle timeout after its
-# first turn, so its stream and API timeouts are raised to the 30-minute maximum.
+# instruction (2026-12-06). On 2026-12-07 the user asked to evaluate only GPT and DeepSeek, not
+# Claude Opus 5, from now on.
 agents:
   - name: oracle
     n_trials: 1
@@ -11,12 +11,9 @@ agents:
     n_trials: 1
     kwargs:
       reasoning_effort: max
-  - name: claude-code
-    model_name: anthropic/claude-opus-5
+  - name: mini-swe-agent
+    model_name: relace/deepseek-v4.1-flash
     n_trials: 1
-    env:
-      CLAUDE_STREAM_IDLE_TIMEOUT_MS: "1800000"
-      API_TIMEOUT_MS: "1800000"
 # Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
 experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
 max_trial_attempts: 1
