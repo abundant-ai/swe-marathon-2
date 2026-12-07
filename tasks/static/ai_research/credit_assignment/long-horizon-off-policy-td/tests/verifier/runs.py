@@ -796,7 +796,11 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     try:
         shutil.copytree(context.app, copy, symlinks=True, ignore=copy_ignore(context.app))
         probe_dir.mkdir()
-        shutil.copy2(Path(__file__).with_name("learner_probe.py"), probe_dir / "learner_probe.py")
+        shutil.copyfile(Path(__file__).with_name("learner_probe.py"), probe_dir / "learner_probe.py")
+        # Root keeps ownership; the sandbox user may read the plugin but not change it. The source sits
+        # in root-only /tests, so its own mode must not carry over.
+        (probe_dir / "learner_probe.py").chmod(0o644)
+        probe_dir.chmod(0o755)
         if context.sandbox_user is not None:
             for path in (copy, *copy.rglob("*")):
                 os.lchown(path, identity["user"], identity["group"])

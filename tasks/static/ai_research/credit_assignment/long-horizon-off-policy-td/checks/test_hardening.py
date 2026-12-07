@@ -176,3 +176,49 @@ def test_a_divergent_live_reference_never_loosens_stability(monkeypatch) -> None
     monkeypatch.setattr(stability, "_curve",
                         lambda c, lam, seed: [math.inf] * 20 if lam == 0.5 else [0.01] * 20)
     assert stability.live_reference(case, 1) == [0.01] * 5
+
+
+def test_unit_tests_run_as_sandbox_user_with_root_only_sources(tmp_path: Path) -> None:
+    """The graded image keeps /tests root-only; the probe plugin must still be readable by the tests."""
+    import dataclasses
+    import pwd
+    import shutil
+    import subprocess
+    import pytest
+    if os.geteuid() != 0:
+        pytest.skip("needs root to run the tests as a separate user")
+    try:
+        pwd.getpwnam("tdsand0")
+    except KeyError:
+        if subprocess.run(["useradd", "-M", "-s", "/usr/sbin/nologin", "tdsand0"], check=False).returncode:
+            pytest.skip("cannot create the sandbox user")
+    tests = tmp_path / "tests"
+    shutil.copytree(ROOT / "tests", tests, ignore=shutil.ignore_patterns("__pycache__", "private"))
+    for path in (tests, *tests.rglob("*")):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    scratch = Path("/var/tmp") / f"td-scratch-check-{os.getpid()}"
+    scratch.mkdir(mode=0o711)
+    program = f"""
+import dataclasses, json, sys
+from pathlib import Path
+sys.path[:0] = [{str(tests)!r}, {str(ROOT / "common")!r}]
+from verifier.config import load_config
+from verifier.contracts import VerificationContext
+from verifier.runs import run_unit_tests
+scoring, limits, judge = load_config()
+names = {{f.name for f in dataclasses.fields(VerificationContext)}}
+values = dict(app=Path({str(ROOT / "solution" / "app")!r}), library=Path({str(ROOT / "common")!r}),
+              worker=Path({str(tests)!r}) / "verifier" / "worker.py", private=Path({str(tests)!r}) / "private",
+              output=Path({str(scratch)!r}) / "out", scratch=Path({str(scratch)!r}), sandbox_user="tdsand0",
+              sandbox_users=("tdsand0",), limits=limits, scoring=scoring, salt=0, quick=True, judge=judge,
+              judges_enabled=False)
+result = run_unit_tests(VerificationContext(**{{k: v for k, v in values.items() if k in names}}))
+print(json.dumps({{"failure": result["failure"], "calls": result["tests_calling_make_learner"]}}))
+"""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, check=False)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    import json
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    assert result["failure"] is None and result["calls"] > 0, result

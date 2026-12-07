@@ -1565,3 +1565,23 @@ recorded; a test that only mentions it and a failing test that calls it are not.
   contract cases did not change. GPT-6.2 Sol is 81 (codex, maximum effort) and Claude Opus 5 is
   82 (claude-code), one attempt each, in the Q1 experiment only. Tracker artifact republished
   (version `1796608139-3b53`).
+
+### 2026-12-07 — version 11 oracle failed the contract: probe plugin unreadable
+
+- Oracle 78 scored 0. The contract failed in the unit tests with `PermissionError` on
+  `scratch/probe/learner_probe.py`. Nop 79 scored 0, as expected. Model trials 81 and 82 were
+  skipped by Oddish because the oracle did not pass, so they cost nothing.
+- Cause: my version 11 change copied the plugin with `shutil.copy2`, which keeps the source mode.
+  In the image the source lives in root-only `/tests`, so the copy was unreadable to `tdsand0`.
+  Locally everything ran as root with no sandbox user, so neither `pytest checks/` nor the bundle
+  check could see it. That is a gap in local testing, not only a bug.
+- Fix: copy without metadata, then set the plugin to 0644 and its directory to 0755, both still
+  owned by root, so the tests can read the plugin but not change it.
+- New safeguards:
+  - `checks/test_hardening.py` gains a check that runs the unit-test gate as `tdsand0` from a
+    root-only copy of `tests`, when the checks run as root. It fails on the version 11 code with the
+    same `PermissionError` and passes with the fix.
+  - `scripts/package.py --verify --sandbox` grades from the bundle the way the image does:
+    `tdsand0`–`tdsand3` users, root-only tests, a separate readable library copy, and a 0711 scratch
+    root. Submissions from now on run this on the oracle first.
+- `pytest checks/`: 97 passed, 2 skipped.

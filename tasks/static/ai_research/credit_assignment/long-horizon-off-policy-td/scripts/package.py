@@ -16,12 +16,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 from pathlib import Path
+
+SANDBOX_USERS = ("tdsand0", "tdsand1", "tdsand2", "tdsand3")
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK_NAME = tomllib.loads((ROOT / "task.toml").read_text())["task"]["name"].split("/")[-1]
@@ -81,16 +85,54 @@ def stage(dest: Path) -> list[str]:
     return files
 
 
-def verify_bundle(dest: Path, fixture: str) -> int:
-    """Grade a fixture submission (or ``oracle``: the bundle's solution) with only the bundle's verifier and library."""
+def _sandboxed_layout(dest: Path, tmp: Path) -> list[str]:
+    """Mirror the image: root-only tests, a readable library copy, sandbox users, a 0711 scratch root."""
+    for user in SANDBOX_USERS:
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            subprocess.run(["useradd", "-M", "-s", "/usr/sbin/nologin", user], check=True)
+    tests = tmp / "tests"
+    shutil.copytree(dest / "tests", tests)
+    for path in (tests, *tests.rglob("*")):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    library = Path("/var/tmp") / f"td-verifier-lib-{os.getpid()}"
+    library.mkdir(mode=0o755)
+    shutil.copytree(dest / "tests" / "credit_lab", library / "credit_lab")
+    shutil.copy(dest / "tests" / "verifier" / "worker.py", library / "worker.py")
+    for path in (library, *library.rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    scratch = Path("/var/tmp") / f"td-scratch-{os.getpid()}"
+    scratch.mkdir(mode=0o711)
+    return [str(tests / "verify.py"), "--library", str(library), "--worker", str(library / "worker.py"),
+            "--private", str(tests / "private"), "--scratch", str(scratch),
+            "--sandbox-user", ",".join(SANDBOX_USERS), "--learner-python", sys.executable, "--formal-user", ""]
+
+
+def verify_bundle(dest: Path, fixture: str, sandbox: bool = False) -> int:
+    """Grade a fixture submission (or ``oracle``: the bundle's solution) with only the bundle's verifier and library.
+
+    With ``sandbox`` (root only), the learner and the unit tests run as separate users against a root-only
+    copy of ``tests``, as in the graded image, so permission mistakes show up locally.
+    """
     app = dest / "solution" / "app" if fixture == "oracle" else ROOT / "checks" / "fixtures" / fixture
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
-        cmd = [sys.executable, "-I", "-B", str(dest / "tests" / "verify.py"), "--app",
-               str(app), "--library", str(dest / "tests"),
-               "--private", str(dest / "tests" / "private"), "--output", str(out),
-               "--scratch", str(Path(tmp) / "scratch"), "--sandbox-user", "", "--quick", "--no-judges", "--salt", "1"]
-        status = subprocess.run(cmd, cwd=tmp, check=False).returncode
+        if sandbox:
+            os.chmod(tmp, 0o711)
+            layout = _sandboxed_layout(dest, Path(tmp))
+        else:
+            layout = [str(dest / "tests" / "verify.py"), "--library", str(dest / "tests"),
+                      "--private", str(dest / "tests" / "private"), "--scratch", str(Path(tmp) / "scratch"),
+                      "--sandbox-user", ""]
+        cmd = [sys.executable, "-I", "-B", *layout, "--app", str(app), "--output", str(out),
+               "--quick", "--no-judges", "--salt", "1"]
+        try:
+            status = subprocess.run(cmd, cwd=tmp, check=False).returncode
+        finally:
+            if sandbox:
+                for leftover in Path("/var/tmp").glob(f"td-*-{os.getpid()}"):
+                    shutil.rmtree(leftover, ignore_errors=True)
         print(f"bundle verify exit {status}; reward files: {sorted(p.name for p in out.glob('reward*'))}")
         return status
 
@@ -100,10 +142,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--fixture", default="retrace")
+    parser.add_argument("--sandbox", action="store_true", help="as root: run as separate users, like the image")
     args = parser.parse_args()
     files = stage(DIST)
     print(f"staged {len(files)} files in {DIST}")
-    return verify_bundle(DIST, args.fixture) if args.verify else 0
+    return verify_bundle(DIST, args.fixture, args.sandbox) if args.verify else 0
 
 
 if __name__ == "__main__":
