@@ -45,29 +45,57 @@ def encode(meta: dict, arrays: dict[str, np.ndarray]) -> bytes:
 
 
 def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
-                      behavior: np.ndarray, target: np.ndarray | None) -> dict[str, np.ndarray]:
-    """Concatenate state trajectories and attach the per-state policies."""
+                      behavior: np.ndarray, target: np.ndarray | None,
+                      index: np.ndarray, value: np.ndarray) -> dict[str, np.ndarray]:
+    """Concatenate one batch's trajectories as observation packets, never as state ids.
+
+    A packet is what an ``Episode`` shows at one time step: the feature rows of
+    every action, the behavior row, and the target row. States with the same
+    packet get the same id, and ids are numbered in order of first appearance
+    in the batch, so the learner's process receives exactly what the episodes
+    show and nothing that tells aliased states apart.
+    """
+    states = np.concatenate([t[0] for t in trajectories]).astype(np.int64)
+    visited, first = np.unique(states, return_index=True)
+    visited = visited[np.argsort(first, kind="stable")]  # first appearance, not state order
+    ids: dict[bytes, int] = {}
+    packet_of = np.empty(len(visited), dtype=np.int64)
+    representatives: list[int] = []
+    for i, s in enumerate(visited.tolist()):
+        key = index[s].tobytes() + value[s].tobytes() + behavior[s].tobytes()
+        if target is not None:
+            key += target[s].tobytes()
+        packet = ids.setdefault(key, len(ids))
+        if packet == len(representatives):
+            representatives.append(s)
+        packet_of[i] = packet
+    lookup = dict(zip(visited.tolist(), packet_of.tolist()))
+    rep = np.asarray(representatives, dtype=np.int64)
     arrays = {
         "lengths": np.array([len(t[1]) for t in trajectories], dtype=np.int64),
-        "states": np.concatenate([t[0] for t in trajectories]).astype(np.int64),
+        "packets": np.fromiter((lookup[s] for s in states.tolist()), dtype=np.int64, count=len(states)),
         "actions": np.concatenate([t[1] for t in trajectories]).astype(np.int64),
         "rewards": np.concatenate([t[2] for t in trajectories]).astype(np.float64),
         "discounts": np.concatenate([t[3] for t in trajectories]).astype(np.float64),
-        "behavior": np.ascontiguousarray(behavior, dtype=np.float64),
+        "packet_index": np.ascontiguousarray(index[rep], dtype=np.int32),
+        "packet_value": np.ascontiguousarray(value[rep], dtype=np.float64),
+        "packet_behavior": np.ascontiguousarray(behavior[rep], dtype=np.float64),
     }
     if target is not None:
-        arrays["target"] = np.ascontiguousarray(target, dtype=np.float64)
+        arrays["packet_target"] = np.ascontiguousarray(target[rep], dtype=np.float64)
     return arrays
 
 
 TICKS = os.sysconf("SC_CLK_TCK")
 
 
-def group_usage(pgid: int) -> tuple[int, int]:
-    """CPU clock ticks and summed peak resident memory of every process in a process group, from ``/proc``.
+def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:
+    """CPU clock ticks and summed peak resident memory of a learner's processes, from ``/proc``.
 
-    Read by the verifier, never reported by the learner. CPU time includes the
-    time of children the group has already waited for.
+    Counts every process in the process group and, when ``uid`` is given, every
+    process of that user, so a helper that leaves the group is still counted.
+    Each run holds its own sandbox user. Read by the verifier, never reported by
+    the learner. CPU time includes the time of children already waited for.
     """
     ticks, peak = 0, 0
     for entry in os.scandir("/proc"):
@@ -76,10 +104,13 @@ def group_usage(pgid: int) -> tuple[int, int]:
         try:
             stat = Path(entry.path, "stat").read_text()
             fields = stat[stat.rindex(")") + 2:].split()
-            if int(fields[2]) != pgid:  # fields[0] is the state; [2] is the process group
+            status = Path(entry.path, "status").read_text().splitlines()
+            owner = next((int(line.split()[1]) for line in status if line.startswith("Uid:")), None)
+            # fields[0] is the state; [2] is the process group
+            if int(fields[2]) != pgid and (uid is None or owner != uid):
                 continue
             ticks += sum(int(x) for x in fields[11:15])  # utime, stime, cutime, cstime, in clock ticks
-            for line in Path(entry.path, "status").read_text().splitlines():
+            for line in status:
                 if line.startswith("VmHWM:"):
                     peak += int(line.split()[1]) * 1024
         except (OSError, ValueError, IndexError):
@@ -123,6 +154,7 @@ class RemoteLearner:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch),
                "PYTHONDONTWRITEBYTECODE": "1", **THREAD_ENV}
         identity = {} if ids is None else {"user": ids[0], "group": ids[1], "extra_groups": []}
+        self.uid = None if ids is None else ids[0]
         try:
             self.process = subprocess.Popen(
                 [str(python or sys.executable), "-I", "-B", str(worker), str(library), str(app),
@@ -148,7 +180,7 @@ class RemoteLearner:
         """Send one request and wait for its reply within ``seconds``."""
         if not self.alive:
             raise CandidateFailure("learner process is not running")
-        cpu_before, _ = group_usage(self.process.pid)
+        cpu_before, _ = group_usage(self.process.pid, self.uid)
         try:
             self._write_all(encode(meta, arrays))
             head = self._read_exact(8, time.monotonic() + seconds)
@@ -170,7 +202,7 @@ class RemoteLearner:
         if header.get("ok") is not True:
             self.close()
             raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
-        cpu_after, peak = group_usage(self.process.pid)
+        cpu_after, peak = group_usage(self.process.pid, self.uid)
         self.peak_rss = max(self.peak_rss, peak)
         if self.peak_rss >= self.rss_bytes:  # "below" the limit: equal fails
             self.close()
@@ -208,6 +240,8 @@ class RemoteLearner:
         """Send the feature map and call ``make_learner(spec, mode)`` in the worker."""
         spec_fields = {"num_actions": spec.num_actions, "feature_dim": spec.feature_dim,
                        "max_active": spec.max_active, "gamma": spec.gamma, "seed": spec.seed}
+        self._index = features.index.astype(np.int32)
+        self._value = features.value.astype(np.float64)
         self._call({"op": "init", "spec": spec_fields, "mode": mode},
                    {"index": features.index.astype(np.int32), "value": features.value.astype(np.float64)},
                    seconds)
@@ -219,7 +253,8 @@ class RemoteLearner:
         Measured by the verifier from ``/proc``. The worker first builds the batch's ``Episode``
         objects in a separate request, so the returned time covers only ``learner.update``.
         """
-        self._call({"op": "episodes"}, pack_trajectories(trajectories, behavior, target), seconds)
+        self._call({"op": "episodes"}, pack_trajectories(trajectories, behavior, target, self._index, self._value),
+                   seconds)
         self._call({"op": "update"}, {}, seconds)
         return self.last_seconds
 

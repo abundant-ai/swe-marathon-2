@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import sys
 
 import pytest
 
@@ -17,6 +18,8 @@ _calls = [0]
 _during: dict[str, int] = {}
 _exercised: set[str] = set()
 _status = {"wrapped": False}
+_original: list = [None]
+_counted: list = [None]
 
 
 def _wrap() -> None:
@@ -38,6 +41,29 @@ def _wrap() -> None:
 
     td_learner.make_learner = counted
     _status["wrapped"] = True
+    _original[0], _counted[0] = original, counted
+    _rebind()
+
+
+def _rebind() -> None:
+    """Point every module-level name bound to the original factory at the wrapper.
+
+    Covers a factory defined in a submodule, such as ``td_learner.learner``, and imported
+    from there, and test modules that bound it before this ran.
+    """
+    original, counted = _original[0], _counted[0]
+    if original is None:
+        return
+    for module in list(sys.modules.values()):
+        try:
+            names = [k for k, v in vars(module).items() if v is original]
+        except TypeError:
+            continue
+        for name in names:
+            try:
+                setattr(module, name, counted)
+            except (AttributeError, TypeError):
+                continue
 
 
 # Wrap when the plugin is imported, before pytest loads any conftest, so that a conftest or fixture
@@ -48,6 +74,10 @@ _wrap()
 
 def pytest_configure(config: pytest.Config) -> None:
     _wrap()
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _rebind()  # submodules imported only while collecting
 
 
 @pytest.hookimpl(hookwrapper=True)

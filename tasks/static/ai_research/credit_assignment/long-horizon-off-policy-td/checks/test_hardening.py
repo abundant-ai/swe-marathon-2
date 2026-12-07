@@ -182,6 +182,27 @@ def test_probe_sees_a_factory_bound_by_a_conftest_fixture(tmp_path: Path) -> Non
     assert learner_calls(out) == ["td_learner/test_b.py::test_fixture"]
 
 
+def test_probe_sees_a_factory_imported_from_its_submodule(tmp_path: Path) -> None:
+    import subprocess
+    pkg = tmp_path / "td_learner"
+    (pkg / "tests").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("from .learner import make_learner\n")
+    (pkg / "learner.py").write_text("def make_learner(spec, mode):\n    return object()\n")
+    (pkg / "tests" / "__init__.py").write_text("")
+    (pkg / "tests" / "test_c.py").write_text(
+        "from td_learner.learner import make_learner\n"
+        "def test_sub():\n    assert make_learner(None, 'evaluation') is not None\n")
+    out = tmp_path / "probe.json"
+    probe = ROOT / "tests" / "verifier"
+    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
+               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
+    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
+                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
+                   capture_output=True)
+    from verifier.runs import learner_calls
+    assert learner_calls(out) == ["td_learner/tests/test_c.py::test_sub"]
+
+
 def test_figure_check_ignores_commented_code_and_empty_images(tmp_path: Path) -> None:
     from verifier.runner import linked_figure_present
     (tmp_path / "report" / "figures").mkdir(parents=True)
@@ -276,3 +297,54 @@ print(json.dumps({{"failure": result["failure"], "calls": result["tests_calling_
     import json
     result = json.loads(done.stdout.strip().splitlines()[-1])
     assert result["failure"] is None and result["calls"] > 0, result
+
+
+def test_batches_reach_the_learner_as_packets_not_states() -> None:
+    """The learner's process gets the episodes' contents and no state ids; aliased states share packets."""
+    import numpy as np
+    from credit_lab import envs
+    from credit_lab.sampling import sample_trajectories
+    from credit_lab.types import Episode
+    from verifier.sandbox import pack_trajectories
+    from verifier.worker import episodes_from
+    inst = envs.umbrella(length=30, n_distractors=2, noise=0.3, gamma=0.99, epsilon=0.3, feature="aliased", seed=5)
+    feats = inst.features
+    behavior, target = inst.behavior(), inst.target
+    batch = sample_trajectories(inst, behavior, 16, np.random.default_rng(3))
+    arrays = pack_trajectories(batch, behavior, target, feats.index.astype(np.int32), feats.value.astype(np.float64))
+    assert "states" not in arrays and "behavior" not in arrays and "target" not in arrays
+    episodes = episodes_from(arrays, Episode)
+    for (states, actions, rewards, discounts), ep in zip(batch, episodes, strict=True):
+        np.testing.assert_array_equal(ep.feature_index, feats.index[states])
+        np.testing.assert_array_equal(ep.feature_value, feats.value[states])
+        np.testing.assert_array_equal(ep.behavior_probs, behavior[states])
+        np.testing.assert_array_equal(ep.target_probs, target[states])
+        np.testing.assert_array_equal(ep.actions, actions)
+    visited = np.unique(np.concatenate([t[0] for t in batch]))
+    assert arrays["packet_index"].shape[0] < len(visited)  # aliased states were merged
+
+
+def test_seeds_of_one_case_never_run_at_the_same_time(monkeypatch) -> None:
+    import threading
+    import time as _time
+
+    from verifier import runs
+    from verifier.ladder import Case
+    active: dict[str, int] = {}
+    overlap = []
+    guard = threading.Lock()
+
+    def fake(context, case, seed, **_):
+        with guard:
+            active[case.id] = active.get(case.id, 0) + 1
+            if active[case.id] > 1:
+                overlap.append(case.id)
+        _time.sleep(0.05)
+        with guard:
+            active[case.id] -= 1
+        return SimpleNamespace(case=case.id, seed=seed)
+    monkeypatch.setattr(runs, "run_case", fake)
+    cases = [Case(f"c{i}", "accuracy", "umbrella", {}, "evaluation", 1000, (10 + i, 20 + i, 30 + i)) for i in range(2)]
+    out = runs.run_cases(SimpleNamespace(limits=SimpleNamespace(workers=4)), cases)
+    assert not overlap
+    assert [r.seed for r in out["c0"]] == [10, 20, 30] and [r.seed for r in out["c1"]] == [11, 21, 31]

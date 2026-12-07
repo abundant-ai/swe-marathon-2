@@ -185,3 +185,17 @@ def test_scan_blanks_strings_nested_in_interpolation() -> None:
     assert len(code_only(harmless)) == len(harmless)
     assert scan([("Claims.lean", "import Spec\n" + harmless)]) == []
     assert scan([("Claims.lean", 'import Spec\ndef n : String := s!"x {unsafe} y"\n')])
+
+
+def test_scan_finds_commands_behind_a_same_line_prefix() -> None:
+    from verifier.formal import scan
+    for line in ('open Lean Elab Command in elab "mk" : command => do pure ()',
+                 'open Lean in syntax "foo" : term',
+                 'set_option autoImplicit false in elab_rules : term | `(x) => pure x',
+                 '@[simp] macro "a" : term => `(1)',
+                 'open Nat in notation "BIG" => junk',
+                 'open Nat in axiom foo : False'):
+        assert scan([("Claims.lean", line)]), line
+    for line in ("theorem my_axiom_free : True := trivial", "theorem List.prefix_ok : True := trivial",
+                 "#print axioms Claims.t"):
+        assert not scan([("Claims.lean", line)]), line

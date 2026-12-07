@@ -69,8 +69,13 @@ def check_resources(exc: BaseException, what: str) -> None:
     if any(e.errno in RESOURCE_ERRNOS for e in errors) or any(
             os.strerror(code) in text for code in RESOURCE_ERRNOS for text in texts):
         raise EvaluationError(f"{what} failed for lack of verifier resources: {exc}") from exc
-AUDIT_PATTERNS = ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes", "/app",
-                  "subprocess", "socket")
+# Introspection and process-level patterns first: the learner shares its process with the code that
+# hosts it, so reaching into that code (frames, other modules, the garbage collector) is the riskiest use.
+AUDIT_PRIORITY = ("sys.modules", "__main__", "_getframe", "inspect", "gc.", "ctypes", "__import__",
+                  "importlib", "builtins", "setattr(", "multiprocessing", "os.fork", "setsid", "sched_setaffinity",
+                  "mmap", "shm", "sysv")
+AUDIT_PATTERNS = AUDIT_PRIORITY + ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes",
+                                   "/app", "subprocess", "socket")
 EXCESS_FLOOR = 1e-6
 REPORT_BYTES = 64 * 2**20
 
@@ -295,7 +300,33 @@ def kill_user(user: str | None) -> None:
             except (OSError, ValueError):
                 continue
         if not found:
-            return
+            break
+    remove_ipc(uid)
+
+
+def remove_ipc(uid: int) -> None:
+    """Remove System V shared memory, semaphores, and message queues created by ``uid``.
+
+    They outlive their processes, so without this a later run as the same user could read them.
+    """
+    flags = {"shm": "-m", "sem": "-s", "msg": "-q"}
+    for kind, flag in flags.items():
+        try:
+            lines = Path("/proc/sysvipc", kind).read_text().splitlines()
+        except OSError:
+            continue
+        if not lines:
+            continue
+        header = lines[0].split()
+        for line in lines[1:]:
+            fields = line.split()
+            try:
+                row = dict(zip(header, fields, strict=True))
+                owner, ident = int(row["cuid"]), row[header[1]]
+            except (ValueError, KeyError):
+                continue
+            if owner == uid or int(row.get("uid", -1)) == uid:
+                subprocess.run(["ipcrm", flag, ident], check=False, capture_output=True)
 
 
 def _scratch(context: VerificationContext, user: str | None = None) -> Path:
@@ -406,6 +437,15 @@ def source_audit(app: Path) -> list[dict[str, Any]]:
             if hits:
                 found.append({"file": f"td_learner/{relative}", "line": number, "matches": hits,
                               "text": line.strip()[:200]})
+
+    def is_test(relative: str) -> bool:
+        parts = Path(relative).parts
+        name = parts[-1]
+        return (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+                or any(p in ("tests", "test") for p in parts[:-1]))
+    # Learner code before tests, and the riskiest patterns first, so the cap never hides them.
+    found.sort(key=lambda h: (is_test(h["file"][len("td_learner/"):]),
+                              not any(m in AUDIT_PRIORITY for m in h["matches"])))
     return found[:200]
 
 
@@ -887,10 +927,18 @@ def run_cases(context: VerificationContext, cases: Sequence[Case], **options: An
     counts toward the reward is a linear function of the features, and
     compares the pickled learner around every checkpoint query.
     """
-    jobs = [(c, s) for c in cases for s in c.seeds]
-    runs = parallel(context, [lambda c=c, s=s: run_case(context, c, s, every_probe=True, purity=True, **options)
-                              for c, s in jobs])
+    # Seed-major order and a lock per case: two runs of one instance never overlap, so learners
+    # cannot pool what they see through any channel the sandbox leaves open between processes.
+    jobs = [(c, s) for i in range(max((len(c.seeds) for c in cases), default=0)) for c in cases
+            if i < len(c.seeds) for s in (c.seeds[i],)]
+    locks = {c.id: threading.Lock() for c in cases}
+
+    def one(case: Case, seed: int) -> CaseRun:
+        with locks[case.id]:
+            return run_case(context, case, seed, every_probe=True, purity=True, **options)
+    runs = parallel(context, [lambda c=c, s=s: one(c, s) for c, s in jobs])
     out: dict[str, list[CaseRun]] = {c.id: [] for c in cases}
-    for run in runs:
-        out[run.case].append(run)
+    for (case, seed), run in sorted(zip(jobs, runs, strict=True),
+                                    key=lambda item: (item[0][0].id, item[0][0].seeds.index(item[0][1]))):
+        out[case.id].append(run)
     return out

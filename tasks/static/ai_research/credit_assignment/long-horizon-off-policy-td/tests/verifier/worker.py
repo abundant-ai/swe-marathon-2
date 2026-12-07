@@ -6,7 +6,7 @@ cannot raise them) and, when ``cpu`` is not negative, pins itself to that
 one core, then loads ``td_learner`` from the application directory
 and serves ``make_learner``, ``update``, and ``q_values`` requests over two
 pipe file descriptors. The feature map is sent once at start-up; batches
-arrive as state indices and are expanded into ``Episode`` objects here.
+arrive as observation packets (never state ids) and are expanded into ``Episode`` objects here.
 Messages are length-prefixed NumPy ``.npz`` archives with a JSON header under
 the key ``meta``; nothing is unpickled. Resource use is not reported from
 here: the verifier reads this process group's CPU time and peak memory from
@@ -54,19 +54,19 @@ def write_message(stream: io.BufferedWriter, meta: dict, arrays: dict[str, np.nd
     stream.flush()
 
 
-def episodes_from(arrays: dict[str, np.ndarray], index: np.ndarray, value: np.ndarray,
-                  episode_type: type) -> list:
-    """Rebuild episodes from concatenated state trajectories and the cached feature map."""
-    behavior = arrays["behavior"]
-    target = arrays.get("target")
+def episodes_from(arrays: dict[str, np.ndarray], episode_type: type) -> list:
+    """Rebuild episodes from concatenated packet ids and the batch's packet table."""
+    index, value = arrays["packet_index"], arrays["packet_value"]
+    behavior = arrays["packet_behavior"]
+    target = arrays.get("packet_target")
     out, row, step = [], 0, 0
     for T in arrays["lengths"].tolist():
-        states = arrays["states"][row:row + T + 1]
+        packets = arrays["packets"][row:row + T + 1]
         out.append(episode_type(
-            feature_index=index[states],
-            feature_value=value[states],
-            behavior_probs=behavior[states],
-            target_probs=None if target is None else target[states],
+            feature_index=index[packets],
+            feature_value=value[packets],
+            behavior_probs=behavior[packets],
+            target_probs=None if target is None else target[packets],
             actions=arrays["actions"][step:step + T].copy(),
             rewards=arrays["rewards"][step:step + T].copy(),
             discounts=arrays["discounts"][step:step + T].copy(),
@@ -129,7 +129,7 @@ def main() -> int:
                 write_message(writer, {"ok": True}, {})
             elif op == "episodes":
                 # Built in its own request so that the timed "update" request covers only the learner.
-                episodes = episodes_from(arrays, index, value, Episode)
+                episodes = episodes_from(arrays, Episode)
                 write_message(writer, {"ok": True}, {})
             elif op == "update":
                 if episodes is None:

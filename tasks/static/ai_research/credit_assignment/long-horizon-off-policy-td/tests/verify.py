@@ -8,12 +8,26 @@ from __future__ import annotations
 
 import argparse
 import os
+import json
 import secrets
 import sys
 import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def version_salt(path: Path) -> int:
+    """The fixed salt stored with the private cases, or a random one if the file has none.
+
+    A fixed salt keeps the freshly built counterexample cases, and so a submission's reward,
+    the same across evaluations of one task version; the cases stay private.
+    """
+    try:
+        salt = json.loads(path.read_text()).get("salt")
+    except (OSError, ValueError, AttributeError):
+        salt = None
+    return int(salt) if isinstance(salt, int) else secrets.randbits(31)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             app=args.app.resolve(), library=args.library.resolve(), worker=args.worker.resolve(),
             private=args.private, output=args.output, scratch=args.scratch.resolve(),
             sandbox_user=users[0] if users else None, sandbox_users=users, limits=limits, scoring=scoring,
-            salt=args.salt if args.salt is not None else secrets.randbits(31), quick=args.quick,
+            salt=args.salt if args.salt is not None else version_salt(args.private / "ladder.json"),
+            quick=args.quick,
             judge=judge, judges_enabled=not args.no_judges,
             formal_template=args.formal_template if args.formal_template.is_dir() else None,
             elan_home=args.elan_home,

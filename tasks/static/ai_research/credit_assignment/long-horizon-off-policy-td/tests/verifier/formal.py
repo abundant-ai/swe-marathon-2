@@ -40,10 +40,12 @@ _WORDS = ("unsafe", "implemented_by", "extern", "run_cmd", "run_elab", "run_meta
           "builtin_initialize", "app_unexpander", "delab", "delaborator")
 _COMMANDS = ("elab", "macro", "syntax", "macro_rules", "elab_rules", "notation", "infix", "infixl", "infixr",
              "prefix", "postfix")
+# Every keyword counts anywhere in code, not only at the start of a line, so a prefix such as
+# ``open Foo in``, ``set_option ... in``, or an attribute cannot hide a command behind it.
 FORBIDDEN = re.compile(
-    rf"^\s*(private\s+|protected\s+|noncomputable\s+)*axiom{_R}|"
-    + "|".join(f"{_L}{w}{_R}" for w in _WORDS)
-    + rf"|{_L}set_option\s+debug|#eval{_R}|^\s*(scoped\s+|local\s+)?({'|'.join(_COMMANDS)}){_R}",
+    rf"{_L}axiom{_R}|"
+    + "|".join(f"{_L}{w}{_R}" for w in _WORDS + _COMMANDS)
+    + rf"|{_L}set_option\s+debug|#eval{_R}",
     re.MULTILINE)
 IMPORT = re.compile(r"^\s*import\s+(\S+)", re.MULTILINE)
 # Published in /app/formal/README.md; the theory judge sees every accepted source in full.

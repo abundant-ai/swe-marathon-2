@@ -132,6 +132,11 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     cases += version10_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     cases += version11_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     cases += version13_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    # Version 13: control cases relabel their actions (see verifier.ladder.relabel_actions), so that no
+    # constant action is a builder's good action. Their seeds are drawn after every other draw.
+    relabel = np.random.default_rng(int(rng.integers(0, 2**31 - 1)))
+    cases = [Case(c.id, c.group, c.family, {**c.params, "relabel_seed": _seed(relabel)}, c.mode, c.budget, c.seeds,
+                  c.tier) if c.group == "control" else c for c in cases]
     return cases
 
 
@@ -206,6 +211,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--scale", choices=("full", "quick"), default="full")
+    parser.add_argument("--salt", type=int, default=None, help="evaluation salt stored with the cases")
     args = parser.parse_args()
     rng = np.random.default_rng(args.seed)
     cases = full_ladder(rng) if args.scale == "full" else quick_ladder(rng)
@@ -214,7 +220,10 @@ def main() -> int:
         print(f"{case.id:45s} S={inst.mdp.num_states:5d} A={inst.mdp.num_actions} d={inst.features.dim:6d} "
               f"k={inst.features.max_active:2d} budget={case.budget}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"version": 1, "scale": args.scale, "cases": [c.record() for c in cases]},
+    record = {"version": 1, "scale": args.scale, "cases": [c.record() for c in cases]}
+    if args.salt is not None:
+        record["salt"] = args.salt  # fixes the fresh counterexample cases for this task version
+    args.out.write_text(json.dumps(record,
                                    indent=1))
     print(f"wrote {len(cases)} cases to {args.out}")
     return 0

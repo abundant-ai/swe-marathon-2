@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from collections.abc import Mapping
@@ -9,6 +10,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from credit_lab import envs
 from credit_lab.mdp import Instance
@@ -113,9 +116,35 @@ def load_references(path: Path, cases: Mapping[str, tuple[Case, ...]]) -> dict[s
 
 @lru_cache(maxsize=64)
 def _build(family: str, params_json: str) -> Instance:
-    instance = BUILDERS[family](**json.loads(params_json))
+    params = json.loads(params_json)
+    relabel = params.pop("relabel_seed", None)
+    instance = BUILDERS[family](**params)
+    if relabel is not None:
+        instance = relabel_actions(instance, int(relabel))
     instance.validate()
     return instance
+
+
+def relabel_actions(instance: Instance, seed: int) -> Instance:
+    """The same instance with its actions' dynamics and policies moved to other labels.
+
+    One permutation for all states, which never leaves action 0 in place. Features stay
+    indexed by label, so the features of label ``b`` now belong to the original action
+    ``perm[b]``: no feature block or label is tied to a builder's "good" action, such as
+    the first action of ``key_door`` or the first chain of ``discount_chain``.
+    """
+    num_actions = instance.mdp.num_actions
+    rng = np.random.default_rng(seed)
+    perm = rng.permutation(num_actions)
+    while perm[0] == 0:
+        perm = rng.permutation(num_actions)
+    mdp = instance.mdp
+    moved = dataclasses.replace(mdp, successors=mdp.successors[:, perm].copy(), probs=mdp.probs[:, perm].copy(),
+                                reward_mean=mdp.reward_mean[:, perm].copy(),
+                                reward_std=mdp.reward_std[:, perm].copy())
+    return dataclasses.replace(instance, mdp=moved, target=instance.target[:, perm].copy(),
+                               explore=instance.explore[:, perm].copy(),
+                               params={**instance.params, "relabel_seed": seed})
 
 
 def build(case: Case) -> Instance:

@@ -1692,3 +1692,23 @@ Oddish's QA report (trial 90) has 17 findings, F1–F18 with no F7.
 | F16 | The formal README explains an internal grading step | Fixed: rewritten as a plain requirement (a file importing `Claims` and printing each claim's axioms must elaborate within 10 minutes and 12 GiB), with the local check kept |
 | F17 | The oracle's `PROGRESS.md` includes its repair history | Fixed: rewritten as hypotheses, results and decisions, with no debugging chronology |
 | F18 | Snapshots force pickle protocol 5; the default is 4 | Fixed: the default protocol, and the instruction says so; regression test added |
+
+### 2026-12-07 — independent review before version 13
+
+At the user's suggestion I ran an independent reviewer (a separate Fable agent, read-only, given the
+task and the version 12 triage but not my conclusions) alongside Oddish's QA. It reported 11
+findings, R1–R11. I checked each against the code before acting.
+
+| # | Finding | Decision |
+| --- | --- | --- |
+| R1 | The probe misses `make_learner` imported from the submodule that defines it, so the contract fails | Fixed: after wrapping, the probe rebinds every module-level reference to the original factory, and again after collection; regression test with `from td_learner.learner import make_learner` |
+| R2 | The learner shares a process with the worker and could read the batch's true state ids and the full policy tables | Fixed: batches now reach the worker as observation packets (feature rows, behavior row, target row), numbered by first appearance in the batch, so the learner's process holds exactly what the episodes show. The worker never receives state ids. Regression test: episodes are identical and aliased states share packets. In-process tampering (frames, patching the snapshot) is now a stated rule in the instruction, and the source audit lists those patterns first |
+| R3 | A constant action-0 policy is optimal on 5 of 9 control cases (`key_door`, `discount_chain`): about 0.56 control credit with no learning | Fixed: control cases relabel their actions with one permutation per instance that never fixes action 0, with features still indexed by label. The action-0 policy's normalized return falls from 1.0 to between −0.31 and 0.22 on those cases. Disclosed in the instruction; control references recalibrated |
+| R4 | A fresh random counterexample miss zeroes accuracy, so one submission's reward swings by about 0.25 between evaluations | Fixed: the salt is stored with the private cases (20261206, the salt the oracle was validated on), so fresh cases are fixed for a task version and a reward is reproducible |
+| R5 | No total time budget; tiny-batch instances make about 37,000 `update` calls | Disclosed: the instruction says runs can make thousands of 16-transition calls, and to keep a call's fixed cost well below a second |
+| R6 | CPU and memory are summed by process group, which a helper can leave | Fixed: also summed over every process of the run's sandbox user; each run holds its user exclusively |
+| R7 | The Lean scan only matched commands at line start (`open X in notation …` passed) | Fixed: keywords match anywhere in code as whole tokens; six bypass fixtures added, and the oracle's Claims still pass |
+| R8 | Two seeds of one instance run concurrently and could pool data over IPC | Fixed: seed-major order with a lock per case, so runs of one instance never overlap. System V IPC objects of a sandbox user are removed between runs, and `/dev/mqueue` and the lock directories are closed |
+| R9 | Judged cheats keep numeric credit; the 200-line audit cap can hide them | Partly fixed: audit hits are sorted with learner code before tests and risky patterns first. Gating empirical credit on a judge rating is kept out, as for F6 |
+| R10 | Reward noise on `discount_chain` and `sparse_random` was not in the instruction | Fixed: both rows now give σ 0–1 |
+| R11 | The new 30,000-pair case was not yet in `tests/private/` | Pending: merged once its calibration finishes |
