@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import pwd
 import select
@@ -89,7 +90,33 @@ def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.nd
 TICKS = os.sysconf("SC_CLK_TCK")
 
 
-def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:
+# How often ``ProcessUsage`` rescans all of ``/proc`` for new processes of a run. Between scans it reads
+# only the processes it already knows, because a run can make thousands of short calls and a full scan
+# around each one costs more than the call. A helper that lives past the next scan is counted in full.
+RESCAN_SECONDS = 0.25
+
+
+def _member_usage(pid: int, pgid: int, uid: int | None) -> tuple[int, int] | None:
+    """``(ticks, peak)`` of one process if it is in the group or owned by ``uid``, else ``None``."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        fields = stat[stat.rindex(")") + 2:].split()  # fields[0] is the state; [2] is the process group
+        in_group = int(fields[2]) == pgid
+        if not in_group and uid is None:
+            return None
+        status = Path(f"/proc/{pid}/status").read_text().splitlines()
+        if not in_group:
+            owner = next((int(line.split()[1]) for line in status if line.startswith("Uid:")), None)
+            if owner != uid:
+                return None
+        ticks = sum(int(x) for x in fields[11:15])  # utime, stime, cutime, cstime, in clock ticks
+        peak = sum(int(line.split()[1]) * 1024 for line in status if line.startswith("VmHWM:"))
+        return ticks, peak
+    except (OSError, ValueError, IndexError):
+        return None  # the process exited while being read
+
+
+class ProcessUsage:
     """CPU clock ticks and summed peak resident memory of a learner's processes, from ``/proc``.
 
     Counts every process in the process group and, when ``uid`` is given, every
@@ -97,25 +124,33 @@ def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:
     Each run holds its own sandbox user. Read by the verifier, never reported by
     the learner. CPU time includes the time of children already waited for.
     """
-    ticks, peak = 0, 0
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdigit():
-            continue
-        try:
-            stat = Path(entry.path, "stat").read_text()
-            fields = stat[stat.rindex(")") + 2:].split()
-            status = Path(entry.path, "status").read_text().splitlines()
-            owner = next((int(line.split()[1]) for line in status if line.startswith("Uid:")), None)
-            # fields[0] is the state; [2] is the process group
-            if int(fields[2]) != pgid and (uid is None or owner != uid):
-                continue
-            ticks += sum(int(x) for x in fields[11:15])  # utime, stime, cutime, cstime, in clock ticks
-            for line in status:
-                if line.startswith("VmHWM:"):
-                    peak += int(line.split()[1]) * 1024
-        except (OSError, ValueError, IndexError):
-            continue  # the process exited while being read
-    return ticks, peak
+
+    def __init__(self, pgid: int, uid: int | None) -> None:
+        self.pgid, self.uid = pgid, uid
+        self.members: set[int] = set()
+        self.scanned = -math.inf
+
+    def read(self) -> tuple[int, int]:
+        now = time.monotonic()
+        if now - self.scanned >= RESCAN_SECONDS:
+            self.scanned = now
+            candidates = [int(e.name) for e in os.scandir("/proc") if e.name.isdigit()]
+        else:
+            candidates = sorted(self.members | {self.pgid})
+        ticks, peak, members = 0, 0, set()
+        for pid in candidates:
+            usage = _member_usage(pid, self.pgid, self.uid)
+            if usage is not None:
+                members.add(pid)
+                ticks += usage[0]
+                peak += usage[1]
+        self.members = members
+        return ticks, peak
+
+
+def group_usage(pgid: int, uid: int | None = None) -> tuple[int, int]:
+    """One full reading of :class:`ProcessUsage`."""
+    return ProcessUsage(pgid, uid).read()
 
 
 class RemoteLearner:
@@ -168,6 +203,7 @@ class RemoteLearner:
             os.close(from_child_w)
         self.send_fd = to_child_w
         self.recv_fd = from_child_r
+        self.usage = ProcessUsage(self.process.pid, self.uid)
         self.alive = True
         self.rss_bytes = rss_bytes
         self.peak_rss = 0
@@ -180,7 +216,7 @@ class RemoteLearner:
         """Send one request and wait for its reply within ``seconds``."""
         if not self.alive:
             raise CandidateFailure("learner process is not running")
-        cpu_before, _ = group_usage(self.process.pid, self.uid)
+        cpu_before, _ = self.usage.read()
         try:
             self._write_all(encode(meta, arrays))
             head = self._read_exact(8, time.monotonic() + seconds)
@@ -202,7 +238,7 @@ class RemoteLearner:
         if header.get("ok") is not True:
             self.close()
             raise CandidateFailure(str(header.get("error", "learner raised an error"))[-2000:])
-        cpu_after, peak = group_usage(self.process.pid, self.uid)
+        cpu_after, peak = self.usage.read()
         self.peak_rss = max(self.peak_rss, peak)
         if self.peak_rss >= self.rss_bytes:  # "below" the limit: equal fails
             self.close()

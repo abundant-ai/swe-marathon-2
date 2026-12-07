@@ -1739,3 +1739,25 @@ It reported 14 findings, S1–S14. I checked each against the code.
 | S12 | The calibration cache key ignored case parameters | Fixed: the key includes a digest of the case record, and each reference stores that digest |
 | S13 | The generator's ranges were wider than the published ones | Fixed: `make_ladder.py` refuses cases outside the published ranges; the version 13 ladder passes |
 | S14 | No overall time budget maps to a scored failure | Kept as R5: disclosed, not enforced |
+
+### 2026-12-07 — control recalibrated; the verifier's own overhead
+
+- The per-state relabel needed new control references. A container restart stopped the
+  calibration at 374 of 440 runs; it resumed from the cache. Writing the results then failed with
+  "missing held-out runs" for `control-04-umbrella`: several configurations tied on the selection
+  run, and planning and summarizing broke the tie in different row orders, so they picked
+  different finalists. Ties now break by configuration name and settings. The rerun needed 32
+  held-out runs. Best reference normalized returns on the relabeled control cases: 1.0, 0.394,
+  1.0, 0.179, −0.5, −0.124, 0.997, −0.594, 0.492 (control-00 to -08).
+- `tests/private/` now holds the version 13 ladder (52 cases, salt 20261206, nine relabeled
+  control cases, the 30,000-pair accuracy case) and references with case digests; the packaging
+  check passes. Full checks: 110 passed, 2 skipped.
+- The sandboxed oracle grade then did not finish within two hours; version 12's did. Stack samples
+  and a py-spy profile showed the verifier, not the learner, was the bottleneck: about 95% of its
+  samples were opening `/proc` files. Since R6, every `update` call scanned every process on the
+  machine twice (before and after) to find the sandbox user's processes, and the tiny-batch cases
+  make thousands of calls whose own work takes well under a millisecond. Each learner's usage is
+  now tracked by a `ProcessUsage` object that rescans all of `/proc` at most every 0.25 seconds
+  and otherwise reads only the processes it already knows. A reading fell from about 2.5 ms to
+  0.03 ms. A helper that lives past the next rescan is still counted in full, so the R6 guarantee
+  holds; one that starts and exits between two rescans was already outside it (S6).
