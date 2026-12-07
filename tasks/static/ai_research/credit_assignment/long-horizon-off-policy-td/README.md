@@ -1561,3 +1561,7 @@ recorded; a test that only mentions it and a failing test that calls it are not.
 - Submitted oracle and nop with `scripts/oddish/baseline.yaml` under the standing overnight
   instruction, on the bundle from `5fd5e37f`. This created task version 11: oracle 78, nop 79,
   and Oddish's QA trials 77 and 80.
+- Model trials on version 11 started together with the baselines, as on version 10: the learner and
+  contract cases did not change. GPT-6.2 Sol is 81 (codex, maximum effort) and Claude Opus 5 is
+  82 (claude-code), one attempt each, in the Q1 experiment only. Tracker artifact republished
+  (version `1796608139-3b53`).
