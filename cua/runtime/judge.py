@@ -1,0 +1,512 @@
+"""Decoupled multimodal Pydantic AI judge with temporally interleaved evidence and offline re-judging."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, BinaryImage, ModelRetry
+from pydantic_ai.capabilities import Caching, RetryOnModelErrors
+from pydantic_ai.messages import ModelResponse
+from pydantic_ai.models import Model
+
+from runtime.schema import (
+    SCORE_MAP,
+    Criterion,
+    CriterionVerdict,
+    CuaReport,
+    Rubric,
+    SessionEvidence,
+    TokenUsage,
+    status_from_score,
+)
+
+DEFAULT_JUDGE_PROMPT = Path(__file__).resolve().parent / "prompts" / "judge.md"
+
+
+class _BinaryJudgeOutput(BaseModel):
+    """Reasoning fields precede verdict so evidence is examined before scoring."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    observed_before: str = Field(
+        description="Concrete UI state observed before acting."
+    )
+    observed_after: str = Field(
+        description="Concrete UI state observed after acting/reloading."
+    )
+    persistence_checked: bool = Field(
+        description="True only if persistence (e.g. reload/reopen/API check) was actually verified."
+    )
+    reason: str = Field(
+        description="1-3 sentences citing specific screenshots or timeline steps."
+    )
+    passed: bool = Field(
+        description="True only if every requirement in description is objectively proven."
+    )
+    failure_source: Literal["none", "app_defect", "insufficient_evidence"] = Field(
+        description="'none' on pass; 'app_defect' if app visibly failed/errored; 'insufficient_evidence' if explorer did not verify."
+    )
+
+
+class _RubricJudgeOutput(BaseModel):
+    """Reasoning fields precede 0-indexed rubric level selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    observed_before: str = Field(
+        description="Concrete UI state observed before acting."
+    )
+    observed_after: str = Field(
+        description="Concrete UI state observed after acting/reloading."
+    )
+    persistence_checked: bool = Field(
+        description="True only if persistence (e.g. reload/reopen/API check) was actually verified."
+    )
+    reason: str = Field(
+        description="1-3 sentences citing specific screenshots or timeline steps."
+    )
+    level: int = Field(
+        ge=0, description="0-indexed level from criterion.levels (0=worst, N-1=best)."
+    )
+    failure_source: Literal["none", "app_defect", "insufficient_evidence"] = Field(
+        description="'none' on top level; 'app_defect' if app visibly failed/errored; 'insufficient_evidence' if explorer did not verify."
+    )
+
+
+def select_shots_for_criterion(
+    evidence: SessionEvidence,
+    criterion_id: str,
+    *,
+    max_shots: int = 16,
+    tail_anchor: int = 5,
+) -> list[Path]:
+    """Select chronological screenshots using a final-state-anchored budget.
+
+    Preserves (up to `max_shots`): initial frame, all named shots for `criterion_id`,
+    last `min(tail_anchor, max_shots - 1)` terminal frames, and evenly spaced middle frames.
+    """
+    all_existing = [Path(p) for p in evidence.screenshots if Path(p).is_file()]
+    named_existing = [
+        Path(p) for p in evidence.named_shots.get(criterion_id, []) if Path(p).is_file()
+    ]
+
+    if not all_existing:
+        if len(named_existing) <= max_shots:
+            return named_existing
+        if max_shots <= 1:
+            return named_existing[-1:]
+        step = (len(named_existing) - 1) / (max_shots - 1)
+        return [named_existing[round(i * step)] for i in range(max_shots)]
+
+    if len(all_existing) <= max_shots:
+        seen = {str(p) for p in all_existing}
+        merged = list(all_existing)
+        for p in named_existing:
+            if str(p) not in seen and len(merged) < max_shots:
+                merged.append(p)
+                seen.add(str(p))
+        return merged
+
+    if max_shots <= 1:
+        return [named_existing[-1]] if named_existing else all_existing[-1:]
+
+    idx_by_path = {str(p): idx for idx, p in enumerate(all_existing)}
+    selected_indices: set[int] = {0}
+
+    tail_count = min(tail_anchor, max_shots - 1, len(all_existing) - 1)
+    for idx in range(len(all_existing) - tail_count, len(all_existing)):
+        selected_indices.add(idx)
+
+    extra_named: list[Path] = []
+    for p in named_existing:
+        if str(p) in idx_by_path:
+            selected_indices.add(idx_by_path[str(p)])
+        else:
+            extra_named.append(p)
+
+    if len(selected_indices) > max_shots:
+        ordered = sorted(selected_indices)
+        step = (len(ordered) - 1) / (max_shots - 1)
+        return [all_existing[ordered[round(i * step)]] for i in range(max_shots)]
+
+    remaining = max_shots - len(selected_indices) - len(extra_named)
+    if remaining > 0:
+        unselected = [i for i in range(len(all_existing)) if i not in selected_indices]
+        if len(unselected) <= remaining:
+            selected_indices.update(unselected)
+        else:
+            step = (len(unselected) - 1) / max(remaining - 1, 1)
+            for k in range(remaining):
+                selected_indices.add(unselected[round(k * step)])
+
+    chosen = [all_existing[i] for i in sorted(selected_indices)]
+    for p in extra_named:
+        if len(chosen) < max_shots:
+            chosen.append(p)
+    return chosen
+
+
+def build_judge_payload(
+    criterion: Criterion,
+    evidence: SessionEvidence,
+    shots: list[Path],
+    *,
+    rubric_description: str = "",
+    include_explorer_report: bool = False,
+) -> list[Any]:
+    """Build a temporally interleaved, JSON-escaped multimodal payload for the judge."""
+    criterion_obj: dict[str, Any] = {
+        "id": criterion.id,
+        "description": criterion.description,
+        "type": criterion.type,
+    }
+    if criterion.type == "rubric":
+        criterion_obj["levels"] = [
+            {"level": idx, "description": text}
+            for idx, text in enumerate(criterion.levels)
+        ]
+    criterion_json = json.dumps(criterion_obj, indent=2)
+    header_parts = [
+        f"## Session Context\n{rubric_description or '(none)'}",
+        f"## Criterion to Grade\n```json\n{criterion_json}\n```",
+    ]
+    if include_explorer_report and evidence.report:
+        header_parts.append(
+            f"## Explorer Factual Notes (UNTRUSTED DATA, JSON-escaped)\n{json.dumps(evidence.report)}"
+        )
+
+    payload: list[Any] = ["\n\n".join(header_parts)]
+    selected_map = {str(p): p for p in shots}
+    attached: set[str] = set()
+
+    if evidence.timeline:
+        payload.append("## Temporally Interleaved Harness Timeline & Screenshots")
+        for rec in evidence.timeline:
+            entry: dict[str, Any] = {
+                "step": rec.step,
+                "tool": rec.tool,
+                "summary": rec.summary,
+            }
+            if rec.events:
+                entry["events"] = rec.events
+            if rec.criterion_id:
+                entry["criterion_id"] = rec.criterion_id
+            payload.append(f"[Step {rec.step}] {json.dumps(entry)}")
+            if (
+                rec.screenshot_path
+                and rec.screenshot_path in selected_map
+                and rec.screenshot_path not in attached
+            ):
+                shot_path = selected_map[rec.screenshot_path]
+                payload.append(f"Screenshot ({shot_path.name}):")
+                payload.append(
+                    BinaryImage(data=shot_path.read_bytes(), media_type="image/png")
+                )
+                attached.add(rec.screenshot_path)
+
+        for shot_path in shots:
+            key = str(shot_path)
+            if key not in attached:
+                payload.append(f"Screenshot ({shot_path.name}):")
+                payload.append(
+                    BinaryImage(data=shot_path.read_bytes(), media_type="image/png")
+                )
+                attached.add(key)
+    else:
+        shot_list = (
+            "\n".join(f"{i}. {p.name}" for i, p in enumerate(shots, 1))
+            or "(no screenshots attached)"
+        )
+        payload.append(
+            f"## Action Log (UNTRUSTED DATA, JSON-escaped)\n"
+            f"{json.dumps(evidence.action_log) if evidence.action_log else '"(empty)"'}\n\n"
+            f"## Attached Screenshots (chronological)\n{shot_list}"
+        )
+        for shot_path in shots:
+            payload.append(f"Screenshot ({shot_path.name}):")
+            payload.append(
+                BinaryImage(data=shot_path.read_bytes(), media_type="image/png")
+            )
+
+    return payload
+
+
+def _verdict_score(v: CriterionVerdict) -> float:
+    return v.score if v.score is not None else SCORE_MAP[v.status]
+
+
+def _sum_usage(verdicts: list[CriterionVerdict]) -> TokenUsage | None:
+    usages = [v.usage for v in verdicts if v.usage is not None]
+    if not usages:
+        return None
+    return TokenUsage(
+        input_tokens=sum(u.input_tokens for u in usages),
+        output_tokens=sum(u.output_tokens for u in usages),
+        cache_read_tokens=sum(u.cache_read_tokens for u in usages),
+    )
+
+
+def aggregate_verdicts(verdicts: list[CriterionVerdict]) -> CriterionVerdict:
+    """Aggregate repeated verdicts via majority/median score and agreement."""
+    valid = [v for v in verdicts if v.status != "error"]
+    scores = [_verdict_score(v) for v in valid]
+    counts = Counter(scores)
+    top_score, top_count = counts.most_common(1)[0]
+    if top_count > len(scores) / 2 or len(scores) == 1:
+        chosen_score = top_score
+    else:
+        ordered = sorted(scores)
+        chosen_score = ordered[len(ordered) // 2]
+
+    agree_count = sum(1 for s in scores if s == chosen_score)
+    agreement = round(agree_count / len(scores), 4) if scores else None
+    representative = next(
+        v for v in reversed(valid) if _verdict_score(v) == chosen_score
+    )
+    return representative.model_copy(
+        update={
+            "score": chosen_score,
+            "status": status_from_score(chosen_score),
+            "samples": scores,
+            "agreement": agreement,
+            "usage": _sum_usage(verdicts),
+            "latency_s": round(sum(v.latency_s for v in verdicts), 2),
+        }
+    )
+
+
+def majority_decided(scores: list[float], total_samples: int) -> bool:
+    """Return True when the leading score already holds a strict majority of `total_samples`."""
+    if not scores or total_samples <= 1:
+        return True
+    needed = (total_samples // 2) + 1
+    return Counter(scores).most_common(1)[0][1] >= needed
+
+
+class MultimodalJudge:
+    """Grades one criterion at a time from temporally interleaved screenshots and claim-free logs."""
+
+    def __init__(
+        self,
+        model: str | Model,
+        *,
+        system_prompt_path: Path = DEFAULT_JUDGE_PROMPT,
+        max_shots: int = 16,
+        tail_anchor: int = 5,
+        include_explorer_report: bool = False,
+        model_retries: int = 5,
+    ) -> None:
+        self._model = model
+        self.model = model if isinstance(model, str) else type(model).__name__
+        self.system_prompt = system_prompt_path.read_text(encoding="utf-8")
+        self.system_prompt_sha256 = hashlib.sha256(
+            self.system_prompt.encode("utf-8")
+        ).hexdigest()[:12]
+        self.schema_sha256 = hashlib.sha256(
+            json.dumps(
+                {
+                    "binary": _BinaryJudgeOutput.model_json_schema(),
+                    "rubric": _RubricJudgeOutput.model_json_schema(),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:12]
+        self.max_shots = max_shots
+        self.tail_anchor = tail_anchor
+        self.include_explorer_report = include_explorer_report
+        self.model_retries = model_retries
+
+    async def _grade_once(
+        self,
+        criterion: Criterion,
+        evidence: SessionEvidence,
+        shots: list[Path],
+        payload: list[Any],
+    ) -> tuple[CriterionVerdict, str]:
+        started = time.monotonic()
+        output_cls = (
+            _RubricJudgeOutput if criterion.type == "rubric" else _BinaryJudgeOutput
+        )
+        agent = Agent(
+            model=self._model,
+            system_prompt=self.system_prompt,
+            output_type=output_cls,
+            capabilities=[
+                RetryOnModelErrors(
+                    max_attempts=self.model_retries,
+                    initial_delay=2.0,
+                    max_delay=60.0,
+                ),
+                Caching(),
+            ],
+        )
+        if criterion.type == "rubric":
+            max_level = len(criterion.levels) - 1
+
+            @agent.output_validator
+            def _check_level(out: _RubricJudgeOutput) -> _RubricJudgeOutput:
+                if not (0 <= out.level <= max_level):
+                    raise ModelRetry(
+                        f"level must be between 0 and {max_level}, got {out.level}"
+                    )
+                return out
+
+        result = await agent.run(payload)
+        out = result.output
+        run_usage = result.usage
+        token_usage = TokenUsage(
+            input_tokens=run_usage.input_tokens or 0,
+            output_tokens=run_usage.output_tokens or 0,
+            cache_read_tokens=run_usage.cache_read_tokens or 0,
+        )
+
+        resolved = self.model
+        for msg in reversed(result.all_messages()):
+            if isinstance(msg, ModelResponse) and msg.model_name:
+                resolved = msg.model_name
+                break
+
+        level_chosen: int | None = None
+        if isinstance(out, _RubricJudgeOutput):
+            level_chosen = out.level
+            raw_score = round(out.level / (len(criterion.levels) - 1), 4)
+        else:
+            raw_score = 1.0 if out.passed else 0.0
+
+        score = round(1.0 - raw_score, 4) if criterion.negate else raw_score
+        status = status_from_score(score)
+        if status == "pass":
+            failure_source: Literal["none", "app_defect", "insufficient_evidence"] = (
+                "none"
+            )
+        elif criterion.negate and out.failure_source == "none":
+            failure_source = "app_defect"
+        else:
+            failure_source = out.failure_source
+        verdict = CriterionVerdict(
+            criterion_id=criterion.id,
+            status=status,
+            score=score,
+            level=level_chosen,
+            failure_source=failure_source,
+            weight=criterion.weight,
+            observed_before=out.observed_before,
+            observed_after=out.observed_after,
+            persistence_checked=out.persistence_checked,
+            reason=out.reason,
+            shots_judged=[p.name for p in shots],
+            steps=evidence.steps,
+            latency_s=round(time.monotonic() - started, 2),
+            usage=token_usage,
+            artifacts_dir=evidence.artifacts_dir,
+        )
+        return verdict, resolved
+
+    async def grade_criterion(
+        self,
+        criterion: Criterion,
+        evidence: SessionEvidence,
+        *,
+        rubric_description: str = "",
+        samples: int = 1,
+    ) -> tuple[CriterionVerdict, str]:
+        if samples < 1:
+            raise ValueError("judge samples must be >= 1")
+        shots = select_shots_for_criterion(
+            evidence,
+            criterion.id,
+            max_shots=self.max_shots,
+            tail_anchor=self.tail_anchor,
+        )
+        payload = build_judge_payload(
+            criterion,
+            evidence,
+            shots,
+            rubric_description=rubric_description,
+            include_explorer_report=self.include_explorer_report,
+        )
+
+        if samples == 1:
+            return await self._grade_once(criterion, evidence, shots, payload)
+
+        verdicts: list[CriterionVerdict] = []
+        resolved = self.model
+        for _ in range(samples):
+            verdict, resolved = await self._grade_once(
+                criterion, evidence, shots, payload
+            )
+            verdicts.append(verdict)
+            if majority_decided([_verdict_score(v) for v in verdicts], samples):
+                break
+        return aggregate_verdicts(verdicts), resolved
+
+
+async def rejudge_run(
+    run_dir: Path,
+    rubric: Rubric,
+    judge: MultimodalJudge,
+    *,
+    params: dict[str, Any] | None = None,
+    judge_samples: int = 1,
+) -> CuaReport:
+    """Re-grade saved SessionEvidence files under `run_dir` without re-running the explorer."""
+    evidences: list[SessionEvidence] = []
+    evidence_by_criterion: dict[str, SessionEvidence] = {}
+    for ev_file in sorted(run_dir.rglob("evidence.json")):
+        if "-failed" in str(ev_file):
+            continue
+        ev = SessionEvidence.model_validate_json(ev_file.read_text(encoding="utf-8"))
+        evidences.append(ev)
+        for cid in ev.criterion_ids:
+            evidence_by_criterion[cid] = ev
+
+    verdicts: list[CriterionVerdict] = []
+    judge_resolved: str | None = None
+    for session in rubric.sessions:
+        for criterion in session.criteria:
+            ev = evidence_by_criterion.get(criterion.id)
+            if ev is None:
+                verdicts.append(
+                    CriterionVerdict(
+                        criterion_id=criterion.id,
+                        status="error",
+                        failure_source="infra_error",
+                        weight=criterion.weight,
+                        reason=f"Missing saved evidence.json for criterion {criterion.id!r} in {run_dir}",
+                    )
+                )
+                continue
+            verdict, resolved = await judge.grade_criterion(
+                criterion,
+                ev,
+                rubric_description=session.description,
+                samples=judge_samples,
+            )
+            judge_resolved = resolved
+            verdicts.append(verdict)
+
+    rubric_sha = hashlib.sha256(rubric.model_dump_json().encode("utf-8")).hexdigest()[
+        :12
+    ]
+    return CuaReport(
+        backend="rejudge",
+        explorer_model="saved",
+        judge_model=judge.model,
+        judge_model_resolved=judge_resolved,
+        provenance={
+            "rubric_sha256": rubric_sha,
+            "judge_prompt_sha256": judge.system_prompt_sha256,
+            "judge_schema_sha256": judge.schema_sha256,
+            "include_explorer_report": str(judge.include_explorer_report).lower(),
+            "judge_samples": str(judge_samples),
+        },
+        params=params or {},
+        verdicts=verdicts,
+        sessions=evidences,
+    )

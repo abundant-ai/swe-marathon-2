@@ -1,0 +1,193 @@
+"""Shared ComputerSession protocol, zoom cropping, and credential-scrubbed bash execution."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+from PIL import Image
+from pydantic_ai.computer_use import ComputerToolAction, Region
+
+_SECRET_ENV_RE = re.compile(
+    r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|LOGFIRE", re.IGNORECASE
+)
+_SAFE_LABEL_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+_MAX_BASH_OUTPUT_BYTES = 10_000
+
+
+class SessionDeadError(RuntimeError):
+    """Raised when the underlying browser or X11 display session has died."""
+
+
+@dataclass(slots=True)
+class BatchActionResult:
+    """Outcome of running one ordered batch of ComputerToolActions."""
+
+    summary: str
+    screenshot_png: bytes
+    screenshot_path: Path
+    performed: int
+    error: str | None = None
+    extra_images: list[tuple[str, bytes]] = field(default_factory=list)
+
+
+@runtime_checkable
+class ComputerSession(Protocol):
+    """Unified screen driver implemented by BrowserSession (web) and DesktopSession (X11)."""
+
+    @property
+    def size(self) -> tuple[int, int]: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def screenshot_paths(self) -> list[Path]: ...
+
+    @property
+    def named_shots(self) -> dict[str, list[Path]]: ...
+
+    async def screenshot(self, label: str = "screenshot") -> tuple[bytes, Path]: ...
+
+    async def save_named_shot(
+        self, criterion_id: str, label: str
+    ) -> tuple[bytes, Path]: ...
+
+    async def execute(self, actions: list[ComputerToolAction]) -> BatchActionResult: ...
+
+    def format_action_log(self, max_chars: int = 120_000) -> str: ...
+
+
+def sanitize_slug(text: str) -> str:
+    slug = _SAFE_LABEL_RE.sub("_", text.strip().lower()).strip("_")
+    return slug or "shot"
+
+
+def crop_zoom(
+    png_bytes: bytes,
+    region: Region,
+    fit_size: tuple[int, int],
+) -> bytes:
+    """Crop `region` from `png_bytes` and scale proportionally to fit within `fit_size`."""
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        w, h = img.size
+        left = max(0, min(region.left, w - 1))
+        top = max(0, min(region.top, h - 1))
+        right = max(left + 1, min(region.right, w))
+        bottom = max(top + 1, min(region.bottom, h))
+        cropped = img.crop((left, top, right, bottom))
+
+        cw, ch = cropped.size
+        fw, fh = fit_size
+        scale = min(fw / cw, fh / ch)
+        if scale > 1.0:
+            new_size = (max(1, round(cw * scale)), max(1, round(ch * scale)))
+            cropped = cropped.resize(new_size, Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        cropped.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+def clean_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of os.environ with API keys and tokens stripped."""
+    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
+    if extra:
+        env.update(extra)
+    return env
+
+
+@dataclass
+class BashPolicy:
+    """Guardrails for the opt-in explorer bash tool."""
+
+    enabled: bool = False
+    cwd: str | None = None
+    default_timeout_s: float = 30.0
+    extra_env: dict[str, str] = field(default_factory=dict)
+    blocked_patterns: list[tuple[str, str]] = field(default_factory=list)
+    validator: Callable[[str, str | None], str | None] | None = None
+
+    def check(self, command: str, cwd: str | None = None) -> str | None:
+        if not self.enabled:
+            return "bash tool is disabled for this task"
+        for pattern, message in self.blocked_patterns:
+            if re.search(pattern, command):
+                return message
+        if self.validator is not None:
+            return self.validator(command, cwd)
+        return None
+
+
+@dataclass(slots=True)
+class BashResult:
+    stdout: str
+    stderr: str
+    return_code: int
+    refused: bool = False
+    truncated: bool = False
+
+    def format_observation(self) -> str:
+        if self.refused:
+            return f"bash refused (exit_code={self.return_code}): {self.stderr.strip()}"
+        parts = [
+            f"bash exit_code={self.return_code}",
+            "--- stdout ---",
+            self.stdout.rstrip() or "(empty)",
+            "--- stderr ---",
+            self.stderr.rstrip() or "(empty)",
+        ]
+        if self.truncated:
+            parts.append("[output truncated]")
+        return "\n".join(parts)
+
+
+async def run_guarded_bash(
+    command: str,
+    policy: BashPolicy,
+    *,
+    timeout_s: float | None = None,
+    cwd: str | None = None,
+) -> BashResult:
+    """Run a shell command under `policy` with scrubbed credentials and bounded output."""
+    effective_cwd = cwd or policy.cwd
+    refusal = policy.check(command, effective_cwd)
+    if refusal is not None:
+        return BashResult(stdout="", stderr=refusal, return_code=126, refused=True)
+
+    proc = await asyncio.create_subprocess_shell(
+        command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=effective_cwd,
+        env=clean_subprocess_env(policy.extra_env),
+    )
+    limit = timeout_s if timeout_s is not None else policy.default_timeout_s
+    try:
+        raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=limit)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return BashResult(
+            stdout="",
+            stderr=f"Command timed out after {limit:.1f}s",
+            return_code=124,
+        )
+
+    truncated = (
+        len(raw_out) > _MAX_BASH_OUTPUT_BYTES or len(raw_err) > _MAX_BASH_OUTPUT_BYTES
+    )
+    stdout = raw_out[:_MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    stderr = raw_err[:_MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    return BashResult(
+        stdout=stdout,
+        stderr=stderr,
+        return_code=proc.returncode if proc.returncode is not None else -1,
+        truncated=truncated,
+    )
