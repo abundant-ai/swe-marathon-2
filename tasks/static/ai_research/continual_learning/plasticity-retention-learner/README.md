@@ -67,9 +67,22 @@ without stored data.
 | 21 | codex, trial 96: encoder frozen after warm-up, generated feature replay | 0.380 | 63 min | No, frozen encoder |
 | 23 | `solution/`: trial 96's learner with an encoder that keeps training | 0.372 | n/a | Reference of version 23 |
 
-**Open.** Agent runs on versions 22 and 23 are in progress; whether agents
-spend the six hours and whether the extra time buys score is not yet
-measured. `harbor check` and the task rating have not been run.
+**Agent runs under the six-hour rule.**
+
+| Version | Agent, trial | Agent time | Outcome | P | R | Stream mean |
+| --- | --- | --- | --- | --- | --- | --- |
+| 22 | codex, 100 | 5 h 59 min | blocked: feature extractor built from a formula and never trained | 0.722 | 0.143 | 0.321 with the review set aside |
+| 23 | codex, 103 | 5 h 35 min | passed every check | 0.665 | 0.133 | 0.298 |
+| 23 | codex, 108 | 5 h 59 min | passed every check | 0.764 | 0.129 | 0.314 |
+| 23 | deepseek, 107 | 5 h 03 min | blocked: archive of per-task decoder copies in the package | 0.864 | 0.008 | 0.078 with the review set aside |
+
+Before the rule the same codex agent stopped at 39 minutes (0.609, version
+20) and 63 minutes (0.380, version 21). On version 23, three runs from two
+agents each worked five to six hours and none reached the reference
+(0.372), which stays the best validated learner.
+
+**Open.** `harbor check` and the task rating have not been run (the tool is
+not installed here).
 
 ## Author decisions
 
@@ -3377,3 +3390,27 @@ Version 21, in progress: constrain the part that gains most.
 - Second codex run on version 23 (trial 108): agent phase 04:04:57 to
   10:04:27 UTC, 21,570 seconds (5 h 59 min of 6 hours). Measurement began
   at 10:04:31 and was still running at 12:55 UTC.
+
+### 2026-12-07 (ninety-ninth entry)
+
+- Second codex run on version 23 (trial 108) was scored at 13:57 UTC:
+  reward 0.314. Streams 0.316 / 0.315 / 0.311; performance 0.771 / 0.755 /
+  0.767, retention 0.130 / 0.132 / 0.126. Every check passed; the review
+  read the package once and listed the network, a teacher copy and the
+  optimizer, nothing blocking. Agent time 5 h 59 min.
+- Its method: one convolutional classifier, all of it trained at a constant
+  step size, distilled from a copy taken at each change of labels, with
+  rehearsal images drawn from a class-conditional flow model trained
+  alongside (`denoiser.py`). 558 files in its experiments folder; the
+  progress log opens with the start time and its last entry is at 5:59:15.
+  Its report says the learner "does not solve long-run forgetting".
+- Scoring took 3 h 53 min because the learner needs about 4,000 seconds
+  per stream on the measuring machine (its own runs: about 2,500). That is
+  above the stated 3,600 seconds and inside the enforced 5,400 (factor 1.5
+  for machine speed), so no stream was failed.
+- Version 23 now has three agent runs. Scores 0.298, 0.314 and 0.078
+  (the last with the review set aside); agent times 5 h 35, 5 h 59 and
+  5 h 03. None beats the reference (0.372), so the reference in
+  `solution/` stays and nothing is ported.
+- "Current design" gained a table of the agent runs under the six-hour
+  rule; the results page has the two new rows (version `1796651945-c530`).
