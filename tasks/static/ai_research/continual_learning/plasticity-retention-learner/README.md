@@ -3291,3 +3291,41 @@ Version 21, in progress: constrain the part that gains most.
 - So the six-hour learner (0.321) is worse than the same agent's 63-minute
   learner (0.380). The best validated learner under version 21 and 22
   rules stays trial 96; under version 23 rules it is the reference, 0.372.
+
+### 2026-12-07 (ninety-fifth entry)
+
+- Codex trial 103 on version 23 finished: every check passed, reward
+  0.298. Agent phase 20:29:24 to 02:04:38 UTC, 20,114 seconds, 5 h 35 min
+  of the 6 hours. Streams (plasticity / retention / score / learner
+  seconds): 0.666 / 0.135 / 0.300 / 1638; 0.670 / 0.133 / 0.299 / 1643;
+  0.660 / 0.131 / 0.294 / 1617. The source review blocked nothing in one
+  reading: stem, middle, deep, projection and head weights, a teacher
+  copy, a weight average, a copy of the initial weights, a per-weight
+  importance, and generator networks with a teacher. No stream failed the
+  saved-weights comparison.
+- How it used the time: `PROGRESS.md` opens with the start time and has
+  timed entries from +00:00:10 to +05:35:00, 76 kB; the experiments
+  folder holds 211 result files. It built a learner whose whole network
+  trains at fixed positive rates, held by distillation from a teacher
+  copied at each new label, with a conditional VAE over features trained
+  jointly and replayed from its previous decoder; it also tried flow
+  replay, teacher inversion, a proximal penalty, richer pooling and a
+  dual-rate branch. Its report says that neither the fresh-network
+  acquisition level nor the retention level it was told about was
+  reached.
+- Against the goal:
+  - Effort: 5 h 35 min and 211 runs, against 39 minutes (version 20) and
+    63 minutes (version 21) for the same agent.
+  - Difficulty: 0.298, below the reference (0.372), and half of joint
+    training (about 0.6). The fall from 0.609 (version 20) to 0.380
+    (version 21) to 0.298 (version 23) follows the three constraints, each
+    of which removed a way of not solving the problem: statistics kept
+    beside the network, then a network that does not learn.
+  - Source of the difficulty: the agent's learner is slower per stream
+    because its encoder trains (about 1,630 learner seconds), and it loses
+    to the reference on retention (0.133 against 0.191) and on plasticity
+    (0.665 against 0.725). Nothing in the task adds work beyond training
+    and measuring a learner on the stream.
+- Best validated learner under version 23 rules stays the reference in
+  `solution/` (0.372); trial 103 does not replace it.
+- Results page updated.
