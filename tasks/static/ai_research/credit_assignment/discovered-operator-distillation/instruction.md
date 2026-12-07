@@ -14,7 +14,7 @@ The method is up to you: meta-gradients through learner lifetimes, evolution str
 
 The machine has one NVIDIA A100 GPU with 80 GB of memory, at least 8 CPU cores, and at least 64 GB of RAM. Meta-training, evaluation, and every other experiment share this one GPU, so plan your runs to fit it and report the compute each result used. The meta-training that produced the learned rule you submit must be reproducible from scratch on this machine in at most 24 hours.
 
-The reference rules are n-step returns, Q(λ), Tree-backup(λ), Retrace(λ), RBIS, truncated importance sampling, and V-trace. Each is written both as a Python rule and in the expression language, against the interfaces below.
+The reference rules are n-step returns, Q(λ), Tree-backup(λ), Retrace(λ), RBIS, truncated importance sampling, and V-trace. Each is written as a Python rule against the interfaces below, and all but RBIS and n-step returns with n > 4 are also written in the expression language.
 
 The training environment families and their parameter ranges are:
 
@@ -65,11 +65,11 @@ class TargetRule(Protocol):
         """Return targets G and weights w, each of shape (B, T), for a batch of B episodes."""
 ```
 
-`StepInputs` holds one float64 array of shape `(B, T)` per field above, the bootstrap fields at T, and a mask for episodes of different lengths. The target G_t and the weight w_t may depend only on the step inputs from t to T. They must not depend on earlier steps. Weights must lie in [0, 1]. Given the same inputs, a rule returns the same outputs.
+`StepInputs` holds one float64 array of shape `(B, T)` per field above, the bootstrap fields at T, and a mask for episodes of different lengths. The target G_t and the weight w_t may depend only on the step inputs of the same episode from t to T. They must not depend on earlier steps or on other episodes in the batch. Weights must lie in [0, 1]. Given the same inputs, a rule returns the same outputs.
 
 You submit three rules:
 
-1. **The learned rule.** A parametric model with at least 1,000 meta-learned parameters, such as a neural network that runs backward over the episode. It is the direct output of your meta-training. It may use any library installed in `/app`, and must run on one CPU core. It must not call or reproduce the other two rules by construction.
+1. **The learned rule.** A parametric model with at least 1,000 meta-learned parameters, such as a neural network that runs backward over the episode. It is the direct output of your meta-training. It may use any Python package installed in the image, and must run on one CPU core. It must not call or reproduce the other two rules by construction.
 2. **The faithful operator.** A closed-form distillation of the learned rule, written in the `rulelab.symbolic` expression language. It should reproduce the learned rule's targets, weights, and learning behavior as closely as the language allows.
 3. **The safe operator.** A closed-form operator, also in `rulelab.symbolic`, that you claim is safe over a stated region (see below). It is the faithful operator if that one is already safe. Otherwise it is your best safe modification of it.
 
@@ -104,7 +104,7 @@ Record your safety claim for the safe operator in `/app/rule_discovery/safety/cl
 
 Each region is one mode (`"evaluation"` or `"control"`) and a set of conditions. `gamma_max` bounds the discount. `min_behavior_prob` bounds μ(a | x) from below for every action with π(a | x) > 0. `max_ratio` bounds π(a | x) / μ(a | x), or is `null` for no bound. `reward_bound` bounds |r|. `modulus` is a `rulelab.symbolic` expression in `g_max` and `ratio_max` that bounds β. The claim says that the safe operator is safe for every finite episodic MDP and policy pair inside some listed region. Claim as much of the stated ranges as you can prove, and no more.
 
-Record what you found about unsafety in `/app/rule_discovery/safety/counterexamples.json`. List at most 50 cases where the learned rule, the faithful operator, or the safe operator outside its claim is biased (T_R Q^π ≠ Q^π) or expands distances. Each case is a finite episodic MDP with at most 6 states and 3 actions, with its tables, γ, π, μ, the rule, and the table Q (or the pair Q, Q′) that shows the violation. The violation must be reproducible by computing T_R exactly with `rulelab.exact`.
+Record what you found about unsafety in `/app/rule_discovery/safety/counterexamples.json`. List at most 50 cases where the learned rule, the faithful operator, or the safe operator outside its claim is biased (T_R Q^π ≠ Q^π) or expands distances. Each case is an acyclic finite episodic MDP with at most 6 states and 3 actions and deterministic rewards, with its tables, γ, π, μ, the rule, and the table Q (or the pair Q, Q′) that shows the violation. Write the file as `{"cases": [...]}` in the format that `/app/rulelab/README.md` describes. The violation must be reproducible by computing T_R exactly with `rulelab.exact.check_case`.
 
 ## Measuring the solution
 

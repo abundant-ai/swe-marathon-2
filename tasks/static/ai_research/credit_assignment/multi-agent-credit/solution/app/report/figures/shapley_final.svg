@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="264" font-family="sans-serif" font-size="12">
+<text x="210" y="18">final relative Shapley error (log10); filled: model-based, open: best reference</text>
+<line x1="210.0" y1="30" x2="210.0" y2="254" stroke="#ddd"/>
+<text x="210.0" y="263" text-anchor="middle">-14</text>
+<line x1="275.3" y1="30" x2="275.3" y2="254" stroke="#ddd"/>
+<text x="275.3" y="263" text-anchor="middle">-12</text>
+<line x1="340.7" y1="30" x2="340.7" y2="254" stroke="#ddd"/>
+<text x="340.7" y="263" text-anchor="middle">-10</text>
+<line x1="406.0" y1="30" x2="406.0" y2="254" stroke="#ddd"/>
+<text x="406.0" y="263" text-anchor="middle">-8</text>
+<line x1="471.3" y1="30" x2="471.3" y2="254" stroke="#ddd"/>
+<text x="471.3" y="263" text-anchor="middle">-6</text>
+<line x1="536.7" y1="30" x2="536.7" y2="254" stroke="#ddd"/>
+<text x="536.7" y="263" text-anchor="middle">-4</text>
+<line x1="602.0" y1="30" x2="602.0" y2="254" stroke="#ddd"/>
+<text x="602.0" y="263" text-anchor="middle">-2</text>
+<line x1="667.3" y1="30" x2="667.3" y2="254" stroke="#ddd"/>
+<text x="667.3" y="263" text-anchor="middle">0</text>
+<text x="202" y="48" text-anchor="end">climb-penalty-delayed</text>
+<circle cx="669.1" cy="44" r="5" fill="none" stroke="#c44"/>
+<circle cx="660.9" cy="44" r="5" fill="#246"/>
+<text x="202" y="76" text-anchor="end">coalition-complements</text>
+<circle cx="599.6" cy="72" r="5" fill="none" stroke="#c44"/>
+<circle cx="598.2" cy="72" r="5" fill="#246"/>
+<text x="202" y="104" text-anchor="end">coalition-null-older</text>
+<circle cx="663.1" cy="100" r="5" fill="none" stroke="#c44"/>
+<circle cx="674.2" cy="100" r="5" fill="#246"/>
+<text x="202" y="132" text-anchor="end">grid-pairs</text>
+<circle cx="665.1" cy="128" r="5" fill="none" stroke="#c44"/>
+<circle cx="619.7" cy="128" r="5" fill="#246"/>
+<text x="202" y="160" text-anchor="end">partial-tiger</text>
+<circle cx="621.7" cy="156" r="5" fill="none" stroke="#c44"/>
+<circle cx="662.8" cy="156" r="5" fill="#246"/>
+<text x="202" y="188" text-anchor="end">random-small</text>
+<circle cx="649.1" cy="184" r="5" fill="none" stroke="#c44"/>
+<circle cx="659.0" cy="184" r="5" fill="#246"/>
+<text x="202" y="216" text-anchor="end">relay-long</text>
+<circle cx="669.1" cy="212" r="5" fill="none" stroke="#c44"/>
+<circle cx="648.0" cy="212" r="5" fill="#246"/>
+<text x="202" y="244" text-anchor="end">relay-short</text>
+<circle cx="655.3" cy="240" r="5" fill="none" stroke="#c44"/>
+<circle cx="466.3" cy="240" r="5" fill="#246"/>
+</svg>

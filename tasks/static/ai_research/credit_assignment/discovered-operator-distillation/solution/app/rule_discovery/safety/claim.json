@@ -1,0 +1,12 @@
+{
+  "regions": [
+    {
+      "mode": "evaluation",
+      "gamma_max": 0.999,
+      "min_behavior_prob": 0.0,
+      "max_ratio": null,
+      "reward_bound": 10.0,
+      "modulus": "g_max"
+    }
+  ]
+}

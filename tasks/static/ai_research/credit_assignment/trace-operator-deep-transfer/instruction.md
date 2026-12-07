@@ -58,7 +58,7 @@ AuxState = Any  # any JAX pytree
 
 class Operator(NamedTuple):
     init: Callable[[jax.Array], AuxState]
-    """Create the auxiliary state from a PRNG key."""
+    """Create the auxiliary state from a PRNG key (a legacy uint32[2] key, as from `jax.random.PRNGKey`)."""
 
     observe: Callable[[AuxState, Batch, jax.Array], AuxState]
     """Return the updated auxiliary state after one replay batch."""
@@ -78,7 +78,7 @@ def make_operator(spec: EnvSpec) -> Operator:
 | Field | Shape | Meaning |
 | --- | --- | --- |
 | `observations` | `(B, T+1, *obs_shape)` | Observation of x_t: a one-hot state in `tabular`, a binary grid in `deep` |
-| `features` | `(B, T+1, feature_dim)` | In `deep`, the target network's last hidden layer for x_t. In `tabular`, the one-hot state. |
+| `features` | `(B, T+1, feature_dim)` | In `deep`, the target network's penultimate-layer activations for x_t. In `tabular`, the one-hot state. |
 | `q_values` | `(B, T+1, A)` | Bootstrap values Q(x_t, ·): the current table in `tabular`, the target network in `deep` |
 | `target_probs` | `(B, T+1, A)` | π(· \| x_t). In control, greedy with respect to the current Q-function. |
 | `behavior_probs` | `(B, T+1, A)` | μ(· \| x_t), the policy that generated the actions, recorded when the action was taken |

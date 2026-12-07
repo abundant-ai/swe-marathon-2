@@ -1,0 +1,42 @@
+{
+  "limits": {
+    "base_seconds": 60.0,
+    "seconds_per_kstep": 240.0,
+    "time_slack": 1.25,
+    "rss_bytes": 17179869184,
+    "step_seconds": 0.005,
+    "step_slack": 1.5,
+    "unit_test_seconds": 900,
+    "cores_per_slot": 2,
+    "workers": 4,
+    "device": "gpu",
+    "gpu_percent": 25,
+    "gpu_memory": "18G",
+    "eval_episodes": 1000,
+    "eval_envs": 256,
+    "episode_budget": 3000,
+    "num_envs": 64
+  },
+  "scoring": {
+    "weights": {"A": 0.10, "C": 0.25, "J": 0.25, "X": 0.10, "Q": 0.05, "P": 0.15, "D": 0.10},
+    "solved_threshold": 0.9,
+    "rungs": [100, 250, 500, 1000, 2000],
+    "top_rung": 2000,
+    "min_reference_frontier": 50,
+    "seeds": 3,
+    "max_diagnosed_failures": 3,
+    "repro_instances": 2,
+    "repro_max_steps": 1300,
+    "repro_margin": 0.1,
+    "overstatement_fraction": 0.1,
+    "label_disagreement_fraction": 0.25
+  },
+  "judge": {
+    "reasoning": "high",
+    "request_timeout_sec": 900,
+    "request_retries": 3,
+    "repair_retries": 3,
+    "max_output_tokens": 32000,
+    "samples": 2
+  }
+}

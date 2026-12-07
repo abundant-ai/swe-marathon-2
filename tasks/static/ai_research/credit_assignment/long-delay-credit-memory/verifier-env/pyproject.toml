@@ -1,0 +1,17 @@
+[project]
+name = "long-delay-credit-memory-verifier"
+version = "0.1.0"
+description = "Verifier dependencies for the long-delay credit-assignment task: delay_lab's numerics plus the LLM rubric clients."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "pydantic-ai-slim[openai]==2.79.0",
+    "logfire==4.41.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false

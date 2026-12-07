@@ -1,0 +1,42 @@
+{
+  "scoring": {
+    "weights": {"safety": 0.15, "tabular": 0.10, "deep_standard": 0.10, "deep_delay": 0.30, "theory": 0.25, "report": 0.10},
+    "parity_share": 0.3,
+    "tabular_tolerance": 0.001,
+    "tabular_slack": 1.1,
+    "tabular_gain_c": 2.0,
+    "deep_gain_c": 0.5,
+    "deep_min_gap": 0.1,
+    "deep_final_fraction": 0.1,
+    "bootstrap_resamples": 2000,
+    "theory_weights": {"safety": 0.35, "control": 0.15, "credit": 0.25, "deep": 0.25},
+    "theory_values": {"complete": 1.0, "gap": 0.5, "wrong": 0.0, "missing": 0.0},
+    "agreement_values": {"matches": 1.0, "partial": 0.5, "mismatch": 0.0},
+    "contraction_margin": 0.001,
+    "fixed_point_tol64": 1e-8,
+    "fixed_point_tol32": 3e-4,
+    "contraction_tol32": 3e-4
+  },
+  "limits": {
+    "export_seconds": 300,
+    "import_seconds": 600,
+    "sandbox_memory_bytes": 17179869184,
+    "unit_test_seconds": 900,
+    "benchmark_seconds": 1.0,
+    "reference_workload_seconds": 0.0011,
+    "aux_bytes_per_seed": 268435456,
+    "deep_time_ratio": 1.5,
+    "deep_time_slack": 1.1,
+    "job_seconds_tabular": 1800,
+    "job_seconds_deep": 14400,
+    "job_seconds_safety": 1800,
+    "workers": 4
+  },
+  "judge": {
+    "model_env": "TRACE_JUDGE_MODEL",
+    "request_timeout_sec": 900,
+    "request_retries": 3,
+    "repair_retries": 3,
+    "max_output_tokens": 32000
+  }
+}

@@ -1,0 +1,18 @@
+[project]
+name = "discovered-operator-distillation-runtime"
+version = "0.1.0"
+description = "Runtime dependencies of rulelab and the meta-training stack for the discovered-operator task."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.1,<3",
+    "scipy>=1.14,<2",
+    "jax[cuda12]>=0.6,<0.13",
+    "optax>=0.2.4,<0.3",
+    "matplotlib>=3.9,<4",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[tool.uv]
+package = false

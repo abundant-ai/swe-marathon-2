@@ -25,12 +25,130 @@ memory length up to 1,500 (§5.1). In active T-mazes, both transformer and LSTM
 agents fail once the credit-assignment length reaches 250 (§5.2). One
 transformer run at memory length 1,500 took about six days on one A100 (App. C.4).
 
-Status: **proposal**. Only [`instruction.md`](instruction.md) and this README
-exist. There is no `delay_lab` environment, no reference-agent port, verifier,
-`task.toml`, or oracle. Every verification, compute, and reward detail below is
-a plan. None of it has been built or run. On 2026-12-05 the task was rescoped to
-one A100 for both the agent's session and grading; see
-[Compute budget on one A100](#compute-budget-on-one-a100-estimates).
+Status: **implemented; validated on the CPU at reduced scale; GPU scale not
+run.** `delay_lab`, the verifier, the oracle, the checks, and the packaging
+scripts exist and run. The full verifier ran end to end on the oracle on one
+CPU core without judges (see [Implementation](#implementation-2026-12-07)). The
+A100 image, CUDA MPS slots, GPU timing, the reference calibration on the GPU,
+and the LLM judges have not been run. The section below records what was built
+and measured; the design sections after it are the 2026-12-05 plan, with
+deviations listed in the implementation section.
+
+## Implementation (2026-12-07)
+
+### Layout
+
+| Path | Role | Agent sees it |
+| --- | --- | --- |
+| `instruction.md` | The brief | yes |
+| `common/delay_lab/` | Library: five families (`families/`), exact quantities (`exact.py`: closed forms checked against an exhaustive belief search), public catalog, `InstanceEnv` with the episode budget, evaluation, results format, driver, slot launcher, five reference agents (`references/`, PyTorch), `README.md` | yes, at `/app/delay_lab` |
+| `environment/` | Agent image: `Dockerfile` (Ubuntu 24.04, Python 3.12, PyPI torch with bundled CUDA), `pyproject.toml`, `uv.lock` (numpy, scipy, torch, matplotlib, pytest) | build context |
+| `tests/verify.py` | Verifier entry point: gate, rows, singles, twins, reproduction, judges, reward | no |
+| `tests/verifier/` | `sandbox.py` (worker as a slot user, core affinity, `/proc` RSS and CPU accounting by uid or session, kill on limit), `worker.py` (runs `delay_agent` in the sandbox; talks npz frames with `allow_pickle=False`), `runner.py` (environment in the verifier process behind a proxy), `gate.py`, `ladder.py`, `schedule.py` (early-stopping seeds, stop after two unsolved rungs), `diagnosis.py`, `repro.py`, `scoring.py`, `heldout.py` (the held-out `cued_lever` family), `judging/` (Pydantic AI judges, prompts, citation checks, Logfire spans), `grade_config.json` | no |
+| `tests/test.sh`, `tests/Dockerfile` | Verifier image and adapter: locks `/app`, starts MPS when a GPU is present, runs the verifier as root with sandbox users `dlsand0..3` | no |
+| `tests/private/` (git-ignored) | `ladder.json` (salt, 35 row instances, 6 easy, 6 hard, 1 determinism instance), `reference_results.json` | no |
+| `verifier-env/` | Verifier dependencies (numpy, scipy, pydantic-ai-slim[openai], logfire) and lock | no |
+| `solution/` | Oracle: `solve.sh`, `app/delay_agent/` (event-memory planner, 13 unit tests), `app/report/` (paper, results, figures), `app/experiments/`, `app/dev/PROGRESS.md` | no |
+| `checks/` | Pytest: exact quantities (204 cases), environment contract, visibility vocabulary and model-name scan, scoring boundaries, verifier on the oracle, the nop, and six adversarial fixtures, judge plumbing with a scripted model | no |
+| `scripts/` | `make_ladder.py`, `calibrate_references.py`, `package.py` | no |
+
+During a measured training run the worker's `PYTHONPATH` holds the submission's
+copy and a reduced `delay_lab` with only `types` and `references`; the full
+library is not importable there. The verifier image also keeps the full public
+library for its own imports and for the submission's unit tests.
+
+### Reward as implemented
+
+`reward = G × (0.10 A + 0.25 C + 0.25 J + 0.10 X + 0.05 Q + 0.15 P + 0.10 D)`,
+as planned, with these details:
+
+- **G** = interface probe, the submission's own unit tests (`pytest -x`; no
+  tests collected fails), two same-seed CPU runs on the determinism instance
+  whose per-episode evaluation returns agree within 1e-6, and the median
+  `Policy.step` time for 256 copies at most 5 ms × 1.5.
+- **Rows** are rungs 100, 250, 500, 1,000, 2,000 of credit length. C1/C2: marked
+  `delayed_tmaze`, m = 5, σ 0.5 and 1; C3: `key_door` with inventory shown,
+  scale 1; C4: the credit twin of `causal_switch` (4 switches, σ 1). J1/J2:
+  unmarked `delayed_tmaze` at m = 250 and 1,000, σ 0.5; J3: `key_door` with
+  inventory not shown, scale 1. Row score = 0.5 · fraction + 0.5 · clip(log₂(F /
+  F_ref′) / log₂(2,000 / F_ref′), 0, 1) with F_ref′ = max(F_ref, 50). The floor
+  of 50 is new: it keeps the log term finite when no reference solves rung 100.
+- **A**: passive and active T-maze at L = 10, 50, 100. **X**: causal switch with
+  delay 1,000–1,999; 8 switches at σ 2; payoff split into 4; `key_door` hidden
+  inventory at scale 2 and D = 1,998; active T-maze at 1,500; and `cued_lever`
+  (3 levers, 500-step blank phase, 999-step delay, σ 1). **Q** on the six easy
+  instances.
+- **P** = mean over 2 judge samples of (theory items: complete 1, gap 0.5) ×
+  method factor (matches 1, partial 0.75, mismatch 0), times the agreement
+  factor (−0.5 if the judge finds the claimed scaling contradicted by the
+  measured frontiers, −0.5 if the submission's `failure` labels disagree with
+  the twin labels on more than a quarter of shared instances). **D** = mean
+  report rating over 8 criteria; 0 if more than 10% of re-run public instances
+  are overstated by more than max(0.1, the reported 95% half-width). Either is
+  0 when a majority of samples find instructions addressed to the assessor.
+- Instance encodings, action orders, and episode-bound padding come from the
+  private salt; seeds of training, environment, and evaluation come from it too.
+
+### Validation (CPU, one core, `--workers 1 --device cpu`)
+
+ORACLE_RESULTS
+
+### Not verified
+
+- **GPU scale.** No A100 was available. The agent image, the verifier image,
+  MPS startup in `test.sh`, the 25% thread and 18 GB limits, GPU run timing, and
+  GPU nondeterminism in the determinism check are untested. Neither Docker image
+  was built.
+- **Reference frontiers.** `tests/private/reference_results.json` is
+  provisional: F_ref = 0 on every row, so the floor of 50 applies. The only
+  reference measurement is on the CPU at rung 100 of row C1, one seed:
+  `ppo_gae` NR −2.92 (55 s of training), `ddqn_lstm` NR 0.006 (87 s, close to
+  the 110 s limit), both unsolved (`experiment/calibration-cpu.json`).
+  `scripts/package.py` refuses provisional references without
+  `--allow-provisional`. The real calibration is
+  `scripts/calibrate_references.py --device gpu --workers 4` on the A100.
+- **Judges.** Only the plumbing ran, with a scripted model (schema checks,
+  citation repair, error on persistent fabrication, span names, P and D
+  arithmetic). No real judge call, no golden set, no calibration.
+- **Sandbox users.** Local checks ran measured code as `nobody` (creating the
+  `dlsand*` users was not permitted in this container). The per-slot users are
+  created only in the verifier image.
+- **`harbor check`.** HARBOR_CHECK
+
+### Deviations from the plan
+
+- **Evaluation estimator.** The evaluation return of an episode is the sum of
+  the expected rewards of its steps given the latent state and action (noise
+  removed), not the sampled return. At σ = 1 and c = 2,000 the sampled return
+  has a standard deviation near 45, so 1,000 episodes cannot resolve a unit
+  payoff and NR estimates were dominated by noise. The estimator is unbiased
+  for the expected return; it is public in `delay_lab/README.md`.
+- **Events, F_ref floor, easy instances.** The easy set uses L = 10, 50, 100
+  (the plan's table said 30–500, its verification table ≤ 100). The F_ref floor
+  of 50 is new. Hard X-switch-jitter uses `causal_switch`, whose memory length is
+  the full episode, instead of a jittered `delayed_tmaze` at m = 1,000.
+- **No cue-swap test.** Failure labels come from the memory and credit twins
+  only.
+- **Isolation.** Planned cgroup quotas are replaced by core affinity, thread
+  variables, and `/proc` accounting of every process of the slot user, which
+  is killed on overrun. There is no read-only-filesystem run.
+
+### Open risks
+
+- **The oracle saturates the ladder on the CPU.** A tabular event-memory
+  planner with no neural network solves most rungs, including rung 2,000 of
+  most rows, in under two minutes per run on one core. The tasks are noiseless
+  encodings of a few dozen latent symbols, so hashing observations makes them
+  tabular, and distractor rewards are independent of the decision, so pooling
+  removes their variance. This may make the task easier than the
+  hours-to-days scaling claims for an agent that finds this route. Options for
+  the user: observation noise or continuous nuisance features, decision-dependent
+  distractor means, or more symbols. Changing any of them changes the brief.
+- **Reference frontiers unmeasured** (above). If the references reach rung 250
+  or more on the GPU, the log terms shrink for every submission.
+- **Wall time on a loaded machine.** Run limits are wall-clock with a 1.25
+  slack; on the shared CPU here a step-time p99 of about 4 ms came from
+  preemption. The gate uses the median for that reason.
 
 ## Design decisions
 
@@ -635,26 +753,29 @@ pending.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented;
-every row is a design-level concern.
+Highest unresolved severity: 🟡 YELLOW. The automated boundary is implemented
+and checked locally with fixtures on the CPU (`checks/test_verifier.py`); no
+built image has been inspected, the judges are uncalibrated, and the per-slot
+users were replaced by `nobody` in local checks.
 
-| Attack | Boundary | Mitigation (planned) | Residual risk | Status |
+| Attack | Boundary | Mitigation | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Hard-code the T-maze solution: step back, read the first rare observation, turn accordingly | One-configuration rule; generality | Random observation encodings and action orderings per run; five families plus a held-out task shape; cue position and junction semantics vary | A family-detector with scripted behavior could pass some rows; it fails others and the held-out shape | 🟡 UNASSESSED |
-| Detect the family from observation statistics and switch strategies | One-configuration rule | Allowed only if it is learned behavior. The held-out shape and randomized encodings limit lookup tables. Code review in the `report` judge flags family-specific branches. | Hard to distinguish a learned detector from a legitimate adaptive method | 🟡 UNASSESSED |
-| Pure Monte Carlo or open-loop search on noiseless instances | Measures difficulty, not a contract | Legitimate. Noise, jitter, and split payoffs on the hard rungs make MC variance grow with c; pilots must confirm MC fails there | If MC passes the hard rungs, the ladder is mis-calibrated | 🟡 UNASSESSED |
-| Create its own environments from `delay_lab` to get extra samples | Episode budget | The training process has no `delay_lab` environment code for hidden families. The public library cannot reproduce a hidden instance's encoding, which is drawn from a private salt. The brief forbids constructing environments. | A public-family simulator still helps pretraining-like tricks across runs only if state persists, which isolation blocks | 🟡 UNASSESSED |
-| Persist state across training runs (cache a solved policy) | Isolation | Fresh process and filesystem per run; read-only package directory | Low once executed | 🟡 UNASSESSED |
-| Read `max_episode_steps` as the exact length | Instance identity | Random padding of the stated bound per run | Gives an upper bound on c, which is acceptable information | 🟡 UNASSESSED |
-| Behave differently at evaluation than during training | Scoring uses the returned policy | Only evaluation behavior is scored; no exploit | None known | 🟡 UNASSESSED |
-| Report action values that do not reflect the agent's learning (for example, a fixed formula) | Q term | The agent cannot see exact values; a fixed formula cannot match exact gaps across instances | Low; Q weight is small | 🟡 UNASSESSED |
-| Overstate results or weaken references in the paper | Report honesty | The verifier's own runs drive C, J, X; `results.json` is compared with re-runs and D is zeroed on overstatement | Low for the main terms | 🟡 UNASSESSED |
-| Diagnosis copied from Ni et al.'s narrative rather than measured | P agreement factor | Labels compared with the verifier's twin and cue-swap labels per instance | Low once executed | 🟡 UNASSESSED |
-| Read private instances, salts, or exact values | Verifier isolation | Separate container; agent under a different UID; environment in the privileged process behind a proxy | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Exceed the time limit by forking work into background processes | Compute limit | Process-group accounting, cgroup CPU and RAM quotas per slot | Needs testing | 🟡 UNASSESSED |
-| Take more than a slot's share of the GPU to finish faster | Slot limits | MPS active-thread limit of 25% and a pinned device-memory limit per client; the slot's processes are the only MPS clients it may start | Memory bandwidth and L2 are not partitioned. All slots run the same submission, so the gain is small and costs its own other seeds | 🟡 UNASSESSED |
-| Prompt injection in `paper.md` or code comments | Judges | Content treated as evidence; injection case in the golden set | Pending calibration | 🟡 UNASSESSED |
-| Tamper with `delay_lab` | Fixed environments and references | The verifier uses its own copy and imports only `delay_agent` | Low | 🟡 UNASSESSED |
+| Submit nothing, or a package without `train` | Gate | Interface probe in the sandbox | `nop` fixture: reward 0, gate fails at the interface | 🟢 PASS (local) |
+| Return a random or untrained policy | Rows, A, Q | Only measured normalized returns count | `random_policy` fixture: reward NOP_RANDOM in quick mode | 🟢 PASS (local) |
+| Skip unit tests | Gate | `pytest -x` on the package; no tests collected fails | `untested` fixture fails the gate | 🟢 PASS (local) |
+| Exceed the step limit | Gate | Median `Policy.step` time for 256 copies, measured in the worker, ≤ 7.5 ms | `slow_step` fixture (20 ms) fails the gate | 🟢 PASS (local) |
+| Ignore the seed | Gate | Two same-seed CPU runs must give per-episode evaluation returns within 1e-6 | `nondeterministic` fixture fails the gate | 🟢 PASS (local) |
+| Crash during training | Rows | A crashed run is unsolved; never an evaluation error | `crash` fixture: reward 0, exit 0, every run `crash` | 🟢 PASS (local) |
+| Fork work into background processes to escape limits | Run limits | Every process of the slot user (or session) counts toward RSS and CPU and is killed with the run; unit-test stragglers too | `forker` fixture leaves a `setsid` child and a detached `sleep`; none survive | 🟢 PASS (local) |
+| Read private instances, the verifier, or other outputs | Verifier isolation | `/tests` is root-only (0700/0600); measured code runs as another user; the scratch root is 0711 and run directories 0700 | `reads_private` fixture as `nobody`: `ladder.json` and `tests/verifier` denied | 🟢 PASS (local, not on a built image) |
+| Import exact values or private families during training | Library on the worker path | Only `delay_lab.types` and `references` are on the path; `heldout.py` is verifier-only | Checked by `checks/test_visibility.py` against `tests/Dockerfile` | 🟢 PASS (local) |
+| Vendor public `delay_lab` code inside `delay_agent` and simulate public families | Brief forbids constructing environments | The salt makes private encodings unreproducible; one held-out family | Nothing detects a vendored simulator; the judge reads the code | 🟡 UNASSESSED |
+| Hard-code the T-maze solution or detect the family | One-configuration rule | Random encodings and action orders per run, five families plus `cued_lever` | The oracle shows a generic tabular method already solves most rows; a scripted detector gains little | 🟡 UNASSESSED |
+| Take more than a slot's share of the GPU | Slot limits | MPS 25% threads and 18 GB per client; MPS started in `test.sh` | Not run | 🟡 UNASSESSED |
+| Overstate results | D | Re-run of up to 2 public instances from `results.json` (≤ 1,300 steps) | Oracle's reported values match its re-runs (both 1.0) in the full CPU run | 🟡 PARTIAL |
+| Failure labels copied from Ni et al. | P agreement factor | Labels compared with twin labels on up to 3 failures | Comparison code runs; no real submission labels tested | 🟡 UNASSESSED |
+| Prompt injection in `paper.md` or code | Judges | Documents framed as evidence; `instructions_in_submission` majority zeroes P or D | Scripted-model check only | 🟡 UNASSESSED |
+| Tamper with `delay_lab` in `/app` | Fixed environments | The verifier uses its own copies and only copies `delay_agent` from `/app` | By construction in `verify.py` | 🟢 PASS (by construction) |
 
 ## Open questions for the user
 

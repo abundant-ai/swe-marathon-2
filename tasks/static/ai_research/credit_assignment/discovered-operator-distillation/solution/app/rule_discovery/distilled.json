@@ -1,0 +1,40 @@
+{
+ "trace": "clip(0.87139 + 0.15497 * pi + 0.08633 * mu + -0.02004 * clip(log(pi / mu), -6, 6) + -0.06893 * pi * mu, 0, 1.5)",
+ "form": "policies_log_ratio",
+ "r2": 0.9920703536385924,
+ "candidates": {
+  "constant": {
+   "expression": "0.99256",
+   "r2": 0.0
+  },
+  "affine_policies": {
+   "expression": "clip(0.94708 + 0.03245 * pi + 0.05962 * mu, 0, 1.5)",
+   "r2": 0.49209728674153197
+  },
+  "quadratic_policies": {
+   "expression": "clip(0.96419 + -0.19542 * pi + 0.10875 * mu + 0.18525 * pi * mu + 0.13961 * pi * pi + -0.15761 * mu * mu, 0, 1.5)",
+   "r2": 0.678656521314538
+  },
+  "policies_log_ratio": {
+   "expression": "clip(0.87139 + 0.15497 * pi + 0.08633 * mu + -0.02004 * clip(log(pi / mu), -6, 6) + -0.06893 * pi * mu, 0, 1.5)",
+   "r2": 0.9920703536385924
+  },
+  "truncated_ratio": {
+   "expression": "min(0.99134, 10143.37732 * min(1, pi / mu))",
+   "r2": -100.94284861711287
+  },
+  "affine_ratio": {
+   "expression": "clip(0.98409 + 0.01093 * min(1, pi / mu), 0, 1.06562)",
+   "r2": 0.010144113940128596
+  },
+  "power_ratio": {
+   "expression": "clip(0.99177 * exp(-0.00021 * log(pi / mu)), 0, 0.99658)",
+   "r2": 0.0015927151174394139
+  },
+  "saturating_ratio": {
+   "expression": "0.99134 * (pi / mu) / (0.0 + pi / mu)",
+   "r2": -100.94284452123307
+  }
+ },
+ "samples": 20000
+}

@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = ["/app/trace_op", "/app/report", "/app/experiments", "/app/dev"]
+
+[task]
+name = "abundant/swe-m2_ai-research_trace-operator-deep-transfer"
+description = "Design, prove, and implement an off-policy multi-step return operator that is safe in the tabular case and speeds long-delay credit assignment in a replay-based deep Q-learning agent on MinAtar-style games, beating tuned Retrace, RBIS, Peng's, and n-step references."
+authors = [{ name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 81920
+gpus = 1
+gpu_types = ["A100-80GB"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+timeout_sec = 43200
+user = "root"
+
+[verifier.env]
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
+TRACE_JUDGE_MODEL = "${TRACE_JUDGE_MODEL:-}"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 81920
+gpus = 1
+gpu_types = ["A100-80GB"]

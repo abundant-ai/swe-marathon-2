@@ -1,0 +1,46 @@
+schema_version = "1.4"
+artifacts = ["/app/team_credit", "/app/report", "/app/experiments", "/app/dev"]
+
+[task]
+name = "abundant/swe-m2_ai-research_multi-agent-credit"
+description = "Design, implement, and prove a cooperative multi-agent learner that assigns Shapley and counterfactual credit to each agent and time step under delayed shared rewards and decentralized off-policy data, measured against exact credit on held-out team games."
+authors = [{ name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 12
+memory_mb = 87040
+storage_mb = 102400
+gpus = 1
+gpu_types = ["A100-80GB"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+timeout_sec = 14400
+user = "root"
+
+[verifier.env]
+JUDGE_MODEL = "${JUDGE_MODEL:-}"
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 32768
+storage_mb = 40960
+gpus = 0

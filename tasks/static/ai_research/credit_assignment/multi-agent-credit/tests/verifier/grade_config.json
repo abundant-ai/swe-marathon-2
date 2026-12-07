@@ -1,0 +1,41 @@
+{
+  "limits": {
+    "rss_bytes": 4294967296,
+    "address_bytes": 17179869184,
+    "steps_per_second": 1600.0,
+    "slack": 1.25,
+    "grace_seconds": 20.0,
+    "benchmark_seconds": 10.0,
+    "credit_seconds": 2.0,
+    "query_seconds_per_row": 0.004,
+    "min_call_seconds": 30.0,
+    "unit_test_seconds": 900.0,
+    "workers": 6
+  },
+  "scoring": {
+    "weights": {
+      "consistency": 0.15,
+      "shapley": 0.20,
+      "counterfactual": 0.10,
+      "fidelity": 0.10,
+      "control": 0.10,
+      "theory": 0.25,
+      "report": 0.10
+    },
+    "tau": 0.0001,
+    "parity_factor": 1.1,
+    "doubling_scale": 3.0,
+    "error_cap": 10.0,
+    "consistency_value": 0.05,
+    "consistency_credit": 0.02,
+    "stability_factor": 2.0,
+    "bound_factor": 10.0,
+    "control_min_gap": 0.01
+  },
+  "judge": {
+    "request_timeout_sec": 900,
+    "request_retries": 3,
+    "max_output_tokens": 32000,
+    "theory_samples": 2
+  }
+}

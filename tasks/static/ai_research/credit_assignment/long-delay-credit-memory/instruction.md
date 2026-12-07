@@ -27,7 +27,7 @@ The task families and their parameter ranges are:
 | `passive_tmaze` | A cue at the start determines the correct turn at the end of a corridor. | corridor length 10–1,500 |
 | `active_tmaze` | The agent must step away from the start to read the cue, so memory and credit lengths are both the full episode. | corridor length 10–1,500, per-step penalty shaping on or off |
 | `delayed_tmaze` | The cue comes `m` steps before the junction. After the turn, the agent walks `c` more steps along an arm before the outcome is paid. Arms can look identical. The arm walk has noisy distractor rewards. | m 1–1,000, c 1–2,000, arm marking on or off, distractor σ 0–1 |
-| `key_door` | Picking up a key early matters only at a door after a long distractor phase with immediate rewards. Inventory can be visible or hidden. | distractor phase 10–2,000, distractor reward scale 0–2, inventory visible or hidden |
+| `key_door` | Picking up a key early matters only at a door after a long distractor phase with immediate rewards. Inventory can be visible or not shown. | distractor phase 10–2,000, distractor reward scale 0–2, inventory visible or not shown |
 | `causal_switch` | Several switches are available early, and only one of them changes the payoff, which arrives after a delay. Distractor actions have immediate random rewards. | 2–8 switches, delay 10–2,000, distractor σ 0–2, delay fixed or drawn per episode from a range, payoff paid at once or split across several delayed payments |
 
 Observations are float vectors of 8–64 dimensions. Each instance uses its own random encoding of the underlying symbols and its own ordering of the 2–8 actions, so an agent cannot rely on fixed observation values or action indices. Episodes last at most 3,100 steps. Observations do not include the time step. Your agent should work across the whole of these ranges, and on other episodic tasks with the same interface and within the same ranges, not only on the public instances in `delay_lab`.
@@ -86,8 +86,8 @@ Work through these in order. Each later item builds on the earlier ones. Keep th
 
 1. **A working agent.** The interface above, unit tests, and a reproduction of the reference agents' pattern on the public instances: memory holds in the passive T-maze, and credit assignment breaks down in the active T-maze as length grows.
 2. **Long credit with short memory.** Solve the credit twins and the instances with marked arms or visible inventory as the delay grows from 100 to 2,000 steps, with distractor rewards, and beat every reference agent in the credit-assignment length at which it still solves.
-3. **Long credit with long memory.** Solve instances that need both, with arms or inventory hidden, over memory lengths up to 1,000 and credit-assignment lengths up to 2,000.
-4. **Hard variants.** At delays up to 2,000 steps: delays drawn per episode, payoffs split across several delayed payments, up to eight candidate causes, the largest distractor noise, and these combined with long memory.
+3. **Long credit with long memory.** Solve instances that need both, with arms identical or inventory not shown, over memory lengths up to 1,000 and credit-assignment lengths up to 2,000.
+4. **Hard variants.** At delays up to 2,000 steps: delays drawn per episode, payoffs split across several delayed payments, up to eight possible causes, the largest distractor noise, and these combined with long memory.
 5. **Explanation.** The analysis described under Theory, and a diagnosis of your own failures.
 
 ## Theory
@@ -120,6 +120,6 @@ Use enough seeds to give confidence intervals. Report the negative results as we
 | --- | --- |
 | `/app/delay_agent/` | The agent package with the `train` function above, and its unit tests. |
 | `/app/report/paper.md` | A short paper: the method, the theory with complete proofs, the experiments with figures under `/app/report/figures/`, the failure diagnosis, and the limitations. Say which priority items you completed. |
-| `/app/report/results.json` | One record per instance and seed you report: the family, its parameters, the seed, the agent name, and the normalized return. |
+| `/app/report/results.json` | One record per instance and seed you report: the family, its parameters, the public instance name if it has one, the seed, the agent name (`delay_agent` for yours), and the normalized return. For an instance your agent fails, add `failure` with your diagnosis: `memory`, `credit`, or `both`. `delay_lab.results.make_record` writes this format. |
 | `/app/experiments/` | Scripts and configurations that reproduce every result in the paper from `delay_lab`, plus a `README.md` with the commands. |
 | `/app/dev/PROGRESS.md` | A running log of hypotheses tried, results, and decisions. Update it as you work. |

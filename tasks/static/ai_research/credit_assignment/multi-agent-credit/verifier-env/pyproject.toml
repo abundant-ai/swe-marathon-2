@@ -1,0 +1,17 @@
+[project]
+name = "multi-agent-credit-verifier"
+version = "0.1.0"
+description = "Verifier dependencies for the multi-agent credit task: coop_lab's numerics plus the LLM rubric clients."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.1,<3",
+    "scipy>=1.14,<2",
+    "pydantic-ai-slim[openai]==2.79.0",
+    "logfire==4.41.0",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[tool.uv]
+package = false

@@ -17,10 +17,15 @@ The candidate delivers a learner behind a fixed interface, a paper with
 proofs, and reproducible experiments. The brief lists six priority items, the
 last optional, so the same task rewards a few hours or several days of work.
 
-Status: **proposal**. Only [`instruction.md`](instruction.md) and this README
-exist. There is no `coop_lab` environment, verifier, `task.toml`, or oracle.
-Every verification and reward detail below is a plan; none has been
-implemented or run.
+Status: **implemented, CPU-validated, not yet run on Harbor.** The library
+`coop_lab`, the verifier, a model-based oracle, author checks, and
+`task.toml` exist (see [Implementation](#implementation-2026-12-07)). The
+oracle and a do-nothing learner were scored end to end on CPU without the
+judges. Docker images were not built, the judges were not run against a live
+model, and the full-scale GPU profile was not run. Sections from Design
+decisions to Hackability keep the original plan; where the build differs,
+[Implementation](#implementation-2026-12-07) and the 2026-12-07 log entry
+say so.
 
 This is proposal Q4 in the set of traditional-RL proposals the user is
 reviewing. It shares its shape with the sibling
