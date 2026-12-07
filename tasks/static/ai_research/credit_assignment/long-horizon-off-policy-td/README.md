@@ -1520,3 +1520,30 @@ Checks: `pytest checks/` gives 96 passed and 2 skipped, including the reference 
 with the replayed repeat. The hardening test for the old text scan is replaced by one that runs
 pytest with the probe plugin. In that test, only the passing test that calls the factory is
 recorded; a test that only mentions it and a failing test that calls it are not.
+
+### 2026-12-07 — oracle experiment on the counterexample miss; trial 71
+
+- Diagnosis of `adversarial-02` continued. Packets identify all 12 state-action pairs (dense
+  features, d = 5, 6 states), so OMR's model is exactly Markov here. At 60,000 steps the two rows
+  that carry 0.975 target mass have 6 and 18 samples, so their transition estimates are coarse.
+  Because the target follows those rows, the error enters every state's value. LSTD(0.5) pools
+  through the 5 features and is less exposed at this budget.
+- Hypothesis: shrinking a sparse row's label toward the current linear readout, with weight
+  n/(n + c), would reduce that variance. Result (excess error over the last five checkpoints,
+  seeds 562892351, 11, 22):
+
+  | Variant | Seed 562892351 | Seed 11 | Seed 22 |
+  | --- | --- | --- | --- |
+  | OMR (oracle) | 0.29–0.40 | 0.55–0.57 | 0.56–0.60 |
+  | shrink, c = 5 | 1.33–1.49 | 0.09–0.27 | 0.02–0.08 |
+  | shrink, c = 20 | 1.62–1.85 | 0.80–1.26 | 0.98–1.39 |
+  | LSTD(0.5) | 0.09–0.13 | 0.06–0.12 | 0.17–0.35 |
+
+  Decision: rejected. Feeding the readout back into the targets brings back the projection
+  feedback that makes off-policy TD unstable, and it is worse on two of three seeds. The oracle is
+  unchanged. A better solution here likely needs a hybrid that chooses between the model and a
+  pooled linear estimate per row, with a stability argument. That is left as the next target.
+- Trial 71 (Claude Opus 5 on version 10) is an infrastructure failure. The agent stopped after
+  about 13 minutes when an API response timed out (waited 3 minutes, then 10 on the retry), having
+  written nothing, so it scored 0. It does not count as a model result; Claude Opus 5 will be rerun
+  on version 11.
