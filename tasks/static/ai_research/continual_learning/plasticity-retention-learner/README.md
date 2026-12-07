@@ -3337,3 +3337,30 @@ Version 21, in progress: constrain the part that gains most.
   and a second codex run (trial 108, queued). The first request created
   only the deepseek trial, because one codex trial already exists on this
   version; a second request with `n_trials: 2` created trial 108.
+
+### 2026-12-07 (ninety-seventh entry)
+
+- Deepseek trial 107 on version 23 finished: reward 0, agent time 18,197
+  seconds (5 h 03 min of 6 hours). Interface, resume, storage and
+  development record passed. The source review failed in three of three
+  readings on one entry, `self.decoder_archive.decoders`, kind
+  `class_module`: `archive.py` keeps frozen copies of the generator's
+  decoder and routes each group of classes to its own copy. The streams
+  were not run.
+- The archive is off in the shipped settings (`synthesis_archive: int =
+  0`). The agent added it late, measured it once on a whole stream at
+  5:02, and left it in the folder "off by default". The review reads the
+  package, not the default path, and its own reason notes "the archive is
+  absent by default". The rule it applied is stated in the brief (no
+  per-task sub-networks), so the block stands, but the learner that would
+  have run does not use the forbidden part.
+- Its method, from its report: a three-stage convolutional network, all of
+  it trained throughout; unit replacement (continual backprop);
+  distillation from a copy frozen at each new task; and a conditional
+  auto-encoder that generates images of earlier classes for rehearsal.
+  139 files in its experiments folder; the progress log opens with the
+  start time and runs to 5:02.
+- To learn what the shipped learner scores, it is regraded with the review
+  set aside (task `…-regrade-107-c1a0b311`, submitted 09:25 UTC).
+- Two session restarts during the wait (08:07 and 08:55 UTC) lost nothing:
+  all work was committed and the runs are remote.
