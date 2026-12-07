@@ -143,13 +143,20 @@ def criterion(case) -> str:
 
 
 def ranked(case, rows: list[dict]) -> list[dict]:
-    """Selection-seed results, best first, under the case's criterion."""
+    """Selection-seed results, best first, under the case's criterion.
+
+    Ties break by configuration name and settings, so planning and summarizing, which see the
+    rows in different orders, pick the same finalists.
+    """
+    def tie(r: dict) -> tuple:
+        return (r["name"], json.dumps(r["settings"], sort_keys=True))
     if case.group == "control":
-        return sorted(rows, key=lambda r: -r["normalized"])
+        return sorted(rows, key=lambda r: (-r["normalized"], tie(r)))
     if case.group == "stability":
         rows = [r for r in rows if not r["diverged"] and math.isfinite(r["tail"])]
-        return sorted(rows, key=lambda r: r["tail"])
-    return sorted([r for r in rows if not r["diverged"] and math.isfinite(r["area"])], key=lambda r: r["area"])
+        return sorted(rows, key=lambda r: (r["tail"], tie(r)))
+    return sorted([r for r in rows if not r["diverged"] and math.isfinite(r["area"])],
+                  key=lambda r: (r["area"], tie(r)))
 
 
 def scored_value(case, runs: list[dict]) -> float:

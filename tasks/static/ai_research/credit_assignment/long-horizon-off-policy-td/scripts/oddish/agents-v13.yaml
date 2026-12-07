@@ -1,0 +1,19 @@
+# Version 13 in one run: baselines and model trials together, because trials appended to an
+# existing version were not created (version 12). Under the user's standing overnight instruction
+# (2026-12-06) to keep developing and test promising solutions.
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+  - name: claude-code
+    model_name: anthropic/claude-opus-5
+    n_trials: 1
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1
