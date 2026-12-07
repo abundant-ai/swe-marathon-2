@@ -81,8 +81,10 @@ Before the rule the same codex agent stopped at 39 minutes (0.609, version
 agents each worked five to six hours and none reached the reference
 (0.372), which stays the best validated learner.
 
-**Open.** `harbor check` and the task rating have not been run (the tool is
-not installed here).
+**Open.** `harbor check` is a model-based review and was skipped on the
+author's instruction (2026-12-07): no reviewer was run, so there is no
+report and the task rating is unassessed. Nothing is recorded under
+`[metadata.task_rating]` in `task.toml`.
 
 ## Author decisions
 
@@ -3435,3 +3437,11 @@ Version 21, in progress: constrain the part that gains most.
   Anthropic's hosts cannot be saved as a network secret (only as an
   environment variable, by the owner). No report was produced, so no
   rating is recorded: `task.toml` and the rating sections are unchanged.
+
+### 2026-12-07 (hundred-and-first entry)
+
+- The author chose to skip every reviewer for `harbor check` (first the
+  Anthropic one, then all). The check has no mode without a model
+  reviewer, so it was not run and no rating was made up in its place: the
+  task rating stays unassessed and `task.toml` is unchanged. "Current
+  design" states this under Open.
