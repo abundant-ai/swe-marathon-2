@@ -128,22 +128,31 @@ def _build(family: str, params_json: str) -> Instance:
 def relabel_actions(instance: Instance, seed: int) -> Instance:
     """The same instance with its actions' dynamics and policies moved to other labels.
 
-    One permutation for all states, which never leaves action 0 in place. Features stay
-    indexed by label, so the features of label ``b`` now belong to the original action
-    ``perm[b]``: no feature block or label is tied to a builder's "good" action, such as
-    the first action of ``key_door`` or the first chain of ``discount_chain``.
+    Features stay indexed by label, so the features of label ``b`` in state ``s`` now belong to
+    the original action ``perm[s, b]``: no feature block or label is tied to a builder's "good"
+    action, such as the first action of ``key_door`` or the first chain of ``discount_chain``.
+    With one-hot features every state draws its own permutation, so on those instances the good
+    label also changes from state to state. Other feature kinds share one permutation across
+    states, because their features generalize across states; it never leaves action 0 in place.
     """
-    num_actions = instance.mdp.num_actions
-    rng = np.random.default_rng(seed)
-    perm = rng.permutation(num_actions)
-    while perm[0] == 0:
-        perm = rng.permutation(num_actions)
     mdp = instance.mdp
-    moved = dataclasses.replace(mdp, successors=mdp.successors[:, perm].copy(), probs=mdp.probs[:, perm].copy(),
-                                reward_mean=mdp.reward_mean[:, perm].copy(),
-                                reward_std=mdp.reward_std[:, perm].copy())
-    return dataclasses.replace(instance, mdp=moved, target=instance.target[:, perm].copy(),
-                               explore=instance.explore[:, perm].copy(),
+    num_states, num_actions = mdp.num_states, mdp.num_actions
+    rng = np.random.default_rng(seed)
+    if instance.params.get("feature", "one_hot") == "one_hot":
+        perm = np.argsort(rng.random((num_states, num_actions)), axis=1)
+    else:
+        row = rng.permutation(num_actions)
+        while row[0] == 0:
+            row = rng.permutation(num_actions)
+        perm = np.broadcast_to(row, (num_states, num_actions))
+
+    def moved(table: np.ndarray) -> np.ndarray:
+        index = perm.reshape(perm.shape + (1,) * (table.ndim - 2))
+        return np.take_along_axis(table, np.broadcast_to(index, perm.shape + table.shape[2:]), axis=1).copy()
+
+    mdp = dataclasses.replace(mdp, successors=moved(mdp.successors), probs=moved(mdp.probs),
+                              reward_mean=moved(mdp.reward_mean), reward_std=moved(mdp.reward_std))
+    return dataclasses.replace(instance, mdp=mdp, target=moved(instance.target), explore=moved(instance.explore),
                                params={**instance.params, "relabel_seed": seed})
 
 

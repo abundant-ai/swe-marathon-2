@@ -205,6 +205,32 @@ def quick_ladder(rng: np.random.Generator) -> list[Case]:
     return out
 
 
+# The parameter ranges instruction.md publishes, per family: (name, default, low, high).
+PUBLISHED = {
+    "key_door": (("length", None, 20, 2000), ("n_distractors", 2, 2, 6), ("noise", 0.0, 0, 1)),
+    "umbrella": (("length", None, 40, 1000), ("n_distractors", 2, 2, 4), ("noise", 1.0, 0, 2)),
+    "discount_chain": (("n_chains", None, 2, 8), ("max_delay", None, 30, 1000), ("noise", 0.0, 0, 1)),
+    "sparse_random": (("num_states", None, 150, 5000), ("num_actions", None, 3, 6), ("noise", 0.0, 0, 1)),
+}
+
+
+def outside_published(case: Case) -> list[str]:
+    """Parameters of a scored, non-counterexample case outside the published ranges."""
+    if case.group in ("contract", "stability") or case.family not in PUBLISHED:
+        return []
+    problems = []
+    for name, default, low, high in PUBLISHED[case.family]:
+        value = case.params.get(name, default)
+        if value is None or not low <= value <= high:
+            problems.append(f"{case.id}: {name}={value} outside {low}-{high}")
+    gamma, epsilon = case.params.get("gamma", 0.99), case.params.get("epsilon", 0.3)
+    if not 0.95 <= gamma <= 0.999:
+        problems.append(f"{case.id}: gamma={gamma} outside 0.95-0.999")
+    if not 0.1 <= epsilon <= 0.6:
+        problems.append(f"{case.id}: epsilon={epsilon} outside 0.1-0.6")
+    return problems
+
+
 def main() -> int:
     """Write the ladder and check every instance builds."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -215,6 +241,9 @@ def main() -> int:
     args = parser.parse_args()
     rng = np.random.default_rng(args.seed)
     cases = full_ladder(rng) if args.scale == "full" else quick_ladder(rng)
+    problems = [p for case in cases for p in outside_published(case)]
+    if problems:
+        raise SystemExit("cases outside the published ranges:\n" + "\n".join(problems))
     for case in cases:
         inst = build(case)
         print(f"{case.id:45s} S={inst.mdp.num_states:5d} A={inst.mdp.num_actions} d={inst.features.dim:6d} "

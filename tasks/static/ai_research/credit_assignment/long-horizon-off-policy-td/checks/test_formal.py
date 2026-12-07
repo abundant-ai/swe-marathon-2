@@ -199,3 +199,11 @@ def test_scan_finds_commands_behind_a_same_line_prefix() -> None:
     for line in ("theorem my_axiom_free : True := trivial", "theorem List.prefix_ok : True := trivial",
                  "#print axioms Claims.t"):
         assert not scan([("Claims.lean", line)]), line
+
+
+def test_scan_finds_elaboration_time_code() -> None:
+    from verifier.formal import scan
+    for line in ("#eval! IO.println 1", "theorem t : True := by run_tac pure ()", "def x := by_elab pure (mkNatLit 1)",
+                 "def y : Nat := eval% 1 + 1", "#exit", "declare_syntax_cat foo",
+                 "def z := Lean.addDecl d", "def w := unsafe evalConst Nat `n"):
+        assert scan([("Claims.lean", line)]), line

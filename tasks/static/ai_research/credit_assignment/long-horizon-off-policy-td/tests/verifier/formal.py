@@ -37,7 +37,10 @@ TEMPLATE_FILES = ("lakefile.toml", "lean-toolchain", "lake-manifest.json", "Spec
 # keyword only counts where none of those touch it: ``my_axiom_free`` or ``Foo.unsafe_lemma`` is allowed.
 _L, _R = r"(?<![\w'.!?])", r"(?![\w'!?])"
 _WORDS = ("unsafe", "implemented_by", "extern", "run_cmd", "run_elab", "run_meta", "initialize",
-          "builtin_initialize", "app_unexpander", "delab", "delaborator")
+          "builtin_initialize", "app_unexpander", "delab", "delaborator", "run_tac", "by_elab",
+          "declare_syntax_cat", "declare_simp_like_tactic", "declare_config_elab", "register_option")
+# Meta-level API that adds declarations or runs code; also caught when qualified, as in ``Lean.addDecl``.
+_API = ("addDecl", "addAndCompile", "evalExpr", "evalConst", "evalDecl", "compileDecl")
 _COMMANDS = ("elab", "macro", "syntax", "macro_rules", "elab_rules", "notation", "infix", "infixl", "infixr",
              "prefix", "postfix")
 # Every keyword counts anywhere in code, not only at the start of a line, so a prefix such as
@@ -45,7 +48,8 @@ _COMMANDS = ("elab", "macro", "syntax", "macro_rules", "elab_rules", "notation",
 FORBIDDEN = re.compile(
     rf"{_L}axiom{_R}|"
     + "|".join(f"{_L}{w}{_R}" for w in _WORDS + _COMMANDS)
-    + rf"|{_L}set_option\s+debug|#eval{_R}",
+    + "".join(rf"|(?<![\w'!?]){w}{_R}" for w in _API)
+    + rf"|{_L}set_option\s+debug|#eval|eval%|#exit",
     re.MULTILINE)
 IMPORT = re.compile(r"^\s*import\s+(\S+)", re.MULTILINE)
 # Published in /app/formal/README.md; the theory judge sees every accepted source in full.

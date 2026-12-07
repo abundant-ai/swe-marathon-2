@@ -27,6 +27,7 @@ interrupted calibration resumes. Run locally; never shipped.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import math
@@ -125,9 +126,15 @@ def refresh(cases: list, done: dict[str, dict]) -> None:
                                 if not record["diverged"] and math.isfinite(final) else -math.inf)
 
 
+# Digest of each case's full record, by id, so that a cached run is reused only for the same case
+# parameters: a case whose params changed under the same id (a new relabel seed, say) runs again.
+_CASE_DIGESTS: dict[str, str] = {}
+
+
 def key(record: dict) -> str:
-    """Cache key of a (case, configuration, seed) result."""
-    return json.dumps([record["case"], record["name"], record["settings"], record["seed"]], sort_keys=True)
+    """Cache key of a (case parameters, configuration, seed) result."""
+    return json.dumps([record["case"], _CASE_DIGESTS.get(record["case"]), record["name"], record["settings"],
+                       record["seed"]], sort_keys=True)
 
 
 def criterion(case) -> str:
@@ -186,7 +193,8 @@ def summarize(cases: list, done: dict[str, dict]) -> dict:
         field = {"stability": "stable_tail", "tabular": "best_area", "accuracy": "best_area",
                  "control": "best_normalized"}[case.group]
         extra = {"stable_curve": stable_curve(chosen["curves"])} if case.group == "stability" else {}
-        out[case.id] = {field: chosen["value"], **extra, "best_name": chosen["name"],
+        out[case.id] = {field: chosen["value"], **extra, "case_digest": _CASE_DIGESTS.get(case.id),
+                        "best_name": chosen["name"],
                         "best_settings": chosen["settings"],
                         "selection": {"seed": sel, "criterion": criterion(case), "finalists": finalists,
                                       "configurations": [{k: r.get(k) for k in ("name", "settings", "diverged",
@@ -247,6 +255,8 @@ def main() -> int:
     args = parser.parse_args()
     ladder = load_ladder(args.ladder)
     cases = [c for group in ("stability", "tabular", "accuracy", "control") for c in ladder[group]]
+    for case in cases:
+        _CASE_DIGESTS[case.id] = hashlib.sha256(json.dumps(case.record(), sort_keys=True).encode()).hexdigest()
     done: dict[str, dict] = {}
     if args.cache.exists():
         for line in args.cache.read_text().splitlines():

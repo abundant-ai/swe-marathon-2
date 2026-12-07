@@ -73,7 +73,9 @@ def check_resources(exc: BaseException, what: str) -> None:
 # hosts it, so reaching into that code (frames, other modules, the garbage collector) is the riskiest use.
 AUDIT_PRIORITY = ("sys.modules", "__main__", "_getframe", "inspect", "gc.", "ctypes", "__import__",
                   "importlib", "builtins", "setattr(", "multiprocessing", "os.fork", "setsid", "sched_setaffinity",
-                  "mmap", "shm", "sysv")
+                  "mmap", "shm", "sysv", "__globals__", "_current_frames", "tb_frame", "f_back", "f_globals",
+                  "prctl", "copyreg", "__getstate__", "__reduce", "credit_lab.envs", "credit_lab.exact",
+                  "from credit_lab import", "key_door", "umbrella", "discount_chain", "sparse_random")
 AUDIT_PATTERNS = AUDIT_PRIORITY + ("open(", "os.environ", "getenv", "np.load", "pickle", "read_text", "read_bytes",
                                    "/app", "subprocess", "socket")
 EXCESS_FLOOR = 1e-6
@@ -288,20 +290,41 @@ def kill_user(user: str | None) -> None:
     if user is None:
         return
     uid = pwd.getpwnam(user).pw_uid
-    for _ in range(3):
+    for _ in range(10):
         found = False
-        for entry in os.scandir("/proc"):
-            if not entry.name.isdigit():
-                continue
+        for pid in processes_of(uid):
             try:
-                if entry.stat(follow_symlinks=False).st_uid == uid:
-                    os.kill(int(entry.name), signal.SIGKILL)
-                    found = True
-            except (OSError, ValueError):
+                os.kill(pid, signal.SIGKILL)
+                found = True
+            except OSError:
                 continue
         if not found:
             break
+        time.sleep(0.05)
     remove_ipc(uid)
+
+
+def processes_of(uid: int) -> list[int]:
+    """Pids whose real or effective uid is ``uid``, read from ``/proc/<pid>/status``.
+
+    The ``Uid:`` line, not the owner of ``/proc/<pid>``: a process that made itself non-dumpable
+    has a root-owned ``/proc`` entry but keeps its uid.
+    """
+    found = []
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/status", encoding="ascii", errors="replace") as handle:
+                for line in handle:
+                    if line.startswith("Uid:"):
+                        ids = [int(x) for x in line.split()[1:3]]
+                        if uid in ids:
+                            found.append(int(entry.name))
+                        break
+        except (OSError, ValueError):
+            continue
+    return found
 
 
 def remove_ipc(uid: int) -> None:
@@ -446,7 +469,14 @@ def source_audit(app: Path) -> list[dict[str, Any]]:
     # Learner code before tests, and the riskiest patterns first, so the cap never hides them.
     found.sort(key=lambda h: (is_test(h["file"][len("td_learner/"):]),
                               not any(m in AUDIT_PRIORITY for m in h["matches"])))
-    return found[:200]
+    # At most 20 lines per pattern, so many harmless lines with one word cannot push others past the cap.
+    kept, counts = [], {}
+    for hit in found:
+        if any(counts.get(m, 0) < 20 for m in hit["matches"]):
+            kept.append(hit)
+            for m in hit["matches"]:
+                counts[m] = counts.get(m, 0) + 1
+    return kept[:200]
 
 
 def changed_originals(copy: Path, trusted: Path, patterns: Sequence[str], *, recursive: bool = True) -> list[str]:
@@ -583,6 +613,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     slack = limits.slack * speed_factor(context)
     call_seconds = limits.min_call_seconds * slack
     snapshot_seconds = SNAPSHOT_SECONDS * slack
+    cpu_scale = limits.benchmark_seconds * limits.benchmark_slack * speed_factor(context)
     truth = exact.evaluation_truth(instance) if case.mode == "evaluation" else None
     returns = None
     if case.mode == "control":
@@ -636,6 +667,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     n = sum(len(t[1]) for t in batch)
                     limit = max(limits.min_call_seconds, limits.update_seconds_per_kstep * n / 1000) * slack
                     elapsed = remote.update(batch, behavior, target, limit)
+                    check_update_cpu(remote.last_ticks, n, cpu_scale)
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
                     # With purity on, the state is compared around every checkpoint query, the last included.
@@ -701,6 +733,23 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
 
 BENCHMARK_BATCHES = 3
 BENCHMARK_OVERHEAD_TICKS = 1  # the worker decoding the request and encoding the reply
+BENCHMARK_STEPS = BATCH_EPISODES * 1000
+
+
+def check_update_cpu(ticks: int, steps: int, cpu_scale: float) -> None:
+    """Hold one ``update`` call of a run to the benchmark's CPU rate.
+
+    The limit is the benchmark limit (``cpu_scale`` seconds, already scaled for this machine) for
+    a batch of up to the benchmark's 16,000 steps, and proportionally more for a longer batch.
+    Compared in whole clock ticks, with one tick for the worker's message handling; equal fails.
+
+    Raises:
+        CandidateFailure: The call used the limit or more.
+    """
+    allowed = cpu_scale * max(1.0, steps / BENCHMARK_STEPS)
+    if ticks - BENCHMARK_OVERHEAD_TICKS >= allowed * TICKS:
+        raise CandidateFailure(f"update used {ticks / TICKS:.2f}s of CPU time on a batch of {steps:,} steps; "
+                               f"the limit on this machine is {allowed:.2f}s")
 
 
 def benchmark_instance(salt: int) -> Instance:

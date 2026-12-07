@@ -36,6 +36,37 @@ PRIVATE = ("ladder.json", "reference_results.json")
 FORBIDDEN = ("checks", "scripts", "experiment", "README.md", "verifier-env")
 
 
+def check_private(private: Path) -> None:
+    """Refuse a private case set that would make rewards vary or skip the relabel.
+
+    The ladder must store a salt, every control case must relabel its actions, and every scored
+    case must have a reference result.
+
+    Raises:
+        ValueError: One of those does not hold.
+    """
+    ladder = json.loads((private / "ladder.json").read_text())
+    references = json.loads((private / "reference_results.json").read_text())["cases"]
+    problems = []
+    if not isinstance(ladder.get("salt"), int):
+        problems.append("ladder.json has no integer salt")
+    for case in ladder["cases"]:
+        if case["group"] == "control" and "relabel_seed" not in case["params"]:
+            problems.append(f"control case {case['id']} has no relabel_seed")
+        if case["group"] not in ("stability", "tabular", "accuracy", "control"):
+            continue
+        entry = references.get(case["id"])
+        if entry is None:
+            problems.append(f"no reference result for {case['id']}")
+            continue
+        # Control references must come from the relabeled instances; any stored digest must match.
+        digest = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
+        if entry.get("case_digest", digest if case["group"] != "control" else None) != digest:
+            problems.append(f"reference result for {case['id']} was calibrated on other parameters")
+    if problems:
+        raise ValueError("private cases are not ready: " + "; ".join(problems))
+
+
 def stage(dest: Path) -> list[str]:
     """Write the bundle to ``dest`` and return its relative file list.
 
@@ -46,6 +77,7 @@ def stage(dest: Path) -> list[str]:
         if not (ROOT / "tests" / "private" / name).is_file():
             raise FileNotFoundError(f"tests/private/{name} is missing; run scripts/make_ladder.py and "
                                     "scripts/calibrate_references.py first")
+    check_private(ROOT / "tests" / "private")
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)

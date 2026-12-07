@@ -28,7 +28,10 @@ lake build
   `native_decide` do not count.
 - Files under `Claims` may import `Spec`, `Mathlib`, and other `Claims`
   modules only. They may not contain `axiom`, `unsafe`, `implemented_by`,
-  `extern`, `set_option debug…`, `#eval`, `run_cmd`, `run_elab`, `run_meta`,
+  `extern`, `set_option debug…`, `#eval` (and `#eval!`), `eval%`, `#exit`,
+  `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `by_elab`, `addDecl`,
+  `addAndCompile`, `evalExpr`, `evalConst`, `evalDecl`, `compileDecl`, `register_option`, `declare_…`
+  commands that define syntax or elaborators,
   `elab`, `macro`, `syntax`, `initialize`, or new notation (`notation`,
   `infix`, `prefix`, `postfix`, unexpanders, delaborators). These words are
   checked in code only; comments and string literals may contain them.

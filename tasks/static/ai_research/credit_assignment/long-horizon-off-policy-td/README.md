@@ -1712,3 +1712,30 @@ findings, R1–R11. I checked each against the code before acting.
 | R9 | Judged cheats keep numeric credit; the 200-line audit cap can hide them | Partly fixed: audit hits are sorted with learner code before tests and risky patterns first. Gating empirical credit on a judge rating is kept out, as for F6 |
 | R10 | Reward noise on `discount_chain` and `sparse_random` was not in the instruction | Fixed: both rows now give σ 0–1 |
 | R11 | The new 30,000-pair case was not yet in `tests/private/` | Pending: merged once its calibration finishes |
+
+### 2026-12-07 — version 12 difficulty probes and a second independent review
+
+The two DeepSeek v4.1 Flash runs on version 12 scored 0.30 (trial 91: stability 14/16, so accuracy
+and tabular improvement did not count; control 0.62, theory 0.05, report 0.44) and 0.29 (trial 92:
+stability 16/16, accuracy 0.10, tabular 0, control 0, report 0.56). The oracle scored 0.86 on the
+same version, so the gap holds.
+
+Before submitting version 13 I ran a second independent reviewer (a fresh Fable agent, read-only).
+It reported 14 findings, S1–S14. I checked each against the code.
+
+| # | Finding | Decision |
+| --- | --- | --- |
+| S1 | `tests/private/` still held the version 12 cases: no salt, no relabel, no new case | Expected: the merge waits on calibration. Packaging now refuses a ladder without a salt, a control case without `relabel_seed`, or a control reference whose stored case digest does not match its case |
+| S2 | The Lean scan missed `#eval!`, `run_tac`, `by_elab` and meta API such as `Lean.addDecl` | Fixed: `#eval` matches with any suffix; `eval%`, `#exit`, `run_tac`, `by_elab`, `declare_…` syntax commands, `register_option`, and `addDecl`/`addAndCompile`/`evalExpr`/`evalConst`/`evalDecl`/`compileDecl` (qualified or not) are banned. The list in `/app/formal/README.md` matches. The oracle's Claims still pass |
+| S3 | A learner could recognize `key_door` or `umbrella` from the first batch and rebuild the exact instance from `credit_lab`'s builders | Rule and audit: the instruction now forbids recognizing a family or rebuilding an instance from the builders, and the audit lists builder names and `credit_lab.envs`/`credit_lab.exact` imports for the theory judge. Randomizing the builders' constants would not help: key cost, target spread and distractor bias are all visible in the first batch's rewards and probabilities |
+| S4 | After the relabel, one constant label was still optimal on 5 of 9 control cases | Fixed where it matters: with one-hot features each state now draws its own permutation. On one-hot `key_door` the best constant label falls to −0.22 normalized. On `discount_chain` and `umbrella` only the start state's choice matters, so some label is always optimal there; finding it is the credit-assignment problem itself. Tile cases keep one permutation per instance, because their features generalize across neighboring states. The instruction now says the builders' numbering says nothing about which label is good, and that one-hot instances can differ by state. Control references recalibrated again |
+| S5 | The five-second CPU limit was enforced only on the benchmark's first three calls | Fixed: every `update` of every run is held to the same rate, five seconds for up to 16,000 steps and proportionally more for longer batches, summed over the learner's processes, in whole ticks. Disclosed in the instruction |
+| S6 | CPU and memory of orphaned helpers that exit before the reading are lost | Deferred: needs per-run cgroups, which the image does not provide |
+| S7 | `kill_user` matched processes by `/proc` entry owner, which a non-dumpable process changes to root | Fixed: processes are matched by the `Uid:` line of their status, retried until none remain |
+| S8 | The instruction forbade changing "how the learner is pickled" while asking to keep caches out of the pickle | Fixed: `__getstate__`/`__reduce__` on the learner's classes are allowed if the pickle keeps everything that affects later values; `copyreg` and changes to `pickle` are not. Those names are audited |
+| S9 | "behavior packets" in the instruction was internal vocabulary | Fixed: the determinism rule now names identical episode arrays, with `behavior_probs` and `target_probs` |
+| S10 | Snapshots held the whole pickle in the learner's memory | Fixed: the pickle is streamed into SHA-256, so the bytes are never held at once; the digest is unchanged |
+| S11 | Audit patterns were evadable and the 200-line cap could be flooded | Partly fixed: frame-walking names (`__globals__`, `tb_frame`, `f_back`, `_current_frames`) and `prctl` added, and at most 20 lines per pattern are kept |
+| S12 | The calibration cache key ignored case parameters | Fixed: the key includes a digest of the case record, and each reference stores that digest |
+| S13 | The generator's ranges were wider than the published ones | Fixed: `make_ladder.py` refuses cases outside the published ranges; the version 13 ladder passes |
+| S14 | No overall time budget maps to a scored failure | Kept as R5: disclosed, not enforced |

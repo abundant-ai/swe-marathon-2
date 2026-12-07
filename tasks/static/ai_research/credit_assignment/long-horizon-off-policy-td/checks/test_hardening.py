@@ -348,3 +348,50 @@ def test_seeds_of_one_case_never_run_at_the_same_time(monkeypatch) -> None:
     out = runs.run_cases(SimpleNamespace(limits=SimpleNamespace(workers=4)), cases)
     assert not overlap
     assert [r.seed for r in out["c0"]] == [10, 20, 30] and [r.seed for r in out["c1"]] == [11, 21, 31]
+
+
+def test_one_hot_relabel_leaves_no_constant_label_optimal_on_key_door() -> None:
+    import numpy as np
+
+    from credit_lab import envs, exact
+    from verifier.ladder import relabel_actions
+    base = envs.key_door(30, 3, gamma=0.99, epsilon=0.2, feature="one_hot", seed=5)
+    inst = relabel_actions(base, 11)
+    inst.validate()
+    m, g = inst.mdp, inst.gamma
+    S, A = m.num_states, m.num_actions
+    optimal = exact.policy_return(m, exact.greedy(exact.q_star(m, g)), g)
+    assert abs(optimal - exact.policy_return(base.mdp, exact.greedy(exact.q_star(base.mdp, g)), g)) < 1e-9
+    for label in range(A):
+        policy = np.zeros((S, A))
+        policy[:, label] = 1
+        assert exact.policy_return(m, policy, g) < optimal - 1e-3
+
+
+def test_update_cpu_rate_holds_in_runs() -> None:
+    import pytest
+
+    from verifier.contracts import CandidateFailure
+    from verifier.runs import check_update_cpu
+    from verifier.sandbox import TICKS
+    check_update_cpu(int(4.9 * TICKS), 16, 5.0)  # small batch: the full five seconds
+    check_update_cpu(int(9.9 * TICKS), 32_000, 5.0)  # twice the benchmark's steps: twice the time
+    with pytest.raises(CandidateFailure):
+        check_update_cpu(int(5.0 * TICKS) + 1, 100, 5.0)
+    with pytest.raises(CandidateFailure):
+        check_update_cpu(int(10.0 * TICKS) + 1, 32_000, 5.0)
+
+
+def test_processes_are_found_by_status_uid() -> None:
+    from verifier.runs import processes_of
+    assert os.getpid() in processes_of(os.getuid())
+
+
+def test_published_ranges_hold_for_generated_cases() -> None:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import make_ladder
+    from verifier.ladder import Case
+    good = Case("x", "accuracy", "umbrella", {"length": 100, "n_distractors": 3, "noise": 0.5}, "evaluation", 1, (1,))
+    bad = Case("y", "accuracy", "umbrella", {"length": 100, "n_distractors": 6}, "evaluation", 1, (1,))
+    assert make_ladder.outside_published(good) == []
+    assert make_ladder.outside_published(bad)

@@ -85,18 +85,25 @@ def checked_q(q: object) -> np.ndarray:
 
 
 def state_digest(learner: object) -> tuple[str | None, float]:
-    """SHA-256 of the learner pickled with the default protocol, and the seconds ``pickle.dumps`` took.
+    """SHA-256 of the learner pickled with the default protocol, and the seconds pickling took.
 
-    The digest is ``None`` if the learner cannot be pickled. Only the
-    ``pickle.dumps`` call is timed; hashing and the reply are not.
+    The digest is ``None`` if the learner cannot be pickled. The pickle is hashed as it is written,
+    so its bytes are never held in memory at once; the timing covers pickling and hashing together,
+    not the reply. The bytes are those ``pickle.dumps`` would return.
     """
+    digest = hashlib.sha256()
+
+    class _HashWriter:  # streams the pickle into the hash, so the bytes are never held in memory at once
+        def write(self, chunk) -> int:
+            digest.update(chunk)
+            return len(chunk)
+
     start = time.perf_counter()
     try:
-        data = pickle.dumps(learner)
+        pickle.Pickler(_HashWriter()).dump(learner)
     except Exception:  # noqa: BLE001 - any learner that cannot be pickled
         return None, time.perf_counter() - start
-    elapsed = time.perf_counter() - start
-    return hashlib.sha256(data).hexdigest(), elapsed
+    return digest.hexdigest(), time.perf_counter() - start
 
 
 def main() -> int:
