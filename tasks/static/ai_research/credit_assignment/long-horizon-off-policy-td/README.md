@@ -2327,3 +2327,8 @@ created Oddish task version 15 with these trials:
 | 113, 118 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
 
 Results, with agent, checking and total time, will be added as the trials finish.
+- Oracle 114 failed at image build, 3 minutes in, on the build host: `lake update` could not
+  resolve github.com while fetching a Lean dependency (`import-graph`). This is the same
+  infrastructure fault as nop 108 on version 15, not a task problem. Resubmitting the identical
+  bundle and config at 15:16 UTC reused task version 15 and recreated only the oracle, as trial
+  119. The model trials 116 and 117 were still queued, not skipped.
