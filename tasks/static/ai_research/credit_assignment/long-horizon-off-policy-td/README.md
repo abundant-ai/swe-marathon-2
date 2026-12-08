@@ -2266,3 +2266,24 @@ seed 0 (mean excess error over the run):
   does not beat the reference there. One useful by-product: the oracle's unit test of a mixed
   observation asserts the aggregated-model value 0.286, while the best μ-weighted fit is the visit
   average of returns, 0.187. That test documents a known limitation, not the best answer.
+
+### 2026-12-08 — harder memory variants do not separate the oracle from the local agents
+
+On the private set the oracle led both local agents mainly on aliased umbrella cases, so I
+probed harder long-memory variants (200,000 steps, seed 0, mean excess error):
+
+| Variant | Oracle | Fable | First run | GQ | LSTD λ 0 |
+| --- | --- | --- | --- | --- | --- |
+| umbrella L600, 80% aliased, noise 1.0 | 0.037 | 0.034 | 0.015 | 0.075 | 0.157 |
+| umbrella L1000, 70% aliased, noise 1.5 | 0.133 | 0.138 | 0.116 | 0.174 | memory error |
+| umbrella L300, 90% aliased, noise 0.5 | 0.011 | 0.003 | 0.004 | 0.058 | 0.037 |
+| key-door L800, 80% aliased, noise 0.8 | 0.053 | 0.066 | 0.041 | 0.123 | memory error |
+
+The oracle's lead on the private umbrella cases does not hold up: on harder variants the two
+agents' learners match or beat it, and the first run's learner is best on three of four. More or
+harder cases of the current kinds would not reward more effort. Combined with the two local runs
+and the validated-bootstrapping probe, the automatic part of the task does not get harder by
+re-tuning cases. A real increase would need a new research problem that the known approach (a
+history-split empirical model with an exact solve and a least-squares readout) does not solve,
+and an oracle that solves it. Whether the judged parts already separate agents can only be seen
+in Oddish runs.
