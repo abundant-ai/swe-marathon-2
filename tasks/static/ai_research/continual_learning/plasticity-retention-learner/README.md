@@ -135,12 +135,12 @@ from worse, and makes the gate depend on what the learner executes.
 | Reference, mean of three hidden streams | 0.445 (0.450, 0.459, 0.427), from 0.425 and 0.372 | No: 0.005 short, one stream 0.003 under 0.43 |
 | Reference retention at performance of 0.72 or more | 0.255 at 0.778 | No |
 | Reference time per stream | 2,799 to 2,857 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.71 for the six-hour runs (0.314 of 0.445); 12-hour runs 118 and 119 in progress | Open |
+| Best agent run as a share of the reference | 0.71 for the six-hour runs (0.314 of 0.445); trial 118 is being scored, 119 is running | Open |
 | Agent time used | trials 112, 113 and 117 lost to the platform; 118 and 119 in progress | Open |
 | 12-hour against 6-hour runs | trials 118 and 119 in progress | Open |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction, to be confirmed on new runs |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); the 0.445 one has one measurement, the second is trial 121 | Yes for the earlier two, open for the new one |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit) | Yes |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
 The reference is now 0.005 under its target. The gain from 0.425 came from
@@ -4482,3 +4482,13 @@ without waiting.
 - Rule unchanged: a setting whose two-run mean is 0.427 or more goes to
   the hidden streams; single runs at 0.427 or more get their second seed
   first.
+
+### 2026-12-08 (hundred-and-twenty-fifth entry)
+
+- Trial 121, the second measurement of the version 26 reference, finished:
+  0.44529, the three streams 0.4502 / 0.4587 / 0.4270, equal to the first
+  measurement in every digit (`experiment/v25/main-v26-121/raw_score.json`).
+  The spread criterion holds for the new reference as it did for the two
+  before it.
+- 21:30 UTC: trial 118 (codex, 12 hours) has left the agent phase and is
+  being scored; trial 119 (deepseek) is still working; diag13 is running.
