@@ -62,12 +62,20 @@ def censored() -> Instance:
 def cases() -> list[Case]:
     public = envs.public_instances()
     keys = ["key_tab", "key_tile", "key_alias", "umb_tab", "umb_rand", "chain_tab",
-            "chain_tile", "sparse_tab", "sparse_tile", "baird", "two_state", "kolter", "rnd0",
-            "key_alias_exo", "umb_tile_exo"]
+            "chain_tile", "sparse_tab", "sparse_tile", "key_alias_exo", "umb_tile_exo", "baird",
+            "two_state", "kolter", "rnd0"]
     budgets = [200_000, 64_000, 64_000, 200_000, 64_000, 200_000, 64_000, 200_000,
-               64_000, 60_000, 60_000, 60_000, 60_000, 64_000, 64_000]
+               64_000, 64_000, 64_000, 60_000, 60_000, 60_000, 60_000]
     result = [Case(key, instance, budget, random_counterexample=key == "rnd0")
               for key, instance, budget in zip(keys, public, budgets, strict=True)]
+    # keys follow public_instances() by position: check the pairing by family and features
+    expected = {"key_alias_exo": ("key_door", "exogenous"), "umb_tile_exo": ("umbrella", "exogenous"),
+                "baird": ("counterexample", "baird"), "two_state": ("counterexample", "two_state"),
+                "kolter": ("counterexample", "kolter"), "rnd0": ("counterexample", "random")}
+    for case in result:
+        if case.key in expected:
+            family, word = expected[case.key]
+            assert case.instance.family == family and word in case.instance.name, (case.key, case.instance.name)
     result += [
         Case("key_tab150", envs.key_door(150, 4, 0, 0.995, 0.6, "one_hot", seed=41), 200_000),
         Case("chain_tab50", envs.discount_chain(4, 50, 0, 0.99, 0.6, "one_hot", seed=42), 200_000),

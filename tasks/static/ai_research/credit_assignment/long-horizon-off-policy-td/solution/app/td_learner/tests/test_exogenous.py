@@ -43,6 +43,13 @@ def test_detector_drops_nothing_without_an_exogenous_process():
         assert detect(instance, 30_000) == set()
 
 
+def test_detector_keeps_branches_that_never_meet():
+    # after the first choice the umbrella's branches share no index and no transition; with noisy
+    # chain rewards a branch's own reward link is weak, and only the episode rates tie it to the rest
+    instance = envs.umbrella(140, 3, 1.0, 0.995, 0.6, "tile", seed=45)
+    assert detect(instance, 48_000) == set()
+
+
 def test_learner_with_exogenous_features_approaches_the_plain_error():
     base = envs.key_door(40, 2, 0.0, 0.99, 0.3, "one_hot", seed=5)
     instance = envs.with_exogenous(base, num_states=16, active=2, stay=0.9, seed=6)
