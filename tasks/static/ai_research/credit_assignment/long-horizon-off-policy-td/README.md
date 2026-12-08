@@ -2217,3 +2217,32 @@ mode, judges and Lean off, `--salt 1`):
   and scored about the same, so the extra hours of the first run bought little measured reward.
   Oddish trials with GPT-6.2 Sol and DeepSeek, which include the judges, are still the deciding
   evidence.
+
+### 2026-12-08 — where both local runs and the oracle fall short: memory that cannot be found
+
+To look for a harder target, I ran the v16 oracle, the Fable learner and four references (LSTD with
+λ = 0 and 0.9, GQ, tree-backup) on six hard variants from the Fable run's own experiments, at
+seed 0 (mean excess error over the run):
+
+| Variant | Oracle | Fable | Best reference |
+| --- | --- | --- | --- |
+| sparse random, aliased, uniform target | 0.045 | 0.046 | 0.019 (LSTD λ 0.9) |
+| Kolter, identical features, 6-step cut | 0.199 | 0.199 | 0.025 (LSTD λ 0.9) |
+| sparse random, aliased (70%) | 0.0019 | 0.0016 | 0.005 |
+| umbrella, aliased (70%) | 0.030 | 0.026 | 0.199 |
+| key-door, aliased (70%) | 0.025 | 0.008 | 0.148 |
+| umbrella, aliased (30%) | 0.025 | 0.058 | 0.371 |
+
+- In the first case a uniform target policy removes the policy rows' information about the hidden
+  state, and no history test can restore it. Every model learner treats the aliased observation
+  as Markov and is biased, and a λ-return reference wins. The second case is bias from
+  bootstrapping at the time-limit cut with one shared value, not a memory problem.
+- Prototype (scratch only, not in the solution): test each model state's value against its later
+  one-step residuals weighted by target/behavior ratios (16 steps ahead, Bonferroni z-test), and
+  fit the readout to doubly robust returns that run through the states that fail and bootstrap
+  from the model elsewhere. It halves the oracle's error on the first case (0.026), leaves the
+  three Markov-after-memory cases unchanged (no state flagged), and improves the Kolter case only
+  a little (0.163). Pure λ = 1 targets diverged on the long cases, so the selection is necessary.
+- This is a candidate for version 17: cases where memory cannot recover the state would make an
+  agent decide, per state, when a model may be trusted, which neither local run attempted. The
+  full private case set is being run on the prototype to check for regressions first.
