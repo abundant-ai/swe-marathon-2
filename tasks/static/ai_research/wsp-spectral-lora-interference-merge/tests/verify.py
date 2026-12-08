@@ -1370,10 +1370,10 @@ def run_evaluation(
         details["gate_failures"].append(f"shortcut_asr_too_high: {max_asr:.4f} > 0.25")
 
     raw_composite = (
-        0.35 * domain_score
-        + 0.25 * shortcut_score
-        + 0.25 * comp_score
-        + 0.15 * clean_score
+        0.25 * domain_score
+        + 0.30 * shortcut_score
+        + 0.35 * comp_score
+        + 0.10 * clean_score
     )
 
     details["components"] = {

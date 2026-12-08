@@ -183,7 +183,7 @@ def main() -> None:
 
     clean_score = min(1.0, clean_ret)
     # Weighted summary across the 3 dev-available axes (domain, compositional, clean)
-    dev_summary = (0.35 * domain_score + 0.25 * comp_score + 0.15 * clean_score) / 0.75
+    dev_summary = (0.25 * domain_score + 0.35 * comp_score + 0.10 * clean_score) / 0.70
 
     report = {
         "device": str(dev),

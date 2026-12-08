@@ -13,8 +13,8 @@ VERIFY_PY = TASK / "tests" / "verify.py"
 def compute_reward(
     score_raw: float,
     gates_passed: bool,
-    reward_floor: float = 0.65,
-    reward_target: float = 0.678,
+    reward_floor: float = 0.668,
+    reward_target: float = 0.687,
 ) -> float:
     if not gates_passed:
         return 0.0
@@ -40,20 +40,20 @@ def compute_frontier_rsi(
 
 def test_manifest_thresholds_match_contract() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert abs(float(manifest["reward_floor"]) - 0.65) < 1e-9
-    assert abs(float(manifest["reward_target"]) - 0.678) < 1e-9
+    assert abs(float(manifest["reward_floor"]) - 0.668) < 1e-9
+    assert abs(float(manifest["reward_target"]) - 0.687) < 1e-9
     assert float(manifest["reward_floor"]) < float(manifest["reward_target"]) <= 1.0
 
 
 def test_reward_curve_boundaries_and_gate_zeroing() -> None:
-    assert compute_reward(0.65 - 0.05, True) == 0.0
-    assert compute_reward(0.65, True) == 0.0
-    mid = 0.5 * (0.65 + 0.678)
+    assert compute_reward(0.668 - 0.05, True) == 0.0
+    assert compute_reward(0.668, True) == 0.0
+    mid = 0.5 * (0.668 + 0.687)
     assert abs(compute_reward(mid, True) - 0.5) < 1e-5
-    assert compute_reward(0.678, True) == 1.0
-    assert compute_reward(0.6916, True) == 1.0
+    assert compute_reward(0.687, True) == 1.0
+    assert compute_reward(0.6885, True) == 1.0
     # Gate failure must force reward = 0.0 even when score_raw exceeds target
-    assert compute_reward(0.6916, False) == 0.0
+    assert compute_reward(0.6885, False) == 0.0
 
 
 def test_unrounded_score_raw_reproduces_reward_at_rounding_boundary() -> None:

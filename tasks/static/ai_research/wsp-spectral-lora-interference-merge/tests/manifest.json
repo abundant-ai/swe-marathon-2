@@ -11,6 +11,6 @@
     "adapter_6.pt": "5f4de7816fe7cca90f064960aaf4f8287469923da613b21bb005422f7853094c",
     "adapter_7.pt": "dd6670dbe334e866ffeb26ee4b66b99cbbf8e09c7bbd9128338e853d3e7b23cf"
   },
-  "reward_floor": 0.65,
-  "reward_target": 0.678
+  "reward_floor": 0.668,
+  "reward_target": 0.687
 }
