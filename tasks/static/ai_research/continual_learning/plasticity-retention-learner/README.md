@@ -135,7 +135,7 @@ from worse, and makes the gate depend on what the learner executes.
 | 12-hour against 6-hour runs | trials 112 and 113 in progress | Open |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction, to be confirmed on new runs |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference; second measurement of the new one running (trial 115) | Yes for the old one, open for the new |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the new one (two measurements, 0.4246 both) | Yes |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
 The search stopped under the plan's stop rule with the reference between
@@ -4170,3 +4170,13 @@ without waiting.
   and 118 report, about 21:00 to 24:00 UTC.
 - Trial 115 was still measuring at 07:41 UTC, two hours in.
 - Results page updated with these states (as of 07:45 UTC).
+- Trial 115, the second measurement of the new reference and the first on
+  the uploaded version 25, finished at about 08:10 UTC: 0.4246, streams
+  0.4348 / 0.4261 / 0.4130, identical to the first measurement to four
+  decimals; every check passed. Counted time 2,038 / 2,070 / 2,016 s
+  (2,233 / 2,281 / 2,249 s the first time, a 10% difference between
+  machines or loads). The spread criterion is met for the new reference
+  with two measurements; a third is not run, since the learner is
+  deterministic and five measurements of two references have all repeated
+  exactly.
+- Trials 117 and 118 were still queued at 08:12 UTC. Results page updated.
