@@ -1,0 +1,12 @@
+key_door L=200 eps=0.5 {'learned': 0.313, 'faithful': 0.305, 'safe': 0.867} n_step 0.318
+umbrella L=100 sigma=0.3 {'learned': 0.227, 'faithful': 0.231, 'safe': 0.229} q_lambda 0.171
+discount_chain 6x200 {'learned': 0.466, 'faithful': 0.453, 'safe': 0.631} n_step 0.156
+distractor_corridor L=200 A=8 {'learned': 0.465, 'faithful': 0.44, 'safe': 0.866} n_step 0.299
+sparse_random S=300 A=4 {'learned': 0.459, 'faithful': 0.451, 'safe': 0.816} rbis 0.609
+slow_chain n=120 {'learned': 0.395, 'faithful': 0.45, 'safe': 0.476} rbis 0.184
+noisy_tree depth=8 {'learned': 0.305, 'faithful': 0.307, 'safe': 0.243} n_step 0.185
+done in 705s
+
+real	11m44.963s
+user	11m38.443s
+sys	0m2.802s

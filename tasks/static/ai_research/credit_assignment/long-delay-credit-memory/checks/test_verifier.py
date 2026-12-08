@@ -109,3 +109,11 @@ def test_oracle_passes_the_gate_and_solves_the_lowest_rungs(work):
     rows = out["details"]["measurements"]["rows"]
     assert all(r["frontier"] >= 100 for r in rows.values()), rows
     assert out["reward"]["A"] == pytest.approx(2 / 6) and out["reward"]["Q"] > 0.15
+
+
+def test_overstated_results_are_caught(work):
+    out = run_verifier(fixture_app("overstating", work), work)
+    assert out["returncode"] == 0, out["log"]
+    reproduction = out["details"]["measurements"]["reproduction"]
+    assert reproduction and reproduction[0]["instance"] == "passive_tmaze/L10"
+    assert reproduction[0]["overstated"] and out["details"]["overstated_fraction"] == 1.0

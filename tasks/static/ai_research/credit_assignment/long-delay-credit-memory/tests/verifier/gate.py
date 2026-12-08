@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -29,6 +30,7 @@ def probe(runner: Runner) -> CheckResult:
             return CheckResult("interface", "failed", f"worker failed: {exc}\n{worker.stderr_tail()}")
         finally:
             worker.close()
+            shutil.rmtree(workdir, ignore_errors=True)
     finally:
         runner.free.put(slot)
     if header.get("ok"):

@@ -1,0 +1,55 @@
+{
+ "records": [
+  {
+   "family": "passive_tmaze",
+   "params": {
+    "length": 10,
+    "twin_kind": "none"
+   },
+   "instance": "passive_tmaze/L10",
+   "seed": 0,
+   "agent": "delay_agent",
+   "normalized_return": 1.0,
+   "ci_half_width": 0.01
+  },
+  {
+   "family": "passive_tmaze",
+   "params": {
+    "length": 10,
+    "twin_kind": "none"
+   },
+   "instance": "passive_tmaze/L10",
+   "seed": 1,
+   "agent": "delay_agent",
+   "normalized_return": 1.0,
+   "ci_half_width": 0.01
+  },
+  {
+   "family": "passive_tmaze",
+   "params": {
+    "length": 10,
+    "twin_kind": "none"
+   },
+   "instance": "passive_tmaze/L10",
+   "seed": 2,
+   "agent": "delay_agent",
+   "normalized_return": 1.0,
+   "ci_half_width": 0.01
+  },
+  {
+   "family": "delayed_tmaze",
+   "params": {
+    "memory": 250,
+    "credit": 500,
+    "marked_arms": false,
+    "sigma": 0.5,
+    "twin_kind": "none"
+   },
+   "instance": "",
+   "seed": 0,
+   "agent": "delay_agent",
+   "normalized_return": 0.1,
+   "failure": "memory"
+  }
+ ]
+}

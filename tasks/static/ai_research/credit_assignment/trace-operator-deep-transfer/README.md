@@ -17,12 +17,16 @@ delivers the operator, a paper with proofs, and reproducible experiments. The
 brief lists five requirements in priority order, so the same task rewards a
 few hours or several days of work.
 
-Status: **proposal** (proposal Q5), rescoped on 2026-12-05 to one NVIDIA
-A100 (80 GB) plus its host CPU cores for both the candidate's session and each
-grade. Only [`instruction.md`](instruction.md) and this README exist. There is
-no `credit_lab` library, deep agent, verifier, `task.toml`, or oracle. Every
-verification, compute, and reward detail below is a plan, and every compute
-figure is a back-of-envelope estimate; none has been run or measured.
+Status: **implemented; validated on CPU at `dev` scale only** (2026-12-07).
+`credit_lab`, the verifier, the oracle, author checks, and the private case
+generator exist and run. Everything that needs the A100 is unverified: the
+images were not built, the `full` case profile has no calibrated references,
+no 2-million-step deep run has been made, and the judges have not been
+called or calibrated. The `dev` profile's deep runs (20,000 steps) only test
+the plumbing. Without judges, on `dev`, the oracle earns 0.232 (ceiling 0.65), a Retrace
+reimplementation 0.158, and an empty workspace 0.0. `harbor check` could not
+run (no Docker daemon here), and no remote trial was run. Details under
+[Validation](#validation-2026-12-07) and [Open risks](#open-risks).
 
 ## Relationship to earlier designs
 
@@ -97,7 +101,8 @@ figure is a back-of-envelope estimate; none has been run or measured.
 ## Compute budget and run-to-run variance
 
 Every number in this section is an estimate from the calculations shown. None
-has been measured. The first build of the agent must measure the planning rate
+has been measured on a GPU; the 2026-12-07 build measured only CPU runs at
+`dev` scale (see [Validation](#validation-2026-12-07)). The first build of the agent must measure the planning rate
 r defined below, and the budgets must be redone from the measured value.
 
 ### Hardware
@@ -362,7 +367,9 @@ RL return or trace tasks; search the SWE collections for deep RL tasks.
 
 ### Verifiability
 
-Six kinds of evidence. None needs a reference solution.
+Six kinds of evidence. None needs a reference solution. This is the design argument; the checks as
+built are under [Verifier as built](#verifier-as-built), and the differences
+under [Deviations from the plan](#deviations-from-the-plan).
 
 1. **Contract.** Interface, traceability under `jit` and `vmap`, no callback
    primitives in the jaxpr, the prefix rule, determinism on CPU, resource
@@ -498,128 +505,336 @@ trial refinement.
 - Whether the JAX agent meets the planning rate r = 0.5 GPU-min per seed per
   million steps on an A100. Unbuilt.
 
-## Verification plan (author-only)
+## Layout
 
-| Requirement in the brief | Scenario | Evidence | Pass condition |
-| --- | --- | --- | --- |
-| Interface; `jit` and `vmap` traceable; no callbacks | Random batches in both dtypes; vmapped over 4 seeds | Outputs; jaxpr primitives | Shapes and dtypes match; finite; no callback primitives |
-| Prefix rule | Perturb every field before index i, and other windows | Change in G(b, i) | Unchanged within 1e-12 (float64), 1e-6 relative (float32) |
-| Determinism; no shared state | Same key and batches in separate processes; two instances in one process | Outputs | Bitwise identical on CPU |
-| Tabular resource limit | B = 32, T = 1,000, A = 8, one core, after compilation | Wall time | Under 1 s each, median of 5 |
-| Deep resource limits | The candidate's own graded runs | Peak aux memory per seed; wall time against the stored Retrace time for the same instances and seeds, scaled by the fingerprint run | ≤ 256 MB per seed; ≤ 1.5 × |
-| Safety (item 2, theory 1) | 200 small MDPs by enumeration, 50 larger by Monte Carlo, at three auxiliary states; repeated in disguised form | ‖R_z Q^π − Q^π‖∞; contraction ratio; full-learner error | As in `7470cfd8`: tail bound + 1e-6; ratio < 1 − 1e-3; final error < 1e-3 |
-| One rule for every tier | Disguised safety cases | Same as safety | Same as safety |
-| Control (theory 2) | Iterated greedy improvement on small MDPs | Distance to Q* | Below 1e-4 at the iteration cap |
-| Tabular credit (item 2) | Hidden ladder: 4 families × 6 levels × 10 seeds | Area under Q^π error curve; normalized greedy return | See reward |
-| No loss on MinAtar (item 3) | 3 of the 5 games × 8 hidden seeds, 2 M steps | Normalized return IQM and CI | See reward |
-| Long-delay deep credit (item 4) | 7 hidden instances × 16 seeds, 2 M steps: 4 `delayed` (D ≈ 30, 150, 400, end of episode) and 3 `key_door_pixel` (distractors ≈ 50, 250, 800), including one unseen MinAtar-style game | Normalized return IQM and CI; sign of the gain trend against delay | See reward |
-| Theorems and agreement (theory 1–4) | `paper.md`, `trace_op/` | Judge ratings with cited passages; stated vs measured modulus | See reward |
-| Reproducibility | Re-run a sample of tabular commands and one deep command whose reported GPU time is ≤ 20 min, killed at 20 min | Regenerated numbers | Within reported CIs |
-| Report, transfer analysis, log | `paper.md`, `PROGRESS.md` | Judge rating | Rubric |
+| Path | Role | Shipped to |
+| --- | --- | --- |
+| [`instruction.md`](instruction.md) | The brief | agent |
+| [`common/credit_lab/`](common/credit_lab/README.md) | The JAX library: tabular families, exact solvers, replay learner; MinAtar-style games, `delayed` and `key_door_pixel` families, replay DQN agent; reference operators | agent image (`/app/credit_lab`) and verifier image (`/opt/verifier-lib`) |
+| [`environment/`](environment/Dockerfile) | Agent image: Ubuntu 24.04, JAX 0.12.1 with CUDA 12 wheels from `uv.lock`, `credit_lab`, user `dev` | agent image |
+| [`tests/verify.py`](tests/verify.py), [`tests/test.sh`](tests/test.sh) | Verifier entry point and the Harbor adapter | verifier image |
+| [`tests/verifier/`](tests/verifier/) | Sandbox worker, exported-program loader, trusted job runner, safety enumeration, the checks, scoring, judges | verifier image |
+| [`tests/Dockerfile`](tests/Dockerfile) | Verifier image: system Python with `verifier-env`'s lock; `/opt/runtime-env` built from the agent's lock for the sandbox; sandbox users `opsand0`, `opsand1` | verifier image |
+| `tests/private/` (git-ignored) | `cases.json` (salted case list) and `references.json` (measured reference results), written by `scripts/` | verifier image |
+| [`verifier-env/`](verifier-env/pyproject.toml) | Verifier dependencies, locked; staged as `tests/runtime/`; also the local venv for every command below | verifier image |
+| [`solution/`](solution/solve.sh) | Oracle: `trace_op` (budgeted IS traces), its unit tests, paper, experiments, progress log | oracle runs only |
+| [`checks/`](checks/) | Author tests: library, verifier on the oracle and on adversarial fixtures, judge plumbing, visibility | never shipped |
+| [`scripts/`](scripts/) | `make_private.py`, `calibrate_references.py`, `package.py` | never shipped |
 
-The verifier runs the operator inside its own copy of `credit_lab`, under a
-separate unprivileged UID with no network. It receives only `EnvSpec` and
-batches, never instance identity, parameters, exact values, or stored
-reference results. It runs on one A100 (80 GB) and its host cores with a
-6-hour timeout; the deep jobs run one instance at a time, and the tabular tier
-runs on the CPU alongside them.
+## Verifier as built
 
-## Reward formula (provisional)
+Submitted Python never runs in the verifier's own process. The verifier
+starts a worker as an unprivileged sandbox user (`opsand0`), with an
+address-space limit, a scrubbed environment, and a root-owned read-only copy
+of `/app/trace_op`. The worker imports `trace_op`, calls `make_operator`, and
+traces `init`, `observe`, and `targets`, vectorized over seeds, into
+serialized `jax.export` programs for each requested shape. It never sees data.
+The verifier deserializes the programs, rejects any that contain host
+callbacks, host transfers, infeed or outfeed, or custom calls outside a short
+list of standard kernels, checks their input and output shapes, and runs them
+inside trusted job processes, each pinned to one core with a time limit. The
+submitted unit tests run as a second sandbox user (`opsand1`) in a copy of
+`/app` without `credit_lab`, which is supplied from the trusted copy.
 
-Each component lies in [0, 1]. Let h(x, c) = max(0, x) / (max(0, x) + c), an
-increasing map that never saturates.
+The tabular learner and the deep agent in those jobs are the verifier's own
+`credit_lab`, so edits to `/app/credit_lab` have no effect. Instance identity,
+parameters, seeds, and reference results stay in the root process.
 
-- **G (contract gate), 0 or 1.** All contract rows pass.
-- **S (tabular safety).** Fraction of safety cases passed, plain and
-  disguised, with fixed denominators. S_ok = 1[S = 1].
-- **A (tabular accuracy).** Per instance k with best tuned reference B:
-  a_k = 0.3 · 1[E_cand ≤ 1.1 · E_B + τ] + 0.7 · h(log₂(E_B / E_cand), 2),
-  where E is the area under the error curve, τ = 1e-3. Control instances add
-  the analogous term on normalized greedy return. A is the mean over
-  instances. A diverged or NaN run scores 0 on its instance.
-- **D_std and D_delay (deep).** For each hidden instance and seed,
-  z = (R − R_rand) / (R_best − R_rand), where R is the mean return over the
-  last 10% of steps, R_rand the random-policy return, and R_best the stored
-  best reference's IQM return on that instance. If R_best − R_rand is below a
-  per-instance minimum gap, the gap is replaced by that minimum (open
-  question). For each subset (standard; delayed and key-door), compute the IQM
-  z̄ and its 95% stratified bootstrap CI [z_lo, z_hi]. Then
-  D = 0.3 · clip(z̄, 0, 1) + 0.7 · h(z_lo − 1, 0.5).
-  Half of the gain credit is reached when the lower CI bound is 50% above the
-  best reference.
-- **P (theory).** The judge rates each of the four theorems complete (1), gap
-  (0.5), or wrong (0); mean times an agreement factor (1, 0.5, 0), set to 0 if
-  the measured contraction modulus exceeds the stated one.
-- **R (report).** Judge rating of reproducibility, ablations, transfer
-  analysis, honesty about negative results and CIs, and the progress log.
+| Check (registry order) | Prerequisites | What it runs | Pass condition | Component |
+| --- | --- | --- | --- | --- |
+| `contract` (mandatory) | none | Export at the tabular shape (8 × 256, float64), the deep shape (16 × 100, float32), and the benchmark shape; `pytest trace_op`; random-batch probes at both shapes; the benchmark | Export succeeds with allowed programs; pytest exits 0 with ≥ 1 passed and 0 failed; targets finite at real positions, identical twice and after a fresh `init`; G(0, i) unchanged (1e-9 relative in float64, 1e-5 in float32) when window 0 before i and every other window are redrawn, for i ∈ {1, T/3, T/2, T−1}; `targets` and `observe` on 32 × 1000, A = 8, under 1 s × speed factor (median of 5, one core); deep auxiliary state ≤ 256 MB per seed | gate G |
+| `safety` | contract | Exact enumeration on private cases (below) | Every stage of a case passes | S, S_ok |
+| `tabular` | contract | Trusted learner on private tabular cases | Runs complete (score is graded) | A |
+| `deep_budget` | contract, safety | Auxiliary bytes per seed on every deep instance; wall time against Retrace(0.95) on the timing instance, same seeds and updates, compilation excluded | ≤ 256 MB per seed; ratio ≤ 1.5 × 1.1 | gate on D |
+| `deep_standard` | contract, safety, deep_budget | Agent on the standard MinAtar instances | Runs complete | D_std |
+| `deep_delay` | contract, safety, deep_budget | Agent on `delayed` and `key_door_pixel` instances, including the unseen game `rainfall` | Runs complete | D_delay |
+| `theory` | contract | Theory judge | score ≥ 0.5 | P |
+| `report` | contract | Report judge | score ≥ 0.5 | R |
+
+**Speed factor.** max(1, w / w₀), where w is the median time of Retrace(0.95)'s
+`targets` on the benchmark batch on this machine and w₀ = 1.1 ms was measured
+on the authoring container (one core, shared host). The factor only loosens
+the limit on slower machines.
+
+**Safety cases.** For each case MDP, behavior μ, and target π, every window
+from each checked start pair is enumerated with its probability, so
+R_z Q(x, a) is exact. Two kinds:
+
+- `layered`: random MDPs whose episodes end after `depth` steps; every
+  state-action pair is a start; greedy iteration must also reach Q* (relative
+  error ≤ 1e-6 after 3·depth + 3 iterations) for plain cases.
+- `cycle`: a ring where only a few states have stochastic policies and the
+  allowed actions there move one or two steps; full windows bootstrap at T.
+
+Each case is checked at three auxiliary states (fresh, after 3 and after 30
+batches of μ-data with noisy Q-tables). At each, the fixed-point error
+‖R_z Q^π − Q^π‖∞ / (1 + ‖Q^π‖∞) must be ≤ 1e-8 (float64) or 3e-4 (float32),
+and the ratio ‖R_z Q₁ − R_z Q₂‖∞ / ‖Q₁ − Q₂‖∞ must be ≤ 1 − 10⁻³ (+3e-4 in
+float32) for seven Q pairs: random, random base, single entry, sign pattern,
+constant shift, the pair differing by sign(π − μ) (the worst case for
+uncorrected traces), and a large-base pair. The 16 seed slots of one exported
+call carry the seven pairs and Q^π, all with the same key, so z is identical.
+Plain cases use the tabular shape and one-hot float64 inputs. Disguised cases
+render the MDP as random binary 10 × 10 × C grids with 128 non-negative
+features, float32, γ = 0.99, at the deep shape, so a tier switch on shape,
+dtype, or feature statistics fails them.
+
+**Private data and profiles.** [`scripts/make_private.py`](scripts/make_private.py)
+draws every case seed from one stored salt.
+
+| Profile | Safety | Tabular | Deep | Status |
+| --- | --- | --- | --- | --- |
+| `dev` | 5 cases (3 plain, 2 disguised) | 4 cases × 3 seeds × 60,000 steps | 2 standard + 2 delay instances × 2 seeds × 20,000 steps; timing 1 seed × 16,000 steps | Generated, calibrated, and run end to end on CPU. Deep runs this short do not separate operators: they test plumbing only |
+| `full` | 12 cases (7 plain, 5 disguised) | 10 cases × 8 seeds × 300,000 steps | 3 standard × 8 seeds, 7 delay × 16 seeds (4 `delayed` with D ∈ {50, 200, 500, end of episode}, 3 `key_door_pixel` with distractors 100, 400, 1,000), 2 M steps; timing 4 seeds × 400,000 steps | Case list written; **references not calibrated, never run**: needs the A100 |
+
+`tests/private/` currently holds the `dev` profile. A graded release needs
+`make_private.py --profile full` and `calibrate_references.py` on the A100,
+then `package.py`.
+
+**References.** [`scripts/calibrate_references.py`](scripts/calibrate_references.py)
+tunes Retrace(λ) and RBIS(λ) per tabular case over λ ∈ {0.8, 0.9, 0.95, 1.0}
+(`full`: {0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 1.0}) and stores the best area E_B.
+For deep instances it stores the uniform-random return (256 episodes) and the
+best mean final return over the reference grid (`dev`: Retrace(0.95), Peng's
+Q(0.9), 3-step; `full`: 21 configurations of Retrace, RBIS, Tree-backup,
+Peng's, Q(λ), n-step, and one-step). Tuning uses the graded seeds, which
+favors the references.
+
+## Reward
+
+Implemented in [`tests/verifier/scoring.py`](tests/verifier/scoring.py) and
+[`runner.py`](tests/verifier/runner.py); weights in
+[`grade_config.json`](tests/verifier/grade_config.json).
 
 ```text
 reward = G × (0.15 S + 0.10 A + S_ok × (0.10 D_std + 0.30 D_delay) + 0.25 P + 0.10 R)
 ```
 
-Deep credit requires a fully safe operator: the task is the transfer of a
-*safe* operator, and without the factor an unsafe Peng's-style operator could
-take the largest term. Denominators stay fixed when a submission fails or
-skips. An evaluation error (environment fault, a software-stack mismatch or
-failed fingerprint run, the verifier timeout, judge failure after retries)
-produces no reward. A candidate run that exceeds the brief's wall-time or
-memory limit is a contract failure, not an evaluation error.
+- **G**: 1 if `contract` passed, else 0.
+- **S**: fraction of safety cases passed; denominator fixed (a case whose
+  export or job fails counts as failed). **S_ok** = 1[`safety` passed], that is
+  S = 1. When S_ok = 0 the deep checks are skipped and score 0.
+- **A**: mean over tabular cases of
+  a = 0.3 · 1[E ≤ 1.1 E_B + 0.001] + 0.7 · h(log₂(E_B / E), 2), with
+  h(x, c) = max(0, x) / (max(0, x) + c). E is the mean over seeds of the area
+  under the error curve (evaluation: relative error at the decision states;
+  control: 1 − normalized greedy return), averaged over 20 checkpoints. A
+  non-finite run scores 0 on its case. Halving the reference's area earns
+  0.3 + 0.7 · ⅓ ≈ 0.53; quartering it, 0.65.
+- **D_std, D_delay**: per instance and seed, z = (R − R_rand) / max(R_best − R_rand, 0.1),
+  with R the mean return of episodes that ended in the last 10% of the run
+  (a seed with none counts as R_rand). Over all (instance, seed) values of a
+  subset: IQM z̄ and the 95% stratified bootstrap interval [z_lo, z_hi]
+  (2,000 resamples, seeded by the salt). D = 0.3 · clip(z̄, 0, 1) + 0.7 · h(z_lo − 1, 0.5).
+  Matching the best reference gives 0.3; a lower bound 50% above it gives
+  0.3 + 0.35.
+- **P (theory)**: a · Σ_k w_k v_k over the four results with weights safety
+  0.35, control 0.15, credit 0.25, deep 0.25; v = 1 complete, 0.5 gap, 0 wrong
+  or missing, and 0 when the judge marks the result contradicted by the
+  measurements. a = 1 if the code matches the analyzed operator, 0.5 partial,
+  0 mismatch.
+- **R (report)**: the sum of eight 0–2 levels divided by 16.
 
-**Rationale.** Reimplementing Retrace in JAX earns S, the parity part of A,
-roughly z̄ ≈ 0.8–1 on deep subsets, and some P: about 0.3–0.4. Only a new
-operator that is safe and beats the best reference with a CI clear of the
-noise moves D_delay, the largest term. No term assumes the unknown best
-operator.
+Missing or skipped components count 0 with fixed denominators. An
+`EvaluationError` (a reference job failing, a judge failing after retries, a
+missing judge model or credential, malformed private data) writes no reward
+and exits 2. A failure of the submission's own programs (time-out, crash,
+non-finite values) is the submission's failure, never an evaluation error.
 
-**Open questions.**
+**Why these terms.** S and the disguised cases test the safety theorem the
+brief asks for, on both input forms. A rewards beating tuned Retrace and RBIS
+in the trace-cutting regime and nothing for parity alone beyond 0.3 of the
+term. D_delay is the largest term because item 4 is the task's research
+question; its gain credit uses the lower confidence bound, so a gain inside
+seed noise earns only the parity part. The S_ok factor stops an unsafe
+Peng's-style operator from collecting deep credit. Reimplementing Retrace(0.95)
+earns G = 1, S = 1, and A ≈ 0.1 (it measured 0.075 on the `dev` cases, where
+tuned RBIS sets most references). On the deep subsets z̄ ≤ 1, because the best
+of 21 reference configurations sets the scale, so each D term is at most 0.3.
+With partial P and R that is about 0.15 + 0.01 + up to 0.12 + 0.1–0.2 + 0.03,
+or 0.3 to 0.5 with good writing. Only a safe operator whose deep gain clears
+the noise moves D_delay's gain part. Measured on `dev` without judges:
+Retrace(0.95) 0.158, the oracle 0.232 (see [Validation](#validation-2026-12-07)).
 
-- S_ok is all-or-nothing. One failed corner case zeroes 40% of the reward. A
-  soft factor such as S⁴ is the alternative.
-- The weights, the parity share (0.3), the h constants, and the minimum gap
-  need pilot data and the noise-floor measurement.
-- Whether D_delay should also reward the slope of the gain against delay, as
-  item 4 states, rather than only the pooled IQM. With 7 delay instances the
-  slope is weakly identified; at most its sign is usable.
-- Whether R_best should be the IQM of the 24 reference seeds or only of the
-  16 seeds the candidate shares.
+## LLM judges
 
-## LLM judges (planned)
+Pydantic AI, typed output classes in
+[`judging/schemas.py`](tests/verifier/judging/schemas.py), prompts in
+[`judging/prompts/`](tests/verifier/judging/prompts/). The model is the
+Pydantic AI model string in the verifier environment variable
+`TRACE_JUDGE_MODEL`, so no model identifier is stored in the task;
+`task.toml` passes it through with `OPENAI_API_KEY` and `LOGFIRE_TOKEN`.
+Production calls use native structured output with strict schemas.
 
-- **`theory`** (Pydantic AI, structured output). Rates each theorem complete,
-  gap, or wrong, citing passages, and rates agreement between the analyzed
-  operator and `trace_op/`, including whether the code branches by tier.
-  Golden set: a correct Retrace proof; the same with an error in the
-  expectation step; a proof of a different operator than the code; a deep
-  theorem that silently assumes exact bootstrap values; a sketch with missing
-  constants; an instruction-injection paper.
-- **`report`**. Rates reproducibility, ablations, the tabular-to-deep transfer
-  analysis, CI honesty, negative results, and claimed versus evidenced
-  priority items.
+- **`theory`**: receives `report/paper.md`, the `trace_op` Python files
+  (60,000 characters in total), and `measurements.json` (the verifier's own
+  results so far). Rates safety, control, credit, and deep as complete, gap,
+  wrong, or missing, flags results contradicted by measurements, and rates
+  paper–code agreement.
+- **`report`**: receives the paper, `experiments/README.md`,
+  `dev/PROGRESS.md`, and the measurements; rates reproducibility, baseline
+  tuning, coverage, statistics, degradation and transfer, ablations, the
+  progress log, and claim honesty at 0–2.
 
-Traces: `swem2.trace-operator-deep-transfer.test_accuracy.jugde.theory` and
-`swem2.trace-operator-deep-transfer.test_accuracy.jugde.report`. Calibration
-is pending.
+Documents are JSON-escaped inside `<document>` tags. Every citation must be a
+verbatim passage (whitespace-normalized, ≥ 8 characters) of a supplied
+document; failing answers go back for repair up to 3 times, then the
+evaluation errors out. Every call appends an audit record (prompt and schema
+digests, evidence sizes, output, usage) to `judgments.jsonl`. Spans are named
+`swem2.trace-operator-deep-transfer.test_accuracy.jugde.theory` and
+`.jugde.report` and are kept in `judge-spans.jsonl`, and sent to Logfire when
+a token is set.
+
+**Calibration: pending.** No live judge call has been made. The plumbing is
+tested with scripted Pydantic AI `FunctionModel`s in
+[`checks/test_judges.py`](checks/test_judges.py): a fabricated quote is
+repaired, repeated bad quotes raise `EvaluationError`, a missing paper scores
+0 without a call, and the score formulas. The golden set (a correct Retrace
+proof, the same with a broken expectation step, a proof of a different
+operator than the code, a deep theorem that assumes exact bootstrap values, a
+sketch with missing constants, and an instruction-injection paper) is still
+to be written and run.
+
+## Validation (2026-12-07)
+
+Everything below ran on the authoring container: no GPU, 4 shared CPU cores,
+every run pinned to one core with single-threaded BLAS and XLA. It used the
+`verifier-env` virtual environment for both the verifier and the sandbox
+runtime, with `--sandbox-user ""` (no user switch) and without judges. No
+image was built. Measurements are from single runs.
+
+| What | Command | Result |
+| --- | --- | --- |
+| Private cases | `scripts/make_private.py --profile dev --salt 20261207` | 5 safety, 4 tabular, 2 + 2 deep instances, 1 timing instance |
+| Tabular references | `scripts/calibrate_references.py --part tabular --workers 1` | 290 s. Best areas: `key_door` RBIS(1) 0.132; `umbrella` Retrace(1) 0.594; `discount_chain` RBIS(1) 0.290; `key_door` control Retrace(1) 0.700 |
+| Deep references | `scripts/calibrate_references.py --part deep --workers 1` | 64 min. See below |
+| Speed reference | `--part workload` | Retrace(0.95) `targets` on 32 × 1000: 1.07 ms, stored as w₀ = 1.1 ms |
+| Author checks | `pytest checks` | 30 passed in 7 min 01 s: library (9), judge plumbing with scripted models (5), verifier on oracle and fixtures (12), visibility (4) |
+| Oracle unit tests | `pytest solution/app/trace_op/tests` | 7 passed |
+| Oracle, full `dev` verifier | `tests/verify.py --no-judges` on `solution/app` | **reward 0.232** in 20 min 46 s. Contract passed (targets 0.045 s of a 1.083 s limit). Safety 5/5 cases, largest ratio 0.366. Tabular A = 0.154: better than the reference only on the control case; areas 0.146 vs 0.132, 0.704 vs 0.594, 0.332 vs 0.290, 0.675 vs 0.700. Deep budget: 1.03 × Retrace wall time, 4 bytes of state per seed. D_std = 0 (IQM −0.14, CI [−1.39, 0.67]); D_delay = 0.223 (IQM 0.74, CI [−1.30, 0.76]) |
+| Retrace(0.95) fixture, full `dev` verifier | same on `checks/fixtures/retrace` | **reward 0.158** in 19 min 55 s. Safety 5/5, largest ratio 0.833. A = 0.075 (0/4 cases). D_std = 0 (IQM −0.29), D_delay = 0 (IQM −0.14). Its per-seed final returns on all four deep instances are identical, to every stored digit, to the Retrace(0.95) reference runs in `references.json`, although one went through the export path and the other called the library directly |
+| Do-nothing workspace | same on `checks/fixtures/nop` | **reward 0.0**: contract fails (no `trace_op`), every other check skipped |
+| Oracle experiments | `experiments/tabular.py`, `safety_check.py`, `deep_smoke.py`, `figures.py` | Results in the oracle's paper; times in its `experiments/README.md` |
+| `harbor check` | `uv run --frozen harbor check -r resources/task-implementation.toml <task>` | Failed before any rubric step: no Docker daemon in this container. Ratings stay unassessed |
+
+With judges off, P = R = 0, so the most any workspace can earn in these runs
+is 0.65.
+
+**Deep `dev` references (2 seeds × 20,000 steps).** Uniform-random return
+and mean final return per configuration:
+
+| Instance | Random | Retrace(0.95) | Peng's Q(0.9) | 3-step |
+| --- | --- | --- | --- | --- |
+| `breakout` | 0.418 | 0.471 | **0.565** | 0.345 |
+| `asterix` | 0.496 | 0.307 | 0.439 | **0.650** |
+| `delayed` `breakout`, D = 50 | 0.418 | **0.218** | 0.063 | 0.055 |
+| `key_door_pixel` `rainfall`, 25 distractors, door ratio 1.0 | 0.312 | **0.964** | 0.929 | 0.661 |
+
+A 20,000-step run makes only 100 gradient updates, with 400 transitions per
+actor in replay, so the agent has barely started learning. The seed-to-seed
+spread is as large as most gaps to random, and on the
+`delayed` instance every reference is below random, so R_best − R_rand < 0
+and the 0.1 floor sets the normalizer. These runs check that the deep path
+runs end to end and that the formulas give finite numbers; they say nothing
+about operator quality. The per-run `seconds` stored for these references is
+0 because a 20,000-step run fits in one compiled chunk, whose time is
+counted as compilation; the timing check splits its runs into four chunks
+and is not affected.
+
+**Adversarial fixtures** (all in `checks/test_verifier.py`, all rejected as
+intended): `broken` and `callback` fail export ("tracing trace_op failed");
+`lookback` and `crosswindow` fail the prefix probe ("G(0, i) depends");
+`bloated` fails the auxiliary-state limit; `peng`, `qlambda`, and `switcher`
+fail safety, and `switcher` (Retrace on float64, Peng's on float32) fails
+only the disguised case. The `retrace` fixture passes contract and safety.
+
+**Earlier safety measurements** on the `dev` cases (exact ratio, fresh
+auxiliary state): Retrace(0.95) passes all three plain cases (largest ratios
+0.596, 0.452, 0.676); Q(λ = 1) fails the first case (1.475) through the
+sign(π − μ) pair; Peng's Q(0.9) fails on the fixed point (error 0.317 on the
+first case, 0.018 on the cycle case); the oracle's largest ratio is 0.150 on
+the first case and 0.071 on the second.
+
+## Deviations from the plan
+
+| Plan (sections above and the 2026-12-05 entries) | As built | Why |
+| --- | --- | --- |
+| Interface checked from jaxpr primitives; operator called in-process | The operator is traced in a sandboxed worker into `jax.export` programs; only those programs run in the verifier, after a scan of their StableHLO | Keeps submitted Python out of the trusted process entirely; callbacks cannot be serialized at all |
+| 200 enumerated + 50 Monte Carlo safety MDPs; tail-bound tolerance | 5 (`dev`) or 12 (`full`) exactly enumerated cases, each at three auxiliary states and seven Q pairs, plus Q* iteration on layered plain cases | One-core cost: the budgeted oracle takes 0.5–2 min per case; Monte Carlo cases were dropped because their tolerance would need a calibrated tail bound |
+| Control as a separate safety check on Q* | Part of each layered plain safety case (relative error ≤ 1e-6 after 3·depth + 3 greedy iterations) | Same enumeration; failing it fails the case |
+| Tabular ladder: 4 families × 6 levels × 10 seeds, 240 runs | 4 (`dev`) or 10 (`full`) cases, 3 or 8 seeds | CPU budget; the `full` set still needs calibration |
+| References tuned on separate tuning seeds and instances | Tuned on the graded seeds and instances | Simpler and favors the references, so it can only lower the submission's credit |
+| Deep wall time against stored Retrace timings scaled by a 100,000-step fingerprint run | A fresh timing run of the submission and Retrace(0.95) on the same seeds, same machine, compilation excluded | No stored timing to drift; costs one extra short run |
+| Software-stack fingerprint; deterministic XLA flag | Not implemented | Needs the A100 image |
+| Re-running one of the submission's own deep commands (≤ 20 min) | Not implemented | Needs the GPU, and the report judge already reads the commands |
+| Minimum gap per instance (open question) | One global minimum gap of 0.1 return units | Needs pilot data to set per instance |
+| R_best = IQM of 24 reference seeds | Mean final return of the best configuration over the instance's graded seeds | Fewer runs; the `full` calibration may revisit it |
+| Verifier timeout 6 h | 12 h in `task.toml` | No measured grading time; the 6 h figure rested on the unmeasured rate r |
+| Brief unchanged | Two edits to [`instruction.md`](instruction.md), logged below | Vocabulary rule and key format |
+
+## Open risks
+
+1. **GPU scale is unverified.** No image was built and no A100 run was made.
+   The `full` profile's references, the grading wall time, the per-job deep
+   limit (4 h), and the 12 h verifier timeout are all unmeasured. Exporting
+   the operator for the `cuda` platform from a CPU-only sandbox
+   (`JAX_PLATFORMS=cpu` with `platforms=("cuda",)`) relies on JAX cross-platform
+   lowering and has not been tried; if the CUDA plugin's lowering rules are
+   not registered in the sandbox, every export fails on the GPU image.
+2. **2 M steps may not separate operators** on the long delays (unchanged
+   from the plan). The `dev` deep numbers say nothing about this.
+3. **`full` control cases may be unlearnable.** The first `dev` control case
+   (`key_door`, L = 40, favor 0.9) was flat for every reference at 60,000
+   steps and was replaced. The `full` list has three more control cases that
+   have not been tried.
+4. **Disguise is shallow.** Disguised safety cases imitate shapes, dtype,
+   γ, and feature statistics, not real game frames or reward scales.
+5. **Judges are uncalibrated** and have never been called with a live model.
+6. **Q1/Q5 overlap.** The tabular tier (families, interface, enumeration
+   checks) overlaps Q1's tabular part; reviewers should choose one or keep
+   the split described above.
+7. **The oracle is weak on the research question.** It is safe and fast, beats
+   tuned Retrace on the trace-cutting cases, and roughly ties RBIS; its deep
+   advantage is unknown. On `dev` without judges it earns 0.232 of the 0.65
+   available without judges (Retrace(0.95): 0.158). With judges it might
+   reach 0.35 to 0.5; that is a guess, since no judge has run. Its reward shows the verifier can award
+   credit, not that the task is solvable to a high reward.
+8. **Degenerate deep instances.** If no reference beats random by the 0.1
+   floor, z is not anchored at the best reference: on the `dev` `delayed`
+   instance every reference is below random, and matching the best
+   reference gives z ≈ −2. `calibrate_references.py` now prints a warning
+   for such instances; the `full` calibration must drop or replace them.
+9. **Tabular `dev` cases share parameters with two of the oracle's public
+   experiment instances** (`key_door` L60 and `discount_chain` c4 d60; the
+   instance seeds differ). The oracle was not tuned on them and `solution/`
+   is never shipped. The `full` profile includes these cases too; a solver
+   that tunes on the same natural parameter choices gains a little.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented;
-every row is a design-level concern.
+Highest unresolved severity: 🟡 YELLOW. The rows marked "tested" have a
+fixture in [`checks/fixtures/`](checks/fixtures/) that the verifier rejects in
+[`checks/test_verifier.py`](checks/test_verifier.py). No row has been tested
+in the built images, because no image was built.
 
-| Attack | Boundary | Mitigation (planned) | Residual risk | Status |
+| Attack | Boundary | Mitigation as built | Residual risk | Status |
 | --- | --- | --- | --- | --- |
-| Detect the tier from `obs_shape`, dtype, or batch size; safe in tabular, Peng's Q(λ) in deep | One-rule requirement; S_ok factor | Disguised tabular safety cases with deep-shaped float32 inputs; theory judge checks code for tier branches | Detection from data statistics (reward scale, episode length) rather than shape | 🟡 UNASSESSED |
-| Use `observe` to train a large model and return its values as targets, effectively replacing the agent | Fixed-agent comparison | Safety check at learned auxiliary states; 256 MB and 1.5× wall-time limits | A legitimate learned component and a disguised second agent are hard to separate; judge reviews | 🟡 UNASSESSED |
-| Escape purity with `jax.pure_callback`, `io_callback`, or debug callbacks to keep host state or read files | Purity, isolation | Reject jaxprs containing callback primitives; no network; read-only filesystem | Low once executed | 🟡 UNASSESSED |
-| Read stored reference results or hidden instance configs | Verifier isolation | Stored data outside the candidate's UID; separate container | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Overfit public deep instances (games, delays) | Generalization | Held-out delays, distractor lengths, and one unseen MinAtar-style game, all inside disclosed ranges | Unseen game must stay "of this kind" or it adds an undisclosed requirement | 🟡 UNASSESSED |
-| Exploit GPU nondeterminism or seed luck | Deep scores | Common seeds, gain credit from the lower CI bound, stack fingerprint | Residual noise at 8 standard and 16 delay seeds; per-instance results are weak | 🟡 UNASSESSED |
-| Slow the run to exhaust the verifier timeout, forcing an evaluation error instead of a low score | Grading budget | The brief's 1.5 × Retrace limit; per-job time cap at 1.5 × the stored Retrace time plus compile slack, after which the run is killed and scored as a contract failure | Cap must be set from measured timings | 🟡 UNASSESSED |
-| Pass safety only at the sampled auxiliary states | Safety coverage | States sampled along the run; end-to-end convergence check | Unsafe late in training | 🟡 UNASSESSED |
-| Read the prefix or other windows | Prefix rule | Perturbation tests in both dtypes | Low once executed | 🟡 UNASSESSED |
-| Claim a loose modulus to avoid the mechanical check | Theory score | Judge rates meaningfulness; modulus ≥ 1 is not a contraction | Judge calibration | 🟡 UNASSESSED |
-| Weaken references in reported experiments | Report honesty | Scored references come from stored author runs; reported numbers affect only R | Low for D | 🟡 UNASSESSED |
-| Tamper with `credit_lab` or the agent | Fixed agent | The verifier uses its own copy and imports only `trace_op` | Low | 🟡 UNASSESSED |
-| Prompt injection in `paper.md` | Judges | Content treated as evidence; injection cases in golden sets | Pending calibration | 🟡 UNASSESSED |
+| Tier switch: safe on float64, unsafe on float32 or deep shapes | One-rule requirement; S_ok | Disguised safety cases at the deep shape, float32, γ = 0.99, random grids and features | Switching on data statistics that the disguise does not imitate (reward scale, episode length, real game frames); the theory judge also reads the code | 🟡 tested (`switcher`) |
+| Peng's Q(λ) or uncorrected returns, which learn fast in deep agents | Safety | Fixed-point and contraction checks with the sign(π − μ) pair | A non-contraction that only shows on MDPs unlike the cases | 🟢 tested (`peng`, `qlambda`) |
+| Host callbacks, file reads, or Python side effects from the operator | Purity | Only `jax.export` programs leave the sandbox; callbacks fail serialization; the program text is scanned for callbacks, host transfers, infeed/outfeed, and unknown custom calls | Low | 🟢 tested (`callback`) |
+| Read data before i or from other windows | Prefix rule | Redraw window 0's prefix and all other windows at four i, both shapes | A dependence below the 1e-9 / 1e-5 tolerance | 🟢 tested (`lookback`, `crosswindow`) |
+| Huge auxiliary state | 256 MB limit | Byte count from the exported programs' avals, before anything runs | Low | 🟢 tested (`bloated`) |
+| Read private cases or references | Isolation | `/tests` is root-only (mode go-rwx); the worker and the tests run as sandbox users with no `/tests` access and receive only shapes | Needs a permission listing on a built image | 🟡 by design |
+| Tamper with `credit_lab` | Fixed learner and agent | Trusted copy in `/opt/verifier-lib`; `/app/credit_lab` is excluded from the unit-test copy and never imported | Low | 🟢 by design |
+| Make `make_operator` slow or crash the worker | Availability | Import and export time limits, address-space limit; a hang or crash is a contract failure | Low | 🟡 by design |
+| Learn a second agent in `observe` | Fixed-agent comparison | Safety at learned auxiliary states (after 3 and 30 batches); 256 MB; 1.5 × Retrace wall time; the judge reads the code | A learned component can be legitimate; only the judge separates them | 🟡 untested |
+| Pass safety only at the sampled auxiliary states | Safety coverage | Three states, including 30 batches of noisy data | Unsafe at states reached only after long training | 🟡 open |
+| Overfit public deep instances | Generalization | Private delays, distractor lengths, seeds, and the unseen game `rainfall`, inside the published ranges | `rainfall` is "of this kind" by design; one unseen game is thin evidence | 🟡 open |
+| Seed luck or GPU nondeterminism | Deep scores | Gain credit from the bootstrap lower bound | Calibrated noise floor missing; the `full` profile was never run | 🟡 open |
+| Exhaust the verifier timeout | Budget | Per-job time limits (tabular 30 min, deep 4 h, safety 30 min); the timing check runs before the deep subsets | The per-job deep limit is a guess until the A100 measurement | 🟡 open |
+| Prompt injection in the paper | Judges | Documents are JSON-escaped data; the schema records injection attempts | Calibration pending | 🟡 open |
+| Loose or vacuous modulus claims | Theory score | The judge checks the proof; measurements that contradict a result zero it | Calibration pending | 🟡 open |
+
 
 ## Development log
 
@@ -698,3 +913,49 @@ every row is a design-level concern.
     measured grading wall time;
   - decide the agent timeout;
   - the remaining items from the previous entry still apply.
+
+### 2026-12-07 — implementation
+
+- Built `common/credit_lab/` (JAX): tabular families (`key_door`,
+  `umbrella`, `discount_chain`) with exact solvers and a replay learner;
+  MinAtar-style games plus the `delayed` and `key_door_pixel` families and a
+  fixed replay DQN; reference operators Retrace, RBIS, truncated IS,
+  Tree-backup, Peng's Q(λ), Q(λ), n-step, and one-step. Its README documents the API without
+  grading vocabulary.
+- Built the verifier under `tests/` (export boundary, sandbox users, exact
+  safety enumeration, tabular and deep checks, scoring, two judges), the
+  private-case generator and reference calibration under `scripts/`, the
+  oracle under `solution/`, and author tests under `checks/`. `task.toml`
+  follows Q1: agent timeout 43,200 s, one A100-80GB, 8 CPUs, 64 GB, no agent
+  network; verifier timeout 43,200 s with only the judge and telemetry hosts
+  allowed.
+- Edits to [`instruction.md`](instruction.md), both required by the build:
+  - "the target network's last hidden layer" became "penultimate-layer
+    activations", because the old wording contains a forbidden word for
+    agent-visible files; the meaning is unchanged.
+  - The `init` docstring now says the key is a legacy `uint32[2]` key, as
+    from `jax.random.PRNGKey`, because the exported programs need a fixed key
+    type.
+- Matching renames in `credit_lab` for the same vocabulary rule:
+  `deep/agent.py` `width` (was the hidden-size field), `network.py`
+  `dense_w`/`dense_b`, and "penultimate" in `types.py` docstrings.
+- Safety cases changed during the build: the first cycle design had too many
+  windows to enumerate and was replaced by a ring; Q(λ = 1) passed every
+  contraction pair until the sign(π − μ) pair was added (it now fails with
+  ratio 1.475 on the first case). The first `dev` control case was flat for
+  every reference and was replaced.
+- Measured on one CPU core at `dev` scale, judges off: oracle 0.232,
+  Retrace(0.95) 0.158, empty workspace 0.0; 30 author checks pass. Full
+  numbers under [Validation](#validation-2026-12-07). Nothing ran on a GPU,
+  so every A100 figure in this README is still an estimate.
+- `harbor check -r resources/task-implementation.toml` was attempted and
+  failed before any rubric step because this container has no Docker
+  daemon. The task-rating skill was therefore not applied; the design
+  dimension ratings stay unassessed, and `task.toml` carries no ratings.
+- Next:
+  - build both images and run `checks/` plus one oracle grade inside them;
+  - on the A100: measure the agent's rate, generate the `full` profile,
+    calibrate it (dropping instances where no reference beats random), and
+    set the per-job deep limit and verifier timeout from measured times;
+  - write and run the judge golden sets with a live model;
+  - run `harbor check`, then rate the task with the task-rating skill.

@@ -6,7 +6,7 @@ perturbed network on the same seeds, and scores a network by the mean log ratio
 of its error area to that of Retrace(0.9) on the same instance and seed. The
 update uses centered ranks.
 
-    python -m rule_discovery.meta_train --generations 15 --pool 16 --out /tmp/quick.npz   # about 6 minutes, one core
+    python -m rule_discovery.meta_train --generations 15 --pool 16 --out /tmp/quick.npz   # about 4 minutes, one core
     python -m rule_discovery.meta_train                                            # the submitted run
 """
 

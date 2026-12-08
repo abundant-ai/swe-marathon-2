@@ -32,6 +32,7 @@ from verifier.source import BENCHMARK  # noqa: E402
 
 PRIVATE = ROOT / "tests" / "private"
 PATHS = [str(ROOT / "common"), str(ROOT / "tests")]
+MIN_GAP = json.loads((ROOT / "tests" / "verifier" / "grade_config.json").read_text())["scoring"]["deep_min_gap"]
 TABULAR_GRID = {"dev": [0.8, 0.9, 0.95, 1.0], "full": [0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 1.0]}
 TABULAR_SAFE = ("retrace", "rbis")
 DEEP_GRID = {
@@ -102,6 +103,9 @@ def deep(cases: dict, references: dict, workers: int) -> None:
         best = max(entry["all"], key=lambda k: np.nan_to_num(entry["all"][k]["mean"], nan=-np.inf))
         entry.update(best_operator=best, best=entry["all"][best]["mean"])
         print(f"{case}: random {entry['random']:.3f}, best {best} {entry['best']:.3f}")
+        if entry["best"] - entry["random"] < MIN_GAP:
+            print(f"WARNING {case}: no reference beats random by {MIN_GAP}; z is not anchored at the best "
+                  "reference here. Drop or replace this instance before a graded release.")
     references["deep"] = out
     references.setdefault("provenance", {})["deep"] = {"grid": [list(g) for g in grid],
                                                       "seconds": time.time() - tic}

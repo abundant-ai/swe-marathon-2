@@ -4,16 +4,17 @@
 
 I meta-learned a per-step trace coefficient for off-policy multi-step returns with evolution strategies on the
 small end of the five training families, using one CPU core. The learned trace is close to 1 almost everywhere,
-including on actions the target policy never takes. It learns slightly faster than a tuned Q(λ) and faster than
-Retrace on the validation pool, and it is unsafe: it expands sup-norm distances by up to about 2× on 2–3 layer
-MDPs. A 45-node closed form reproduces the trace with R² = 0.992. Truncating that trace at π/μ gives an operator
-with fixed point Q^π and modulus γ for every evaluation instance in the brief's range. In control it is not a
-contraction in the brief's sense, because greedy policies jump at ties; I prove the weaker Munos et al.
-property and give counterexamples for the stronger one.
+including on actions the target policy never takes. On a held-out validation pool it learns faster than
+Retrace(1), but no faster than Q(0.9) or its own initialization within the noise, and it is unsafe: it expands
+sup-norm distances by up to about 2× on 2–3 layer MDPs. A 45-node closed form reproduces the trace with R² =
+0.992. Truncating that trace at π/μ gives an operator with fixed point Q^π and modulus at most γ for every
+evaluation instance in the brief's range. In control it is not a contraction, because greedy policies jump at
+ties. I prove the one-sided bound T Q − Q* ≤ γ ‖Q − Q*‖ and show that the other side fails, for Retrace(1) too.
 
-Priority items completed: 1 (pipeline), 4 (distillation), 5 (safety). Partly: 2 and 3 (the learned rule's gain over
-tuned references is small and not uniform; see Experiments), 6 (control: a characterization, not a convergence
-proof for the stochastic learner).
+Priority items completed: 1 (pipeline), 4 (distillation), 5 (safety in evaluation). Partly: 2 and 3 (the learned
+rule beats tuned Q(λ) on most training families but the best tuned reference on only one of seven instances, and
+transfers worse than the references to both held-out families; see Experiments), 6 (control: a one-sided bound
+and counterexamples, no convergence proof for the stochastic learner).
 
 ## Method
 
@@ -159,24 +160,40 @@ the net effect.
 (a) The safe operator is not a sup-norm contraction in control: there are tables Q, Q′ with
 ‖T_R Q − T_R Q′‖_∞ > ‖Q − Q′‖_∞, and the ratio is unbounded as Q′ → Q across a greedy tie.
 
-(b) For every table Q, ‖T_R Q − Q*‖_∞ ≤ γ ‖Q − Q*‖_∞ (the property behind Munos et al. 2016, Theorem 2, with
-exactly greedy targets).
+(b) For every table Q and every pair, (T_R Q − Q*)(x, a) ≤ η(x, a) ‖Q − Q*‖_∞ ≤ γ ‖Q − Q*‖_∞, where η is the
+row sum of Theorem 2 under the policies that Q induces. The other side has no such bound: there are tables with
+(Q* − T_R Q)(x, a) > γ ‖Q − Q*‖_∞, for Retrace(1) as well.
 
 *Proof of (a).* The counterexamples in `safety/counterexamples.json` with rule `safe` and mode `control` are
 exact instances with ratios between 26 and 51. In general, if x has two tied greedy actions, raising one of them
 by h changes π(·|x) from (1/2, 1/2) to (1, 0) and μ accordingly. The bootstrap V_Q(x) and the trace c_S at every
-visit of x jump by amounts that do not vanish as h → 0, while ‖Q − Q′‖ = h.
+visit of x jump by amounts that do not vanish as h → 0, while ‖Q − Q′‖ = h. Table 3 measures ratios near 690 at
+h = 10⁻³.
 
-*Proof of (b), outline.* With π greedy in Q, the identity in the proof of Theorem 2 holds with Q′ = Q*, except
-that V_{Q*} now uses π rather than π*: write V_Q − V_{Q*} = (π Q − π* Q*) and use π* Q* ≥ π Q* (optimality)
-and π Q ≥ π* Q (greediness) to get π(Q − Q*) ≤ V_Q − V_{Q*} ≤ π*(Q − Q*). Combined with α_b ≥ 0 from
-c_S ≤ π/μ this bounds each row by the same η(x, a) ≤ γ. Munos et al. give the full argument for increasingly
-greedy sequences; I checked the inequality numerically (Experiments, Table 3) but did not write out every
-step for this operator, so I count (b) as a sketch.
+*Proof of (b).* Let π = greedy(Q), μ the matching ε-soft policy, Δ = Q − Q*, and π* any greedy policy of Q*. The
+rewards satisfy E[r_t | F_t] = Q*(x_t, a_t) − γ E[V*(x_{t+1}) | F_t] with V* = π*Q* (0 at termination). Put this
+into Lemma 1 and regroup as in the proof of Theorem 2:
+(T_R Q − Q*)(x, a) = E[Σ_{t=1}^{T−1} γ^t C_{t−1} (V_Q(x_t) − V*(x_t) − c_t Δ(x_t, a_t))].
+Since Q* is maximized by π*, V*(x) ≥ Σ_b π(b|x) Q*(x, b), so V_Q(x) − V*(x) ≤ Σ_b π(b|x) Δ(x, b). Conditioning on
+x_t as before gives
+E[V_Q(x_t) − V*(x_t) − c_t Δ(x_t, a_t) | F_{t−1}, x_t] ≤ Σ_b α_b Δ(x_t, b) ≤ (1 − E[c_t | F_{t−1}, x_t]) ‖Δ‖_∞,
+using α_b = π(b) − μ(b) c(b) ≥ 0 from c_S ≤ π/μ. Summing as in Theorem 2 gives η(x, a) ‖Δ‖_∞ ≤ γ ‖Δ‖_∞.
+For the other side the same steps give only V_Q − V* ≥ Σ_b π*(b) Δ(b), and the coefficients π*(b) − μ(b) c(b)
+are negative on actions that are greedy for Q but not for Q*, so the row bound is 1 + E[c] instead of 1 − E[c].
+Table 3 shows the lower side exceeding γ by up to 0.13 for the safe operator on random tables near Q*. On a
+larger probe (40 instances, 20 tables each, `experiments/safety_table.py` settings with seed 1) Retrace(1)
+exceeds it by up to 0.49 as well, so this is not specific to the learned trace. ∎
+
+An earlier draft of this section claimed the two-sided bound ‖T_R Q − Q*‖_∞ ≤ γ ‖Q − Q*‖_∞ as a sketch. The
+measurement above refutes it, so I replaced it with the one-sided statement. Munos et al. (2016, Theorem 2)
+prove convergence in control under further assumptions, including targets that become increasingly greedy and
+a pessimistic initialization, which together keep the lower side under control. I did not check whether their
+argument carries over to c_S, whose trace exceeds 1 on greedy actions.
 
 What remains open: convergence of the stochastic learner in control. Theorem 3 needs a fixed contraction, and (a)
-rules that out. Exact iteration converges geometrically by (b), but the learner applies T_R through noisy batch
-means with greedy policies that switch, and I have no proof that it converges to Q*.
+rules that out. By (b), one exact application leaves an error above Q* of at most γ times the current error,
+but nothing I proved bounds the error below Q* the same way, and the learner applies T_R through noisy batch means with
+greedy policies that switch. I have no proof that either converges to Q*.
 
 **Unsafety of the learned rule and the faithful operator.** Both satisfy Theorem 1, so neither is biased: every
 fixed-point residual I measured is at rounding level. Both violate c ≤ π/μ: for an action with π = 0 their
@@ -185,3 +202,96 @@ absolute sum can exceed 1, and the operators expand distances. The counterexampl
 `faithful` are exact expansion cases on 4–6 state acyclic MDPs with deterministic targets and ε ∈ [0.3, 0.6],
 with distance ratios up to about 2. Expansion needs off-policy actions with π = 0 and a long remaining horizon.
 With π > 0 on every action and c ≤ π/μ (for instance near-on-policy behavior) the same proof applies.
+
+## Experiments
+
+Every number below comes from a command in `experiments/README.md`, run on one CPU core. Lower areas are better.
+Standard errors are over seeds (Table 2) or instances (Table 1).
+
+**Table 1: meta-training compute and validation** (`experiments/meta_compute.py`). Mean log area ratio to
+Retrace(0.9) on 16 validation instances that meta-training never used (same distribution as the training pool,
+60,000 steps, seed 7). The paired column is the mean over instances of (rule − submitted rule).
+
+| Rule | Mean log ratio | Paired difference to the submitted rule |
+| --- | --- | --- |
+| initial network (0 generations) | −0.200 ± 0.070 | +0.053 ± 0.054 |
+| 5 generations | −0.168 ± 0.135 | +0.085 ± 0.052 |
+| 15 generations | −0.231 ± 0.095 | +0.022 ± 0.032 |
+| 40 generations (submitted, 776 s) | −0.254 ± 0.114 | 0 |
+| Q(0.9) | −0.213 ± 0.078 | +0.040 ± 0.047 |
+| Retrace(1) | −0.050 ± 0.115 | +0.204 ± 0.101 |
+
+More meta-training helped little. The initial network already outputs a trace between 0.83 and 0.96 (median
+0.89) over π ∈ [0, 1], μ ∈ [0.005, 1], close to Q(0.9). Forty generations widened it to [0.81, 1.04] (median
+0.96), and the validation gain is smaller than the noise of this pool. The validation loss in
+the meta-training log is not monotone (−0.28 after generation 0, −0.45 at the end, with values between).
+
+**Table 2: transfer to larger instances** (`experiments/compare.py`, 500,000 steps, 3 seeds). The five training
+families at sizes well beyond the meta-training pool, and two families I built that the rule never saw
+(`experiments/heldout.py`): a slow chain with a sparse reward at the end and a depth-8 tree with noisy rewards.
+Each reference is tuned over the grid in `compare.py` on seed 0 and then run on all three seeds; the best
+reference is the one with the lowest three-seed mean, which favors the references slightly.
+
+| Instance | Learned | Faithful | Safe | Best tuned reference | Tuned Q(λ) |
+| --- | --- | --- | --- | --- | --- |
+| key_door L=200 | 0.313 ± 0.099 | 0.305 ± 0.109 | 0.867 ± 0.002 | n-step, n=16: 0.318 | 0.530 |
+| umbrella L=100, σ=0.3 | 0.227 ± 0.009 | 0.231 ± 0.010 | 0.229 ± 0.010 | Q(0.9): 0.171 | 0.171 |
+| discount_chain 6×200 | 0.466 ± 0.024 | 0.453 ± 0.031 | 0.631 ± 0.003 | n-step, n=16: 0.156 | 0.481 |
+| distractor_corridor L=200, 8 actions | 0.465 ± 0.013 | 0.440 ± 0.014 | 0.866 ± 0.003 | n-step, n=16: 0.299 | 0.545 |
+| sparse_random 300 states | 0.459 ± 0.016 | 0.451 ± 0.016 | 0.816 ± 0.002 | RBIS(1): 0.609 | 0.619 |
+| slow_chain (held out) | 0.395 ± 0.044 | 0.450 ± 0.047 | 0.476 ± 0.036 | RBIS(1): 0.184 | 0.212 |
+| noisy_tree (held out) | 0.305 ± 0.003 | 0.307 ± 0.003 | 0.243 ± 0.003 | n-step, n=1: 0.185 | 0.199 |
+
+![Mean area per instance for the three rules and the best tuned reference](figures/areas.svg)
+
+What this shows:
+
+- The learned rule beats every tuned reference on sparse_random (0.459 against 0.609) and ties the best on
+  key_door. It beats tuned Q(λ) on four of five training families (on discount_chain only within noise). It loses clearly to tuned n-step returns on
+  discount_chain and distractor_corridor, and to every reference on both families it never saw. On those two the
+  best references bootstrap more (n = 1 on the noisy tree), so a trace pinned near 1 adds variance there.
+- The faithful operator stays within 0.03 of the learned rule everywhere except slow_chain, where it is worse
+  by 0.055.
+- The safe operator pays for safety. Truncating at π/μ cuts the trace after every off-policy action, so on
+  ε = 0.5 instances with long delays it learns about as slowly as Retrace (0.87 against Retrace's 0.86 on
+  key_door). It is the best of the three rules only on the noisy tree, where short traces help.
+
+**Table 3: exact safety measurements** (`experiments/safety_table.py`). Thirty random layered MDPs (3 layers of
+2 states, 2–3 actions, random termination up to 0.3, γ ∈ [0.90, 0.996], ε ∈ [0.05, 0.6], 40% deterministic
+targets); control columns on the first 10. "Modulus" is the exact sup-norm Lipschitz constant in evaluation.
+"Tie ratio" is the largest ‖T Q − T Q′‖ / ‖Q − Q′‖ for tables 10⁻³ apart across a greedy tie. The last two
+columns are the largest one-sided ratios max(T Q − Q*) / ‖Q − Q*‖ and max(Q* − T Q) / ‖Q − Q*‖ minus γ, over 20
+random tables near Q* per instance.
+
+| Rule | Max residual | Max modulus − γ | Modulus > 1 | Tie ratio | Above Q*, − γ | Below Q*, − γ |
+| --- | --- | --- | --- | --- | --- | --- |
+| learned | 4.4e−16 | +0.326 | 6 of 30 | 616 | −0.338 | +0.201 |
+| faithful | 6.7e−16 | +0.334 | 6 of 30 | 620 | −0.365 | −0.263 |
+| safe | 4.4e−16 | −0.380 | 0 of 30 | 690 | −0.553 | +0.127 |
+| Retrace(1) | 4.4e−16 | −0.375 | 0 of 30 | 686 | −0.587 | −0.222 |
+| Q(1) | 5.6e−16 | +0.365 | 6 of 30 | 604 | −0.298 | −0.194 |
+
+Every rule is unbiased (Theorem 1). The safe operator and Retrace(1) contract with modulus below γ (Theorem 2);
+the learned rule, the faithful operator and Q(1) expand distances on the same 6 instances (numbers 0, 6, 10,
+14, 23 and 27 in `results/safety.json`). In control every rule
+is discontinuous at ties, as Theorem 5(a) says. The "above" column is below 0 for every rule, as Theorem 5(b)
+says for the safe operator. The "below" column is positive for the safe operator and the learned rule, which is
+why 5(b) is one-sided.
+
+The counterexamples in `rule_discovery/safety/counterexamples.json` come from `rule_discovery/search.py`: 10
+expansion cases for the learned rule (ratios up to 2.05), 10 for the faithful operator (up to 1.87), and 5 control
+cases for the safe operator (26–51).
+
+## Limitations
+
+- Scale. Meta-training used one CPU core for 13 minutes, a pool of 40 small instances and 40,000-step lifetimes.
+  The brief's budget allows a GPU run several hundred times larger; I did not try one, so I cannot say whether
+  more compute finds a rule that is better than tuned n-step returns.
+- The learned rule's gain is narrow: it beats tuned Q(λ) on most training families but not the best tuned
+  reference, and it transfers worse than the references to both held-out families.
+- References in Table 2 were tuned on a coarse grid (19 points) and on the same instances they are scored on;
+  the rules were not tuned per instance.
+- The safety guarantee is for evaluation only. In control I prove a one-sided bound and nothing about the
+  stochastic learner.
+- Theorem 3 needs at most one visit per pair per episode. I did not measure the every-visit bias on MDPs with
+  revisits.

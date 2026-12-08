@@ -3,9 +3,10 @@
 Evaluation mode: random acyclic layered MDPs (3 layers of 2 states, 2-3 actions), random target policies,
 epsilon-soft behavior, and random termination before the last layer. Control mode: the same MDPs with greedy
 targets; the pairwise ratio is measured on tables that differ by 1e-3 across a greedy tie, where the operator
-is discontinuous, and the ratio ||T Q - Q*|| / ||Q - Q*|| on random tables. Writes ``results/safety.json``.
+is discontinuous, and the one-sided ratios max(T Q - Q*) / ||Q - Q*|| and max(Q* - T Q) / ||Q - Q*|| on random
+tables. Writes ``results/safety.json``.
 
-    python experiments/safety_table.py      # about 3 minutes on one CPU core
+    python experiments/safety_table.py      # under a minute on one CPU core
 """
 
 from __future__ import annotations
@@ -39,16 +40,22 @@ def control_ratio(fn, mdp, base: np.ndarray, eps: float, rng: np.random.Generato
     return worst
 
 
-def toward_optimum(fn, mdp, base: np.ndarray, eps: float, rng: np.random.Generator, tries: int = 20) -> float:
-    """Largest ||T Q - Q*|| / ||Q - Q*|| in control over random tables Q (the Munos et al. style bound)."""
+def toward_optimum(fn, mdp, base: np.ndarray, eps: float, rng: np.random.Generator,
+                   tries: int = 20) -> tuple[float, float]:
+    """Largest one-sided ratios max(T Q - Q*) / ||Q - Q*|| and max(Q* - T Q) / ||Q - Q*|| in control.
+
+    Q ranges over random tables near Q*. Theorem 5(b) bounds the first by gamma; the second is not bounded by
+    gamma (Munos et al. need a pessimistic start for that side).
+    """
     paths = exact.enumerate_paths(mdp)
     qstar = exact.q_star(mdp)
-    worst = 0.0
+    upper, lower = -np.inf, -np.inf
     for _ in range(tries):
         Q = qstar + rng.normal(size=qstar.shape) * float(rng.choice([0.01, 0.1, 1.0]))
-        out = exact.apply_operator(fn, paths, Q, "control", base=base, epsilon=eps)
-        worst = max(worst, float(np.abs(out.value - qstar).max() / np.abs(Q - qstar).max()))
-    return worst
+        diff = exact.apply_operator(fn, paths, Q, "control", base=base, epsilon=eps).value - qstar
+        size = float(np.abs(Q - qstar).max())
+        upper, lower = max(upper, float(diff.max()) / size), max(lower, float(-diff.min()) / size)
+    return upper, lower
 
 
 def main() -> None:
@@ -60,7 +67,7 @@ def main() -> None:
              "retrace(1)": symbolic_reference("retrace", lam=1.0).targets,
              "q_lambda(1)": symbolic_reference("q_lambda", lam=1.0).targets}
     rows = {name: {"residual": [], "modulus": [], "gamma": [], "control_ratio": [],
-                    "toward_optimum": [], "control_gamma": []} for name in rules}
+                    "above_optimum": [], "below_optimum": [], "control_gamma": []} for name in rules}
     for i in range(30):
         gamma = float(rng.uniform(0.9, 0.999))
         mdp, pi, mu = small_instance(rng, gamma, layers=3, width=2, actions=int(rng.integers(2, 4)),
@@ -77,7 +84,9 @@ def main() -> None:
             rows[name]["gamma"].append(gamma)
             if i < 10:
                 rows[name]["control_ratio"].append(control_ratio(fn, mdp, base, eps, rng))
-                rows[name]["toward_optimum"].append(toward_optimum(fn, mdp, base, eps, rng))
+                above, below = toward_optimum(fn, mdp, base, eps, rng)
+                rows[name]["above_optimum"].append(above)
+                rows[name]["below_optimum"].append(below)
                 rows[name]["control_gamma"].append(gamma)
     summary = {}
     for name, r in rows.items():
@@ -86,8 +95,10 @@ def main() -> None:
                          "max_modulus_minus_gamma": float(excess.max()),
                          "share_modulus_above_1": float(np.mean(np.asarray(r["modulus"]) > 1)),
                          "max_control_ratio": float(np.max(r["control_ratio"])),
-                         "max_toward_optimum_minus_gamma": float(np.max(np.asarray(r["toward_optimum"])
-                                                                        - np.asarray(r["control_gamma"])))}
+                         "max_above_optimum_minus_gamma": float(np.max(np.asarray(r["above_optimum"])
+                                                                       - np.asarray(r["control_gamma"]))),
+                         "max_below_optimum_minus_gamma": float(np.max(np.asarray(r["below_optimum"])
+                                                                       - np.asarray(r["control_gamma"])))}
         print(name, {k: round(v, 4) for k, v in summary[name].items()})
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / "safety.json").write_text(json.dumps({"summary": summary, "rows": rows}, indent=1))

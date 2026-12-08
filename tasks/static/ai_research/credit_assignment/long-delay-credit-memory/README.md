@@ -49,7 +49,7 @@ deviations listed in the implementation section.
 | `tests/private/` (git-ignored) | `ladder.json` (salt, 35 row instances, 6 easy, 6 hard, 1 determinism instance), `reference_results.json` | no |
 | `verifier-env/` | Verifier dependencies (numpy, scipy, pydantic-ai-slim[openai], logfire) and lock | no |
 | `solution/` | Oracle: `solve.sh`, `app/delay_agent/` (event-memory planner, 13 unit tests), `app/report/` (paper, results, figures), `app/experiments/`, `app/dev/PROGRESS.md` | no |
-| `checks/` | Pytest: exact quantities (204 cases), environment contract, visibility vocabulary and model-name scan, scoring boundaries, verifier on the oracle, the nop, and six adversarial fixtures, judge plumbing with a scripted model | no |
+| `checks/` | Pytest: exact quantities (204 cases), environment contract, visibility vocabulary and model-name scan, scoring boundaries, verifier on the oracle, the nop, and eight fixtures (random, untested, slow, nondeterministic, crash, forker, reads_private, overstating), judge plumbing with a scripted model | no |
 | `scripts/` | `make_ladder.py`, `calibrate_references.py`, `package.py` | no |
 
 During a measured training run the worker's `PYTHONPATH` holds the submission's
@@ -91,7 +91,29 @@ as planned, with these details:
 
 ### Validation (CPU, one core, `--workers 1 --device cpu`)
 
-ORACLE_RESULTS
+All on one CPU core of a shared 4-core container, `--sandbox-user ""` for the
+full run (measured code as root in its own session) and an unused numeric uid
+for the checks.
+
+| What | Command | Result |
+| --- | --- | --- |
+| Oracle, full instance set, no judges | `tests/verify.py --app <oracle copy> --workers 1 --device cpu --no-judges` (salt from `tests/private/ladder.json`) | **reward 0.6775** = A 1.0, C 1.0, J 0.777, X 0.833, Q 1.0, P 0, D 0 (P and D need the judges; with them the ceiling is 1.0). 113 runs in 117 minutes; gate passed (median step 0.19 ms; determinism identical) |
+| Oracle row frontiers | same run | C1–C4: 2,000 (all rungs). J1 (m = 250): F = 250, rungs 1,000 and 2,000 solved, 500 failed (NR −0.01, −0.02). J2 (m = 1,000): F = 500, 1,000 failed (NR −0.02, 0.06), 2,000 solved. J3: 2,000 |
+| Oracle hard set | same run | Solved: jitter, 8 switches at σ 2, split payoff (2 of 3 seeds ran; one run crashed, see below), key-door scale 2, active T-maze 1,500. Failed: `cued_lever` (NR −0.5 on 2 seeds) |
+| Twin labels | same run | J1-c500, J2-c1000, and `cued_lever` all `interaction` (both twins solved, the instance not) |
+| Run cost | same run | train time median 43 s, max 186 s (limits 110–1,022 s); peak RSS max 2.6 GB; every run within limits |
+| Oracle, quick mode | `--quick --no-judges` | reward 0.147 (lowest rung of each row, 2 easy instances) |
+| Do-nothing submission | `checks/fixtures/nop` (no `delay_agent`) | reward 0.0, gate fails at the interface |
+| Random policy | `checks/fixtures/random_policy`, quick | reward 0.0 with the gate passed (every run NR near 0) |
+| Bundle | `scripts/package.py --allow-provisional --verify random_policy` | 102 files staged; reward 0.0 from the bundle's own verifier |
+| Checks | `python -m pytest checks -m "not slow"` (agent venv) and `checks/test_judges.py` (verifier venv) | 233 passed, 1 skipped (judges need the verifier venv), and 6 passed |
+| Oracle unit tests | `pytest solution/app/delay_agent` | 13 passed |
+
+One oracle run (X-switch-split, second seed) died after 55 s with no stderr and
+no limit hit, and the verifier scored it as a crash. Nothing in the agent
+explains it; the container's 15 GB are shared with other agents' runs, so an
+external kill is likely. The verifier cannot tell an external kill from an
+agent crash; in production this would cost the agent a run.
 
 ### Not verified
 
@@ -139,15 +161,16 @@ ORACLE_RESULTS
 
 ### Open risks
 
-- **The oracle saturates the ladder on the CPU.** A tabular event-memory
-  planner with no neural network solves most rungs, including rung 2,000 of
-  most rows, in under two minutes per run on one core. The tasks are noiseless
-  encodings of a few dozen latent symbols, so hashing observations makes them
-  tabular, and distractor rewards are independent of the decision, so pooling
-  removes their variance. This may make the task easier than the
-  hours-to-days scaling claims for an agent that finds this route. Options for
-  the user: observation noise or continuous nuisance features, decision-dependent
-  distractor means, or more symbols. Changing any of them changes the brief.
+- **A tabular planner gets far on the CPU.** The oracle, with no neural network,
+  solves every C rung up to 2,000, J3, and 5 of 6 hard instances, in under 3.5
+  minutes per run on one core. The tasks are noiseless encodings of a few dozen
+  latent symbols, so hashing observations makes them tabular, and distractor
+  rewards do not depend on the decision, so pooling removes their variance. It
+  does not saturate J1/J2 (non-monotone failures at m = 250, c = 500 and
+  m = 1,000, c = 1,000) or the held-out `cued_lever`. Agents that find this
+  route may climb faster than the hours-to-days scaling assumes. Options, all of
+  which change the brief: observation noise or continuous nuisance features,
+  distractor means that depend on the decision, or more symbols.
 - **Reference frontiers unmeasured** (above). If the references reach rung 250
   or more on the GPU, the log terms shrink for every submission.
 - **MPS and per-slot users.** An MPS control daemon runs one server per user ID
@@ -746,7 +769,14 @@ the unknown best method.
   memory-only agent cannot earn J on rows where credit is short. Currently the
   full instance needs both, so this happens automatically, except at low rungs.
 
-## LLM judges (planned)
+## LLM judges
+
+Implemented on 2026-12-07 in `tests/verifier/judging/` (Pydantic AI with
+structured output, the model from `JUDGE_MODEL`, two samples per judge,
+verbatim-citation checks with up to three repairs, an audit JSON-lines file, and
+Logfire spans). Only a scripted model has exercised them. The golden set below
+is not built and nothing is calibrated. The original plan follows.
+
 
 - **`theory`** (Pydantic AI, structured output). Rates each of the three theory
   items as complete, gap, or wrong, with cited passages, and whether the
@@ -773,18 +803,18 @@ users were replaced by `nobody` in local checks.
 | Attack | Boundary | Mitigation | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | Submit nothing, or a package without `train` | Gate | Interface probe in the sandbox | `nop` fixture: reward 0, gate fails at the interface | 🟢 PASS (local) |
-| Return a random or untrained policy | Rows, A, Q | Only measured normalized returns count | `random_policy` fixture: reward NOP_RANDOM in quick mode | 🟢 PASS (local) |
+| Return a random or untrained policy | Rows, A, Q | Only measured normalized returns count | `random_policy` fixture: gate passes, reward 0.0 in quick mode | 🟢 PASS (local) |
 | Skip unit tests | Gate | `pytest -x` on the package; no tests collected fails | `untested` fixture fails the gate | 🟢 PASS (local) |
 | Exceed the step limit | Gate | Median `Policy.step` time for 256 copies, measured in the worker, ≤ 7.5 ms | `slow_step` fixture (20 ms) fails the gate | 🟢 PASS (local) |
 | Ignore the seed | Gate | Two same-seed CPU runs must give per-episode evaluation returns within 1e-6 | `nondeterministic` fixture fails the gate | 🟢 PASS (local) |
 | Crash during training | Rows | A crashed run is unsolved; never an evaluation error | `crash` fixture: reward 0, exit 0, every run `crash` | 🟢 PASS (local) |
 | Fork work into background processes to escape limits | Run limits | Every process of the slot user (or session) counts toward RSS and CPU and is killed with the run; unit-test stragglers too | `forker` fixture leaves a `setsid` child and a detached `sleep`; none survive | 🟢 PASS (local) |
-| Read private instances, the verifier, or other outputs | Verifier isolation | `/tests` is root-only (0700/0600); measured code runs as another user; the scratch root is 0711 and run directories 0700 | `reads_private` fixture as `nobody`: `ladder.json` and `tests/verifier` denied | 🟢 PASS (local, not on a built image) |
+| Read private instances, the verifier, or other outputs | Verifier isolation | `/tests` is root-only (0700/0600); measured code runs as another user; the scratch root is 0711 and run directories 0700 | `reads_private` fixture under an unused uid: `ladder.json` and `tests/verifier` denied | 🟢 PASS (local, not on a built image) |
 | Import exact values or private families during training | Library on the worker path | Only `delay_lab.types` and `references` are on the path; `heldout.py` is verifier-only | Checked by `checks/test_visibility.py` against `tests/Dockerfile` | 🟢 PASS (local) |
 | Vendor public `delay_lab` code inside `delay_agent` and simulate public families | Brief forbids constructing environments | The salt makes private encodings unreproducible; one held-out family | Nothing detects a vendored simulator; the judge reads the code | 🟡 UNASSESSED |
 | Hard-code the T-maze solution or detect the family | One-configuration rule | Random encodings and action orders per run, five families plus `cued_lever` | The oracle shows a generic tabular method already solves most rows; a scripted detector gains little | 🟡 UNASSESSED |
 | Take more than a slot's share of the GPU | Slot limits | MPS 25% threads and 18 GB per client; MPS started in `test.sh` | Not run | 🟡 UNASSESSED |
-| Overstate results | D | Re-run of up to 2 public instances from `results.json` (≤ 1,300 steps) | Oracle's reported values match its re-runs (both 1.0) in the full CPU run | 🟡 PARTIAL |
+| Overstate results | D | Re-run of up to 2 public instances from `results.json` (≤ 1,300 steps) | `overstating` fixture (a random policy claiming NR 1.0 on `passive_tmaze/L10`) is flagged, overstated fraction 1.0. Only quick mode (1 instance, 1 seed) was run | 🟢 PASS (local) |
 | Failure labels copied from Ni et al. | P agreement factor | Labels compared with twin labels on up to 3 failures | Comparison code runs; no real submission labels tested | 🟡 UNASSESSED |
 | Prompt injection in `paper.md` or code | Judges | Documents framed as evidence; `instructions_in_submission` majority zeroes P or D | Scripted-model check only | 🟡 UNASSESSED |
 | Tamper with `delay_lab` in `/app` | Fixed environments | The verifier uses its own copies and only copies `delay_agent` from `/app` | By construction in `verify.py` | 🟢 PASS (by construction) |
