@@ -2246,3 +2246,23 @@ seed 0 (mean excess error over the run):
 - This is a candidate for version 17: cases where memory cannot recover the state would make an
   agent decide, per state, when a model may be trusted, which neither local run attempted. The
   full private case set is being run on the prototype to check for regressions first.
+
+### 2026-12-08 — the validated-bootstrapping prototype: no new difficulty lever
+
+- Fixed: the first full-set run of the prototype went over the 2 GiB memory limit on one accuracy
+  case (sparse random, random features), because it built per-step feature arrays. Labels are now
+  averaged per (packet, action) before the fit. Targets are fixed doubly robust returns with the
+  model's values as control variates, so the fit is plain least squares and cannot diverge.
+- With that, the full private set (quick, no judges) gives exactly the v16 oracle's result:
+  0.568, tabular 0.579, accuracy 0.810 (26/27), control 0.960. The test flags no model state in
+  any private case.
+- Uniform-target versions of the aliased key-door, umbrella and discount-chain variants flag
+  nothing either: observation history still recovers the state, and v16 and the prototype agree
+  and beat the references 5–100×. The only case where memory truly fails (aliased sparse random,
+  uniform target) is one where LSTD(λ 0.9) still wins (0.019 against 0.023–0.026 over four
+  settings of the trace and the test).
+- Decision: not adopted, and no new cases from this direction. It adds code and theory but fixes
+  nothing the private set measures, and the case it targets cannot be graded because the oracle
+  does not beat the reference there. One useful by-product: the oracle's unit test of a mixed
+  observation asserts the aggregated-model value 0.286, while the best μ-weighted fit is the visit
+  average of returns, 0.187. That test documents a known limitation, not the best answer.
