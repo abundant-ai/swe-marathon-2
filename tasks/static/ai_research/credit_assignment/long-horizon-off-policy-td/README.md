@@ -2609,3 +2609,38 @@ On these numbers the oracle's accuracy credit averages about 0.64 over the new c
 sparse-random cases are where it is weakest. The held-out reference curves will replace the
 selection-seed numbers once calibration finishes. GPT-6.2 Sol's version 16 learner is queued on
 the same twelve cases.
+
+### 2026-12-08 — version 17 local grades: GPT-6.2 Sol's version 16 learner no longer passes
+
+Calibration of the twelve new cases finished. Then:
+- The held-out reference results were merged into `tests/private/`. That leaves 57 ladder cases:
+  45 kept, 11 retired, 12 added. 12 of the 28 accuracy cases now carry an exogenous chain.
+- The bundle was staged with `scripts/package.py`.
+- Two apps were graded locally with the bundle's verifier: the oracle, and the learner GPT-6.2 Sol
+  submitted in trial 116 (version 16) with its `credit_lab` replaced by the current library.
+- Judges and Lean were off, so theory, report and formal are not counted.
+
+| Component | Oracle | GPT-6.2 Sol trial 116 learner |
+| --- | --- | --- |
+| contract | passed | passed |
+| stability | 8/8 | 8/8 |
+| tabular | 0.578 | 0.593 |
+| accuracy | **0.670**, passed (better than the best reference in 27/28) | **0.430**, failed (21/28) |
+| accuracy on the 12 exogenous cases | 0.664 | 0.263 |
+| accuracy on the 16 other cases | 0.675 | 0.555 |
+| control | 0.960 | 0.961 |
+| local reward (no judged parts) | 0.526 | 0.455 |
+| local result | passed | not passed (accuracy below 0.5) |
+
+- In version 16, accuracy was 0.810 for the oracle and 0.736 for this learner, a gap of 0.07.
+  On version 17 the gap is 0.24, and the learner falls below the 0.5 an accuracy score needs
+  for a pass.
+- On the exogenous cases the learner's empirical model over feature rows loses most of its
+  advantage over the tuned references, as the feasibility probe predicted. The oracle keeps
+  its accuracy there (0.664 against 0.675 on the other cases).
+- On the cases that are not exogenous the gap widened too, from 0.07 to 0.12, because the
+  eleven retired cases were ones both learners had saturated.
+- This measures a fixed version 16 learner, not an agent that reads the version 17 brief. An
+  agent now has to notice the chain, find its features from data, and prove when that is
+  correct (theory item 3). Whether that takes it much longer is what an Oddish run would show.
+  Nothing has been submitted; version 17 waits for the user's approval.
