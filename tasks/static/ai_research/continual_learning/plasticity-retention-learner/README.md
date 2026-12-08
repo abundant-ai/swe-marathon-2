@@ -4465,3 +4465,20 @@ without waiting.
   1,024 0.418; translator not reset 0.415; offset 0.01 on the newest pair
   0.421; three generated vectors per example 0.422. None reaches 0.427, so
   none is repeated and the version 26 reference stays.
+
+### 2026-12-08 (hundred-and-twenty-fourth entry)
+
+- diag12's two leading runs are small and unrepeated (three generated
+  vectors per example 0.422, offset 0.01 on the newest pair 0.421), and
+  the last promotion came from exactly such a difference once it was
+  repeated. diag13 submitted at 20:15 UTC (`…-diag13-afe1778b`, eight
+  runs, all on the version 26 setting):
+  - three generated vectors per example with a second seed; the same with
+    the 0.01 offset, two seeds; four generated vectors;
+  - new experiment option `strange_copies`: the translator is fitted on
+    two or three independent sets of blends per batch, not one (the
+    blends are what moved the reference last time); two sets with three
+    generated vectors, two seeds.
+- Rule unchanged: a setting whose two-run mean is 0.427 or more goes to
+  the hidden streams; single runs at 0.427 or more get their second seed
+  first.
