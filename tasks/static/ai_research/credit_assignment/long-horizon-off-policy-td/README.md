@@ -2074,7 +2074,8 @@ Proposition 2; `dev/PROGRESS.md`.
   `2fc9e18a215d4477` (`experiment/oddish/bundle-manifest-v15.sha256`).
 - Submitted with `scripts/oddish/agents-v15.yaml`: oracle, nop, GPT-6.2 Sol (codex, maximum
   effort) and DeepSeek v4.1 Flash (mini-swe-agent), one attempt each, in the Q1 experiment.
-  Oddish created task version 14 for it, because our version 14 was never uploaded. Four trials
-  were created.
+  Oddish created task version 14 for it, because our version 14 was never uploaded. Trials:
+  oracle 107, nop 108, GPT-6.2 Sol 109, DeepSeek v4.1 Flash 110. Trials 101–106 and 111 on the
+  same task version are Oddish's own analysis runs in another experiment (3695c91c), not ours.
 - The local proxy-agent measurement of version 15 is still running; its result will be compared
   with the Oddish model trials.
