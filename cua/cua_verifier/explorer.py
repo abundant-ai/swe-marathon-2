@@ -129,6 +129,25 @@ def prune_screenshot_history(
     return pruned
 
 
+def clip_output(stdout: str, stderr: str, limit: int) -> str | None:
+    """Command output for the judge's timeline: stdout then stderr, head and tail kept within
+    `limit` characters (0 disables)."""
+    if limit <= 0:
+        return None
+    text = stdout.rstrip()
+    if stderr.strip():
+        text = (
+            f"{text}\n[stderr]\n{stderr.rstrip()}"
+            if text
+            else f"[stderr]\n{stderr.rstrip()}"
+        )
+    if len(text) <= limit:
+        return text
+    head = limit * 2 // 3
+    tail = limit - head
+    return f"{text[:head]}\n[... {len(text) - limit} characters omitted ...]\n{text[-tail:]}"
+
+
 def format_session_instruction(
     criteria: list[Criterion],
     *,
@@ -176,6 +195,7 @@ class PydanticAiExplorer:
         system_prompt_path: Path = DEFAULT_EXPLORER_PROMPT,
         bash_policy: BashPolicy | None = None,
         keep_last_screenshots: int = 3,
+        bash_output_chars: int = 2000,
         headless: bool = True,
         model_retries: int = 4,
         session_factory: Callable[
@@ -191,6 +211,7 @@ class PydanticAiExplorer:
         ).hexdigest()[:12]
         self.bash_policy = bash_policy or BashPolicy(enabled=False)
         self.keep_last_screenshots = keep_last_screenshots
+        self.bash_output_chars = bash_output_chars
         self.headless = headless
         self.model_retries = model_retries
         self._session_factory = session_factory
@@ -253,6 +274,7 @@ class PydanticAiExplorer:
                 events: list[str] | None = None,
                 screenshot_path: Path | None = None,
                 criterion_id: str | None = None,
+                output: str | None = None,
             ) -> None:
                 timeline.append(
                     StepRecord(
@@ -262,6 +284,7 @@ class PydanticAiExplorer:
                         events=list(events or []),
                         screenshot_path=_rel_shot(screenshot_path),
                         criterion_id=criterion_id,
+                        output=output,
                     )
                 )
 
@@ -430,6 +453,11 @@ class PydanticAiExplorer:
                         "bash",
                         f"cmd={command[:200]!r} rc={res.return_code}",
                         events=["refused"] if res.refused else [],
+                        output=None
+                        if res.refused
+                        else clip_output(
+                            res.stdout, res.stderr, self.bash_output_chars
+                        ),
                     )
                     return obs
 

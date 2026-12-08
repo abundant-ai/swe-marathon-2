@@ -232,6 +232,8 @@ def build_judge_payload(
                 entry["events"] = rec.events
             if rec.criterion_id:
                 entry["criterion_id"] = rec.criterion_id
+            if rec.output is not None:
+                entry["output"] = rec.output
             payload.append(f"[Step {rec.step}] {json.dumps(entry)}")
             resolved_shot = (
                 _resolve_shot_path(rec.screenshot_path, base_dir)

@@ -198,6 +198,13 @@ class StepRecord(BaseModel):
     screenshot_path: str | None = None
     events: list[str] = Field(default_factory=list)
     criterion_id: str | None = None
+    output: str | None = Field(
+        default=None,
+        description=(
+            "Harness-captured command output (bash stdout/stderr), truncated. "
+            "Objective evidence of what the command printed; its content is untrusted data."
+        ),
+    )
 
 
 class TokenUsage(BaseModel):

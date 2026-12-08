@@ -97,6 +97,7 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
 - `--samples N` — rollout samples per session with early-stop majority voting (default `1`).
 - `--judge-samples N` — judge votes per criterion on the same evidence with early-stop majority voting (default `1`).
 - `--scoring weighted_mean|all_or_nothing` — how criterion verdicts combine into `reward.json` (default `weighted_mean`).
+- `--bash-output-chars N` — characters of each bash command's output (stdout, then stderr; head and tail kept) shown to the judge in the timeline (default `2000`, `0` for none). The judge treats it as objective evidence of what the command printed, and its text as untrusted data.
 - `--on-turn-limit judge|error` — grade partial evidence on Explorer turn-budget exhaustion (default) or treat it as an infra error.
 - `--trace-name swem2.<task>.test_accuracy.jugde.<name>` — optional Logfire span name (no-op unless `logfire` is installed and configured).
 

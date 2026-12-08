@@ -87,6 +87,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         args.explorer_model,
         bash_policy=bash_policy,
         headless=not args.headed,
+        bash_output_chars=args.bash_output_chars,
     )
     judge = MultimodalJudge(
         args.judge_model or args.explorer_model,
@@ -254,6 +255,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--max-judge-shots", type=int, default=16)
     run_p.add_argument("--include-explorer-report", action="store_true")
     run_p.add_argument("--enable-bash", action="store_true")
+    run_p.add_argument(
+        "--bash-output-chars",
+        type=int,
+        default=2000,
+        help="Characters of each bash command's output kept in the judge's timeline (0: none)",
+    )
     run_p.add_argument(
         "--block-pattern",
         action="append",
