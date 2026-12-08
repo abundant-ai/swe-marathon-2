@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from .memory import future_hashes, grow, leaves, outcomes, prefix_hashes, run_history
+from .memory import eligible, future_hashes, grow, leaves, outcomes, prefix_hashes, run_history, window_for
 from .model import EmpiricalModel
 from .planning import plan
 from .projection import fit
@@ -54,7 +54,11 @@ class Learner:
         self.has_next = np.empty(0, dtype=bool)
         self.future = np.empty((0, 4), dtype=np.uint64)
         self.first = np.empty(0, dtype=bool)  # the step starts a run
-        self.splits: list[tuple[np.ndarray, np.ndarray]] = []
+        self.tick = np.empty(0, dtype=np.int64)  # time index within the episode
+        self.episodes: list[tuple[int, int, bool]] = []  # (first stored row, rows, terminated)
+        self.cap: int | None = None  # shortest length of an episode cut by the time limit
+        self.window = window_for(None)
+        self.splits: list[tuple[np.ndarray, ...]] = []
         self.built_at = 0
         self.leaf_ids: dict[int, int] = {}
         self.state_packet = np.empty(0, dtype=np.int64)  # the packet of each model state
@@ -105,7 +109,7 @@ class Learner:
         self.model.add(state[step], self.action[first:][step], nxt, self.reward[first:][step],
                        self.discount[first:][step])
 
-    def _carry(self, end: int, splits: list[tuple[np.ndarray, np.ndarray]], ids: dict[int, int], value: np.ndarray) -> np.ndarray:
+    def _carry(self, end: int, splits: list[tuple[np.ndarray, ...]], ids: dict[int, int], value: np.ndarray) -> np.ndarray:
         """Warm start after a rebuild: each new state takes the old value of the old state it refines."""
         rows = np.flatnonzero(self.packet[:end] >= 0)
         warm = np.zeros(self.model.size, dtype=np.float64)
@@ -137,17 +141,34 @@ class Learner:
         """Store the episodes and update the memory tree and model counts; False if nothing was new."""
         start = len(self.packet)
         parts = []
+        row = start
         for episode in episodes:
             if not episode.actions.size:
                 continue
+            terminated = bool(episode.discounts[-1] == 0)
+            if not terminated:
+                self.cap = episode.length if self.cap is None else min(self.cap, episode.length)
+        window = window_for(self.cap)
+        if window != self.window:  # a shorter time limit appeared: recompute the stored outcomes
+            self.window = window
+            for first, rows, terminated in self.episodes:
+                packets = self.packet[first:first + rows]
+                self.future[first:first + rows] = future_hashes(np.where(packets >= 0, packets, -1), terminated,
+                                                                window)
+        for episode in episodes:
+            if not episode.actions.size:
+                continue
+            terminated = bool(episode.discounts[-1] == 0)
             packets = self._packets(episode)
             T = episode.length
+            self.episodes.append((row, T + 1, terminated))
+            row += T + 1
             history = run_history(np.where(packets >= 0, packets, -1))
             parts.append((packets, prefix_hashes(history), np.append(episode.actions, 0),
                           np.append(episode.rewards, 0.0), np.append(episode.discounts, 0.0),
                           np.arange(T + 1) < T,
-                          future_hashes(np.where(packets >= 0, packets, -1), bool(episode.discounts[-1] != 0)),
-                          np.r_[True, packets[1:] != packets[:-1]]))
+                          future_hashes(np.where(packets >= 0, packets, -1), terminated, self.window),
+                          np.r_[True, packets[1:] != packets[:-1]], np.arange(T + 1)))
         if not parts:
             return False
         self.packet = np.concatenate([self.packet, *[p[0] for p in parts]])
@@ -158,11 +179,13 @@ class Learner:
         self.has_next = np.concatenate([self.has_next, *[p[5] for p in parts]])
         self.future = np.concatenate([self.future, *[p[6] for p in parts]])
         self.first = np.concatenate([self.first, *[p[7] for p in parts]])
+        self.tick = np.concatenate([self.tick, *[p[8] for p in parts]])
         if len(self.packet) >= REBUILD_GROWTH * self.built_at:
             counted = self.has_next & (self.packet >= 0)
             old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
-            self.splits = grow(self.hashes, outcomes(self.future, self.action), counted, self.action, self.reward,
-                               self.first)
+            keep = eligible(self.tick, self.cap, self.window)
+            self.splits = grow(self.hashes, outcomes(self.future, self.action, keep), counted, self.action,
+                               self.reward, self.first)
             self.built_at = len(self.packet)
             self.model = EmpiricalModel(self.spec, self.evaluation)
             self.leaf_ids = {}

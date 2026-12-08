@@ -6,16 +6,23 @@ extensions by one to ``LOOK`` runs differ in either of two ways, tested within t
 
 - what follows: the action together with the packets of the next h runs, for each h in
   ``HORIZONS``, compared by a likelihood-ratio statistic G against the penalty
-  ``BIC_SCALE * dof * log(n)``. Only runs that begin within ``WINDOW`` steps count, and steps
-  too close to a time limit are left out;
-- the reward, per action, by a one-way analysis of variance at level ``ALPHA``, corrected for
-  the number of tests. Without it, states that lead to the same terminal observation with
-  opposite payoffs would stay merged.
+  ``BIC_SCALE * dof * log(n)``. Only runs that begin within a window of ``window_for(cap)``
+  steps count. A step is compared only if its whole window lies before the shortest time limit
+  seen (``eligible``), in every episode, whether it later terminated or was cut: the rule
+  depends on the time index alone, never on what happened next;
+- the reward, per action, by a one-way analysis of variance at level ``reward_level(n)``,
+  corrected for the number of tests. The level shrinks like ``1/n`` once ``n`` exceeds
+  ``LEVEL_SCALE``, so that on a fixed problem the test makes finitely many false splits. Without
+  this test, states that lead to the same terminal observation with opposite payoffs would stay
+  merged.
 
 Looking several runs back matters because a stretch of aliased packets can hide the informative
 one. An extension with fewer than ``MIN_VISITS`` steps does not become a context of its own: such
 rare extensions stay pooled under their parent, whose noisy estimates would otherwise dominate
-early. The model's states are the leaves. Contexts are identified by rolling 64-bit hashes of
+early. If a split context keeps no origin step of its own, the steps that still land there (only
+final, successor-only steps can) go to one of its kept extensions, the one with the smallest
+hash, instead of a state without data (``leaves``). The choice is fixed once the kept extensions
+are, so a settled tree stays settled. The model's states are the leaves. Contexts are identified by rolling 64-bit hashes of
 their packet prefixes.
 """
 
@@ -26,7 +33,8 @@ from scipy.stats import f as f_dist
 
 MAX_DEPTH = 8
 START = -2  # a run before the episode's first one
-ALPHA = 1e-4  # level of the reward test, before the Bonferroni correction
+ALPHA = 1e-4  # level of the reward test, before the Bonferroni correction and the 1/n decay
+LEVEL_SCALE = 100_000  # the reward test's level falls like LEVEL_SCALE / n beyond this many steps
 BIC_SCALE = 0.5  # outcome test: split when G exceeds BIC_SCALE * dof * log(n)
 LOOK = 5  # how many runs further back an extension is compared
 MIN_VISITS = 10  # a smaller extension stays pooled with its parent's other rare extensions
@@ -49,28 +57,37 @@ def run_history(packets: np.ndarray, depth: int = MAX_DEPTH) -> np.ndarray:
 
 
 HORIZONS = (1, 2, 4, 6)
-WINDOW = 32  # steps within which the next runs must begin to count as an outcome
+WINDOW = 32  # steps within which the next runs must begin to count as an outcome (at most)
 
 
-CENSORED = np.uint64(0)  # the next h runs pass the end of a truncated episode: no outcome to compare
+def window_for(cap: int | None) -> int:
+    """The outcome window: ``WINDOW``, or half the shortest time limit seen if that is shorter."""
+    return WINDOW if cap is None else int(min(WINDOW, max(2, cap // 2)))
 
 
-def future_hashes(packets: np.ndarray, truncated: bool) -> np.ndarray:
+def eligible(tick: np.ndarray, cap: int | None, window: int) -> np.ndarray:
+    """Steps whose whole outcome window ends before the time limit ``cap`` (all steps if none was seen).
+
+    The same rule applies to every episode, terminated or cut, so it depends on the time index
+    alone. A step's outcome is then a function of the ``window`` steps from it on, none of which
+    a time limit can cut.
+    """
+    if cap is None:
+        return np.ones(len(tick), dtype=bool)
+    return tick + window <= cap
+
+
+def future_hashes(packets: np.ndarray, terminated: bool, window: int = WINDOW) -> np.ndarray:
     """``(T, len(HORIZONS))`` uint64: the packets of the next h distinct runs, for each h in HORIZONS.
 
-    Only runs that begin within ``WINDOW`` steps count; a later or missing run is "incomplete",
-    and after a termination the runs end with an end marker. Both are real outcomes. When the
-    time limit cut the episode, a step with fewer than ``WINDOW`` steps left is ``CENSORED`` for
-    every horizon. The rule depends on time alone, never on what happened later, so dropping
-    those steps does not select some outcomes over others.
+    Only runs that begin within ``window`` steps count. A run that begins later, or that the
+    episode never reached because the time limit came first, is "beyond the window"; after a
+    termination inside the window the runs end with an end marker.
     """
-    out = np.stack([future_hash(packets, h) for h in HORIZONS], axis=1)
-    if truncated:
-        out[np.arange(len(packets)) + WINDOW > len(packets) - 1] = CENSORED
-    return out
+    return np.stack([future_hash(packets, h, terminated, window) for h in HORIZONS], axis=1)
 
 
-def future_hash(packets: np.ndarray, ahead: int) -> np.ndarray:
+def future_hash(packets: np.ndarray, ahead: int, terminated: bool = False, window: int = WINDOW) -> np.ndarray:
     """``(T,)`` uint64 identifying the packets of the ``ahead`` distinct runs after each step's run."""
     new = np.ones(len(packets), dtype=bool)
     new[1:] = packets[1:] != packets[:-1]
@@ -82,23 +99,34 @@ def future_hash(packets: np.ndarray, ahead: int) -> np.ndarray:
         for step in range(1, ahead + 1):
             source = position + step
             exists = source < len(runs)
-            value = np.full(len(packets), -4, dtype=np.int64)  # after the last run: the episode ended
+            value = np.full(len(packets), -6, dtype=np.int64)  # beyond the window, or never reached
             soon = exists.copy()
-            soon[exists] = starts[source[exists]] < tick[exists] + WINDOW
+            soon[exists] = starts[source[exists]] < tick[exists] + window
             value[soon] = runs[source[soon]]
-            value[exists & ~soon] = -6  # begins too late to count
+            if terminated:  # the last run is the terminal one: after it, the episode has ended
+                value[~exists & (starts[-1] < tick + window)] = -4
             h = (h ^ (value + 7).astype(np.uint64)) * _MULT
             h ^= h >> np.uint64(31)
     return h
 
 
-def outcomes(future: np.ndarray, action: np.ndarray) -> np.ndarray:
-    """``(N, len(HORIZONS))`` int64 ids of (action, next h runs); censored entries stay ``CENSORED_OUTCOME``."""
+def outcomes(future: np.ndarray, action: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    """``(N, len(HORIZONS))`` int64 ids of (action, next h runs); rows outside ``keep`` are ``CENSORED_OUTCOME``."""
     with np.errstate(over="ignore"):
         mixed = (future ^ (action.astype(np.uint64) * np.uint64(0x9E37))[:, None]).view(np.int64)
     mixed[mixed == CENSORED_OUTCOME] = 0  # a genuine id that collides with the sentinel
-    mixed[future == CENSORED] = CENSORED_OUTCOME
+    mixed[~keep] = CENSORED_OUTCOME
     return mixed
+
+
+def reward_level(n: int, tests: int) -> float:
+    """The reward test's level: ``ALPHA / tests``, shrinking like ``1/n`` beyond ``LEVEL_SCALE`` steps.
+
+    Regrowths happen at geometrically spaced data sizes, so the levels are summable and, on a
+    fixed problem, only finitely many null splits occur (Borel-Cantelli); a real difference
+    still gives an F statistic growing like ``n`` against a critical value growing like ``log n``.
+    """
+    return ALPHA / tests * min(1.0, LEVEL_SCALE / max(n, 1))
 
 
 def prefix_hashes(history: np.ndarray) -> np.ndarray:
@@ -170,8 +198,10 @@ def _reward_test(parent_hash: np.ndarray, child_hash: np.ndarray, action: np.nda
 
 
 def grow(hashes: np.ndarray, outcome: np.ndarray, counted: np.ndarray, action: np.ndarray,
-         reward: np.ndarray, first: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Per depth ``d``, the depth-``d`` contexts to extend and the depth-``d + 1`` extensions kept.
+         reward: np.ndarray, first: np.ndarray) -> list[tuple[np.ndarray, ...]]:
+    """Per depth ``d``: the depth-``d`` contexts to extend, the depth-``d + 1`` extensions kept, and
+    the extended contexts with no counted step left under their own hash together with the kept
+    extension that takes their remaining steps (``empty``, ``heir``).
 
     An extension becomes its own context only with at least ``MIN_VISITS`` counted steps; the
     rest of a split context's steps stay together under the context's own hash.
@@ -179,8 +209,9 @@ def grow(hashes: np.ndarray, outcome: np.ndarray, counted: np.ndarray, action: n
     A depth-``d`` context is extended when its extensions by one to ``LOOK`` runs differ,
     since a run of aliased packets can hide the informative one further back.
     """
-    splits: list[tuple[np.ndarray, np.ndarray]] = []
+    splits: list[tuple[np.ndarray, ...]] = []
     frontier = np.ones(len(hashes), dtype=bool)
+    total = int(counted.sum())
     for depth in range(1, hashes.shape[1]):
         rows = np.flatnonzero(frontier & counted)
         chosen = np.empty(0, dtype=np.uint64)
@@ -196,25 +227,61 @@ def grow(hashes: np.ndarray, outcome: np.ndarray, counted: np.ndarray, action: n
                         keys, split = _g_test(hashes[use, depth - 1], hashes[use, column], outcome[use, horizon])
                         found.append(keys[split])
                 found.append(_reward_test(hashes[rows, depth - 1], hashes[rows, column], action[rows],
-                                          reward[rows], ALPHA / tests))
+                                          reward[rows], reward_level(total, tests)))
             chosen = np.unique(np.concatenate(found))
         frontier &= np.isin(hashes[:, depth - 1], chosen)
         children, visits = np.unique(hashes[frontier & counted, depth], return_counts=True)
         kept = children[visits >= MIN_VISITS]
-        splits.append((chosen, kept))
+        splits.append((chosen, kept, *_heirs(hashes[frontier & counted, depth - 1],
+                                              hashes[frontier & counted, depth], chosen, kept)))
         if not chosen.size:
             break
         frontier &= np.isin(hashes[:, depth], kept)
     return splits
 
 
-def leaves(hashes: np.ndarray, splits: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
-    """Hash of each step's leaf context under ``splits``."""
+def _heirs(parent: np.ndarray, child: np.ndarray, chosen: np.ndarray, kept: np.ndarray
+           ) -> tuple[np.ndarray, np.ndarray]:
+    """Extended contexts whose counted steps all went to kept extensions, and each one's heir among them.
+
+    The heir is the kept extension with the smallest hash: an arbitrary but fixed choice, so that
+    it cannot alternate between regrowths as visit counts would when two extensions are equally
+    common.
+
+    ``parent`` and ``child`` are the depth-``d`` and depth-``d + 1`` hashes of the counted steps
+    under the extended contexts.
+    """
+    in_kept = np.isin(child, kept)
+    empty = np.setdiff1d(chosen, np.unique(parent[~in_kept]))
+    if not empty.size:
+        return empty, np.empty(0, dtype=np.uint64)
+    use = in_kept & np.isin(parent, empty)
+    pairs = np.unique(np.stack([parent[use], child[use]]), axis=1)  # sorted by parent, then child
+    best = np.r_[True, pairs[0, 1:] != pairs[0, :-1]]
+    return pairs[0, best], pairs[1, best]
+
+
+def leaves(hashes: np.ndarray, splits: list[tuple[np.ndarray, ...]]) -> np.ndarray:
+    """Hash of each step's leaf context under ``splits``.
+
+    A step that stops at an extended context with no counted step of its own moves to that
+    context's heir, repeatedly if the heir is such a context too (each move goes one level deeper).
+    """
     leaf = hashes[:, 0].copy()
     alive = np.ones(len(hashes), dtype=bool)
-    for depth, (chosen, kept) in enumerate(splits, start=1):
+    for depth, (chosen, kept, *_) in enumerate(splits, start=1):
         if not chosen.size:
             break
         alive &= np.isin(hashes[:, depth - 1], chosen) & np.isin(hashes[:, depth], kept)
         leaf[alive] = hashes[alive, depth]
+    empty = np.concatenate([s[2] for s in splits if len(s) > 2] or [np.empty(0, dtype=np.uint64)])
+    if empty.size:
+        heir = np.concatenate([s[3] for s in splits if len(s) > 2])
+        order = np.argsort(empty)
+        empty, heir = empty[order], heir[order]
+        for _ in range(len(splits)):
+            move = np.isin(leaf, empty)
+            if not move.any():
+                break
+            leaf[move] = heir[np.searchsorted(empty, leaf[move])]
     return leaf

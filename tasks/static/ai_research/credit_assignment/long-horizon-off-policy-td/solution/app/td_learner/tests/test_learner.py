@@ -178,13 +178,97 @@ def test_reward_test_ignores_rounding_in_deterministic_rewards():
     assert kept.size == 1
 
 
-def test_time_limit_censors_by_time_only():
-    from td_learner.memory import CENSORED, WINDOW, future_hashes
+def test_outcome_selection_depends_on_time_only():
+    """A step is compared only if its whole window precedes the shortest cut, in cut and ended episodes alike."""
+    from td_learner.memory import WINDOW, eligible, future_hashes, window_for
     packets = np.arange(WINDOW + 10) % 3
-    cut, ended = future_hashes(packets, truncated=True), future_hashes(packets, truncated=False)
-    late = np.arange(len(packets)) + WINDOW > len(packets) - 1
-    assert np.all(cut[late] == CENSORED) and not np.any(cut[~late] == CENSORED)
-    assert np.array_equal(cut[~late], ended[~late]) and not np.any(ended == CENSORED)
+    cut, ended = future_hashes(packets, terminated=False), future_hashes(np.r_[packets[:-1], -1], terminated=True)
+    keep = eligible(np.arange(len(packets)), len(packets) - 1, WINDOW)
+    assert keep.sum() == len(packets) - WINDOW and np.array_equal(cut[keep], ended[keep])
+    assert window_for(None) == WINDOW and window_for(1000) == WINDOW and window_for(5) == 2 and window_for(9) == 4
+
+
+def chain_episode(rng, gamma, q):
+    """The counterexample of a time-dependent outcome filter: one action, cap of two transitions.
+
+    States s=0, b=1, c=2, d=3, t=4. Resets are uniform on s, b, c. At s the reward is 1 and the
+    episode ends with probability q, else it moves to t, which pays 0 and ends; b -> s, c -> d,
+    d -> s pay 0. Then Q(d) = gamma, and the state after d is reached only at the cap.
+    """
+    state, states, rewards, discounts = int(rng.integers(3)), [], [], []
+    states.append(state)
+    for _ in range(2):
+        if state == 0:
+            end = rng.random() < q
+            rewards.append(1.0); discounts.append(0.0 if end else gamma); state = 4
+        elif state == 4:
+            rewards.append(0.0); discounts.append(0.0)
+        else:
+            rewards.append(0.0); discounts.append(gamma); state = {1: 0, 2: 3, 3: 0}[state]
+        if discounts[-1] == 0.0:
+            states.append(5)
+            break
+        states.append(state)
+    T = len(rewards)
+    index = np.array(states, dtype=np.int32).reshape(T + 1, 1, 1)
+    value = np.ones((T + 1, 1, 1))
+    if discounts[-1] == 0.0:
+        index[-1], value[-1] = 0, 0.0
+    policy = np.ones((T + 1, 1))
+    return Episode(index, value, policy, policy, np.zeros(T, dtype=np.int64), np.array(rewards), np.array(discounts))
+
+
+def test_cut_and_ended_episodes_do_not_split_a_markov_state():
+    """Late steps of ended episodes used to be compared while those of cut ones were dropped.
+
+    That made a fully observed state look history dependent, and the final-only history after d
+    fell into a state without data, valued 0 instead of gamma.
+    """
+    gamma, q = 0.9, 0.5
+    learner = make_learner(EnvSpec(1, 6, 1, gamma, 0), "evaluation")
+    rng = np.random.default_rng(0)
+    for _ in range(30):
+        learner.update([chain_episode(rng, gamma, q) for _ in range(400)])
+    assert learner.model.size == len(learner.packet_ids)
+    d = learner.q_values(np.array([[[3]]], dtype=np.int32), np.ones((1, 1, 1)))[0, 0]
+    assert abs(d - gamma) < 0.02
+
+
+def test_a_split_context_without_origins_hands_its_steps_to_a_fixed_extension():
+    from td_learner.memory import _heirs, leaves
+    parent, a, b, rare = np.uint64(7), np.uint64(11), np.uint64(12), np.uint64(13)
+    hashes = np.array([[parent, a]] * 5 + [[parent, b]] * 3 + [[parent, rare]], dtype=np.uint64)
+    plain = [(np.array([parent]), np.array([a, b]), np.empty(0, np.uint64), np.empty(0, np.uint64))]
+    assert leaves(hashes, plain)[-1] == parent
+    handed = [(np.array([parent]), np.array([a, b]), np.array([parent]), np.array([a]))]
+    np.testing.assert_array_equal(leaves(hashes, handed), [a] * 5 + [b] * 3 + [a])
+    counted = hashes[:8]  # the rare step is a final one, never an origin
+    empty, heir = _heirs(counted[:, 0], counted[:, 1], np.array([parent]), np.array([a, b]))
+    assert list(empty) == [parent] and list(heir) == [a]
+    empty, heir = _heirs(hashes[:, 0], hashes[:, 1], np.array([parent]), np.array([a, b]))
+    assert empty.size == 0  # the rare step counted: the context keeps a state of its own
+
+
+def test_short_time_limit_still_compares_what_follows():
+    """With a cap of four, a 32-step window would leave nothing to compare; half the cap does.
+
+    Resets at A or B, then the shared packet X, then C (reward 1) or D (reward 0) to the cap.
+    Only the run after X tells the two X histories apart.
+    """
+    gamma = 0.9
+    learner = make_learner(EnvSpec(1, 5, 1, gamma, 0), "evaluation")
+    rng = np.random.default_rng(1)
+    policy = np.ones((5, 1))
+    for _ in range(20):
+        batch = []
+        for _ in range(100):
+            left = rng.random() < 0.5
+            states = [0 if left else 1, 2, 3 if left else 4, 3 if left else 4, 3 if left else 4]
+            rewards = [0.0, 0.0] + [1.0 if left else 0.0] * 2
+            batch.append(Episode(np.array(states, dtype=np.int32).reshape(5, 1, 1), np.ones((5, 1, 1)), policy,
+                                 policy, np.zeros(4, dtype=np.int64), np.array(rewards), np.full(4, gamma)))
+        learner.update(batch)
+    assert learner.window == 2 and learner.model.size == 6  # X is split by the run before it
 
 
 def test_markov_counterexample_keeps_one_state_per_packet():
