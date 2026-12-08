@@ -2172,3 +2172,14 @@ Lean off (`--salt 1`), against the oracle on the same check:
   under aliasing), not into overhead; its learner's whole-run cost was 19 CPU seconds at most.
   Caveats: one run, an agent from the author's own model family with the same priors, and no
   judge or Lean scores. Oddish trials with GPT-6.2 Sol and DeepSeek are still needed.
+
+### 2026-12-08 — getting the GPT and DeepSeek trials
+
+- Adding the two model trials to the existing version 15 task (`oddish run --task … -a codex …`
+  and `-a mini-swe-agent …`, same settings as `agents-v15.yaml`) created no trials: Oddish
+  de-duplicates against the skipped trials 109 and 110.
+- A new task version is the only route. The version 16 bundle differs from version 15 only
+  under `solution/`; the instruction, environment and tests are byte-identical. Preflight: no
+  findings; manifest digest `6407250e486b14c5` (`experiment/oddish/bundle-manifest-v16.sha256`).
+  `scripts/oddish/agents-v16.yaml` lists the same four agents. It is prepared but not
+  submitted, and waits for the user's approval.
