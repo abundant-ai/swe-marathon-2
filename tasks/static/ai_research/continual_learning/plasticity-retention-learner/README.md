@@ -4363,3 +4363,28 @@ without waiting.
   of 0.430. The reference stays at 0.425 on the hidden streams.
 - Agent trials 118 (codex, about 6 h 50 min in) and 119 (deepseek, about
   2 h 30 min in) are both running at 14:37 UTC.
+
+### 2026-12-08 (hundred-and-twentieth entry)
+
+- One setting has now been run three times on the practice stream: hold
+  100 with the translator also fitted on blends of two images
+  (ood-h100-t): 0.421, 0.416 (other seed) and 0.420 (diag10 control), mean
+  0.419, spread 0.005. The shipped setting has one run at 0.406. By the
+  setting's own seed spread the bar is 0.416, and its mean clears it. The
+  0.012 spread that set the earlier bar of 0.430 belongs to a different
+  setting (hold 30, linear translator).
+- Decision: measure it on the hidden streams, which is the second step of
+  the rule in any case. Expected gain is about 0.01, so the 0.45 target
+  stays out of reach either way; the point is the standing instruction to
+  keep the strongest validated solution as the reference.
+- Port into `solution/plasticity_retention_learner/` (working tree only,
+  not uploaded as the task): `strange()` in `update.py`, the translator
+  fitted on the anchor's and the encoder's features of both the incoming
+  images and their blends, hold 300 → 100. No new state, so checkpoints
+  are unchanged. Ruff clean, CPU check passed.
+- Submitted at 14:38 UTC as `…-v25s-2daa49bd` (oracle only, separate task
+  name). Rule: it replaces the reference only if the hidden mean exceeds
+  0.4246 by at least 0.005, every stream is at or above its counterpart
+  minus 0.005, time stays under 3,600 s and the source review passes.
+  Otherwise the two files are reverted. `REPORT.md` still describes hold
+  300 and is brought in line with whichever way this goes.

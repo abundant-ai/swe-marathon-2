@@ -45,7 +45,7 @@ DEFAULTS: dict[str, Any] = {
     "energy_generator": True,
     "readout_rate": 0.001,
     "readout_scale": 0.7,
-    "hold": 300.0,
+    "hold": 100.0,
     "widths": (64, 128, 256),
     "strides": (1, 2, 2),
     "translate": 512,

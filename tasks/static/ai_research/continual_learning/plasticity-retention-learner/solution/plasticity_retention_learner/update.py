@@ -40,6 +40,28 @@ def augment(inputs: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
     return (images + 0.20 * (random[:, 4, None, None, None] - 0.5)).clamp(0, 1)
 
 
+def strange(images: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+    """Make images unlike those of the current classes out of a batch of them.
+
+    Every image is blended with another one of the batch, and half of the
+    results have their brightness inverted.
+
+    Args:
+        images: Images in [0, 1], shape (batch, channels, height, width).
+        generator: Source of the random amounts, on the device of the images.
+
+    Returns:
+        Blended images in [0, 1] of the same shape.
+    """
+    batch = images.shape[0]
+    order = torch.randperm(batch, device=images.device, generator=generator)
+    random = torch.rand((batch, 2), device=images.device, generator=generator)
+    share = (0.3 + 0.4 * random[:, 0])[:, None, None, None]
+    blended = share * images + (1 - share) * images[order]
+    invert = (random[:, 1] < 0.5)[:, None, None, None]
+    return torch.where(invert, 1 - blended, blended)
+
+
 def slowed(scores: torch.Tensor, active: torch.Tensor, rate: float) -> torch.Tensor:
     """Scale the gradient that reaches the columns of inactive classes.
 
@@ -99,8 +121,16 @@ def encode(
                 )
             drift = (1 - (features.float() * earlier.float()).sum(1)).mean()
             if learner.translator is not None:
-                moved = learner.translator(earlier)
-                gap = (1 - (moved * features.detach().float()).sum(1)).mean()
+                odd = strange(first_view.float(), learner.generator).contiguous(
+                    memory_format=torch.channels_last
+                )
+                with torch.no_grad():
+                    odd_earlier = learner.anchor(odd)
+                    odd_now = network.encoder(odd)
+                source = torch.cat((earlier, odd_earlier))
+                target = torch.cat((features.detach(), odd_now))
+                moved = learner.translator(source)
+                gap = (1 - (moved * target.float()).sum(1)).mean()
                 gap.backward()
                 learner.translator_optimizer.step()
                 learner.translator_optimizer.zero_grad(set_to_none=True)
