@@ -4334,3 +4334,32 @@ without waiting.
 - Agent trial 119 (deepseek, version 25, 12 hours) queued at 12:00 UTC to
   replace trial 117. The hold on it is lifted: the run is cheap and
   waiting for trial 118 would cost ten hours.
+
+### 2026-12-08 (hundred-and-nineteenth entry)
+
+- diag11 finished at 14:35 UTC (`experiment/v25/diag11-7716ef01/`).
+
+  | run | current | earlier | mean | base |
+  | --- | --- | --- | --- | --- |
+  | ood-h100-t, 1.5 passes | 0.610 | 0.252 | 0.392 | 0.420 |
+  | ood-h100-t, 2 passes | 0.602 | 0.255 | 0.392 | 0.420 |
+  | ood-h100-t, 2 passes in the warm-up | 0.665 | 0.263 | 0.418 | 0.420 |
+  | ood-h100-t, 1.5 passes in the warm-up | 0.653 | 0.264 | 0.415 | 0.420 |
+  | ood-h100-t, 2 passes after the warm-up | 0.573 | 0.253 | 0.381 | 0.420 |
+  | shipped setting, 1.5 passes | 0.613 | 0.240 | 0.384 | 0.406 |
+  | shipped setting, 2 passes | 0.594 | 0.241 | 0.378 | 0.406 |
+  | shipped setting, 2 passes in the warm-up | 0.614 | 0.259 | 0.399 | 0.406 |
+
+- Extra passes are rejected. After the warm-up they lower both current
+  accuracy and retention (the encoder and the readout move further toward
+  the two current classes per batch than the replay can correct). During
+  the warm-up they change nothing measurable. The spare seconds of the
+  reference cannot be turned into score this way.
+- Tally since the upload of version 25: four batches, 32 full-stream
+  runs, covering the hold strength, both translators, unusual-image
+  anchoring, the contrastive weight, a label-free encoder, a prediction
+  offset, shifted views and extra passes. Best single run 0.421, best
+  two-seed average 0.4185, against 0.406 for the shipped setting and a bar
+  of 0.430. The reference stays at 0.425 on the hidden streams.
+- Agent trials 118 (codex, about 6 h 50 min in) and 119 (deepseek, about
+  2 h 30 min in) are both running at 14:37 UTC.
