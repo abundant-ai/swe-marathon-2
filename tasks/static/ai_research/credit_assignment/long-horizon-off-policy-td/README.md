@@ -2332,3 +2332,18 @@ Results, with agent, checking and total time, will be added as the trials finish
   infrastructure fault as nop 108 on version 15, not a task problem. Resubmitting the identical
   bundle and config at 15:16 UTC reused task version 15 and recreated only the oracle, as trial
   119. The model trials 116 and 117 were still queued, not skipped.
+
+### 2026-12-08 — version 16 oracle and nop results
+
+| Trial | Agent | Result | Reward | Agent time | Checking time | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 119 | oracle | passed | 0.899 | 0.2 min | 38.1 min | 42.6 min |
+| 115 | nop | passed | 0 | 0 min | 4.8 min | 9.1 min |
+
+- Oracle components: stability 1.0 (16/16 cases, 8 fresh), tabular 0.579, accuracy 0.810 (26/27;
+  tiers 1.00 / 0.94 / 0.65), control 0.960, formal 3/3 Lean claims verified, theory 1.0 (both
+  judges: all four theorems complete with their Lean lemmas, bound correct, code matches), report
+  0.81.
+- Against version 15's oracle (107: 0.699, theory 0.225) the only change is theory, which the
+  version 16 proof fixes moved from 0.225 to 1.0. The automatic components are unchanged.
+- The model trials 116 (GPT-6.2 Sol) and 117 (DeepSeek) were still queued when the oracle passed.
