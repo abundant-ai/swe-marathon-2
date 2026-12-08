@@ -2128,3 +2128,13 @@ Proposition 2; `dev/PROGRESS.md`.
   positive mass for reward comparisons; the variance floor, BIC count and 10-visit rule are
   stated as coded; the reward level's docstring cites the iterated-logarithm argument instead
   of Borel–Cantelli.
+- Oracle experiments refreshed with the fixed learner (implementation tag `omr-memory-4`): all
+  40 learner curves, the summary and the figures. Accuracy and final errors are unchanged; the
+  random counterexamples' peak weight norms moved (rnd7 1.3 → 16.1, rnd23 14.2 → 13.2), since
+  the window on their 50-step episodes is now 25 steps. The population and control audits and
+  the public-defaults smoke run are byte-identical.
+- The resource benchmark was rerun but not committed. The proxy agent was using two cores, and
+  every timing rose by a similar factor, tree-backup's included (0.33–0.48 s against 0.24–0.28 s);
+  OMR's worst update was 1.53 s, about the same ratio to tree-backup as before, and peak RSS
+  1,245 MiB. The paper keeps the quiet-machine numbers; the benchmark will be rerun once the
+  machine is idle.
