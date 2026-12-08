@@ -3664,3 +3664,99 @@ without waiting.
     (option `project`, linear or with one hidden layer), with generated
     features (allowed) and with stored images (upper bound).
 - `solution/experiments/diagnose.py` updated with `--module` and the probe.
+
+### 2026-12-08 (hundred-and-seventh entry)
+
+- Local checks after the hardening: `pytest checks`, 64 passed in 57
+  minutes.
+- Second measurement of the unchanged reference (the evaluation of the
+  first diagnosis trial `…-diag1-506551c2-0`, version-24 measurement code):
+  0.3722, streams 0.3796 / 0.3729 / 0.3640. The first measurement gave the
+  same three scores to three decimals. Plasticity and retention per stream:
+  0.721 / 0.200, 0.724 / 0.192, 0.731 / 0.181. Measured time 1,881 / 1,934
+  / 1,833 s against 1,764 / 1,811 s the first time, so the time of one
+  learner varies by about 7% between machines while its score does not.
+- Timing probe (`…-time2-7a36bbb8-0`): the reference on the example
+  stream, in one process, restored every five saves. 1,006 s as
+  `run_stream.py` runs it; 1,248 s with the deterministic settings the
+  measurement uses (`cudnn.deterministic`, `use_deterministic_algorithms`),
+  which is 24% more. The measurement itself takes about 1,750 to 1,900 s
+  for the same learner. A learner that its author timed at 3,400 s would
+  be near 6,000 s when measured and would fail the enforced 5,400 s. The
+  gap is a property of the measurement, not of the learner, and has to be
+  closed (step 4, time allowance).
+  - First step taken: the measurement now records where its time goes.
+    Every reply of a worker carries the seconds the call took inside the
+    worker; the runner keeps, per kind of request, the count, the seconds
+    between request and reply, and the seconds inside, with the first
+    request of a kind in each process kept apart
+    (`runner.note_timing`, `take_timings`; reported per stream as
+    `seconds_by_request`). The time that counts is still taken by the
+    runner. An oracle run of this working tree is under way
+    (`…-v25t-1477b3a2-0`); it also repeats the reference under the
+    hardened measurement.
+- Diagnosis, second round (task `…-diag4-d9ff4cc0`, example stream, eight
+  runs side by side, 44 to 52 minutes each). "Final" is accuracy among all
+  outputs over every task at the end of the stream. "Ceiling" is the best
+  closed-form linear classifier fitted on stored images of all classes on
+  the final encoder's features (analysis only).
+
+  | Run | Replay material | Encoder | Output stage | Current, end of task | R | Final | Ceiling |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | ref | generated features | held | cosine rows | 0.584 | 0.213 | 0.112 | 0.263 |
+  | proj-lin-gen | generated features | held | linear projection | 0.584 | 0.112 | 0.044 | 0.285 |
+  | proj-mlp-gen | generated features | held | projection, one hidden layer | 0.797 | 0.108 | 0.037 | 0.269 |
+  | proj-lin-gen-r4 | generated features, twice as many | held | linear projection | 0.599 | 0.150 | 0.061 | 0.281 |
+  | proj-lin-img | stored images, no gradient | held | linear projection | 0.422 | 0.324 | 0.250 | 0.280 |
+  | proj-mlp-img | stored images, no gradient | held | projection, one hidden layer | 0.417 | 0.306 | 0.241 | 0.259 |
+  | ref-free | generated features | free | cosine rows | 0.891 | 0.010 | 0.002 | 0.304 |
+  | rehearsal-free | stored images, with gradient | free | cosine rows | 0.482 | 0.461 | 0.404 | 0.440 |
+
+- What it shows.
+  - The held encoder's features support 0.26 to 0.29 among 100 classes
+    under an ideal linear readout. The reference's own output stage
+    reaches 0.11 of that at the end of the stream. With true images and a
+    trained projection the output stage reaches the ceiling (0.250 of
+    0.280), but accuracy on the current task falls to 0.42. The product of
+    the two moves little: sqrt(current x R) is 0.353 for the reference and
+    0.370 for the upper bound with stored images. The whole family
+    "held encoder, any output stage" ends near 0.38.
+  - A trained projection needs replay material of high fidelity. With
+    generated features it does worse than plain cosine rows (R 0.112
+    against 0.213): it separates generated vectors from real ones instead
+    of classes. The first round's finding that the generator does not limit
+    the cosine rows stands; it does limit any stronger readout.
+  - The first round's reading of the free encoder was wrong in one
+    respect. Its final features still support 0.304 under an ideal
+    readout, more than the held encoder's. The information is there; what
+    fails is reading it without data of the earlier classes. The
+    nearest-class-mean readout is poor everywhere without rehearsal
+    (0.10 to 0.16), so the features are separable only along
+    low-variance directions.
+  - The representation sets the limit. Rehearsal, which trains it on all
+    classes, has a ceiling of 0.44 and reaches 0.40 of it.
+- A second source of evidence on the representation. The learner of trial
+  88 (version 20, 0.609, class statistics, now forbidden) froze an encoder
+  trained on the first task alone and reported 51% on earlier tasks with a
+  streaming linear discriminant. Its encoder differs from the reference's
+  in four ways: three blocks of 64, 128 and 256 channels at full
+  resolution against 32, 64 and 128 at half; a contrastive loss on two
+  views next to the supervised one; mean and maximum pooling of every
+  block; an image averaged with its mirror image. Features of that quality
+  from the first task alone would lift every learner of the family above.
+- Next experiment, cheap by design: a feature scan
+  (`experiment/v25/featscan.py`, task `…-scan1-e64698fd`). Fifteen encoder
+  settings are each taught three tasks of the example stream (about three
+  minutes), and the closed-form probe is applied to training images of all
+  100 classes at batch 0, 150 and 780 and at the end of each task. It
+  varies width and resolution, the contrastive loss, pooling (2x2 means,
+  4x4 means, per-channel maxima), and the length of the free warm-up (150
+  batches, one task, three tasks). Candidate package
+  `experiment/v25/cand_c` adds the options `widths`, `strides` and
+  `peaks`. Full-stream runs follow only for the settings the scan
+  selects.
+- Noted in passing: every task I upload gets one more trial from the
+  platform (`claude-code`, a small model, about half an hour). It writes
+  the description card of the task for the dashboard and its reward of 1
+  says the card was accepted. It does not attempt the task and is not
+  counted anywhere here.

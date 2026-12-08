@@ -9,7 +9,7 @@ from plasticity_retention_runtime.measure import plan_reads
 from verifier.checks.test_no_storage import stream_scan
 from verifier.contracts import CheckResult, VerificationContext
 from verifier.panel import PanelStream, load_panel
-from verifier.runner import run_stream_isolated
+from verifier.runner import run_stream_isolated, take_timings
 from verifier.scoring import panel_score, stream_score
 
 # Stretches recomputed per stream, and the largest divergence accepted
@@ -39,6 +39,7 @@ def score_panel_stream(
     """
     stream = item.stream
     plan = plan_reads(stream, item.measured_tasks)
+    take_timings()
     run = run_stream_isolated(
         context,
         stream,
@@ -66,6 +67,7 @@ def score_panel_stream(
         "restarts": run.restarts,
         "divergence": run.divergence,
         "learner_seconds": measured.learner_seconds,
+        "seconds_by_request": take_timings(),
         "largest_checkpoint_bytes": measured.largest_checkpoint_bytes,
         "current_task_accuracy": current,
         "earlier_task_accuracy": earlier,

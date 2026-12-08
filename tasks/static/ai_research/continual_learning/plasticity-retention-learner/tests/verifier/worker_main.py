@@ -8,6 +8,7 @@ import json
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -85,6 +86,7 @@ def serve(
     spec: StreamSpec | None = None
     while True:
         header, payloads = read_request(requests)
+        started = time.perf_counter()
         operation = header["op"]
         reply: dict[str, Any] = {"ok": True}
         scores = b""
@@ -154,6 +156,9 @@ def serve(
             scores = b""
         reply["ran"] = ran[:]
         ran.clear()
+        # Reported for the record of where the time went; the time that
+        # counts is taken by the process that sent the request.
+        reply["spent"] = time.perf_counter() - started
         replies.write((json.dumps(reply) + "\n").encode() + scores)
         replies.flush()
 

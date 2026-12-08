@@ -108,6 +108,45 @@ def forget_executed() -> None:
     EXECUTED.clear()
 
 
+# Where the measured time went since the last call of take_timings(): for
+# each kind of request, how many there were, the seconds between sending one
+# and its reply, and the seconds the worker says the call itself took. The
+# first request of a kind in a process is kept apart under "<kind>:first".
+TIMINGS: dict[str, list[float]] = {}
+
+
+def note_timing(operation: str, first: bool, elapsed: float, inside: Any) -> None:
+    """Add one request to the record of where the time went.
+
+    Args:
+        operation: The request's kind.
+        first: Whether it was the first of its kind in its process.
+        elapsed: Seconds between sending it and its reply.
+        inside: Seconds the worker reports for the call; anything that is
+            not a number counts as the whole of elapsed.
+    """
+    spent = float(inside) if isinstance(inside, (int, float)) else elapsed
+    entry = TIMINGS.setdefault(f"{operation}:first" if first else operation, [0, 0, 0])
+    entry[0] += 1
+    entry[1] += elapsed
+    entry[2] += spent
+
+
+def take_timings() -> dict[str, dict[str, float]]:
+    """Return where the time went since the last call, and start again.
+
+    Returns:
+        For each kind of request its "count", "seconds" between request and
+        reply, and "inside" seconds the worker reported for the calls.
+    """
+    taken = {
+        name: {"count": count, "seconds": round(seconds, 3), "inside": round(inside, 3)}
+        for name, (count, seconds, inside) in sorted(TIMINGS.items())
+    }
+    TIMINGS.clear()
+    return taken
+
+
 def enforced_seconds(spec: StreamSpec) -> float:
     """Return the learner time at which a stream is stopped.
 
@@ -305,6 +344,7 @@ class Worker:
         """
         self.context = context
         self.folder = folder
+        self.served: set[str] = set()
         self.uid = context.reader_uid if reader else context.worker_uid
         self.gid = context.reader_gid if reader else context.worker_gid
         folder.mkdir(parents=True, exist_ok=True)
@@ -413,6 +453,11 @@ class Worker:
                 "The learner process sent an unreadable reply"
             ) from error
         note_executed(reply.pop("ran", None))
+        operation = str(header["op"])
+        note_timing(
+            operation, operation not in self.served, elapsed, reply.pop("spent", None)
+        )
+        self.served.add(operation)
         if not reply.get("ok"):
             raise CandidateFailure(
                 f"{header['op']} failed: {reply.get('error', 'unknown')}"
