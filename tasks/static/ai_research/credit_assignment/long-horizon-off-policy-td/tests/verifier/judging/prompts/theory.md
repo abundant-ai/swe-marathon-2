@@ -24,6 +24,12 @@ analyzed algorithm is the one in the supplied code.
    across long off-policy delays faster than standard methods (Retrace,
    Tree-backup, GQ, emphatic TD, LSTD), such as an effective-horizon bound, a
    variance bound, or a convergence rate that is compared with theirs.
+   If the learner uses more than the current step's features (such as an
+   episode's history) or sets some features aside (such as features it
+   attributes to an exogenous process), the result must say what the learner
+   recovers or identifies, under which conditions it does so correctly, and
+   how a mistake there enters the bounds. A proof that silently assumes this
+   step is exact is a gap.
 4. **control.** Convergence in control, where the target is greedy with
    respect to the learner's values. Alternatively, a precise statement of the
    conditions needed and where it fails. A precise, correct statement of what

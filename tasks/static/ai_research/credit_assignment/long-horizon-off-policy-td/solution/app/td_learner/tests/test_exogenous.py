@@ -1,0 +1,51 @@
+import numpy as np
+
+from credit_lab import envs, runner
+from credit_lab.sampling import sample_episodes
+from td_learner import make_learner
+from td_learner.exogenous import Detector
+
+
+def exogenous_indices(instance, chain_states):
+    """Indices that differ between the chain states of one base state."""
+    index = instance.features.index.reshape(-1, chain_states, *instance.features.index.shape[1:])
+    value = instance.features.value.reshape(index.shape)
+    found = set()
+    for s in range(index.shape[0]):
+        rows = [set(index[s, e][value[s, e] != 0].tolist()) for e in range(chain_states)]
+        if rows[0]:
+            found |= set.union(*rows) - set.intersection(*rows)
+    return found
+
+
+def detect(instance, steps, seed=0):
+    detector = Detector(instance.features.dim, instance.mdp.num_actions, instance.features.max_active)
+    rng, seen = np.random.default_rng(seed), 0
+    while seen < steps:
+        batch = sample_episodes(instance, instance.behavior(), instance.target, 16, rng)
+        detector.add(batch)
+        seen += sum(episode.length for episode in batch)
+    return set(detector.decide().tolist())
+
+
+def test_detector_finds_exogenous_features_and_no_others():
+    base = envs.key_door(40, 2, 0.0, 0.99, 0.3, "one_hot", seed=1)
+    instance = envs.with_exogenous(base, num_states=8, active=2, stay=0.9, seed=2)
+    truth = exogenous_indices(instance, 8)
+    dropped = detect(instance, 40_000)
+    assert dropped <= truth
+    assert len(dropped) >= 0.8 * len(truth)
+
+
+def test_detector_drops_nothing_without_an_exogenous_process():
+    for instance in (envs.key_door(40, 2, 0.0, 0.99, 0.3, "aliased", seed=3),
+                     envs.sparse_random(150, 3, feature="tile", seed=4, horizon=300)):
+        assert detect(instance, 30_000) == set()
+
+
+def test_learner_with_exogenous_features_approaches_the_plain_error():
+    base = envs.key_door(40, 2, 0.0, 0.99, 0.3, "one_hot", seed=5)
+    instance = envs.with_exogenous(base, num_states=16, active=2, stay=0.9, seed=6)
+    plain = runner.run(base, make_learner, "evaluation", 60_000, 7).metric[-1]
+    extended = runner.run(instance, make_learner, "evaluation", 60_000, 7).metric[-1]
+    assert extended <= 2.0 * plain + 0.01

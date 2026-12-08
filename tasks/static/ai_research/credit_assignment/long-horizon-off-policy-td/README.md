@@ -2493,3 +2493,59 @@ case's own budget):
   includes the identifier, a proof that the identification is consistent, and instruction and
   ladder changes. That is a version 17 build; it would not be submitted without the user's
   approval.
+
+### 2026-12-08 — version 17 in progress: exogenous instances in the task
+
+The probe above became a version 17 build. It is not submitted and needs the user's approval
+first.
+
+- **Library.** `credit_lab.envs.with_exogenous(instance, num_states, active, stay, fanout, pool,
+  seed)` builds the product instance. Two tells from the probe are removed:
+  - The probe shared distractor indices across action rows. Now each action row gets its own
+    indices, so the exogenous part is not the one set of indices that every action shares.
+  - The probe gave them the value 1 on tile features. Now they take the instance's most common
+    nonzero feature value.
+
+  Random-projection features are excluded: their indices are always active, which would make
+  the toggling exogenous indices stand out. Two public instances (key_door aliased, umbrella
+  tile) carry a chain.
+- **Instruction.**
+  - The feature paragraph states the ranges: chain of 8–64 states, stay probability 0.5–0.95,
+    1–4 features per action row, one-hot/tile/aliased features only.
+  - Theory item 3 asks the paper to say when the learner sets the right features aside and how
+    a wrong choice enters the bounds.
+  - The experiments list adds the size of an exogenous process as a degradation axis.
+  - The report and theory judge prompts say the same.
+- **Ladder.** Eleven saturated accuracy cases, which every recent learner solved, are retired.
+  Twelve exogenous cases are added: three per family, spread over tiers 1–3 and the three
+  allowed feature kinds, with 16–64 chain states, 1–3 indices per row and stay probability
+  0.8–0.95. References are being calibrated on them with the usual grid and held-out selection
+  seed.
+- **Oracle.** A detector (`td_learner/exogenous.py`) keeps clustered cross-moment statistics on
+  the stream. At each model rebuild it decides which indices to set aside; rows with those
+  indices zeroed key the memory and the model. The final readout is a weighted least-squares
+  fit on the full raw rows, so a mistaken drop costs model resolution but never removes a
+  feature from the value fit. It is disabled when a row has more than 24 active indices
+  (dense rows have no room for a chain, and the test would be too slow). New unit tests check:
+  - precision and recall of at least 0.8;
+  - no drops on instances without a chain;
+  - error with a chain within 2× (plus 0.01) of the error without.
+
+  The other 17 tests still pass. Without a chain the oracle's result is unchanged (0.00215 on
+  the regression case).
+
+First measurements on six exogenous cases (mean excess error, one seed):
+
+| Case | New oracle | Version 16 oracle | GPT-6.2 Sol's learner (trial 116) | Best reference (3 settings) |
+| --- | --- | --- | --- | --- |
+| key_door aliased, t1 | 0.030 | 0.102 | 0.104 | 0.081 |
+| umbrella aliased, t1 | 0.060 | 0.223 | 0.104 | 0.303 |
+| discount chain aliased, t2 | 0.028 | 0.150 | 0.252 | 0.327 |
+| sparse random tile, t2 | 0.026 | 0.045 | 0.069 | 0.238 |
+| key_door one-hot, t3 | 0.126 | 0.183 | 0.566 | 0.499 |
+| sparse random aliased, p7 | 0.038 | 0.197 | 0.386 | 0.480 |
+
+Approximate accuracy credit across these six cases: new oracle about 0.82, version 16 oracle
+about 0.37, GPT-6.2 Sol's version 16 learner about 0.22. Still to do: finish the calibration and
+merge it, time the oracle on all twelve new cases, write the identification theorem in the
+paper, then run a full local grade.

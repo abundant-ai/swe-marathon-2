@@ -6,13 +6,15 @@ approximation. The authors were asked to compare their learner with a set of
 reference learners (Q(lambda), Tree-backup, Retrace, RBIS, truncated
 importance sampling, GQ/TDC, emphatic TD, LSTD, target-network TD) on five
 environment families (key_door, umbrella, discount_chain, sparse_random,
-counterexamples) and four feature kinds (one-hot, tile, random, aliased), and
+counterexamples) and four feature kinds (one-hot, tile, random, aliased),
+some of them with observations that carry an exogenous Markov process, and
 to measure:
 
 - excess error against environment steps, on every family and feature kind;
 - stability on the counterexample family, including variants built to break
   their own method;
-- degradation as delay, off-policyness, noise, and aliasing grow;
+- degradation as delay, off-policyness, noise, aliasing, and the size of an
+  exogenous process grow;
 - greedy return relative to optimal in control;
 - ablations of each part of their design.
 
