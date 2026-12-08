@@ -6,9 +6,13 @@ import argparse
 import dataclasses
 import importlib
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+# Deterministic matrix products on the GPU need this before CUDA starts.
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
 import torch
 from plasticity_retention_runtime import (
@@ -69,6 +73,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    # Timed runs use deterministic algorithms, which are slower; the time
+    # reported here is meant to include that.
+    torch.backends.cudnn.deterministic = True
+    torch.use_deterministic_algorithms(True, warn_only=True)
     sys.path.insert(0, "/app")
     learner_class = importlib.import_module(args.learner).Learner
     config = load_config(args.stream, args.streams)

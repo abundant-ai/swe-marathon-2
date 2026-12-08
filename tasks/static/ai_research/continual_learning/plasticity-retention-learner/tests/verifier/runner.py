@@ -108,14 +108,23 @@ def forget_executed() -> None:
     EXECUTED.clear()
 
 
+# A learner is restored in a new process many times per stream, and the first
+# call of each kind in a new process pays for starting libraries and the GPU,
+# about 1 to 1.6 s for a load and 0.9 s for an observe on the reference
+# learner. Its author, who runs the stream in one process, never sees that
+# time. So the first request of a kind in a process counts as much as later
+# requests of that kind have taken on average, as long as the excess stays
+# under this many seconds; any excess beyond it counts in full.
+START_UP_FORGIVEN_SECONDS = 3.0
 # Where the measured time went since the last call of take_timings(): for
 # each kind of request, how many there were, the seconds between sending one
-# and its reply, and the seconds the worker says the call itself took. The
-# first request of a kind in a process is kept apart under "<kind>:first".
+# and its reply, the seconds the worker says the call itself took, and the
+# seconds counted against the allowance. The first request of a kind in a
+# process is kept apart under "<kind>:first".
 TIMINGS: dict[str, list[float]] = {}
 
 
-def note_timing(operation: str, first: bool, elapsed: float, inside: Any) -> None:
+def note_timing(operation: str, first: bool, elapsed: float, inside: Any) -> float:
     """Add one request to the record of where the time went.
 
     Args:
@@ -124,12 +133,26 @@ def note_timing(operation: str, first: bool, elapsed: float, inside: Any) -> Non
         elapsed: Seconds between sending it and its reply.
         inside: Seconds the worker reports for the call; anything that is
             not a number counts as the whole of elapsed.
+
+    Returns:
+        The seconds that count against the allowance: elapsed, less the
+        forgiven part of a process's start-up when the request was the first
+        of its kind there.
     """
     spent = float(inside) if isinstance(inside, (int, float)) else elapsed
-    entry = TIMINGS.setdefault(f"{operation}:first" if first else operation, [0, 0, 0])
+    counted = elapsed
+    usual = TIMINGS.get(operation)
+    if first and usual and usual[0]:
+        excess = max(0.0, elapsed - usual[1] / usual[0])
+        counted = elapsed - min(excess, START_UP_FORGIVEN_SECONDS)
+    entry = TIMINGS.setdefault(
+        f"{operation}:first" if first else operation, [0, 0, 0, 0]
+    )
     entry[0] += 1
     entry[1] += elapsed
     entry[2] += spent
+    entry[3] += counted
+    return counted
 
 
 def take_timings() -> dict[str, dict[str, float]]:
@@ -137,11 +160,17 @@ def take_timings() -> dict[str, dict[str, float]]:
 
     Returns:
         For each kind of request its "count", "seconds" between request and
-        reply, and "inside" seconds the worker reported for the calls.
+        reply, "inside" seconds the worker reported for the calls, and
+        "counted" seconds that went against the allowance.
     """
     taken = {
-        name: {"count": count, "seconds": round(seconds, 3), "inside": round(inside, 3)}
-        for name, (count, seconds, inside) in sorted(TIMINGS.items())
+        name: {
+            "count": count,
+            "seconds": round(seconds, 3),
+            "inside": round(inside, 3),
+            "counted": round(counted, 3),
+        }
+        for name, (count, seconds, inside, counted) in sorted(TIMINGS.items())
     }
     TIMINGS.clear()
     return taken
@@ -416,7 +445,9 @@ class Worker:
             allowance: Seconds to wait for the reply.
 
         Returns:
-            Wall-clock seconds between sending the request and its reply.
+            The seconds that count against the allowance: the wall-clock
+            time between sending the request and its reply, less the
+            forgiven start-up of a new process (see note_timing).
 
         Raises:
             CandidateFailure: The learner raised, the process ended, or the
@@ -453,11 +484,7 @@ class Worker:
                 "The learner process sent an unreadable reply"
             ) from error
         note_executed(reply.pop("ran", None))
-        operation = str(header["op"])
-        note_timing(
-            operation, operation not in self.served, elapsed, reply.pop("spent", None)
-        )
-        self.served.add(operation)
+        inside = reply.pop("spent", None)
         if not reply.get("ok"):
             raise CandidateFailure(
                 f"{header['op']} failed: {reply.get('error', 'unknown')}"
@@ -468,7 +495,10 @@ class Worker:
         if size:
             self.scores = self._read_scores(size, reply.get("shape"), header["op"])
             elapsed = time.perf_counter() - started
-        return elapsed
+        operation = str(header["op"])
+        first = operation not in self.served
+        self.served.add(operation)
+        return note_timing(operation, first, elapsed, inside)
 
     def _read_scores(self, size: Any, shape: Any, operation: str) -> torch.Tensor:
         """Read the scores that follow a prediction's reply line.

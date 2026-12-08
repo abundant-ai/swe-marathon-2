@@ -59,7 +59,11 @@ The output reports:
 - `earlier_task_accuracy`: at a few points in the stream, the mean validation
   accuracy over tasks that ended earlier;
 - `learner_seconds`, the time spent in `observe`, `predict`, `save` and
-  `load`, against `time_limit_seconds`;
+  `load`, against `time_limit_seconds`. `run_stream.py` switches PyTorch's
+  deterministic algorithms on (`torch.use_deterministic_algorithms(True,
+  warn_only=True)` and `cudnn.deterministic`), because every run I time has
+  them on. They cost time, a fifth or more for a convolutional network, so
+  time your learner through this script and not in a loop of your own;
 - `largest_checkpoint_bytes` against `state_limit_bytes`.
 
 ## What a batch looks like

@@ -3832,3 +3832,108 @@ without waiting.
   | wide-flip-burn | wide-flip with the reference's short warm-up (4,800 examples) |
 
   This is 8 of the 12 full-stream runs allowed for step 3.
+
+### 2026-12-08 (hundred-and-ninth entry)
+
+- Decorrelation scan (task `…-scan4-10fccfec`, nine settings): negative.
+  The idea was to give the encoder a trained linear output and a
+  variance-and-covariance loss during the warm-up, so that plain cosine
+  rows would act like a discriminant. A trained output map lowers the
+  probe from 0.349 to 0.265, the loss lowers it further (0.195 to 0.236),
+  and the nearest-class-mean readout barely moves (0.126 to 0.142).
+  Decorrelating on two classes removes what the other 98 need. Dropped.
+- Full-stream runs with the new encoder (task `…-diag5-24873b53`, example
+  stream, eight runs side by side). "Proxy" is sqrt(current x R), which is
+  0.353 to 0.357 for the reference that measures 0.372 on the hidden
+  streams. "Ceiling" is the closed-form probe on the final encoder.
+
+  | Run | Current, end of task | R | Final | Ceiling | Proxy |
+  | --- | --- | --- | --- | --- | --- |
+  | ref-flip | 0.601 | 0.212 | 0.115 | 0.263 | 0.357 |
+  | wide | 0.590 | 0.235 | 0.149 | 0.317 | 0.372 |
+  | wide-flip | 0.603 | 0.235 | 0.151 | 0.317 | 0.377 |
+  | slow-flip | 0.592 | 0.245 | 0.148 | 0.313 | 0.381 |
+  | wide-flip-g768 | 0.611 | 0.232 | 0.148 | 0.323 | 0.377 |
+  | wide-flip-r4 | 0.598 | 0.238 | 0.159 | 0.316 | 0.378 |
+  | wide-flip-burn | 0.574 | 0.213 | 0.132 | 0.309 | 0.350 |
+  | wide-flip-h300 | 0.646 | 0.242 | 0.148 | 0.347 | 0.395 |
+
+  - The wide encoder gains 6% (0.377 against 0.357), not the 20% its
+    ceiling gained. The long contrastive warm-up is needed for it (0.350
+    with the short one). A wider generator and more generated vectors do
+    nothing. Mirror averaging is worth 0.005.
+  - The one setting that lets the encoder move, drift weight 300 with the
+    contrastive loss kept on, is the best: 0.395, and its encoder ends
+    with a higher ceiling than any held one (0.347).
+- What an ideal readout would score (task `…-diag6-350d1cc6`; training
+  stops after task 1 and the closed-form probe is applied at every fifth
+  task to the classes seen so far; `diagnose.py --freeze-after`).
+
+  | Encoder | Newest task | Earlier tasks at 10, 20, …, 50 | Proxy |
+  | --- | --- | --- | --- |
+  | reference | 0.307 | 0.317 | 0.312 |
+  | wide | 0.391 | 0.390 | 0.390 |
+  | wide, trained for three tasks | 0.396 | 0.387 | 0.392 |
+
+  The replay learners are already at this level or above it: 0.357 for
+  the reference against 0.312, 0.377 for the wide encoder against 0.390.
+  They trade retention for accuracy on the newest task, which the
+  product rewards. On an encoder that stands still, nothing is left in
+  the readout. The two rounds of work on output stages (projection,
+  decorrelation, per-unit scaling) could not have paid, and the
+  expectation of the last entry (0.46 from the ceilings alone) was wrong
+  for the same reason: it assumed the readout was far below its ideal.
+  The remaining room is in a representation that keeps learning:
+  rehearsal, which no learner here may use, reaches 0.471 on the small
+  encoder.
+- Last four full-stream runs of step 3 (task `…-diag7-59b20b54`): wide
+  encoder, mirror averaging, contrastive loss kept on, drift weight 300,
+  100 and 30 with a small network that carries generated vectors of
+  earlier classes into the current feature space (option `translate`,
+  trained on the incoming images as a map from the held copy's features
+  to the encoder's), and drift weight 100 without it. With these the 12
+  runs are used.
+- Third measurement of the unchanged reference, on the hardened
+  measurement (`…-v25t-1477b3a2-0`): 0.3722, streams 0.3796 / 0.3729 /
+  0.3640, identical to the first two. The source review read the pruned
+  source (83 lines removed as never run) and passed. Criterion "standard
+  deviation at most 0.01 over three repeats": met, the spread is zero to
+  four decimals.
+- Where the measured time goes (same run, per stream; 1,752 / 1,805 /
+  1,783 s counted):
+
+  | Request | Count | Seconds | Each |
+  | --- | --- | --- | --- |
+  | observe, not the first in its process | 78,969 | 1,485 | 18.8 ms |
+  | load, first in a new process | 121 | 188 | 1.55 s |
+  | observe, first in a new process | 66 | 62 | 0.94 s |
+  | predict, first in a new process | 53 | 22 | 0.41 s |
+  | load, later | 956 | 39 | 40 ms |
+  | save | 1,028 | 34 | 33 ms |
+  | predict, later | 5,039 | 21 | 4.3 ms |
+
+  Sending a batch to the worker and reading the reply costs 24 s in all
+  (seconds between request and reply less seconds inside the worker).
+  Starting processes costs about 270 s, 15% of the total: the stream
+  restores the learner in a new process 43 times and predicts from fresh
+  processes 53 times, and each first call pays for libraries and the GPU.
+  The author of a learner runs one process and never sees this.
+- Time allowance, decided (step 4).
+  - The first request of a kind in a new process now counts as much as
+    later requests of that kind have taken on average. At most 3 s per
+    request is forgiven; start-up beyond that counts
+    (`runner.START_UP_FORGIVEN_SECONDS`, `note_timing`; six unit tests in
+    `checks/test_timing.py`). A learner that hid work in its first call
+    after a restart could gain at most about 130 s per stream.
+  - `run_stream.py` now switches the deterministic algorithms on, as the
+    measurement does, and the environment README says so and tells the
+    reader to time the learner through the script. That closes the 24%
+    between the two that the timing probe found.
+  - After both changes the measurement is expected near 1.2 times the
+    author's own figure (1,480 s against 1,248 s for the reference),
+    inside the enforcement factor of 1.5 with room for the 7% spread
+    between machines. A benchmark of the machine's speed, which the goal
+    named, is not added: it would need a nominal constant of its own and
+    the spread it would correct is small against the factor.
+- Calibration of the review (version 7, 45 cases, three readings each)
+  is still running after three and a half hours.

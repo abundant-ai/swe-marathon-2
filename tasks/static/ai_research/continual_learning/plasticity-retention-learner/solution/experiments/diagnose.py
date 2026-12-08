@@ -313,6 +313,12 @@ def main() -> None:
     parser.add_argument("--stream-seed", type=int)
     parser.add_argument("--learner-seed", type=int, default=0)
     parser.add_argument("--audit-every", type=int, default=5)
+    parser.add_argument(
+        "--freeze-after",
+        type=int,
+        help="Stop training after this many tasks; later audits then show "
+        "what the closed-form probe reaches on the encoder as it was.",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -345,8 +351,15 @@ def main() -> None:
     }
     audits = []
     started = time.perf_counter()
+    frozen_from = None
+    if args.freeze_after:
+        frozen_from = stream.batches_until_task_ends(args.freeze_after - 1)
     for count, (inputs, labels) in enumerate(stream.batches(), start=1):
-        learner.observe(inputs.to(args.device), labels.to(args.device))
+        inputs, labels = inputs.to(args.device), labels.to(args.device)
+        if frozen_from is None or count <= frozen_from:
+            learner.observe(inputs, labels)
+        else:
+            store.add(inputs, labels)
         if count in ends:
             audits.append(audit(learner, stream, ends[count], args.device))
             audits[-1]["seconds"] = time.perf_counter() - started
