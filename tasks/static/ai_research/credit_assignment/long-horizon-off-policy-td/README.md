@@ -2644,3 +2644,36 @@ Calibration of the twelve new cases finished. Then:
   agent now has to notice the chain, find its features from data, and prove when that is
   correct (theory item 3). Whether that takes it much longer is what an Oddish run would show.
   Nothing has been submitted; version 17 waits for the user's approval.
+
+### 2026-12-08 — version 17 oracle: a false drop on the umbrella, and a pairing bug in the experiments
+
+Refreshing every oracle curve turned up two problems.
+- **A false drop.** On the tile umbrella without a chain, the exogenous detector set aside one
+  branch after the first choice: 1,040 genuine state indices. Its link to the final reward is lost
+  in noise over 140 steps, and the branches never meet, so the branch was a component of its own
+  with no reward link. The error went from 0.149 to 0.22.
+  - Fix: the detector now also tests association with the return to the end of the episode. It also
+    joins a component to the kept set when their per-episode rates are associated. An exogenous
+    index has the same expected rate in every episode, so neither test can link one.
+  - After the fix nothing is dropped there.
+  - A unit test now covers this exact instance, and it fails without the episode-rate links.
+  - The paper's Proposition 4 states the new condition (b).
+- **A pairing bug.** `experiments/cases.py` paired its keys with `public_instances()` by position,
+  and the two new public chain instances come before the counterexamples. The refreshed records
+  for Baird, two-state, Kolter and rnd0, and the first records of the two public chain cases,
+  therefore came from the wrong instances.
+  - The keys are now checked by family and name.
+  - The counterexample records were restored, and the chain cases were rerun.
+
+Experiment results after the rerun, three held-out seeds, mean excess error:
+
+| Instance | OMR | Exogenous detector off | Best tuned reference |
+| --- | --- | --- | --- |
+| public key-door aliased, with a chain | 0.066 | 0.147 | 0.172 (LSTD) |
+| public umbrella tile, with a chain | 0.162 | 0.325 | 0.605 (Q(λ)) |
+| discount chain aliased, chain of 32 | 0.122 | 0.162 | 0.375 (LSTD) |
+| held-out key-door aliased, chain of 8 / 64 | 0.122 / 0.124 | 0.122 / 0.123 | 0.137 / 0.166 (LSTD) |
+
+- OMR is faster than the selected reference on 28 of the 29 task-family instances. The one loss
+  is still the public one-hot sparse MDP.
+- The paper's exogenous table, its win count and the figures were updated from these records.

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="941" viewBox="0 0 1080 941">
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1156" viewBox="0 0 1080 1156">
 <style>text{font:11px sans-serif;fill:#202839}.title{font:bold 17px sans-serif}.panel{font:bold 12px sans-serif}.grid{stroke:#dfe4ed;fill:none}</style>
 <rect width="100%" height="100%" fill="white"/>
 <text class="title" x="14" y="23">Key Door</text>
@@ -75,7 +75,28 @@
 <polyline points="62,44 78,44 93,44 109,44 124,44 139,44 147,44 163,44 178,44 193,45 209,45 224,45 237,45 247,45 263,45 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="62,56 78,54 93,54 109,54 124,54 139,54 147,54 163,54 178,54 193,54 209,54 224,54 237,54 247,54 263,54 278,54 293,54 309,54 324,54 332,54" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: lstd</text></g>
-<g transform="translate(0 289)"><text class="panel" x="8" y="17">key_tab150 · one_hot · 200k</text>
+<g transform="translate(0 289)"><text class="panel" x="8" y="17">key_alias_exo · aliased · 64k</text>
+<path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
+<path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
+<path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
+<path class="grid" d="M47 33h285"/><text x="43" y="36" text-anchor="end">1e0</text>
+<text x="47" y="187" text-anchor="middle">0</text>
+<text x="190" y="187" text-anchor="middle">32</text>
+<text x="332" y="187" text-anchor="middle">64</text>
+<polygon points="62,45 78,48 93,49 109,50 124,50 139,50 147,50 163,51 178,51 193,51 209,51 224,52 237,52 247,52 263,52 278,52 293,52 309,52 324,52 332,51 332,52 324,52 309,52 293,52 278,52 263,52 247,52 237,52 224,52 209,52 193,52 178,52 163,52 147,51 139,51 124,51 109,51 93,50 78,49 62,46" fill="#725277" opacity=".13"/>
+<polygon points="62,49 78,52 93,52 109,52 124,53 139,53 147,53 163,53 178,70 193,69 209,68 224,80 237,81 247,81 263,84 278,84 293,84 309,83 324,88 332,88 332,91 324,92 309,86 293,87 278,87 263,87 247,82 237,82 224,82 209,71 193,70 178,71 163,53 147,53 139,53 124,53 109,53 93,52 78,53 62,52" fill="#151a26" opacity=".13"/>
+<polyline points="62,43 78,45 93,45 109,45 124,45 139,45 147,46 163,45 178,45 193,46 209,46 224,46 237,46 247,46 263,44 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#a65321" stroke-width="0.9"/>
+<polyline points="62,43 78,45 93,45 109,45 124,45 139,45 147,46 163,45 178,45 193,46 209,46 224,46 237,46 247,46 263,44 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#3c8e1c" stroke-width="0.9"/>
+<polyline points="62,43 78,45 93,45 109,45 124,45 139,45 147,46 163,45 178,45 193,46 209,46 224,46 237,46 247,46 263,44 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#0679b8" stroke-width="0.9"/>
+<polyline points="62,43 78,45 93,45 109,45 124,45 139,45 147,46 163,45 178,45 193,46 209,46 224,46 237,46 247,46 263,44 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#e07862" stroke-width="0.9"/>
+<polyline points="62,43 78,45 93,45 109,45 124,45 139,45 147,46 163,45 178,45 193,46 209,46 224,46 237,46 247,46 263,44 278,45 293,45 309,45 324,45 332,45" fill="none" stroke="#8574a6" stroke-width="0.9"/>
+<polyline points="62,44 78,44 93,44 109,44 124,45 139,45 147,45 163,45 178,46 193,46 209,46 224,46 237,46 247,47 263,46 278,47 293,47 309,47 324,47 332,47" fill="none" stroke="#a2278f" stroke-width="0.9"/>
+<polyline points="62,44 78,44 93,44 109,43 124,43 139,43 147,43 163,43 178,43 193,43 209,43 224,43 237,43 247,43 263,43 278,43 293,43 309,43 324,43 332,43" fill="none" stroke="#18957d" stroke-width="0.9"/>
+<polyline points="62,46 78,48 93,50 109,51 124,50 139,51 147,51 163,51 178,51 193,52 209,52 224,52 237,52 247,52 263,52 278,52 293,52 309,52 324,52 332,52" fill="none" stroke="#725277" stroke-width="1.7"/>
+<polyline points="62,43 78,43 93,44 109,44 124,44 139,44 147,45 163,44 178,44 193,45 209,46 224,45 237,45 247,45 263,45 278,45 293,46 309,46 324,46 332,46" fill="none" stroke="#b58e12" stroke-width="0.9"/>
+<polyline points="62,51 78,52 93,52 109,52 124,53 139,53 147,53 163,53 178,70 193,70 209,70 224,81 237,82 247,81 263,85 278,85 293,85 309,84 324,90 332,90" fill="none" stroke="#151a26" stroke-width="2.2"/>
+<text x="47" y="203">selected: lstd</text></g>
+<g transform="translate(360 289)"><text class="panel" x="8" y="17">key_tab150 · one_hot · 200k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-3.66667</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-1.33333</text>
@@ -96,7 +117,7 @@
 <polyline points="61,60 76,61 90,61 105,62 119,62 134,62 148,63 163,63 177,64 191,65 206,65 220,66 235,66 249,67 262,67 275,68 289,69 303,70 318,71 332,72" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="61,77 76,83 90,89 105,95 119,98 134,172 148,172 163,172 177,172 191,172 206,172 220,172 235,172 249,172 262,172 275,172 289,172 303,172 318,172 332,172" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: lstd</text></g>
-<g transform="translate(360 289)"><text class="panel" x="8" y="17">key_rand · random · 48k</text>
+<g transform="translate(720 289)"><text class="panel" x="8" y="17">key_rand · random · 48k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -116,7 +137,7 @@
 <polyline points="67,61 78,61 98,61 108,61 118,61 139,61 149,61 169,61 179,61 190,61 210,61 220,61 240,61 251,62 261,62 281,62 291,62 312,62 322,62 332,62" fill="none" stroke="#b58e12" stroke-width="1.7"/>
 <polyline points="67,74 78,78 98,85 108,87 118,88 139,92 149,93 169,94 179,95 190,95 210,97 220,98 240,98 251,99 261,100 281,101 291,102 312,103 322,103 332,104" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: target_network</text></g>
-<g transform="translate(720 289)"><text class="panel" x="8" y="17">key_rand_long · random · 48k</text>
+<g transform="translate(0 504)"><text class="panel" x="8" y="17">key_rand_long · random · 48k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -137,7 +158,7 @@
 <polyline points="104,90 104,90 104,90 104,90 161,90 161,90 161,90 161,90 161,90 218,90 218,90 218,90 218,90 218,90 275,91 275,91 275,91 275,91 275,91 332,91" fill="none" stroke="#b58e12" stroke-width="1.7"/>
 <polyline points="104,91 104,91 104,91 104,91 161,100 161,100 161,100 161,100 161,100 218,104 218,104 218,104 218,104 218,104 275,107 275,107 275,107 275,107 275,107 332,110" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: target_network</text></g>
-<g transform="translate(0 504)"><text class="panel" x="8" y="17">key_rand_off · random · 48k</text>
+<g transform="translate(360 504)"><text class="panel" x="8" y="17">key_rand_off · random · 48k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -158,7 +179,7 @@
 <polyline points="67,68 76,68 96,68 106,68 126,68 135,68 145,68 165,68 175,68 194,68 204,68 214,68 234,68 243,68 263,68 273,68 286,68 302,68 312,68 332,68" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="67,79 76,81 96,88 106,88 126,91 135,93 145,94 165,96 175,97 194,99 204,100 214,100 234,101 243,101 263,102 273,102 286,103 302,104 312,104 332,105" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: emphatic</text></g>
-<g transform="translate(360 504)"><text class="panel" x="8" y="17">key_rand_noise · random · 48k</text>
+<g transform="translate(720 504)"><text class="panel" x="8" y="17">key_rand_noise · random · 48k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -179,7 +200,7 @@
 <polyline points="67,61 78,61 98,60 108,60 118,60 139,60 149,60 169,60 179,60 190,60 210,60 220,60 240,61 251,61 261,60 281,60 291,60 312,60 322,61 332,61" fill="none" stroke="#b58e12" stroke-width="1.7"/>
 <polyline points="67,71 78,76 98,85 108,87 118,87 139,91 149,92 169,93 179,94 190,93 210,94 220,96 240,96 251,97 261,98 281,100 291,100 312,102 322,102 332,102" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: target_network</text></g>
-<g transform="translate(720 504)"><text class="panel" x="8" y="17">key_alias_low · aliased · 64k</text>
+<g transform="translate(0 719)"><text class="panel" x="8" y="17">key_alias_low · aliased · 64k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -200,7 +221,7 @@
 <polyline points="62,42 78,42 93,42 109,42 124,42 139,42 147,42 163,43 178,43 193,43 209,43 224,43 237,43 247,43 263,43 278,43 293,43 309,43 324,43 332,43" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="62,64 78,80 93,87 109,92 124,95 139,95 147,98 163,96 178,97 193,97 209,99 224,100 237,101 247,102 263,101 278,102 293,103 309,104 324,104 332,107" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: rbis</text></g>
-<g transform="translate(0 719)"><text class="panel" x="8" y="17">key_alias_high · aliased · 64k</text>
+<g transform="translate(360 719)"><text class="panel" x="8" y="17">key_alias_high · aliased · 64k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -221,7 +242,7 @@
 <polyline points="62,47 78,47 93,47 109,48 124,48 139,48 147,48 163,48 178,48 193,48 209,49 224,49 237,49 247,49 263,49 278,49 293,49 309,49 324,49 332,49" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="62,65 78,66 93,66 109,66 124,66 139,66 147,66 163,66 178,65 193,66 209,66 224,66 237,66 247,66 263,66 278,66 293,66 309,66 324,66 332,66" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: lstd</text></g>
-<g transform="translate(360 719)"><text class="panel" x="8" y="17">key_alias_exo8 · aliased · 64k</text>
+<g transform="translate(720 719)"><text class="panel" x="8" y="17">key_alias_exo8 · aliased · 64k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>
@@ -242,7 +263,7 @@
 <polyline points="62,44 78,45 93,45 109,45 124,46 139,45 147,46 163,46 178,46 193,46 209,47 224,47 237,47 247,46 263,46 278,46 293,47 309,47 324,47 332,47" fill="none" stroke="#b58e12" stroke-width="0.9"/>
 <polyline points="62,54 78,54 93,54 109,54 124,54 139,54 147,54 163,54 178,54 193,54 209,54 224,54 237,54 247,54 263,54 278,54 293,54 309,54 324,54 332,54" fill="none" stroke="#151a26" stroke-width="2.2"/>
 <text x="47" y="203">selected: lstd</text></g>
-<g transform="translate(720 719)"><text class="panel" x="8" y="17">key_alias_exo64 · aliased · 64k</text>
+<g transform="translate(0 934)"><text class="panel" x="8" y="17">key_alias_exo64 · aliased · 64k</text>
 <path class="grid" d="M47 172h285"/><text x="43" y="175" text-anchor="end">1e-6</text>
 <path class="grid" d="M47 126h285"/><text x="43" y="129" text-anchor="end">1e-4</text>
 <path class="grid" d="M47 79h285"/><text x="43" y="82" text-anchor="end">1e-2</text>

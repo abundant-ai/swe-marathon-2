@@ -108,7 +108,7 @@ umbrella-L80-D2-tile-s8+exogenous24,gq,0.677599,0.677681,ok
 umbrella-L80-D2-tile-s8+exogenous24,emphatic,inf,inf,diverged
 umbrella-L80-D2-tile-s8+exogenous24,lstd,,,inapplicable
 umbrella-L80-D2-tile-s8+exogenous24,target_network,inf,inf,diverged
-umbrella-L80-D2-tile-s8+exogenous24,resolvent,0.53011,0.45332,ok
+umbrella-L80-D2-tile-s8+exogenous24,resolvent,0.528612,0.423341,ok
 baird-6-g0.99,q_lambda,inf,inf,diverged
 baird-6-g0.99,tree_backup,inf,inf,diverged
 baird-6-g0.99,retrace,inf,inf,diverged
