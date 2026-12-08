@@ -101,6 +101,16 @@ wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX")
 if not wins:
     sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
 win = wins[-1]
+# Keys go to the window that holds the keyboard focus. Make that this program's graphics window
+# first, so input cannot land in a terminal or another window that was used last (the desktop has
+# a window manager, which is asked; the submission's display has none).
+try:
+    subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
+                   env=env, cwd=tools, capture_output=True, timeout=5)
+except subprocess.TimeoutExpired:
+    pass
+if xdo("getwindowfocus").stdout.strip() != win:
+    print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
 def move(x, y):
     xdo("mousemove", "--window", win, int(x), int(y))
 for step in sys.argv[2:]:
