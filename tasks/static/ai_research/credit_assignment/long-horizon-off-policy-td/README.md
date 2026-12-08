@@ -2136,8 +2136,10 @@ Proposition 2; `dev/PROGRESS.md`.
 - The resource benchmark was rerun but not committed. The proxy agent was using two cores, and
   every timing rose by a similar factor, tree-backup's included (0.33–0.48 s against 0.24–0.28 s);
   OMR's worst update was 1.53 s, about the same ratio to tree-backup as before, and peak RSS
-  1,245 MiB. The paper keeps the quiet-machine numbers; the benchmark will be rerun once the
-  machine is idle.
+  1,245 MiB. A rerun on the idle machine is committed: worst update 1.35 CPU s against
+  tree-backup's 0.31–0.37 s (0.24–0.28 s when version 15 was measured, so this machine is
+  slower today), largest pickle 303 MiB in 0.50 s, peak RSS 1,243 MiB. The paper and progress
+  log quote these numbers.
 
 ### 2026-12-08 — difficulty measured: a local agent spent seven hours on version 15
 

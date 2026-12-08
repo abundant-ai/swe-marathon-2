@@ -21,7 +21,7 @@ Hypotheses tested, what the measurements showed, and the decision each one led t
 ## Measurements
 
 - The replay harness matches `runner.run` exactly on evaluation and control: same checkpoint steps and metrics.
-- Resources on one core: worst benchmark update 1.09 CPU seconds; peak RSS 1,246 MiB, including the test's data and pickle checks.
+- Resources on one core: worst benchmark update 1.35 CPU seconds (tree-backup 0.31–0.37 on the same machine); peak RSS 1,243 MiB, including the test's data and pickle checks.
 - A capped preconditioned conjugate-gradient solve tracks the direct readout to about 8e-6 on an ill-conditioned sparse unit test after five warm solves, so the learner uses an accuracy threshold suited to a capped solve instead of a full solve after every batch.
 - Full evaluation suite: faster than the best tuned reference on 22 of 24 instances, 11 of them at eightfold or reaching numerical zero. Longer delay and stronger off-policyness did not increase the gain monotonically; heavier noise widened the gap to the raw-reward ablation; high aliasing sometimes lowered excess error only because the approximation floor rose.
 - 33 evaluation and 7 control comparisons were recorded under the same learner; all 120 runs finished their 20 checkpoints without divergence. Six control tasks reach the optimal policy on every seed.
