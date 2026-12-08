@@ -5,6 +5,10 @@ and a short history of the distinct packets before it. A context tree (``memory`
 of that history each step's state needs; the tree's leaves are the states of an empirical model,
 which is solved exactly for the target policy (or greedily in control) and projected onto the
 features with the behavior data's visit weights.
+
+Features that an exogenous process drives (``exogenous``) are removed from the packets that the
+memory and the model see, so they do not split states; the readout still fits every feature of
+the rows actually visited.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from .exogenous import Detector
 from .memory import eligible, future_hashes, grow, leaves, outcomes, prefix_hashes, run_history, window_for
 from .model import EmpiricalModel
 from .planning import plan
@@ -40,6 +45,21 @@ class Learner:
         self.value = np.empty(0, dtype=np.float64)
         self.reward_regularization = True
         self.one_backup = False
+        # exogenous features, found from the data; packets are the rows without them
+        self.detector = Detector(spec.feature_dim, spec.num_actions, spec.max_active)
+        self.drop = np.empty(0, dtype=np.int64)
+        self.raw_ids: dict[bytes, int] = {}
+        self.raw_index: list[np.ndarray] = []
+        self.raw_features: list[np.ndarray] = []
+        self.raw_target: list[np.ndarray | None] = []
+        self.raw_behavior: list[np.ndarray] = []
+        self.raw_packet: list[int] = []  # the packet of each raw row
+        self.raw = np.empty(0, dtype=np.int64)  # raw row id of each stored step
+        self.readout_keys = np.empty(0, dtype=np.int64)  # (state, raw row, action) visits for the readout
+        self.readout_counts = np.empty(0, dtype=np.float64)
+        self.readout_rows = 1  # the raw-row count the stored keys were encoded with
+        self.raw_rows_index = np.empty((0, spec.num_actions, spec.max_active), dtype=np.int32)
+        self.raw_rows_value = np.empty((0, spec.num_actions, spec.max_active), dtype=np.float64)
         # packets
         self.packet_ids: dict[bytes, int] = {}
         self.packet_index: list[np.ndarray] = []
@@ -63,24 +83,60 @@ class Learner:
         self.leaf_ids: dict[int, int] = {}
         self.state_packet = np.empty(0, dtype=np.int64)  # the packet of each model state
 
-    def _packets(self, episode: Episode) -> np.ndarray:
+    def _packet_of(self, index: np.ndarray, values: np.ndarray, policy: np.ndarray | None,
+                   behavior: np.ndarray | None) -> int:
+        """The packet id of a row once the exogenous features are removed (registering it if new)."""
+        if self.drop.size:
+            gone = np.isin(index, self.drop) & (values != 0.0)
+            if gone.any():
+                index, values = np.where(gone, 0, index).astype(index.dtype), np.where(gone, 0.0, values)
+        key = index.tobytes() + values.tobytes()
+        if self.evaluation:
+            key += policy.tobytes() + behavior.tobytes()
+        known = self.packet_ids.get(key)
+        if known is None:
+            known = self.packet_ids[key] = len(self.packet_index)
+            self.packet_index.append(index)
+            self.packet_features.append(values)
+            if self.evaluation:
+                self.packet_policy.append(policy)
+        return known
+
+    def _packets(self, episode: Episode) -> tuple[np.ndarray, np.ndarray]:
+        """Raw row ids and packet ids of an episode's steps (-1 for a terminal final state)."""
         index, values, policy, behavior = (episode.feature_index, episode.feature_value, episode.target_probs,
                                            episode.behavior_probs)
-        out = np.full(index.shape[0], -1, dtype=np.int64)
-        end = len(out) - int(episode.discounts[-1] == 0)
+        raw = np.full(index.shape[0], -1, dtype=np.int64)
+        end = len(raw) - int(episode.discounts[-1] == 0)
         for tick in range(end):
             key = index[tick].tobytes() + values[tick].tobytes()
             if self.evaluation:
                 key += policy[tick].tobytes() + behavior[tick].tobytes()
-            known = self.packet_ids.get(key)
+            known = self.raw_ids.get(key)
             if known is None:
-                known = self.packet_ids[key] = len(self.packet_index)
-                self.packet_index.append(index[tick])
-                self.packet_features.append(values[tick])
-                if self.evaluation:
-                    self.packet_policy.append(policy[tick])
-            out[tick] = known
-        return out
+                known = self.raw_ids[key] = len(self.raw_index)
+                self.raw_index.append(index[tick])
+                self.raw_features.append(values[tick])
+                self.raw_target.append(policy[tick] if self.evaluation else None)
+                self.raw_behavior.append(behavior[tick])
+                self.raw_packet.append(self._packet_of(index[tick], values[tick], self.raw_target[-1],
+                                                       behavior[tick]))
+            raw[tick] = known
+        packet_of = np.asarray(self.raw_packet, dtype=np.int64)
+        return raw, np.where(raw >= 0, packet_of[np.maximum(raw, 0)], -1)
+
+    def _repacket(self) -> None:
+        """Recompute every raw row's packet and every stored step's history after ``drop`` changed."""
+        self.packet_ids, self.packet_index, self.packet_features, self.packet_policy = {}, [], [], []
+        self.raw_packet = [self._packet_of(self.raw_index[r], self.raw_features[r], self.raw_target[r],
+                                           self.raw_behavior[r]) for r in range(len(self.raw_index))]
+        packet_of = np.asarray(self.raw_packet, dtype=np.int64)
+        self.packet = np.where(self.raw >= 0, packet_of[np.maximum(self.raw, 0)], -1)
+        for first, rows, terminated in self.episodes:
+            packets = self.packet[first:first + rows]
+            self.hashes[first:first + rows] = prefix_hashes(run_history(packets))
+            self.future[first:first + rows] = future_hashes(packets, terminated, self.window)
+            self.first[first:first + rows] = np.r_[True, packets[1:] != packets[:-1]]
 
     def _states(self, leaf: np.ndarray, packet: np.ndarray) -> np.ndarray:
         """Model-state ids of leaf hashes, registering new ones with their packet's features."""
@@ -106,8 +162,21 @@ class Learner:
         state = self._states(leaf, self.packet[first:])
         step = np.flatnonzero(self.has_next[first:] & (state >= 0))
         nxt = state[step + 1]
-        self.model.add(state[step], self.action[first:][step], nxt, self.reward[first:][step],
-                       self.discount[first:][step])
+        action = self.action[first:][step]
+        self.model.add(state[step], action, nxt, self.reward[first:][step], self.discount[first:][step])
+        keys = (state[step] * max(1, len(self.raw_index)) + self.raw[first:][step]) * self.spec.num_actions + action
+        keys = np.concatenate([self._decoded_keys(), keys])
+        counts = np.concatenate([self.readout_counts, np.ones(step.size)])
+        self.readout_keys, inverse = np.unique(keys, return_inverse=True)
+        self.readout_counts = np.bincount(inverse, weights=counts)
+        self.readout_rows = max(1, len(self.raw_index))
+
+    def _decoded_keys(self) -> np.ndarray:
+        """Stored readout keys re-encoded for the current number of raw rows."""
+        if not self.readout_keys.size or self.readout_rows == max(1, len(self.raw_index)):
+            return self.readout_keys
+        state, rest = np.divmod(self.readout_keys, self.readout_rows * self.spec.num_actions)
+        return state * max(1, len(self.raw_index)) * self.spec.num_actions + rest
 
     def _carry(self, end: int, splits: list[tuple[np.ndarray, ...]], ids: dict[int, int], value: np.ndarray) -> np.ndarray:
         """Warm start after a rebuild: each new state takes the old value of the old state it refines."""
@@ -124,18 +193,23 @@ class Learner:
         return warm
 
     def update(self, episodes: Sequence[Episode]) -> None:
+        self.detector.add(episodes)
         if not self.ingest(episodes):
             return
         reward, continuation = self.model.estimate(self.reward_regularization)
         policy = self.model.policy[:self.model.size] if self.model.evaluation else None
         self.value, labels = plan(reward, continuation, policy, self.value, self.one_backup)
-        rows = np.flatnonzero(self.model.count[:reward.size])
-        weights = self.model.count[rows]
+        state, rest = np.divmod(self.readout_keys, self.readout_rows * self.spec.num_actions)
+        raw, action = np.divmod(rest, self.spec.num_actions)
+        weights = self.readout_counts
         if policy is None:
             weights = weights / (weights + 1.0)
-        index = self.model.index.reshape(-1, self.model.slots)[rows]
-        value = self.model.features.reshape(-1, self.model.slots)[rows]
-        self.theta = fit(index, value, weights, labels.ravel()[rows], self.theta)
+        known = self.raw_rows_index.shape[0]
+        if known < len(self.raw_index):
+            self.raw_rows_index = np.concatenate([self.raw_rows_index, np.stack(self.raw_index[known:])])
+            self.raw_rows_value = np.concatenate([self.raw_rows_value, np.stack(self.raw_features[known:])])
+        index, value = self.raw_rows_index[raw, action], self.raw_rows_value[raw, action]
+        self.theta = fit(index, value, weights, labels[state, action], self.theta)
 
     def ingest(self, episodes: Sequence[Episode]) -> bool:
         """Store the episodes and update the memory tree and model counts; False if nothing was new."""
@@ -159,7 +233,7 @@ class Learner:
             if not episode.actions.size:
                 continue
             terminated = bool(episode.discounts[-1] == 0)
-            packets = self._packets(episode)
+            raw, packets = self._packets(episode)
             T = episode.length
             self.episodes.append((row, T + 1, terminated))
             row += T + 1
@@ -168,7 +242,7 @@ class Learner:
                           np.append(episode.rewards, 0.0), np.append(episode.discounts, 0.0),
                           np.arange(T + 1) < T,
                           future_hashes(np.where(packets >= 0, packets, -1), terminated, self.window),
-                          np.r_[True, packets[1:] != packets[:-1]], np.arange(T + 1)))
+                          np.r_[True, packets[1:] != packets[:-1]], np.arange(T + 1), raw))
         if not parts:
             return False
         self.packet = np.concatenate([self.packet, *[p[0] for p in parts]])
@@ -180,7 +254,12 @@ class Learner:
         self.future = np.concatenate([self.future, *[p[6] for p in parts]])
         self.first = np.concatenate([self.first, *[p[7] for p in parts]])
         self.tick = np.concatenate([self.tick, *[p[8] for p in parts]])
+        self.raw = np.concatenate([self.raw, *[p[9] for p in parts]])
         if len(self.packet) >= REBUILD_GROWTH * self.built_at:
+            drop = self.detector.decide()
+            if not np.array_equal(drop, self.drop):
+                self.drop = drop
+                self._repacket()
             counted = self.has_next & (self.packet >= 0)
             old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
             keep = eligible(self.tick, self.cap, self.window)
@@ -190,6 +269,8 @@ class Learner:
             self.model = EmpiricalModel(self.spec, self.evaluation)
             self.leaf_ids = {}
             self.state_packet = np.empty(0, dtype=np.int64)
+            self.readout_keys = np.empty(0, dtype=np.int64)
+            self.readout_counts = np.empty(0, dtype=np.float64)
             self._count(0)
             self.value = self._carry(start, old_splits, old_ids, old_value)
         else:

@@ -146,12 +146,59 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     # these cases separated nothing. One tile and one random case per tier stay. Filtering after generation
     # keeps every other case's draws unchanged.
     cases = [c for c in cases if c.id not in RETIRED]
+    cases += version17_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    cases = [c for c in cases if c.id not in RETIRED_V17]
     return cases
 
 
 RETIRED = frozenset({"accuracy-t1-04-umbrella-tile", "accuracy-t1-05-discount_chain-random",
                      "accuracy-t2-02-key_door-tile", "accuracy-t2-03-umbrella-random",
                      "accuracy-t3-01-key_door-random", "accuracy-t3-03-discount_chain-tile"})
+
+
+# Version 17 retires the accuracy cases on which both the version 16 oracle and GPT-6.2 Sol (Oddish trial 116)
+# earned full credit: they separated no approach from another.
+RETIRED_V17 = frozenset({"accuracy-t1-01-discount_chain-tile", "accuracy-t1-02-sparse_random-random",
+                         "accuracy-t1-03-key_door-aliased", "accuracy-t2-00-discount_chain-random",
+                         "accuracy-t2-04-discount_chain-aliased", "accuracy-t2-a0-umbrella-aliased",
+                         "accuracy-t2-a1-key_door-aliased", "accuracy-t2-p0-key_door-aliased",
+                         "accuracy-t2-p4-discount_chain-aliased", "accuracy-t3-04-sparse_random-random",
+                         "accuracy-t3-p5-discount_chain-aliased"})
+EXOGENOUS_STATES_CAP = 120_000  # product states of one case, to keep exact evaluation affordable
+
+
+def version17_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 17: observations that carry an exogenous process.
+
+    Twelve accuracy cases, one per family and tier, with one-hot, aliased or tile features, each
+    extended by ``credit_lab.envs.with_exogenous``: an independent sticky chain of 16 to 64 states,
+    which never affects rewards, switches on 1 to 3 features per action. A learner that treats every
+    distinct feature row as its own state sees the state space multiplied by the chain's size and
+    learns from correspondingly less data per state; one that finds and sets aside the exogenous
+    features learns as fast as without them. Random-projection features are not used here: every
+    one of their indices is active at every step, so indices that switch would stand out without
+    any statistics.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    plan = [(1, "key_door", "aliased"), (1, "umbrella", "one_hot"), (1, "discount_chain", "tile"),
+            (1, "sparse_random", "aliased"), (2, "key_door", "tile"), (2, "umbrella", "aliased"),
+            (2, "discount_chain", "one_hot"), (2, "sparse_random", "tile"), (3, "key_door", "one_hot"),
+            (3, "umbrella", "tile"), (3, "discount_chain", "aliased"), (3, "sparse_random", "one_hot")]
+    out = []
+    for j, (tier, family, feature) in enumerate(plan):
+        while True:
+            params = evaluation_params(rng, family, tier, feature)
+            params["exogenous"] = {"num_states": int(rng.integers(16, 65)), "active": int(rng.integers(1, 4)),
+                                   "stay": round(float(rng.uniform(0.8, 0.95)), 3), "fanout": 3,
+                                   "seed": _seed(rng)}
+            case = Case(f"accuracy-t{tier}-x{j:02d}-{family}-{feature}", "accuracy", family, params, "evaluation",
+                        TIERS[tier]["budget"], seeds2(), tier)
+            instance = build(case)
+            if (instance.features.dim <= MAX_DIM and instance.mdp.num_states <= EXOGENOUS_STATES_CAP
+                    and not outside_published(case)):
+                break
+        out.append(case)
+    return out
 
 
 def version15_cases(rng: np.random.Generator) -> list[Case]:
@@ -283,6 +330,11 @@ def outside_published(case: Case) -> list[str]:
             problems.append(f"{case.id}: {name}={value} outside {low}-{high}")
     if case.params.get("feature") == "aliased" and not 0.1 <= case.params.get("alias_fraction", 0.3) <= 0.7:
         problems.append(f"{case.id}: alias_fraction outside 0.1-0.7")
+    exogenous = case.params.get("exogenous")
+    if exogenous is not None:
+        if not (8 <= exogenous["num_states"] <= 64 and 1 <= exogenous.get("active", 2) <= 4
+                and 0.5 <= exogenous.get("stay", 0.9) <= 0.95 and case.params.get("feature") != "random"):
+            problems.append(f"{case.id}: exogenous chain outside the published ranges")
     gamma, epsilon = case.params.get("gamma", 0.99), case.params.get("epsilon", 0.3)
     if not 0.95 <= gamma <= 0.999:
         problems.append(f"{case.id}: gamma={gamma} outside 0.95-0.999")

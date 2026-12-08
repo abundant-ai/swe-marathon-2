@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from credit_lab import envs
+from credit_lab.envs import with_exogenous
 from credit_lab.mdp import Instance
 from credit_lab.types import Mode
 
@@ -118,9 +119,12 @@ def load_references(path: Path, cases: Mapping[str, tuple[Case, ...]]) -> dict[s
 def _build(family: str, params_json: str) -> Instance:
     params = json.loads(params_json)
     relabel = params.pop("relabel_seed", None)
+    exogenous = params.pop("exogenous", None)
     instance = BUILDERS[family](**params)
     if relabel is not None:
         instance = relabel_actions(instance, int(relabel))
+    if exogenous is not None:
+        instance = with_exogenous(instance, **exogenous)
     instance.validate()
     return instance
 

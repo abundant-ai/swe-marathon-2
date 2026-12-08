@@ -11,10 +11,12 @@ from .counterexamples import (
     semi_gradient_unstable,
     two_state,
 )
+from .exogenous import with_exogenous
 from .random_mdps import sparse_random
 
 __all__ = ["baird", "discount_chain", "key_door", "kolter", "public_instances",
-           "random_counterexample", "semi_gradient_unstable", "sparse_random", "two_state", "umbrella"]
+           "random_counterexample", "semi_gradient_unstable", "sparse_random", "two_state", "umbrella",
+           "with_exogenous"]
 
 
 def public_instances() -> list[Instance]:
@@ -37,6 +39,8 @@ def public_instances() -> list[Instance]:
         discount_chain(6, 200, 0.1, 0.995, 0.3, "tile", seed=4),
         sparse_random(200, 3, feature="one_hot", horizon=500),
         sparse_random(1000, 4, feature="tile", seed=5, horizon=1000),
+        with_exogenous(key_door(100, 3, 0.2, 0.99, 0.3, "aliased", seed=6), num_states=32, seed=7),
+        with_exogenous(umbrella(80, 2, 1.0, 0.99, 0.3, "tile", seed=8), num_states=24, active=3, seed=9),
         baird(6, 0.99),
         two_state(0.99),
         kolter(0.99),
