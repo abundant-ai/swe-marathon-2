@@ -2079,3 +2079,8 @@ Proposition 2; `dev/PROGRESS.md`.
   same task version are Oddish's own analysis runs in another experiment (3695c91c), not ours.
 - The local proxy-agent measurement of version 15 is still running; its result will be compared
   with the Oddish model trials.
+- Status at 06:55 UTC: oracle 107 is in the checking stage. Nop 108 failed before it started:
+  the separate checking image could not reach github.com while `lake update` fetched the Lean
+  dependencies (`Could not resolve host: github.com`, `experiment/oddish/trial-108/`). That is a
+  network failure on the build host; the oracle built the same image. GPT-6.2 Sol 109 and
+  DeepSeek 110 are queued. The tracker shows these four runs.
