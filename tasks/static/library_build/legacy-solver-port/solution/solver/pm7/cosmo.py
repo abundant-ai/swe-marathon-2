@@ -276,8 +276,8 @@ def build_cavity(z, coord, cp):
     centres in the assignment loop are decided at the 1e-14 level (``spm = sp*(1+1e-14)``), which
     is the size of the rounding noise of the rotation matrices, so the expressions that feed the
     assignment (distances, rotation matrix, rotated grid, scalar products, centroids) are
-    evaluated with the same fused operations (``_fma``/``vfma``; each pattern was checked against
-    the compiled routine bit for bit)."""
+    evaluated with the same fused operations (``_fma``/``vfma``), in the order the compiled
+    routine uses."""
     n = len(z)
     coord = np.array(coord, float)
     # make coordinates a bit asymmetric

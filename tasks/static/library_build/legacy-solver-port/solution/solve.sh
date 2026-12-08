@@ -3,4 +3,3 @@
 set -euo pipefail
 mkdir -p /workspace/solver
 cp -r /solution/solver/. /workspace/solver/
-cp /solution/NOTES.md /workspace/NOTES.md

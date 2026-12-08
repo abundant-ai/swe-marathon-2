@@ -2,7 +2,7 @@
 
 usage: verify_core.py --step N --solver DIR --refs DIR [--out reward.json] [--reward-mode pooled|mean|area]
 
-REFS layout (private, made with the original MOPAC, never shipped to the solver):
+REFS layout (private: values of MOPAC 23.2.5, never shipped to the solver):
   REFS/step1/{visible,hidden}/<case>/<case>.{mop,json}      sp and opt references (kind = sp | opt)
   REFS/step2/...                                            FORCE references (kind = force)
   REFS/step3/...                                            protein references (kind = scale)
@@ -24,6 +24,9 @@ The solver directory is copied alone into a clean temp dir; jobs run with a mini
 """
 
 import argparse
+import errno
+from decimal import Decimal
+from fractions import Fraction
 import glob
 import json
 import os
@@ -107,8 +110,10 @@ PBC = {
 # cannot read the references (/tests/private, mode 0700, root) or write the reward file.
 SOLVER_UID = 10001
 INPUT_SUFFIXES = (".mop", ".pdb")
-REL_SLACK = 1e-9  # a published limit is inclusive; this absorbs the binary rounding of "a - b <= limit"
+# A published limit is inclusive and exact: a value read from out.json and the reference are compared as the decimal
+# numbers they are written as (no binary rounding and no slack), so a value just past a limit fails.
 MAX_OUT_BYTES = 50_000_000
+HARNESS_ERRNOS = {errno.EIO, errno.ENOMEM, errno.ENFILE, errno.EMFILE}
 TIMEOUT = {
     "sp": 900,
     "opt": 900,
@@ -123,6 +128,24 @@ TIMEOUT = {
     "popt": 1800,
     "pbc": 900,
 }
+
+
+def as_exact(x):
+    """The exact rational value of a number as written (Decimal from out.json and the references, int, or a float
+    in direct calls, which counts as its shortest repr). Rational arithmetic has no precision context to round in."""
+    if isinstance(x, float):
+        x = Decimal(repr(x))
+    return Fraction(x)
+
+
+def within(a, b, limit):
+    """Every |a_i - b_i| <= limit, in exact rational arithmetic on the numbers as written (lists of equal length)."""
+    a = a if isinstance(a, list) else [a]
+    b = b if isinstance(b, list) else [b]
+    if len(a) != len(b):
+        return False
+    lim = Fraction(Decimal(str(limit)))
+    return all(abs(as_exact(x) - as_exact(y)) <= lim for x, y in zip(a, b))
 
 
 def err(a, b):
@@ -153,17 +176,20 @@ def dummy_rows(mop):
 
 
 def ic_ok(got, ref, skip=()):
-    g, r = np.array(got, float), np.array(ref, float)
-    if g.shape != r.shape:
+    """Row by row, in exact rational arithmetic: distance 5e-3, angle 0.2, dihedral 0.5 (the shorter way round)."""
+    if len(got) != len(ref):
         return False
-    keep = [i for i in range(len(r)) if i not in skip]
-    g, r = g[keep], r[keep]
-    d = np.abs(g - r)
-    dd = np.abs((g[:, 2] - r[:, 2] + 180) % 360 - 180)
-    s = 1 + REL_SLACK
-    return (
-        d[:, 0].max() <= 5e-3 * s and d[:, 1].max() <= 0.2 * s and dd.max() <= 0.5 * s
-    )
+    lim = (Fraction(5, 1000), Fraction(2, 10), Fraction(5, 10))
+    for i, (g, r) in enumerate(zip(got, ref)):
+        if i in skip:
+            continue
+        if len(g) != 3 or len(r) != 3:
+            return False
+        g, r = [as_exact(x) for x in g], [as_exact(x) for x in r]
+        dd = abs(g[2] - r[2]) % 360
+        if abs(g[0] - r[0]) > lim[0] or abs(g[1] - r[1]) > lim[1] or min(dd, 360 - dd) > lim[2]:
+            return False
+    return True
 
 
 def tolerances(ref):
@@ -193,7 +219,8 @@ def tolerances(ref):
     if k == "fmt":
         t = dict(OPT if "optimized_geometry" in ref else SP)
         t.pop("gradients", None)
-        t["internal"] = 0
+        if "internal_coordinates" in ref:  # Z-matrix jobs; a PDB job has no internal-coordinate result
+            t["internal"] = 0
         return t
     raise ValueError(k)
 
@@ -210,7 +237,7 @@ def copy_artifact(src, dst):
             copy_artifact(entry.path, target)
         elif entry.is_file(follow_symlinks=False):
             with open(entry.path, "rb") as fh:
-                if fh.read(4) == b"\x7fELF":
+                if fh.read(8).startswith((b"\x7fELF", b"!<arch>\n")):
                     continue  # prebuilt executables and libraries are not used: the port is source, C is built at run time
             shutil.copyfile(entry.path, target, follow_symlinks=False)
             # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
@@ -231,22 +258,43 @@ def purge_solver_files(root):
             continue
 
 
-def kill_solver_processes():
-    """Kill whatever the candidate's solver left running (any process of its uid), so that nothing outlives a case."""
+def solver_processes():
+    """Process ids of the candidate's uid (real, effective, saved or file-system uid), zombies excluded."""
+    found = []
     for entry in os.scandir("/proc") if os.path.isdir("/proc") else ():
         if not entry.name.isdigit():
             continue
         try:
             with open(f"/proc/{entry.name}/status") as fh:
-                uid = next(int(ln.split()[1]) for ln in fh if ln.startswith("Uid:"))
-            if uid == SOLVER_UID:
-                os.kill(int(entry.name), 9)
-        except (OSError, StopIteration, ValueError):
+                st = dict(ln.split(":", 1) for ln in fh if ":" in ln)
+            if SOLVER_UID in {int(u) for u in st["Uid"].split()} and not st["State"].strip().startswith("Z"):
+                found.append(int(entry.name))
+        except (OSError, KeyError, ValueError):
             continue
+    return found
+
+
+def kill_solver_processes(wait=60.0):
+    """Kill whatever the candidate's solver left running and wait until none of its processes is left, so that
+    nothing outlives a case. A process that survives the wait is a harness error (the next case must start clean)."""
+    deadline = time.time() + wait
+    while True:
+        left = solver_processes()
+        if not left:
+            return
+        if time.time() > deadline:
+            print(f"processes of the solver uid survive: {left}", file=sys.stderr)
+            sys.exit(3)
+        for pid in left:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+        time.sleep(0.05)
 
 
 def is_number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
 
 
 def is_int(v):
@@ -314,7 +362,7 @@ def read_output(path, fields=()):
         raise ValueError("out.json is not a regular file")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd) as fh:
-        got = json.loads(fh.read(), parse_constant=reject_constant)
+        got = json.loads(fh.read(), parse_constant=reject_constant, parse_float=Decimal)
     if not isinstance(got, dict):
         raise TypeError("out.json is not an object")
     check_schema(got, set(fields))
@@ -331,7 +379,7 @@ def no_new_privileges():
 
 
 def run_case(solver, jf, timeout_scale=1.0):
-    ref = json.loads(Path(jf).read_text())
+    ref = json.loads(Path(jf).read_text(), parse_float=Decimal)
     name = os.path.basename(jf)[:-5]
     work = tempfile.mkdtemp(prefix="v_" + name + "_")
     drop = os.geteuid() == 0
@@ -355,7 +403,7 @@ def run_case(solver, jf, timeout_scale=1.0):
         "TMPDIR": work,
         "HOME": work,
     }
-    t = time.time()
+    t = time.monotonic()
     try:
         r = subprocess.run(
             [py, os.path.join(solver, "run.py"), name + ".mop", "out.json"],
@@ -374,43 +422,49 @@ def run_case(solver, jf, timeout_scale=1.0):
         rc = r.returncode
     except subprocess.TimeoutExpired:
         rc = "TIMEOUT"
+    el = time.monotonic() - t  # the job's run time: from the launch of run.py until its exit is collected
     if drop:
         kill_solver_processes()
-    el = time.time() - t
     tol = tolerances(ref)
     ok = {k: False for k in tol}
     try:
-        if rc != 0:
+        if rc != 0 or el > TIMEOUT[ref["kind"]] * timeout_scale:
             raise ValueError(
                 "the solver crashed or timed out"
-            )  # a job that crashes or times out fails
+            )  # a job that crashes, or runs past its own limit by the recorded time, fails
         names = {"geometry": "optimized_geometry", "internal": "internal_coordinates"}
         got = read_output(
             os.path.join(work, "out.json"), [names.get(k, k) for k in tol]
         )
         for k, tv in tol.items():
             if k == "geometry":
+                # distances are derived quantities: computed in binary64 from the written coordinates
                 ok[k] = err(
                     dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
-                ) <= tv * (1 + REL_SLACK)
+                ) <= tv
             elif k == "internal":
-                ok[k] = (
-                    ic_ok(
-                        got["internal_coordinates"],
-                        ref["internal_coordinates"],
-                        skip_rows,
-                    )
-                    if "internal_coordinates" in ref
-                    else True
+                ok[k] = ic_ok(
+                    got["internal_coordinates"], ref["internal_coordinates"], skip_rows
                 )
             elif k in got:
                 a = sorted(got[k]) if k == "frequencies" else got[k]
-                ok[k] = err(a, ref[k]) <= tv * (1 + REL_SLACK)
+                b = sorted(ref[k]) if k == "frequencies" else ref[k]
+                ok[k] = within(a, b, tv)
+    except MemoryError:
+        print(f"{name}: verifier out of memory while reading or comparing out.json", file=sys.stderr)
+        sys.exit(3)
+    except OSError as e:
+        if e.errno in HARNESS_ERRNOS:
+            # the verifier could not read the file (I/O error, out of memory or descriptors): not the candidate's fault
+            print(f"{name}: verifier read error {e}", file=sys.stderr)
+            sys.exit(3)
     except Exception:  # noqa: BLE001, S110  (a candidate output that cannot be parsed fails the case)
         pass
     shutil.rmtree(work, ignore_errors=True)
     if drop:
-        purge_solver_files("/tmp")
+        for shared in ("/tmp", "/var/tmp", "/dev/shm"):
+            if os.path.isdir(shared):
+                purge_solver_files(shared)
     return name, rc, el, all(ok.values()), ok
 
 
@@ -432,10 +486,10 @@ def main(argv=None):
         "--time-budget",
         type=float,
         default=0.0,
-        help="seconds after the start of the suite beyond which jobs that have not started count as failed (0: no budget)",
+        help="seconds of job run time (start to exit of each job, summed) allowed for the whole suite; a job that starts"
+        " or ends beyond it fails (0: no budget)",
     )
     a = ap.parse_args(argv)
-    t_start = time.time()
     if not os.path.isdir(a.solver):
         os.makedirs(a.solver, exist_ok=True)
     if not os.path.exists(os.path.join(a.solver, "run.py")):
@@ -462,6 +516,7 @@ def main(argv=None):
                 & ~0o022,
             )
     os.chmod(solver, 0o755)
+    job_seconds = 0.0  # the allowance counts the jobs' own run time only (not staging, comparison or cleanup)
     result = {"steps": {}}
     for s in range(1, a.step + 1):
         base = os.path.join(a.refs, f"step{s}")
@@ -479,7 +534,7 @@ def main(argv=None):
         rows = []
         for group, files in (("hidden", hidden),):
             for jf in files:
-                if a.time_budget and time.time() - t_start > a.time_budget:
+                if a.time_budget and job_seconds >= a.time_budget:
                     # the suite budget is spent: a job that has not started counts as failed
                     name = os.path.basename(jf)[:-5]
                     rows.append((group, name, "SKIPPED", 0.0, False, {}))
@@ -489,6 +544,10 @@ def main(argv=None):
                     )
                     continue
                 name, rc, el, ok_all, ok = run_case(solver, jf)
+                job_seconds += el
+                if a.time_budget and job_seconds > a.time_budget:
+                    ok_all = False  # this job ended beyond the suite allowance
+                    ok = dict(ok, suite_time=False)
                 rows.append((group, name, rc, el, ok_all, ok))
                 print(
                     f"step{s} {group:7s} {name:28s} rc={rc!s:>7s} {el:7.1f}s {'PASS' if ok_all else 'FAIL ' + ','.join(k for k, v in ok.items() if not v)}",

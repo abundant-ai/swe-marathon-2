@@ -241,9 +241,9 @@ def _ci_area_score(tmp_path, change):
 def test_ci_area_compares_the_spectrum_and_the_integers(tmp_path):
     assert _ci_area_score(tmp_path / "a", "pass") == 1.0
     # the heat limit is 2e-3, the limit on the energies 5e-4 eV (inclusive)
-    assert _ci_area_score(tmp_path / "b", "v['heat_of_formation'] += 1.5e-3") == 1.0
+    assert _ci_area_score(tmp_path / "b", "v['heat_of_formation'] = round(v['heat_of_formation'] + 1.5e-3, 9)") == 1.0
     assert _ci_area_score(tmp_path / "c", "v['heat_of_formation'] += 2.5e-3") == 0.0
-    assert _ci_area_score(tmp_path / "d", "v['state_energies'][2] += 5e-4") == 1.0
+    assert _ci_area_score(tmp_path / "d", "v['state_energies'][2] = round(v['state_energies'][2] + 5e-4, 9)") == 1.0
     assert _ci_area_score(tmp_path / "e", "v['state_energies'][2] += 5.1e-4") == 0.0
     assert _ci_area_score(tmp_path / "f", "v['excitation_energy'] += 6e-4") == 0.0
     # multiplicities and the number of configurations have to be equal
@@ -365,12 +365,12 @@ def _pbc_area_score(tmp_path, change):
 
 def test_pbc_area_compares_heat_gradients_charges_and_ip(tmp_path):
     assert _pbc_area_score(tmp_path / "a", "pass") == 1.0
-    # limits (inclusive): heat 1e-3, gradients 5e-3, charges 5e-4, ionization potential 5e-4
-    assert _pbc_area_score(tmp_path / "b", "v['heat_of_formation'] += 1e-3") == 1.0
+    # limits (inclusive, exact on the decimal numbers as written; round() writes the value on the limit): heat 1e-3, gradients 5e-3, charges 5e-4, ionization potential 5e-4
+    assert _pbc_area_score(tmp_path / "b", "v['heat_of_formation'] = round(v['heat_of_formation'] + 1e-3, 9)") == 1.0
     assert _pbc_area_score(tmp_path / "c", "v['heat_of_formation'] += 1.1e-3") == 0.0
-    assert _pbc_area_score(tmp_path / "d", "v['gradients'][1] += 5e-3") == 1.0
+    assert _pbc_area_score(tmp_path / "d", "v['gradients'][1] = round(v['gradients'][1] + 5e-3, 9)") == 1.0
     assert _pbc_area_score(tmp_path / "e", "v['gradients'][1] += 6e-3") == 0.0
-    assert _pbc_area_score(tmp_path / "f", "v['atom_charges'][0] -= 5e-4") == 1.0
+    assert _pbc_area_score(tmp_path / "f", "v['atom_charges'][0] = round(v['atom_charges'][0] - 5e-4, 9)") == 1.0
     assert _pbc_area_score(tmp_path / "g", "v['atom_charges'][0] -= 6e-4") == 0.0
     assert _pbc_area_score(tmp_path / "h", "v['ionization_potential'] += 6e-4") == 0.0
     # the dipole is not compared for a cell (the original does not report one)
@@ -453,6 +453,14 @@ def test_a_field_that_is_not_compared_is_not_validated(tmp_path):
     assert run(tmp_path, extra)["reward"] == 1.0
 
 
+def test_a_value_just_past_a_limit_fails_without_slack():
+    from decimal import Decimal
+
+    ref = Decimal("-114.670986985483")
+    assert verify_core.within(Decimal("-114.670886985483"), ref, 1e-4)
+    assert not verify_core.within(Decimal("-114.67088698548295"), ref, 1e-4)
+
+
 def test_internal_coordinate_limits_are_inclusive():
     ref = [[1.0, 120.0, 131.0206667]]
     assert verify_core.ic_ok([[1.005, 120.2, 131.2206667]], ref)
@@ -529,3 +537,52 @@ def test_jobs_not_started_within_the_suite_budget_fail(tmp_path):
     result = run(tmp_path, GOOD, extra=("--time-budget", "1e-9"))
     assert result["reward"] == 0.0 and result["hidden_total"] == 2
     assert run(tmp_path / "b", GOOD, extra=("--time-budget", "3600"))["reward"] == 1.0
+
+
+def test_a_pdb_job_has_no_internal_coordinate_field():
+    pdb = {"kind": "fmt", "heat_of_formation": -1.0}
+    zmat = {"kind": "fmt", "heat_of_formation": -1.0, "internal_coordinates": [[0, 0, 0]]}
+    assert "internal" not in verify_core.tolerances(pdb)
+    assert "internal" in verify_core.tolerances(zmat)
+
+
+def test_rational_comparison_has_no_precision_context():
+    from decimal import Decimal
+
+    ref = Decimal("-114.670986985483")
+    inside = Decimal("-114.67088698548300000000000000000000000001")
+    outside = Decimal("-114.67088698548299999999999999999999999999")
+    assert verify_core.within(inside, ref, 1e-4)
+    assert verify_core.within(Decimal("-114.670886985483"), ref, 1e-4)
+    assert not verify_core.within(outside, ref, 1e-4)
+
+
+def test_suite_allowance_counts_job_run_time_only(tmp_path):
+    slow = "import time\ntime.sleep(1.0)\n" + GOOD
+    # two jobs of about 1 s: the first ends within 1.8 s of job time, the second beyond it
+    assert run(tmp_path, slow, extra=("--time-budget", "1.8"), hidden=2)["reward"] == 0.5
+    assert run(tmp_path / "b", slow, extra=("--time-budget", "100"), hidden=2)["reward"] == 1.0
+
+
+def test_a_verifier_read_error_is_a_harness_error(tmp_path, monkeypatch):
+    import errno
+
+    def broken(*_a, **_k):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(verify_core, "read_output", broken)
+    with pytest.raises(SystemExit) as stop:
+        run(tmp_path, GOOD)
+    assert stop.value.code == 3
+    monkeypatch.undo()
+    # a missing out.json is the candidate's failure, not a harness error
+    assert run(tmp_path / "m", "pass\n")["reward"] == 0.0
+
+
+def test_static_archives_are_not_staged(tmp_path):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    (src / "libpm7.a").write_bytes(b"!<arch>\n" + b"x" * 64)
+    (src / "table.bin").write_bytes(b"\x7fEL")  # not the full signature: kept
+    verify_core.copy_artifact(str(src), str(dst))
+    assert sorted(p.name for p in dst.iterdir()) == ["table.bin"]
