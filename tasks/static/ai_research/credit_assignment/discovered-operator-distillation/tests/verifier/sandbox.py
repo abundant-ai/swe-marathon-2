@@ -127,6 +127,9 @@ class RemoteRules:
         self.alive = True
         self.peak_rss = 0
         self.last_cpu_seconds = 0.0
+        self.last_wall_seconds = 0.0
+        self.wall_seconds = 0.0
+        self.steps_seen = 0
         self.last_uses_operator = False
 
     def _call(self, meta: dict, arrays: dict[str, np.ndarray], seconds: float) -> tuple[dict, dict[str, np.ndarray]]:
@@ -197,10 +200,29 @@ class RemoteRules:
         lim = self.context.limits
         return max(lim.min_call_seconds, lim.slack * lim.rule_seconds * B * max(T, 1) / 16000.0)
 
+    def charge(self, steps: int, seconds: float) -> None:
+        """Add one call to the running wall-clock account and stop the rule if it is over budget.
+
+        Single calls are limited by ``call_limit``, whose floor lets small batches carry fixed overhead. Over
+        a worker's lifetime the calls may take at most the published rate (``slack * rule_seconds`` per 16,000
+        steps) plus ``load_seconds`` of fixed overhead, so a rule that sleeps or idles cannot stretch a run.
+        """
+        lim = self.context.limits
+        self.steps_seen += steps
+        self.wall_seconds += seconds
+        allowance = lim.slack * lim.rule_seconds * self.steps_seen / 16000.0 + lim.load_seconds
+        if self.wall_seconds > allowance:
+            self.close()
+            raise CandidateFailure(f"the rule's calls took {self.wall_seconds:.0f} s of wall-clock time for "
+                                   f"{self.steps_seen} steps, above the {allowance:.0f} s allowed")
+
     def targets(self, steps: StepInputs, seconds: float | None = None) -> tuple[np.ndarray, np.ndarray]:
         """The learned rule's raw ``(G, w)`` for a batch (shapes are checked by the caller)."""
+        started = time.monotonic()
         header, reply = self._call({"op": "targets"}, steps.to_arrays(),
                                    self.call_limit(steps) if seconds is None else seconds)
+        self.last_wall_seconds = time.monotonic() - started
+        self.charge(steps.shape[0] * max(steps.shape[1], 1), self.last_wall_seconds)
         self.last_uses_operator = bool(header.get("uses_operator"))
         if "G" not in reply or "w" not in reply:
             raise CandidateFailure("malformed targets reply")

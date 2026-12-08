@@ -132,15 +132,21 @@ def learned_problems(remote: RemoteRules, fresh: RemoteRules, rng: np.random.Gen
     if not (same(Gf, G) and same(wf, w)):
         problems.append("a fresh process returns different outputs for the same inputs")
     bench = benchmark_inputs(rng)
-    times = []
+    times, walls = [], []
     for _ in range(3):
         check_outputs(*remote.targets(bench, seconds=max(60.0, context.limits.min_call_seconds)), bench)
         times.append(remote.last_cpu_seconds)
+        walls.append(remote.last_wall_seconds)
     info["benchmark_cpu_seconds"] = float(np.median(times))
+    info["benchmark_wall_seconds"] = float(np.median(walls))
     limit = context.limits.rule_seconds * context.limits.benchmark_slack
     if info["benchmark_cpu_seconds"] >= limit:
         problems.append(f"16 episodes of 1,000 steps took {info['benchmark_cpu_seconds']:.2f} s of CPU time "
                         f"(limit {context.limits.rule_seconds:.1f} s)")
+    wall_limit = context.limits.rule_seconds * context.limits.slack
+    if info["benchmark_wall_seconds"] >= wall_limit:
+        problems.append(f"16 episodes of 1,000 steps took {info['benchmark_wall_seconds']:.2f} s of wall-clock "
+                        f"time (limit {context.limits.rule_seconds:.1f} s; {wall_limit:.1f} s with slack)")
     info["peak_rss_bytes"] = remote.peak_rss
     return problems, info
 

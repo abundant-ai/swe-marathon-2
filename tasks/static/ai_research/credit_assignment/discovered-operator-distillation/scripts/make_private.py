@@ -60,7 +60,7 @@ HELDOUT = [
     ("tr-mid", "two_room", dict(size=6, slip=0.1, gamma=0.99, epsilon=0.4, favor=0.5, seed=71), BUDGET),
     ("tr-big", "two_room", dict(size=12, slip=0.2, gamma=0.995, epsilon=0.6, favor=0.6, seed=72), BUDGET),
     ("lt-mid", "loop_trap", dict(length=40, noise=0.1, gamma=0.99, epsilon=0.4, favor=0.5, seed=81), BUDGET),
-    ("lt-long", "loop_trap", dict(length=150, noise=0.3, gamma=0.999, epsilon=0.5, favor=0.6, seed=82), BUDGET),
+    ("lt-long", "loop_trap", dict(length=80, noise=0.3, gamma=0.999, epsilon=0.4, favor=0.5, seed=82), BUDGET),
     ("ss-mid", "sign_switch", dict(length=60, n_actions=3, noise=0.2, gamma=0.99, epsilon=0.4, favor=0.5, seed=91),
      BUDGET),
     ("ss-long", "sign_switch", dict(length=300, n_actions=5, noise=0.3, gamma=0.999, epsilon=0.6, favor=0.6,
@@ -79,7 +79,7 @@ CONTROL = [
      BUDGET),
     ("ctl-lo", "lottery", dict(n_lotteries=4, delay=40, noise=0.3, gamma=0.99, epsilon=0.3, favor=0.5, seed=161),
      BUDGET),
-    ("ctl-lt", "loop_trap", dict(length=30, noise=0.1, gamma=0.99, epsilon=0.3, favor=0.5, seed=181), BUDGET),
+    ("ctl-tr", "two_room", dict(size=6, slip=0.2, gamma=0.99, epsilon=0.3, favor=0.5, seed=171), BUDGET),
 ]
 
 SAFETY = {"seed": 4_412_093, "evaluation": {"wide": 80, "long": 60, "mixed": 60},

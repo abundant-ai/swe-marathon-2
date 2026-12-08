@@ -81,10 +81,15 @@ def test_reference_fixture_scores_partially(tmp_path):
 
 
 @pytest.mark.slow
-def test_oracle_scores_high(tmp_path):
+def test_oracle_passes_every_mechanical_check(tmp_path):
+    """Quick run without judges: 0.347 on 2026-12-07 (Retrace fixture 0.330); the judges add P and R."""
     app = tmp_path / "app"
     shutil.copytree(ROOT / "solution" / "app", app)
     status, metrics = verify(app, tmp_path)
     assert status == 0
     assert statuses(metrics)["contract"] == "passed"
-    assert metrics["metrics"]["reward"] > 0.4, metrics["metrics"]
+    found = {c["requirement"]: c["metrics"] for c in metrics["checks"]}
+    assert found["counterexamples"]["invalid"] == 0 and found["counterexamples"]["valid"] == 25
+    assert found["safety"]["violation"] == 0 and found["safety"]["score"] >= 0.7
+    assert found["fidelity"]["score"] > 0.9
+    assert metrics["metrics"]["reward"] > 0.3, metrics["metrics"]

@@ -30,17 +30,32 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("experiments/results/deep_smoke.json"))
     args = parser.parse_args()
     config = AGENT if args.steps >= AGENT.total_steps else AGENT.scaled(args.steps)
+    # Runs are deterministic given the seeds, so finished runs in an existing file
+    # with the same settings are kept and only the missing ones are run.
     out = {}
+    if args.out.exists():
+        old = json.loads(args.out.read_text())
+        if old.get("steps") == args.steps and old.get("seeds") == args.seeds:
+            out = old["results"]
+
+    def save() -> None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps({"steps": args.steps, "seeds": args.seeds, "results": out}, indent=1))
+
     for name, (family, game, params) in INSTANCES.items():
         env = make_env(family, game, **params)
-        out[name] = {"random": float(random_returns(env, 128).mean())}
+        entry = out.setdefault(name, {})
+        if "random" not in entry:
+            entry["random"] = float(random_returns(env, 128).mean())
+            save()
         for label, factory in OPERATORS.items():
+            if label in entry:
+                continue
             result = train(env, factory, args.seeds, config)
-            out[name][label] = {"final": np.nan_to_num(result.final_return(0.1), nan=-1.0).tolist(),
-                                "seconds": result.seconds}
-            print(name, label, out[name][label], flush=True)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"steps": args.steps, "seeds": args.seeds, "results": out}, indent=1))
+            entry[label] = {"final": np.nan_to_num(result.final_return(0.1), nan=-1.0).tolist(),
+                            "seconds": result.seconds + result.compile_seconds}
+            print(name, label, entry[label], flush=True)
+            save()
 
 
 if __name__ == "__main__":
