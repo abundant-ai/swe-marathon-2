@@ -4180,3 +4180,32 @@ without waiting.
   deterministic and five measurements of two references have all repeated
   exactly.
 - Trials 117 and 118 were still queued at 08:12 UTC. Results page updated.
+
+### 2026-12-08 (hundred-and-thirteenth entry)
+
+- The search is reopened. The goal is still active, the reference is 0.025
+  short of its target, and the GPU is otherwise idle for half a day while
+  the two agent runs are queued or working. The statement two entries back
+  that the search of the round had ended is withdrawn.
+- What the last batch left open: every setting was run once, so the size
+  of run-to-run variation is not known; and the probe is highest where the
+  encoder is held least (0.444 at hold 30).
+- diag9 submitted at 08:15 UTC (`…-diag9-2b7d42e8`, eight runs side by
+  side on the practice stream, wide encoder, mirror averaging, long
+  warm-up):
+  - `lin-h30-s1` and `ood-h100-t-s1`: the two best settings of diag8 with
+    another learner seed, to measure the variation;
+  - `lin-h10`: a still looser hold with the linear translator;
+  - `lin-h30-c3`, `lin-h100-c3`: contrastive weight 3 in place of 1;
+  - `lin-h30-e03`, `lin-h30-e0`, `lin-h30-e0-c3`: the classification loss
+    reaches the encoder at 30% or not at all after the warm-up (new option
+    `encoder_share` in the experiment code), so the encoder is shaped
+    mostly or only by the contrastive loss and the hold. Hypothesis:
+    features learned without labels serve all classes and drift less
+    toward the two current ones. Every encoder weight still trains on
+    every batch.
+- Rule for reading it: a setting replaces the reference only if it beats
+  0.406 by more than twice the seed-to-seed difference measured here, and
+  then only after a hidden-stream measurement.
+- Housekeeping: the container's disk allowance ran out during the build;
+  old experiment bundles (regenerable, not in Git) were deleted.
