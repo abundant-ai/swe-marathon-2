@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 
 from verifier.contracts import EvaluationError, JudgeSettings
 from verifier.judging.evidence import Dossier, normalize
@@ -118,20 +119,22 @@ def run_judge(judge: str, dossier: Dossier, output_type: type[Output],
                               "evidence_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
                               "documents": {k: len(v) for k, v in dossier.documents.items()}}
     started = time.time()
-    error: Exception | None = None
+    result, error = None, None
     with logfire.span(trace_name(judge)):
         for attempt in range(settings.request_retries + 1):
             try:
                 result = asyncio.run(agent.run(prompt))
                 break
-            except Exception as exc:  # provider or repair failure; retried, then fatal
+            except Exception as exc:  # a provider failure is retried; exhausted repairs end the call at once
                 error = exc
                 record.setdefault("errors", []).append(f"attempt {attempt}: {type(exc).__name__}: {exc}"[:1000])
-        else:
-            record.update(ok=False, seconds=time.time() - started)
-            _append(audit, record)
-            raise EvaluationError(f"{judge} judge failed: {type(error).__name__}: {error}") from error
-    usage = result.usage()
+                if isinstance(exc, UnexpectedModelBehavior):
+                    break
+    if result is None:
+        record.update(ok=False, seconds=time.time() - started)
+        _append(audit, record)
+        raise EvaluationError(f"{judge} judge failed: {type(error).__name__}: {error}") from error
+    usage = result.usage() if callable(result.usage) else result.usage
     record.update(ok=True, seconds=time.time() - started, output=result.output.model_dump(mode="json"),
                   usage={"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
                          "requests": usage.requests},

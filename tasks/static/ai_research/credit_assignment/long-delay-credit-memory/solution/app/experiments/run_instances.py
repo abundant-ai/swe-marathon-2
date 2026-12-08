@@ -26,6 +26,7 @@ from delay_agent.config import CONFIG
 from delay_agent.train import train
 from delay_lab import catalog
 from delay_lab.driver import train_and_evaluate
+from delay_lab.references import load_agent
 from delay_lab.results import make_record
 
 SETS = {
@@ -43,6 +44,7 @@ SETS = {
         "causal_switch/k8-d1999-s2", "causal_switch/k4-d500to1000-s1", "causal_switch/k4-d1000to1999-s1",
         "causal_switch/k4-d1999-s1-split4",
     ],
+    "contrast": ["passive_tmaze/L10", "passive_tmaze/L50", "active_tmaze/L10", "active_tmaze/L50"],
     "ablation": ["active_tmaze/L100", "delayed_tmaze/m5-c500-marked-s1", "key_door/d498-scale1-unseen",
                  "causal_switch/k4-d999-s1"],
 }
@@ -54,24 +56,28 @@ VARIANTS = {
 }
 
 
-def run(name: str, seed: int, variant: str) -> dict:
+def run(name: str, seed: int, variant: str, reference: str = "") -> dict:
     inst = catalog.get(name)
     config = dataclasses.replace(CONFIG, **VARIANTS[variant])
 
     def agent(spec, env, s):
         return train(spec, env, s, config)
 
+    if reference:
+        agent = load_agent(reference)
+
     started = time.perf_counter()
     result = train_and_evaluate(agent, inst, seed)
     ev = result.evaluation
     q = inst.exact()
     record = make_record(
-        inst, seed, "delay_agent" if variant == "full" else f"delay_agent:{variant}", ev.normalized_return,
+        inst, seed, reference or ("delay_agent" if variant == "full" else f"delay_agent:{variant}"),
+        ev.normalized_return,
         ci_half_width=1.96 * ev.normalized_stderr, decision_accuracy=ev.decision_accuracy, value_gap=ev.value_gap,
         exact_gap=ev.exact_gap, memory_length=q.memory_length, credit_length=q.credit_length,
         train_seconds=result.train_seconds, wall_seconds=time.perf_counter() - started,
         peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
-    if variant == "full" and ev.normalized_return < 0.9:
+    if variant == "full" and not reference and ev.normalized_return < 0.9:
         twins = {}
         for kind in ("memory", "credit"):
             twin = inst.twin(kind)
@@ -88,6 +94,7 @@ def main() -> int:
     p.add_argument("--instances", default="")
     p.add_argument("--seeds", default="0,1,2")
     p.add_argument("--variant", choices=sorted(VARIANTS), default="full")
+    p.add_argument("--reference", default="", help="run a delay_lab reference agent instead (no time limit)")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     names = SETS[args.set] if args.set else [n for n in args.instances.split(",") if n]
@@ -97,12 +104,12 @@ def main() -> int:
         for line in args.out.read_text().splitlines():
             r = json.loads(line)
             done.add((r["instance"], r["seed"], r["agent"]))
-    agent_name = "delay_agent" if args.variant == "full" else f"delay_agent:{args.variant}"
+    agent_name = args.reference or ("delay_agent" if args.variant == "full" else f"delay_agent:{args.variant}")
     for name in names:
         for seed in (int(s) for s in args.seeds.split(",")):
             if (name, seed, agent_name) in done:
                 continue
-            record = run(name, seed, args.variant)
+            record = run(name, seed, args.variant, args.reference)
             with args.out.open("a") as handle:
                 handle.write(json.dumps(record) + "\n")
             print(f"{name} seed {seed} {args.variant}: {record['normalized_return']:.3f} "

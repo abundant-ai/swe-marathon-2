@@ -113,7 +113,11 @@ ORACLE_RESULTS
 - **Sandbox users.** Local checks ran measured code as `nobody` (creating the
   `dlsand*` users was not permitted in this container). The per-slot users are
   created only in the verifier image.
-- **`harbor check`.** HARBOR_CHECK
+- **`harbor check`.** `uv run --frozen harbor check -r resources/task-implementation.toml` ran on
+  2026-12-07 and errored before review: the trial could not start because no
+  Docker daemon runs in this container. The report is kept under
+  `experiment/harbor-jobs/`. No task ratings were recorded; they stay
+  unassessed until a check completes.
 
 ### Deviations from the plan
 
@@ -146,6 +150,14 @@ ORACLE_RESULTS
   distractor means, or more symbols. Changing any of them changes the brief.
 - **Reference frontiers unmeasured** (above). If the references reach rung 250
   or more on the GPU, the log terms shrink for every submission.
+- **MPS and per-slot users.** An MPS control daemon runs one server per user ID
+  at a time; clients of another user wait until that server exits. With four
+  sandbox users (`dlsand0..3`), GPU runs from different slots may be serialized
+  instead of sharing the GPU, which would blow the time budget. Untested.
+  Options: one shared sandbox user with session-based accounting (weaker
+  isolation between slots), or MIG instances instead of MPS. The verifier
+  passes `CUDA_MPS_PIPE_DIRECTORY` to workers so they find the daemon that
+  `test.sh` starts; unit tests always run on the CPU.
 - **Wall time on a loaded machine.** Run limits are wall-clock with a 1.25
   slack; on the shared CPU here a step-time p99 of about 4 ms came from
   preemption. The gate uses the median for that reason.
@@ -880,3 +892,55 @@ users were replaced by `nobody` in local checks.
   vectorized `delay_lab` environment and one efficient recurrent agent at
   3,000-step episodes in one slot; time the reference ports against the slot
   limit; then run the pilots listed in the previous entry.
+
+### 2026-12-07 — implementation
+
+- Built `common/delay_lab`: the five families with closed-form exact quantities,
+  checked against an exhaustive belief search on 204 small instances and twins
+  (`checks/test_exact.py`, 114 public and 90 held-out cases); vectorized
+  environments with the episode budget; evaluation; results format; the slot
+  launcher; and the five reference agents in PyTorch, which follow the
+  Memory-RL architecture and targets. Words that the visibility
+  rule forbids were renamed in the library (`hidden` → `units`, `scores` →
+  `logits`). Wrote `common/delay_lab/README.md`.
+- Built the verifier (`tests/verify.py`, `tests/verifier/`), the images
+  (`environment/Dockerfile`, `tests/Dockerfile`, `tests/test.sh`), the private
+  instance set (`scripts/make_ladder.py`, salt drawn at random), the reference
+  calibration script, the packaging script, the oracle, and the checks. Locked
+  `environment/` and `verifier-env/` with `uv lock`.
+- Oracle: an event-memory planner (symbols hashed from observations, a trie of
+  up to 8 change events, a pooled additive reward model gated by z-tests, an
+  exact backward pass, optimism at event states while exploring). Development
+  fixes are in `solution/app/dev/PROGRESS.md`. It needs no GPU. It fails the
+  split-payoff switch and solves `cued_lever` only partly (NR 0.52 on a small
+  version), because irrelevant actions in the blank phase fragment its memory.
+- Changed the evaluation estimator to the noise-free expected return per
+  episode (see Deviations); without it, NR at σ = 1 and c = 2,000 was dominated
+  by distractor noise.
+- Changed `instruction.md`, where implementation required it:
+  - "Inventory can be visible or hidden", "inventory visible or hidden", and
+    "with arms or inventory hidden" now say "not shown" / "arms identical",
+    because the visible files must not use the word "hidden";
+  - "up to eight candidate causes" → "up to eight possible causes", for the same
+    reason;
+  - the `results.json` row now names the public instance field, the agent name
+    `delay_agent`, and the optional `failure` label (`memory`, `credit`,
+    `both`), which the reproduction check and the label agreement factor read,
+    and points to `delay_lab.results.make_record`.
+- Environment for my own runs: one CPU core per run (`taskset`), one thread per
+  numerical library. `experiment/.venv` holds a CUDA build of torch 2.15 used on
+  the CPU; no GPU was present. Creating sandbox users was not permitted in this
+  container, so local checks run measured code under an unused numeric uid
+  (the verifier accepts `#<uid>`). Running them as `nobody` was flaky: some other
+  process on this shared machine kills `nobody` processes. In the image each
+  slot has its own `dlsand*` user.
+- Measurements: see [Validation](#validation-cpu-one-core---workers-1---device-cpu).
+  Nothing was submitted to Oddish and no remote evaluation ran.
+- `harbor check` errored (no Docker daemon); task ratings are unassessed.
+  Harbor wrote its job folder to the repository root; I moved it to
+  `experiment/harbor-jobs/`.
+- Next: build both images on the A100 host; run `harbor check`; run `scripts/calibrate_references.py
+  --device gpu`; run the full verifier with judges on the oracle and on a
+  reference wrapped as a submission; build the judge golden set; decide whether
+  the ladder needs observation noise or decision-dependent distractors (Open
+  risks); time the top rung under MPS.

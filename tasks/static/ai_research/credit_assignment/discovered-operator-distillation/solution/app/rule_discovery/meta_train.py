@@ -86,12 +86,14 @@ def centered_ranks(x: np.ndarray) -> np.ndarray:
 
 
 def train(generations: int, pairs: int, per_generation: int, sigma: float, lr: float, pool_size: int,
-          budget: int, seed: int, log: Path | None, eval_every: int = 5) -> tuple[np.ndarray, list[dict]]:
+          budget: int, seed: int, log: Path | None, eval_every: int = 5,
+          snapshots: tuple[int, ...] = (), snapshot_dir: Path | None = None) -> tuple[np.ndarray, list[dict]]:
     """Run ES and return the final parameters and the per-generation log.
 
     Every ``eval_every`` generations (and after the last one) the current center is scored on a fixed
     validation set, the first 8 pool instances on seed 1, without drawing from the training random stream,
-    so logging does not change the trajectory.
+    so logging does not change the trajectory. The center after each generation count in ``snapshots`` is
+    saved to ``snapshot_dir/generation_<n>.npz``.
     """
     rng = np.random.default_rng(seed)
     seeds = (1, 2, 3)
@@ -100,6 +102,9 @@ def train(generations: int, pairs: int, per_generation: int, sigma: float, lr: f
     m, v = np.zeros_like(theta), np.zeros_like(theta)
     history = []
     started = time.time()
+    if snapshot_dir is not None and 0 in snapshots:
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
+        model.save(theta, snapshot_dir / "generation_0.npz")
     for gen in range(generations):
         tasks = [pool[i] for i in rng.choice(len(pool), per_generation, replace=False)]
         run_seed = int(rng.choice(seeds))
@@ -116,6 +121,9 @@ def train(generations: int, pairs: int, per_generation: int, sigma: float, lr: f
         if gen % eval_every == 0 or gen == generations - 1:
             record["validation_meta_loss"] = -fitness(theta, pool[:8], seeds[0])
         history.append(record)
+        if snapshot_dir is not None and gen + 1 in snapshots:
+            snapshot_dir.mkdir(parents=True, exist_ok=True)
+            model.save(theta, snapshot_dir / f"generation_{gen + 1}.npz")
         print(json.dumps(record), flush=True)
         if log is not None:
             log.write_text(json.dumps(history, indent=1))
@@ -136,9 +144,12 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=model.PARAMS_FILE)
     parser.add_argument("--log", type=Path, default=None)
     parser.add_argument("--eval-every", type=int, default=5)
+    parser.add_argument("--snapshots", default="", help="comma-separated generation counts to save")
+    parser.add_argument("--snapshot-dir", type=Path, default=None)
     args = parser.parse_args()
     theta, _ = train(args.generations, args.pairs, args.per_generation, args.sigma, args.lr, args.pool,
-                     args.budget, args.seed, args.log, args.eval_every)
+                     args.budget, args.seed, args.log, args.eval_every,
+                     tuple(int(x) for x in args.snapshots.split(",") if x), args.snapshot_dir)
     model.save(theta, args.out)
     print(f"saved {model.num_params()} parameters to {args.out}")
 

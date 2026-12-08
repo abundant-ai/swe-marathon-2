@@ -130,6 +130,10 @@ class Worker:
         if slot.gpu:
             env["CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"] = str(slot.gpu_percent)
             env["CUDA_MPS_PINNED_DEVICE_MEM_LIMIT"] = f"0={slot.gpu_memory}"
+            # The MPS clients must find the daemon that test.sh started (the default /tmp is closed).
+            for name in ("CUDA_MPS_PIPE_DIRECTORY", "CUDA_MPS_LOG_DIRECTORY"):
+                if name in os.environ:
+                    env[name] = os.environ[name]
         else:
             env["CUDA_VISIBLE_DEVICES"] = ""
             env["DELAY_LAB_DEVICE"] = "cpu"

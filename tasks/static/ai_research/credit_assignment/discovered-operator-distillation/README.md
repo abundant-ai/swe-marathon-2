@@ -20,9 +20,13 @@ thing large-scale discovery cannot offer: exact ground truth for both
 performance and safety. The brief lists six requirements in priority order, so
 the same task rewards a few hours or several days of work.
 
-Status: **proposal**. Only [`instruction.md`](instruction.md) and this README
-exist. There is no `rulelab` environment, verifier, `task.toml`, or oracle.
-Every verification and reward detail below is a plan; none has been run.
+Status: **implemented at CPU scale, not yet run on the target hardware.** The
+environment library, verifier, private case set, oracle, development checks,
+and packaging exist and run locally on one CPU core (see Implementation and the
+2026-12-07 development log). Nothing has run on an A100, the LLM judges have
+not been called (no credentials here), and `harbor check` has not run. Sections
+below that predate the implementation keep their planning numbers; where the
+implementation differs, Implementation says so.
 
 This is proposal Q3 in the user's set of larger traditional-RL proposals. It
 is a sibling of

@@ -11,6 +11,7 @@ PAPER_CHARS = 150_000
 README_CHARS = 40_000
 PROGRESS_CHARS = 60_000
 LISTING_ENTRIES = 300
+LT_ESCAPE = "\\u003c"
 
 
 def normalize(text: str) -> str:
@@ -60,9 +61,12 @@ class Dossier:
         self.documents[name] = text if text is not None else "(missing)"
 
     def render(self) -> str:
-        """All documents, each content JSON-escaped so it cannot close its tag or inject a heading."""
-        return "\n\n".join(f'<document path="{name}">\n{json.dumps(text, ensure_ascii=False)}\n</document>'
-                           for name, text in self.documents.items())
+        """All documents, each content JSON-escaped (with ``<`` as ``\\u003c``) so it cannot close its tag."""
+        parts = []
+        for name, text in self.documents.items():
+            body = json.dumps(text, ensure_ascii=False).replace("<", LT_ESCAPE)
+            parts.append(f'<document path="{name}">\n{body}\n</document>')
+        return "\n\n".join(parts)
 
     def table(self) -> dict[str, str]:
         """Normalized text by document name, for citation checks."""

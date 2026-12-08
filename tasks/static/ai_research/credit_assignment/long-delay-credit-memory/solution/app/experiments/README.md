@@ -12,6 +12,10 @@ python experiments/run_instances.py --set map --seeds 0,1,2 --out experiments/ou
 for v in full no_optimism no_pooling one_event; do
   python experiments/run_instances.py --set ablation --seeds 0,1,2 --variant $v --out experiments/out/ablation.jsonl
 done
+# reference agents on small T-mazes, seed 0, CPU, no time limit
+for r in ddqn_lstm ppo_gae; do
+  DELAY_LAB_DEVICE=cpu python experiments/run_instances.py --set contrast --seeds 0 --reference $r --out experiments/out/contrast.jsonl
+done
 # results.json, figures, tables
 python experiments/make_report.py
 # one run under the per-run limits, with time and memory

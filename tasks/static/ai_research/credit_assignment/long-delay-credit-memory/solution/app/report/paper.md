@@ -249,4 +249,27 @@ DIAGNOSIS
 
 ## 5. Limitations
 
-LIMITATIONS
+- **The method is tabular.** It relies on observations being exact encodings of
+  finitely many symbols. Any observation noise, continuous features, or a large
+  symbol set would break the hashing and the counts. On such tasks the agent would
+  need a learned discretization, and none of the guarantees above would apply.
+- **Event memory is hand-designed.** "An event is a symbol change" fits every
+  family here. It fails when the relevant information arrives without a change,
+  or when more than 8 changes precede the decision. Irrelevant actions at event
+  states fragment the memory (section 2.4).
+- **Split payoffs.** Each payment is a separate reward cell tested against the
+  noise at its own step, so splitting the payoff raises the samples needed by
+  the square of the number of payments (section 2.3). The agent fails the
+  4-payment switch.
+- **References.** I did not tune or map the reference agents. Two of them were
+  run once on the CPU at the 100-step rung of a marked delayed T-maze: `ppo_gae`
+  reached NR −2.92 and `ddqn_lstm` NR 0.006, both far from solving it. That is
+  one seed on the CPU, not a GPU comparison. The passive/active contrast for the
+  references is therefore not reproduced here, and every "beats the references"
+  statement rests on that single measurement and on Ni et al.'s published
+  results, not on a tuned comparison.
+- **Compute.** All runs were on one CPU core. The agent never uses the GPU, so
+  the GPU limits do not bind it. Its time is mostly model rebuilds, and they
+  grow with the number of distinct information states.
+- **Seeds.** Three seeds per instance give a median, but the 95% intervals in the
+  tables are per-run evaluation intervals, not intervals over training seeds.
