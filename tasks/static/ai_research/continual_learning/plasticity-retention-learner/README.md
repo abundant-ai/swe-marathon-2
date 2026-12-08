@@ -4209,3 +4209,42 @@ without waiting.
   then only after a hidden-stream measurement.
 - Housekeeping: the container's disk allowance ran out during the build;
   old experiment bundles (regenerable, not in Git) were deleted.
+
+### 2026-12-08 (hundred-and-fourteenth entry)
+
+- diag9 finished at 09:50 UTC (`experiment/v25/diag9-2b7d42e8/`). Practice
+  stream, all 50 tasks; mean is sqrt(current × earlier at every fifth
+  audit).
+
+  | run | current | earlier | mean | earlier at the end |
+  | --- | --- | --- | --- | --- |
+  | lin-h30, seed 1 | 0.607 | 0.270 | 0.405 | 0.180 |
+  | ood-h100-t, seed 1 | 0.643 | 0.269 | 0.416 | 0.190 |
+  | lin-h30-e03 | 0.626 | 0.278 | 0.417 | 0.214 |
+  | lin-h30-e0 | 0.576 | 0.235 | 0.368 | 0.158 |
+  | lin-h30-e0-c3 | 0.587 | 0.239 | 0.375 | 0.160 |
+  | lin-h10 | 0.573 | 0.223 | 0.357 | 0.127 |
+  | lin-h30-c3 | 0.608 | 0.282 | 0.414 | 0.186 |
+  | lin-h100-c3 | 0.623 | 0.281 | 0.418 | 0.204 |
+
+- Variation between seeds: lin-h30 0.417 and 0.405 (0.012 apart),
+  ood-h100-t 0.421 and 0.416 (0.005 apart). By the rule of the last entry
+  a setting had to reach 0.430. None did; the best single run is 0.418 and
+  the best two-seed average 0.4185. No promotion.
+- What the batch shows:
+  - An encoder trained without labels after the warm-up loses both current
+    accuracy and retention (0.368, 0.375). The hypothesis is rejected.
+  - A hold below 30 costs retention (0.357 at 10).
+  - Contrastive weight 3 and a 30% label share are indistinguishable from
+    the settings they vary.
+  - Across diag8 and diag9, every setting with a hold from 30 to 300 and
+    either translator lands between 0.40 and 0.42. Within-task accuracy on
+    earlier tasks stays near 0.90 while choosing the right earlier task
+    stays near 0.27, in every run. The limit is which task an old image
+    belongs to, and none of the encoder-side options moved it.
+- Decision: the shipped reference (0.425 on the hidden streams) stays. The
+  0.45 and 0.28 targets are recorded as missed for this learner family
+  under the storage rule; a further hyperparameter batch is not justified
+  by sixteen runs inside one noise band.
+- Agent trials 117 (deepseek) and 118 (codex) left the queue and are
+  running at 09:50 UTC; the 12-hour limit puts their end near 22:00 UTC.
