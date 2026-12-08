@@ -4155,3 +4155,18 @@ without waiting.
 - Results page updated on the author's request (version
   `1796712682-84c3`, then once more with trial 117): rows for trials 112,
   113, 115 and 117 with their state as of 06:55 UTC.
+- Trial 112 (codex, 12 hours, version 24) was ended by the service at
+  07:26 UTC as failed: "Worker heartbeat stalled for over 15 minutes",
+  one write failure with a `TimeoutError`. The agent phase had started at
+  20:59 UTC and had no end recorded, so the agent was about 10 h 27 min in.
+  Nothing was collected and no measurement ran. Both 12-hour runs of
+  version 24 are therefore lost to the platform within an hour of each
+  other, and neither says anything about the task.
+- Decision: repeated on version 25 as trial 118 (codex, queued 07:45
+  UTC), next to trial 117 (deepseek, still queued). The scheduled check
+  for trials 112 and 113 is replaced by one for 117 and 118.
+- Open criteria that these runs were to settle (agent time used, 12 hours
+  against 6, best agent as a share of the reference) stay open until 117
+  and 118 report, about 21:00 to 24:00 UTC.
+- Trial 115 was still measuring at 07:41 UTC, two hours in.
+- Results page updated with these states (as of 07:45 UTC).
