@@ -150,7 +150,9 @@ def watch(learner: Any) -> Store:
 
 
 @torch.no_grad()
-def ceiling(learner: Any, store: Store, stream: Stream, device: str) -> dict[str, Any]:
+def ceiling(
+    learner: Any, store: Store, stream: Stream, device: str, newest: int | None = None
+) -> dict[str, Any]:
     """Measure what closed-form classifiers reach on the final encoder's features.
 
     These classifiers use class means and a covariance of stored images, which
@@ -162,12 +164,15 @@ def ceiling(learner: Any, store: Store, stream: Stream, device: str) -> dict[str
         store: Images of every class, from watch().
         stream: The stream that was taught.
         device: Torch device of the learner.
+        newest: Index of the last task taught; None for the whole stream.
 
     Returns:
-        Accuracy among all outputs over every task's held-out images for the
-        nearest class mean, for linear discriminants with a shared covariance
-        at several shrinkages, and for ridge regression on class indicators.
-        Empty when the learner has no encoder attribute.
+        Accuracy among all outputs over the held-out images of every task
+        taught for the nearest class mean, for linear discriminants with a
+        shared covariance at several shrinkages, and for ridge regression on
+        class indicators. "newest_task" and "earlier_tasks" split the
+        discriminant at shrinkage 0.01 by task. Empty when the learner has
+        no encoder attribute.
     """
     encoder = getattr(getattr(learner, "network", None), "encoder", None)
     if encoder is None or store.table is None:
@@ -192,9 +197,16 @@ def ceiling(learner: Any, store: Store, stream: Stream, device: str) -> dict[str
             for c in classes
         ]
     )
-    held = [stream.test_set(index) for index in range(stream.config.n_tasks)]
+    last = stream.config.n_tasks - 1 if newest is None else newest
+    held = [stream.test_set(index) for index in range(last + 1)]
     test = encode(torch.cat([inputs for inputs, _ in held]).to(device))
     test_labels = torch.cat([labels for _, labels in held]).to(device)
+    from_newest = torch.cat(
+        [
+            torch.full((len(labels),), index == last)
+            for index, (_, labels) in enumerate(held)
+        ]
+    ).to(device)
     n_classes = learner.spec.n_outputs
     one_hot = torch.nn.functional.one_hot(train_labels, n_classes).double()
     counts = one_hot.sum(0).clamp_min(1)
@@ -218,7 +230,13 @@ def ceiling(learner: Any, store: Store, stream: Stream, device: str) -> dict[str
     for shrink in (0.001, 0.01, 0.1, 1.0):
         weights = torch.linalg.solve(within + shrink * scale * eye, means.T)
         offsets = 0.5 * (means * weights.T).sum(1)
-        result["discriminant"][str(shrink)] = accuracy(test @ weights - offsets)
+        scores = (test @ weights - offsets).masked_fill(~present, -float("inf"))
+        right = (scores.argmax(1) == test_labels).double()
+        result["discriminant"][str(shrink)] = float(right.mean())
+        if shrink == 0.01:
+            result["newest_task"] = float(right[from_newest].mean())
+            if last:
+                result["earlier_tasks"] = float(right[~from_newest].mean())
     mean = train.mean(0)
     gram = (train - mean).T @ (train - mean) / len(train)
     cross = (train - mean).T @ (one_hot - one_hot.mean(0)) / len(train)
@@ -333,8 +351,11 @@ def main() -> None:
             audits.append(audit(learner, stream, ends[count], args.device))
             audits[-1]["seconds"] = time.perf_counter() - started
             last = ends[count] + 1 == stream.config.n_tasks
+            audits[-1]["ideal"] = ceiling(
+                learner, store, stream, args.device, ends[count]
+            )
             result = {
-                "ceiling": ceiling(learner, store, stream, args.device) if last else {},
+                "ceiling": audits[-1]["ideal"] if last else {},
                 "own_all": sum(e["all"] for e in audits[-1]["per_task"])
                 / len(audits[-1]["per_task"]),
                 "module": args.module,
@@ -345,7 +366,9 @@ def main() -> None:
                 "audits": audits,
             }
             args.output.write_text(json.dumps(result, indent=1) + "\n")
-            summary = {k: v for k, v in audits[-1].items() if k != "per_task"}
+            summary = {
+                k: v for k, v in audits[-1].items() if k not in ("per_task", "ideal")
+            }
             print(json.dumps(summary), flush=True)
             if last:
                 print(json.dumps(result["ceiling"]), result["own_all"], flush=True)
