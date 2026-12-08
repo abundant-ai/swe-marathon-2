@@ -262,6 +262,8 @@ class CriterionVerdict(BaseModel):
     samples: list[float] = Field(default_factory=list)
     agreement: float | None = None
     artifacts_dir: str | None = None
+    evidence_reruns: int = 0
+    excluded: bool = False
 
     @model_validator(mode="after")
     def _fill_score(self) -> CriterionVerdict:
@@ -282,24 +284,28 @@ class CuaReport(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     verdicts: list[CriterionVerdict]
     sessions: list[SessionEvidence] = Field(default_factory=list)
+    unmeasured_error: str | None = None
 
     @computed_field
     @property
     def has_infra_error(self) -> bool:
-        return any(v.status == "error" for v in self.verdicts)
+        return self.unmeasured_error is not None or any(
+            v.status == "error" for v in self.verdicts
+        )
 
     @computed_field
     @property
     def reward(self) -> float:
-        if not self.verdicts or self.has_infra_error:
+        measured = [v for v in self.verdicts if not v.excluded]
+        if not measured or self.has_infra_error:
             return 0.0
-        total_weight = sum(v.weight for v in self.verdicts)
+        total_weight = sum(v.weight for v in measured)
         if total_weight <= 0:
             return 0.0
         return (
             sum(
                 v.weight * (v.score if v.score is not None else SCORE_MAP[v.status])
-                for v in self.verdicts
+                for v in measured
             )
             / total_weight
         )
@@ -307,4 +313,30 @@ class CuaReport(BaseModel):
     @computed_field
     @property
     def all_passed(self) -> bool:
-        return bool(self.verdicts) and all(v.status == "pass" for v in self.verdicts)
+        measured = [v for v in self.verdicts if not v.excluded]
+        return bool(measured) and all(v.status == "pass" for v in measured)
+
+    def exclude_unmeasured(self, max_weight: float) -> None:
+        """Leave criteria the explorer never measured out of the reward.
+
+        A criterion whose final verdict is `insufficient_evidence` says nothing about the
+        app, so it is marked `excluded` and dropped from both sides of the weighted mean.
+        When more than `max_weight` of the rubric weight is unmeasured (or nothing was
+        measured), the run has not measured the app: `unmeasured_error` is set and the
+        report counts as an infrastructure error.
+        """
+        if any(v.status == "error" for v in self.verdicts):
+            return
+        total = sum(v.weight for v in self.verdicts)
+        unmeasured = [
+            v for v in self.verdicts if v.failure_source == "insufficient_evidence"
+        ]
+        for v in unmeasured:
+            v.excluded = True
+        weight = sum(v.weight for v in unmeasured)
+        if unmeasured and (weight >= total or weight > max_weight * total + 1e-9):
+            ids = ", ".join(v.criterion_id for v in unmeasured)
+            self.unmeasured_error = (
+                f"{weight:g} of {total:g} rubric weight is unmeasured "
+                f"(limit {max_weight:g}): {ids}"
+            )
