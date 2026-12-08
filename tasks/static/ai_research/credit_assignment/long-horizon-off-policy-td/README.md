@@ -2549,3 +2549,63 @@ Approximate accuracy credit across these six cases: new oracle about 0.82, versi
 about 0.37, GPT-6.2 Sol's version 16 learner about 0.22. Still to do: finish the calibration and
 merge it, time the oracle on all twelve new cases, write the identification theorem in the
 paper, then run a full local grade.
+
+### 2026-12-08 — version 17: what the identification proof and a review changed
+
+Writing the identification result (paper Propositions 3 and 4) found a real flaw in the oracle's
+detector, and an independent review of the new text found ten more problems. Changes:
+
+- **The detector was not consistent.** It centred the one-step association over all steps but
+  summed it only over steps with a successor. A state index that is never followed by termination
+  then has a small, real association with every exogenous index. That association grows like n,
+  so in the limit the chain joins the relevant component and nothing is dropped. Both the sum and
+  the mean now run over steps with nonzero discount. The threshold also grows now, as
+  max(6, √(2 log(tests × blocks)))): a fixed threshold cannot give a consistent decision.
+- **Construction tell.** `with_exogenous` placed the chain's entries in the last slots of every
+  row, so they could be stripped by position without any identification. Rows now list their
+  entries in order of index, with zeros last. Linear values do not depend on slot order, so the
+  reference calibration already in progress is unaffected. The oracle re-sorts each reduced row
+  so that rows differing only in dropped entries give the same packet. The instruction and the
+  library README say how rows are ordered.
+- **Time.** On the tier-3 key_door one-hot case (835-step corridor, 57 chain states) the oracle
+  took 10.5 CPU seconds per 16,000 steps, against the 7.5-second limit. Re-interning tested
+  membership with `np.isin` once per raw row, about 77,000 calls. A boolean mask brings the
+  case to 6.1 s.
+- **Paper.** Proposition 3 bounds what a drop set costs. For any drop set the readout satisfies
+  ‖F(θ∞−θ̄)‖ ≤ (1+c)·a_D + ε_U, where a_D is the value spread the reduced packets create. Dropping
+  exactly the chain's used indices reproduces the instance without the chain. Proposition 4
+  proves that the drop set settles on its population value, under stated conditions:
+  - non-degenerate nulls;
+  - one action per index;
+  - every linked state feature is connected to a reward-associated one.
+
+  Under those conditions, and with sticky enough chains, the population value is exactly the
+  used chain indices. The review's corrections were:
+  - the fallback rule as the code has it;
+  - control weighting per cell;
+  - the ridge term;
+  - the stationary start, which needs an aperiodic chain;
+  - the unused pool indices, which are never dropped.
+
+Oracle on the twelve new ladder cases (mean excess error over the run, one seed, CPU per
+16,000 steps), with the best reference on the selection seed so far:
+
+| Case | Oracle | Best reference (selection seed) | Worst CPU s / 16k steps |
+| --- | --- | --- | --- |
+| t1 key_door aliased | 0.011 | 0.035 (LSTD) | 1.4 |
+| t1 umbrella one-hot | 0.044 | 0.090 (LSTD) | 1.2 |
+| t1 discount_chain tile | 0.037 | 0.173 (Retrace) | 3.4 |
+| t1 sparse_random aliased | 0.094 | 0.107 (LSTD) | 1.5 |
+| t2 key_door tile | 0.008 | 0.194 (Retrace) | 1.0 |
+| t2 umbrella aliased | 0.049 | 0.255 (RBIS) | 2.7 |
+| t2 discount_chain one-hot | 0.052 | 0.355 (GQ) | 2.3 |
+| t2 sparse_random tile | 0.142 | 0.349 (Retrace) | 2.8 |
+| t3 key_door one-hot | 0.044 | 0.229 (GQ) | 6.1 |
+| t3 umbrella tile | 0.123 | 0.746 (Tree-backup) | 2.0 |
+| t3 discount_chain aliased | 0.038 | 0.500 (Retrace) | 4.6 |
+| t3 sparse_random one-hot | 0.602 | 0.845 (Retrace) | 4.7 |
+
+On these numbers the oracle's accuracy credit averages about 0.64 over the new cases; the
+sparse-random cases are where it is weakest. The held-out reference curves will replace the
+selection-seed numbers once calibration finishes. GPT-6.2 Sol's version 16 learner is queued on
+the same twelve cases.
