@@ -4279,3 +4279,33 @@ without waiting.
   12-hour run can finish on this platform at all is decided by it, and a
   third deepseek attempt waits for that answer.
 - diag10 still running at 11:19 UTC.
+
+### 2026-12-08 (hundred-and-seventeenth entry)
+
+- diag10 finished at 11:55 UTC (`experiment/v25/diag10-a1917dc1/`).
+
+  | run | current | earlier | mean | earlier errors to the newest pair |
+  | --- | --- | --- | --- | --- |
+  | ood-h100-t control | 0.653 | 0.270 | 0.420 | 0.240 |
+  | offset 0.02 | 0.628 | 0.278 | 0.418 | 0.199 |
+  | offset 0.05 | 0.596 | 0.286 | 0.413 | 0.149 |
+  | offset 0.10 | 0.518 | 0.292 | 0.389 | 0.110 |
+  | four views | 0.640 | 0.270 | 0.416 | 0.240 |
+  | four views, offset 0.05 | 0.584 | 0.286 | 0.409 | 0.151 |
+  | shipped setting, offset 0.05 | 0.570 | 0.275 | 0.396 | 0.167 |
+  | shipped setting, four views, offset 0.05 | 0.559 | 0.268 | 0.387 | 0.165 |
+
+- The control reproduced the earlier run (0.420 against 0.421), so the
+  paired reading holds.
+- Both options are rejected. The offset moves errors away from the newest
+  pair as intended, but each point of retention costs about three points
+  of current accuracy, so the mean falls at every value. Shifted views
+  change nothing on earlier classes and cost a little on current ones.
+- Earlier accuracy with the newest pair removed from the choice is 0.315
+  to 0.317 in every run. That is the ceiling any reweighting of the newest
+  classes can reach, and it corresponds to a mean near 0.45 on this stream
+  only if current accuracy cost nothing. The remaining loss is confusion
+  among earlier tasks, which lives in the encoder and the replay.
+- Decision: nothing is ported; the reference stays at 0.425. Three batches
+  (24 runs) since the upload of version 25 have not produced a setting
+  outside the noise band.
