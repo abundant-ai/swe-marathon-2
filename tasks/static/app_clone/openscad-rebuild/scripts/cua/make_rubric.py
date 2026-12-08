@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes tests/cua/rubric.json (rubric v2): 16 criteria, each a list of binary checks.
+"""Writes scripts/cua/rubric.json (rubric v2): 16 criteria, each a list of binary checks.
 
 A criterion's score is the share of its checks the judge finds to hold, so a submission that is
 right in five of eight respects scores 5/8 there, not "PARTIAL". Every check compares the
@@ -10,7 +10,7 @@ Models: tests/cua/models (realistic, never shown to the solver) and the generate
 import json
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[2] / "tests" / "cua" / "rubric.json"
+OUT = Path(__file__).resolve().parent / "rubric.json"
 
 C = []
 

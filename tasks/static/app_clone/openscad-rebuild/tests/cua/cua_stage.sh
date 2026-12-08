@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# CUA stage: prepares the models, the displays and the launchers, then runs cua_verifier.py from
-# the Computer1 venv. Exit 0: /logs/verifier/ux/reward.json holds the CUA reward. Exit non-zero:
-# grader failure (the trial errors). A submission that does not start is a 0, not a grader
-# failure: the agent reports it and the judge fails the criteria.
+# CUA stage: prepares the models, the displays and the launchers, then runs the central CUA
+# runtime (cua-verify, the repository's cua/ package) on the sessions in sessions/: one explorer
+# session per file, each after /cua/bin/reset, then one judge call per check. Exit 0:
+# /logs/verifier/ux/reward.json holds the CUA reward. Exit non-zero: grader failure (cua-verify
+# exits 2 on an API or infrastructure error; the trial errors). A submission that does not start
+# is a 0, not a grader failure: the judge fails its checks.
 #
-# Isolation: the agent's desktop (:1, with XFCE, Chromium and the agent's tools, all root) needs a
-# cookie only root can read. Each program gets its own nested X server shown as a window on that
-# desktop: the submission :2, the reference :3. The submission runs as uid 10001 with only :2's
-# cookie, a clean environment and no network sockets (nonet.py), so it cannot reach the desktop,
-# the reference, Chromium's DevTools port or VNC.
+# Isolation: the explorer's desktop (:1, root) needs a cookie only root can read. Each program gets
+# its own nested X server shown as a window on that desktop: the submission :2, the reference :3.
+# The submission runs as uid 10001 with only :2's cookie, a clean environment and no network
+# sockets (nonet.py), so it cannot reach the desktop or the reference.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 W=1600 H=900 NW=796 NH=836  # desktop; each nested screen (room for the window frame)
@@ -66,10 +67,31 @@ cat > /cua/bin/run-reference <<'EOF'
 exec env -i PATH=/usr/bin:/bin DISPLAY=:3 XAUTHORITY=/cua/x/root.xauth HOME=/cua/home-ref \
   LC_ALL=C.UTF-8 LANG=C.UTF-8 /opt/gold/bin/openscad "$@"
 EOF
-chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference
-# The desktop's local endpoints (Chromium's DevTools port) bypass the egress proxy.
-export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
-/opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir /logs/verifier/ux
+cat > /cua/bin/reset <<'EOF'
+#!/bin/sh
+# Before each explorer session: no program of the previous session runs, and both programs start
+# from fresh copies of the models and empty settings.
+pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'; sleep 1
+for side in sub ref; do
+  find /cua/$side -mindepth 1 -delete; cp -r /cua/models/. /cua/$side/
+  find /cua/home-$side -mindepth 1 ! -name .Xauthority -delete
+done
+chown -R 10001:10001 /cua/sub /cua/home-sub
+exit 0
+EOF
+chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset
+mkdir -p /logs/verifier/ux
+/opt/cua-venv/bin/cua-verify run \
+  --rubric "$here/sessions" \
+  --out-dir /logs/verifier/ux \
+  --target-kind desktop --display :1 --width "$W" --height "$H" \
+  --reset-cmd /cua/bin/reset \
+  --enable-bash --bash-output-chars 2000 \
+  --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
+  --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --timeout-s 3600 --infra-retries 1 \
+  --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
+pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'
 pkill -f "Xephyr :[23]" ; pkill -f "Xvfb :1 " ; true
 exit $rc
