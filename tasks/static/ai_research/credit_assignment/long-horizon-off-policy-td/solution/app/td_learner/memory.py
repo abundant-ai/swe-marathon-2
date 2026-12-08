@@ -122,9 +122,11 @@ def outcomes(future: np.ndarray, action: np.ndarray, keep: np.ndarray) -> np.nda
 def reward_level(n: int, tests: int) -> float:
     """The reward test's level: ``ALPHA / tests``, shrinking like ``1/n`` beyond ``LEVEL_SCALE`` steps.
 
-    Regrowths happen at geometrically spaced data sizes, so the levels are summable and, on a
-    fixed problem, only finitely many null splits occur (Borel-Cantelli); a real difference
-    still gives an F statistic growing like ``n`` against a critical value growing like ``log n``.
+    Under no difference the F statistic stays of order ``log log n`` (law of the iterated
+    logarithm over iid episodes), below a critical value growing like ``log n``, so on a fixed
+    problem false splits stop; a real difference gives a statistic growing like ``n``. A fixed
+    level would keep making false splits. The level is not an exact error rate: steps within an
+    episode are dependent and errors need not be normal.
     """
     return ALPHA / tests * min(1.0, LEVEL_SCALE / max(n, 1))
 

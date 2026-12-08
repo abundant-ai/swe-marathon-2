@@ -2115,3 +2115,15 @@ Proposition 2; `dev/PROGRESS.md`.
 - Nop rerun 112 finished with reward 0, as expected. Oddish did not requeue the skipped model
   trials 109 and 110 afterwards, so model runs need a new submission (version 16, pending the
   user's approval).
+- Packaged sandboxed check of the fixed learner (before the heir became the smallest-hash
+  extension): reward 0.5679 without judges and Lean, passed (version 15: 0.5627). Stability 8/8,
+  tabular 0.579, accuracy 0.810 (26/27), control 0.960, benchmark 0.40 s per batch. A rerun on
+  the final code is in progress.
+- Independent proof review of the new propositions: no claim wrong, and a scratch simulation on a
+  random 5-state Markov problem with caps 2, 6 and 50 grew no memory at any regrowth. Its gaps
+  were wording, all fixed in the paper: the general Markov clause now conditions on the tabulated
+  times; Propositions 1 and 2 assume no hash collision in the support (packets never collide,
+  since the depth-1 hash is a bijection); condition (b) respects the depth-8 limit and requires
+  positive mass for reward comparisons; the variance floor, BIC count and 10-visit rule are
+  stated as coded; the reward level's docstring cites the iterated-logarithm argument instead
+  of Borel–Cantelli.
