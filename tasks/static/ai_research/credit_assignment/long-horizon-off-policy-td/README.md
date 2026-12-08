@@ -2050,6 +2050,11 @@ Proposition 2; `dev/PROGRESS.md`.
   1.13×. The packaged resource benchmark now peaks at 1.09 CPU seconds per update (0.65
   before) and 1,246 MiB RSS, inside the 5-second and 2 GiB limits. The paper's results
   section was rewritten to match.
+- **Packaged oracle check (2026-12-08).** `scripts/package.py --verify --sandbox --fixture
+  oracle` on the full private case set, with judges and Lean off: reward 0.5627 (0.5120 for
+  version 13), passed. Contract benchmark 0.30 s per batch; stability 8/8; tabular 2/5
+  converged, credit 0.579; accuracy credit 0.792, better than the best reference on 25 of 27
+  cases; control 0.960 over 11 cases. No resource limit was hit; the run took 17 minutes.
 - **Thread thrash found in local tooling.** My sweeps and the reference calibration ran
   NumPy and SciPy with a BLAS thread per core on a busy 4-core machine, and the spinning
   threads made some runs about 140 times slower. GQ calibration runs had taken 1.5 to 2 hours
