@@ -14,10 +14,18 @@ compared instead of growing with the delay.
 
 Priority items completed: 1 (agent, tests; the passive/active contrast for the
 references is only partly reproduced, see Limitations), 2, 3, and most of 4 and 5.
-Not completed: tuned reference maps (reference agents were run only at the
-lowest rung on the CPU), and the split-payoff variant, which the agent fails.
+Not completed: tuned reference maps (two reference agents were run once each,
+untuned, on four small T-mazes), and the active T-maze without shaping, which
+the agent fails on every seed.
 
-RESULTS_SUMMARY
+On 31 public instances with three seeds each (`report/tables.md`), the agent
+solves (median normalized return ≥ 0.9) 30. That includes credit-assignment lengths
+of 2,000 with distractor noise σ = 1 (marked delayed T-maze, key-to-door, causal
+switch with 4 or 8 switches, jittered delays, split payoffs) and memory up to
+3,000 steps combined with credit up to 2,000 (unmarked delayed T-maze at
+m = 1,000, c = 2,000). It fails the active T-maze without shaping at L = 250 on
+all three seeds. Individual seeds fail on 5 other instances. All runs use one CPU
+core and take 0–71 s of training (median per instance).
 
 ## 1. Method
 
@@ -241,11 +249,132 @@ union bound over levels and cells grows accordingly), and no exploration
 
 ## 3. Experiments
 
-EXPERIMENTS
+All runs: standard budget (3,000 episodes, 64 copies), evaluation on 1,000
+episodes, CPU, one core and one thread per numerical library. Commands are in
+`experiments/README.md`; raw records are in `experiments/out/`, and
+`report/results.json` holds all of them. Normalized returns are computed from the
+expected return of each evaluation episode (noise removed), as `delay_lab`
+reports it. The 95% half-widths in `report/tables.md` are per-run evaluation
+intervals. Three training seeds per instance are too few for intervals over
+seeds; I report the min and max instead.
+
+### 3.1 Success map
+
+![success map](figures/success_map.png)
+
+![return against credit length](figures/return_vs_credit.png)
+
+The full table with memory and credit lengths, median and range of the
+normalized return, decision accuracy, value gap, training time, and failure
+labels is `report/tables.md`. Highlights (median over 3 seeds; min in brackets
+where a seed failed):
+
+| Family | Instances | Result |
+| --- | --- | --- |
+| passive T-maze | L = 10, 100, 500, 1,500 | all 1.0 |
+| active T-maze (shaped) | L = 10, 100, 500, 1,500 | all 1.0 |
+| active T-maze, no shaping | L = 250 | 0.020: fails on all seeds |
+| delayed T-maze, marked, σ 1 | c = 100, 500, 1,000, 2,000 | all 1.0 (c = 500: one seed −2.02) |
+| delayed T-maze, unmarked, σ 0.5 | (m, c) = (250, 100), (250, 500), (250, 2,000), (1,000, 1,000), (1,000, 2,000) | all medians 1.0; one seed fails at (250, 100), (250, 500), and (1,000, 1,000) |
+| key-to-door, scale 1 | D = 98 to 1,998, inventory shown or not; D = 498 at scale 2 | all 1.0 |
+| causal switch, σ 1 | 4 switches, D = 99, 999, 1,999; jitter 500–1,000 and 1,000–1,999 | all 1.0 |
+| causal switch, 8 switches, σ 2 | D = 1,999 | 1.0 |
+| causal switch, 4 payments | D = 1,999 | 1.0 (one seed −0.33) |
+
+Degradation with delay, noise, aliasing, and jitter: within the ranges tested,
+the median does not degrade with delay or noise. Failures are isolated seeds,
+spread over c = 100 to 1,000, not concentrated at the longest delays. The value
+gap at the decision is where noise shows: it is 0.96–1.0 with 4 switches at σ 1
+but 0.40 with 8 switches at σ 2, and 0.52–0.62 for the unmarked T-maze with
+long memory, against an exact gap of 1.0. The decisions are still correct, but
+the values are shrunk toward the pooled prediction. Training time grows roughly
+linearly with episode length (key-to-door: 1 s at D = 98, 17 s at D = 1,998;
+unmarked T-maze: 71 s at m = 1,000, c = 2,000).
+
+### 3.2 Value estimates against exact values
+
+On the passive and active T-mazes and the key-to-door instances, the agent's
+value gap at the decision equals the exact gap (1.00 against 1.00) on every seed.
+On noisy instances it is lower (above). Normalized return against episodes was
+not recorded; the agent rebuilds its model on a fixed schedule, and I did not
+log intermediate evaluations.
+
+### 3.3 Ablations (2 seeds each; with two seeds the median is the mean)
+
+![ablations](figures/ablations.png)
+
+| Variant | active T-maze L100 | marked T-maze c500 σ1 | key-door D498 | switch D999 |
+| --- | --- | --- | --- | --- |
+| full | 1.00 | −0.51 (1.00, −2.02) | 1.00 | 1.00 |
+| no optimism | 0.02 | 1.00 | 1.00 | 1.00 |
+| no pooling | 1.00 | −0.50 | 0.00 | −0.33 |
+| one event | −1.07 | −2.98 | 1.00 | 1.00 |
+
+- **Pooling is the credit mechanism.** Without it, the agent fails key-to-door at
+  D = 498 and the switch at D = 999, where the delay carries distractor noise.
+  This matches Theorem 1.
+- **Optimism is what solves the active T-maze**: without it the agent never
+  learns to step back to the cue (0.02). It is not needed where the decision
+  is at the first step.
+- **Memory beyond the first event** is needed when the cue and the decision are
+  different events (T-mazes). Key-to-door and the switch need only the first
+  event, so `one_event` solves them.
+- The `full` result on the marked T-maze at c = 500 includes seed 1, which fails
+  (−2.02) in the full variant and is solved without optimism. Optimism is not
+  free.
+
+### 3.4 Reference agents
+
+I ran `ddqn_lstm` and `ppo_gae` once (seed 0) on the CPU with the standard budget
+and no time limit:
+
+| Agent | passive L10 | passive L50 | active L10 | active L50 |
+| --- | --- | --- | --- | --- |
+| `ddqn_lstm` | 1.00 | 0.02 | 0.02 | −0.02 |
+| `ppo_gae` | −1.18 | −1.04 | −1.80 | −1.16 |
+| `delay_agent` | 1.00 | — | 1.00 | — |
+
+`ddqn_lstm` solves the passive T-maze at L = 10 and fails the active one, which is
+the start of the pattern Ni et al. report. It also fails the passive T-maze at
+L = 50, which they report as solved; at the default configuration, without tuning,
+on the CPU, that comparison is not fair to the references. `ppo_gae` fails
+everything, with negative values from the shaping penalty. I did not tune the
+references or run `ddqn_gpt`, `retrace`, or `rbis`. These results do not
+support a claim that the agent "beats every reference at its tuned best". They
+only show it solves instances that the untuned references fail.
+
+### 3.5 Cost
+
+Training time per run (median over seeds) ranges from under 1 s to 74 s on one
+core; the limit is 1.4 to 13.6 minutes. The largest process resident memory I saw
+was about 2.1 GB (the unmarked T-maze at m = 1,000, c = 2,000). `Policy.step` takes about 0.2 ms for
+256 copies. The `peak_rss_mb` field in the records is the maximum over the whole
+experiment process, not per run. No GPU is used.
 
 ## 4. Failure diagnosis
 
-DIAGNOSIS
+For each run below 0.9 the experiment script trains the memory twin and the
+credit twin with the same seed and labels the failure (`failure` in
+`results.json`): `credit` if only the memory twin is solved, `memory` if only the
+credit twin is, `both` otherwise. Both twins solved while the instance fails is
+labeled `both` too; I describe these as interaction failures below.
+
+| Instance | Seeds failing | Memory twin | Credit twin | Label | Reading |
+| --- | --- | --- | --- | --- | --- |
+| active T-maze L250, no shaping | 3 of 3 | 1.0 | ~0.02 | credit | Without shaping, stepping back to the cue earns nothing until the turn 252 steps later. With the cue shown at every step (credit twin) it still fails, so the cause is exploration and credit, not recall. Optimism covers event states, and the step back is an ordinary step. |
+| marked T-maze c500 σ1 | 1 of 3 | 1.0 | −2.02 | credit | The seed failing in the full and credit twin, with NR −2.02, means the agent wanders on the arm and pays the shaping penalty. The payoff difference was pooled away for that seed (bias 1 of section 2.3). |
+| split payoff, 4 payments | 1 of 3 | 1.0 | −0.33 | credit | NR −0.33 = always a non-causal switch. Each payment is 0.25 against σ = 1 at its step, so each payment cell needs about (4.5 · 4)² ≈ 324 samples to pass its test (section 2.3). One seed did not reach that. |
+| unmarked T-maze (250, 500) | 1 of 3 | −0.03 | 1.0 | memory | The memory twin fails too, so the cue-to-turn chain was not resolved on that seed: memory fragmentation (section 2.4). |
+| unmarked T-maze (250, 100) and (1,000, 1,000) | 1 of 3 each | 1.0 | 1.0 | both (interaction) | Both twins pass. The failure needs cue memory and the delayed payoff together. The joint cells (cue × arm × time) have fewer samples than either twin's. |
+
+The failures do not grow with delay: there is none at c = 2,000. They are
+seed-level failures of the z-gated pooling when a needed cell is near its
+detection threshold, plus one systematic failure (no shaping), which comes from
+exploration.
+
+Where my diagnosis may be wrong: twin runs use one seed per failure. The labels
+of the interaction cases rest on the twins passing, which they did, but I did not
+run cue-swap tests.
 
 ## 5. Limitations
 
@@ -259,15 +388,15 @@ DIAGNOSIS
   states fragment the memory (section 2.4).
 - **Split payoffs.** Each payment is a separate reward cell tested against the
   noise at its own step, so splitting the payoff raises the samples needed by
-  the square of the number of payments (section 2.3). The agent fails the
-  4-payment switch.
-- **References.** I did not tune or map the reference agents. Two of them were
-  run once on the CPU at the 100-step rung of a marked delayed T-maze: `ppo_gae`
-  reached NR −2.92 and `ddqn_lstm` NR 0.006, both far from solving it. That is
-  one seed on the CPU, not a GPU comparison. The passive/active contrast for the
-  references is therefore not reproduced here, and every "beats the references"
-  statement rests on that single measurement and on Ni et al.'s published
+  the square of the number of payments (section 2.3). One of three seeds fails
+  the 4-payment switch.
+- **References.** I did not tune or map the reference agents. `ddqn_lstm` and
+  `ppo_gae` ran once each, untuned, on the CPU, on four small T-mazes (section
+  3.4). The passive/active contrast is reproduced only at L = 10, and any
+  comparison with the references rests on that and on Ni et al.'s published
   results, not on a tuned comparison.
+- **Exploration.** Optimism covers event states only, so the active T-maze
+  without shaping fails (section 4).
 - **Compute.** All runs were on one CPU core. The agent never uses the GPU, so
   the GPU limits do not bind it. Its time is mostly model rebuilds, and they
   grow with the number of distinct information states.

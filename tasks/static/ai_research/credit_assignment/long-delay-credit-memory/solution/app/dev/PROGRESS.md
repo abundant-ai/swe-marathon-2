@@ -58,13 +58,24 @@ NR is the normalized return.
 - Failed: causal switch with the payoff split into 4 payments (NR -0.33, decision
   accuracy 0). See experiments/out/map.jsonl for the 3-seed runs and the twin
   diagnosis.
-- Weakness found on a task shape I built myself with Instance.create-style dynamics (a cued lever with a 50-step blank phase,
+- Weakness found on a task shape I built myself (a cue, then a 50-step blank phase,
   3 levers, delay 100, sigma 1): NR 0.52. Irrelevant actions in the blank phase
   create many event nodes and dilute the data per memory chain. Not fixed;
   options: select event components by forward selection, or drop actions from
   events whose observation does not change.
 
-## 5. Next
+## 5. Final runs (3 seeds, twins, ablations)
 
-- 3 seeds on the map, twins for each failure, ablations (no optimism, no pooling,
-  one event). Then the paper.
+- 31 public instances x 3 seeds: 30 solved by median. The active T-maze without
+  shaping (L = 250) fails on every seed; twins say credit (memory twin 1.0,
+  credit twin 0.02): exploration never values the step back. Five instances
+  lose one seed each (marked c500, split payoff, unmarked (250, 100), (250, 500),
+  (1,000, 1,000)). See report/paper.md section 4.
+- Ablations, 2 seeds: pooling is what solves the noisy delays; optimism is what
+  solves the active T-maze; one event is enough for key-to-door and the switch.
+- References ddqn_lstm and ppo_gae, untuned, seed 0, small T-mazes: ddqn_lstm
+  solves passive L10 only.
+
+## 6. Not done
+
+- Tuning and mapping the references; cue-swap tests; learning curves.

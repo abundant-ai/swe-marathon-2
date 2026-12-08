@@ -91,7 +91,8 @@ as planned, with these details:
 
 ### Validation (CPU, one core, `--workers 1 --device cpu`)
 
-All on one CPU core of a shared 4-core container, `--sandbox-user ""` for the
+All on one CPU core of a shared 4-core container (restarted twice during the
+work; interrupted experiment runs resumed from their output files), `--sandbox-user ""` for the
 full run (measured code as root in its own session) and an unused numeric uid
 for the checks.
 
@@ -105,9 +106,11 @@ for the checks.
 | Oracle, quick mode | `--quick --no-judges` | reward 0.147 (lowest rung of each row, 2 easy instances) |
 | Do-nothing submission | `checks/fixtures/nop` (no `delay_agent`) | reward 0.0, gate fails at the interface |
 | Random policy | `checks/fixtures/random_policy`, quick | reward 0.0 with the gate passed (every run NR near 0) |
-| Bundle | `scripts/package.py --allow-provisional --verify random_policy` | 102 files staged; reward 0.0 from the bundle's own verifier |
-| Checks | `python -m pytest checks -m "not slow"` (agent venv) and `checks/test_judges.py` (verifier venv) | 233 passed, 1 skipped (judges need the verifier venv), and 6 passed |
-| Oracle unit tests | `pytest solution/app/delay_agent` | 13 passed |
+| Bundle | `scripts/package.py --allow-provisional --verify random_policy` | 110 files staged (after the oracle report was added); reward 0.0 from the bundle's own verifier |
+| Checks | `python -m pytest checks -m "not slow"` (agent venv) and `checks/test_judges.py` (verifier venv) | 233 passed, 1 skipped (judges need the verifier venv), and 6 passed. The slow end-to-end oracle check (`-m slow`) passed in 5.4 minutes |
+| Oracle unit tests | `pytest solution/app/delay_agent`; `solution/solve.sh` into an empty app with `delay_lab` | 13 passed both ways |
+| Oracle with its own report, quick | `solve.sh` into a scratch `/app`, then `--quick --no-judges` | reward 0.147; reproduction re-ran `key_door/d998-scale1-unseen` (reported 1.0, re-run 1.0, not overstated) |
+| Oracle experiments (in-process, not the verifier) | `solution/app/experiments/` commands | 31 public instances × 3 seeds: 30 solved by median; the active T-maze without shaping at L = 250 fails on all seeds (twin label `credit`); single seeds fail on 5 others. Ablations and two untuned references on small T-mazes are in `solution/app/report/paper.md` §3 |
 
 One oracle run (X-switch-split, second seed) died after 55 s with no stderr and
 no limit hit, and the verifier scored it as a crash. Nothing in the agent
@@ -941,9 +944,11 @@ users were replaced by `nobody` in local checks.
 - Oracle: an event-memory planner (symbols hashed from observations, a trie of
   up to 8 change events, a pooled additive reward model gated by z-tests, an
   exact backward pass, optimism at event states while exploring). Development
-  fixes are in `solution/app/dev/PROGRESS.md`. It needs no GPU. It fails the
-  split-payoff switch and solves `cued_lever` only partly (NR 0.52 on a small
-  version), because irrelevant actions in the blank phase fragment its memory.
+  fixes are in `solution/app/dev/PROGRESS.md`. It needs no GPU. On the public map it fails the
+  active T-maze without shaping at L = 250 on every seed and loses single seeds
+  on five instances, including the split-payoff switch. It fails the private
+  `cued_lever` (NR −0.5 on two seeds; 0.52 on a smaller version), because
+  irrelevant actions in the blank phase fragment its memory.
 - Changed the evaluation estimator to the noise-free expected return per
   episode (see Deviations); without it, NR at σ = 1 and c = 2,000 was dominated
   by distractor noise.
