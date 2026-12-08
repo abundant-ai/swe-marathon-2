@@ -5,7 +5,7 @@
 
 Writes, next to the fixed example files the stage already copied there:
 - params.json   the drawn values; the rubric's procedures name them as {L}, {W}, ... and
-                cua_verifier.py fills them in before the agent and the judge see the text;
+                cua-verify fills them in before the explorer and the judge see the text;
 - seeded.inp    a cantilever block (C3D8, clamped at x=0, a tip load, then a second load case
                 and a frequency step), solved here by the gold ccx into
 - seeded.frd    the result file the post-processing criteria open (4 static datasets per load

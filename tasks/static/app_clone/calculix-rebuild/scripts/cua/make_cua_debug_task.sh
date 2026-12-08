@@ -19,17 +19,7 @@ printf 'FROM debian:trixie\nWORKDIR /app\n' > "$out/environment/Dockerfile"
 printf '#!/bin/bash\ntrue\n' > "$out/solution/solve.sh"; chmod +x "$out/solution/solve.sh"
 rsync -a --exclude '__pycache__' "$task/tests/" "$out/tests/"
 if [ -n "$only" ]; then
-  python3 - "$out/tests/cua" "$only" <<'PY'
-import json, sys
-d, ids = sys.argv[1], sys.argv[2].split(",")
-r = json.load(open(f"{d}/rubric.json"))
-r["criteria"] = [c for c in r["criteria"] if c["id"] in ids]
-assert len(r["criteria"]) == len(ids), "unknown criterion"
-json.dump(r, open(f"{d}/rubric.json", "w"), indent=2)
-c = json.load(open(f"{d}/cua_config.json"))
-c["batches"] = [[i] for i in ids]
-json.dump(c, open(f"{d}/cua_config.json", "w"), indent=2)
-PY
+  python3 "$here/make_sessions.py" --out "$out/tests/cua/sessions" --only "$only"
 fi
 mkdir -p "$out/tests/oracle-src/rebuild" && tar -xJf "$task/solution/upstream-sources.tar.xz" -C "$out/tests/oracle-src/rebuild" \
   && cp -p "$task/solution/rebuild/compile.sh" "$task/solution/rebuild/.reference-key" "$out/tests/oracle-src/rebuild/"
@@ -58,7 +48,7 @@ fi
 chown -R root:root /app/rebuild && chmod -R go-w,a+rX /app/rebuild
 bash /tests/cua/cua_stage.sh > /logs/verifier/cua_stage.log 2>&1
 echo "cua_stage exit $?" >> /logs/verifier/cua_stage.log
-cp /tmp/xephyr.log /tmp/xvfb-desktop.log /logs/verifier/ 2>/dev/null || true
+cp /tmp/xephyr.log /tmp/xvfb-desktop.log /tmp/xfwm4.log /logs/verifier/ 2>/dev/null || true
 ls -la /logs/verifier/ux > /logs/verifier/ux_listing.txt 2>&1
 echo 1 > /logs/verifier/reward.txt
 SH

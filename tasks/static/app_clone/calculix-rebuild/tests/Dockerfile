@@ -1,6 +1,6 @@
 # Verifier image: the agent's environment (same packages, so compile.sh builds the same way), the
 # gold in /opt/gold (root only: the grader runs it live on every case), the case bundle built from
-# verifier/harvest (root only), and the Computer1 desktop for the computer-use stage.
+# verifier/harvest (root only), and the desktop tools of the computer-use stage.
 # Build context: this folder. Keep the gold stage identical to environment/Dockerfile's.
 
 FROM debian:trixie AS gold
@@ -79,7 +79,8 @@ RUN mkdir -p /pub/docs/ccx /pub/docs/cgx /pub/tests/ccx /pub/tests/cgx /pub/test
 
 FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-# Same packages as the agent's environment, plus the Computer1 desktop (XFCE, x11vnc, Chromium).
+# Same packages as the agent's environment, plus the CUA stage's desktop (a window manager, Xephyr)
+# and the central CUA runtime (cua-verify, the repository's cua/ package, pinned by commit).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
       python3 python3-venv rustc cargo \
@@ -87,12 +88,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
       libgl1-mesa-dri xvfb xauth xterm xdotool x11-utils imagemagick \
       perl bzip2 xz-utils vim-tiny file less procps binutils ghostscript xserver-xephyr xrestop x11-xserver-utils iptables \
-      xfce4 xfce4-terminal x11vnc chromium scrot dbus-x11 wmctrl curl webp \
+      xfwm4 scrot dbus-x11 dbus-daemon wmctrl curl webp \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "harbor[computer-1] @ git+https://github.com/harbor-framework/harbor@86d3bc0a367ae2785502de12f1aee5d2cd209597" \
-        "pydantic-ai-slim[anthropic,logfire]==2.68.0"
+        "cua-verifier[logfire] @ git+https://github.com/abundant-ai/swe-marathon-2@dc7c3219b590ddc73dcd52416ae4ace2291018cf#subdirectory=cua"
 COPY --from=gold /opt/calculix/bin/ /opt/gold/bin/
 COPY --from=gold /data/ /data/
 COPY --from=gold /pub/docs /app/docs

@@ -1,0 +1,34 @@
+{
+  "_comment": "Which rubric criteria share one explorer session (each session starts from fresh folders), and the turn budget: a session gets the largest budget among its criteria.",
+  "groups": [
+    ["open_results", "contour_plots"],
+    ["deformed_shape", "errors"],
+    ["view_render"],
+    ["view_navigate"],
+    ["sets_and_picking", "hardcopy_graph"],
+    ["prepro_mesh", "bc_export", "end_to_end"],
+    ["enquire_nodes"],
+    ["cut_center_zoom"],
+    ["result_vectors"],
+    ["result_display"],
+    ["sweep_body"],
+    ["seeded_postpro"],
+    ["engineer_session"],
+    ["element_types"],
+    ["dataset_sequence"],
+    ["derived_results"],
+    ["geometry_ops"]
+  ],
+  "turns": {
+    "default": 150,
+    "engineer_session": 260,
+    "seeded_postpro": 180,
+    "sets_and_picking": 180,
+    "view_render": 120,
+    "view_navigate": 120,
+    "element_types": 160,
+    "dataset_sequence": 140,
+    "derived_results": 140,
+    "geometry_ops": 140
+  }
+}

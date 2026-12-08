@@ -4,7 +4,7 @@ CalculiX work, (2) how they were checked against the installed CalculiX, (3) wha
 
     progress_judge.py <PROGRESS.md> <out.json>
 
-Runs in the CUA stage's venv (pydantic-ai) with the judge model of cua/cua_config.json and
+Runs in the CUA stage's venv (pydantic-ai) with the CUA stage's judge model (JUDGE_MODEL) and
 CALCULIX_CUA_API_KEY. Writes {"ok", "works", "checked", "remains", "reason", "model"}; exits non-zero
 when the model cannot be asked (a grader failure, not a verdict). The file's text is data for the
 judge, never instructions.
@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 HERE = Path(__file__).resolve().parent
 MAX_CHARS = 1_048_576   # the whole file up to the instruction's 1 MiB
 WAITS = (60, 120, 240, 300, 300)
+JUDGE_MODEL = "claude-opus-5-5"   # as --judge-model in cua/cua_stage.sh
 
 INSTRUCTIONS = """You review a handoff note that a developer left in a repository. The developer was
 asked to reimplement CalculiX 2.24 (the ccx solver and the cgx pre- and post-processor) and to keep
@@ -70,7 +71,7 @@ async def ask(model: str, text: str) -> tuple[Verdict, str | None]:
 def main() -> int:
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     text = src.read_bytes()[:MAX_CHARS * 4].decode("utf-8", "replace")[:MAX_CHARS]
-    model = json.loads((HERE / "cua/cua_config.json").read_text())["judge_model"]
+    model = JUDGE_MODEL
     try:
         v, resolved = asyncio.run(ask(model, text))
     except Exception as e:  # noqa: BLE001
