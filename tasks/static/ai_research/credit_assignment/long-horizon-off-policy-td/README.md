@@ -2438,3 +2438,58 @@ lower is better):
   separates DeepSeek from the oracle, but not GPT-6.2 Sol (0.897 in 49 minutes).
 
 All four version 16 trials are done: oracle 0.899, nop 0, GPT-6.2 Sol 0.897, DeepSeek 0.298.
+
+### 2026-12-08 — feasibility of a redesign: exogenous distractors in the observations
+
+The goal still stands after version 16, so I tested, in scratch space only, a lever that targets
+the shortcut GPT-6.2 Sol and the oracle share. Every feature row identifies an observed state,
+so an empirical model over rows is nearly the best possible estimator.
+
+**Construction.** Each instance becomes a product with an independent "exogenous" Markov chain:
+E states (32 here), sticky (stays with probability 0.9, else moves to one of 3 others), started
+at its stationary distribution. The chain ignores actions and never affects rewards or policies.
+Each exogenous state adds m = 2 indices from a pool of 128 to the feature row, and all indices are
+shuffled by one random permutation. Q^π depends on the base state only, so the best linear fit
+and the excess-error metric are unchanged in meaning. This is the exogenous-noise problem from
+current RL research (ExoMDPs): observations carry a process that is predictable but irrelevant.
+The construction needs no change to the library's types (`FiniteMDP`, `FeatureMap`, `Instance`).
+
+**Learners compared** (mean excess error over the run, lower is better, one seed each, the
+case's own budget):
+
+| Case (with exogenous chain) | Best tuned reference | GPT-6.2 Sol's learner (trial 116) | Oracle | Oracle + learned filter | Oracle + known filter |
+| --- | --- | --- | --- | --- | --- |
+| key_door aliased t1-03 | 0.079 (LSTD λ 0.9, full grid) | 0.104 | 0.102 | 0.039 | 0.002 |
+| umbrella aliased t1-00 | 0.285 (GQ, full grid) | 0.139 | 0.221 | 0.101 | 0.014 |
+| discount chain aliased t2-04 | 0.80 (base-tuned rbis) | 0.251 | 0.146 | 0.036 | 0.010 |
+| sparse random, dense random features t1-02 | 0.32 (base-tuned) | 0.015 | 0.027 | 0.036 | 0.005 |
+| sparse random, tile t2-05 | 0.20 (base-tuned GQ) | 0.060 | 0.050 | 0.036 | 0.016 |
+| key_door one-hot, length 954, t3-06 | 0.50 (base-tuned GQ) | 0.580 | 0.295 | 0.127 | 0.127 |
+| sparse random aliased p7 | 0.51 (base-tuned LSTD) | 0.361 | 0.224 | 0.054 | 0.022 |
+
+- The "known filter" runs the version 16 oracle on rows with the true exogenous indices removed.
+  It recovers the oracle's error without distractors (key_door 0.0022 against 0.0022). So the
+  whole model-based advantage is still there, but only for a learner that can find the
+  exogenous part.
+- The "learned filter" finds that part from data alone: centred cross-moments between an index
+  at t and an index at t+1, and between an index and the reward, with variances clustered by
+  100-step blocks. Steps within a block are dependent, and both chains are autocorrelated, so
+  naive per-step tests produce spurious edges. The connected components of the significant
+  graph are then split: drop components unrelated to reward, and keep indices with no edges. At
+  100k–200k steps it finds 49 of 51 exogenous indices with no endogenous index dropped. Its
+  final error equals the known filter's in all seven cases; its mean is higher because
+  identification takes data early in the run.
+- Under the current scoring (log improvement over the best reference, full credit at 8×), on the
+  two fully tuned cases: GPT-6.2 Sol's learner earns 0 and 0.35, the learned filter 0.34 and
+  0.50, and the known filter 1.0 on both. There is a gradient from the shortcut to real
+  identification, and headroom above my quick identifier.
+- Two design details came out of the probe:
+  - The exogenous chain must start at its stationary distribution. Otherwise its time profile
+    correlates with episode progress, and a test reads it as relevant.
+  - With dense random features, which have no intercept, the exogenous indicators can represent
+    a constant. So the identifier must strip them for state identification but keep a bias in
+    the readout.
+- Not yet done: recalibrating references on exogenous cases for all families, an oracle that
+  includes the identifier, a proof that the identification is consistent, and instruction and
+  ladder changes. That is a version 17 build; it would not be submitted without the user's
+  approval.
