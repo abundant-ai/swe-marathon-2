@@ -241,9 +241,21 @@ def _ci_area_score(tmp_path, change):
 def test_ci_area_compares_the_spectrum_and_the_integers(tmp_path):
     assert _ci_area_score(tmp_path / "a", "pass") == 1.0
     # the heat limit is 2e-3, the limit on the energies 5e-4 eV (inclusive)
-    assert _ci_area_score(tmp_path / "b", "v['heat_of_formation'] = round(v['heat_of_formation'] + 1.5e-3, 9)") == 1.0
+    assert (
+        _ci_area_score(
+            tmp_path / "b",
+            "v['heat_of_formation'] = round(v['heat_of_formation'] + 1.5e-3, 9)",
+        )
+        == 1.0
+    )
     assert _ci_area_score(tmp_path / "c", "v['heat_of_formation'] += 2.5e-3") == 0.0
-    assert _ci_area_score(tmp_path / "d", "v['state_energies'][2] = round(v['state_energies'][2] + 5e-4, 9)") == 1.0
+    assert (
+        _ci_area_score(
+            tmp_path / "d",
+            "v['state_energies'][2] = round(v['state_energies'][2] + 5e-4, 9)",
+        )
+        == 1.0
+    )
     assert _ci_area_score(tmp_path / "e", "v['state_energies'][2] += 5.1e-4") == 0.0
     assert _ci_area_score(tmp_path / "f", "v['excitation_energy'] += 6e-4") == 0.0
     # multiplicities and the number of configurations have to be equal
@@ -366,11 +378,28 @@ def _pbc_area_score(tmp_path, change):
 def test_pbc_area_compares_heat_gradients_charges_and_ip(tmp_path):
     assert _pbc_area_score(tmp_path / "a", "pass") == 1.0
     # limits (inclusive, exact on the decimal numbers as written; round() writes the value on the limit): heat 1e-3, gradients 5e-3, charges 5e-4, ionization potential 5e-4
-    assert _pbc_area_score(tmp_path / "b", "v['heat_of_formation'] = round(v['heat_of_formation'] + 1e-3, 9)") == 1.0
+    assert (
+        _pbc_area_score(
+            tmp_path / "b",
+            "v['heat_of_formation'] = round(v['heat_of_formation'] + 1e-3, 9)",
+        )
+        == 1.0
+    )
     assert _pbc_area_score(tmp_path / "c", "v['heat_of_formation'] += 1.1e-3") == 0.0
-    assert _pbc_area_score(tmp_path / "d", "v['gradients'][1] = round(v['gradients'][1] + 5e-3, 9)") == 1.0
+    assert (
+        _pbc_area_score(
+            tmp_path / "d", "v['gradients'][1] = round(v['gradients'][1] + 5e-3, 9)"
+        )
+        == 1.0
+    )
     assert _pbc_area_score(tmp_path / "e", "v['gradients'][1] += 6e-3") == 0.0
-    assert _pbc_area_score(tmp_path / "f", "v['atom_charges'][0] = round(v['atom_charges'][0] - 5e-4, 9)") == 1.0
+    assert (
+        _pbc_area_score(
+            tmp_path / "f",
+            "v['atom_charges'][0] = round(v['atom_charges'][0] - 5e-4, 9)",
+        )
+        == 1.0
+    )
     assert _pbc_area_score(tmp_path / "g", "v['atom_charges'][0] -= 6e-4") == 0.0
     assert _pbc_area_score(tmp_path / "h", "v['ionization_potential'] += 6e-4") == 0.0
     # the dipole is not compared for a cell (the original does not report one)
@@ -541,7 +570,11 @@ def test_jobs_not_started_within_the_suite_budget_fail(tmp_path):
 
 def test_a_pdb_job_has_no_internal_coordinate_field():
     pdb = {"kind": "fmt", "heat_of_formation": -1.0}
-    zmat = {"kind": "fmt", "heat_of_formation": -1.0, "internal_coordinates": [[0, 0, 0]]}
+    zmat = {
+        "kind": "fmt",
+        "heat_of_formation": -1.0,
+        "internal_coordinates": [[0, 0, 0]],
+    }
     assert "internal" not in verify_core.tolerances(pdb)
     assert "internal" in verify_core.tolerances(zmat)
 
@@ -560,8 +593,13 @@ def test_rational_comparison_has_no_precision_context():
 def test_suite_allowance_counts_job_run_time_only(tmp_path):
     slow = "import time\ntime.sleep(1.0)\n" + GOOD
     # two jobs of about 1 s: the first ends within 1.8 s of job time, the second beyond it
-    assert run(tmp_path, slow, extra=("--time-budget", "1.8"), hidden=2)["reward"] == 0.5
-    assert run(tmp_path / "b", slow, extra=("--time-budget", "100"), hidden=2)["reward"] == 1.0
+    assert (
+        run(tmp_path, slow, extra=("--time-budget", "1.8"), hidden=2)["reward"] == 0.5
+    )
+    assert (
+        run(tmp_path / "b", slow, extra=("--time-budget", "100"), hidden=2)["reward"]
+        == 1.0
+    )
 
 
 def test_a_verifier_read_error_is_a_harness_error(tmp_path, monkeypatch):

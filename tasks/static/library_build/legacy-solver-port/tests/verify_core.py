@@ -25,8 +25,6 @@ The solver directory is copied alone into a clean temp dir; jobs run with a mini
 
 import argparse
 import errno
-from decimal import Decimal
-from fractions import Fraction
 import glob
 import json
 import os
@@ -35,6 +33,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -187,7 +187,11 @@ def ic_ok(got, ref, skip=()):
             return False
         g, r = [as_exact(x) for x in g], [as_exact(x) for x in r]
         dd = abs(g[2] - r[2]) % 360
-        if abs(g[0] - r[0]) > lim[0] or abs(g[1] - r[1]) > lim[1] or min(dd, 360 - dd) > lim[2]:
+        if (
+            abs(g[0] - r[0]) > lim[0]
+            or abs(g[1] - r[1]) > lim[1]
+            or min(dd, 360 - dd) > lim[2]
+        ):
             return False
     return True
 
@@ -219,7 +223,9 @@ def tolerances(ref):
     if k == "fmt":
         t = dict(OPT if "optimized_geometry" in ref else SP)
         t.pop("gradients", None)
-        if "internal_coordinates" in ref:  # Z-matrix jobs; a PDB job has no internal-coordinate result
+        if (
+            "internal_coordinates" in ref
+        ):  # Z-matrix jobs; a PDB job has no internal-coordinate result
             t["internal"] = 0
         return t
     raise ValueError(k)
@@ -267,7 +273,9 @@ def solver_processes():
         try:
             with open(f"/proc/{entry.name}/status") as fh:
                 st = dict(ln.split(":", 1) for ln in fh if ":" in ln)
-            if SOLVER_UID in {int(u) for u in st["Uid"].split()} and not st["State"].strip().startswith("Z"):
+            if SOLVER_UID in {int(u) for u in st["Uid"].split()} and not st[
+                "State"
+            ].strip().startswith("Z"):
                 found.append(int(entry.name))
         except (OSError, KeyError, ValueError):
             continue
@@ -422,7 +430,9 @@ def run_case(solver, jf, timeout_scale=1.0):
         rc = r.returncode
     except subprocess.TimeoutExpired:
         rc = "TIMEOUT"
-    el = time.monotonic() - t  # the job's run time: from the launch of run.py until its exit is collected
+    el = (
+        time.monotonic() - t
+    )  # the job's run time: from the launch of run.py until its exit is collected
     if drop:
         kill_solver_processes()
     tol = tolerances(ref)
@@ -439,9 +449,12 @@ def run_case(solver, jf, timeout_scale=1.0):
         for k, tv in tol.items():
             if k == "geometry":
                 # distances are derived quantities: computed in binary64 from the written coordinates
-                ok[k] = err(
-                    dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
-                ) <= tv
+                ok[k] = (
+                    err(
+                        dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
+                    )
+                    <= tv
+                )
             elif k == "internal":
                 ok[k] = ic_ok(
                     got["internal_coordinates"], ref["internal_coordinates"], skip_rows
@@ -451,7 +464,10 @@ def run_case(solver, jf, timeout_scale=1.0):
                 b = sorted(ref[k]) if k == "frequencies" else ref[k]
                 ok[k] = within(a, b, tv)
     except MemoryError:
-        print(f"{name}: verifier out of memory while reading or comparing out.json", file=sys.stderr)
+        print(
+            f"{name}: verifier out of memory while reading or comparing out.json",
+            file=sys.stderr,
+        )
         sys.exit(3)
     except OSError as e:
         if e.errno in HARNESS_ERRNOS:
