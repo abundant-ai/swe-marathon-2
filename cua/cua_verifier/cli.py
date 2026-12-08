@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,10 @@ def _parse_params(raw: str | None) -> dict[str, Any]:
     return dict(json.loads(raw))
 
 
+def _read_context(path: str | None) -> str:
+    return Path(path).read_text(encoding="utf-8") if path else ""
+
+
 def _parse_blocked_patterns(entries: list[str]) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for item in entries:
@@ -52,7 +57,9 @@ def _parse_blocked_patterns(entries: list[str]) -> list[tuple[str, str]]:
 
 async def _cmd_run(args: argparse.Namespace) -> int:
     params = _parse_params(args.params)
-    rubric = load_rubric(Path(args.rubric), params=params)
+    rubric = load_rubric(
+        Path(args.rubric), params=params, context=_read_context(args.context_file)
+    )
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -82,6 +89,8 @@ async def _cmd_run(args: argparse.Namespace) -> int:
     bash_policy = BashPolicy(
         enabled=args.enable_bash,
         blocked_patterns=_parse_blocked_patterns(args.block_pattern or []),
+        judge_output_patterns=list(args.judge_bash_output or []),
+        judge_output_max_chars=args.judge_bash_output_chars,
     )
     explorer = PydanticAiExplorer(
         args.explorer_model,
@@ -141,7 +150,9 @@ async def _cmd_run(args: argparse.Namespace) -> int:
 
 async def _cmd_rejudge(args: argparse.Namespace) -> int:
     params = _parse_params(args.params)
-    rubric = load_rubric(Path(args.rubric), params=params)
+    rubric = load_rubric(
+        Path(args.rubric), params=params, context=_read_context(args.context_file)
+    )
     judge = MultimodalJudge(
         args.judge_model,
         max_shots=args.max_judge_shots,
@@ -220,6 +231,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--params",
         help="JSON string or path to JSON file for {P:name} rubric placeholders",
     )
+    run_p.add_argument(
+        "--context-file",
+        help=(
+            "Text file put before every session's [cua] description: instructions and context "
+            "shared by all sessions ({P:name} placeholders apply)"
+        ),
+    )
     run_p.add_argument("--explorer-model", default="anthropic:claude-sonnet-4-6")
     run_p.add_argument(
         "--judge-model", help="Judge model (defaults to --explorer-model)"
@@ -260,6 +278,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Regex or 'regex::reason' blocked in bash",
     )
     run_p.add_argument(
+        "--judge-bash-output",
+        action="append",
+        metavar="REGEX",
+        help=(
+            "Show the judge the captured output of bash commands matching this regex "
+            "(re.search; repeatable). Other commands reach the judge as command + exit code only"
+        ),
+    )
+    run_p.add_argument(
+        "--judge-bash-output-chars",
+        type=int,
+        default=4000,
+        help="Per-command cap on the output shown to the judge (clipped in the middle)",
+    )
+    run_p.add_argument(
         "--headed",
         action="store_true",
         help="Run Chromium non-headless for local debugging",
@@ -291,6 +324,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON string or path to JSON file for {P:name} rubric placeholders",
     )
     rej_p.add_argument(
+        "--context-file",
+        help=(
+            "Text file put before every session's [cua] description: instructions and context "
+            "shared by all sessions ({P:name} placeholders apply)"
+        ),
+    )
+    rej_p.add_argument(
         "--judge-samples",
         type=int,
         default=1,
@@ -304,8 +344,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.command == "run":
+        if args.judge_bash_output and not args.enable_bash:
+            parser.error("--judge-bash-output requires --enable-bash")
+        for pattern in args.judge_bash_output or []:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                parser.error(
+                    f"--judge-bash-output {pattern!r} is not a valid regex: {exc}"
+                )
+        if args.judge_bash_output_chars < 1:
+            parser.error("--judge-bash-output-chars must be >= 1")
         return asyncio.run(_cmd_run(args))
     if args.command == "rejudge":
         return asyncio.run(_cmd_rejudge(args))
