@@ -9,7 +9,7 @@ from .constants import MASS
 from .energy import evaluate
 from . import gradient
 from .scf import ScfState
-from .system import Electrons, Job, parse_keywords
+from .system import Electrons, Job, fortran_float, parse_keywords
 from .params import SUPPORTED
 from .constants import ATOMIC_NUMBER
 
@@ -103,7 +103,7 @@ def read_zmat(lines, kwline):
     for ln in lines:
         t = ln.split()
         elems.append(re.sub(r"[^A-Za-z]", "", t[0]))
-        vals.append([float(t[1]), float(t[3]), float(t[5])])
+        vals.append([fortran_float(t[1]), fortran_float(t[3]), fortran_float(t[5])])
         flags.append([int(float(t[2])), int(float(t[4])), int(float(t[6]))])
         rr = [int(t[7]), int(t[8]), int(t[9])]
         i = len(elems) - 1

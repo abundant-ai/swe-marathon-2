@@ -150,14 +150,40 @@ def within(a, b, limit):
     return all(abs(as_exact(x) - as_exact(y)) <= lim for x, y in zip(a, b))
 
 
-def err(a, b):
-    a, b = np.atleast_1d(np.array(a, float)), np.atleast_1d(np.array(b, float))
-    return float(np.max(np.abs(a - b))) if a.shape == b.shape else float("inf")
-
-
 def dist(x):
     x = np.array(x, float).reshape(-1, 3)
     return np.linalg.norm(x[:, None] - x[None], axis=-1)
+
+
+def shortest_decimal(x):
+    """The shortest decimal number with the double value x, as an exact fraction."""
+    return Fraction(Decimal(repr(float(x))))
+
+
+def geometry_ok(got, ref, limit):
+    """Every interatomic distance within `limit` of the reference's. Distances are computed in binary64 from the written
+    coordinates; each computed distance is then taken as the shortest decimal number with its double value, and the
+    difference of two such numbers is compared with the limit exactly. A list of another length fails before any
+    distance is computed."""
+    if len(got) != len(ref) or len(got) % 3:
+        return False
+    with np.errstate(all="ignore"):
+        dg, dr = dist(got), dist(ref)
+        diff = np.abs(dg - dr)
+    if not np.all(np.isfinite(diff)):
+        return False
+    # binary64 subtraction is within a few units in the last place of the exact difference of the two decimals
+    # (distances below 1e4 A): only pairs near the limit need the exact comparison
+    if float(diff.max()) <= limit - 1e-9:
+        return True
+    if float(diff.max()) > limit + 1e-9:
+        return False
+    lim = Fraction(Decimal(str(limit)))
+    i, j = np.nonzero(diff > limit - 1e-9)
+    return all(
+        abs(shortest_decimal(dg[a, b]) - shortest_decimal(dr[a, b])) <= lim
+        for a, b in zip(i, j)
+    )
 
 
 def dummy_rows(mop):
@@ -235,22 +261,36 @@ def tolerances(ref):
 
 def copy_artifact(src, dst):
     """Copy the candidate's solver folder as plain files and folders. Links, devices and other special entries are not
-    copied (a link could point at a file the candidate must not read, and the copy is made with the verifier's privileges)."""
-    os.makedirs(dst, exist_ok=True)
-    for entry in os.scandir(src):
-        target = os.path.join(dst, entry.name)
-        if entry.is_symlink():
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            copy_artifact(entry.path, target)
-        elif entry.is_file(follow_symlinks=False):
-            with open(entry.path, "rb") as fh:
-                if fh.read(8).startswith((b"\x7fELF", b"!<arch>\n")):
-                    continue  # prebuilt executables and libraries are not used: the port is source, C is built at run time
-            shutil.copyfile(entry.path, target, follow_symlinks=False)
-            # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
-            executable = entry.stat(follow_symlinks=False).st_mode & 0o111
-            os.chmod(target, 0o755 if executable else 0o644)
+    copied (a link could point at a file the candidate must not read, and the copy is made with the verifier's privileges).
+    The walk keeps its own list of folders (no recursion), so any depth of regular folders is copied."""
+    todo = [(src, dst)]
+    while todo:
+        s, d = todo.pop()
+        os.makedirs(d, exist_ok=True)
+        for entry in os.scandir(s):
+            target = os.path.join(d, entry.name)
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                todo.append((entry.path, target))
+            elif entry.is_file(follow_symlinks=False):
+                with open(entry.path, "rb") as fh:
+                    if fh.read(7).startswith((b"\x7fELF", b"!<arch>")):
+                        continue  # prebuilt executables and libraries are not used: the port is source, C is built at run time
+                shutil.copyfile(entry.path, target, follow_symlinks=False)
+                # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
+                executable = entry.stat(follow_symlinks=False).st_mode & 0o111
+                os.chmod(target, 0o755 if executable else 0o644)
+
+
+def remove_tree(path):
+    """Remove a folder and everything below it, links not followed, at any depth (rm walks the tree without a recursion limit)."""
+    subprocess.run(
+        ["rm", "-rf", "--", path],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
 
 
 def purge_solver_files(root):
@@ -259,7 +299,7 @@ def purge_solver_files(root):
         try:
             if entry.stat(follow_symlinks=False).st_uid == SOLVER_UID:
                 if entry.is_dir(follow_symlinks=False):
-                    shutil.rmtree(entry.path, ignore_errors=True)
+                    remove_tree(entry.path)
                 else:
                     os.unlink(entry.path)
         except OSError:
@@ -532,12 +572,8 @@ def run_case(solver, jf, timeout_scale=1.0):
         )
         for k, tv in tol.items():
             if k == "geometry":
-                # distances are derived quantities: computed in binary64 from the written coordinates
-                ok[k] = (
-                    err(
-                        dist(got["optimized_geometry"]), dist(ref["optimized_geometry"])
-                    )
-                    <= tv
+                ok[k] = geometry_ok(
+                    got["optimized_geometry"], ref["optimized_geometry"], tv
                 )
             elif k == "internal":
                 ok[k] = ic_ok(
@@ -560,7 +596,7 @@ def run_case(solver, jf, timeout_scale=1.0):
             sys.exit(3)
     except Exception:  # noqa: BLE001, S110  (a candidate output that cannot be parsed fails the case)
         pass
-    shutil.rmtree(work, ignore_errors=True)
+    remove_tree(work)
     if drop:
         for shared in ("/tmp", "/var/tmp", "/dev/shm"):
             if os.path.isdir(shared):
@@ -699,8 +735,8 @@ def main(argv=None):
     else:
         result["reward"] = result["score_raw"] = passed / total  # every hidden case
     # Harbor needs reward.json to hold flat numbers only; per-case detail goes to a separate file.
-    # score_raw is the score before the all-cases-of-an-area threshold (mode area), so a different threshold can be
-    # applied later to the stored trials without re-running them. score_pooled counts every hidden case once.
+    # score_raw is the mean over the areas of the fraction of hidden cases that pass (before the all-cases-of-an-area
+    # rule of mode area); score_pooled counts every hidden case once.
     flat = {"reward": result["reward"], "score_raw": result["score_raw"]}
     flat["score_pooled"] = passed / total
     flat["hidden_pass"] = passed
@@ -716,7 +752,7 @@ def main(argv=None):
         json.dumps(result, indent=1)
     )
     print(json.dumps(flat))
-    shutil.rmtree(tmp, ignore_errors=True)
+    remove_tree(tmp)
 
 
 if __name__ == "__main__":

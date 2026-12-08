@@ -725,3 +725,59 @@ def test_a_zero_written_with_a_huge_exponent_is_read_as_zero(tmp_path):
     out.write_text('{"heat_of_formation": 0e1000000000000000000, "dipole": 1.0}')
     got = verify_core.read_output(str(out), ("heat_of_formation", "dipole"))
     assert got["heat_of_formation"] == 0
+
+
+def test_any_prefix_of_the_archive_signature_is_not_staged(tmp_path):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    (src / "data.bin").write_bytes(b"!<arch>x" + b"y" * 16)
+    (src / "keep.bin").write_bytes(b"!<arc")
+    verify_core.copy_artifact(str(src), str(dst))
+    assert sorted(p.name for p in dst.iterdir()) == ["keep.bin"]
+
+
+def test_a_deep_regular_tree_is_staged_and_removed(tmp_path):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    deep = src
+    for _ in range(
+        300
+    ):  # deeper than the recursion limit set below (paths stay short enough for any system)
+        deep = deep / "d"
+    deep.mkdir(parents=True)
+    (deep / "table.txt").write_text("1\n")
+    (src / "run.py").write_text("pass\n")
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(200)
+    try:
+        verify_core.copy_artifact(str(src), str(dst))
+    finally:
+        sys.setrecursionlimit(limit)
+    copied = dst.joinpath(*deep.relative_to(src).parts) / "table.txt"
+    assert copied.read_text() == "1\n" and (dst / "run.py").exists()
+    verify_core.remove_tree(str(dst))
+    assert not dst.exists()
+
+
+def test_geometry_of_another_length_fails_without_computing_distances(monkeypatch):
+    ref = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+    def no_dist(x):
+        raise AssertionError("distances computed")
+
+    monkeypatch.setattr(verify_core, "dist", no_dist)
+    assert not verify_core.geometry_ok([0.0] * 3_000_000, ref, 3e-3)
+    assert not verify_core.geometry_ok([0.0] * 7, ref, 3e-3)
+
+
+def test_geometry_limit_is_exact_on_the_shortest_decimals_of_the_distances():
+    import numpy as np
+
+    ref = [0.0, 0.0, 0.0, 2.107549327016706, 0.0, 0.0]
+    at = [0.0, 0.0, 0.0, 2.110549327016706, 0.0, 0.0]
+    # binary64 subtraction of the two distances exceeds 0.003, the decimals differ by exactly 0.003
+    assert abs(2.110549327016706 - 2.107549327016706) > 3e-3
+    assert verify_core.geometry_ok(at, ref, 3e-3)
+    beyond = [0.0, 0.0, 0.0, 2.110549327016707, 0.0, 0.0]
+    assert not verify_core.geometry_ok(beyond, ref, 3e-3)
+    assert verify_core.geometry_ok(ref, ref, 3e-3)
+    assert not verify_core.geometry_ok([0.0, 0.0, 0.0, np.inf, 0.0, 0.0], ref, 3e-3)

@@ -3,6 +3,25 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
+## Update 2026-12-08 (late night): version 21
+
+Version 20: nop 0.0 (trial 145); its oracle (trial 146) was cancelled by the platform (worker heartbeat stalled), so it has
+no score. Its audit (trial 147) reported 10 findings. Fixed: (1) area 10 had no cell whose translation vectors are far
+from perpendicular (all within 0.6 degrees): 9 hidden cases with oblique layers and non-orthogonal crystals were added
+(hexagonal graphane and fluorographene at 60 degrees, an oblique PVDF layer, primitive diamond, monoclinic methane and
+CO2, triclinic water and HCl, rhombohedral ammonia), made and screened like the other area-10 cases
+(`scripts/make_step10.py`); (2) the copy of the solver folder walks without recursion, and the verifier's own clean-up
+uses `rm -rf`, so a regular folder of any depth is staged and removed; (3) the archive check tests the 7 bytes `!<arch>`
+that the brief names; (4) Cartesian and Z-matrix numbers with a Fortran exponent (`1.795188D-02`, as the original's READA
+reads them) are read by the reference solution, and two hidden area-1 cases are written that way
+(`scripts/make_dexp.py`; the original gives the same numbers as for the plain spelling); (5) `reward_type` states that
+an area also needs its examples; (6) the brief no longer says that the session is stopped for the agent or how the
+examples relate to the other jobs; (7) the comment about re-scoring stored trials is gone; (8) an `optimized_geometry`
+of the wrong length fails before any distance is computed; (9) each computed distance is taken as the shortest decimal
+of its double value and the difference is compared with the limit exactly, as the brief now states. Not changed: the
+finding that the numeric grade cannot show that the solver is a port (the grading is on unseen inputs). Hidden cases:
+45, 32, 6, 82, 44, 44, 48, 42, 9 and 49 (401). The reference solution passes all 11 new cases.
+
 ## Update 2026-12-08 (night, last): Opus trial on version 15, and version 20
 
 claude-opus-5 on version 15 (trial 108, $90.85): reward 0.0, score_raw 0.55, 270/379 hidden cases; area scores 0.95, 0.06, 0, 0.95, 0.88, 0.86, 0.92, 0.87, 0, 0.03. The agent stopped after 2.08 h of its 12 h, saying "I've reached the end of my time" with 35 of 46 examples passing; it never checked the clock (trial 72 stopped the same way at 2.02 h). It had not started the proteins (it returned placeholders above 250 atoms) or the fixed-cycle optimization, and FORCE and the periodic gradients were short of their limits. Version 20: (a) the brief says the 12 hours are wall-clock time from the start of the session; run `date` at the start and again before concluding that time is over; the session is stopped at 12 hours, so nothing else is a sign that the time is up. (b) Fixes from the audit of version 19 (trial 138; nop on version 19: trial 136, 0.0): the 15 visible references whose values differed from the published examples by up to 4e-8 (two runs of the original) are now byte-identical copies of the published `.json` and `.aux` files, so an example is scored against the values the agent has; the entry point fixes the number of examples per area (`--expected-visible 8,6,1,4,4,4,6,7,1,5`; another count is a harness error), so an example that is not collected cannot pass its area's gate; an object with a repeated member name makes `out.json` invalid (the brief says so); the brief no longer says whether the notes file is graded; `solution/NOTES.md` no longer records calibration comparisons or checks of the job set. Not fixed: the port-proof finding (see version 17) and the should-fix that no scored job uses `C.I.=2` or `C.I.=(2,1)`.

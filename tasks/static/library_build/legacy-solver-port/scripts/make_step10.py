@@ -775,6 +775,67 @@ def chains_layer(cell1, gap, nchain=2, tilt=0.9):
     return c
 
 
+def hex_graphane(n, x="H", r=1.10):
+    """chair graphane (CH) / fluorographene (CF) in its hexagonal cell (translation vectors at 60 degrees), n x n."""
+    a = 2.54
+    t1, t2 = np.array([a, 0, 0.0]), np.array([a / 2, a * math.sqrt(3) / 2, 0.0])
+    c = Cell()
+    for f, z in (((1 / 3, 1 / 3), 0.23), ((2 / 3, 2 / 3), -0.23)):
+        p = f[0] * t1 + f[1] * t2 + np.array([0, 0, z])
+        c.add("C", p)
+        c.add(x, p + np.array([0, 0, math.copysign(r, z)]))
+    c.tv = [t1, t2]
+    return c.repeat(n, 0).repeat(n, 1)
+
+
+def oblique_chains(cell1, gap, slip):
+    """two parallel chains per cell (chain along x, as chains_layer) with a second translation vector (slip, 2 gap, 0.4)
+    that is not perpendicular to the chain: the next pair of chains is shifted by `slip` A along the chain."""
+    c = chains_layer(cell1, gap)
+    c.tv = [cell1.tv[0], np.array([slip, 2 * gap, 0.4])]
+    return c
+
+
+def diamond_primitive(n=3):
+    """diamond in its primitive (face-centred) cell: translation vectors at 60 degrees, n x n x n."""
+    a = 3.567
+    t = [np.array(v) * a / 2 for v in ([0, 1, 1], [1, 0, 1], [1, 1, 0])]
+    c = Cell()
+    c.add("C", [0, 0, 0])
+    c.add("C", [a / 4] * 3)
+    c.tv = t
+    return c.repeat(n, 0).repeat(n, 1).repeat(n, 2)
+
+
+def monoclinic(a, b, c, beta):
+    """cell rows for a monoclinic cell (angle beta between the first and the third vector)."""
+    t = math.radians(beta)
+    return np.array([[a, 0, 0], [0, b, 0], [c * math.cos(t), 0, c * math.sin(t)]])
+
+
+def triclinic(a, b, c, alpha, beta, gamma):
+    """cell rows for a triclinic cell (alpha between b and c, beta between a and c, gamma between a and b)."""
+    al, be, ga = (math.radians(v) for v in (alpha, beta, gamma))
+    bx, by = b * math.cos(ga), b * math.sin(ga)
+    cx = c * math.cos(be)
+    cy = c * (math.cos(al) - math.cos(be) * math.cos(ga)) / math.sin(ga)
+    cz = math.sqrt(c * c - cx * cx - cy * cy)
+    return np.array([[a, 0, 0], [bx, by, 0], [cx, cy, cz]])
+
+
+def eight_sites_cell(cell, mol, tilt=35):
+    """as eight_sites, in an arbitrary cell (rows are the translation vectors)."""
+    pos = []
+    for i in range(2):
+        for j in range(2):
+            for k in range(2):
+                r = rotz(90 * ((i + j + k) % 2) + 17 * i) @ rotx(
+                    tilt * ((i + 2 * j + k) % 3)
+                )
+                pos.append(([0.25 + 0.5 * i, 0.25 + 0.5 * j, 0.25 + 0.5 * k], r))
+    return molecular_crystal(mol, cell, pos)
+
+
 CASES = {
     # polymers (one translation vector, at least 7 A long)
     "polyethylene": lambda: polyethylene(3),
@@ -846,6 +907,25 @@ CASES = {
         BENZENE,
         np.diag([7.4, 7.2, 7.0]),
         [([0.25, 0.25, 0.3], rotx(50)), ([0.75, 0.75, 0.7], rotx(-50) @ rotz(30))],
+    ),
+    # added 2026-12-08: layers and crystals whose translation vectors are far from perpendicular
+    "graphane_hex_3x3": lambda: hex_graphane(3),
+    "fluorographene_hex_3x3": lambda: hex_graphane(3, "F", 1.38),
+    "pe_layer_oblique": lambda: oblique_chains(polyethylene(3), 4.6, 4.0),
+    "pvdf_layer_oblique": lambda: oblique_chains(pvdf(3), 4.9, -4.4),
+    "diamond_primitive_3": lambda: diamond_primitive(3),
+    "methane_crystal_mono": lambda: eight_sites_cell(
+        monoclinic(7.4, 7.4, 7.6, 108), METHANE
+    ),
+    "co2_crystal_mono": lambda: eight_sites_cell(monoclinic(7.2, 7.3, 7.4, 115), CO2),
+    "water_crystal_tric": lambda: eight_sites_cell(
+        triclinic(6.9, 7.0, 7.1, 80, 100, 75), WATER
+    ),
+    "hcl_crystal_tric": lambda: eight_sites_cell(
+        triclinic(7.0, 7.2, 7.1, 70, 105, 110), HCL
+    ),
+    "ammonia_crystal_rhomb": lambda: eight_sites_cell(
+        triclinic(7.2, 7.2, 7.2, 72, 72, 72), NH3
     ),
 }
 
@@ -1125,6 +1205,10 @@ def process(name, pre_kw="PM7 EF GNORM=2 LET CYCLES=60 AUX(PRECISION=9) NOINTER"
 # not hidden, and of the systems that differ only by the number of repeat units in the cell (polyethylene with 3, 4, 5
 # CH2-CH2 units, PTFE with 3 and 4) one is used; the water sheet (a layer of the visible water chain), the HF layer and
 # the sulfur layer (layers of hidden chains) are left out.
+# Added 2026-12-08: the oblique layers and non-orthogonal crystals (hexagonal graphane and fluorographene, an oblique PVDF
+# layer, primitive diamond, monoclinic methane and CO2, triclinic water and HCl, rhombohedral ammonia; the oblique
+# polyethylene layer failed the screen) are all hidden: every earlier cell had translation vectors within 0.6 degrees
+# of perpendicular.
 VISIBLE = {
     "polyethylene",
     "water_chain",

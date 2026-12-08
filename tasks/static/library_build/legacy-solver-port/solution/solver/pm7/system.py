@@ -181,11 +181,16 @@ def mopac_number(tok):
     return digit(tok)
 
 
+def fortran_float(tok):
+    """A number as the original reads it (READA): a D or d exponent is an exponent like E."""
+    return float(tok.replace("D", "E").replace("d", "e"))
+
+
 def read_mop(path):
     with open(path) as f:
         lines = f.read().splitlines()
     kwline = lines[0]
-    num = mopac_number if parse_keywords(kwline)["eps"] is not None else float
+    num = mopac_number if parse_keywords(kwline)["eps"] is not None else fortran_float
     title = lines[1] if len(lines) > 1 else ""
     atoms = []
     flags = []
