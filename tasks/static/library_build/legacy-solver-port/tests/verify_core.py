@@ -511,6 +511,7 @@ def no_new_privileges():
 
 
 def run_case(solver, jf, timeout_scale=1.0):
+    """Run one job; returns (name, exit status, run time in integer nanoseconds, passed, per-quantity results)."""
     ref = json.loads(Path(jf).read_text(), parse_float=Decimal)
     name = os.path.basename(jf)[:-5]
     work = tempfile.mkdtemp(prefix="v_" + name + "_")
@@ -535,7 +536,10 @@ def run_case(solver, jf, timeout_scale=1.0):
         "TMPDIR": work,
         "HOME": work,
     }
-    t = time.monotonic()
+    limit_ns = round(
+        Decimal(TIMEOUT[ref["kind"]]) * Decimal(str(timeout_scale)) * 10**9
+    )
+    t = time.monotonic_ns()
     try:
         r = subprocess.run(
             [py, os.path.join(solver, "run.py"), name + ".mop", "out.json"],
@@ -554,15 +558,14 @@ def run_case(solver, jf, timeout_scale=1.0):
         rc = r.returncode
     except subprocess.TimeoutExpired:
         rc = "TIMEOUT"
-    el = (
-        time.monotonic() - t
-    )  # the job's run time: from the launch of run.py until its exit is collected
+    # the job's run time in integer nanoseconds: from the launch of run.py until its exit is collected
+    el = time.monotonic_ns() - t
     if drop:
         kill_solver_processes()
     tol = tolerances(ref)
     ok = {k: False for k in tol}
     try:
-        if rc != 0 or el > TIMEOUT[ref["kind"]] * timeout_scale:
+        if rc != 0 or el > limit_ns:
             raise ValueError(
                 "the solver crashed or timed out"
             )  # a job that crashes, or runs past its own limit by the recorded time, fails
@@ -657,7 +660,9 @@ def main(argv=None):
                 & ~0o022,
             )
     os.chmod(solver, 0o755)
-    job_seconds = 0.0  # the allowance counts the jobs' own run time only (not staging, comparison or cleanup)
+    # the allowance counts the jobs' own run time only (not staging, comparison or cleanup), in integer nanoseconds
+    job_ns = 0
+    budget_ns = int(Decimal(str(a.time_budget)) * 10**9)
     result = {"steps": {}}
     for s in range(1, a.step + 1):
         base = os.path.join(a.refs, f"step{s}")
@@ -683,23 +688,23 @@ def main(argv=None):
         rows = []
         for group, files in (("hidden", hidden), ("visible", visible)):
             for jf in files:
-                if a.time_budget and job_seconds >= a.time_budget:
+                if budget_ns and job_ns >= budget_ns:
                     # the suite budget is spent: a job that has not started counts as failed
                     name = os.path.basename(jf)[:-5]
-                    rows.append((group, name, "SKIPPED", 0.0, False, {}))
+                    rows.append((group, name, "SKIPPED", 0, False, {}))
                     print(
                         f"step{s} {group:7s} {name:28s} not started: suite time budget spent",
                         flush=True,
                     )
                     continue
                 name, rc, el, ok_all, ok = run_case(solver, jf)
-                job_seconds += el
-                if a.time_budget and job_seconds > a.time_budget:
+                job_ns += el
+                if budget_ns and job_ns > budget_ns:
                     ok_all = False  # this job ended beyond the suite allowance
                     ok = dict(ok, suite_time=False)
                 rows.append((group, name, rc, el, ok_all, ok))
                 print(
-                    f"step{s} {group:7s} {name:28s} rc={rc!s:>7s} {el:7.1f}s {'PASS' if ok_all else 'FAIL ' + ','.join(k for k, v in ok.items() if not v)}",
+                    f"step{s} {group:7s} {name:28s} rc={rc!s:>7s} {el / 1e9:7.1f}s {'PASS' if ok_all else 'FAIL ' + ','.join(k for k, v in ok.items() if not v)}",
                     flush=True,
                 )
         hid = [r for r in rows if r[0] == "hidden"]

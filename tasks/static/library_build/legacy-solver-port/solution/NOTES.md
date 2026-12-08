@@ -58,7 +58,6 @@ Dispersion (`PM6_DH_Disp`) has parameters only for Co and I of the d-orbital ele
 Si-O has a special core-core term (already in `ccrep`).
 Not ported: the iteration-limit recovery of ITER (Pulay, Camp-King and a level shift, switched on when the plain iterations
 reach their limit). Jobs whose SCF needs it are outside the scope. FORCE and COSMO are not implemented for these elements.
-Runtime 0.1-3.7 s per job (median 0.2 s), including the optimizations.
 
 # Area 8 - configuration interaction and excited states (`pm7/ci.py`, `pm7/scf.py`, `pm7/system.py`)
 
@@ -92,7 +91,6 @@ Jobs: `1SCF` single points (Cartesian) with `C.I.=n`, `C.I.=(n,m)`, `OPEN(m,n)`,
    manifold as one level; the solver treats every state as its own level. This agrees with the original whenever no states are (numerically) degenerate; for a
    symmetric top or a linear molecule the root counting differs.
 
-Runtime 0.1 to 0.25 s per job (Python start included).
 
 # Area 9 - protein optimization with a fixed number of cycles (`pm7/popt.py`, `pm7/lbfgs.py`)
 
@@ -145,6 +143,6 @@ The original treats the cell as one large molecule ("cluster" or Gamma-point tre
    The gradient of a translation vector (printed by the original only when the vector is flagged) inherits this filing and is not computed.
 
 Rounding: for cells with many phosphorus atoms the core-core and electronic energies are each about 5e5 eV, so the order of their sums changes the heat by
-about 1e-4 kcal/mol. Runtime 0.1 s to about 2 min per job (the slowest are crystals of 40 to 64 atoms). Not ported: charged and open-shell cells (the point-charge sums are then not neutral and depend on the box), optimization of the atoms or
+about 1e-4 kcal/mol. Not ported: charged and open-shell cells (the point-charge sums are then not neutral and depend on the box), optimization of the atoms or
 of the cell, `MERS`, k points (`BZ`), MOZYME for solids.
 

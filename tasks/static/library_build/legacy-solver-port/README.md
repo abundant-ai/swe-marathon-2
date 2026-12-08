@@ -3,6 +3,27 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
+## Update 2026-12-09: version 22
+
+Version 21 passed nop 0.0 and oracle 1.0 (401/401 hidden, 46/46 examples; trials 152 and 153). Its audit (trial 154)
+reported 8 findings. Fixed: (1) a job whose keywords ask for an optimization but whose flags are all 0 is run by the
+original as a single point; the brief now says it is still an optimization job for `out.json` (it writes
+`optimized_geometry`, the input geometry, and has the optimization limits), and `allfixed_glycine_opt` moved from the
+hidden cases to the examples; (2) job and suite times are measured and summed in integer nanoseconds and compared with
+integer limits, so the inclusive 34,000 s boundary is exact (regression in `checks/`); (3) the brief and
+`verification_explanation` state that grading is output-only (the numbers `run.py` writes for unseen jobs), which is what
+the task is; (4) two charged UHF triplets in solvent, each with and without `GRAD` (nitrenium NH2+ and the
+cyclopentadienyl cation, `scripts/make_cosmo_triplet.py`, screened by a repeated run like the other COSMO cases); (5) 11
+hidden cases without the `AUX` keyword, one or two per area except the protein areas (`scripts/make_noaux.py`: the same
+input as a hidden case with `AUX` removed; the original's main output is the same with and without `AUX` except for
+blocks that only `AUX` adds, so the reference is the source case's); the brief says that `AUX` changes no result;
+(6) the brief no longer tells the agent to time its session or not to stop: it keeps "about 12 hours of work" and the
+rule that the work is unfinished while an example fails; (7) observed run times are gone from `solution/NOTES.md`;
+(8) the brief names the reference value: the number of the original's `AUX(PRECISION=9)` output, whether or not the job
+carries `AUX`, not the rounded number of its main output (regression in `checks/`). Not changed: the numeric grade does
+not review the source (now stated as output-only). Hidden cases: 47, 33, 6, 83, 47, 47, 50, 43, 9 and 50 (415);
+examples: 8, 6, 1, 5, 4, 4, 6, 7, 1 and 5 (47). The reference solution passes all 16 new or moved cases.
+
 ## Update 2026-12-08 (late night): version 21
 
 Version 20: nop 0.0 (trial 145); its oracle (trial 146) was cancelled by the platform (worker heartbeat stalled), so it has

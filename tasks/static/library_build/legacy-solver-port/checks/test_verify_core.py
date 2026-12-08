@@ -781,3 +781,39 @@ def test_geometry_limit_is_exact_on_the_shortest_decimals_of_the_distances():
     assert not verify_core.geometry_ok(beyond, ref, 3e-3)
     assert verify_core.geometry_ok(ref, ref, 3e-3)
     assert not verify_core.geometry_ok([0.0, 0.0, 0.0, np.inf, 0.0, 0.0], ref, 3e-3)
+
+
+def test_the_suite_budget_is_inclusive_in_exact_nanoseconds(tmp_path, monkeypatch):
+    # three jobs of exactly 76.9 s: their sum is exactly 230.7 s (binary64 seconds would give 230.70000000000002)
+    assert 76.9 + 76.9 + 76.9 > 230.7
+
+    def clock(step=76_900_000_000):
+        t = 10**15
+        while True:
+            yield t
+            t += step
+            yield t
+            t += 10**9  # time between jobs does not count
+
+    for budget, reward in (("230.7", 1.0), ("230.699999999", 0.0)):
+        ticks = clock()
+        monkeypatch.setattr(verify_core.time, "monotonic_ns", ticks.__next__)
+        sub = tmp_path / budget
+        sub.mkdir()
+        got = run(
+            sub,
+            GOOD,
+            extra=("--time-budget", budget, "--reward-mode", "area"),
+        )
+        assert got["reward"] == reward
+
+
+def test_the_reference_is_the_full_precision_value_not_the_rounded_main_report():
+    from decimal import Decimal
+
+    stored = Decimal(
+        "-114.670986985483"
+    )  # the AUX(PRECISION=9) value; the main report prints -114.67099
+    assert verify_core.within(Decimal("-114.67109"), Decimal("-114.67099"), 1e-4)
+    assert not verify_core.within(Decimal("-114.67109"), stored, 1e-4)
+    assert verify_core.within(Decimal("-114.670886985483"), stored, 1e-4)

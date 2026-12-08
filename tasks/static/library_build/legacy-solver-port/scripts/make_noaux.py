@@ -1,0 +1,124 @@
+"""Build hidden cases whose input carries no AUX keyword (the original's optional auxiliary output). Run inside the
+mopac-linref image:
+
+  docker run --rm -v <task>/scripts:/scripts:ro -v <task>/tests/private:/refs:ro -v <out>:/out mopac-linref \
+      python3 /scripts/make_noaux.py /out
+
+Every other job of the task carries AUX(PRECISION=9), because the references are read from that file. For each source
+case below (an existing hidden case) the new case is the same input with the AUX keyword removed (and its own title).
+The original is run on the source input (with AUX) and on the new input (without AUX). The reference of the new case is
+the stored reference of the source case, kept only when
+  * the run with AUX reproduces the stored heat of formation of the source case exactly, and
+  * the main output files (.out) of the two runs agree line for line, apart from lines that name the job, the keywords,
+    the files or the date and time, and apart from blocks that only the run with AUX prints (with AUX, FORCE also prints
+    the dipole of the input geometry): no line of the run without AUX is missing from or different in the run with AUX.
+    AUX changes what is written, not what is computed.
+Output: /out/step<N>/hidden/<case>/<case>.{mop,json}; a log of the comparison is printed.
+"""
+
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
+REFS = "/refs"
+MOPAC = "/build/mopac"
+SOURCES = [
+    (1, "aniline"),
+    (1, "pyridine_opt"),
+    (2, "toluene"),
+    (4, "fixed_urea_opt"),
+    (4, "dummy_benzene"),
+    (5, "cosmo_methylammonium"),
+    (6, "cosmo_grad_methoxy_radical"),
+    (7, "d_iodobenzene"),
+    (7, "d_silver_fluoride_opt"),
+    (8, "ci_formamide_c4r3"),
+    (10, "pbc_ptfe_layer"),
+]
+SKIP = re.compile(
+    r"AUX|TIME|SECOND|DATE|CPU|WALL|JOB|VERSION|MOPAC|\.MOP|\.ARC|\.AUX|\.OUT|MON |TUE |WED |THU |FRI |SAT |SUN |"
+    r"KEYWORD|PRECISION|NOINTER|TITLE|STACK|LICENSE|THREAD",
+    re.I,
+)
+
+
+def name_of(source):
+    return source[:-4] + "_noaux_opt" if source.endswith("_opt") else source + "_noaux"
+
+
+def run(text):
+    d = tempfile.mkdtemp()
+    try:
+        open(f"{d}/j.mop", "w").write(text)
+        subprocess.run(
+            ["env", "-i", "PATH=/usr/bin:/bin", MOPAC, "j.mop"],
+            cwd=d,
+            capture_output=True,
+            timeout=900,
+            check=False,
+        )
+        out = open(f"{d}/j.out").read() if os.path.exists(f"{d}/j.out") else ""
+        aux = open(f"{d}/j.aux").read() if os.path.exists(f"{d}/j.aux") else ""
+        return out, aux
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def body(out, names):
+    keep = []
+    for ln in out.splitlines():
+        if SKIP.search(ln) or any(n in ln for n in names):
+            continue
+        keep.append(ln.rstrip())
+    return keep
+
+
+def main():
+    for step, src in SOURCES:
+        base = f"{REFS}/step{step}/hidden/{src}"
+        ref = json.load(open(f"{base}/{src}.json"))
+        lines = open(f"{base}/{src}.mop").read().splitlines()
+        case = name_of(src)
+        kw = re.sub(r"\s*\bAUX(\([^)]*\))?", "", lines[0]).strip()
+        assert "AUX" not in kw.upper()
+        text = "\n".join([kw, case] + lines[2:]) + "\n"
+        out_a, aux_a = run("\n".join(lines) + "\n")
+        out_b, aux_b = run(text)
+        m = re.search(r"HEAT_OF_FORMATION:KCAL/MOL=\s*(\S+)", aux_a)
+        heat = float(m.group(1).replace("D", "E")) if m else None
+        same_heat = heat == float(ref["heat_of_formation"])
+        a, b = body(out_a, (src, case)), body(out_b, (src, case))
+        ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        diff = [
+            (a[i1:i2], b[j1:j2])
+            for tag, i1, i2, j1, j2 in ops
+            if tag in ("replace", "insert")
+        ]
+        extra = sum(i2 - i1 for tag, i1, i2, j1, j2 in ops if tag == "delete")
+        ok = same_heat and not aux_b and not diff and len(b) > 20
+        print(
+            f"step{step} {case:36s} heat {'reproduced' if same_heat else 'NOT REPRODUCED'}; "
+            f".out lines {len(a)}/{len(b)}, only with AUX {extra}, differing blocks {len(diff)}; aux without AUX: {bool(aux_b)} -> "
+            + ("kept" if ok else "DROPPED"),
+            flush=True,
+        )
+        for x, y in diff[:3]:
+            print("   <", x, "\n   >", y)
+        if not ok:
+            continue
+        d = f"{OUT}/step{step}/hidden/{case}"
+        os.makedirs(d, exist_ok=True)
+        open(f"{d}/{case}.mop", "w").write(text)
+        rec = dict(ref)
+        rec["keywords"] = kw
+        json.dump(rec, open(f"{d}/{case}.json", "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
