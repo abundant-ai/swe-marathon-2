@@ -29,7 +29,7 @@ CHECKPOINTS = 20
 ABLATIONS = {"key_tab150", "key_tile", "key_rand", "key_rand_noise", "umb_rand",
              "umb_tile", "chain_tab30k", "sparse_tab", "two_state", "hidden_mix"}
 FEEDBACK_CASES = {"two_state", "baird", "hidden_mix"}
-IMPLEMENTATION = "omr-memory-3"
+IMPLEMENTATION = "omr-memory-4"
 
 
 def candidates(case: Case, name: str) -> list[dict[str, Any]]:
