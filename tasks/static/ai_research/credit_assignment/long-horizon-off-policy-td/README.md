@@ -2112,3 +2112,6 @@ Proposition 2; `dev/PROGRESS.md`.
 - Oddish recreated only the nop run (trial 112) when the same config was resubmitted; the two
   skipped model trials were not requeued. A sandboxed local check of the new learner and an
   independent proof review are running. Version 16 will carry the fix.
+- Nop rerun 112 finished with reward 0, as expected. Oddish did not requeue the skipped model
+  trials 109 and 110 afterwards, so model runs need a new submission (version 16, pending the
+  user's approval).
