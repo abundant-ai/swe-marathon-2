@@ -4492,3 +4492,37 @@ without waiting.
   before it.
 - 21:30 UTC: trial 118 (codex, 12 hours) has left the agent phase and is
   being scored; trial 119 (deepseek) is still working; diag13 is running.
+
+### 2026-12-08 (hundred-and-twenty-sixth entry)
+
+- diag13 finished at 22:10 UTC (`experiment/v25/diag13-afe1778b/`). Means
+  on the practice stream, base 0.419:
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | three generated vectors, seed 1 | 0.643 | 0.266 | 0.414 |
+  | three generated vectors, offset 0.01 | 0.637 | 0.281 | 0.423 |
+  | the same, seed 1 | 0.636 | 0.271 | 0.415 |
+  | four generated vectors | 0.645 | 0.272 | 0.419 |
+  | two sets of blends | 0.632 | 0.259 | 0.405 |
+  | three sets of blends | 0.651 | 0.266 | 0.416 |
+  | two sets of blends, three generated vectors | 0.642 | 0.261 | 0.409 |
+  | the same, seed 1 | 0.649 | 0.261 | 0.412 |
+
+  Two-seed means: three generated vectors 0.418 (0.422, 0.414); with the
+  offset 0.419. Nothing reaches 0.427. The diag12 leads were seed noise,
+  and more blends for the translator do not help. The version 26
+  reference stays.
+- Fault found in the experiment code (not in `solution/`): the settings
+  table of `cand_c` listed `views` twice, so the second entry (2) won, and
+  every `cand_c` run from diag10 on averaged two shifted views at
+  prediction. Runs within diag10 to diag13 remain comparable with one
+  another; their comparison with the 0.419 base, measured without shifted
+  views, carries that difference. The prediction option is now
+  `shift_views`, default 0.
+- diag14 submitted at 22:14 UTC (`…-diag14-c85d6867`, eight runs on the
+  version 26 setting): a control; two and four shifted views at
+  prediction, now cleanly; warm-up of 14,976, 34,944 and 44,800 examples
+  against 24,960 (only 4,800 was compared before); generator width 768
+  against 384; generator distillation weight 6 against 3. Same rule: a
+  two-run mean of 0.427 or more goes to the hidden streams.
