@@ -2381,3 +2381,41 @@ about 20.1 M input tokens (19.4 M cached), 0.16 M output tokens, about $5.10.
 - So the difficulty goal is not met by version 16. The judged parts (theory, report) give no
   separation, and the automatic parts separate the oracle from GPT-6.2 Sol by 0.07 accuracy only.
 - DeepSeek v4.1 Flash (117) is still running.
+
+### 2026-12-08 — the oracle's accuracy lead over GPT-6.2 Sol is two instance-specific glitches
+
+Trial 116's accuracy credit trails the oracle by 0.07. Almost all of that comes from two cases:
+umbrella t1-00 (oracle 1.00, GPT 0.40) and sparse-random p7 (oracle 1.00, GPT 0.28). Every other
+case is within about 0.2 either way, and GPT is ahead on t3-02 and t3-08. To see whether more
+cases like these two would separate the two learners, I ran GPT-6.2 Sol's learner (from the
+trial's artifacts) and the oracle locally on variants of both (mean evaluation error over a run;
+lower is better):
+
+| Variant (umbrella, aliased, 100k steps) | Oracle | GPT-6.2 Sol |
+| --- | --- | --- |
+| length 149, 2 distractors, case seed (the graded instance) | 0.011 | 0.103 |
+| length 149, 4 distractors | 0.017 | 0.108 |
+| length 149, environment seeds 1, 2, 3 | 0.014 | 0.012 |
+| lengths 100 / 250 / 400 | 0.008 / 0.016 / 0.036 | 0.009 / 0.018 / 0.028 |
+| GPT only, lengths 120–200 except 149 | — | 0.010–0.019 |
+
+| Variant (sparse random, aliased, 400k steps, first case seed) | Oracle | GPT-6.2 Sol |
+| --- | --- | --- |
+| 2,688 states, alias 0.7, noise 0.585 (the graded instance) | 0.024 | 0.032 |
+| 1,000 states | 0.078 | 0.069 |
+| alias 0.5 / 0.85 | 0.057 / 0.018 | 0.070 / 0.025 |
+| noise 0.1 | 0.017 | 0.013 |
+
+- The umbrella gap exists only for that one instance at exactly length 149. A neighbouring
+  length or another environment seed removes it. On Oddish the sparse-random gap (0.212 against
+  0.024) came from one of the two case seeds; on the first seed the learners are close.
+- Neither gap points to a systematic weakness I could build more cases around. This matches the
+  earlier probe of harder memory variants: on this family of environments a strong agent's
+  model-based learner and the oracle are interchangeable.
+- Conclusion: within the current task design (finite MDPs whose feature rows identify an observed
+  state), no lever I have tried separates GPT-6.2 Sol from the oracle. These include harder
+  aliasing, longer memory, validated bootstrapping and return-only credit. A further difficulty
+  increase needs a design change that removes the empirical-model shortcut. One example is
+  observations that never repeat exactly, which would force real function approximation. That is
+  a redesign of the environment library, the references and the oracle, so it waits for the
+  user's decision.
