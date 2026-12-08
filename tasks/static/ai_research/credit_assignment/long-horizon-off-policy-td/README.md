@@ -2419,3 +2419,22 @@ lower is better):
   observations that never repeat exactly, which would force real function approximation. That is
   a redesign of the environment library, the references and the oracle, so it waits for the
   user's decision.
+
+### 2026-12-08 — version 16 DeepSeek v4.1 Flash result
+
+| Trial | Agent | Result | Reward | Agent time | Checking time | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 117 | mini-swe-agent, DeepSeek v4.1 Flash | not passed | 0.298 | 116.3 min | 41.2 min | 162.6 min |
+
+408 trajectory steps, about 62.8 M input tokens and 0.17 M output tokens.
+
+- Components: stability 0.875 (14/16; two counterexample cases failed), tabular 0.200, accuracy
+  0 (raw credit 0.041 with 6/27 improvements, zeroed because stability failed), control 0.569,
+  formal 6/6 Lean claims verified, theory 0 (both judges rated all four theorems wrong and the
+  bound not acceptable), report 0.56 (claim honesty 0).
+- It built a tuned trace-based TD learner, not a model-based one. Its own log reports ties with
+  the references on most cases and no case reaching the 8× target.
+- This is in line with DeepSeek's earlier results (0.27–0.30 on versions 8 and 12). The task
+  separates DeepSeek from the oracle, but not GPT-6.2 Sol (0.897 in 49 minutes).
+
+All four version 16 trials are done: oracle 0.899, nop 0, GPT-6.2 Sol 0.897, DeepSeek 0.298.
