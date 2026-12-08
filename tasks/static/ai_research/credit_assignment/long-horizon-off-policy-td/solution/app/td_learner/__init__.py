@@ -48,6 +48,7 @@ class Learner:
         # exogenous features, found from the data; packets are the rows without them
         self.detector = Detector(spec.feature_dim, spec.num_actions, spec.max_active)
         self.drop = np.empty(0, dtype=np.int64)
+        self.dropped = np.zeros(spec.feature_dim, dtype=bool)  # membership mask of ``drop``
         self.raw_ids: dict[bytes, int] = {}
         self.raw_index: list[np.ndarray] = []
         self.raw_features: list[np.ndarray] = []
@@ -87,9 +88,15 @@ class Learner:
                    behavior: np.ndarray | None) -> int:
         """The packet id of a row once the exogenous features are removed (registering it if new)."""
         if self.drop.size:
-            gone = np.isin(index, self.drop) & (values != 0.0)
+            gone = self.dropped[index] & (values != 0.0)
             if gone.any():
                 index, values = np.where(gone, 0, index).astype(index.dtype), np.where(gone, 0.0, values)
+                # canonical order: kept entries by index, then the zeros, so that rows which differ
+                # only in dropped entries give the same packet wherever those entries sat
+                order = np.argsort(np.where(values != 0.0, index.astype(np.int64), np.iinfo(np.int64).max), axis=-1,
+                                   kind="stable")
+                index = np.take_along_axis(index, order, axis=-1)
+                values = np.take_along_axis(values, order, axis=-1)
         key = index.tobytes() + values.tobytes()
         if self.evaluation:
             key += policy.tobytes() + behavior.tobytes()
@@ -259,6 +266,8 @@ class Learner:
             drop = self.detector.decide()
             if not np.array_equal(drop, self.drop):
                 self.drop = drop
+                self.dropped = np.zeros(len(self.theta), dtype=bool)
+                self.dropped[drop] = True
                 self._repacket()
             counted = self.has_next & (self.packet >= 0)
             old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value

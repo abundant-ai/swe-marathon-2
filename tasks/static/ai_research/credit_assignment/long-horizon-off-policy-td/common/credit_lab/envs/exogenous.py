@@ -97,6 +97,10 @@ def with_exogenous(instance: Instance, num_states: int = 32, active: int = 2, st
     index[..., k:] = (feats.dim + np.arange(A)[None, :, None] * pool + chain_index[:, None, :])[None]
     value[..., k:] = typical
     index = perm[index]
+    # each row lists its entries by index, zero entries last, so a slot's position says nothing
+    order = np.argsort(np.where(value != 0.0, index, dim), axis=-1, kind="stable")
+    index = np.take_along_axis(index, order, axis=-1)
+    value = np.take_along_axis(value, order, axis=-1)
     dead = terminal.reshape(S, E)
     index[dead] = 0
     value[dead] = 0.0
