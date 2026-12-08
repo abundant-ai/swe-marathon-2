@@ -624,3 +624,22 @@ def test_static_archives_are_not_staged(tmp_path):
     (src / "table.bin").write_bytes(b"\x7fEL")  # not the full signature: kept
     verify_core.copy_artifact(str(src), str(dst))
     assert sorted(p.name for p in dst.iterdir()) == ["table.bin"]
+
+
+def test_a_number_beyond_the_written_range_fails_without_expanding_it(tmp_path):
+    from decimal import Decimal
+
+    assert verify_core.is_number(Decimal("-114.670886985483"))
+    assert verify_core.is_number(Decimal("0E-999999999"))
+    assert verify_core.is_number(5e-324) and verify_core.is_number(
+        1.7976931348623157e308
+    )
+    assert not verify_core.is_number(Decimal("1E-1000000000000"))
+    assert not verify_core.is_number(Decimal("1E+401"))
+    assert not verify_core.is_number(Decimal("0." + "1" * 41))
+    # a gradient written with an exponent of -1e12 fails at the schema check, before any exact (rational) arithmetic
+    tiny = GOOD.replace(
+        "json.dump(v, open(sys.argv[2], 'w'))",
+        "open(sys.argv[2], 'w').write(json.dumps(v).replace('0.1,', '0.1000000000000000000000000000000000000001e-1000000000000,'))",
+    )
+    assert run(tmp_path, tiny)["reward"] == 0.0

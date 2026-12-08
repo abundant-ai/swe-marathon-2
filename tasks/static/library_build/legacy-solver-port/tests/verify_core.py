@@ -301,8 +301,30 @@ def kill_solver_processes(wait=60.0):
         time.sleep(0.05)
 
 
+# Every number written must have at most MAX_DIGITS significant digits and a decimal exponent within +-MAX_EXPONENT
+# (zero aside): every binary64 value qualifies, and the exact rational comparison of such a number with a reference stays
+# small (a short token such as 1e-1000000000000 would otherwise need a denominator of a trillion digits).
+MAX_DIGITS = 40
+MAX_EXPONENT = 400
+
+
 def is_number(v):
-    return isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
+    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
+        return False
+    d = (
+        v
+        if isinstance(v, Decimal)
+        else Decimal(repr(v))
+        if isinstance(v, float)
+        else None
+    )
+    if d is None:  # int
+        return abs(v) < 10 ** (MAX_EXPONENT + 1)
+    if not d.is_finite():
+        return False
+    if d.is_zero():
+        return True
+    return len(d.as_tuple().digits) <= MAX_DIGITS and abs(d.adjusted()) <= MAX_EXPONENT
 
 
 def is_int(v):

@@ -284,6 +284,20 @@ def _trans_ml2cl2(metal, donor, r_ml, r_dh, r_mcl=2.30):
     return m
 
 
+def _iodotoluene():
+    """4-iodotoluene (15 atoms): iodobenzene with a methyl group in place of the para hydrogen."""
+    m = M()
+    for k in range(6):
+        a = math.radians(60 * k)
+        m.add("C", [1.40 * math.cos(a), 1.40 * math.sin(a), 0])
+    for k in (1, 2, 4, 5):
+        a = math.radians(60 * k)
+        m.add("H", [2.49 * math.cos(a), 2.49 * math.sin(a), 0])
+    m.add("I", [3.50, 0, 0])
+    m.methyl(3, [-1, 0, 0], 1.51, phase=30)
+    return m
+
+
 # name -> (builder, charge, multiplicity keyword or "", kind)
 S1 = ""
 CASES = {
@@ -317,6 +331,20 @@ CASES = {
     "alcl": (lambda: linear(("Al", 0.0), ("Cl", 2.13)), 0, S1, "sp"),
     "alcl4_minus": (lambda: ax("Al", "Cl", TD, 2.16), -1, S1, "sp"),
     "trimethylaluminium": (alme3, 0, S1, "sp"),
+    # ---- 13 to 15 atoms (v14 audit: the largest scored d-element molecule had 12 atoms; the brief says about 15)
+    "trimethylchlorosilane": (
+        lambda: methylmetal("Si", 3, "Cl", 1.87, 2.07),
+        0,
+        S1,
+        "opt",
+    ),
+    "iodotoluene": (_iodotoluene, 0, S1, "sp"),
+    "trimethylchlorosilane_sp": (
+        lambda: methylmetal("Si", 3, "Cl", 1.87, 2.07),
+        0,
+        S1,
+        "sp",
+    ),
     "alf4_minus": (lambda: ax("Al", "F", TD, 1.72), -1, S1, "opt"),
     "arsine": (lambda: ax("As", "H", TD[:3], 1.52), 0, S1, "sp"),
     "arsenic_trichloride": (lambda: ax("As", "Cl", TD[:3], 2.17), 0, S1, "sp"),
@@ -720,6 +748,9 @@ VISIBLE = {
 # that no molecule appears both as a single point and as an optimization, and to keep the area at a size comparable to the
 # others).
 HIDDEN = {
+    "iodotoluene",
+    "trimethylchlorosilane",
+    "trimethylchlorosilane_sp",
     # single points
     "alcl",
     "alf3",
