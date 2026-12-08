@@ -4267,3 +4267,15 @@ without waiting.
   reading to hold; a prediction option is ported to the reference only if
   it gains at least 0.01 on both settings, and then goes to the hidden
   streams before it replaces anything.
+
+### 2026-12-08 (hundred-and-sixteenth entry)
+
+- Agent trial 117 (deepseek, version 25) is lost: status failed, stage
+  cancelled, "Worker heartbeat stalled for over 15 minutes", seen at
+  11:19 UTC after roughly four hours of agent work. Nothing was scored.
+  This is the third 12-hour run lost to the platform out of three that
+  have ended (112 and 117 heartbeat, 113 sandbox memory).
+- Not resubmitted yet. Trial 118 (codex) is still running; whether a
+  12-hour run can finish on this platform at all is decided by it, and a
+  third deepseek attempt waits for that answer.
+- diag10 still running at 11:19 UTC.
