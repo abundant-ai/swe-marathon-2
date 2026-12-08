@@ -182,6 +182,13 @@ encoder: at the end of the stream it separates the 98 earlier classes at
 about 35%, against about 60% for a network of this size trained on all
 classes together.
 
+On three full streams with class orders other than the example stream's,
+measured as in the previous section, the shipped learner reaches 74.8%
+current and 24.1% earlier. The geometric mean per stream is 0.435, 0.426
+and 0.413, 0.425 on average, against 0.372 for the earlier version: 2.3
+points more on arriving classes and 5.0 more on earlier ones. A stream
+takes about 2,250 learner seconds and the saved file is 87 MiB.
+
 A last batch of six runs tried to collect more at a looser hold, where the
 probe reads up to 0.444 on the encoder:
 

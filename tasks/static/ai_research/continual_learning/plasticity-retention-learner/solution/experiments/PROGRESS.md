@@ -111,3 +111,6 @@
   measured through a network that undoes it (0.397). The same change moves
   the mean up at one hold and down at another, so these are within
   run-to-run variation of the shipped 0.406. Kept the shipped setting.
+- Shipped setting on three full streams with new class orders: 0.425
+  (0.435, 0.426, 0.413; current 74.8%, earlier 24.1%), against 0.372 for
+  the second round. About 2,250 learner seconds per stream.
