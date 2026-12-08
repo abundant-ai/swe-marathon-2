@@ -2183,3 +2183,6 @@ Lean off (`--salt 1`), against the oracle on the same check:
   findings; manifest digest `6407250e486b14c5` (`experiment/oddish/bundle-manifest-v16.sha256`).
   `scripts/oddish/agents-v16.yaml` lists the same four agents. It is prepared but not
   submitted, and waits for the user's approval.
+- While the version 16 submission waits for approval, a second local measurement started: a
+  Fable agent works on the same task (the version 15 and 16 instruction, `credit_lab` and Lean
+  template are identical) in a fresh isolated workspace, with the same brief as the first run.
