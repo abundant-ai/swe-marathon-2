@@ -4024,3 +4024,47 @@ without waiting.
     undone (`pred-h300-t`).
   Whatever the outcome this is the last search batch of the round; the
   validation of the promoted reference does not wait for it.
+
+### 2026-12-08 (hundred-and-eleventh entry)
+
+- diag8 read (`…-diag8-52b11747`, eight runs side by side on the practice
+  stream, finished 04:43 UTC). Mean is sqrt(current × earlier) as before;
+  "probe" is the closed-form linear readout on the run's own encoder.
+
+  | run | hold | change | current | earlier | mean | probe |
+  |---|---:|---|---:|---:|---:|---:|
+  | wide-h300-t (promoted, diag7) | 300 | – | 0.629 | 0.263 | 0.406 | 0.410 |
+  | wide-h100-t (diag7) | 100 | – | 0.635 | 0.262 | 0.408 | 0.420 |
+  | lin-h100 (45 of 50 tasks) | 100 | linear translator | 0.596 | 0.292 | 0.417 | 0.424 |
+  | lin-h30 | 30 | linear translator | 0.627 | 0.278 | 0.417 | 0.444 |
+  | ood-h100-t | 100 | translator also fitted on blends | 0.656 | 0.271 | 0.421 | 0.422 |
+  | ood-h30-t | 30 | translator also fitted on blends | 0.619 | 0.248 | 0.392 | 0.430 |
+  | lin-ood-h30 | 30 | both | 0.602 | 0.271 | 0.404 | 0.433 |
+  | oodhold-h100-t | 100 | hold 1,000 on blends | 0.583 | 0.242 | 0.376 | 0.392 |
+  | oodhold-h30-t | 30 | hold 1,000 on blends | 0.581 | 0.242 | 0.375 | 0.397 |
+  | pred-h300-t | 300 | predictive hold | 0.687 | 0.229 | 0.397 | 0.426 |
+
+  - `lin-h100` stopped after 45 tasks when the trial ran out of time with
+    eight runs sharing the GPU; over the first 45 tasks it reads 0.417
+    against 0.417 for `wide-h100-t` and 0.429 for `ood-h100-t`, so it is
+    level with the translator it replaces.
+  - The two best, `ood-h100-t` (0.421) and `lin-h30` (0.417), are 0.015 and
+    0.011 above the promoted setting. Fitting on blends moves the mean by
+    +0.013 at hold 100, −0.007 at hold 30 and −0.013 with the linear
+    translator at hold 30. A change whose sign depends on the hold weight
+    at this size is run-to-run variation, not an effect. Decision: no
+    variant is promoted, and none goes to the hidden streams.
+  - The firm hold on blends is a clear negative (0.375): it also lowers
+    the probe to 0.39, so the encoder is held too much. The predictive
+    hold learns arriving classes best (0.687) and keeps the least (0.229).
+  - What the batch does establish: with a translator the learner now
+    collects what the probe says its encoder holds (0.421 against 0.422 at
+    hold 100). The family tops out near 0.42 on the practice stream, about
+    0.44 on the hidden streams by the ratio seen for the earlier
+    reference. The goal's 0.45 is not reached; closing the rest needs an
+    encoder that keeps earlier classes apart better, which is a different
+    piece of research and not a setting of this learner.
+  - The search of this round ends here as written in the previous entry:
+    20 full-stream runs in total (12 planned, 8 added).
+- `REPORT.md` and `PROGRESS.md` of the reference record the batch as six
+  rows and one paragraph, with the reason the shipped setting stays.

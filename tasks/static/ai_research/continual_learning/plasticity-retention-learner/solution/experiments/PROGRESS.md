@@ -105,3 +105,9 @@
 - Not helpful: a wider generator, four generated vectors per example, a
   warm-up of 4,800 examples (0.350), a trained output map with a variance
   and covariance loss.
+- A last batch at looser holds: a linear translator (0.417 at hold 30), a
+  translator also fitted on blends of two current images (0.421 at hold
+  100, 0.392 at hold 30), a firm hold on blends only (0.375) and a drift
+  measured through a network that undoes it (0.397). The same change moves
+  the mean up at one hold and down at another, so these are within
+  run-to-run variation of the shipped 0.406. Kept the shipped setting.

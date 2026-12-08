@@ -182,6 +182,25 @@ encoder: at the end of the stream it separates the 98 earlier classes at
 about 35%, against about 60% for a network of this size trained on all
 classes together.
 
+A last batch of six runs tried to collect more at a looser hold, where the
+probe reads up to 0.444 on the encoder:
+
+| Setting | Current | Earlier | Mean | Probe |
+|---|---:|---:|---:|---:|
+| Hold 30, linear translator | 62.7% | 27.8% | 0.417 | 0.444 |
+| Hold 100, translator also fitted on blends of two images | 65.6% | 27.1% | 0.421 | 0.422 |
+| Hold 30, translator also fitted on blends | 61.9% | 24.8% | 0.392 | 0.430 |
+| Hold 30, linear translator also fitted on blends | 60.2% | 27.1% | 0.404 | 0.433 |
+| Hold 30 on current images, hold 1,000 on blends | 58.1% | 24.2% | 0.375 | 0.397 |
+| Hold 300, drift measured through a second network that undoes it | 68.7% | 22.9% | 0.397 | 0.426 |
+
+The two best are 0.011 and 0.015 above the shipped setting. Fitting the
+translator on blends raises the mean by 0.013 at hold 100 and lowers it by
+0.007 and 0.013 at hold 30, so a difference of this size is not separable
+from run-to-run variation with one run per setting, and the shipped setting
+stays. The family tops out near 0.42 on this stream; the probe says about
+0.44 is there to be collected at hold 30.
+
 Things that added half a point or less: a larger generator, more generated
 vectors per example, max-pooled or finer-pooled summaries, batch
 normalization, a fourth block and a warm-up over three tasks. A trained
