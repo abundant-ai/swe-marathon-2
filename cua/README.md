@@ -88,9 +88,28 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
   --width 1280 --height 800 \
   --enable-bash \
   --block-pattern "/app/rebuild::use /cua/bin/run-submission instead" \
+  --judge-bash-output '^/cua/bin/inspect [^;&|<>`$\n]+$' \
   --explorer-model anthropic:claude-sonnet-4-6 \
   --judge-model anthropic:claude-sonnet-4-6
 ```
+
+### File evidence for the judge (`--judge-bash-output`)
+
+The judge grades from screenshots and a harness timeline; a `bash` step normally reaches it as the
+command and its exit code only. When a criterion depends on what an action wrote to disk (an
+exported file, a saved project), mark the commands whose printed output is evidence:
+
+- `--judge-bash-output REGEX` (repeatable, needs `--enable-bash`): a command that matches
+  (`re.search`) is recorded in the timeline with its whole command line and its captured
+  stdout/stderr, and the judge reads both. The Explorer is told which patterns qualify. A command
+  over 2000 characters is never shown this way, since the judge could not read it in full.
+- `--judge-bash-output-chars N`: per-command cap on that output (default `4000`, clipped in the
+  middle so the head and tail survive).
+
+The output is harness-captured, so it is first-hand evidence like a screenshot, not an Explorer
+claim; it is still JSON-escaped and the judge treats it as untrusted data. Keep the pattern narrow:
+anchor it (`^...$`) and exclude shell operators and newlines, as in the example above, so the
+output can only come from the tool you name and not from an `echo` appended to it.
 
 ### Useful flags
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from pathlib import Path
@@ -134,6 +134,7 @@ def format_session_instruction(
     *,
     rubric_description: str = "",
     max_turns: int = 30,
+    judge_output_patterns: Sequence[str] = (),
 ) -> str:
     """Build the explorer user prompt for a session of criteria (without self-verdicts)."""
     lines: list[str] = []
@@ -154,6 +155,13 @@ def format_session_instruction(
             "- Do NOT output PASS/FAIL verdicts; write a brief factual summary of actions performed and UI states observed.",
         ]
     )
+    if judge_output_patterns:
+        shown = ", ".join(f"`{p}`" for p in judge_output_patterns)
+        lines.append(
+            "- The judge reads the printed output of a `bash` command only when the command matches "
+            f"one of these patterns: {shown}. Use such commands for evidence about file contents; "
+            "for any other command the judge sees only the command and its exit code."
+        )
     return "\n".join(lines).strip()
 
 
@@ -253,6 +261,7 @@ class PydanticAiExplorer:
                 events: list[str] | None = None,
                 screenshot_path: Path | None = None,
                 criterion_id: str | None = None,
+                output: str | None = None,
             ) -> None:
                 timeline.append(
                     StepRecord(
@@ -262,6 +271,7 @@ class PydanticAiExplorer:
                         events=list(events or []),
                         screenshot_path=_rel_shot(screenshot_path),
                         criterion_id=criterion_id,
+                        output=output,
                     )
                 )
 
@@ -426,10 +436,18 @@ class PydanticAiExplorer:
                             }
                         )
                     )
+                    # A judge-visible step carries the whole command with its output, so the
+                    # judge can tell which command printed it.
+                    policy = self.bash_policy
+                    judged = not res.refused and policy.judge_sees_output(command)
+                    shown = command if judged else command[:200]
                     _record(
                         "bash",
-                        f"cmd={command[:200]!r} rc={res.return_code}",
+                        f"cmd={shown!r} rc={res.return_code}",
                         events=["refused"] if res.refused else [],
+                        output=res.format_for_judge(policy.judge_output_max_chars)
+                        if judged
+                        else None,
                     )
                     return obs
 
@@ -466,6 +484,9 @@ class PydanticAiExplorer:
                 criteria,
                 rubric_description=rubric_description,
                 max_turns=max_turns,
+                judge_output_patterns=self.bash_policy.judge_output_patterns
+                if self.bash_policy.enabled
+                else (),
             )
 
             hit_turn_limit = False

@@ -20,6 +20,7 @@ _SECRET_ENV_RE = re.compile(
 )
 _SAFE_LABEL_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 _MAX_BASH_OUTPUT_BYTES = 10_000
+_MAX_JUDGED_COMMAND_CHARS = 2_000
 
 
 class SessionDeadError(RuntimeError):
@@ -111,6 +112,18 @@ def crop_zoom(
         return buf.getvalue()
 
 
+def clip_middle(text: str, max_chars: int) -> str:
+    """Bound `text` to about `max_chars`, keeping its head and tail around an omission marker."""
+    if len(text) <= max_chars:
+        return text
+    head = max_chars * 2 // 3
+    tail = max_chars - head
+    omitted = len(text) - head - tail
+    return (
+        f"{text[:head]}\n[... {omitted} chars omitted ...]\n{text[len(text) - tail :]}"
+    )
+
+
 def clean_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return a copy of os.environ with API keys and tokens stripped."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
@@ -129,6 +142,16 @@ class BashPolicy:
     extra_env: dict[str, str] = field(default_factory=dict)
     blocked_patterns: list[tuple[str, str]] = field(default_factory=list)
     validator: Callable[[str, str | None], str | None] | None = None
+    # Commands matching any of these regexes (re.search) have their captured output recorded
+    # in the timeline, so the judge reads what they printed and not only their exit code.
+    judge_output_patterns: list[str] = field(default_factory=list)
+    judge_output_max_chars: int = 4000
+
+    def __post_init__(self) -> None:
+        for pattern in self.judge_output_patterns:
+            re.compile(pattern)
+        if self.judge_output_max_chars < 1:
+            raise ValueError("BashPolicy.judge_output_max_chars must be >= 1")
 
     def check(self, command: str, cwd: str | None = None) -> str | None:
         if not self.enabled:
@@ -139,6 +162,16 @@ class BashPolicy:
         if self.validator is not None:
             return self.validator(command, cwd)
         return None
+
+    def judge_sees_output(self, command: str) -> bool:
+        """True when this command's output is recorded as evidence for the judge.
+
+        The judge must be able to read the whole command next to its output, so a command too
+        long to show in full is never judge-visible.
+        """
+        if len(command) > _MAX_JUDGED_COMMAND_CHARS:
+            return False
+        return any(re.search(p, command) for p in self.judge_output_patterns)
 
 
 @dataclass(slots=True)
@@ -162,6 +195,15 @@ class BashResult:
         if self.truncated:
             parts.append("[output truncated]")
         return "\n".join(parts)
+
+    def format_for_judge(self, max_chars: int) -> str:
+        """What the command printed, bounded to `max_chars`; empty when it printed nothing."""
+        text = self.stdout.rstrip()
+        if self.stderr.strip():
+            text += "\n--- stderr ---\n" + self.stderr.rstrip()
+        if self.truncated:
+            text += "\n[output truncated]"
+        return clip_middle(text.lstrip("\n"), max_chars)
 
 
 async def run_guarded_bash(

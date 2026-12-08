@@ -198,6 +198,8 @@ class StepRecord(BaseModel):
     screenshot_path: str | None = None
     events: list[str] = Field(default_factory=list)
     criterion_id: str | None = None
+    # Captured stdout/stderr of a bash step the task marked as judge-visible (BashPolicy).
+    output: str | None = None
 
 
 class TokenUsage(BaseModel):
