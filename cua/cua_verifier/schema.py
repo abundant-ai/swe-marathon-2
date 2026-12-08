@@ -101,6 +101,10 @@ class Rubric(BaseModel):
     def criteria(self) -> list[Criterion]:
         return [c for session in self.sessions for c in session.criteria]
 
+    @property
+    def negated_ids(self) -> frozenset[str]:
+        return frozenset(c.id for c in self.criteria if c.negate)
+
     @model_validator(mode="after")
     def _validate_unique_ids(self) -> Rubric:
         session_ids = [s.id for s in self.sessions]
@@ -316,7 +320,9 @@ class CuaReport(BaseModel):
         measured = [v for v in self.verdicts if not v.excluded]
         return bool(measured) and all(v.status == "pass" for v in measured)
 
-    def exclude_unmeasured(self, max_weight: float) -> None:
+    def exclude_unmeasured(
+        self, max_weight: float, fail_closed: frozenset[str] = frozenset()
+    ) -> None:
         """Leave criteria the explorer never measured out of the reward.
 
         A criterion whose final verdict is `insufficient_evidence` says nothing about the
@@ -324,12 +330,18 @@ class CuaReport(BaseModel):
         When more than `max_weight` of the rubric weight is unmeasured (or nothing was
         measured), the run has not measured the app: `unmeasured_error` is set and the
         report counts as an infrastructure error.
+
+        Criteria in `fail_closed` (the rubric's negated ones) are never excluded: an
+        unverified undesirable behaviour keeps its score of 0.
         """
         if any(v.status == "error" for v in self.verdicts):
             return
         total = sum(v.weight for v in self.verdicts)
         unmeasured = [
-            v for v in self.verdicts if v.failure_source == "insufficient_evidence"
+            v
+            for v in self.verdicts
+            if v.failure_source == "insufficient_evidence"
+            and v.criterion_id not in fail_closed
         ]
         for v in unmeasured:
             v.excluded = True

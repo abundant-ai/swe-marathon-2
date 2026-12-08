@@ -412,7 +412,7 @@ async def run_cua(
             sessions=all_sessions,
         )
         if cfg.unmeasured == "exclude":
-            report.exclude_unmeasured(cfg.max_unmeasured_weight)
+            report.exclude_unmeasured(cfg.max_unmeasured_weight, rubric.negated_ids)
         return report
 
 

@@ -175,7 +175,7 @@ async def _cmd_rejudge(args: argparse.Namespace) -> int:
         judge_samples=args.judge_samples,
     )
     if args.unmeasured == "exclude":
-        report.exclude_unmeasured(args.max_unmeasured_weight)
+        report.exclude_unmeasured(args.max_unmeasured_weight, rubric.negated_ids)
     if args.out:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)

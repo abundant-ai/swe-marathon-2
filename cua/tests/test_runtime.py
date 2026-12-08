@@ -1651,6 +1651,33 @@ def test_evidence_reruns_and_unmeasured_exclusion(tmp_path: Path) -> None:
     assert not (out / "reward.json").exists()
     assert "unmeasured" in (out / "cua_error.json").read_text()
 
+    # A negated criterion stays fail-closed: unverified, it keeps its 0 and its weight.
+    negated = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                criteria=[
+                    Criterion(id="ok", description="A", weight=4.0),
+                    Criterion(id="never", description="D", negate=True),
+                ],
+            )
+        ]
+    )
+    counts.update(dict.fromkeys(counts, 0))
+    report = asyncio.run(
+        run_cua(
+            AppTarget(kind="desktop", display=":99"),
+            negated,
+            tmp_path / "negated",
+            explorer=StubExplorer(),
+            judge=SequenceJudge(),  # type: ignore[arg-type]
+            policy=Policy(evidence_reruns=1, unmeasured="exclude"),
+        )
+    )
+    assert not any(v.excluded for v in report.verdicts)
+    assert not report.has_infra_error
+    assert report.reward == pytest.approx(4 / 5)
+
     with pytest.raises(ValueError):
         Policy(evidence_reruns=-1)
     with pytest.raises(ValueError):
@@ -1677,6 +1704,8 @@ def test_bash_user_drops_privileges_and_never_falls_back(
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret-value")
     monkeypatch.setenv("VERIFIER_PRIVATE_PATH", "/logs/verifier")
     monkeypatch.setenv("DISPLAY", ":1")
+    for name in ("LANG", "LC_ALL", "TZ"):
+        monkeypatch.delenv(name, raising=False)
 
     argv, env, cwd = session_module.user_command("cuaobs", "id -u")
     assert argv == [
