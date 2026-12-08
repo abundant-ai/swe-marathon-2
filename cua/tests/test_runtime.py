@@ -1484,3 +1484,292 @@ def test_context_file_is_shared_by_every_session(tmp_path: Path) -> None:
     assert load_rubric(rubric_dir, {"model": "x"}).sessions[1].description == ""
     with pytest.raises(ValueError, match="missing from params"):
         load_rubric(rubric_dir, {"model": "x"}, context="{P:unknown}")
+
+
+def test_evidence_reruns_and_unmeasured_exclusion(tmp_path: Path) -> None:
+    # Judge verdicts per criterion, one per explorer session that covers it.
+    sequences: dict[str, list[tuple[str, str]]] = {
+        "ok": [("pass", "none")],
+        "defect": [("fail", "app_defect")],
+        "late": [("fail", "insufficient_evidence"), ("pass", "none")],
+        "never": [("fail", "insufficient_evidence")] * 3,
+    }
+    counts = dict.fromkeys(sequences, 0)
+    explored: list[tuple[str, list[str]]] = []
+
+    class StubExplorer:
+        name = "stub"
+        model = "fake"
+        system_prompt_sha256 = "seq"
+
+        async def explore_session(
+            self,
+            target: AppTarget,
+            session_id: str,
+            criteria: list[Criterion],
+            *,
+            max_turns: int,
+            artifacts_dir: Path,
+            rubric_description: str = "",
+            instruction_override: str | None = None,
+        ) -> SessionEvidence:
+            explored.append((artifacts_dir.name, [c.id for c in criteria]))
+            return SessionEvidence(
+                session_id=session_id,
+                criterion_ids=[c.id for c in criteria],
+                model="fake",
+                artifacts_dir=str(artifacts_dir),
+            )
+
+    class SequenceJudge:
+        model = "seq-judge"
+        system_prompt_sha256 = "j"
+        schema_sha256 = "s"
+        include_explorer_report = False
+
+        async def grade_criterion(
+            self,
+            criterion: Criterion,
+            evidence: SessionEvidence,
+            *,
+            rubric_description: str = "",
+            samples: int = 1,
+        ) -> tuple[CriterionVerdict, str]:
+            status, source = sequences[criterion.id][counts[criterion.id]]
+            counts[criterion.id] += 1
+            return (
+                CriterionVerdict(
+                    criterion_id=criterion.id,
+                    status=status,  # type: ignore[arg-type]
+                    failure_source=source,  # type: ignore[arg-type]
+                    weight=criterion.weight,
+                    reason=f"{status}/{source}",
+                ),
+                "seq-judge",
+            )
+
+    def rubric(never_weight: float) -> Rubric:
+        return Rubric(
+            sessions=[
+                SessionSpec(
+                    id="s1",
+                    criteria=[
+                        Criterion(id="ok", description="A", weight=4.0),
+                        Criterion(id="defect", description="B", weight=4.0),
+                        Criterion(id="late", description="C", weight=1.0),
+                        Criterion(id="never", description="D", weight=never_weight),
+                    ],
+                )
+            ]
+        )
+
+    def run(out: str, policy: Policy, never_weight: float = 1.0) -> Any:
+        counts.update(dict.fromkeys(counts, 0))
+        explored.clear()
+        return asyncio.run(
+            run_cua(
+                AppTarget(kind="desktop", display=":99"),
+                rubric(never_weight),
+                tmp_path / out,
+                explorer=StubExplorer(),
+                judge=SequenceJudge(),  # type: ignore[arg-type]
+                policy=policy,
+            )
+        )
+
+    # Default policy: one session, missing evidence scores as a failure.
+    report = run("plain", Policy())
+    assert explored == [("run_1", ["ok", "defect", "late", "never"])]
+    assert report.reward == pytest.approx(4 / 10)
+
+    # Reruns cover only the unmeasured criteria; a shown defect is never rerun.
+    report = run("reruns", Policy(evidence_reruns=2))
+    assert explored == [
+        ("run_1", ["ok", "defect", "late", "never"]),
+        ("run_1_rerun1", ["late", "never"]),
+        ("run_1_rerun2", ["never"]),
+    ]
+    by_id = {v.criterion_id: v for v in report.verdicts}
+    assert [v.criterion_id for v in report.verdicts] == [
+        "ok",
+        "defect",
+        "late",
+        "never",
+    ]
+    assert (by_id["late"].status, by_id["late"].evidence_reruns) == ("pass", 1)
+    assert (by_id["never"].status, by_id["never"].evidence_reruns) == ("fail", 2)
+    assert by_id["defect"].evidence_reruns == 0
+    assert len(report.sessions) == 3
+    assert not any(v.excluded for v in report.verdicts)
+    assert report.reward == pytest.approx(5 / 10)  # still unmeasured: scored as judged
+
+    # exclude: the criterion that stays unmeasured leaves both sides of the mean.
+    report = run("exclude", Policy(evidence_reruns=2, unmeasured="exclude"))
+    assert [v.criterion_id for v in report.verdicts if v.excluded] == ["never"]
+    assert not report.has_infra_error
+    assert report.reward == pytest.approx(5 / 9)
+    assert write_reward_outputs(report, tmp_path / "exclude_out") == pytest.approx(
+        round(5 / 9, 6)
+    )
+
+    # Offline rejudge reads the rerun's evidence for the criteria it covered.
+    for name, ids in explored:
+        d = tmp_path / "exclude" / "cua_traces" / "s1" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "evidence.json").write_text(
+            SessionEvidence(session_id="s1", criterion_ids=ids).model_dump_json()
+        )
+    seen: dict[str, str] = {}
+
+    class RecordingJudge(SequenceJudge):
+        async def grade_criterion(  # type: ignore[override]
+            self, criterion: Criterion, evidence: SessionEvidence, **_: Any
+        ) -> tuple[CriterionVerdict, str]:
+            seen[criterion.id] = Path(str(evidence.artifacts_dir)).name
+            return (
+                CriterionVerdict(
+                    criterion_id=criterion.id, status="pass", reason="rejudged"
+                ),
+                "seq-judge",
+            )
+
+    asyncio.run(rejudge_run(tmp_path / "exclude", rubric(1.0), RecordingJudge()))  # type: ignore[arg-type]
+    assert seen == {
+        "ok": "run_1",
+        "defect": "run_1",
+        "late": "run_1_rerun1",
+        "never": "run_1_rerun2",
+    }
+
+    # Too much of the rubric unmeasured: not a score, an infrastructure error.
+    report = run("too_many", Policy(evidence_reruns=1, unmeasured="exclude"), 3.0)
+    assert report.has_infra_error
+    assert "unmeasured" in (report.unmeasured_error or "")
+    out = tmp_path / "too_many_out"
+    with pytest.raises(CuaInfraError):
+        write_reward_outputs(report, out)
+    assert not (out / "reward.json").exists()
+    assert "unmeasured" in (out / "cua_error.json").read_text()
+
+    # A negated criterion stays fail-closed: unverified, it keeps its 0 and its weight.
+    negated = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                criteria=[
+                    Criterion(id="ok", description="A", weight=4.0),
+                    Criterion(id="never", description="D", negate=True),
+                ],
+            )
+        ]
+    )
+    counts.update(dict.fromkeys(counts, 0))
+    report = asyncio.run(
+        run_cua(
+            AppTarget(kind="desktop", display=":99"),
+            negated,
+            tmp_path / "negated",
+            explorer=StubExplorer(),
+            judge=SequenceJudge(),  # type: ignore[arg-type]
+            policy=Policy(evidence_reruns=1, unmeasured="exclude"),
+        )
+    )
+    assert not any(v.excluded for v in report.verdicts)
+    assert not report.has_infra_error
+    assert report.reward == pytest.approx(4 / 5)
+
+    with pytest.raises(ValueError):
+        Policy(evidence_reruns=-1)
+    with pytest.raises(ValueError):
+        Policy(max_unmeasured_weight=1.5)
+
+
+def test_bash_user_drops_privileges_and_never_falls_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import pwd as pwd_module
+
+    from cua_verifier import session as session_module
+
+    account = pwd_module.struct_passwd(
+        ("cuaobs", "x", 10002, 10003, "", str(tmp_path), "/usr/sbin/nologin")
+    )
+
+    def getpwnam(name: str) -> Any:
+        if name != "cuaobs":
+            raise KeyError(name)
+        return account
+
+    monkeypatch.setattr(session_module.pwd, "getpwnam", getpwnam)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret-value")
+    monkeypatch.setenv("VERIFIER_PRIVATE_PATH", "/logs/verifier")
+    monkeypatch.setenv("DISPLAY", ":1")
+    for name in ("LANG", "LC_ALL", "TZ"):
+        monkeypatch.delenv(name, raising=False)
+
+    argv, env, cwd = session_module.user_command("cuaobs", "id -u")
+    assert argv == [
+        "setpriv",
+        "--reuid=10002",
+        "--regid=10003",
+        "--clear-groups",
+        "--no-new-privs",
+        "/bin/sh",
+        "-c",
+        "id -u",
+    ]
+    # Built from scratch: nothing of the verifier's environment except display and locale.
+    assert env == {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "USER": "cuaobs",
+        "LOGNAME": "cuaobs",
+        "DISPLAY": ":1",
+    }
+    assert cwd == str(tmp_path)
+
+    assert BashPolicy(enabled=True).user_problem() is None
+    monkeypatch.setattr(session_module.os, "geteuid", lambda: 1000)
+    policy = BashPolicy(enabled=True, user="cuaobs")
+    assert "root" in (policy.user_problem() or "")
+    # A user that cannot be applied is an error, never a command run as the verifier.
+    with pytest.raises(RuntimeError, match="root"):
+        asyncio.run(run_guarded_bash("echo should-not-run", policy))
+
+    monkeypatch.setattr(session_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(session_module.shutil, "which", lambda _: None)
+    assert "setpriv" in (policy.user_problem() or "")
+    monkeypatch.setattr(session_module.shutil, "which", lambda _: "/usr/bin/setpriv")
+    assert policy.user_problem() is None
+    assert "does not exist" in (
+        BashPolicy(enabled=True, user="nobody-here").user_problem() or ""
+    )
+
+    # With everything in place the command is started through setpriv, not a plain shell.
+    started: dict[str, Any] = {}
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"10002\n", b""
+
+    async def fake_exec(*args: str, **kwargs: Any) -> FakeProc:
+        started["argv"], started["env"], started["cwd"] = (
+            list(args),
+            kwargs["env"],
+            kwargs["cwd"],
+        )
+        return FakeProc()
+
+    async def no_shell(*_: Any, **__: Any) -> None:
+        raise AssertionError("ran as the verifier's own user")
+
+    monkeypatch.setattr(session_module.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(session_module.asyncio, "create_subprocess_shell", no_shell)
+    res = asyncio.run(run_guarded_bash("id -u", policy))
+    assert res.stdout == "10002\n"
+    assert started["argv"][:2] == ["setpriv", "--reuid=10002"]
+    assert "ANTHROPIC_API_KEY" not in started["env"]
+    assert "VERIFIER_PRIVATE_PATH" not in started["env"]
+    assert started["cwd"] == str(tmp_path)

@@ -90,6 +90,12 @@ class Policy:
 
     - `samples`: number of full rollouts per session (with early stop once a majority is reached).
     - `judge_samples`: number of judge calls per criterion on each rollout (cheap judge-only voting).
+    - `evidence_reruns`: extra explorer sessions for criteria judged `insufficient_evidence`
+      (the explorer did not show the state; nothing is known about the app). Each rerun covers
+      only those criteria and its verdicts replace the earlier ones.
+    - `unmeasured`: what a criterion still `insufficient_evidence` after the reruns does to the
+      reward: `fail` scores it as judged; `exclude` leaves it out of the weighted mean, and more
+      than `max_unmeasured_weight` of the rubric weight left out is an infrastructure error.
     """
 
     samples: int = 1
@@ -97,12 +103,19 @@ class Policy:
     timeout_s: float = 900.0
     on_turn_limit: Literal["error", "judge"] = "judge"
     retry: RetryPolicy = field(default_factory=RetryPolicy)
+    evidence_reruns: int = 0
+    unmeasured: Literal["fail", "exclude"] = "fail"
+    max_unmeasured_weight: float = 0.15
 
     def __post_init__(self) -> None:
         if self.samples < 1:
             raise ValueError("Policy.samples must be >= 1")
         if self.judge_samples < 1:
             raise ValueError("Policy.judge_samples must be >= 1")
+        if self.evidence_reruns < 0:
+            raise ValueError("Policy.evidence_reruns must be >= 0")
+        if not 0.0 <= self.max_unmeasured_weight <= 1.0:
+            raise ValueError("Policy.max_unmeasured_weight must be between 0 and 1")
 
 
 def _archive_failed_dir(target_dir: Path, attempt: int) -> None:
@@ -216,6 +229,67 @@ async def _run_explorer_session_once(
     return evidence, verdicts, judge_resolved
 
 
+async def _run_explorer_session(
+    target: AppTarget,
+    explorer: CuaExplorer,
+    judge: MultimodalJudge,
+    session_id: str,
+    criteria: list[Criterion],
+    max_turns: int,
+    rubric_description: str,
+    session_dir: Path,
+    policy: Policy,
+) -> tuple[list[SessionEvidence], list[CriterionVerdict], str | None]:
+    """One rollout of a session, then reruns for criteria the explorer left unmeasured.
+
+    A rerun is a new explorer session (after a reset) over only the criteria whose verdict
+    is `insufficient_evidence`; its verdicts replace theirs. A verdict that shows an app
+    defect is never rerun.
+    """
+    ev, verdicts, judge_resolved = await _run_explorer_session_once(
+        target,
+        explorer,
+        judge,
+        session_id,
+        criteria,
+        max_turns,
+        rubric_description,
+        session_dir,
+        policy,
+    )
+    evidences = [ev] if ev is not None else []
+    for rerun in range(1, policy.evidence_reruns + 1):
+        if any(v.status == "error" for v in verdicts):
+            break
+        redo_ids = {
+            v.criterion_id
+            for v in verdicts
+            if v.failure_source == "insufficient_evidence"
+        }
+        if not redo_ids:
+            break
+        ev, again, j_res = await _run_explorer_session_once(
+            target,
+            explorer,
+            judge,
+            session_id,
+            [c for c in criteria if c.id in redo_ids],
+            max_turns,
+            rubric_description,
+            session_dir.with_name(f"{session_dir.name}_rerun{rerun}"),
+            policy,
+        )
+        if ev is not None:
+            evidences.append(ev)
+        judge_resolved = j_res or judge_resolved
+        replaced = {
+            v.criterion_id: v.model_copy(update={"evidence_reruns": rerun})
+            for v in again
+        }
+        verdicts = [replaced.get(v.criterion_id, v) for v in verdicts]
+    return evidences, verdicts, judge_resolved
+
+
 def _optional_logfire_span(trace_name: str | None) -> Any:
     if not trace_name:
         return nullcontext()
@@ -257,7 +331,7 @@ async def run_cua(
         for session in rubric.sessions:
             s_root = traces_dir / session.id
             if cfg.samples == 1:
-                ev, verdicts, j_res = await _run_explorer_session_once(
+                evs, verdicts, j_res = await _run_explorer_session(
                     target,
                     explorer,
                     judge,
@@ -268,7 +342,7 @@ async def run_cua(
                     s_root / "run_1",
                     cfg,
                 )
-                if ev is not None:
+                for ev in evs:
                     all_sessions.append(ev)
                     explorer_resolved = ev.model_resolved or explorer_resolved
                 judge_resolved = j_res or judge_resolved
@@ -280,7 +354,7 @@ async def run_cua(
             }
             hard_error: list[CriterionVerdict] | None = None
             for run_idx in range(1, cfg.samples + 1):
-                ev, verdicts, j_res = await _run_explorer_session_once(
+                evs, verdicts, j_res = await _run_explorer_session(
                     target,
                     explorer,
                     judge,
@@ -291,7 +365,7 @@ async def run_cua(
                     s_root / f"run_{run_idx}",
                     cfg,
                 )
-                if ev is not None:
+                for ev in evs:
                     all_sessions.append(ev)
                     explorer_resolved = ev.model_resolved or explorer_resolved
                 judge_resolved = j_res or judge_resolved
@@ -315,7 +389,7 @@ async def run_cua(
                 for c in session.criteria:
                     all_verdicts.append(aggregate_verdicts(per_criterion_votes[c.id]))
 
-        return CuaReport(
+        report = CuaReport(
             backend=explorer.name,
             explorer_model=explorer.model,
             explorer_model_resolved=explorer_resolved,
@@ -329,11 +403,17 @@ async def run_cua(
                 "include_explorer_report": str(judge.include_explorer_report).lower(),
                 "samples": str(cfg.samples),
                 "judge_samples": str(cfg.judge_samples),
+                "evidence_reruns": str(cfg.evidence_reruns),
+                "unmeasured": cfg.unmeasured,
+                "max_unmeasured_weight": str(cfg.max_unmeasured_weight),
             },
             params=params or {},
             verdicts=all_verdicts,
             sessions=all_sessions,
         )
+        if cfg.unmeasured == "exclude":
+            report.exclude_unmeasured(cfg.max_unmeasured_weight, rubric.negated_ids)
+        return report
 
 
 def write_reward_outputs(
@@ -361,6 +441,8 @@ def write_reward_outputs(
             for v in report.verdicts
             if v.status == "error"
         ]
+        if report.unmeasured_error is not None:
+            errors.append({"criterion_id": None, "reason": report.unmeasured_error})
         (verifier_dir / "cua_error.json").write_text(
             json.dumps({"error": "cua_infra_error", "details": errors}, indent=2)
             + "\n",

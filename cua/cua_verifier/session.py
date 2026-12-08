@@ -6,7 +6,9 @@ import asyncio
 import io
 import json
 import os
+import pwd
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +23,8 @@ _SECRET_ENV_RE = re.compile(
 _SAFE_LABEL_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 _MAX_BASH_OUTPUT_BYTES = 10_000
 _MAX_JUDGED_COMMAND_CHARS = 2_000
+_USER_ENV_PASSTHROUGH = ("DISPLAY", "LANG", "LC_ALL", "TZ")
+_USER_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
 class SessionDeadError(RuntimeError):
@@ -146,12 +150,27 @@ class BashPolicy:
     # in the timeline, so the judge reads what they printed and not only their exit code.
     judge_output_patterns: list[str] = field(default_factory=list)
     judge_output_max_chars: int = 4000
+    user: str | None = None
 
     def __post_init__(self) -> None:
         for pattern in self.judge_output_patterns:
             re.compile(pattern)
         if self.judge_output_max_chars < 1:
             raise ValueError("BashPolicy.judge_output_max_chars must be >= 1")
+
+    def user_problem(self) -> str | None:
+        """Why commands cannot run as `user` here, or None when they can (or no user is set)."""
+        if self.user is None:
+            return None
+        if os.geteuid() != 0:
+            return "bash user needs the verifier to run as root"
+        if shutil.which("setpriv") is None:
+            return "bash user needs setpriv (util-linux)"
+        try:
+            pwd.getpwnam(self.user)
+        except KeyError:
+            return f"bash user {self.user!r} does not exist"
+        return None
 
     def check(self, command: str, cwd: str | None = None) -> str | None:
         if not self.enabled:
@@ -206,6 +225,35 @@ class BashResult:
         return clip_middle(text.lstrip("\n"), max_chars)
 
 
+def user_command(user: str, command: str) -> tuple[list[str], dict[str, str], str]:
+    """argv, environment and working directory that run `command` as `user`.
+
+    The command gets the account's own uid and gid, no supplementary groups, no way to
+    regain privileges (no-new-privs), and an environment built from scratch: none of the
+    verifier's variables except the display and locale.
+    """
+    account = pwd.getpwnam(user)
+    argv = [
+        "setpriv",
+        f"--reuid={account.pw_uid}",
+        f"--regid={account.pw_gid}",
+        "--clear-groups",
+        "--no-new-privs",
+        "/bin/sh",
+        "-c",
+        command,
+    ]
+    env = {
+        "PATH": _USER_PATH,
+        "HOME": account.pw_dir,
+        "USER": account.pw_name,
+        "LOGNAME": account.pw_name,
+    }
+    env.update({k: os.environ[k] for k in _USER_ENV_PASSTHROUGH if k in os.environ})
+    cwd = account.pw_dir if Path(account.pw_dir).is_dir() else "/"
+    return argv, env, cwd
+
+
 async def run_guarded_bash(
     command: str,
     policy: BashPolicy,
@@ -219,13 +267,26 @@ async def run_guarded_bash(
     if refusal is not None:
         return BashResult(stdout="", stderr=refusal, return_code=126, refused=True)
 
-    proc = await asyncio.create_subprocess_shell(
-        command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=effective_cwd,
-        env=clean_subprocess_env(policy.extra_env),
-    )
+    if policy.user is not None:
+        problem = policy.user_problem()
+        if problem is not None:
+            raise RuntimeError(problem)
+        argv, env, home = user_command(policy.user, command)
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=effective_cwd or home,
+            env={**env, **policy.extra_env},
+        )
+    else:
+        proc = await asyncio.create_subprocess_shell(
+            command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=effective_cwd,
+            env=clean_subprocess_env(policy.extra_env),
+        )
     limit = timeout_s if timeout_s is not None else policy.default_timeout_s
     try:
         raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=limit)

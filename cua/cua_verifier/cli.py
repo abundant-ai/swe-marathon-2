@@ -79,6 +79,9 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         judge_samples=args.judge_samples,
         timeout_s=args.timeout_s,
         on_turn_limit=args.on_turn_limit,
+        evidence_reruns=args.evidence_reruns,
+        unmeasured=args.unmeasured,
+        max_unmeasured_weight=args.max_unmeasured_weight,
         retry=RetryPolicy(
             infra_retries=args.infra_retries,
             rate_limit_backoff_s=args.rate_limit_backoff_s,
@@ -91,7 +94,12 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         blocked_patterns=_parse_blocked_patterns(args.block_pattern or []),
         judge_output_patterns=list(args.judge_bash_output or []),
         judge_output_max_chars=args.judge_bash_output_chars,
+        user=args.bash_user,
     )
+    problem = bash_policy.user_problem() if args.enable_bash else None
+    if problem is not None:
+        print(f"CUA infrastructure error: {problem}", file=sys.stderr)
+        return 2
     explorer = PydanticAiExplorer(
         args.explorer_model,
         bash_policy=bash_policy,
@@ -136,6 +144,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                         "status": v.status,
                         "score": v.score,
                         "failure_source": v.failure_source,
+                        "excluded": v.excluded,
                         "agreement": v.agreement,
                         "reason": v.reason,
                     }
@@ -165,6 +174,8 @@ async def _cmd_rejudge(args: argparse.Namespace) -> int:
         params=params,
         judge_samples=args.judge_samples,
     )
+    if args.unmeasured == "exclude":
+        report.exclude_unmeasured(args.max_unmeasured_weight, rubric.negated_ids)
     if args.out:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -181,6 +192,7 @@ async def _cmd_rejudge(args: argparse.Namespace) -> int:
                         "status": v.status,
                         "score": v.score,
                         "failure_source": v.failure_source,
+                        "excluded": v.excluded,
                         "agreement": v.agreement,
                         "reason": v.reason,
                     }
@@ -191,6 +203,21 @@ async def _cmd_rejudge(args: argparse.Namespace) -> int:
         )
     )
     return 2 if report.has_infra_error else 0
+
+
+def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> None:
+    p.add_argument(
+        "--unmeasured",
+        choices=["fail", "exclude"],
+        default=default_policy.unmeasured,
+        help="Criteria still insufficient_evidence: score as judged, or leave out of the reward",
+    )
+    p.add_argument(
+        "--max-unmeasured-weight",
+        type=float,
+        default=default_policy.max_unmeasured_weight,
+        help="With --unmeasured exclude: larger unmeasured share of rubric weight is an infra error",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -271,7 +298,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--max-judge-shots", type=int, default=16)
     run_p.add_argument("--include-explorer-report", action="store_true")
+    run_p.add_argument(
+        "--evidence-reruns",
+        type=int,
+        default=default_policy.evidence_reruns,
+        help="Extra explorer sessions for criteria judged insufficient_evidence",
+    )
+    _add_unmeasured_args(run_p, default_policy)
     run_p.add_argument("--enable-bash", action="store_true")
+    run_p.add_argument(
+        "--bash-user",
+        help="Account the bash tool runs as (verifier must be root; needs setpriv)",
+    )
     run_p.add_argument(
         "--block-pattern",
         action="append",
@@ -338,6 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rej_p.add_argument("--max-judge-shots", type=int, default=16)
     rej_p.add_argument("--include-explorer-report", action="store_true")
+    _add_unmeasured_args(rej_p, default_policy)
     rej_p.add_argument("--out", help="Optional output path for rejudged CuaReport JSON")
 
     return parser
