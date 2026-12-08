@@ -4131,3 +4131,8 @@ without waiting.
   finish (they ran on version 24, whose brief and rules are the same) and
   measure their packages again on version 25, so they count toward the four
   runs of the difficulty criterion; update the results page.
+- Results page updated and published (version `1796708662-c9c0`): header
+  and timeline now end at version 25; three new cards (where the version 23
+  reference lost its score, the version 25 reference, the fairer
+  measurement); the new reference is a row of the runs table. The 12-hour
+  agent rows are added when trials 112 and 113 finish.
