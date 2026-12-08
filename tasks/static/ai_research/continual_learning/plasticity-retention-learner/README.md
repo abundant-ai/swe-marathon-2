@@ -4248,3 +4248,22 @@ without waiting.
   by sixteen runs inside one noise band.
 - Agent trials 117 (deepseek) and 118 (codex) left the queue and are
   running at 09:50 UTC; the 12-hour limit puts their end near 22:00 UTC.
+
+### 2026-12-08 (hundred-and-fifteenth entry)
+
+- One lead from diag9 followed up: earlier-task errors are a choice of the
+  wrong task, and a fifth to a third of them go to the two newest classes.
+  Both can be attacked at prediction without touching training, so a
+  comparison at one seed is paired and free of training noise.
+- Two prediction options added to the experiment code: `newest_offset`
+  (a constant subtracted from the cosine scores of the two newest classes)
+  and `views` (scores averaged over the image and four copies shifted by
+  two pixels, each with its mirror image). CPU check passed.
+- diag10 submitted at 10:05 UTC (`…-diag10-a1917dc1`, eight runs): on the
+  ood-h100-t setting a control, offsets 0.02 / 0.05 / 0.10, four views,
+  and four views with offset 0.05; on the shipped setting (hold 300),
+  offset 0.05 with and without four views.
+- Rule: the control must reproduce 0.421 within 0.005 for the paired
+  reading to hold; a prediction option is ported to the reference only if
+  it gains at least 0.01 on both settings, and then goes to the hidden
+  streams before it replaces anything.
