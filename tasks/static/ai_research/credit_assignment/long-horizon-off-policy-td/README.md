@@ -2186,3 +2186,34 @@ Lean off (`--salt 1`), against the oracle on the same check:
 - While the version 16 submission waits for approval, a second local measurement started: a
   Fable agent works on the same task (the version 15 and 16 instruction, `credit_lab` and Lean
   template are identical) in a fresh isolated workspace, with the same brief as the first run.
+
+### 2026-12-08 — second local measurement: a Fable agent finished in 2.5 hours
+
+The Fable agent ran from 09:54:56 to 12:28:36 UTC, **2 h 34 min, 131 tool calls**, and stopped
+on its own. Its learner was graded the same way as the first run (full private case set, quick
+mode, judges and Lean off, `--salt 1`):
+
+| | Fable run | First run (7 h) | v16 oracle |
+| --- | --- | --- | --- |
+| Reward (no judges) | 0.550, passed | 0.546, not passed | 0.568, passed |
+| Contract | passed, 0.35 s per batch, 39 tests | passed, 0.17 s | passed, 0.39 s |
+| Stability | 8/8 | 8/8 | 8/8 |
+| Tabular credit | 0.699 (3/5 converged) | 0.587 | 0.579 |
+| Accuracy credit | 0.730 (27/27 better than the best reference) | 0.789 | 0.810 (26/27) |
+| Control credit | 0.961 | 0.804, failed | 0.960 |
+
+- Approach: again a model over observation signatures (feature rows plus policy rows), split by
+  history only where a test at p ≤ 1e-6 says the signature does not predict what follows, then an
+  exact solve and a weighted least-squares readout. It added two things the oracle lacks: a
+  spike-and-slab empirical-Bayes reward estimate (its largest ablation effect) and, in control,
+  the posterior-mode reward, which makes null rewards exactly equal.
+- Where it falls short: accuracy on aliased umbrella cases (credit 0.11–0.25 on four of them),
+  sparse-random tabular (0.025) and control-08 (0.569). Its paper's Theorem 2 claims a projection
+  bound with C = 1, which needs checking. Its Lean file has no `sorry` but was never compiled.
+- Reading: the automated components do not separate a 2.5-hour run from the oracle. Both local
+  runs land 0.02 below it, and each beats it on some component. What remains for the judged parts
+  (theory 0.25, report 0.1) and Lean is untested locally. This weakens the case that the task
+  needs the full six hours. The two runs spent their time very differently (7 h against 2.5 h)
+  and scored about the same, so the extra hours of the first run bought little measured reward.
+  Oddish trials with GPT-6.2 Sol and DeepSeek, which include the judges, are still the deciding
+  evidence.
