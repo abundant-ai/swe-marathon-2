@@ -4136,3 +4136,22 @@ without waiting.
   reference lost its score, the version 25 reference, the fairer
   measurement); the new reference is a row of the runs table. The 12-hour
   agent rows are added when trials 112 and 113 finish.
+
+### 2026-12-08 (hundred-and-twelfth entry)
+
+- Trial 113 (deepseek, 12 hours, version 24) ended at 06:35 UTC with a
+  recorded reward of 0.0 and no learner measured. The agent worked 9 h 30
+  min (21:00 to 06:30 UTC); then the sandbox stopped (exit code 137,
+  reported as likely out of memory at the 64 GiB requested), the service
+  could not reach it (`ConnectionError`, `Errno 111`), and none of the
+  three output folders was collected. The measurement ran 10 seconds and
+  found no package. This is a lost run, not a result; whether the agent's
+  own processes used up the memory cannot be told from what came back.
+- Decision: the run is repeated on version 25, same agent and limit
+  (trial 117, queued 06:53 UTC). It counts toward the four 12-hour runs of
+  the difficulty criterion; trial 113 does not.
+- Trial 112 (codex) was still in its agent phase at 06:50 UTC, 9 h 50 min
+  in. Trial 115 (second measurement of the reference) is running.
+- Results page updated on the author's request (version
+  `1796712682-84c3`, then once more with trial 117): rows for trials 112,
+  113, 115 and 117 with their state as of 06:55 UTC.
