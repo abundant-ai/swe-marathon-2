@@ -10,7 +10,7 @@ Times are CPU time on one core of the development container unless stated otherw
 | 2. Tabular consistency | Done | Theorems 1 and 2; exact credit after one visit per pair on deterministic games (`test_credit.py`) |
 | 3. Stability with many agents and per-agent behaviors | Done for stability; sample cost grows with visited joint actions | No ratios, so no divergence mechanism; Section 4 of the paper |
 | 4. Aliasing, partial observability, noise | Partial | Feature rows are merged states; error measured but no generalization beyond the additive fallback |
-| 5. Policy gradient and control | Done | Theorem 4; model-based value iteration plus NPG |
+| 5. Policy gradient and control | Done for the theory; control partly | Theorem 4; model-based value iteration plus NPG. Optimal on three of six control cases, behind the best reference on grid (9.34 against 9.80) and random (29.5 against 30.7) |
 | 6. SMAX | Not attempted | |
 
 ## Log
@@ -41,11 +41,24 @@ Times are CPU time on one core of the development container unless stated otherw
   decomposing the joint greedy action per agent loses on grid and random games with aliasing. Added
   ten NPG steps on per-agent softmax tables and keep the best by model return.
 
+### Final comparison
+
+- `experiments/compare.py` (20,000 steps, three seeds, eight public instances, 432 runs, 5 min 40 s):
+  lowest Shapley error on six of eight instances; behind difference rewards on coalition-null-older
+  and partial-tiger. Tables in `report/paper.md`.
+- Ablations: removing the additive reward prior hurts only relay-long (0.21 → 0.34). The additive
+  fallback is neutral at 20,000 steps and worse than the state mean on five of eight instances at
+  2,000 steps.
+
 ### Negative results
 
 - climb (5 agents, 3 actions, episodic delivery, high penalty): credit error above that of predicting
   zero. The penalty structure is not additive and most probe joint actions are unseen.
-- The fully aliased grid level: gradient fidelity error 1.9, worse than the references.
+- The fully aliased grid level: gradient fidelity error 1.9, worse than the best reference
+  (1.8); both are worse than a zero gradient.
+- coalition-null-older (public): difference rewards reach a Shapley error of 6 × 10⁻⁷, we reach
+  0.15, and our counterfactual error is 0.78. Untested hypothesis: per-pair corrections fit reward
+  noise for the null agent.
 - relay with delayed delivery: value errors stay near 0.24 because the tail rewards are not
   identifiable (assumption A3 fails). Credit is unaffected.
 

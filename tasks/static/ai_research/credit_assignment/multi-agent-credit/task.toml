@@ -9,6 +9,26 @@ authors = [{ name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com" }]
 [metadata]
 reward_type = "continuous"
 
+[metadata.task_rating]
+schema_version = 1
+status = "unassessed"
+scale_max = 5
+stage = "implementation"
+
+[metadata.task_rating.scores]
+novelty = "unassessed"
+verifiability = "unassessed"
+realism = "unassessed"
+difficulty = "unassessed"
+initial_feasibility = "unassessed"
+
+[metadata.task_rating.confidence]
+novelty = "unassessed"
+verifiability = "unassessed"
+realism = "unassessed"
+difficulty = "unassessed"
+initial_feasibility = "unassessed"
+
 [agent]
 timeout_sec = 43200
 network_mode = "no-network"

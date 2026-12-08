@@ -78,7 +78,8 @@ def run_verifier(app: Path, out: Path, only: str = "") -> dict:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("app,low,high", [(FIXTURES / "nop", 0.0, 0.02), (ORACLE, 0.45, 0.65)])
+# Measured 2026-12-07 on one core without judges: nop 0.0000, oracle 0.4526 (ceiling 0.65).
+@pytest.mark.parametrize("app,low,high", [(FIXTURES / "nop", 0.0, 0.02), (ORACLE, 0.42, 0.49)])
 def test_full_run(app, low, high, tmp_path):
     tmp_path.chmod(0o711)
     metrics = run_verifier(app, tmp_path)

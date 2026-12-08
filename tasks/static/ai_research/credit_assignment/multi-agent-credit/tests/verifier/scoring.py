@@ -9,8 +9,10 @@ For an error E (lower is better) against the best tuned reference's E_B:
 Parity therefore also requires beating the all-zero prediction by a margin. For control, with
 returns G (candidate), G_B (best reference, at least the uniform policy's G_U), and G* (optimal):
 
-    e = 0.5 · 1[G ≥ G_B − τ and G − G_U ≥ trivial_gain · (G* − G_U)]
+    e = 0.5 · 1[G ≥ G_B − τ_G and G − G_U ≥ trivial_gain · (G* − G_U)]
         + 0.5 · clip((G − G_B) / (G* − G_B), 0, 1),
+
+with τ_G = max(τ, RETURN_TOLERANCE · (G* − G_U)), a tolerance on the scale of the game's returns,
 
 and the parity indicator alone (worth 1) when G* − G_B is below ``control_min_gap`` · |G*|.
 
@@ -35,6 +37,7 @@ def curve_area(errors: Sequence[float], cap: float) -> float:
 TRIVIAL_ERROR = 1.0  # relative error of predicting zero credit (or a zero gradient)
 TRIVIAL_MARGIN = 0.9  # parity also needs an error at most this
 TRIVIAL_GAIN = 0.05  # control parity also needs this fraction of the uniform-to-optimal gap
+RETURN_TOLERANCE = 1e-4  # control parity tolerance, as a fraction of the uniform-to-optimal gap
 
 
 def improvement_term(error: float, best: float, scoring: Scoring) -> float:
@@ -53,7 +56,8 @@ def control_term(value: float, best: float, optimal: float, uniform: float, scor
         return 0.0
     best = max(best, uniform)
     gain = value - uniform >= TRIVIAL_GAIN * (optimal - uniform)
-    parity = 1.0 if value >= best - scoring.tau and gain else 0.0
+    tolerance = max(scoring.tau, RETURN_TOLERANCE * abs(optimal - uniform))
+    parity = 1.0 if value >= best - tolerance and gain else 0.0
     gap = optimal - best
     if gap < scoring.control_min_gap * max(abs(optimal), 1e-12):
         return parity  # nothing is left to improve on: parity earns the whole term

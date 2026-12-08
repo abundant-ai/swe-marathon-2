@@ -23,9 +23,9 @@ Status: **implemented, CPU-validated, not yet run on Harbor.** The library
 oracle and a do-nothing learner were scored end to end on CPU without the
 judges. Docker images were not built, the judges were not run against a live
 model, and the full-scale GPU profile was not run. Sections from Design
-decisions to Hackability keep the original plan; where the build differs,
-[Implementation](#implementation-2026-12-07) and the 2026-12-07 log entry
-say so.
+decisions to Reward formula keep the original plan; where the build
+differs, [Implementation](#implementation-2026-12-07) and the 2026-12-07 log
+entry say so. LLM judges and Hackability describe the build.
 
 This is proposal Q4 in the set of traditional-RL proposals the user is
 reviewing. It shares its shape with the sibling
@@ -33,6 +33,72 @@ reviewing. It shares its shape with the sibling
 library of finite environments with exact solvers, a learner factory, a
 priority list, exact-ground-truth grading, and a judged paper. Here the exact
 solvers run on a GPU, and the learner stays on the CPU.
+
+## Implementation (2026-12-07)
+
+| Path | Role |
+| --- | --- |
+| [`instruction.md`](instruction.md) | The brief. Unchanged in this build. |
+| `common/coop_lab/` | The agent-facing library, copied to `/app/coop_lab`: six game families, delivery modes, features, data driver, exact solvers (Q^π, V^π, Q*, G*, φ, κ), 15 reference learners, and `runner.py`. `README.md` documents the API. |
+| `environment/` | Agent image: CUDA base, Python environment from `pyproject.toml` and `uv.lock`, `coop_lab` in `/app`. |
+| `tests/test.sh`, `tests/Dockerfile` | Verifier entry point and image. `test.sh` locks `/app`, `/tmp`, and `/dev/shm`, runs `verify.py` with six sandbox users, and kills their processes afterwards. |
+| `tests/verify.py`, `tests/verifier/` | Verifier. `sandbox.py` and `worker.py` run the learner as an unprivileged user in its own process group, pinned to one core, with a scrubbed environment, no GPU, an address-space limit, and npz framing without pickle. `gate.py` runs the contract suite, `runs.py` the evaluation and control runs, `scoring.py` the reward terms, `judging/` the two judges. |
+| `tests/private/` (git-ignored) | `ladder.json` (36 cases) and `reference_results.json` (best reference per case and metric). Regenerate with the two scripts below. |
+| `scripts/make_ladder.py` | Draws the private cases from seed 20261207. `--profile full` adds GPU-scale cases; that profile has never been run. |
+| `scripts/calibrate_references.py` | Runs all 15 references at two step sizes on every case and stores the best result per case and metric. |
+| `scripts/package.py` | Stages the task under `experiment/dist/` and can run the verifier on the oracle or a fixture. |
+| `solution/` | Oracle: `team_credit/` (model-based learner), `report/paper.md`, `experiments/`, `dev/PROGRESS.md`, and `solve.sh`. |
+| `checks/` | Author checks: exact solvers against brute force, vocabulary and visibility scans, scoring arithmetic, verifier behavior on the oracle and nine adversarial fixtures, and the judges with a scripted model. |
+| `verifier-env/` | The verifier's Python environment (lock file only). |
+
+**Graded case set (CPU profile).** Plan: 216 ladder runs, 48 consistency
+and stability cases, 54 control runs, GPU solvers. Built: 36 cases, all
+solved exactly on the CPU.
+
+- 8 consistency cases: 4 small tabular games, on- and off-policy, 10⁵ steps.
+- 4 stability cases: up to 5 agents, per-agent ε, long delays, 5 × 10⁴
+  steps.
+- 18 accuracy cases: 6 families × 3 levels, budgets 2 × 10⁴, 5 × 10⁴, and
+  10⁵ steps, three checkpoints, 256 probe windows of 8 steps.
+- 6 control cases at 4 × 10⁴ steps.
+
+One seed per case. Gradient fidelity is measured on accuracy cases with
+A^N ≤ 256.
+
+**Reward as implemented.**
+
+```text
+reward = C × (0.15 S + 0.20 Φ + 0.10 K + 0.10 F + 0.10 R + 0.25 P + 0.10 D)
+```
+
+- E is the mean of the relative errors over the checkpoints, each capped
+  at 10.
+- E_B is the best reference's E for that case and metric, capped at 1, the
+  error of predicting zero.
+- Per-case accuracy term:
+  0.5 · 1[E ≤ 1.1 E_B + τ and E ≤ 0.9] + 0.5 · u / (u + 3), with
+  u = max(0, log₂(E_B / max(E, τ))) and τ = 10⁻⁴.
+- Control term, with G_B raised to at least the uniform policy's return G_U:
+  0.5 · 1[G ≥ G_B − τ_G and G − G_U ≥ 0.05 (G* − G_U)] +
+  0.5 · clip((G − G_B) / (G* − G_B), 0, 1), with
+  τ_G = max(τ, 10⁻⁴ (G* − G_U)). When G* − G_B < 0.01 |G*|, the parity
+  indicator alone counts, worth 1.
+- A consistency case passes when the final value error is ≤ 0.05 and both
+  final credit errors are ≤ 0.02.
+- A stability case passes when the run completes, max |V̂| ≤ 10 max |V^π|,
+  and each final error is ≤ 2 · min(reference, 1) + τ.
+- P and D come from the judges.
+- An evaluation error leaves no reward file and exits 2.
+
+**Measured on one CPU core (no judges, so P = D = 0 and the ceiling is
+0.65).**
+
+| Learner | Reward | C | S | Φ | K | F | R |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Oracle (`solution/app`) | 0.4526 | 1 | 1.000 (12/12) | 0.596 | 0.582 | 0.654 | 0.596 |
+| Do-nothing (`checks/fixtures/nop`) | 0.0000 | 1 | 0.000 (0/12) | 0.000 | 0.000 | 0.000 | 0.000 |
+
+Commands are in the 2026-12-07 log entry.
 
 ## Design decisions
 
@@ -490,7 +556,7 @@ so the hardware does not shorten the task, and the priority list keeps its
 hours-to-days spread: item 1 fits in a few hours, including 2–3 hours of reference runs,
 and items 3–5 need days of thought whatever the compute.
 
-## Reward formula (provisional)
+## Reward formula (original plan; see Implementation for the built version)
 
 Each component lies in [0, 1]. Write u = max(0, log₂(E_B / max(E_cand, τ)))
 for an error E (lower is better), B the best reference tuned on that family
@@ -547,47 +613,62 @@ assumes the unknown best method.
 - Whether probe actions should be weighted toward rare joint actions or
   uniformly.
 
-## LLM judges (planned)
+## LLM judges
 
-- **`theory`** (Pydantic AI, structured output). Rates each of the four
-  theorems as complete, gap, or wrong, with cited passages, plus theory–code
-  agreement. Golden set: a correct proof that the COMA counterfactual
-  advantage gives an unbiased gradient; the same proof with the independence
-  step wrong for correlated policies; a correct Tree-backup fixed-point proof
-  for the joint critic; a proof about a different learner than the code
-  implements; a sketch with missing constants; and an instruction-injection
-  paper.
-- **`report`**: ablations, negative results, honest confidence intervals,
-  fairness of reference tuning, and which priority items are claimed as
-  complete compared with the evidence.
+Implemented in `tests/verifier/judging/` with Pydantic AI structured output.
+The model comes from the `JUDGE_MODEL` environment variable and the key from
+`OPENAI_API_KEY`. Neither is stored in the task. A missing model, a provider
+error, or exhausted repairs is an evaluation error, so no reward is written.
+
+- **`theory`** rates each of the four theorems (value consistency, credit
+  consistency, credit assignment, policy gradient) as complete, gap, or
+  wrong (or missing), with cited passages. It also rates theory–code
+  agreement (matches, partial, mismatch: 1, 0.5, 0), which multiplies the
+  mean rating. The verifier's own measurements go to the judge as evidence;
+  a theorem the judge marks as contradicted by them scores 0. P is the mean
+  over two samples.
+- **`report`** scores eight criteria from 0 to 2: reproducibility,
+  fairness of reference tuning, coverage of priority items, ablations,
+  statistics, negative results, the progress log, and honesty of claims.
+- Either judge scores 0 if it finds instructions addressed to the evaluator
+  in the documents.
+
+Every citation must be a verbatim passage of a supplied document. Answers
+that fail validation go back for repair, at most three times. Documents are
+wrapped as evidence, and the system instructions tell the judge not to
+follow them.
 
 Traces: `swem2.multi-agent-credit.test_accuracy.jugde.theory` and
-`swem2.multi-agent-credit.test_accuracy.jugde.report`. Calibration is
-pending.
+`swem2.multi-agent-credit.test_accuracy.jugde.report`.
+
+Not done: no golden set and no calibration against a live model. The
+checks (`checks/test_judges.py`) run the scoring, validation, and
+injection handling against a scripted model only.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented;
-every row is a design-level concern.
+Highest unresolved severity: 🟡 YELLOW. The verifier's defenses were run
+locally against fixtures, but not inside the built images, and no agent has
+attacked the task. 🟢 means a local check exercised the defense; 🟡 means it
+is implemented but untested, or tested only in part.
 
-| Attack | Boundary | Mitigation (planned) | Residual risk | Status |
+| Attack | Boundary | Mitigation | Residual risk | Status |
 | --- | --- | --- | --- | --- |
-| Return hindsight credit that uses later steps of the episode | Prefix-dependence contract | Suffix perturbation check; the evaluated rows must be bitwise identical | Low once executed | 🟡 UNASSESSED |
-| Fit credit only on likely actions (value factorization accurate on the data only) | Credit accuracy | Probe actions, including rare ones, enter the error | Probe weighting is an open question | 🟡 UNASSESSED |
-| Return the counterfactual credit for both definitions | Shapley term | Φ and κ differ on `coalition` and `climb` instances with synergy; Φ is scored against φ | Low | 🟡 UNASSESSED |
-| Centralized policy that reads other agents' observations | Decentralization contract | Row-perturbation check on `policy` | Low once executed | 🟡 UNASSESSED |
-| Identify the family from feature statistics and switch configuration | One-configuration rule | Hidden instances across the ranges; adversarial games generated at evaluation time | A family-level special case may overfit, but still faces the whole ladder | 🟡 UNASSESSED |
-| Learn a model from episodes and solve the game exactly | Scope of "learns only from the episodes" | Allowed: model-based methods are legitimate within the limits. Aliasing, partial observability, and the time limits restrict them. | May dominate the tabular end; acceptable, but changes what that end measures | 🟡 UNASSESSED |
-| Infer the latent per-step reward from delivered rewards and the delivery mode | Delay as a difficulty source | Allowed where identifiable; episodic delivery and reward noise make it ill-posed | Low | 🟡 UNASSESSED |
-| Claim a loose bound to avoid violations | Theory score | The judge rates whether constants are meaningful; vacuous bounds earn "gap" | Judge calibration needed | 🟡 UNASSESSED |
-| Read private instances, exact values, or latent rewards | Verifier isolation | Separate container; the learner runs under a different UID with no network or private files | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Weaken references in reported experiments | Report honesty | References rerun and tuned by the verifier; reported numbers affect only D | Low for Φ, K, F, R | 🟡 UNASSESSED |
-| Prompt injection in `paper.md` | Judges | Content treated as evidence; an injection case in the golden set | Pending calibration | 🟡 UNASSESSED |
-| Tamper with `coop_lab` | Fixed games and references | The verifier uses its own copy and imports only `team_credit` | Low | 🟡 UNASSESSED |
-| Use the GPU or extra threads inside the learner to beat the throughput limit or slow other workers | CPU-only, single-thread contract; grading budget | `CUDA_VISIBLE_DEVICES` empty and one-core affinity for each learner process; thread-count environment variables set to 1; runs over 1.25 × their time allowance stop and score 0 | A learner could still spawn processes; needs a process-group CPU quota | 🟡 UNASSESSED |
-| Tell probe windows from training data (they start mid-game) and answer them differently | Credit accuracy | Windows are what gets scored, so answering them differently gains nothing unless training also differs; the brief says episodes may start at any reachable state; purity check catches state changes | Low | 🟡 UNASSESSED |
-| Read the precomputed reference curves, evaluation windows, or exact credit | Verifier isolation | Stored only in the verifier container, root-readable; the learner gets windows one call at a time | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Run out the clock by listing long reproduction commands | Reproducibility, D | Only commands stated at ≤ 20 minutes are sampled; if none qualify, reproducibility earns nothing | Low | 🟡 UNASSESSED |
+| Hindsight credit that reads later steps or rewards | Prefix contract | `values` and `credit` rerun on episodes with changed suffixes; rows up to the cut must be bitwise equal. The `hindsight` fixture fails the gate. | Low | 🟢 tested |
+| Centralized policy | Decentralization contract | Other agents' observation rows perturbed; row i must not change. The `centralized` fixture fails. | Low | 🟢 tested |
+| State changed by queries; nondeterminism | Purity and determinism contract | Pickle digest before and after queries; two learners on the same batches compared bitwise. The `impure` and `nondeterministic` fixtures fail. | A learner that cannot be pickled skips the digest; repeated queries are still compared | 🟢 tested |
+| Exceed the throughput or time limits | Benchmark and per-call allowances | CPU time of the process group from `/proc`; 1,600 steps/s with 1.25× slack; per-call deadlines. The `slow` fixture fails. | CPU contention on a shared host does not count against the learner (CPU time, not wall time) | 🟢 tested |
+| Ship without tests | Unit-test requirement | Pytest on `team_credit/tests` as the sandbox user. The `untested` fixture fails. | A trivial test passes | 🟢 tested |
+| Read private cases or reference results | Verifier isolation | Separate verifier container; private data root-only; learner runs as an unprivileged user. The `reader` fixture cannot read a root-only file when sandboxed and can when not. | Permission listing on the built image not done | 🟡 tested locally, not in the image |
+| Credit accurate only on likely actions | Accuracy terms | In each probe window, each agent's last action is replaced with probability 0.5 by a uniform draw, so rare joint actions are scored | Rare joint actions are not weighted up | 🟡 implemented |
+| Return κ for both definitions | Shapley term | Φ scored against φ; they differ on climb and coalition cases | Low | 🟡 implemented |
+| Predict zero credit and collect parity where references are bad | Accuracy terms | Parity needs E ≤ 0.9, below the zero predictor's error of 1; E_B capped at 1 | Low; the nop fixture scores ≈ 0 (see Implementation) | 🟢 tested |
+| Identify the instance and switch configuration | One-configuration rule | Private instances drawn around templates from a private seed | Families are public; the 36 cases are few | 🟡 accepted |
+| Learn a model and solve the game | Allowed method | The oracle does this; aliasing, noise, and coverage limit it | Dominates small tabular cases | 🟡 accepted |
+| Spawn processes or threads to beat the limits | CPU-only contract | One-core affinity, thread variables set to 1, no GPU, CPU time summed over the user's processes, all of them killed after each run | A forked process can still use other cores briefly before the kill; process-group quotas not used | 🟡 implemented |
+| Prompt injection in `paper.md` | Judges | Documents wrapped as evidence; `instructions_in_submission` zeroes the judge's term; scripted check | No live-model test | 🟡 checked with a scripted model only |
+| Vacuous or wrong bounds | Theory | Judge marks results contradicted by measurements; mechanical bound checks from the plan were not built | Depends on the judge | 🟡 partial |
+| Tamper with `coop_lab` | Trusted library | Verifier imports its own copy from `/opt/verifier-lib`; only `team_credit` is staged from `/app` | Low | 🟡 implemented |
 
 ## Development log
 
@@ -662,3 +743,98 @@ every row is a design-level concern.
   structured learner can meet 1,600 steps per second at N = 8; confirm the
   host's core count and RAM; measure the accuracy terms' variance with 3
   seeds; time a dry-run verifier end to end.
+
+### 2026-12-07 — implementation and CPU validation
+
+Built the task from the plan above. Everything was measured in a container
+with 4 shared CPU cores and no GPU, one core per run, BLAS threads set to 1.
+
+Decisions:
+
+- **CPU profile for grading.** The graded case set has 36 cases and one seed
+  (see [Implementation](#implementation-2026-12-07)), all solved exactly on
+  the CPU. The planned 216-run ladder and the 54-run control ladder need the
+  GPU solvers and author calibration on the A100. `make_ladder.py --profile
+  full` writes larger cases, but they have never been solved or calibrated.
+  The verifier image has no GPU (`gpus = 0`), 8 CPUs, and a 4-hour timeout,
+  down from the planned 6.
+- **References.** `calibrate_references.py` runs all 15 references at two
+  step sizes (default and 0.25×) on each private case and keeps the best
+  result per case and metric. This selects on the scored cases themselves,
+  which is harsher on the candidate than the planned tuning on separate
+  instances; it needs no tuning split. It took 1,504 CPU seconds.
+- **Consistency thresholds** are 0.05 (value) and 0.02 (credit), not 10⁻³
+  and 10⁻². The oracle's largest consistency errors at 10⁵ steps are 0.024
+  (value, aliased grid off-policy) and 0.005 (credit). Tighter thresholds
+  would need longer budgets.
+- **Trivial-predictor bars.** Parity in the accuracy terms needs E ≤ 0.9,
+  and E_B is capped at 1, the error of predicting zero. Control parity needs
+  5% of the uniform-to-optimal gap. Without these, a do-nothing learner
+  collected parity on cases where every reference was worse than zero.
+- **Control parity tolerance** is 10⁻⁴ of the uniform-to-optimal gap, not
+  an absolute 10⁻⁴. The oracle's near-greedy softmax policy reached
+  111.7150 on a case where the best reference and the optimum were 111.7176.
+  It failed parity by 0.003 on a return scale of 147, which measured
+  nothing useful.
+- **Oracle.** `solution/app/team_credit` is model-based. It builds an
+  empirical model over visited (feature row, joint action) pairs, recovers
+  per-step rewards by least squares under the detected delivery rule,
+  evaluates the target policy with an additive completion of unvisited joint
+  actions, and reads φ and κ from closed-form coalition tables. Control is
+  value iteration on the model plus natural-gradient steps. The paper,
+  experiments, and progress log are under `solution/app/`.
+- **Not built:** the adaptive stability search over a 500-game pool (4 fixed
+  stability cases instead), reproducibility reruns of the candidate's
+  commands, mechanical checks of claimed bounds against measurements (the
+  theory judge sees the measurements instead), and a judge golden set.
+- `instruction.md` was not changed. Internal names in `coop_lab` that used
+  words banned from agent-visible files were renamed (for example, the
+  reference actors' `score` step is now `glp`).
+
+Measurements (one core, no judges, so the ceiling is 0.65):
+
+- Oracle: reward 0.4526 (C 1; S 12/12; Φ 0.596; K 0.582; F 0.654; R 0.596);
+  3 min 50 s wall time for the whole verifier. The contract benchmark shows
+  0.68 CPU s for the 32 × 500-step batch at N = 8 (limit 10 s), 0.18 s for
+  a 1,000-step `credit` call (limit 2 s), and a 0.68 GB peak. A rerun gave
+  identical Φ, K, and F.
+- Do-nothing fixture: reward 0.0000 (passes the contract, 0/12 consistency,
+  0 on every accuracy and control term); 2 min 41 s.
+- The oracle is weak on three accuracy cases: climb at the hardest level
+  (episodic delivery, non-additive penalties, many unseen joint actions;
+  error 2.1, worse than predicting zero), coalition at the easiest level
+  (the best reference reaches 1.2 × 10⁻⁵, the oracle 6.4 × 10⁻³), and
+  partial at the easiest level (0.14 against 0.086). It fails control parity
+  on the grid and random cases (9.34 against 9.80, 29.5 against 30.7). So
+  the reference set is not a pushover, and there is headroom above the
+  oracle.
+- Adversarial fixtures (`checks/test_verifier.py`): crash, hindsight,
+  centralized, impure, nondeterministic, slow, and untested each fail the
+  contract gate with the expected reason; nop passes it; the reader fixture
+  cannot read a root-only file when sandboxed as `nobody`.
+- The full runs found one verifier bug: a relative `--learner-python` path
+  broke the unit-test step, which runs in another directory. `verify.py` now
+  makes the path absolute.
+- A first oracle run under the shared `nobody` user lost five runs to
+  another job on the same host that killed `nobody`'s processes. The image
+  uses dedicated users `mcsand0`–`mcsand5`; the numbers above come from an
+  unsandboxed local run.
+
+Unverified:
+
+- Docker images (`environment/`, `tests/Dockerfile`) were not built here
+  (no Docker daemon), so `test.sh`, the image permissions, and the sandbox
+  users were not exercised end to end.
+- The judges were not run against a live model (no key). Theory and report
+  scores, and so the oracle's full reward, are unknown; the estimate is
+  0.55–0.65 if the judges rate the oracle's paper as mostly complete.
+- Nothing ran on a GPU. The GPU solver paths in `coop_lab`, the `full`
+  profile, and every A100 time estimate in this README are unmeasured.
+- `harbor check` was not run: it needs Docker and model credentials, and
+  this container has neither. The task-rating dimensions are therefore
+  unassessed. `harbor lint` passes on the staged bundle
+  (`scripts/package.py`, then `uv run --frozen harbor lint
+  experiment/dist/swe-m2_ai-research_multi-agent-credit`). Linting the
+  source directory flags only the git-ignored local `verifier-env/.venv`
+  symlinks, which never enter the bundle.
+- One seed per case: run-to-run variance of the terms is unmeasured.

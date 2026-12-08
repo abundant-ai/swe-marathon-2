@@ -17,27 +17,27 @@
 <line x1="667.3" y1="30" x2="667.3" y2="254" stroke="#ddd"/>
 <text x="667.3" y="263" text-anchor="middle">0</text>
 <text x="202" y="48" text-anchor="end">climb-penalty-delayed</text>
-<circle cx="669.1" cy="44" r="5" fill="none" stroke="#c44"/>
-<circle cx="660.9" cy="44" r="5" fill="#246"/>
+<circle cx="664.4" cy="44" r="5" fill="none" stroke="#c44"/>
+<circle cx="554.3" cy="44" r="5" fill="#246"/>
 <text x="202" y="76" text-anchor="end">coalition-complements</text>
-<circle cx="599.6" cy="72" r="5" fill="none" stroke="#c44"/>
-<circle cx="598.2" cy="72" r="5" fill="#246"/>
+<circle cx="588.9" cy="72" r="5" fill="none" stroke="#c44"/>
+<circle cx="551.4" cy="72" r="5" fill="#246"/>
 <text x="202" y="104" text-anchor="end">coalition-null-older</text>
-<circle cx="663.1" cy="100" r="5" fill="none" stroke="#c44"/>
-<circle cx="674.2" cy="100" r="5" fill="#246"/>
+<circle cx="465.0" cy="100" r="5" fill="none" stroke="#c44"/>
+<circle cx="640.1" cy="100" r="5" fill="#246"/>
 <text x="202" y="132" text-anchor="end">grid-pairs</text>
-<circle cx="665.1" cy="128" r="5" fill="none" stroke="#c44"/>
-<circle cx="619.7" cy="128" r="5" fill="#246"/>
+<circle cx="620.0" cy="128" r="5" fill="none" stroke="#c44"/>
+<circle cx="593.3" cy="128" r="5" fill="#246"/>
 <text x="202" y="160" text-anchor="end">partial-tiger</text>
-<circle cx="621.7" cy="156" r="5" fill="none" stroke="#c44"/>
-<circle cx="662.8" cy="156" r="5" fill="#246"/>
+<circle cx="603.9" cy="156" r="5" fill="none" stroke="#c44"/>
+<circle cx="607.4" cy="156" r="5" fill="#246"/>
 <text x="202" y="188" text-anchor="end">random-small</text>
-<circle cx="649.1" cy="184" r="5" fill="none" stroke="#c44"/>
-<circle cx="659.0" cy="184" r="5" fill="#246"/>
+<circle cx="630.2" cy="184" r="5" fill="none" stroke="#c44"/>
+<circle cx="622.1" cy="184" r="5" fill="#246"/>
 <text x="202" y="216" text-anchor="end">relay-long</text>
-<circle cx="669.1" cy="212" r="5" fill="none" stroke="#c44"/>
-<circle cx="648.0" cy="212" r="5" fill="#246"/>
+<circle cx="666.2" cy="212" r="5" fill="none" stroke="#c44"/>
+<circle cx="645.3" cy="212" r="5" fill="#246"/>
 <text x="202" y="244" text-anchor="end">relay-short</text>
-<circle cx="655.3" cy="240" r="5" fill="none" stroke="#c44"/>
-<circle cx="466.3" cy="240" r="5" fill="#246"/>
+<circle cx="504.3" cy="240" r="5" fill="none" stroke="#c44"/>
+<circle cx="210.0" cy="240" r="5" fill="#246"/>
 </svg>

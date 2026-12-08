@@ -11,7 +11,9 @@ products of ratios across agents or steps. It is exact on deterministic tabular 
 visit per relevant pair, and consistent on stochastic ones (Theorems 1 and 2). In control it runs
 joint value iteration and a natural policy gradient on the model (Theorem 4).
 
-Priority items: 1, 2, and 5 are complete. Item 3 is complete for the guarantee and stability; its
+Priority items: 1 and 2 are complete. Item 5 is complete for the theory (Theorem 4) and
+implemented; on the evaluation's six control cases it matches the optimum on three and trails the
+best reference on two (grid and random games). Item 3 is complete for the guarantee and stability; its
 sample cost grows with the number of joint actions visited, which we measure and state. Item 4 is
 partial: we state what the guarantee becomes under aliasing and partial observability and measure
 the error, but the method has no generalization across states beyond an additive fallback. Item 6
@@ -178,9 +180,9 @@ propagation is that of the linear solve, exact for any D.
 
 Proof sketch. The second moment of a product of independent ratios is the product of their second
 moments, E_μ[(π/μ)²] = 1 + χ²(π ‖ μ). Lower-bounding Var ψ by the variance of the correction term
-times a nonzero return gives the first claim. For ε-soft per-agent behaviors with χ² ≥ ε_i/(1 − ε_i)
-whenever π_i is greedy, the growth is visible already at N = 4 and D = 20. The second claim is
-Theorem 1. ∎
+times a nonzero return gives the first claim. For a greedy π_i and an ε-soft μ_i with A actions,
+χ²(π_i ‖ μ_i) = 1/μ_i(a*) − 1 = ε(1 − 1/A) / (1 − ε(1 − 1/A)), so with N = 4, ε = 0.3, A = 5, and
+D = 20 the factor is (1.316)^80 ≈ 3.5 × 10⁹. The second claim is Theorem 1. ∎
 
 This is the property that explains the measured advantage at long delays. The cost is moved from
 ratio variance to coverage: we need visits to joint actions, A^N per state. Section 4 reports where
@@ -213,12 +215,73 @@ bias for the true return is bounded by the model error.
 
 ## 4. Experiments
 
-All numbers come from `experiments/compare.py` (one core, the public instances of `coop_lab`, 20,000
-environment steps, three seeds, probe windows as in `coop_lab.runner`). The tables print geometric
-means over seeds with 95% t-intervals on log errors. References use their default step sizes; the
-tuning protocol and its limits are described in `experiments/README.md`.
+All numbers come from `experiments/compare.py`: eight public instances of `coop_lab`, 20,000
+environment steps, three seeds of behavior data, and 256 probe windows of 8 steps per instance
+(seed 0), measured at the final checkpoint, all on one core. References run at their default step
+sizes, untuned (see `experiments/README.md`), which favors us wherever a default is badly matched.
 
-RESULTS_PLACEHOLDER
+**Final Shapley error** (relative, at 20,000 steps; geometric mean over three seeds; full tables
+with intervals in `experiments/results/summary.md`). "Best reference" is the best of the 15
+references on that instance, chosen after the fact.
+
+| Instance | Model-based | No prior | Mean fallback | Best reference |
+| --- | --- | --- | --- | --- |
+| climb-penalty-delayed | 0.00035 | 0.00033 | 0.00087 | 0.82 (tar2) |
+| coalition-complements | 0.00028 | 0.00028 | 0.00028 | 0.004 (tree_backup) |
+| coalition-null-older | 0.15 | 0.15 | 0.15 | 6.4e-07 (difference_rewards) |
+| grid-pairs | 0.0054 | 0.0054 | 0.0054 | 0.036 (tar2) |
+| partial-tiger | 0.015 | 0.015 | 0.014 | 0.011 (difference_rewards) |
+| random-small | 0.041 | 0.041 | 0.039 | 0.073 (shapley_critic) |
+| relay-long | 0.21 | 0.34 | 0.23 | 0.92 (iac) |
+| relay-short | 2.5e-29 | 2.5e-29 | 2.3e-29 | 1e-05 (vdn) |
+
+**Counterfactual credit and values** at the same checkpoint:
+
+| Instance | Model-based κ | Best reference κ | Model-based value | Best reference value |
+| --- | --- | --- | --- | --- |
+| climb-penalty-delayed | 0.00077 | 0.89 (tar2) | 0.0074 | 0.074 (tar2) |
+| coalition-complements | 0.00033 | 0.0032 (tree_backup) | 0.017 | 0.075 (tree_backup) |
+| coalition-null-older | 0.78 | 1.9e-06 (difference_rewards) | 0.047 | 0.1 (qmix) |
+| grid-pairs | 0.0083 | 0.05 (tar2) | 0.045 | 0.12 (retrace) |
+| partial-tiger | 0.022 | 0.013 (difference_rewards) | 0.024 | 0.029 (coma) |
+| random-small | 0.049 | 0.082 (shapley_critic) | 0.13 | 0.26 (retrace_agent) |
+| relay-long | 0.21 | 0.92 (iac) | 0.21 | 0.57 (tar2) |
+| relay-short | 3.6e-29 | 1e-05 (vdn) | 1.5e-14 | 0.0011 (vdn) |
+
+![Final Shapley error per instance](figures/shapley_final.svg)
+
+What the numbers show:
+
+- On the deterministic relay instance, credit is exact to round-off, as Theorem 2 predicts. On
+  relay-long (long delay), every reference stays near the error of predicting zero, and the
+  model-based learner reaches 0.21. That is the no-ratio property of Theorem 3, but it is far from
+  exact. The tail rewards of fixed-length episodes are not identifiable (A3 fails), and the value
+  error is 0.21 too.
+- The additive reward prior matters only under delayed delivery: removing it raises the relay-long
+  error from 0.21 to 0.34 and changes nothing elsewhere.
+- The additive fallback for unvisited joint actions matters little at 20,000 steps on these
+  instances, where most probe joint actions have been visited. In a 2,000-step run (one seed,
+  `experiments/results/small.json`) it was worse than the plain state mean on five of eight
+  instances (climb-penalty-delayed, both coalition instances, random-small, partial-tiger), better
+  on two (relay-short: 7 × 10⁻⁷ against 0.072; relay-long: 0.26 against 0.39), and equal on
+  grid-pairs. With few visits per state, the additive fit has too few points; we kept it because
+  it wins at the budgets the task cares about, but it is a trade-off, not a free gain.
+- Negative result: on coalition-null-older, difference rewards are essentially exact and our
+  counterfactual error is 0.78. Our hypothesis, not yet tested: the instance has a null agent,
+  and the per-pair corrections Δ fit reward noise that the fallback would have averaged away, so
+  κ_i of the null agent picks up noise. A shrinkage of Δ toward 0 for rarely visited pairs is the
+  obvious next experiment.
+- On partial-tiger the model-based learner is within the seed interval of the best reference but
+  not better. Merged observation rows make the model's "state" a mixture, which Theorem 1 does not
+  cover.
+
+Cost: one 20,000-step run takes 1.1 CPU seconds for the model-based learner (training plus four
+checkpoints of queries), against 0.4 to 1.4 seconds for the references. The whole comparison
+(432 runs) took 5 minutes 39 seconds on one core.
+
+On the verifier's private cases (one core, no judges), the learner passes all 12 consistency and
+stability cases and every contract check. It is weakest at the hardest climb level (episodic
+delivery, high penalty), where its credit error exceeds that of predicting zero.
 
 ## 5. Limitations
 

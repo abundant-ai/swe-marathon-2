@@ -28,6 +28,9 @@ def test_control_term():
     assert control_term(10.0, 5.0, 10.0, 0.0, SC) == 1.0
     assert control_term(0.0, 0.0, 10.0, 0.0, SC) == 0.0  # uniform policy
     assert control_term(10.0, 10.0, 10.0, 0.0, SC) == 1.0
+    # parity tolerance scales with the uniform-to-optimal gap (1e-4 of 146 here), not a fixed 1e-4
+    assert control_term(111.7150, 111.7176, 111.7176, -34.98, SC) == 1.0
+    assert control_term(111.70, 111.7176, 111.7176, -34.98, SC) == 0.0
 
 
 def test_curve_area_and_gate():
