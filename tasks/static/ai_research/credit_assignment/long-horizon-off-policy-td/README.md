@@ -2084,3 +2084,31 @@ Proposition 2; `dev/PROGRESS.md`.
   dependencies (`Could not resolve host: github.com`, `experiment/oddish/trial-108/`). That is a
   network failure on the build host; the oracle built the same image. GPT-6.2 Sol 109 and
   DeepSeek 110 are queued. The tracker shows these four runs.
+
+### 2026-12-08 — version 15 oracle result (trial 107) and the theory fix
+
+| Trial | Run | Reward | Agent time | Verifier time | Total | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 107 | oracle | 0.699, not passed | 0.1 min | 41.7 min | 46.7 min | contract ok; stability 16/16; tabular 0.579; accuracy 0.810 (26/27 better than the best reference); control 0.960; formal 3/3; theory 0.225; report 0.75 |
+| 108 | nop | failed | — | — | — | verifier image build: `Could not resolve host: github.com` |
+| 109, 110 | GPT-6.2 Sol, DeepSeek v4.1 Flash | skipped | — | — | — | Oddish: "Trial skipped: nop/oracle validation failed" |
+
+- Accuracy rose from 0.626 (version 13) to 0.810 on Oddish, matching the local check. The run
+  failed only on theory: both judge samples rated the tabular and linear convergence theorems
+  "wrong", where version 13 earned 1.0.
+- The judges are right. The outcome test dropped late steps of cut episodes but kept late steps
+  of terminated ones, so selection depended on how the episode ended, and a Markov state could
+  split. A history reached only at the cap could then fall into a memory state with no data and
+  be valued 0. The fixed-level reward test kept making false splits, so nothing proved that the
+  tree settles. With a cap below 32 the outcome test compared nothing. Both judges built concrete
+  counterexamples; both now reproduce as unit tests that fail on the version 15 learner.
+- Fix (`td_learner/memory.py`, `__init__.py`): a step is compared only if its window ends by the
+  shortest cut length seen, in every episode; the window shrinks to half that cut when it is
+  short; the reward test's level falls like 1/n beyond 100,000 steps; successor-only steps of a
+  context with no origins go to a fixed kept extension. The paper gains Proposition 1 (the tree
+  settles in evaluation, and settles on no memory for Markov packets, by the law of the iterated
+  logarithm) and a restated Proposition 2 (memory sufficiency, now with conditions on the
+  tabulated data and target closure over histories). 17 unit tests pass.
+- Oddish recreated only the nop run (trial 112) when the same config was resubmitted; the two
+  skipped model trials were not requeued. A sandboxed local check of the new learner and an
+  independent proof review are running. Version 16 will carry the fix.
