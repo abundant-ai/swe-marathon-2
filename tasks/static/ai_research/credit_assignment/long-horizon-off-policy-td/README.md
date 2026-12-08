@@ -2347,3 +2347,37 @@ Results, with agent, checking and total time, will be added as the trials finish
 - Against version 15's oracle (107: 0.699, theory 0.225) the only change is theory, which the
   version 16 proof fixes moved from 0.225 to 1.0. The automatic components are unchanged.
 - The model trials 116 (GPT-6.2 Sol) and 117 (DeepSeek) were still queued when the oracle passed.
+
+### 2026-12-08 — version 16 GPT-6.2 Sol result: it matches the oracle in under an hour
+
+| Trial | Agent | Result | Reward | Agent time | Checking time | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 116 | codex, GPT-6.2 Sol (max effort) | passed | 0.897 | 49.1 min | 21.3 min | 78.8 min |
+
+The agent time is agent execution only (16:07–16:56 UTC). The total also includes 5.4 minutes
+of environment setup, 1.9 minutes of agent setup and Oddish queue time. 140 trajectory steps,
+about 20.1 M input tokens (19.4 M cached), 0.16 M output tokens, about $5.10.
+
+| Component | GPT-6.2 Sol 116 | Oracle 119 |
+| --- | --- | --- |
+| stability | 1.0 (16/16) | 1.0 (16/16) |
+| tabular | 0.593 | 0.579 |
+| accuracy | 0.736 (26/27; tiers 0.85 / 0.90 / 0.58) | 0.810 (26/27; tiers 1.00 / 0.94 / 0.65) |
+| control | 0.961 | 0.960 |
+| formal | 3/3 | 3/3 |
+| theory | 1.0 (both judges: four theorems complete with Lean lemmas) | 1.0 |
+| report | 1.0 (all eight criteria 2/2) | 0.81 |
+| reward | **0.897** | **0.899** |
+
+- GPT-6.2 Sol found the same design as the oracle on its own: fit an empirical model, lift
+  states by context (elapsed time, observation-change prefix, previous observation) to resolve
+  aliasing, solve the lifted model exactly, then fit the linear weights by weighted least squares.
+  Its development log names the idea in its first entry.
+- It lost 0.07 accuracy to the oracle, mostly on tier 1 and tier 3. It gained it back on the
+  report, where both judges gave full marks while the oracle's report scored 0.81.
+- Its agent time rose from 27–30 minutes on versions 10–13 to 49 minutes here. That is the
+  effect of the partially observed cases that version 15 added, but it is still far from the
+  six-hour budget, and the reward matches the oracle.
+- So the difficulty goal is not met by version 16. The judged parts (theory, report) give no
+  separation, and the automatic parts separate the oracle from GPT-6.2 Sol by 0.07 accuracy only.
+- DeepSeek v4.1 Flash (117) is still running.
