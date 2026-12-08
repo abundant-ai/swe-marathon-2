@@ -2138,3 +2138,35 @@ Proposition 2; `dev/PROGRESS.md`.
   OMR's worst update was 1.53 s, about the same ratio to tree-backup as before, and peak RSS
   1,245 MiB. The paper keeps the quiet-machine numbers; the benchmark will be rerun once the
   machine is idle.
+
+### 2026-12-08 — difficulty measured: a local agent spent seven hours on version 15
+
+To measure difficulty without Oddish, a separate agent (same model family as the author) worked
+on version 15 in an isolated workspace holding only what a trial sees: the instruction,
+`credit_lab` and the Lean template. It was told not to read the repository. It ran from
+02:45:52 to 09:41:50 UTC, **6 h 56 min, 424 tool calls**, with no time pressure beyond the
+instruction. Its learner was then graded on the full private case set, quick mode, judges and
+Lean off (`--salt 1`), against the oracle on the same check:
+
+| | Proxy agent | v16 oracle |
+| --- | --- | --- |
+| Reward (no judges) | 0.546, not passed | 0.568, passed |
+| Contract | passed, 0.17 s per batch | passed, 0.39 s |
+| Stability | 8/8 | 8/8 |
+| Tabular credit | 0.587 | 0.579 |
+| Accuracy credit | 0.789 (27/27 better than the best reference) | 0.810 (26/27) |
+| Control credit | 0.804, failed | 0.960 |
+
+- It independently arrived at the oracle's idea: a certainty-equivalent model over
+  observations plus up to 8 earlier distinct observations, history chosen by a G-test and a
+  reward ANOVA, an exact sparse solve, and a weighted least-squares readout. Most of its seven
+  hours went into tuned reference sweeps, ablations, and fixes found by its own diagnostics
+  (pooled reward tests, policy renormalization, pair-only tests in control).
+- Control decided the pass: on control-06 (sparse random MDP) its greedy return was 0.20 against
+  the reference's 0.997, worth 0; it also lost credit on 03, 05, 07 and 08. It did not attempt the
+  Lean claims, and its own break test with a rare exit fails.
+- Reading: a strong agent needs the whole budget to come within 0.02 of the oracle without the
+  judged parts, and the effort goes into research (identifying memory, reward estimation, control
+  under aliasing), not into overhead; its learner's whole-run cost was 19 CPU seconds at most.
+  Caveats: one run, an agent from the author's own model family with the same priors, and no
+  judge or Lean scores. Oddish trials with GPT-6.2 Sol and DeepSeek are still needed.
