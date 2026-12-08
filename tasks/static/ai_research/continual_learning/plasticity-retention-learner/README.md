@@ -3760,3 +3760,75 @@ without waiting.
   the description card of the task for the dashboard and its reward of 1
   says the card was accepted. It does not attempt the task and is not
   counted anywhere here.
+
+### 2026-12-08 (hundred-and-eighth entry)
+
+- Feature scans (tasks `…-scan1-e64698fd`, `…-scan2-6b07662a`,
+  `…-scan3-966a9ad2`; two to ten minutes each for up to fifteen settings).
+  Each setting is taught the first tasks of the example stream. The probe
+  fits a linear discriminant with a shared covariance on training images
+  of all 100 classes and reports held-out accuracy among the 100. "Mirror"
+  averages an image with its mirror image. Numbers are at the end of task
+  1 unless said otherwise; 200 training images per class, or 500 where
+  marked.
+
+  | Encoder | Length | Untrained | End of task 1 | With mirror | 500 per class, with mirror |
+  | --- | --- | --- | --- | --- | --- |
+  | reference: 32/64/128, half resolution, free for 150 batches | 1,504 | 0.263 | 0.279 | 0.309 | 0.330 |
+  | same, free for all of task 1 | 1,504 | 0.263 | 0.279 | 0.310 | |
+  | same, with the contrastive loss | 1,504 | 0.263 | 0.308 | 0.333 | |
+  | 48/96/160, full resolution, contrastive | 1,904 | 0.306 | 0.343 | 0.373 | |
+  | 64/128/256, full resolution | 2,624 | 0.324 | 0.322 | 0.348 | |
+  | 64/128/256, full resolution, contrastive ("wide") | 2,624 | 0.324 | 0.349 | 0.376 | 0.399 |
+  | wide, contrastive weight 3 | 2,624 | 0.324 | 0.351 | 0.374 | |
+  | wide, with per-channel maxima | 3,072 | 0.325 | 0.336 | 0.350 | |
+  | wide, with 4x4 means | 9,792 | 0.314 | 0.351 | 0.380 | |
+  | wide, batch normalisation | 2,624 | 0.284 | 0.344 | 0.361 | |
+  | 64/128/256, half resolution, contrastive | 2,624 | 0.274 | 0.329 | 0.354 | |
+  | 96/192/384, half resolution, contrastive | 3,744 | 0.282 | 0.330 | 0.356 | |
+  | 96/192/384, full resolution, contrastive | 3,744 | 0.325 | 0.351 | 0.373 | |
+  | 64/128/256, full resolution in two blocks, contrastive | 2,624 | 0.336 | 0.329 | 0.349 | |
+  | four blocks 64/128/256/512, contrastive | 5,184 | 0.295 | 0.361 | 0.384 | |
+  | wide, contrastive, free for three tasks (end of task 3) | 2,624 | 0.324 | 0.361 | 0.380 | |
+  | encoder of trial 88 (version 20, 0.609) | 1,536 | 0.281 | 0.350 | 0.361 | 0.388 |
+
+- What the scans show.
+  - The probe is calibrated: the encoder behind the 0.609 of version 20
+    reads 0.388, and that learner's readout was the same kind of
+    discriminant, kept as class statistics. The reference's encoder reads
+    0.330. The "wide" setting reads 0.399, above trial 88's.
+  - Resolution in the first block matters most, then the contrastive
+    loss, then width. An untrained encoder already gives most of it
+    (0.324 of 0.349): with two classes to learn from, training adds
+    little. Staying free for three tasks adds 0.01.
+  - Averaging with the mirror image adds 0.02 to 0.03 everywhere.
+  - Per-channel maxima, 4x4 means, batch normalisation, more width at
+    half resolution and a fourth block do not pay for their cost.
+  - A readout that needs one mean and one spread per unit (allowed state)
+    is no substitute for the discriminant: nearest class mean reads 0.134
+    on the wide encoder, 0.147 after standardising every unit, against
+    0.380. The separating directions lie in the correlations between
+    units, which only a readout trained on all classes finds.
+- Consequence. The reference's replay machinery is kept and its encoder
+  replaced. Expected from the ceilings alone: about a quarter more
+  (0.399 against 0.330), which would put the reference near 0.46.
+- Full-stream runs submitted (task `…-diag5-24873b53`, example stream,
+  eight runs side by side, candidate `experiment/v25/cand_c`). New
+  options: `widths`, `strides`, `contrast_warm_only` (the second view is
+  dropped once the warm-up ends, since it cannot move a held encoder),
+  `generator_width`, `batch_norm`, `peaks`. The warm-up ends after 24,960
+  examples and not at the end of task 1, so that the generator still
+  sees the first two classes.
+
+  | Run | Setting |
+  | --- | --- |
+  | ref-flip | reference, prediction averaged with the mirror image |
+  | wide | wide encoder, contrastive warm-up of 24,960 examples |
+  | wide-flip | the same, with mirror averaging |
+  | slow-flip | 48/96/160 at full resolution, otherwise as wide-flip |
+  | wide-flip-h300 | wide-flip with drift weight 300 and the contrastive loss kept on |
+  | wide-flip-g768 | wide-flip with a generator twice as wide |
+  | wide-flip-r4 | wide-flip with twice as many generated vectors |
+  | wide-flip-burn | wide-flip with the reference's short warm-up (4,800 examples) |
+
+  This is 8 of the 12 full-stream runs allowed for step 3.

@@ -34,27 +34,46 @@ PER_CLASS = 200
 
 
 @torch.no_grad()
-def probe(learner: Any, dataset: Dataset, device: str) -> dict[str, Any]:
+def probe(
+    learner: Any, dataset: Dataset, device: str, per_class: int = PER_CLASS
+) -> dict[str, Any]:
     """Fit closed-form classifiers on the encoder's features of every class.
 
     Args:
         learner: A learner whose network has an `encoder`.
         dataset: The dataset the stream draws from.
         device: Torch device of the learner.
+        per_class: Training images of each class the classifiers are fitted on.
 
     Returns:
         Held-out accuracy among all classes of the nearest class mean, of
         linear discriminants at two shrinkages, with and without averaging
         an image with its mirror image, and the length of a feature vector.
     """
-    encoder = learner.network.encoder
+    if hasattr(learner, "network"):
+        encoder = learner.network.encoder
+        features = encoder
+        precision = learner.precision
+    else:
+        encoder = learner.encoder
+
+        def features(images: torch.Tensor) -> torch.Tensor:
+            return encoder(images, embedding=True)
+
+        def precision() -> Any:
+            return torch.autocast(
+                "cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")
+            )
+
     rng = np.random.default_rng(0)
     chosen = np.concatenate(
         [
-            rng.permutation(np.flatnonzero(dataset.train_y == c))[:PER_CLASS]
+            rng.permutation(np.flatnonzero(dataset.train_y == c))[:per_class]
             for c in range(dataset.n_classes)
         ]
     )
+    was_training = encoder.training
+    encoder.eval()
 
     def encode(images: np.ndarray, mirror: bool) -> torch.Tensor:
         parts = []
@@ -63,10 +82,10 @@ def probe(learner: Any, dataset: Dataset, device: str) -> dict[str, Any]:
             part = (
                 part.float().div_(255.0).contiguous(memory_format=torch.channels_last)
             )
-            with learner.precision():
-                rows = encoder(part).double()
+            with precision():
+                rows = features(part).double()
                 if mirror:
-                    rows = 0.5 * (rows + encoder(part.flip(-1)).double())
+                    rows = 0.5 * (rows + features(part.flip(-1)).double())
             parts.append(rows)
         return torch.cat(parts)
 
@@ -86,6 +105,22 @@ def probe(learner: Any, dataset: Dataset, device: str) -> dict[str, Any]:
         unit = torch.nn.functional.normalize(means, dim=1)
         result[tag + "nearest_mean"] = accuracy(test @ unit.T)
         centred = train - means[labels]
+        # Readouts that need one mean and one spread per unit only.
+        centre = train.mean(0)
+        for name, spread in (
+            ("standardized", train.std(0) + 1e-8),
+            ("within", centred.std(0) + 1e-8),
+        ):
+            scaled_means = (means - centre) / spread
+            scaled_test = (test - centre) / spread
+            cosine = (
+                torch.nn.functional.normalize(scaled_test, dim=1)
+                @ torch.nn.functional.normalize(scaled_means, dim=1).T
+            )
+            result[f"{tag}{name}_cosine"] = accuracy(cosine)
+            result[f"{tag}{name}_distance"] = accuracy(
+                scaled_test @ scaled_means.T - 0.5 * scaled_means.square().sum(1)
+            )
         within = centred.T @ centred / (len(train) - dataset.n_classes)
         eye = torch.eye(within.shape[0], device=device, dtype=torch.float64)
         scale = within.diagonal().mean()
@@ -94,6 +129,7 @@ def probe(learner: Any, dataset: Dataset, device: str) -> dict[str, Any]:
             offsets = 0.5 * (means * weights.T).sum(1)
             result[f"{tag}discriminant_{shrink}"] = accuracy(test @ weights - offsets)
         result["dimension"] = train.shape[1]
+    encoder.train(was_training)
     return result
 
 
@@ -105,6 +141,7 @@ def main() -> None:
     parser.add_argument("--tasks", type=int, default=3)
     parser.add_argument("--probe-at", type=int, nargs="*", default=[0, 150])
     parser.add_argument("--learner-seed", type=int, default=0)
+    parser.add_argument("--per-class", type=int, default=PER_CLASS)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -116,9 +153,11 @@ def main() -> None:
         stream_args[name] = tuple(stream_args[name])
     dataset = load_dataset(RESOURCES / "datasets/cifar100.npz")
     stream = build_stream(StreamConfig(**stream_args), dataset)
-    learner = learner_class(
-        spec_for(stream, args.device), args.learner_seed, config=args.settings
-    )
+    spec = spec_for(stream, args.device)
+    if args.settings:
+        learner = learner_class(spec, args.learner_seed, config=args.settings)
+    else:
+        learner = learner_class(spec, args.learner_seed)
     ends = [stream.batches_until_task_ends(index) for index in range(args.tasks)]
     points = set(args.probe_at) | set(ends)
     probes = []
@@ -126,7 +165,10 @@ def main() -> None:
     last_spent, last_count = 0.0, 0
     for count, (inputs, labels) in enumerate(stream.batches(), start=0):
         if count in points:
-            entry = {"batches": count, **probe(learner, dataset, args.device)}
+            entry = {
+                "batches": count,
+                **probe(learner, dataset, args.device, args.per_class),
+            }
             entry["ms_per_batch"] = (
                 1000 * (spent - last_spent) / max(1, count - last_count)
             )
