@@ -4309,3 +4309,28 @@ without waiting.
 - Decision: nothing is ported; the reference stays at 0.425. Three batches
   (24 runs) since the upload of version 25 have not produced a setting
   outside the noise band.
+
+### 2026-12-08 (hundred-and-eighteenth entry)
+
+- Correction to the last entry: the option name `views` was already read
+  by the training code (number of augmented views encoded for the
+  contrastive loss), so the two "four views" runs of diag10 also encoded
+  four training views and drew different random numbers. They are not
+  paired with the control. Their result (0.416 and 0.409, inside the noise
+  band) still gives no reason to port shifted views. The offset runs are
+  unaffected.
+- One axis has not been tried in this learner family: the reference uses
+  about 2,250 of 3,600 counted seconds. New experiment option `passes`
+  (and `passes_phase`): the learner trains on each batch more than once,
+  with fresh augmentation each time; 1.5 means a second pass on every
+  other batch. CPU check passed.
+- diag11 submitted at 11:59 UTC (`…-diag11-7716ef01`, eight runs): on
+  ood-h100-t, 1.5 and 2 passes throughout, 2 and 1.5 passes during the
+  warm-up only, 2 passes after it only; on the shipped setting, 1.5 and 2
+  passes throughout and 2 during the warm-up only.
+- Rule: as before, a setting must beat its own base (0.420 or 0.406) by
+  more than 0.024 and fit in 3,600 counted seconds (at most 1.6 times the
+  base run's seconds) before it goes to the hidden streams.
+- Agent trial 119 (deepseek, version 25, 12 hours) queued at 12:00 UTC to
+  replace trial 117. The hold on it is lifted: the run is cheap and
+  waiting for trial 118 would cost ten hours.
