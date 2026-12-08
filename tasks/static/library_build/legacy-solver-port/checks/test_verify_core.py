@@ -104,6 +104,23 @@ def test_in_area_mode_a_failing_example_fails_its_area(tmp_path):
     assert run(tmp_path / "b", GOOD, area)["reward"] == 1.0
 
 
+def test_a_missing_example_is_a_harness_error(tmp_path):
+    with pytest.raises(SystemExit):
+        run(tmp_path, GOOD, ("--expected-visible", "2"))
+
+
+def test_a_member_written_twice_fails_the_job(tmp_path):
+    out = tmp_path / "o.json"
+    fields = ("heat_of_formation", "dipole")
+    out.write_text(
+        '{"heat_of_formation": 0, "dipole": 1.0, "heat_of_formation": -10.0}'
+    )
+    with pytest.raises(ValueError):
+        verify_core.read_output(str(out), fields)
+    out.write_text('{"heat_of_formation": -10.0, "dipole": 1.0, "x": {"a": 1, "b": 2}}')
+    assert verify_core.read_output(str(out), fields)["heat_of_formation"] == -10
+
+
 def test_no_hidden_references_is_a_harness_error_without_reward(tmp_path):
     refs = tmp_path / "refs"
     make_refs(refs, hidden=0)

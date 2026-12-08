@@ -10,6 +10,7 @@ def test_entry_point_scores_all_ten_areas_with_the_area_reward():
     text = (TASK / "tests" / "verify.py").read_text()
     assert '"--step",\n        "10"' in text
     assert '"43,32,6,82,44,44,48,42,9,40"' in text
+    assert '"8,6,1,4,4,4,6,7,1,5"' in text
     assert '"--reward-mode",\n        "area"' in text
 
 

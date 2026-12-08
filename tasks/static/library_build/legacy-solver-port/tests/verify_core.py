@@ -336,6 +336,16 @@ def parse_number_token(tok):
     return d
 
 
+def unique_object(pairs):
+    """json object_pairs_hook: a member name written twice makes the output invalid (the job fails)."""
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise OutOfRange("duplicate member " + k[:60])
+        out[k] = v
+    return out
+
+
 def parse_int_token(tok):
     """json parse_int hook: the same digit bound for a number written without point or exponent."""
     if len(tok.lstrip("-").lstrip("0")) > MAX_DIGITS:
@@ -443,6 +453,7 @@ def read_output(path, fields=()):
         parse_constant=reject_constant,
         parse_float=parse_number_token,
         parse_int=parse_int_token,
+        object_pairs_hook=unique_object,
     )
     if not isinstance(got, dict):
         raise TypeError("out.json is not an object")
@@ -567,6 +578,11 @@ def main(argv=None):
         "--reward-mode", choices=("pooled", "mean", "area"), default="pooled"
     )
     ap.add_argument(
+        "--expected-visible",
+        default="",
+        help="comma-separated visible case (example) counts of areas 1..N; a different count is a harness error",
+    )
+    ap.add_argument(
         "--expected-hidden",
         default="",
         help="comma-separated hidden case counts of areas 1..N; a different count is a harness error",
@@ -621,6 +637,13 @@ def main(argv=None):
             )
             sys.exit(3)
         visible = sorted(glob.glob(f"{base}/visible/*/*.json"))
+        expected_vis = [int(x) for x in a.expected_visible.split(",") if x]
+        if expected_vis and len(visible) != expected_vis[s - 1]:
+            print(
+                f"area {s}: {len(visible)} visible references found, {expected_vis[s - 1]} expected",
+                file=sys.stderr,
+            )
+            sys.exit(3)
         rows = []
         for group, files in (("hidden", hidden), ("visible", visible)):
             for jf in files:

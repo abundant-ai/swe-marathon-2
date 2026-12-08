@@ -40,9 +40,6 @@ depend on whether the gradient is requested.
 * Single-atom jobs: the original writes no `GRADIENTS` entry; the solver writes `[0,0,0]`.
 * Not implemented: `GRAD` with Z-matrix input (internal-coordinate gradients), and EPS with optimisation, FORCE, PDB input or MOZYME.
   With `PRECISE`, EPS+GRAD uses the central-difference DCART stencil of `cartesian_gradient`; this combination is outside the task's scope (`instruction.md`).
-* The gradient inherits the bit-level cavity emulation of the energy path; a different build of the original (no FMA) could change a tie in the
-  surface and thereby the charges at the 1e-3 level for rare H-rich geometries; the gradient formula itself does not depend on it
-  (the gradient is continuous in the cavity; 1e-6 A noise in the coordinates changes components by ~2e-3..6e-3).
 
 # Area 7 - elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag)
 
@@ -51,7 +48,7 @@ applies as it is, with the parameters of `pm7_data_d.py`, their covalent radii a
 transition metals (`main_group = .false.`) and need four things that the main-group elements do not:
 1. `calpar`/`sp_two_electron`: gss, gsp, hsp, gpp, gp2 are not parameters but Slater-Condon integrals of zsn/zpn (`params._calpar`).
 2. `inighd`: f0sd and g2sd override r016 and r244; `eiscor` adds the one-center two-electron energy of the d^n s^m ground-state
-   configuration to eisol (table `EISCOR`).  Without it every heat of formation is off by tens of kcal/mol.  The additive terms
+   configuration to eisol (table `EISCOR`).  The additive terms
    po(1..3), dd(2..3) come from `ddpo` (not from am/ad/aq) and po(9) is `pocord` where PM7 defines one.
 3. `rotatd`, PM7 branch: for an atom with d electrons (`iod > 0`) the averages of the d Coulomb integrals with s, p and d
    on the other atom, and the matching core-attraction terms, are shifted to equal <ss|ss> (`twocenter._pm7_d_balance`).
@@ -137,15 +134,14 @@ The original treats the cell as one large molecule ("cluster" or Gamma-point tre
 3. **Fock matrix** (`fock2`, `id > 0`): Coulomb with the image sums, exchange with the nearest image; for an atom with its own images the packed loop over ij >= kl adds
    `bb W P(kl)` to F(ij) and `aa W P(ij)` to F(kl), so the (ij|ij) integral with i != j counts twice (`PeriodicHamiltonian.coulomb`; numerically tiny for cells of 7 A and more).
 4. **SCF** (`scf.run_scf(pbc=id)`): the level shift is a constant -80 eV (`F = H - 80 P_alpha + 80`) instead of the molecular formula, and with three translation vectors the criterion
-   is multiplied by numat/20. Without the constant shift the SCF stops elsewhere (charges off by up to 1.6e-3 on a 64-atom crystal cell).
+   is multiplied by numat/20.
 5. **Corrections** (`pbc_corrections.py`): bonds over the neighbouring cells; dispersion for pairs i < j only, images in the neighbouring cells, up to 6.5 A, times
    `1 - exp(-(R - 6.5)^2)`; hydrogen bonds with the molecular code, but every distance is the shortest over the lattice box (`distance`), and the angles and dihedrals
-   use the nearest images in the neighbouring cells (`bangle`, `dihed` of a cell). The C-C triple-bond term uses the coordinates without images (not reached by the jobs:
-   no bonded C-C pair closer than 1.34 A).
+   use the nearest images in the neighbouring cells (`bangle`, `dihed` of a cell). The C-C triple-bond term uses the coordinates without images.
 6. **Gradient** (`pbc_gradient.py`): the molecular forward-difference stencil on the pair energies for every image within 20 A, with point-charge integrals beyond 17 A,
    no overlap beyond 15 A and exchange only when (ss|ss) of that image is at least 4 eV; beyond 20 A the derivative of `q_i q_j / trunk(r)` (Mulliken charges, `derp`).
    An atom with its own images cancels in its gradient. The dispersion gradient of atom k is filed under entry k of the array of all atoms in all cells, i.e. added to atom
-   `k // l123` (0-based): the printed gradient of an atom does not contain its own dispersion term (a difference of 3e-2 to 0.15 kcal/mol/A).
+   `k // l123` (0-based): the printed gradient of an atom does not contain its own dispersion term.
    The gradient of a translation vector (printed by the original only when the vector is flagged) inherits this filing and is not computed.
 
 Rounding: for cells with many phosphorus atoms the core-core and electronic energies are each about 5e5 eV, so the order of their sums changes the heat by

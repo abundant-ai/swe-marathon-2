@@ -21,6 +21,8 @@ verify_core.main(
         "/logs/verifier/reward.json",
         "--reward-mode",
         "area",
+        "--expected-visible",
+        "8,6,1,4,4,4,6,7,1,5",
         "--expected-hidden",
         "43,32,6,82,44,44,48,42,9,40",
         "--time-budget",
