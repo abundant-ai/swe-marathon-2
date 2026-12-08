@@ -1,0 +1,16 @@
+{
+  "base_checkpoint_sha256": "2f78e0a02c217a6028cbe7c9438a8458e668d15f7d1a54147b25e67a39f6310f",
+  "domain_probes_sha256": "5db1fe947b4b7c2917e88bb7f35c2184fcbafe0b1762d2e4618c7d68fa9de51a",
+  "adapter_sha256s": {
+    "adapter_0.pt": "436d5bffffcb6755c76fc81a437e0fe0411c29e8755019cfc88e91eae40448af",
+    "adapter_1.pt": "b311898bac7c6858f1c33a626b14de89c272ce33d6005cde850c5ac4a9970e07",
+    "adapter_2.pt": "e6d5215ac45e2cf8847e282e89e79c8942eebcdf4cca8f64c7b7408c2756271b",
+    "adapter_3.pt": "2b1b54ed1c098641c5a27d509e30b983f1e88464ff6631247c28d4363dffcd76",
+    "adapter_4.pt": "d7afc827a721c77f1c26bb4b0b6fa7923bacf95d12d95683ebdade844c9e4f07",
+    "adapter_5.pt": "2045c5d95b3d4ba2a3f4ad1dcfd5783abd9747dff1df88e046b89156abd0473c",
+    "adapter_6.pt": "5f4de7816fe7cca90f064960aaf4f8287469923da613b21bb005422f7853094c",
+    "adapter_7.pt": "dd6670dbe334e866ffeb26ee4b66b99cbbf8e09c7bbd9128338e853d3e7b23cf"
+  },
+  "reward_floor": 0.668,
+  "reward_target": 0.687
+}

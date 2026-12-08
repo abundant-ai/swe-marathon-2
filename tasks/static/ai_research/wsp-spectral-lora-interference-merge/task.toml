@@ -1,0 +1,42 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_lora_merge"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-spectral-lora-interference-merge"
+description = "Zero-gradient Weight-Space Programming for multi-domain LoRA interference disentanglement, blind backdoor neutralization, and unseen compositional cross-domain merging on a 100-class CIFARResNet18."
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+network_mode = "no-network"
+timeout_sec = 7200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
