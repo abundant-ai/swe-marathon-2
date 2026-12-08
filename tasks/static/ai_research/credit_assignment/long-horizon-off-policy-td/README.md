@@ -2311,3 +2311,19 @@ key-door and umbrella, length 40, 30,000 steps, seed 0, mean excess error; scrat
   credit measured against tuned references would not reward solving it.
 - Not pursued without the user's approval: it would need new environment code, a new reference
   set, a new scoring basis and a new oracle, with no assurance that an oracle exists.
+
+### 2026-12-08 — version 16 submitted
+
+The user chose to submit version 16. The staged bundle matched the version 16 manifest byte for
+byte (164 files). `oddish run … -c scripts/oddish/agents-v16.yaml --background` at 15:09 UTC
+created Oddish task version 15 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 114 | oracle | — |
+| 115 | nop | — |
+| 116 | codex | GPT-6.2 Sol, reasoning effort max |
+| 117 | mini-swe-agent | DeepSeek v4.1 Flash |
+| 113, 118 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
+
+Results, with agent, checking and total time, will be added as the trials finish.

@@ -1,5 +1,6 @@
 # Version 16: same task as version 15 (instruction, environment and tests unchanged); only the
-# oracle changed. Prepared on 2026-12-08 and NOT submitted: it waits for the user's approval.
+# oracle changed. Prepared on 2026-12-08 and submitted the same day at 15:09 UTC after the user
+# approved it (Oddish task version 15; trials 114 oracle, 115 nop, 116 GPT, 117 DeepSeek).
 # It exists because Oddish skipped, and would not requeue, the version 15 model trials the user
 # asked for (a nop build failure on the build host).
 # Only GPT and DeepSeek are evaluated, per the user's instruction of 2026-12-07.
