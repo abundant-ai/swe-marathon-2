@@ -1,0 +1,43 @@
+schema_version = "1.4"
+artifacts = ["/app/wsp_fusion"]
+
+[task]
+name = "abundant/swe-m2_ai-research_wsp-weight-permutation-gauge-fusion"
+description = "Zero-gradient cross-domain camera canonicalization, weight-space permutation alignment, scale-gauge canonicalization, norm-matched functional-outlier rejection, and 4-model 100-class fusion on CIFARResNet18."
+authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+category = "ai_research"
+
+[agent]
+timeout_sec = 7200.0
+user = "dev"
+network_mode = "no-network"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+os = "linux"
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+network_mode = "no-network"
+timeout_sec = 900.0
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800.0
+cpus = 4
+memory_mb = 16384
+storage_mb = 20480
+gpus = 1
+gpu_types = ["L4", "A10G", "A100"]
+workdir = "/tests"

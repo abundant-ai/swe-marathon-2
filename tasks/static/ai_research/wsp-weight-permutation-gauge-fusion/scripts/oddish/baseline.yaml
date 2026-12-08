@@ -1,0 +1,11 @@
+# Baselines for a new task version: run oracle + nop ONLY first.
+# Both must pass (oracle = 1.0, nop = 0.0) with 0 QA findings before appending model trials.
+# Run into a named home experiment (6d33bbbd is a read-only collection linked automatically):
+#   oddish upload <bundle_dir>
+#   oddish run --task <task-id> -c scripts/oddish/baseline.yaml -E wsp-swe-m2-baselines --run-analysis --json
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+max_trial_attempts: 1
