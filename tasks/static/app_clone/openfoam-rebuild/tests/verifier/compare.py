@@ -357,6 +357,11 @@ def compare_file(
         except ff.ParseError as e:
             res.fail(prefix, f"not a valid OpenFOAM file: {e}")
             return res
+        except (
+            Exception  # noqa: BLE001 - The submission wrote these bytes.
+        ) as e:  # e.g. brackets nested too deep to read, a number of 5,000 digits
+            res.fail(prefix, f"not a valid OpenFOAM file: {type(e).__name__}")
+            return res
         _walk(prefix, g, c, tols, res, calibrating)
         return res
     try:

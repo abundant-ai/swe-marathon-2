@@ -194,3 +194,21 @@ def test_compressed_output_must_stay_compressed(tmp_path):
     assert C.compare_file(packed, packed).ok
     assert not C.compare_file(packed, plain).ok
     assert not C.compare_file(plain, packed).ok
+
+
+def test_malformed_output_fails_its_check_without_stopping_the_evaluation(tmp_path):
+    """A file the reader cannot get through is the submission's fault: that check fails."""
+    good = field(tmp_path, "good")
+    header = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").split("dimensions")[
+        0
+    ]
+    malformed = {
+        "nested": header + "internalField " + "(" * 200000 + ")" * 200000 + ";\n",
+        "digits": FIELD.format(values="1 " + "9" * 5000 + " 3", wall="zeroGradient"),
+    }
+    for name, text in malformed.items():
+        bad = tmp_path / name
+        bad.write_text(text)
+        res = C.compare_file(good, bad)
+        assert not res.ok
+        assert "not a valid OpenFOAM file" in res.mismatches[0]
