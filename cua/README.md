@@ -1,0 +1,125 @@
+# `cua-verifier`
+
+Centralized Computer Use Agent (CUA) verifier runtime for SWE-Marathon v2.
+
+## How it works
+
+1. **Explorer** drives a running web (`Playwright`) or X11 desktop (`xdotool` + `import`/`scrot`) app, captures screenshots + named milestone shots, and records an append-only timeline (`evidence.json` + ATIF `trajectory.json`).
+2. **Judge** grades each atomic rubric criterion independently from the temporally interleaved timeline and final-state-anchored screenshots (claim-free by default: Explorer text is omitted).
+3. **Executor** handles resets, transient API retries, optional majority voting (`--samples`, `--judge-samples`), and writes verifier reward outputs (`/logs/verifier/reward.json` + `/logs/verifier/reward-details.json`, or `cua_error.json` on infra failure).
+
+## Writing TOML rubrics
+
+Each `.toml` file represents **one isolated Explorer session** (reset before each file). Pass either a single `.toml` file or a directory of `.toml` files to `--rubric`.
+
+```toml
+# tests/cua/invoice_crud.toml
+[cua]
+description = """
+Verify the invoice app at the target URL. Starts seeded with 'Seed Corp' ($100.00).
+"""
+max_turns = 40
+
+[[criterion]]
+id = "create_and_persist"
+description = """
+Creating a new invoice for 'Acme Corp' ($250.00) via the UI displays it in the list
+and it remains visible after a full page reload.
+"""
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+id = "delete_invoice"
+description = """
+Deleting the seeded 'Seed Corp' invoice via the UI removes it from the list and
+it stays removed after a full page reload.
+"""
+type = "binary"
+weight = 1.0
+```
+
+### Multi-level rubric criteria & modifiers
+
+- `type = "binary"` (default): `passed` → `1.0`, else `0.0`.
+- `type = "rubric"` with 2–10 ordered `levels = ["worst...", "...", "best..."]` → normalized `level / (len(levels) - 1)`.
+- `negate = true`: inverts normalized score (`1 - score`) for undesirable behaviors.
+- `{P:param_name}` placeholders: substituted at load time from `--params params.json`.
+
+## Using in a task
+
+### Installing in a task `tests/Dockerfile`
+
+Install a pinned wheel from GitHub Releases (published automatically when pushing a `cua-v*` tag via [`.github/workflows/cua-release.yml`](../.github/workflows/cua-release.yml)). Add `[logfire]` for Logfire traces and `[web]` for Playwright web targets:
+
+```dockerfile
+# Desktop target (e.g. Xvfb / Xephyr):
+RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
+    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl"
+
+# Web target (Playwright Chromium):
+RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
+    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl" \
+ && /opt/cua-venv/bin/playwright install --with-deps chromium
+```
+
+### Web target (inside `tests/test.sh`)
+
+```bash
+/opt/cua-venv/bin/cua-verify run \
+  --rubric /tests/cua \
+  --out-dir /logs/verifier \
+  --target-kind web \
+  --url http://127.0.0.1:8000 \
+  --health-url http://127.0.0.1:8000/api/health \
+  --reset-cmd "/tests/reset.sh" \
+  --explorer-model anthropic:claude-sonnet-4-6 \
+  --judge-model anthropic:claude-sonnet-4-6
+```
+
+### X11 desktop target (e.g. `Xvfb :99`)
+
+```bash
+/opt/cua-venv/bin/cua-verify run \
+  --rubric /tests/cua \
+  --out-dir /logs/verifier \
+  --target-kind desktop \
+  --display :99 \
+  --width 1280 --height 800 \
+  --enable-bash \
+  --block-pattern "/app/rebuild::use /cua/bin/run-submission instead" \
+  --explorer-model anthropic:claude-sonnet-4-6 \
+  --judge-model anthropic:claude-sonnet-4-6
+```
+
+### Useful flags
+
+- `--samples N` — rollout samples per session with early-stop majority voting (default `1`).
+- `--judge-samples N` — judge votes per criterion on the same evidence with early-stop majority voting (default `1`).
+- `--scoring weighted_mean|all_or_nothing` — how criterion verdicts combine into `reward.json` (default `weighted_mean`).
+- `--on-turn-limit judge|error` — grade partial evidence on Explorer turn-budget exhaustion (default) or treat it as an infra error.
+- `--trace-name swem2.<task>.test_accuracy.jugde.<name>` — optional Logfire span name (no-op unless `logfire` is installed and configured).
+
+## Verifier output contract
+
+- **Clean verdict**: writes `reward-details.json` and `reward.json` (`{"reward": float}`) and exits `0`.
+- **Infra error** (API/rate-limit/browser crash, or turn limit with `--on-turn-limit error`): deletes any stale `reward.json`, writes `reward-details.json` + `cua_error.json`, and exits `2` so the evaluation harness marks the trial invalid rather than scoring `0.0`.
+
+## Offline re-judging
+
+Re-grade saved trajectories from any task run with a different judge model or vote count without re-running the Explorer:
+
+```bash
+uv run --project cua cua-verify rejudge \
+  --run-dir /path/to/verifier/run \
+  --rubric /path/to/rubric.toml \
+  --judge-model anthropic:claude-opus-4-6 \
+  --judge-samples 3
+```
+
+## Development
+
+```bash
+uv sync --project cua
+PYDANTIC_AI_NO_BANNER=1 uv run --project cua pytest -v cua/tests/test_runtime.py
+```

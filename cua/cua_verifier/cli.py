@@ -1,0 +1,316 @@
+"""CLI entrypoint (`cua-verify`) for running CUA verification and offline judge recalibration."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from cua_verifier.executor import (
+    CuaInfraError,
+    Policy,
+    RetryPolicy,
+    run_cua,
+    write_reward_outputs,
+)
+from cua_verifier.explorer import PydanticAiExplorer
+from cua_verifier.judge import MultimodalJudge, rejudge_run
+from cua_verifier.schema import load_rubric
+from cua_verifier.session import BashPolicy
+from cua_verifier.target import AppTarget
+
+
+def _parse_params(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    stripped = raw.lstrip()
+    if stripped.startswith("{"):
+        return dict(json.loads(stripped))
+    path = Path(raw)
+    try:
+        is_file = path.is_file()
+    except OSError:
+        is_file = False
+    if is_file:
+        return dict(json.loads(path.read_text(encoding="utf-8")))
+    return dict(json.loads(raw))
+
+
+def _parse_blocked_patterns(entries: list[str]) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for item in entries:
+        if "::" in item:
+            pat, msg = item.split("::", 1)
+            out.append((pat, msg))
+        else:
+            out.append((item, "blocked by verifier bash policy"))
+    return out
+
+
+async def _cmd_run(args: argparse.Namespace) -> int:
+    params = _parse_params(args.params)
+    rubric = load_rubric(Path(args.rubric), params=params)
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    target = AppTarget(
+        kind=args.target_kind,
+        url=args.url,
+        display=args.display,
+        width=args.width,
+        height=args.height,
+        reset_cmd=args.reset_cmd or None,
+        health_url=args.health_url,
+        health_timeout_s=args.health_timeout_s,
+    )
+
+    policy = Policy(
+        samples=args.samples,
+        judge_samples=args.judge_samples,
+        timeout_s=args.timeout_s,
+        on_turn_limit=args.on_turn_limit,
+        retry=RetryPolicy(
+            infra_retries=args.infra_retries,
+            rate_limit_backoff_s=args.rate_limit_backoff_s,
+            transient_backoff_s=args.transient_backoff_s,
+        ),
+    )
+
+    bash_policy = BashPolicy(
+        enabled=args.enable_bash,
+        blocked_patterns=_parse_blocked_patterns(args.block_pattern or []),
+    )
+    explorer = PydanticAiExplorer(
+        args.explorer_model,
+        bash_policy=bash_policy,
+        headless=not args.headed,
+    )
+    judge = MultimodalJudge(
+        args.judge_model or args.explorer_model,
+        max_shots=args.max_judge_shots,
+        include_explorer_report=args.include_explorer_report,
+    )
+    report = await run_cua(
+        target,
+        rubric,
+        out_dir,
+        explorer=explorer,
+        judge=judge,
+        policy=policy,
+        params=params,
+        trace_name=args.trace_name,
+    )
+
+    reward_dir = Path(args.reward_dir) if args.reward_dir else out_dir
+    try:
+        reward = write_reward_outputs(
+            report,
+            reward_dir,
+            scoring=args.scoring,
+            write_reward_txt=args.write_reward_txt,
+        )
+    except CuaInfraError as exc:
+        print(f"CUA infrastructure error: {exc}", file=sys.stderr)
+        return 2
+
+    print(
+        json.dumps(
+            {
+                "reward": reward,
+                "all_passed": report.all_passed,
+                "verdicts": [
+                    {
+                        "id": v.criterion_id,
+                        "status": v.status,
+                        "score": v.score,
+                        "failure_source": v.failure_source,
+                        "agreement": v.agreement,
+                        "reason": v.reason,
+                    }
+                    for v in report.verdicts
+                ],
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+async def _cmd_rejudge(args: argparse.Namespace) -> int:
+    params = _parse_params(args.params)
+    rubric = load_rubric(Path(args.rubric), params=params)
+    judge = MultimodalJudge(
+        args.judge_model,
+        max_shots=args.max_judge_shots,
+        include_explorer_report=args.include_explorer_report,
+    )
+    report = await rejudge_run(
+        Path(args.run_dir),
+        rubric,
+        judge,
+        params=params,
+        judge_samples=args.judge_samples,
+    )
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    print(
+        json.dumps(
+            {
+                "reward": report.reward,
+                "has_infra_error": report.has_infra_error,
+                "include_explorer_report": args.include_explorer_report,
+                "verdicts": [
+                    {
+                        "id": v.criterion_id,
+                        "status": v.status,
+                        "score": v.score,
+                        "failure_source": v.failure_source,
+                        "agreement": v.agreement,
+                        "reason": v.reason,
+                    }
+                    for v in report.verdicts
+                ],
+            },
+            indent=2,
+        )
+    )
+    return 2 if report.has_infra_error else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="cua-verify", description="Centralized CUA verifier CLI."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run_p = sub.add_parser(
+        "run", help="Run CUA verification against a web or X11 desktop target."
+    )
+    run_p.add_argument(
+        "--rubric",
+        required=True,
+        help="Path to a .toml rubric file or directory of .toml files",
+    )
+    run_p.add_argument(
+        "--out-dir", required=True, help="Directory for traces, evidence, and reports"
+    )
+    run_p.add_argument(
+        "--reward-dir",
+        help="Optional verifier dir for reward.json (defaults to --out-dir)",
+    )
+    run_p.add_argument("--target-kind", choices=["web", "desktop"], default="web")
+    run_p.add_argument("--url", help="Target URL when --target-kind=web")
+    run_p.add_argument(
+        "--display", help="X11 DISPLAY (e.g. :99) when --target-kind=desktop"
+    )
+    run_p.add_argument("--width", type=int, default=1280)
+    run_p.add_argument("--height", type=int, default=800)
+    run_p.add_argument(
+        "--reset-cmd",
+        help="Shell command string to reset target state before each session",
+    )
+    run_p.add_argument("--health-url", help="Optional health check URL")
+    run_p.add_argument("--health-timeout-s", type=float, default=30.0)
+    run_p.add_argument(
+        "--params",
+        help="JSON string or path to JSON file for {P:name} rubric placeholders",
+    )
+    run_p.add_argument("--explorer-model", default="anthropic:claude-sonnet-4-6")
+    run_p.add_argument(
+        "--judge-model", help="Judge model (defaults to --explorer-model)"
+    )
+    default_policy = Policy()
+    default_retry = default_policy.retry
+    run_p.add_argument(
+        "--samples",
+        type=int,
+        default=default_policy.samples,
+        help="Rollout samples per session (early-stop majority)",
+    )
+    run_p.add_argument(
+        "--judge-samples",
+        type=int,
+        default=default_policy.judge_samples,
+        help="Judge samples per criterion per rollout",
+    )
+    run_p.add_argument(
+        "--on-turn-limit",
+        choices=["error", "judge"],
+        default=default_policy.on_turn_limit,
+    )
+    run_p.add_argument("--timeout-s", type=float, default=default_policy.timeout_s)
+    run_p.add_argument("--infra-retries", type=int, default=default_retry.infra_retries)
+    run_p.add_argument(
+        "--rate-limit-backoff-s", type=float, default=default_retry.rate_limit_backoff_s
+    )
+    run_p.add_argument(
+        "--transient-backoff-s", type=float, default=default_retry.transient_backoff_s
+    )
+    run_p.add_argument("--max-judge-shots", type=int, default=16)
+    run_p.add_argument("--include-explorer-report", action="store_true")
+    run_p.add_argument("--enable-bash", action="store_true")
+    run_p.add_argument(
+        "--block-pattern",
+        action="append",
+        help="Regex or 'regex::reason' blocked in bash",
+    )
+    run_p.add_argument(
+        "--headed",
+        action="store_true",
+        help="Run Chromium non-headless for local debugging",
+    )
+    run_p.add_argument(
+        "--scoring",
+        choices=["weighted_mean", "all_or_nothing"],
+        default="weighted_mean",
+    )
+    run_p.add_argument("--write-reward-txt", action="store_true")
+    run_p.add_argument("--trace-name", help="Optional Logfire span name")
+
+    rej_p = sub.add_parser(
+        "rejudge", help="Offline re-judging from saved evidence.json files."
+    )
+    rej_p.add_argument(
+        "--run-dir", required=True, help="Directory containing saved cua_traces/"
+    )
+    rej_p.add_argument(
+        "--rubric",
+        required=True,
+        help="Path to a .toml rubric file or directory of .toml files",
+    )
+    rej_p.add_argument(
+        "--judge-model", required=True, help="Pydantic AI model string for the judge"
+    )
+    rej_p.add_argument(
+        "--params",
+        help="JSON string or path to JSON file for {P:name} rubric placeholders",
+    )
+    rej_p.add_argument(
+        "--judge-samples",
+        type=int,
+        default=1,
+        help="Judge samples per criterion (early-stop majority)",
+    )
+    rej_p.add_argument("--max-judge-shots", type=int, default=16)
+    rej_p.add_argument("--include-explorer-report", action="store_true")
+    rej_p.add_argument("--out", help="Optional output path for rejudged CuaReport JSON")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "run":
+        return asyncio.run(_cmd_run(args))
+    if args.command == "rejudge":
+        return asyncio.run(_cmd_rejudge(args))
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
