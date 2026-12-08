@@ -4003,3 +4003,24 @@ without waiting.
   (`…-v25r-0f9f9861`, oracle only, the working tree under a separate task
   name). Expected: score near 0.42, about 2,500 s per stream, review
   passing with the translator in the package.
+- One more batch beyond the 12 runs, decided and submitted
+  (`…-diag8-52b11747`, eight runs side by side, about one GPU-hour).
+  Reason: the goal was set again with the instruction to keep iterating
+  on results, the target is missed, and diag7 names a specific gap: at
+  drift weight 30 the encoder's ideal readout is 0.435 and the learner
+  collects 0.399, with 45% of earlier-class images going to the newest
+  classes at the end. The translator is trained only on images of the two
+  current classes and is asked to move generated features of all the
+  others. Four ideas, all in the experiment code only:
+  - a linear translator, which leaves directions the current images do
+    not span untouched (`lin-h100`, `lin-h30`);
+  - training the translator also on blends of two current images, half
+    of them inverted, to widen where it is fitted (`ood-h100-t`,
+    `ood-h30-t`, `lin-ood-h30`);
+  - holding the encoder on those blends at weight 1,000 while the current
+    images are held loosely (`oodhold-h100-t`, `oodhold-h30-t`);
+  - a predictive hold: a second network maps the encoder's features back
+    to the anchor's, so the encoder may move wherever the move can be
+    undone (`pred-h300-t`).
+  Whatever the outcome this is the last search batch of the round; the
+  validation of the promoted reference does not wait for it.
