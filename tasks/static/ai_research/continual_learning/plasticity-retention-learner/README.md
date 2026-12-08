@@ -96,8 +96,10 @@ rules and the brief of version 24 and changes the reference (0.425; streams
 0.435, 0.426, 0.413; about 2,250 s each) and the measurement (review of
 executed code only, start-up time forgiven). Version 26 changes only the
 reference again (0.445; streams 0.450, 0.459, 0.427; about 2,830 s each).
-The best valid agent run so far, 0.314, is 0.71 of it. Two 12-hour runs
-(trials 118 and 119) are in progress.
+The first 12-hour run to finish, trial 118 (codex, version 25, 11 h 55 min),
+scores 0.384 (P 0.498, R 0.297): 0.86 of the version 26 reference and
+0.07 to 0.09 above the same agent's six-hour runs. Trial 119 (deepseek) is
+in progress.
 
 **Open.** `harbor check` is a model-based review and was skipped on the
 author's instruction (2026-12-07): no reviewer was run, so there is no
@@ -135,10 +137,10 @@ from worse, and makes the gate depend on what the learner executes.
 | Reference, mean of three hidden streams | 0.445 (0.450, 0.459, 0.427), from 0.425 and 0.372 | No: 0.005 short, one stream 0.003 under 0.43 |
 | Reference retention at performance of 0.72 or more | 0.255 at 0.778 | No |
 | Reference time per stream | 2,799 to 2,857 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.71 for the six-hour runs (0.314 of 0.445); trial 118 is being scored, 119 is running | Open |
-| Agent time used | trials 112, 113 and 117 lost to the platform; 118 and 119 in progress | Open |
-| 12-hour against 6-hour runs | trials 118 and 119 in progress | Open |
-| Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction, to be confirmed on new runs |
+| Best agent run as a share of the reference | 0.86: trial 118, 12 hours, 0.384 of 0.445 (six-hour runs 0.71); trial 119 running | No: above 0.75 on the first of four runs |
+| Agent time used | trial 118 used 11 h 55 min of 12; trials 112, 113 and 117 lost to the platform; 119 in progress | Yes so far (one run) |
+| 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek (119) in progress | Yes for codex |
+| Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
 | Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit) | Yes |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
@@ -4529,3 +4531,36 @@ without waiting.
 - The first diag14 upload failed within three minutes: I passed a variant
   name the diagnosis script does not have. Resubmitted at 22:18 UTC as
   trial `…-diag14-c85d6867-1` with the same eight runs.
+
+### 2026-12-08 (hundred-and-twenty-seventh entry)
+
+- Trial 118 (codex, 12 hours, version 25) finished: reward 0.384, streams
+  0.380 / 0.389 / 0.384, P 0.503 / 0.505 / 0.486, R 0.286 / 0.299 / 0.304,
+  about 1,740 s and 17 MiB per stream. Every check passed; the review
+  removed no line. The agent worked 11 h 55 min of 12
+  (`experiment/v25/t118/`).
+- Its learner: each image goes through a fixed arithmetic descriptor
+  (colour means, contrast, oriented gradients at two scales; no weights),
+  a fully trained encoder and cosine classifier sit on top, and one
+  class-conditioned flow model replays descriptors. The memory lives in a
+  space that cannot drift, which is where its retention comes from (0.297
+  against the reference's 0.255); the weak descriptor costs it performance
+  (0.498 against 0.778). This differs from trial 100, blocked on version
+  22, whose features came from untrained network filters with only a
+  classifier trained; here every weight is trained on every task.
+- Against the criteria: 12 hours beat 6 hours for the same agent by 0.070
+  to 0.086 (target +0.03, met); agent time 11 h 55 min (met); nothing
+  zeroed for unused code (met). The run is 0.86 of the version 26
+  reference and 0.90 of the version 25 one, above the 0.75 target. That
+  criterion now fails unless the reference rises to 0.512, which tuning of
+  the current design has not approached in six batches.
+- What the run shows for the reference: retention 0.30 is reachable inside
+  the rules by replaying in a space fixed by construction. The reference
+  keeps its memory in encoder features and follows their drift with a
+  translator. A combination to test next: the reference's encoder with a
+  generator that replays fixed descriptors or low-resolution images at the
+  input side, so the memory does not drift while the encoder keeps
+  training.
+- diag14: the oracle run is trial `…-diag14-c85d6867-3` (trials 1 and 2 of
+  that upload are the platform's description runs); running.
+- Results page republished with trials 118 and 121.
