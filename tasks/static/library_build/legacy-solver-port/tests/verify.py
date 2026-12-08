@@ -22,7 +22,7 @@ verify_core.main(
         "--reward-mode",
         "area",
         "--expected-hidden",
-        "43,32,6,80,42,42,48,39,9,40",
+        "43,32,6,82,44,44,48,39,9,40",
         "--time-budget",
         "34000",
     ]

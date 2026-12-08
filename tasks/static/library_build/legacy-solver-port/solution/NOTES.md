@@ -36,7 +36,7 @@ depend on whether the gradient is requested.
    the discrete part of the cavity) are neglected, which is why the gradient is smooth even though the energy is not.
 3. `deriv` then maps the Cartesian derivative to the free coordinates (identity for XYZ input with all flags 1); output order as in step 1.
 
-## Uncertainties
+## Limits of the reference
 * Single-atom jobs: the original writes no `GRADIENTS` entry; the solver writes `[0,0,0]`.
 * Not implemented: `GRAD` with Z-matrix input (internal-coordinate gradients), and EPS with optimisation, FORCE, PDB input or MOZYME.
   With `PRECISE`, EPS+GRAD uses the central-difference DCART stencil of `cartesian_gradient`; this combination is outside the scope of the brief.
@@ -110,10 +110,9 @@ Jobs: `PM7 CYCLES=n CHARGE=q` on a protein (H, C, N, O, S, more than 250 atoms h
    are at most 1e-5 times the direction. The driver adds 1e4 to the saved previous function value after every call, clips a step to twice the root-mean-square of the last ten step lengths (at most 2 A) and every coordinate to 0.2 A.
    Cycle 3 is the quasi-Newton step from cycle 2 (theta = y'y/s'y of the first pair), cycle 4 is near cycle 2 (trial 1e-5 along that direction), the update with that pair is *skipped* (the original's gradient difference over 1.6e-5 A has the wrong sign),
    cycle 5 is near cycle 3, cycle 6 is the first genuinely new point.
-4. **The skipped update is a property of the original's SCF, not of the energy surface.** `selcon = min(100 scfcrt, 0.1, max(scfcrt gnorm^3, scfcrt))` with the gradient norm of the previous cycle is 0.01 kcal/mol at the start, so the SCF stops early and its
-   density error (not the energy error: 5e-4) moves a gradient by about 0.05; the directional difference over 1.6e-5 A is 4e-3 for exact densities and -3e-2 with the early stop, so with a converged SCF the update is taken and the path
-   is different from cycle 5 on. The solver runs the ITER port of `scf.py` (dense, the same code as for the small molecules) on the Fock matrix of `scale.BigCalc` (`popt._BigHam`), starting each cycle from the density of the previous
-   one, with `gnorm` of the previous cycle. The truncation of `BigCalc` at 7/9/10 A shifts every cycle energy by a nearly constant few 1e-4 kcal/mol.
+4. **The skipped update follows from where the original stops its SCF.** `selcon = min(100 scfcrt, 0.1, max(scfcrt gnorm^3, scfcrt))` with the gradient norm of the previous cycle is 0.01 kcal/mol at the start, so the SCF
+   stops early and its density error (not the energy error: 5e-4) moves a gradient by about 0.05, which decides the sign of the gradient difference of cycle 4. `popt._BigHam` gives the Fock matrix of `scale.BigCalc` to the dense SCF of `scf.py`,
+   which starts each cycle from the density of the previous one, with `gnorm` of the previous cycle. The truncation of `BigCalc` at 7/9/10 A shifts every cycle energy by a nearly constant few 1e-4 kcal/mol.
 5. **Gradient.** `popt.near_pair_gradient`: the forward-difference stencil of `dcart`/`dhc` (partner atom shifted by 5e-5 A in x, y, z, atom shifted by 1e-4 A) on the pair energy with the final density fixed, for the pairs closer than 7 A.
    Beyond: analytic derivatives of the monopole Coulomb term, the point-charge exchange of the 7 A to `rk` shell and the tail of the core-core term. Corrections: analytic dispersion, the original's finite-difference hydrogen-bond and amide-torsion terms
    (which are not exact derivatives: the exact derivative differs by 0.3 kcal/mol/A on one hydrogen). An SCF stopped at a different point moves the gradient on sulfur atoms by about 0.16 kcal/mol/A,

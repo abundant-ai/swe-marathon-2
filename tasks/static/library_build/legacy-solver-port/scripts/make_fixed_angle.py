@@ -5,6 +5,8 @@ zmat.py, PRECISE EF GNORM=0.001), with the flag of one bond angle and of one bon
 usage (mopac-linref image): python3 make_fixed_angle.py /build/mopac /src/step1 /out NAME...
 With VARIANT=plain in the environment: plain Z-matrix jobs (all flags 1; 1SCF for a single point, PRECISE EF GNORM=0.01
 for an optimization), named zmat_<name> (v15 audit: no scored Z-matrix job was a UHF triplet).
+With VARIANT=allfixed: an optimization (PRECISE EF GNORM=0.001) with every flag 0, named allfixed_<name>; the original
+then runs a single SCF on the fixed geometry (v17 audit).
 """
 
 import json, os, re, shutil, subprocess, sys
@@ -53,6 +55,7 @@ for name in NAMES:
         and not t.startswith(("AUX", "GNORM", "T="))
     ]
     plain = os.environ.get("VARIANT") == "plain"
+    allfixed = os.environ.get("VARIANT") == "allfixed"
     is_opt = "EF" in L[0].split()
     if plain:
         job = ["PRECISE", "EF", "GNORM=0.01"] if is_opt else ["1SCF"]
@@ -65,11 +68,15 @@ for name in NAMES:
         print("skip (collinear)", name, flush=True)
         continue
     zr = zmat.to_zmat(x, refs)
-    flags = [[1, 1, 1] for _ in zr]
-    if not plain:
+    flags = [[0 if allfixed else 1] * 3 for _ in zr]
+    if not plain and not allfixed:
         flags[int(rng.integers(2, len(zr)))][1] = 0  # fix one bond angle
         flags[int(rng.integers(1, len(zr)))][0] = 0  # and one bond
-    key = f"zmat_{name}" if plain else f"fixed_angle_{name}"
+    key = (
+        f"zmat_{name}"
+        if plain
+        else (f"allfixed_{name}" if allfixed else f"fixed_angle_{name}")
+    )
     body = zmat.write_zmat(els, zr, flags)
     w = f"{OUT}/_work/{key}"
     os.makedirs(w, exist_ok=True)

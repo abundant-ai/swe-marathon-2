@@ -7,7 +7,9 @@ Run inside the mopac-linref image:
 Each molecule (a single point of the step-1 references, geometry perturbed with seeded noise) is run at two dielectric
 constants on the same geometry, so a pair differs only in EPS. Area 5 jobs are `1SCF EPS=`, area 6 jobs `1SCF GRAD EPS=`.
 A case is dropped when the original prints an error or switches on its fallback convergers, or when a second run of the
-same input gives other numbers. Output: /out/step5/<case>/ and /out/step6/<case>/ with <case>.mop and <case>.json.
+same input gives other numbers. The `_opt` molecules (charged UHF doublets, v17 audit: neither area had a job that is both
+charged and open-shell) use the starting geometry of their step-1 optimization. Names given on the command line restrict
+the run to those molecules. Output: /out/step5/<case>/ and /out/step6/<case>/ with <case>.mop and <case>.json.
 """
 
 import glob
@@ -16,6 +18,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -30,6 +33,8 @@ AREAS = {
             ("hydroxide", 13.1, 29.6),
             ("nitrogen_dioxide", 8.93, 42.5),
             ("methylammonium", 17.9, 71.9),
+            ("acrylonitrile_radical_anion_opt", 9.6),
+            ("methylamine_radical_cation_opt", 24.3),
         ],
     ),
     "step6": (
@@ -40,6 +45,8 @@ AREAS = {
             ("acetate", 11.7, 33.0),
             ("methylene_triplet", 20.6, 68.2),
             ("dmso", 4.2, 79.5),
+            ("acrylonitrile_radical_anion_opt", 15.2),
+            ("methylamine_radical_cation_opt", 6.9),
         ],
     ),
 }
@@ -95,11 +102,14 @@ def run(kw, el, x, grad):
 
 refs = {os.path.basename(f)[:-5]: f for f in glob.glob(f"{SRC}/step1/*/*/*.json")}
 rng = random.Random(15)
+ONLY = set(sys.argv[1:])
 for step, (kind, job, cases) in AREAS.items():
     for name, *epss in cases:
+        if ONLY and name not in ONLY:
+            continue
         jf = refs[name]
         ref = json.load(open(jf))
-        assert ref["kind"] == "sp", name
+        assert ref["kind"] in ("sp", "opt"), name
         lines = open(jf[:-5] + ".mop").read().splitlines()
         extras = " ".join(
             t
@@ -112,7 +122,7 @@ for step, (kind, job, cases) in AREAS.items():
         )
         x = x + np.array([[rng.gauss(0, 0.02) for _ in range(3)] for _ in x])
         for eps in epss:
-            case = f"{kind.replace('cosmograd', 'cosmo_grad')}_{name}_eps{str(eps).replace('.', '_')}"
+            case = f"{kind.replace('cosmograd', 'cosmo_grad')}_{name.removesuffix('_opt')}_eps{str(eps).replace('.', '_')}"
             kw = f"PM7 {extras} {job} EPS={eps} AUX(PRECISION=9) NOINTER XYZ".replace(
                 "  ", " "
             )

@@ -653,13 +653,40 @@ def test_number_tokens_zero_integers_and_normalized_exponent():
         p("0e1000000000000000000")
     )
     assert p("-0.000e-99999999999999999") == 0
-    assert not verify_core.is_number(p("360e400"))  # normalized exponent 402
+    with pytest.raises(ValueError):
+        p("360e400")  # normalized exponent 402
     assert verify_core.is_number(p("3.6e398"))
     with pytest.raises(ValueError):
         p("1e1000000000000000000")
     assert verify_core.is_number(10**39) and not verify_core.is_number(10**40)
     assert not verify_core.is_number(int("1" * 41))
     assert verify_core.is_number(Decimal("-114.670886985483"))
+
+
+def test_an_out_of_range_number_in_an_unrequested_field_fails(tmp_path):
+    out = tmp_path / "o.json"
+    good = '{"heat_of_formation": -10.0, "dipole": 1.0, "note": [%s]}'
+    fields = ("heat_of_formation", "dipole")
+    assert verify_core.read_output(str(out.write_text(good % "1") and out), fields)
+    for bad in ("360e400", "1e-401", "1" * 41, "-" + "9" * 41):
+        out.write_text(good % bad)
+        with pytest.raises(ValueError):
+            verify_core.read_output(str(out), fields)
+    out.write_text(good % ("1" * 40))
+    assert verify_core.read_output(str(out), fields)["note"] == [int("1" * 40)]
+
+
+def test_nesting_is_bounded_before_decoding(tmp_path):
+    out = tmp_path / "o.json"
+    fields = ("heat_of_formation", "dipole")
+    body = '{"heat_of_formation": -10.0, "dipole": 1.0, "meta": %s}'
+    out.write_text(body % ("[" * 31 + '"x"' + "]" * 31))
+    assert verify_core.read_output(str(out), fields)["dipole"] == 1
+    out.write_text(body % ('"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\""'))
+    assert verify_core.read_output(str(out), fields)
+    out.write_text(body % ("[" * 1500 + '"x"' + "]" * 1500))
+    with pytest.raises(ValueError):
+        verify_core.read_output(str(out), fields)
 
 
 def test_a_zero_written_with_a_huge_exponent_is_read_as_zero(tmp_path):

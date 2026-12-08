@@ -130,7 +130,13 @@ def main(argv):
         # the Z-matrix -> Cartesian conversion of pm7/formats.py gives the mirror image (z -> -z) of
         # MOPAC's frame; energies do not care, the discrete COSMO surface does
         job.coords = job.coords * np.array([1.0, 1.0, -1.0])
-    if zi is not None and not job.one_scf and not job.force:
+    if zi is not None and not job.one_scf and not job.force and not zi.variables():
+        # every flag 0: the original prints "NO PARAMETERS MARKED FOR OPTIMIZATION, SO 1SCF WAS USED"
+        job.one_scf = True
+        res = run_job(job)
+        res["optimized_geometry"] = np.asarray(job.coords, float).ravel().tolist()
+        job.one_scf = False
+    elif zi is not None and not job.one_scf and not job.force:
         res, xall = formats.optimise_internal(job, zi)
     elif (
         len(job.elements) > BIG_ATOMS

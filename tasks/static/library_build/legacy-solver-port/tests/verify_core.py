@@ -329,7 +329,32 @@ def parse_number_token(tok):
         raise OutOfRange(
             "exponent"
         )  # beyond 1e12: no coefficient of an out.json of 50 MB brings it back in range
-    return Decimal(tok)
+    d = Decimal(tok)
+    if not is_number(d):
+        raise OutOfRange(tok[:60])
+    return d
+
+
+def parse_int_token(tok):
+    """json parse_int hook: the same digit bound for a number written without point or exponent."""
+    if len(tok.lstrip("-").lstrip("0")) > MAX_DIGITS:
+        raise OutOfRange(tok[:60])
+    return int(tok)
+
+
+# Arrays and objects in out.json nest at most MAX_DEPTH levels (the contracted fields need 3); deeper nesting fails the
+# job before the document is decoded, so the outcome does not depend on the decoder's recursion limit.
+MAX_DEPTH = 32
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+_JSON_BRACKET = re.compile(r"[\[\]{}]")
+
+
+def check_depth(text):
+    depth = 0
+    for m in _JSON_BRACKET.finditer(_JSON_STRING.sub('""', text)):
+        depth += 1 if m.group() in "[{" else -1
+        if depth > MAX_DEPTH:
+            raise OutOfRange("nesting")
 
 
 def is_number(v):
@@ -410,9 +435,14 @@ def read_output(path, fields=()):
         raise ValueError("out.json is not a regular file")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd) as fh:
-        got = json.loads(
-            fh.read(), parse_constant=reject_constant, parse_float=parse_number_token
-        )
+        text = fh.read()
+    check_depth(text)
+    got = json.loads(
+        text,
+        parse_constant=reject_constant,
+        parse_float=parse_number_token,
+        parse_int=parse_int_token,
+    )
     if not isinstance(got, dict):
         raise TypeError("out.json is not an object")
     check_schema(got, set(fields))
