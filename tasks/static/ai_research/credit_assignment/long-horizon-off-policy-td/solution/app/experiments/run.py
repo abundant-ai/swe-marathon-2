@@ -29,7 +29,8 @@ CHECKPOINTS = 20
 ABLATIONS = {"key_tab150", "key_tile", "key_rand", "key_rand_noise", "umb_rand",
              "umb_tile", "chain_tab30k", "sparse_tab", "two_state", "hidden_mix"}
 FEEDBACK_CASES = {"two_state", "baird", "hidden_mix"}
-IMPLEMENTATION = "omr-memory-4"
+EXOGENOUS_CASES = {"key_alias_exo", "umb_tile_exo", "key_alias_exo8", "key_alias_exo64", "chain_alias_exo"}
+IMPLEMENTATION = "omr-memory-5"
 
 
 def candidates(case: Case, name: str) -> list[dict[str, Any]]:
@@ -188,6 +189,8 @@ def ablated(spec, mode, name):
         learner.reward_regularization = False
     elif name == "one_backup":
         learner.one_backup = True
+    elif name == "no_set_aside":
+        learner.detector.enabled = False
     return learner
 
 
@@ -216,6 +219,9 @@ def learner_runs(protocol: Protocol, result: dict, seeds: tuple[int, ...]) -> No
         for name in ("raw_rewards", "one_backup"):
             result["runs"][name] = [protocol.run(lambda spec, mode: ablated(spec, mode, name),
                                                   seed, case.steps) for seed in seeds]
+    if case.key in EXOGENOUS_CASES and case.mode == "evaluation":
+        result["runs"]["no_set_aside"] = [protocol.run(lambda spec, mode: ablated(spec, mode, "no_set_aside"),
+                                                        seed, case.steps) for seed in seeds]
     if case.key in FEEDBACK_CASES and case.mode == "evaluation":
         result["runs"]["projected_feedback"] = [protocol.run(ProjectedFeedback, seed, case.steps) for seed in seeds]
 

@@ -62,9 +62,10 @@ def censored() -> Instance:
 def cases() -> list[Case]:
     public = envs.public_instances()
     keys = ["key_tab", "key_tile", "key_alias", "umb_tab", "umb_rand", "chain_tab",
-            "chain_tile", "sparse_tab", "sparse_tile", "baird", "two_state", "kolter", "rnd0"]
+            "chain_tile", "sparse_tab", "sparse_tile", "baird", "two_state", "kolter", "rnd0",
+            "key_alias_exo", "umb_tile_exo"]
     budgets = [200_000, 64_000, 64_000, 200_000, 64_000, 200_000, 64_000, 200_000,
-               64_000, 60_000, 60_000, 60_000, 60_000]
+               64_000, 60_000, 60_000, 60_000, 60_000, 64_000, 64_000]
     result = [Case(key, instance, budget, random_counterexample=key == "rnd0")
               for key, instance, budget in zip(keys, public, budgets, strict=True)]
     result += [
@@ -93,6 +94,14 @@ def cases() -> list[Case]:
         Case("hidden_mix", hidden_mixture(), 60_000),
         Case("censored", censored(), 60_000),
     ]
+    # the size of an exogenous process, around the public key_door aliased instance with a chain
+    key_alias = next(case.instance for case in result if case.key == "key_alias")
+    for states in (8, 64):
+        result.append(Case(f"key_alias_exo{states}", envs.with_exogenous(key_alias, num_states=states, seed=7),
+                           64_000))
+    result.append(Case("chain_alias_exo", envs.with_exogenous(
+        next(case.instance for case in result if case.key == "chain_alias"), num_states=32, active=2,
+        stay=0.9, seed=48), 48_000))
     for key in ("key_tab", "key_tile", "umb_tab", "chain_tab", "chain_tile", "sparse_tab", "umb_tile"):
         instance = next(case.instance for case in result if case.key == key)
         result.append(Case(key, instance, 64_000, "control"))
