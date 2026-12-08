@@ -13,8 +13,8 @@ VERIFY_PY = TASK / "tests" / "verify.py"
 def compute_reward(
     score_raw: float,
     gates_passed: bool,
-    reward_floor: float = 0.525,
-    reward_target: float = 0.605,
+    reward_floor: float = 0.568,
+    reward_target: float = 0.604,
 ) -> float:
     if not gates_passed:
         return 0.0
@@ -39,15 +39,15 @@ def compute_frontier_rsi(
 
 def test_manifest_thresholds_match_contract() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert abs(float(manifest["reward_floor"]) - 0.525) < 1e-9
-    assert abs(float(manifest["reward_target"]) - 0.605) < 1e-9
+    assert abs(float(manifest["reward_floor"]) - 0.568) < 1e-9
+    assert abs(float(manifest["reward_target"]) - 0.604) < 1e-9
     assert float(manifest["reward_floor"]) < float(manifest["reward_target"]) <= 1.0
 
 
 def test_reward_curve_boundaries_and_exact_unrounded_replay() -> None:
-    assert compute_reward(0.525 - 0.05, True) == 0.0
-    assert compute_reward(0.525, True) == 0.0
-    mid = 0.5 * (0.525 + 0.605)
+    assert compute_reward(0.568 - 0.05, True) == 0.0
+    assert compute_reward(0.568, True) == 0.0
+    mid = 0.5 * (0.568 + 0.604)
     assert abs(compute_reward(mid, True) - 0.5) < 1e-12
     # Unrounded high-precision raw value replays identically
     raw_val = (
@@ -56,12 +56,12 @@ def test_reward_curve_boundaries_and_exact_unrounded_replay() -> None:
         + 0.20 * (0.70 * (2601 / 5000) + 0.30 * (1.0 - 2.0 * 0.041234567))
     )
     replayed = compute_reward(raw_val, True)
-    expected = max(0.0, min(1.0, (raw_val - 0.525) / (0.605 - 0.525)))
+    expected = max(0.0, min(1.0, (raw_val - 0.568) / (0.604 - 0.568)))
     assert abs(replayed - expected) < 1e-15
-    assert compute_reward(0.605, True) == 1.0
-    assert compute_reward(0.6068, True) == 1.0
+    assert compute_reward(0.604, True) == 1.0
+    assert compute_reward(0.6050, True) == 1.0
     # Gate failure must force reward = 0.0 even when score_raw exceeds target
-    assert compute_reward(0.6068, False) == 0.0
+    assert compute_reward(0.6050, False) == 0.0
 
 
 def test_frontier_rsi_posthoc_rescaling_from_score_raw() -> None:

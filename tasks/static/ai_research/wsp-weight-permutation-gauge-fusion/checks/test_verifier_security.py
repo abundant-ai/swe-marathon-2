@@ -163,8 +163,8 @@ def _make_synthetic_fixtures(tmp_path: Path):
     manifest = {
         "model_sha256": model_hashes,
         "cal_unlabeled_sha256": cal_hash,
-        "reward_floor": 0.525,
-        "reward_target": 0.605,
+        "reward_floor": 0.568,
+        "reward_target": 0.604,
     }
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")

@@ -40,6 +40,8 @@ def test_task_toml_v14_separate_verifier_contract() -> None:
         "v2",
         "v3",
         "0.525",
+        "0.568",
+        "0.604",
         "0.605",
         "0.6068",
         "Git Re-Basin",
