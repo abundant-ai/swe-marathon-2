@@ -2702,3 +2702,11 @@ version 16 with these trials:
 | 125, 130 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
 
 Results, with agent, checking and total time, will be added as the trials finish.
+- Status at 23:55 UTC:
+  - The oracle (126) is running.
+  - The empty submission (127) failed at image build. `lake update` on the build host could not
+    resolve github.com while fetching a Lean dependency (`quote4`). This is the same
+    infrastructure fault as oracle 114 on version 16, not a task problem.
+  - The model trials 128 and 129 are queued.
+  - Oddish's QA audits 125 and 130 finished with status success.
+  - Recreating 127 needs a resubmission of the identical bundle, which waits for the user.
