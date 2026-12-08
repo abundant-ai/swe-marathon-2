@@ -2117,8 +2117,9 @@ Proposition 2; `dev/PROGRESS.md`.
   user's approval).
 - Packaged sandboxed check of the fixed learner (before the heir became the smallest-hash
   extension): reward 0.5679 without judges and Lean, passed (version 15: 0.5627). Stability 8/8,
-  tabular 0.579, accuracy 0.810 (26/27), control 0.960, benchmark 0.40 s per batch. A rerun on
-  the final code is in progress.
+  tabular 0.579, accuracy 0.810 (26/27), control 0.960, benchmark 0.40 s per batch. The rerun
+  on the final code (smallest-hash heir) gave the same: reward 0.5679, passed, benchmark 0.39 s
+  (`experiment/oddish/package_verify_v16b_oracle.log`).
 - Independent proof review of the new propositions: no claim wrong, and a scratch simulation on a
   random 5-state Markov problem with caps 2, 6 and 50 grew no memory at any regrowth. Its gaps
   were wording, all fixed in the paper: the general Markov clause now conditions on the tabulated
