@@ -775,6 +775,49 @@ new. Addressed in v28:
   exempted from the clean-room screens by its key); `harbor_report` stays in the repository's
   `task.toml` (required by the rating policy) and is stripped from the Oddish upload.
 
+**v28** (2026-12-03): do-nothing **0.0**; the oracle stopped with a grader error: 8,935 of 8,936
+cases reproduced, and the new live case `f_ctl_binary_output_wedges_static` wrote a binary `.frd`
+that differed between two gold runs. Dropped in v29.
+
+**v29** (2026-12-03): oracle **0.99998** (8,934/8,935 batch cases, 31/31 GUI sessions, CUA 1.000
+on all 22 criteria, `PROGRESS.md` accepted), do-nothing **0.0**. The one failing case,
+`m_bad_number_beamnldyeortho`, prints its messages in a different order from the recording (the
+gold's own output is not reproducible for this deck); it is dropped after v29.
+
+CUA controls on v29's stage (throwaway tasks, `scripts/cua/make_cua_debug_task.sh`, which now
+seals `/app/rebuild` as the verifier does: root-owned, no group or other write):
+
+| Control | CUA reward | Earlier |
+|---|---|---|
+| stub (a cgx that opens no window) | 0.000 | about 0 |
+| mutant (planted bugs, `controls/mutate_cgx.py`) | 0.301 | 0.46-0.50 |
+| visual (bugs that only show on screen) | 0.603 | about 0.61 |
+
+### Agent trial (v29, Claude Code, claude-opus-5-5)
+
+One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
+cancelled after an hour): raw score **0.213** (deterministic 0.172, CUA 0.378, `PROGRESS.md`
+accepted). Under the linear ramp added on 2026-12-04 that is a reward of 0. The agent stopped on its
+own after 9 h 14 min of its 12 h (cost $565); grading took 3 h 10 min.
+
+| Family | Share passed | Family | Share passed |
+|---|---|---|---|
+| cli | 1.000 | contact | 0.172 |
+| suite | 0.324 | mut | 0.153 |
+| opt | 0.293 | control | 0.147 |
+| gen | 0.247 | dynamics | 0.096 |
+| fresh | 0.242 | cfd | 0.061 |
+| cgx_am | 0.237 | cgx | 0.050 |
+| cgx_gap | 0.035 | cgx_nz | 0.024 |
+| materials | 0.013 | thermal, sensitivity, gui | 0.000 |
+
+Its ccx finishes about 640 of the 654 upstream decks with the right exit code, but contact, CFD,
+design sensitivity, mesh refinement, crack propagation, electromagnetics and cavity radiation are
+not implemented (its own `PROGRESS.md` says so). Its cgx opens a real window; every scripted GUI
+session failed (screenshots 2-50 % of pixels off, terminal text, extra files). CUA: PASS on
+`open_results`, `end_to_end`, `prepro_mesh`, `sweep_body` and `errors`; PARTIAL on seven; FAIL on
+ten (picking, cut/zoom, vectors, result display among them).
+
 **v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
 the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
 (`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as
@@ -899,7 +942,7 @@ families      = suite, gen, mut, opt, cli, fresh (ccx batch); cfd, contact, cont
 family score  = cases passed / cases graded in that family
 deterministic = mean of the 17 family scores
 cua           = sum(weight_c * s_c) / sum(weight_c),  s_c = 1 PASS, 0.5 PARTIAL, 0 FAIL
-raw_score = 0.8 * deterministic + 0.2 * cua
+raw_score = 0.8 * deterministic + 0.2 * cua      (times 0.95 when PROGRESS.md is not accepted)
 reward    = max(0, 10 * raw_score - 9)
 ```
 
