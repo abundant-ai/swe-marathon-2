@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from verifier.contracts import CheckResult, RegisteredCheck, VerificationContext, VerificationResult
+from verifier.contracts import (
+    CheckResult,
+    RegisteredCheck,
+    VerificationContext,
+    VerificationResult,
+)
 from verifier.registry import JUDGES
 from verifier.scoring import combine
 

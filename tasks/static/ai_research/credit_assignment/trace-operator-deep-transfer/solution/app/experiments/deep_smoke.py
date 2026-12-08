@@ -14,7 +14,6 @@ from pathlib import Path
 import numpy as np
 from credit_lab.deep import AGENT, make_env, random_returns, train
 from credit_lab.operators import make_reference
-
 from trace_op import make_operator
 
 INSTANCES = {"breakout": ("minatar", "breakout", {}), "breakout-delay50": ("delayed", "breakout", {"delay": 50}),

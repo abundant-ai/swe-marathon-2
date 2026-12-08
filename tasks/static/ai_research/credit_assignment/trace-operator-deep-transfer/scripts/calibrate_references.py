@@ -27,8 +27,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "tests")]
 
-from verifier.jobs import Job, run_jobs  # noqa: E402
-from verifier.source import BENCHMARK  # noqa: E402
+from verifier.jobs import Job, run_jobs
+from verifier.source import BENCHMARK
 
 PRIVATE = ROOT / "tests" / "private"
 PATHS = [str(ROOT / "common"), str(ROOT / "tests")]

@@ -17,7 +17,6 @@ from pathlib import Path
 import numpy as np
 from credit_lab.operators import make_reference
 from credit_lab.tabular import control_returns, evaluation_errors, make_instance, run
-
 from trace_op import make_operator
 
 INSTANCES = {

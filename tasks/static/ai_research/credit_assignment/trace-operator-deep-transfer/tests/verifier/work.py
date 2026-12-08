@@ -103,12 +103,13 @@ def random_job(payload: dict) -> dict:
 
     env = deep_env(payload["instance"])
     returns = random_returns(env, int(payload.get("episodes", 256)), int(payload.get("seed", 0)))
-    return {"mean": float(returns.mean()), "count": int(len(returns))}
+    return {"mean": float(returns.mean()), "count": len(returns)}
 
 
 def safety_job(payload: dict) -> dict:
     """Check one safety case at its shape; see ``safety.check_case``."""
     import jax
+
     from verifier import safety
 
     case = payload["case"]

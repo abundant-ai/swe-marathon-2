@@ -48,6 +48,7 @@ Decisions:
 - `key_door` L = 120 with six distractors is flat for every operator at this budget (area 0.143 on all seeds). Kept in the table as a negative result for the budget, not for the operators.
 - `umbrella` with noise 0.2 does not separate the operators; the noise-0.5 loss in section 2 did not reappear at the lower noise.
 - `experiments/safety_check.py` on 20 MDPs: every contraction ratio of the budgeted trace is below γ and below Retrace(1)'s; uncorrected Q(1) expands the sign(π − μ) pair on all 20.
+- `experiments/deep_smoke.py` (3 instances, 2 seeds, 20,000 steps): the operator trains inside the agent under `jit` and `vmap`. The two seeds of one operator differ by more than the operators differ, so the table in the paper ranks nothing. The run was interrupted by container restarts, so the script now saves after every run and resumes.
 
 ## 6. Open items
 

@@ -9,7 +9,6 @@ README, not here, because they take tens of minutes on one CPU core.
 from __future__ import annotations
 
 import pytest
-
 from harness import FIXTURES, ORACLE, run
 
 

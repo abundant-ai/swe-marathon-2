@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORDS = re.compile(r"judg|verif|rubric|grader|grading|graded|hidden|ladder|score|candidate|submission|logfire|"
-                   r"pydantic|oddish|harbor", re.I)
+                   r"pydantic|oddish|harbor", re.IGNORECASE)
 VISIBLE = [ROOT / "instruction.md", ROOT / "environment" / "Dockerfile", ROOT / "environment" / "pyproject.toml",
            *sorted((ROOT / "common" / "credit_lab").rglob("*.py")), ROOT / "common" / "credit_lab" / "README.md"]
 

@@ -19,7 +19,13 @@ from verifier.contracts import CandidateFailure, CheckResult, VerificationContex
 from verifier.exported import aux_bytes_per_seed
 from verifier.jobs import Job
 from verifier.sandbox import run_unit_tests
-from verifier.source import BENCHMARK, DEEP_SHAPE, TABULAR_SHAPE, OperatorSource, run_trusted
+from verifier.source import (
+    BENCHMARK,
+    DEEP_SHAPE,
+    TABULAR_SHAPE,
+    OperatorSource,
+    run_trusted,
+)
 
 TABULAR_SPEC = {"num_actions": 4, "obs_shape": [23], "feature_dim": 23, "gamma": 0.97}
 DEEP_SPEC = {"num_actions": 5, "obs_shape": [10, 10, 6], "feature_dim": 128, "gamma": 0.99}

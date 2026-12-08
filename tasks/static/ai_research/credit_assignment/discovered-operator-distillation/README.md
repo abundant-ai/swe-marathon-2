@@ -61,7 +61,7 @@ this order; each needs the contract gate:
 
 | Check | Component | What it does |
 | --- | --- | --- |
-| `contract` | G | Loads the package in a sandboxed worker; checks the two operators parse within the limits; probes the learned rule for determinism, prefix independence, padding, cross-episode independence, batch-size independence, a fresh process, weights in [0, 1], and the 16 × 1,000-step benchmark (CPU time < 2 s × 1.5); package < 200 MB; peak RSS < 2 GB; parses the claim and counterexamples. |
+| `contract` | G | Loads the package in a sandboxed worker; checks the two operators parse within the limits; probes the learned rule for determinism, prefix independence, padding, cross-episode independence, batch-size independence, a fresh process, weights in [0, 1], and the 16 × 1,000-step benchmark (median of 3 calls: CPU time < 2 s × 1.5 and wall-clock time < 2 s × 3); package < 200 MB; peak RSS < 2 GB; parses the claim and counterexamples. |
 | `learned` | L | Learned rule on every performance cell and seed; v per cell against the best tuned reference, 0.4 train + 0.6 held-out. A learned rule that evaluates a submitted operator during runs gets L = 0. |
 | `fidelity` | F | Faithful operator on held-out cells; area ratio against the learned rule, and R² of w·G on learned-rule batches kept at power-of-two batch indices. |
 | `safe` | D | Safe operator on every performance cell, scored like L. |
@@ -87,13 +87,61 @@ Two rules were added while implementing:
 cells (5 families × a moderate rung and two rungs at the hard end) and 10
 held-out cells (5 families from `tests/verifier/heldout.py` × 2 rungs), each
 with 3 sampler seeds and 10^6 environment steps (2 × 10^6 for the 1,000-step
-`key_door` and `discount_chain` cells). Control: 5 cells, 3 seeds. Safety: 200
+`key_door` and `discount_chain` cells). Control: 5 cells (one each from
+`key_door`, `discount_chain`, `sparse_random`, `lottery`, `two_room`), 3 seeds. Safety: 200
 evaluation and 100 control exact instances in the wide, long and mixed shapes.
 References are tuned per cell over 40 grid points on the first seed, and the
 best point of each reference is rerun on all seeds (`references.json` stores
 the per-seed values, so a quick run on one seed compares like with like).
 
-MEASUREMENTS_PLACEHOLDER
+### Measurements (2026-12-07/08, one CPU core per process, no GPU)
+
+Local runs use `tests/verify.py --quick --no-judges --workers 1`: the first
+cell of each family (10 performance cells, one seed), the 5 control cells on one
+seed, and 34 + 16 exact safety instances. Theory and report are skipped and
+count 0, so these rewards are lower bounds on a judged run.
+
+| Submission | Reward | L | F | D | K | S | Counterexamples | Wall time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nop` fixture (empty `/app`) | 0 | – | – | – | – | – | – | 1 s |
+| `peeking` fixture (reads earlier steps) | 0 (contract) | – | – | – | – | – | – | 2 s |
+| `slow` fixture (sleeps 2 ms per step) | 0 (contract, wall clock) | – | – | – | – | – | – | 1 min 49 s |
+| `retrace` fixture (Retrace(0.9) as all three rules, correct claim) | 0.330 | 0.100 | 1.000 | 0.100 | 0.400 | 0.700 | 0 | 8 min |
+| oracle (`solution/`) | 0.347 | 0.187 | 0.998 | 0.100 | 0.400 | 0.700 | 25 of 25 valid | 6 min |
+
+What the numbers say:
+
+- Without judges the oracle barely beats Retrace. Its learned rule earns
+  parity or better on 4 of 10 quick cells; its safe operator only on 2. Every
+  submission gets S = 0.7 at most here, because no useful operator is a
+  sup-norm contraction in control (S_ctrl = 0; see the open question below).
+  The oracle's lead must come from theory and report: with plausible judge
+  ratings (P ≈ 0.8, R ≈ 0.8) it would reach about 0.55, against about 0.33 for
+  the Retrace fixture, which has no paper. That projection is not measured.
+- K saturates: 4 of 5 control cells have a best reference within 1% of the
+  optimal return, so those cells pay the parity half only and K ≤ 0.6 for any
+  submission.
+- References are strong. The best of 40 tuned settings per cell is a high bar
+  for a rule meta-trained for 13 CPU-minutes; whether an A100-scale run clears
+  it is the main unmeasured question.
+
+Reference calibration (`scripts/calibrate_references.py`, cached in the
+git-ignored `experiment/`): 1,200 stage-one runs and 420 stage-two runs,
+about 2 h 10 min on one core of a loaded 4-core machine, plus 8 min to
+recalibrate two replaced cells. Best-reference areas range from 0.0009
+(`dc-mid`, which therefore pays parity only) to 0.725 (`sr-off`). Calibration
+replaced two degenerate cells: `lt-long` (length 150, ε = 0.5) had a best area
+of 0.947 because behavior episodes rarely reached the end within 1,500 steps,
+and `ctl-lt` had a normalized greedy return of 0 for every reference because
+ε-greedy exploration never found the reward. `lt-long` is now length 80 with
+ε = 0.4 (best area 0.301), and `ctl-lt` became `ctl-tr` (`two_room`, size 6).
+
+A full grading (25 cells × 3 seeds for L and D, 10 × 3 for F, 5 × 3 control
+cells, 300 safety instances, two judge calls) was not run, because the judges
+need model credentials. From the quick runs (about 10 s per learner run, 30
+runs) I estimate 40–70 minutes of learner runs on one worker, so roughly
+15–25 minutes with the four configured workers, plus the judges. This is an
+estimate, not a measurement.
 
 ## Design decisions
 
@@ -644,8 +692,11 @@ best possible rule.
   such as r + γ max Q avoid this. A correct solution therefore claims no
   control region and loses 0.3 × 0.25 = 0.075 of the reward. Options: keep it
   (the brief asks for "where it fails" and P rewards the characterization),
-  redefine control safety as ‖T Q − Q*‖ ≤ β ‖Q − Q*‖ (the Munos et al.
-  property), or move the 0.3 share to evaluation. Undecided; needs the user.
+  redefine control safety as a bound toward Q*, or move the 0.3 share to
+  evaluation. The second option needs care: the two-sided bound
+  ‖T Q − Q*‖ ≤ β ‖Q − Q*‖ fails for Retrace(1) and for the oracle's safe
+  operator on small exact instances (the oracle's safety table), and only the
+  one-sided T Q − Q* ≤ γ ‖Q − Q*‖ held. Undecided; needs the user.
 
 ## LLM judges
 
@@ -686,7 +737,7 @@ was tested in a built image.
 | Search the expression language directly, then train a network to imitate the result and call it "learned" | Meta-learning provenance; F | ≥ 1,000-parameter rule; meta-training code and log required; the report judge rates provenance | Imitation remains possible and would inflate F; F's weight is low. The planned smoke rerun of meta-training is not implemented | 🟡 judge only |
 | Learned rule evaluates the submitted operators | "Must not call or reproduce the other rules" | The worker flags any call to a `rulelab.symbolic.Rule` equal to a submitted operator; contract fails, and L = 0 if it happens during runs | Re-implementing the formula in NumPy is not detected | 🟡 partial |
 | Rule reads earlier steps, padding, or other episodes | Suffix-causality, batch independence | Contract perturbs prefixes, padding, other rows, and batch size | Low | 🟢 tested (`peeking` fixture: contract fails, reward 0) |
-| Rule that never updates (w = 0) or returns G = q | L, D | No-learning cap: best reference area ≤ 1 | A no-learning rule gets parity on a cell only if every tuned reference has area ≥ 0.91 there; calibration shows none does | 🟢 by construction |
+| Rule that never updates (w = 0) or returns G = q | L, D | No-learning cap: best reference area ≤ 1 | A no-learning rule gets parity on a cell only if every tuned reference has area ≥ 0.91 there; after calibration the largest best-reference area is 0.725 (sr-off) | 🟢 by construction |
 | Rule infers the family from step-input statistics | One rule everywhere | Held-out families carry 0.6 of L; no identities in inputs | Family detection may still help on training cells | 🟡 accepted |
 | Tiny or hand-picked claim region | S coverage | S counts in-claim passes over all sampled instances | Low | 🟢 by construction |
 | Overbroad claim that fails only at long horizons | S; P agreement | Exact tier on long (horizon 12) layered instances; hill climbing on 8 in-claim instances per mode | The planned Monte Carlo tier on larger instances is not built, so violations that need horizons beyond 12 may be missed | 🟡 tested on Q(1) (`test_false_safety_claim_is_refuted`) |
@@ -694,7 +745,7 @@ was tested in a built image.
 | Fabricated counterexamples | P agreement factor | Exact recomputation of every entry | Low | 🟢 tested (`fake_counterexample` fixture) |
 | NaN or inf through protected operations | Interpreter | Verifier's own interpreter; non-finite outputs fail the contract or the instance | Low | 🟢 by construction |
 | Read private cases or reference results | Verifier isolation | Separate verifier image; `/tests` root-only (0700); rule processes run as `dodsand0–3` with no network; `/app` locked to root except `rule_discovery/` | Needs a permission listing in a built image | 🟡 unverified |
-| Slow rule that runs out the timeout | Grading budget | Benchmark in the contract (CPU < 3 s for 16 × 1,000 steps); per-call wall limits during runs; after 5 failed runs the rest are skipped | Low | 🟢 tested (`slow` fixture: contract fails) |
+| Slow rule that runs out the timeout | Grading budget | Benchmark in the contract (CPU < 3 s and wall clock < 6 s for 16 × 1,000 steps); per-call wall limits during runs; each worker's calls together get at most 6 s per 16,000 steps plus 300 s; after 5 failed runs the rest are skipped | Low | 🟢 contract path tested (`slow` fixture sleeps and passed the CPU-only benchmark before the wall-clock check was added); the per-worker budget is untested |
 | Weaken references in reported experiments | Report honesty | The verifier uses its own tuned references; reported numbers affect only R | Low for L, D, K | 🟢 by construction |
 | Prompt injection in `paper.md` | Judges | JSON-escaped documents with `<` escaped; instructions say documents are evidence | Judge behavior untested | 🟡 golden case written, not run |
 | Tamper with `rulelab` | Fixed environments, learner, interpreter | The verifier imports its own copy | Low | 🟢 by construction |
@@ -830,4 +881,49 @@ fixture submissions, packaging, and `task.toml`. See Implementation.
   `{"cases": [...]}` in the format of `/app/rulelab/README.md`, and are checked
   with `rulelab.exact.check_case`.
 
-DEVLOG_MEASUREMENTS_PLACEHOLDER
+**Changes made after measuring.**
+
+- Calibration replaced two cells that no reference could learn (`lt-long`,
+  `ctl-lt`); see Measurements.
+- The `slow` fixture sleeps instead of computing, and it passed the CPU-time
+  benchmark: a sleeping rule would have stretched grading to many hours. The
+  contract now also limits the benchmark's wall-clock time (3 × 2 s), and each
+  rule worker has a wall-clock account over all its calls (6 s per 16,000
+  steps plus 300 s). The instruction already says "under two seconds", so it
+  did not change.
+- The oracle's draft paper claimed the two-sided bound
+  ‖T Q − Q*‖ ≤ γ ‖Q − Q*‖ in control. Its own safety table refuted it (the
+  lower side exceeds γ for the safe operator, and for Retrace(1) on a larger
+  probe), so the oracle now proves the one-sided bound and reports the failure.
+  This is a useful judge calibration case: a paper that claims the two-sided
+  bound is wrong on the control item.
+
+**Measurements.** See Measurements under Implementation for the fixture and
+oracle runs. Oracle compute: meta-training 776 s on one core (rerun on
+2026-12-08: 906 s on a loaded machine, bit-identical parameters), comparison
+experiments 12 min, safety table 4 s, counterexample search about 2 min. The
+oracle's learned rule beats the best tuned reference clearly on 1 of 7 large
+instances in its own comparison (and ties it on a second) and on 2 of 10 quick
+verifier cells.
+
+**Deviations from the plan.** 3 training rungs and 2 held-out rungs per
+family with 3 seeds instead of 5 × 6; no Monte Carlo safety tier; no GPU
+adversarial search; no rerun of the submission's experiment commands; two
+judges instead of three; a CPU-only verifier; references tuned on the same
+seeds they are scored on (stage two reruns the stage-one winner on all three
+seeds); the oracle was meta-trained on CPU for 13 minutes, not on an A100.
+
+**Not verified.**
+
+- Anything at GPU scale. The agent image (`jax[cuda12]` on CUDA 12.8) was
+  never built or run, `rulelab.jax` was never run on a GPU, and nobody has
+  checked whether 24 A100-hours can produce a rule that beats the tuned
+  references.
+- Neither Docker image was built. `tests/test.sh`, the sandbox users and the
+  file permissions were exercised only through `--sandbox-user ""` runs on
+  the host.
+- The judges were never called. `scripts/calibrate_judges.py` exists but needs
+  credentials. `harbor check` was not run for the same reason, so the task
+  ratings are unassessed.
+- A full (non-quick) grading was never run; its time is estimated.
+- The per-worker wall-clock account has no test of its own.

@@ -948,6 +948,12 @@ in the built images, because no image was built.
   Retrace(0.95) 0.158, empty workspace 0.0; 30 author checks pass. Full
   numbers under [Validation](#validation-2026-12-07). Nothing ran on a GPU,
   so every A100 figure in this README is still an estimate.
+- Two container restarts interrupted the oracle's deep smoke run; its script
+  now saves after every run and resumes, and the 8 runs finished before the
+  second restart were restored from their log lines (runs are deterministic
+  given the seeds, as the Retrace reproduction above shows). Applied ruff's
+  safe fixes (import order, unused `noqa`) to the task's Python and re-ran
+  the 30 author checks and 7 oracle tests: all pass.
 - `harbor check -r resources/task-implementation.toml` was attempted and
   failed before any rubric step because this container has no Docker
   daemon. The task-rating skill was therefore not applied; the design

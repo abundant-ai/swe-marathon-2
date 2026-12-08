@@ -20,7 +20,6 @@ from credit_lab.operators import make_reference
 from credit_lab.tabular import q_values
 from credit_lab.tabular.mdp import TabularMDP
 from credit_lab.types import Batch, EnvSpec
-
 from trace_op import make_operator
 
 

@@ -284,8 +284,8 @@ def q_pairs(q_pi: np.ndarray, rng: np.random.Generator, target: np.ndarray, beha
     """
     s = 1.0 + np.abs(q_pi).max()
     shape = q_pi.shape
-    n = lambda: rng.normal(size=shape) * s  # noqa: E731
-    sign = lambda: np.where(rng.random(shape) < 0.5, -s, s)  # noqa: E731
+    n = lambda: rng.normal(size=shape) * s
+    sign = lambda: np.where(rng.random(shape) < 0.5, -s, s)
     single = np.zeros(shape)
     single[rng.integers(shape[0]), rng.integers(shape[1])] = s
     base = n()
@@ -349,7 +349,7 @@ def check_case(operator, mdp: SafetyMDP, render: Rendering, B: int, T: int, keys
             ratios.append(float(num / den))
         ok = fp <= tol_fp and max(ratios) <= 1 - margin + tol_c
         stages[stage] = {"passed": bool(ok), "fixed_point_error": fp, "max_ratio": max(ratios), "ratios": ratios}
-    record = {"stages": stages, "windows": int(len(windows["weight"])), "gamma": mdp.gamma}
+    record = {"stages": stages, "windows": len(windows["weight"]), "gamma": mdp.gamma}
     passed = all(s["passed"] for s in stages.values())
     if mdp.layered and render.dtype == "float64":
         q_star = exact.optimal_q(tab, mdp.gamma)

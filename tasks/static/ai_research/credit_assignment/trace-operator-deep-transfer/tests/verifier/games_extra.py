@@ -39,7 +39,7 @@ def step(state: State, action: jax.Array, key: jax.Array) -> tuple[State, jax.Ar
     x = jnp.clip(state.x + jnp.where(action == 1, -1, 0) + jnp.where(action == 2, 1, 0), 0, SIZE - 1)
     fall = state.fall - 1
     drop = fall <= 0
-    down = lambda g: jnp.where(drop, jnp.roll(g, 1, axis=0).at[0].set(False), g)  # noqa: E731
+    down = lambda g: jnp.where(drop, jnp.roll(g, 1, axis=0).at[0].set(False), g)
     good, bad = down(state.good), down(state.bad)
     timer = state.timer - 1
     spawn = timer <= 0

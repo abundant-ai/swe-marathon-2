@@ -109,7 +109,7 @@ def build(profile: str, salt: int) -> dict:
     """The case list for one profile; every seed is drawn from ``salt``."""
     rng = np.random.default_rng(salt)
     spec = PROFILES[profile]
-    draw = lambda: int(rng.integers(1, 2**31 - 1))  # noqa: E731
+    draw = lambda: int(rng.integers(1, 2**31 - 1))
     safety = [{"name": f"safety{i}-{kind}-{tier}", "kind": kind, "tier": tier, "seed": draw(), "params": params}
               for i, (kind, tier, params) in enumerate(spec["safety"])]
     tabular = []

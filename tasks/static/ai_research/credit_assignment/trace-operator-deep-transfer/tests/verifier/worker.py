@@ -59,8 +59,8 @@ def batch_avals(jax, spec, seeds: int, windows: int, length: int, dtype) -> list
 def export_operator(make_operator, meta: dict) -> tuple[dict, dict]:
     """Serialize the operator's three functions for one shape."""
     import jax
-    from jax import export
     from credit_lab.types import Batch, EnvSpec
+    from jax import export
 
     raw = meta["spec"]
     spec = EnvSpec(int(raw["num_actions"]), tuple(int(x) for x in raw["obs_shape"]), int(raw["feature_dim"]),

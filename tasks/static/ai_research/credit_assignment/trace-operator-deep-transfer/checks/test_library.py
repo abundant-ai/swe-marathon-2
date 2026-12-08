@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
+import harness  # noqa: F401  (sets the import paths)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-
-import harness  # noqa: F401  (sets the import paths)
 from credit_lab.operators import REFERENCES, make_reference
 from credit_lab.types import EnvSpec
 from verifier.work import random_batch

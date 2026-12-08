@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from verifier.checks.test_contract import test_contract
-from verifier.checks.test_deep import test_deep_budget, test_deep_delay, test_deep_standard
+from verifier.checks.test_deep import (
+    test_deep_budget,
+    test_deep_delay,
+    test_deep_standard,
+)
 from verifier.checks.test_safety import test_safety
 from verifier.checks.test_tabular import test_tabular
 from verifier.contracts import CheckResult, RegisteredCheck, VerificationContext

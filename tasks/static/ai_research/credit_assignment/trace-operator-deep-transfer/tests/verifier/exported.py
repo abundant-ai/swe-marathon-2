@@ -71,12 +71,12 @@ def load(bundle: Bundle):
             operation, or has unexpected input or output shapes.
     """
     import jax
-    from jax import export
     from credit_lab.seeding import SeededOperator
+    from jax import export
 
     try:
         programs = {name: export.deserialize(bytearray(blob)) for name, blob in bundle.blobs.items()}
-    except Exception as exc:  # noqa: BLE001 - any malformed program is the submission's fault
+    except Exception as exc:
         raise CandidateFailure(f"could not load the operator program: {type(exc).__name__}") from exc
     for program in programs.values():
         inspect_program(program.mlir_module())

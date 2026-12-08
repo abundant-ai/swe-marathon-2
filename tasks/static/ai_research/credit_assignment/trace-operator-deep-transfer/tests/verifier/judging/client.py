@@ -102,7 +102,7 @@ def run_judge(judge: str, dossier: Dossier, output_type: type[Output],
         model_settings={"max_tokens": settings.max_output_tokens, "timeout": settings.request_timeout_sec})
 
     @agent.output_validator
-    def _content(ctx: RunContext[None], output: Output) -> Output:  # noqa: ARG001
+    def _content(ctx: RunContext[None], output: Output) -> Output:
         problems = validate(output, table)
         if problems:
             raise ModelRetry("Fix these problems and answer again:\n- " + "\n- ".join(problems[:20]))

@@ -10,9 +10,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import harness
 import pytest
-
-import harness  # noqa: F401  (sets the import paths)
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from verifier.config import load_config
