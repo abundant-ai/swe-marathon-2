@@ -4526,3 +4526,6 @@ without waiting.
   against 24,960 (only 4,800 was compared before); generator width 768
   against 384; generator distillation weight 6 against 3. Same rule: a
   two-run mean of 0.427 or more goes to the hidden streams.
+- The first diag14 upload failed within three minutes: I passed a variant
+  name the diagnosis script does not have. Resubmitted at 22:18 UTC as
+  trial `…-diag14-c85d6867-1` with the same eight runs.
