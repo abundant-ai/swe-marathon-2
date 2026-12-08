@@ -91,6 +91,19 @@ def test_visible_cases_do_not_count(tmp_path):
     assert run(tmp_path, only_visible_good)["reward"] == 0.0
 
 
+def test_in_area_mode_a_failing_example_fails_its_area(tmp_path):
+    bad_visible = GOOD.replace(
+        "json.dump(v,", "v = {} if 'visible' in sys.argv[1] else v\njson.dump(v,"
+    )
+    area = ("--reward-mode", "area")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    r = run(tmp_path / "a", bad_visible, area)
+    assert r["reward"] == 0.0 and r["score_raw"] == 1.0
+    assert r["visible_pass"] == 0 and r["visible_total"] == 1
+    assert run(tmp_path / "b", GOOD, area)["reward"] == 1.0
+
+
 def test_no_hidden_references_is_a_harness_error_without_reward(tmp_path):
     refs = tmp_path / "refs"
     make_refs(refs, hidden=0)

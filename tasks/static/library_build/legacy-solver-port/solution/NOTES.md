@@ -39,7 +39,7 @@ depend on whether the gradient is requested.
 ## Limits of the reference
 * Single-atom jobs: the original writes no `GRADIENTS` entry; the solver writes `[0,0,0]`.
 * Not implemented: `GRAD` with Z-matrix input (internal-coordinate gradients), and EPS with optimisation, FORCE, PDB input or MOZYME.
-  With `PRECISE`, EPS+GRAD uses the central-difference DCART stencil of `cartesian_gradient`; this combination is outside the scope of the brief.
+  With `PRECISE`, EPS+GRAD uses the central-difference DCART stencil of `cartesian_gradient`; this combination is outside the task's scope (`instruction.md`).
 * The gradient inherits the bit-level cavity emulation of the energy path; a different build of the original (no FMA) could change a tie in the
   surface and thereby the charges at the 1e-3 level for rare H-rich geometries; the gradient formula itself does not depend on it
   (the gradient is continuous in the cavity; 1e-6 A noise in the coordinates changes components by ~2e-3..6e-3).

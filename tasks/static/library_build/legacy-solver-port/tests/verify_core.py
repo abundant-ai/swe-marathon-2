@@ -15,7 +15,8 @@ REFS layout (private: values of MOPAC 23.2.5, never shipped to the solver):
 Area N scores the areas 1..N (named step1..step10 in the references: PM7 points and optimization, FORCE, protein scale,
 input formats, COSMO, COSMO gradients, elements with d orbitals, configuration interaction, protein optimization with a
 fixed number of cycles, periodic systems). Only hidden cases count toward the reward; the denominator of each area is its
-number of hidden cases (fixed, no matter how many jobs crash). Visible cases are reported only. Reward mode `pooled`:
+number of hidden cases (fixed, no matter how many jobs crash). Visible cases (the examples the agent has) run after the
+hidden ones; they gate the `area` mode only (an area counts only when its examples pass as well). Reward mode `pooled`:
 hidden cases passed over all hidden cases; `mean`: the mean of the per-area scores, so that an area with few cases
 (protein scale: 5) weighs as much as one with many (input formats: 75); `area`: the fraction of areas in which every
 hidden case passes (an area counts only when all of its jobs are right), with the `mean` value kept as `score_raw`.
@@ -619,8 +620,9 @@ def main(argv=None):
                 file=sys.stderr,
             )
             sys.exit(3)
+        visible = sorted(glob.glob(f"{base}/visible/*/*.json"))
         rows = []
-        for group, files in (("hidden", hidden),):
+        for group, files in (("hidden", hidden), ("visible", visible)):
             for jf in files:
                 if a.time_budget and job_seconds >= a.time_budget:
                     # the suite budget is spent: a job that has not started counts as failed
@@ -642,12 +644,16 @@ def main(argv=None):
                     flush=True,
                 )
         hid = [r for r in rows if r[0] == "hidden"]
+        vis = [r for r in rows if r[0] == "visible"]
         n_pass = sum(r[4] for r in hid)
         result["steps"][s] = {
             "hidden_pass": n_pass,
             "hidden_total": len(hid),
+            "visible_pass": sum(r[4] for r in vis),
+            "visible_total": len(vis),
             "score": n_pass / len(hid),
             "failed": [r[1] for r in hid if not r[4]],
+            "visible_failed": [r[1] for r in vis if not r[4]],
         }
     total = sum(v["hidden_total"] for v in result["steps"].values())
     passed = sum(v["hidden_pass"] for v in result["steps"].values())
@@ -655,9 +661,13 @@ def main(argv=None):
     # fixed denominators: every area counts once, whatever its number of cases
     area_mean = sum(v["score"] for v in result["steps"].values()) / n_areas
     if a.reward_mode == "area":
-        # an area counts only when every one of its hidden cases passes
+        # an area counts only when every one of its hidden cases and every one of its examples passes
         result["reward"] = (
-            sum(v["hidden_pass"] == v["hidden_total"] for v in result["steps"].values())
+            sum(
+                v["hidden_pass"] == v["hidden_total"]
+                and v["visible_pass"] == v["visible_total"]
+                for v in result["steps"].values()
+            )
             / n_areas
         )
         result["score_raw"] = area_mean
@@ -672,6 +682,8 @@ def main(argv=None):
     flat["score_pooled"] = passed / total
     flat["hidden_pass"] = passed
     flat["hidden_total"] = total
+    flat["visible_pass"] = sum(v["visible_pass"] for v in result["steps"].values())
+    flat["visible_total"] = sum(v["visible_total"] for v in result["steps"].values())
     if a.reward_mode == "pooled":
         flat["reward_current_step"] = result["steps"][a.step]["score"]
     for s, v in result["steps"].items():

@@ -25,6 +25,9 @@ candidate that passes is written to /out/pool/<case>/ instead (used to choose th
 The arguments `extra` and `extra-pool` (added after the first reference set was frozen, 2026-12-05) generate a second, separate
 candidate list with the same checks: BIRAD-only and EXCI jobs on neutral closed-shell molecules that occur in neither of the
 first two sets (EXTRA_VISIBLE, EXTRA_HIDDEN below). The first list and its seeds are unchanged.
+The arguments `quartet` and `quartet-pool` (v18 audit: no scored job selected a quartet with ROOT) generate a third list with the
+same checks: `C.I.=5 QUARTET ROOT=2` and `OPEN(1,1) C.I.=5 QUARTET ROOT=2` on the neutral radicals of no earlier set
+(QUARTET_HIDDEN below).
 """
 
 import json
@@ -42,7 +45,8 @@ import numpy as np
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
 EXTRA = len(sys.argv) > 2 and sys.argv[2].startswith("extra")
-POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool")
+QUART = len(sys.argv) > 2 and sys.argv[2].startswith("quartet")
+POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool", "quartet-pool")
 MOPAC = "/build/mopac"
 LISTED = 10  # states of the spectrum that are compared
 
@@ -638,6 +642,27 @@ def candidates_extra():
     return out
 
 
+def candidates_quartet():
+    """Third candidate list: the second quartet state of a radical, on every neutral radical not in the earlier sets."""
+    used = {
+        mol
+        for mol in MOLS
+        for name in VISIBLE | HIDDEN | EXTRA_VISIBLE | EXTRA_HIDDEN
+        if name.startswith(f"ci_{mol}_")
+    }
+    out = []
+    for mol in sorted(MOLS):
+        el = [r[0] for r in MOLS[mol]]
+        if mol in used or not nelec(el, 0) % 2:
+            continue
+        for tag, kw in (
+            ("c5qr2", "C.I.=5 QUARTET ROOT=2"),
+            ("o11c5qr2", "OPEN(1,1) C.I.=5 QUARTET ROOT=2"),
+        ):
+            out.append((f"ci_{mol}_{tag}", mol, 0, tag, kw))
+    return out
+
+
 # ------------------------------------------------------------------ running the original program
 def fl(block):
     return [float(x.replace("D", "E")) for x in block.split()]
@@ -1010,10 +1035,22 @@ EXTRA_HIDDEN = {
 }
 
 
+# Chosen from the third list (`quartet-pool`): one case per molecule, both keyword sets.
+QUARTET_HIDDEN = {
+    "ci_ethanethiol_radical_o11c5qr2",
+    "ci_formyl_radical_c5qr2",
+    "ci_nitrogen_dioxide_o11c5qr2",
+}
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    cands = candidates_extra() if EXTRA else candidates()
-    visible, hidden = (EXTRA_VISIBLE, EXTRA_HIDDEN) if EXTRA else (VISIBLE, HIDDEN)
+    if QUART:
+        cands, visible, hidden = candidates_quartet(), set(), QUARTET_HIDDEN
+    elif EXTRA:
+        cands, visible, hidden = candidates_extra(), EXTRA_VISIBLE, EXTRA_HIDDEN
+    else:
+        cands, visible, hidden = candidates(), VISIBLE, HIDDEN
     with ThreadPoolExecutor(3) as ex:
         results = list(ex.map(process, cands))
     logs = []
