@@ -133,7 +133,7 @@ def train(generations: int, pairs: int, per_generation: int, sigma: float, lr: f
 def main() -> None:
     """Command-line entry point."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--generations", type=int, default=60)
+    parser.add_argument("--generations", type=int, default=40)
     parser.add_argument("--pairs", type=int, default=8)
     parser.add_argument("--per-generation", type=int, default=6)
     parser.add_argument("--sigma", type=float, default=0.05)

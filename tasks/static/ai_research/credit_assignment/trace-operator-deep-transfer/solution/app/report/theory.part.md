@@ -8,7 +8,7 @@ with the **budgeted trace**
 
   β_{i,0} = 1,  β_{i,k} = min(B, λ ρ_{i+k} β_{i,k−1})  for k ≥ 1.
 
-The implementation uses λ = 1 and B = 2 everywhere (`trace_op/config.py`). The rule is in `trace_op/rule.py`, on log coefficients so that long products neither overflow nor underflow; `trace_op/compute.py` evaluates every start index with one scan over the lag k, at O(B T²) cost. The auxiliary state only counts batches and does not enter the targets, so R_z is the same operator R for every z.
+The implementation uses λ = 1 and B = 2 everywhere (`trace_op/config.py`). The rule is in `trace_op/rule.py`. Because the cap keeps every coefficient in [0, B], the products cannot overflow, so `trace_op/compute.py` works with plain coefficients and evaluates every start index with one scan over the lag k, at O(T²) cost per window. The auxiliary state only counts batches and does not enter the targets, so R_z is the same operator R for every z.
 
 Retrace multiplies the coefficient by λ min(1, ρ) at every step, so one unlikely action (ρ < 1) cuts the trace for good, even if the next steps are actions the target likes more than the behavior does (ρ > 1). The budgeted trace lets the coefficient rise above 1, up to B, during a run of likely actions, and spends that surplus when an unlikely action comes. B bounds the surplus, which is what keeps the variance under control.
 

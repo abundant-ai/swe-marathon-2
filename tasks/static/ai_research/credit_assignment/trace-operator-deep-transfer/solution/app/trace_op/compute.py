@@ -3,7 +3,7 @@
 G(i) = Q(x_i, a_i) + Σ_{k≥0} (Π_{s=i}^{i+k-1} γ_s) β_{i,k} δ_{i+k}, with
 δ_t = r_t + γ_t Σ_a π(a | x_{t+1}) Q(x_{t+1}, a) − Q(x_t, a_t) and β from
 :mod:`trace_op.rule`. The sum is computed with one scan over the lag k, so
-every start index carries its own coefficient; the cost is O(B T²). A target
+every start index carries its own coefficient; the cost is O(T²) per window. A target
 at (b, i) reads only window b from index i onward.
 """
 

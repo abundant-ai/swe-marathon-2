@@ -134,7 +134,9 @@ def run_judge(judge: str, dossier: Dossier, output_type: type[Output],
         record.update(ok=False, seconds=time.time() - started)
         _append(audit, record)
         raise EvaluationError(f"{judge} judge failed: {type(error).__name__}: {error}") from error
-    usage = result.usage() if callable(result.usage) else result.usage
+    usage = result.usage
+    if not hasattr(usage, "input_tokens"):  # older Pydantic AI: a method
+        usage = usage()
     record.update(ok=True, seconds=time.time() - started, output=result.output.model_dump(mode="json"),
                   usage={"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
                          "requests": usage.requests},

@@ -41,7 +41,15 @@ Decisions:
 
 - `experiments/safety_check.py` enumerates every path of small layered MDPs and measures the contraction ratio of the exact expected operator, including on the Q pair that differs by sign(π − μ), which is the worst case for uncorrected traces. Results are in the paper.
 
-## 5. Open items
+## 5. Final tabular comparison and exact check
+
+- Ran `experiments/tabular.py` (5 public instances, 3 seeds, 60,000 steps) with the final rule. Results are in the paper, Table 1.
+- The first control instance was `key_door` with L = 40 and favor 0.9. In a pilot on a near-identical instance every reference operator had the same shortfall, so it was replaced by L = 24, two distractors, favor 0.6, noise 0.1, where the greedy return moves within the budget. The control results are still too noisy at three seeds to rank anything.
+- `key_door` L = 120 with six distractors is flat for every operator at this budget (area 0.143 on all seeds). Kept in the table as a negative result for the budget, not for the operators.
+- `umbrella` with noise 0.2 does not separate the operators; the noise-0.5 loss in section 2 did not reappear at the lower noise.
+- `experiments/safety_check.py` on 20 MDPs: every contraction ratio of the budgeted trace is below γ and below Retrace(1)'s; uncorrected Q(1) expands the sign(π − μ) pair on all 20.
+
+## 6. Open items
 
 - Deep results at 2 million steps were not run (no GPU in this session).
 - A control lower bound for history-dependent traces on infinite-horizon MDPs is open (paper, Theorem 2).

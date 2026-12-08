@@ -25,8 +25,8 @@ INSTANCES = {
     "key_door-L120-d6-eps0.6": dict(family="key_door", length=120, distractors=6, epsilon=0.6, favor=1.0),
     "umbrella-L40-noise0.2": dict(family="umbrella", length=40, noise=0.2, epsilon=0.5, favor=0.8),
     "discount_chain-c4-d60": dict(family="discount_chain", chains=4, max_delay=60, epsilon=0.4, favor=0.9),
-    "key_door-L40-control": dict(family="key_door", mode="control", length=40, distractors=3, epsilon=0.4,
-                                 favor=0.9, noise=0.1),
+    "key_door-L24-control": dict(family="key_door", mode="control", length=24, distractors=2, epsilon=0.5,
+                                 favor=0.6, noise=0.1),
 }
 OPERATORS = {"budget(B=2)": make_operator, **{f"retrace({lam})": make_reference("retrace", lam)
                                               for lam in (0.8, 0.9, 0.95, 1.0)},

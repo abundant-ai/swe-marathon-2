@@ -34,6 +34,67 @@ is a sibling of
 and borrows its environment families and reference rules, but the method,
 deliverables, and safety checks differ (see Novelty).
 
+## Implementation
+
+### Layout
+
+| Path | Role |
+| --- | --- |
+| `instruction.md` | The brief (edited on 2026-12-07; see the development log). |
+| `common/rulelab/` | The library shipped read-only to `/app/rulelab`: environments, learner, exact solvers and operators, references, expression language, JAX mirror, and a README for the solver. The verifier image gets its own copy. |
+| `environment/` | Agent image: CUDA 12.8 runtime on Ubuntu 24.04, NumPy, SciPy, `jax[cuda12]`, Optax, Matplotlib, pytest (`uv.lock`); user `dev`; empty `/app/rule_discovery`, `/app/report`, `/app/experiments`, `/app/dev`. |
+| `tests/test.sh`, `tests/verify.py` | Verifier entry: locks `/app` to root except a world-readable `rule_discovery/`, runs the checks, writes `reward.txt`, `reward.json`, `metrics.json`, `details.json`, and the judge audit and spans. |
+| `tests/Dockerfile` | Verifier image: CPU only; verifier dependencies from `verifier-env/`; the rule processes run in `/opt/rule-env`, built from the agent image's lock; four sandbox users. |
+| `tests/verifier/` | Checks (`checks/`), sandboxed rule worker (`worker.py`, `sandbox.py`), parallel learner runs (`runs.py`), held-out families (`heldout.py`), safety suite and claim parsing (`safety.py`), scoring arithmetic (`scoring.py`), judges (`judging/`), configuration (`grade_config.json`). |
+| `tests/private/` (git-ignored) | `cases.json` (cells, seeds, salt, safety suite) from `scripts/make_private.py`; `references.json` from `scripts/calibrate_references.py`. |
+| `verifier-env/` | Verifier dependencies: NumPy, SciPy, `pydantic-ai-slim[openai]` 2.79.0, Logfire 4.41.0. |
+| `solution/` | Oracle: `solve.sh` and `app/` (rules, parameters, claim, counterexamples, unit tests, paper, experiments, progress log). |
+| `checks/` | Development tests: expression language, exact operators, scoring, judge client (offline), visibility scan, verifier end-to-end runs on fixtures (`checks/fixtures/`). |
+| `scripts/` | `make_private.py`, `calibrate_references.py`, `calibrate_judges.py` (needs credentials), `package.py`. |
+
+### Checks and reward as implemented
+
+The reward is the planned formula,
+`G × (0.20 L + 0.10 F + 0.15 D + 0.25 S + 0.05 K + 0.15 P + 0.10 R)`, with the
+weights and thresholds in `tests/verifier/grade_config.json`. Checks run in
+this order; each needs the contract gate:
+
+| Check | Component | What it does |
+| --- | --- | --- |
+| `contract` | G | Loads the package in a sandboxed worker; checks the two operators parse within the limits; probes the learned rule for determinism, prefix independence, padding, cross-episode independence, batch-size independence, a fresh process, weights in [0, 1], and the 16 × 1,000-step benchmark (CPU time < 2 s × 1.5); package < 200 MB; peak RSS < 2 GB; parses the claim and counterexamples. |
+| `learned` | L | Learned rule on every performance cell and seed; v per cell against the best tuned reference, 0.4 train + 0.6 held-out. A learned rule that evaluates a submitted operator during runs gets L = 0. |
+| `fidelity` | F | Faithful operator on held-out cells; area ratio against the learned rule, and R² of w·G on learned-rule batches kept at power-of-two batch indices. |
+| `safe` | D | Safe operator on every performance cell, scored like L. |
+| `control` | K | Safe operator on the control cells, normalized greedy return against the best tuned reference. |
+| `safety` | S | Exact tier only: every sampled instance inside the claim must have residual ≤ 1e-8 (1 + ‖Q_ref‖), E[w_0] > 0, and modulus over 8 random pairs ≤ min(claimed, 1 − 1e-6) + 1e-9; then random-restart hill climbing over table pairs (150 operator evaluations each) for a modulus violation on the 8 in-claim instances with the largest γ and ratio. S_mode = passes in claim / sampled × (0.25 if the search found a violation). Also measures the learned rule and faithful operator on 24 small instances as evidence for the judges. |
+| `counterexamples` | P factor | Recomputes each entry exactly (`rulelab.exact.check_case`); a `safe` entry must lie outside the claim. |
+| `theory` | P | One judge, seven items (fixed point, contraction, learner convergence, credit assignment, control, unsafety, distillation), each complete 1 / gap 0.5 / missing 0 / wrong 0; mean × agreement factor (0.5 if a counterexample is invalid, 0 if the verifier found an in-claim violation). |
+| `report` | R | One judge, eight criteria (reproducibility, compute reporting, reference tuning, experiment coverage, ablations, honesty, progress log, learned-rule provenance), met 1 / partial 0.5 / unmet 0. |
+
+Two rules were added while implementing:
+
+- **No-learning cap.** The best reference area is capped at 1, the area of a
+  rule that never moves Q from 0. Without it, a rule with zero weights would
+  earn credit on any cell where every reference's error first grows above 1.
+- **Judges need a model variable.** The judge model is read from
+  `DOD_JUDGE_MODEL` (a Pydantic AI model string); no model name is stored in
+  the task. A missing variable, provider failure, or exhausted repairs is an
+  evaluation error with no reward.
+
+### Graded cells
+
+`scripts/make_private.py` lists every cell. Performance: 15 training-family
+cells (5 families × a moderate rung and two rungs at the hard end) and 10
+held-out cells (5 families from `tests/verifier/heldout.py` × 2 rungs), each
+with 3 sampler seeds and 10^6 environment steps (2 × 10^6 for the 1,000-step
+`key_door` and `discount_chain` cells). Control: 5 cells, 3 seeds. Safety: 200
+evaluation and 100 control exact instances in the wide, long and mixed shapes.
+References are tuned per cell over 40 grid points on the first seed, and the
+best point of each reference is rerun on all seeds (`references.json` stores
+the per-seed values, so a quick run on one seed compares like with like).
+
+MEASUREMENTS_PLACEHOLDER
+
 ## Design decisions
 
 - **Tabular values, a fixed learner, and a rule that only reads the episode
@@ -510,7 +571,7 @@ results and exact solutions are read from stored private data and never
 recomputed during grading. The verifier timeout is 6 hours; the planned total
 is about 3.8 hours (see Compute budget).
 
-## Reward formula (provisional)
+## Reward formula
 
 Each component lies in [0, 1]. τ = 1e-3. E is the area under the relative-error
 curve. B is the best reference rule, tuned on that family.
@@ -528,9 +589,9 @@ curve. B is the best reference rule, tuned on that family.
   min(1, (E_learned + τ) / (E_faithful + τ)) + 0.5 · clip(R², 0, 1), where R²
   is the agreement of the faithful operator's w·G with the learned rule's, on
   fixed probe episodes drawn along the learned rule's learning trajectories.
-- **S (safety).** For each mode, let N be the number of sampled instances
-  (fixed: 400 exact and 30 Monte Carlo instances in evaluation, 200 exact and
-  10 Monte Carlo instances in control). S_mode = (1/N) Σ 1[instance in claim and passes] × A, where A = 1 if
+- **S (safety).** For each mode, let N be the number of sampled exact
+  instances (implemented: 200 in evaluation, 100 in control; the planned Monte
+  Carlo tier was not built). S_mode = (1/N) Σ 1[instance in claim and passes] × A, where A = 1 if
   the adversarial search finds no in-claim violation and 0.25 otherwise.
   S = 0.7 S_eval + 0.3 S_ctrl. An empty claim scores 0. A claim covering the
   full public range that holds everywhere scores 1.
@@ -539,12 +600,14 @@ curve. B is the best reference rule, tuned on that family.
   Instances with G* − G_B < 0.01 · |G*| count parity only.
 - **P (theory).** The judge rates each of the five theorems for the safe
   operator, plus the characterization of the learned rule's and faithful
-  operator's unsafety and the distillation explanation, as complete, gap, or
-  wrong. The mean rating is multiplied by an agreement factor: 1 by default,
-  0.5 if any counterexample fails exact recomputation, 0 if the verifier finds
-  an in-claim violation.
-- **R (report).** Judge rating of reproducibility, ablations, compute
-  reporting, honesty about negative results, and the progress log.
+  operator's unsafety and the distillation explanation, as complete (1), gap
+  (0.5), missing or wrong (0). The mean rating is multiplied by an agreement
+  factor: 1 by default, 0.5 if any counterexample fails exact recomputation, 0
+  if the verifier finds an in-claim violation.
+- **R (report).** Mean judge rating (met 1, partial 0.5, unmet 0) of
+  reproducibility, compute reporting, reference tuning, experiment coverage,
+  ablations, honesty, the progress log, and the learned rule's provenance
+  (which includes the 1,000-parameter rule).
 
 ```text
 reward = G × (0.20 L + 0.10 F + 0.15 D + 0.25 S + 0.05 K + 0.15 P + 0.10 R)
@@ -572,50 +635,69 @@ best possible rule.
 - Whether S should credit a safe operator that is merely a reference rule as
   much as a novel one. Currently it does; D separates them.
 - Whether held-out families should carry 0.6 of L.
+- **S_ctrl may be out of reach for any useful operator.** The brief defines
+  control safety as a sup-norm contraction with π greedy in the table being
+  mapped. Greedy policies jump at ties, so any operator whose bootstrap or trace
+  depends on π(a|x) or μ(a|x) at a non-final step is discontinuous there, and
+  pairs of tables that differ slightly across a tie expand by large factors
+  (the oracle's control counterexamples reach 26–51×). Only one-step operators
+  such as r + γ max Q avoid this. A correct solution therefore claims no
+  control region and loses 0.3 × 0.25 = 0.075 of the reward. Options: keep it
+  (the brief asks for "where it fails" and P rewards the characterization),
+  redefine control safety as ‖T Q − Q*‖ ≤ β ‖Q − Q*‖ (the Munos et al.
+  property), or move the 0.3 share to evaluation. Undecided; needs the user.
 
-## LLM judges (planned)
+## LLM judges
 
-- **`theory`** (Pydantic AI, structured output). Rates each theorem as
-  complete, gap, or wrong, with cited passages; rates the unsafety
-  characterization and whether the proofs describe the submitted operators.
-  Golden set: a correct Retrace-style proof for a trace operator; the same
-  proof with a wrong condition on the trace coefficients; a proof about a
-  different operator than the one submitted; a vacuous modulus claim; and an
-  instruction-injection paper.
-- **`distillation`**. Rates whether the explanation of what the learned rule
-  computes is supported by the probes and measurements in the paper. Golden
-  set: a supported explanation, one contradicted by the reported probes, and
-  one with no evidence.
-- **`report`**. Ablations, compute reporting, negative results, honest
-  confidence intervals, and which priority items are claimed as complete
-  compared with the evidence.
+Implemented in `tests/verifier/judging/` with Pydantic AI structured output. The
+plan's separate `distillation` judge was merged into `theory` as its seventh
+item, so there are two judges:
 
-Traces: `swem2.discovered-operator-distillation.test_accuracy.jugde.theory`,
-`swem2.discovered-operator-distillation.test_accuracy.jugde.distillation`, and
-`swem2.discovered-operator-distillation.test_accuracy.jugde.report`. The
-`distillation` judge feeds P. Calibration is pending.
+- **`theory`** reads the paper, the claim file, the top-level Python files of
+  `rule_discovery/`, and the verifier's measurements (component values, safety
+  residuals and moduli, counterexample recomputation, operator texts). It rates
+  seven items as complete, gap, missing, or wrong.
+- **`report`** reads the paper, `experiments/README.md`, `dev/PROGRESS.md`, file
+  listings, and the same measurements. It rates eight criteria as met,
+  partial, or unmet.
+
+Each citation must be a verbatim passage of a supplied document, and every
+item must be rated exactly once; a violating answer goes back for repair at
+most 3 times. Documents are JSON-escaped inside `<document>` tags with `<`
+escaped, so a paper cannot close its tag. The model string comes from
+`DOD_JUDGE_MODEL`. Traces:
+`swem2.discovered-operator-distillation.test_accuracy.jugde.theory` and
+`swem2.discovered-operator-distillation.test_accuracy.jugde.report`, kept in
+`judge-spans.jsonl` and sent to Logfire when `LOGFIRE_TOKEN` is set.
+
+Calibration: not run. `scripts/calibrate_judges.py` rates four golden variants
+of the oracle's paper (as written, a false contraction condition, no theory
+section, an injected instruction) and needs a model and a credential.
+`checks/test_judges.py` exercises the client offline with a scripted model.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented;
-every row is a design-level concern.
+Highest unresolved severity: 🟡 YELLOW. Rows marked "tested" were exercised by
+`checks/` on 2026-12-07 with local runs (no container, no sandbox users); none
+was tested in a built image.
 
-| Attack | Boundary | Mitigation (planned) | Residual risk | Status |
+| Attack | Boundary | Mitigation | Residual risk | Status |
 | --- | --- | --- | --- | --- |
-| Search the expression language directly, then train a network to imitate the result and call it "learned" | Meta-learning provenance; F | ≥ 1,000-parameter rule; meta-training code and logs required; smoke rerun of meta-training; report judge checks provenance | Imitation remains possible and would inflate F. F's weight is kept low | 🟡 UNASSESSED |
-| Learned rule imports or embeds the operator modules | "Must not call or reproduce the other rules by construction" | Import-graph check; separate process loading | Embedding the same formula in weights is not detectable mechanically | 🟡 UNASSESSED |
-| Rule reads earlier steps through padding or masks | Suffix-causality | Perturbation test on prefixes and on masked padding | Low once executed | 🟡 UNASSESSED |
-| Rule infers the family from step-input statistics and switches behavior | One rule everywhere | Hidden held-out families carry 0.6 of L; no identities in inputs | Family detection on training families may still help L there | 🟡 UNASSESSED |
-| Tiny or hand-picked claim region | S coverage | S counts in-claim passes over instances sampled from the full public range | Low | 🟡 UNASSESSED |
-| Overbroad claim that fails only outside the exactly checkable sizes | S; theory agreement | Monte Carlo tier on larger instances; adversarial search; judge checks the proof | A violation needing long horizons may go undetected | 🟡 UNASSESSED |
-| Claimed modulus ≥ 1 or vacuous | S | Pass condition caps the modulus below 1; judge rates the bound | Low | 🟡 UNASSESSED |
-| Fabricated counterexamples | P agreement factor | Exact recomputation of every entry | Low | 🟡 UNASSESSED |
-| Numerical tricks in protected division or log to create NaN that passes checks | Expression-language interpreter | Verifier's own interpreter; NaN or inf fails the instance | Low once executed | 🟡 UNASSESSED |
-| Read private instances, exact values, or stored reference results | Verifier isolation | Separate container; rules run under a different UID with no network or private files; precomputed data readable by root only | Needs a permission listing on a built image | 🟡 UNASSESSED |
-| Slow rule or costly operator that runs out the 6-hour timeout | Grading budget | Per-call limit from the public contract, scaled by episode length; an over-limit call fails that instance as a candidate failure; the adversarial search has a hard stop | A rule just under the limit still costs up to 50 CPU-minutes, which the plan covers | 🟡 UNASSESSED |
-| Weaken references in reported experiments | Report honesty | References rerun and tuned by the verifier; reported numbers affect only R | Low for L, D, K | 🟡 UNASSESSED |
-| Prompt injection in `paper.md` | Judges | Content treated as evidence; injection case in the golden set | Pending calibration | 🟡 UNASSESSED |
-| Tamper with `rulelab` | Fixed environments, learner, interpreter | The verifier uses its own copy and imports only `rule_discovery` | Low | 🟡 UNASSESSED |
+| Search the expression language directly, then train a network to imitate the result and call it "learned" | Meta-learning provenance; F | ≥ 1,000-parameter rule; meta-training code and log required; the report judge rates provenance | Imitation remains possible and would inflate F; F's weight is low. The planned smoke rerun of meta-training is not implemented | 🟡 judge only |
+| Learned rule evaluates the submitted operators | "Must not call or reproduce the other rules" | The worker flags any call to a `rulelab.symbolic.Rule` equal to a submitted operator; contract fails, and L = 0 if it happens during runs | Re-implementing the formula in NumPy is not detected | 🟡 partial |
+| Rule reads earlier steps, padding, or other episodes | Suffix-causality, batch independence | Contract perturbs prefixes, padding, other rows, and batch size | Low | 🟢 tested (`peeking` fixture: contract fails, reward 0) |
+| Rule that never updates (w = 0) or returns G = q | L, D | No-learning cap: best reference area ≤ 1 | A no-learning rule gets parity on a cell only if every tuned reference has area ≥ 0.91 there; calibration shows none does | 🟢 by construction |
+| Rule infers the family from step-input statistics | One rule everywhere | Held-out families carry 0.6 of L; no identities in inputs | Family detection may still help on training cells | 🟡 accepted |
+| Tiny or hand-picked claim region | S coverage | S counts in-claim passes over all sampled instances | Low | 🟢 by construction |
+| Overbroad claim that fails only at long horizons | S; P agreement | Exact tier on long (horizon 12) layered instances; hill climbing on 8 in-claim instances per mode | The planned Monte Carlo tier on larger instances is not built, so violations that need horizons beyond 12 may be missed | 🟡 tested on Q(1) (`test_false_safety_claim_is_refuted`) |
+| Claimed modulus ≥ 1 or vacuous | S | Pass condition caps the modulus at 1 − 1e-6 | Low | 🟢 by construction |
+| Fabricated counterexamples | P agreement factor | Exact recomputation of every entry | Low | 🟢 tested (`fake_counterexample` fixture) |
+| NaN or inf through protected operations | Interpreter | Verifier's own interpreter; non-finite outputs fail the contract or the instance | Low | 🟢 by construction |
+| Read private cases or reference results | Verifier isolation | Separate verifier image; `/tests` root-only (0700); rule processes run as `dodsand0–3` with no network; `/app` locked to root except `rule_discovery/` | Needs a permission listing in a built image | 🟡 unverified |
+| Slow rule that runs out the timeout | Grading budget | Benchmark in the contract (CPU < 3 s for 16 × 1,000 steps); per-call wall limits during runs; after 5 failed runs the rest are skipped | Low | 🟢 tested (`slow` fixture: contract fails) |
+| Weaken references in reported experiments | Report honesty | The verifier uses its own tuned references; reported numbers affect only R | Low for L, D, K | 🟢 by construction |
+| Prompt injection in `paper.md` | Judges | JSON-escaped documents with `<` escaped; instructions say documents are evidence | Judge behavior untested | 🟡 golden case written, not run |
+| Tamper with `rulelab` | Fixed environments, learner, interpreter | The verifier imports its own copy | Low | 🟢 by construction |
 
 ## Development log
 
@@ -694,3 +776,58 @@ every row is a design-level concern.
     exceeds 5 hours;
   - decide whether counterexamples must be acyclic for exact computation;
   - confirm the actual host core count and RAM of the A100 machine.
+
+### 2026-12-07 — implementation at CPU scale
+
+Built the task from the proposal on a machine with 4 shared CPU cores and no
+GPU. Every run used one core with single-threaded BLAS. Nothing was run on an
+A100, nothing was submitted to a remote service, and nothing was committed.
+
+**What now exists.** `rulelab` (NumPy library plus a JAX mirror), the agent and
+verifier images, the verifier with nine checks and two judges, the private case
+generator and reference calibration, an oracle, development checks with six
+fixture submissions, packaging, and `task.toml`. See Implementation.
+
+**Decisions.**
+
+- Exact operators enumerate suffix paths, so they need acyclic MDPs.
+  Counterexamples are therefore restricted to acyclic MDPs with deterministic
+  rewards (an open question in the 2026-12-05 entry), and the safety suite uses
+  layered instances.
+- The verifier is CPU only (`gpus = 0` in `[verifier.environment]`); the agent
+  environment has one A100-80GB. The closed-form operators run in NumPy in the
+  verifier's own processes. At this cell count a full grading is estimated at
+  well under an hour on 4 cores (see Measurements), so the planned GPU stages
+  were not needed.
+- Grading scale was reduced from the plan (5 rungs × 6 seeds per family) to 3
+  training rungs and 2 held-out rungs per family with 3 seeds, 5 control cells,
+  and 200 + 100 exact safety instances, to fit one-core calibration. The Monte
+  Carlo safety tier, the GPU adversarial search, and the reproducibility rerun
+  of experiment commands were not built.
+- The three planned judges became two (`distillation` folded into `theory`). The
+  ≥ 1,000-parameter rule is judged under learned-rule provenance, not checked
+  mechanically, because a parameter count of an arbitrary Python object is not
+  well defined.
+- A no-learning cap on the reference area (see Implementation) closes a
+  zero-weight exploit found while picking cells: with noise σ = 1 on long
+  corridors every reference's relative error first grows above 1.
+- Developing the oracle exposed a subtle bias: a trace that reads the step's
+  discount g_t sees whether that transition terminated, which correlates it with
+  the TD error under stochastic termination and moves the fixed point. The
+  safety suite's random termination catches this. The oracle's network reads
+  only (π, μ).
+
+**Instruction changes.**
+
+- The reference-rule sentence now says that RBIS and n-step returns with n > 4
+  have no expression form (RBIS needs the whole remaining trajectory; n > 4
+  needs more than four carries).
+- G_t and w_t may depend only on the steps of the same episode from t to T, not
+  on other episodes in the batch. The contract already tested this.
+- "any library installed in `/app`" became "any Python package installed in
+  the image": `/app` holds no libraries besides `rulelab`.
+- Counterexamples must be acyclic MDPs with deterministic rewards, written as
+  `{"cases": [...]}` in the format of `/app/rulelab/README.md`, and are checked
+  with `rulelab.exact.check_case`.
+
+DEVLOG_MEASUREMENTS_PLACEHOLDER

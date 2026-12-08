@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import atexit
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -28,7 +30,9 @@ def context(app: Path, *, safety: list[dict] | None = None, tabular: list[dict] 
     from verifier.contracts import VerificationContext
 
     scoring, limits, judge = load_config()
-    scratch = scratch or Path(tempfile.mkdtemp(prefix="op-checks-"))
+    if scratch is None:
+        scratch = Path(tempfile.mkdtemp(prefix="op-checks-"))
+        atexit.register(shutil.rmtree, scratch, True)
     output = scratch / "out"
     output.mkdir(exist_ok=True)
     cases = {"salt": 1, "profile": "checks", "safety": SMALL_SAFETY if safety is None else safety,
