@@ -6,13 +6,13 @@ keeps the earlier ones in its trained weights. No language model is involved
 in the learner. [Candidate brief](instruction.md) ·
 [Survey and candidate selection](../README.md)
 
-**Status: version 25 uploaded (2026-12-08); its reference measures 0.425.** The
+**Status: version 26 uploaded (2026-12-08); its reference measures 0.445.** The
 section below describes the task as it stands. The sections after it, from
 "Author decisions" to "First experiment", were written at the proposal stage
 and are kept for the record; where they differ from "Current design", the
 current design holds. The development log at the end records every step.
 
-## Current design (version 25)
+## Current design (version 26)
 
 **Problem.** One learner for a class-incremental CIFAR-100 stream: 50 tasks of
 two classes, about 49,920 examples per task in batches of 32, earlier classes
@@ -60,7 +60,9 @@ copies lose the earlier classes. Since version 23 the encoder also moves, so
 the generator's feature space moves under it: holding the encoder tightly
 gives P 0.72 and R 0.19, letting it learn gives P 0.81 and R 0.15, and a
 wider encoder with a trained map that carries the generator's features
-after it (the reference of version 25) gives P 0.75 and R 0.24. A full
+after it gives P 0.75 and R 0.24 (the reference of version 25); fitting
+that map on blends of incoming images as well, with a looser hold, gives
+P 0.78 and R 0.26 (the reference of version 26). A full
 stream takes 30 to 40 minutes of GPU for such a learner, so about ten
 sequential full runs fit in six hours and twenty in twelve. None of this is added work for its
 own sake: it is the open problem of continual representation learning
@@ -73,7 +75,8 @@ without stored data.
 | 20 | codex, trial 88: frozen encoder, class means and covariance | 0.609 | 39 min | No, class statistics |
 | 21 | codex, trial 96: encoder frozen after warm-up, generated feature replay | 0.380 | 63 min | No, frozen encoder |
 | 23 | `solution/`: trial 96's learner with an encoder that keeps training | 0.372 | n/a | Reference of versions 23 and 24 |
-| 25 | `solution/`: wider encoder held loosely, a translator that carries generated features after it, mirror-averaged prediction | 0.425 | n/a | Reference of version 25 |
+| 25 | wider encoder held loosely (hold 300), a translator that carries generated features after it, mirror-averaged prediction | 0.425 | n/a | Reference of version 25 |
+| 26 | `solution/`: as 25 with hold 100 and the translator also fitted on blends of two incoming images | 0.445 | n/a | Reference of version 26 |
 
 **Agent runs under the six-hour rule.**
 
@@ -88,11 +91,13 @@ Before the rule the same codex agent stopped at 39 minutes (0.609, version
 20) and 63 minutes (0.380, version 21). On version 23, three runs from two
 agents each worked five to six hours and none reached the reference
 (0.372). Version 24 doubles the limit to 12 hours and changes nothing else;
-two runs on it (trials 112 and 113) are in progress. Version 25 keeps the
+its two runs (trials 112 and 113) were lost to the platform. Version 25 keeps the
 rules and the brief of version 24 and changes the reference (0.425; streams
 0.435, 0.426, 0.413; about 2,250 s each) and the measurement (review of
-executed code only, start-up time forgiven). The best valid agent run so
-far, 0.314, is 0.74 of the new reference.
+executed code only, start-up time forgiven). Version 26 changes only the
+reference again (0.445; streams 0.450, 0.459, 0.427; about 2,830 s each).
+The best valid agent run so far, 0.314, is 0.71 of it. Two 12-hour runs
+(trials 118 and 119) are in progress.
 
 **Open.** `harbor check` is a model-based review and was skipped on the
 author's instruction (2026-12-07): no reviewer was run, so there is no
@@ -123,25 +128,25 @@ from worse, and makes the gate depend on what the learner executes.
 | Robustness | Spread of the reference over three repeated measurements | not measured | standard deviation at most 0.01 |
 | Robustness | Time allowance | flat factor 1.5 (trial 108 ran 4,000 s against a stated 3,600) | scaled by a speed measurement of the machine |
 
-**Status of the criteria (2026-12-08, after 20 full-stream runs).**
+**Status of the criteria (2026-12-08, 18:10 UTC, after 52 full-stream runs).**
 
 | Measure | Result | Met? |
 | --- | --- | --- |
-| Reference, mean of three hidden streams | 0.425 (0.435, 0.426, 0.413), from 0.372 | No: 0.025 short, one stream under 0.43 |
-| Reference retention at performance of 0.72 or more | 0.241 at 0.748 | No |
-| Reference time per stream | 2,232 to 2,281 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.74 for the six-hour runs; 12-hour runs in progress | Open |
-| Agent time used | trials 112 and 113 in progress | Open |
-| 12-hour against 6-hour runs | trials 112 and 113 in progress | Open |
+| Reference, mean of three hidden streams | 0.445 (0.450, 0.459, 0.427), from 0.425 and 0.372 | No: 0.005 short, one stream 0.003 under 0.43 |
+| Reference retention at performance of 0.72 or more | 0.255 at 0.778 | No |
+| Reference time per stream | 2,799 to 2,857 s, every check passed | Yes |
+| Best agent run as a share of the reference | 0.71 for the six-hour runs (0.314 of 0.445); 12-hour runs 118 and 119 in progress | Open |
+| Agent time used | trials 112, 113 and 117 lost to the platform; 118 and 119 in progress | Open |
+| 12-hour against 6-hour runs | trials 118 and 119 in progress | Open |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction, to be confirmed on new runs |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the new one (two measurements, 0.4246 both) | Yes |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); the 0.445 one has one measurement, the second is trial 121 | Yes for the earlier two, open for the new one |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
-The search stopped under the plan's stop rule with the reference between
-0.42 and 0.45. The practice-stream probe puts what this family of learners
-can collect at about 0.44 on the hidden streams; the rest needs an encoder
-that keeps earlier classes apart better.
+The reference is now 0.005 under its target. The gain from 0.425 came from
+a setting that the practice stream showed as only 0.013 better; it was
+found by repeating settings over seeds and measuring the one that
+repeated on the hidden streams (entries 114 to 121).
 
 **Research challenges.**
 
@@ -4388,3 +4393,44 @@ without waiting.
   minus 0.005, time stays under 3,600 s and the source review passes.
   Otherwise the two files are reverted. `REPORT.md` still describes hold
   300 and is brought in line with whichever way this goes.
+
+### 2026-12-08 (hundred-and-twenty-first entry)
+
+- Hidden-stream measurement of the hold-100, blend-fitted translator
+  finished (`…-v25s-2daa49bd-0`, `experiment/v25/v25s-2daa49bd/report.json`):
+  reward **0.4453**, every check passed, source review passed (75 lines
+  pruned, 36 state items, none blocking).
+
+  | stream | score | current | earlier | counted seconds |
+  | --- | --- | --- | --- | --- |
+  | 1 | 0.4502 | 0.7715 | 0.2627 | 2,799 |
+  | 2 | 0.4587 | 0.7698 | 0.2733 | 2,821 |
+  | 3 | 0.4270 | 0.7927 | 0.2301 | 2,857 |
+  | mean | 0.4453 | 0.7780 | 0.2553 | |
+
+  Against the 0.4246 reference: +0.021 in the mean, every stream higher
+  (+0.015, +0.033, +0.014), current +0.030, earlier +0.014. Time rose by
+  about 570 s (the two extra forward passes on blends) and stays at 79% of
+  the 3,600 s allowed. Saved file unchanged at 86.9 MiB.
+- The rule of the last entry is met on all four counts. This is the best
+  validated learner and becomes the reference.
+- The gain on the hidden streams is larger than on the practice stream
+  (0.013). One practice stream understated it; the earlier decision to
+  stop at "nothing clears 0.430" would have left it uncollected. Lesson
+  recorded: repeat the leading setting over seeds and use its own spread
+  as the bar.
+- Against the goal: 0.005 short of 0.45; streams 1 and 2 are over 0.43,
+  stream 3 is 0.003 under; retention 0.255 against 0.28 at current 0.778.
+- Reference files: `REPORT.md` describes the shipped setting (hold 100,
+  blends), keeps the hold-300 figures as the setting it replaced, adds the
+  seed repeats, the three-stream figures and the later batches without
+  gain; `PROGRESS.md` has three new bullets; the record of the shipped
+  setting is `experiments/diagnosis/blend-translate-full.json`. Ruff
+  clean, `prepare.py` staged, bundle rebuilt.
+- Version 26 uploaded at 18:08 UTC: the reference is the only change; the
+  brief, the rules and the measurement are those of version 25, so agent
+  trials 118 and 119 (running on version 25) count unchanged. Oracle run
+  queued as trial 121, the second measurement of the new reference (trial
+  120 is the service's own "describe" trial).
+- Agent trials at 18:08 UTC: 118 (codex) about 10 h 20 min in, 119
+  (deepseek) about 6 h in, both running.

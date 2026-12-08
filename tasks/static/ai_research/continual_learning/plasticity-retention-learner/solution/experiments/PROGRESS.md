@@ -114,3 +114,14 @@
 - Shipped setting on three full streams with new class orders: 0.425
   (0.435, 0.426, 0.413; current 74.8%, earlier 24.1%), against 0.372 for
   the second round. About 2,250 learner seconds per stream.
+- Repeats with another learner seed: hold 30 with the linear translator
+  0.405 (was 0.417); hold 100 with the translator fitted on blends 0.416
+  and 0.420 (was 0.421). The second repeats within 0.005 and is 0.013
+  above hold 300. Shipped it: hold 100, translator fitted on incoming
+  images and their blends.
+- Also tried, no gain: contrastive weight 3; classification loss reaching
+  the encoder at 30% or 0% after the warm-up; hold 10; an offset on the
+  newest two classes at prediction; 1.5 and 2 training passes per batch.
+- Shipped setting on three full streams with new class orders: 0.445
+  (0.450, 0.459, 0.427; current 77.8%, earlier 25.5%), against 0.425 for
+  hold 300. About 2,830 learner seconds per stream.

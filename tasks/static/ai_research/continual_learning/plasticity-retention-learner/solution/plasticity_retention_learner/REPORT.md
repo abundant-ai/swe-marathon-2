@@ -24,7 +24,7 @@ the coordinate system is now kept by a loss instead of by freezing:
   into an anchor. This is the moment the generator is copied too, so the
   generator's copy and the anchor describe the same feature space.
 - On every later batch the encoder takes an AdamW step, at its unchanged
-  rate of 0.001, on the classification and contrastive losses plus 300 times
+  rate of 0.001, on the classification and contrastive losses plus 100 times
   one minus the cosine between its features of the incoming images and the
   anchor's features of the same images. The encoder can keep fitting the
   arriving classes in the directions that leave the features of incoming
@@ -32,11 +32,13 @@ the coordinate system is now kept by a loss instead of by freezing:
 - What drift remains is followed instead of forbidden. A small residual
   network, the translator, is trained on every batch to turn the anchor's
   features of the incoming images into the encoder's features of the same
-  images. It starts as the identity each time the anchor is taken. The
+  images, and likewise for blends of two incoming images, half of them with
+  inverted brightness, so that it is also fitted away from the two arriving
+  classes. It starts as the identity each time the anchor is taken. The
   vectors the generator's copy produces for earlier classes pass through it
   before the generator relearns them, so the generator's picture of earlier
-  classes moves with the encoder. Only incoming images train it, and no
-  feature is kept.
+  classes moves with the encoder. Only incoming images and blends made from them
+  train it, and no feature is kept.
 - Neither the anchor nor the translator computes a prediction.
 
 An earlier version held the encoder with a weight of 1,000 and no
@@ -115,7 +117,8 @@ of held-out images. The next section measures where the difference is lost.
 
 The numbers of this section come from `experiments/diagnose.py` on the
 example stream (seed 21, all 50 tasks). The shipped setting's record is
-`experiments/diagnosis/wide-translate-full.json`. Current is the accuracy on the two
+`experiments/diagnosis/blend-translate-full.json`; that of the hold-300 setting it
+replaced is `experiments/diagnosis/wide-translate-full.json`. Current is the accuracy on the two
 classes being taught, among all 100 outputs, at ten points of the stream;
 earlier is the accuracy on the classes of earlier tasks at five points. The
 last column is the geometric mean of the two.
@@ -162,7 +165,7 @@ Then full streams:
 | Wide encoder, warm-up of 4,800 examples | 57.4% | 21.3% | 0.350 |
 | Wide encoder, hold 300, contrastive loss kept on | 64.6% | 24.2% | 0.395 |
 | Wide encoder, hold 100, contrastive loss kept on | 69.2% | 20.5% | 0.376 |
-| **Wide encoder, hold 300, translator (shipped)** | **62.9%** | **26.3%** | **0.406** |
+| Wide encoder, hold 300, translator | 62.9% | 26.3% | 0.406 |
 | Wide encoder, hold 100, translator | 63.5% | 26.2% | 0.408 |
 | Wide encoder, hold 30, translator | 63.0% | 25.3% | 0.399 |
 
@@ -172,10 +175,12 @@ arriving classes are learned five points better and the earlier ones four
 points worse, because
 the generator's copy describes a feature space the encoder has left. With
 the translator, hold 100 and hold 300 are level and hold 30 is slightly
-behind. Hold 300 is shipped: of the two level settings it keeps more of the
-earlier classes at the end of the stream (19.4% against 18.1%).
+behind. Hold 300 was shipped at first: of the two level settings it keeps
+more of the earlier classes at the end of the stream (19.4% against 18.1%).
+The shipped setting is now hold 100 with the translator also fitted on
+blends, described at the end of this section.
 
-The closed-form probe on the shipped learner's own encoder gives 41.0%
+The closed-form probe on the hold-300 learner's own encoder gives 41.0%
 current and 41.1% earlier, a mean of 0.410, so the trained readout is again
 level with the ideal linear readout of its encoder. What is left is in the
 encoder: at the end of the stream it separates the 98 earlier classes at
@@ -183,7 +188,7 @@ about 35%, against about 60% for a network of this size trained on all
 classes together.
 
 On three full streams with class orders other than the example stream's,
-measured as in the previous section, the shipped learner reaches 74.8%
+measured as in the previous section, the hold-300 learner reaches 74.8%
 current and 24.1% earlier. The geometric mean per stream is 0.435, 0.426
 and 0.413, 0.425 on average, against 0.372 for the earlier version: 2.3
 points more on arriving classes and 5.0 more on earlier ones. A stream
@@ -201,12 +206,39 @@ probe reads up to 0.444 on the encoder:
 | Hold 30 on current images, hold 1,000 on blends | 58.1% | 24.2% | 0.375 | 0.397 |
 | Hold 300, drift measured through a second network that undoes it | 68.7% | 22.9% | 0.397 | 0.426 |
 
-The two best are 0.011 and 0.015 above the shipped setting. Fitting the
-translator on blends raises the mean by 0.013 at hold 100 and lowers it by
-0.007 and 0.013 at hold 30, so a difference of this size is not separable
-from run-to-run variation with one run per setting, and the shipped setting
-stays. The family tops out near 0.42 on this stream; the probe says about
-0.44 is there to be collected at hold 30.
+The two best are 0.011 and 0.015 above the hold-300 setting. With one run
+per setting that is not separable from run-to-run variation, so both were
+run again with another learner seed, and the blend setting a third time:
+
+| Setting | Runs | Mean of runs |
+|---|---|---:|
+| Hold 30, linear translator | 0.417, 0.405 | 0.411 |
+| **Hold 100, translator also fitted on blends (shipped)** | **0.421, 0.416, 0.420** | **0.419** |
+
+The blend setting repeats within 0.005 and is shipped. Blends give the
+translator inputs away from the two arriving classes, which is where the
+generated vectors of earlier classes lie; at hold 30 the same change did
+not help, so it is the pair of a moderate hold and the wider fit that
+pays, not blends alone.
+
+On the same three full streams as above the shipped learner reaches 77.8%
+current and 25.5% earlier; the geometric mean per stream is 0.450, 0.459
+and 0.427, 0.445 on average, against 0.425 for hold 300: 3.0 points more
+on arriving classes and 1.4 more on earlier ones. The gain is larger than
+on the example stream (0.013). A stream takes about 2,830 learner seconds,
+the anchor's and the encoder's second forward pass on the blends being the
+extra cost, and the saved file is unchanged at 87 MiB.
+
+Later batches changed nothing: a contrastive weight of 3, a classification
+loss that reaches the encoder at 30% or not at all after the warm-up
+(0.417, 0.368), a hold of 10 (0.357), a constant subtracted from the
+scores of the two newest classes at prediction (0.418 to 0.389 as it
+grows; each point gained on earlier classes costs about three on arriving
+ones), and training on each batch 1.5 or 2 times (0.392; during the
+warm-up only, 0.418). In every run a test image of an earlier class is
+placed in the right pair about 90% of the time once its task is given and
+in the right task about 27% of the time, so what is left is telling
+earlier tasks apart.
 
 Things that added half a point or less: a larger generator, more generated
 vectors per example, max-pooled or finer-pooled summaries, batch

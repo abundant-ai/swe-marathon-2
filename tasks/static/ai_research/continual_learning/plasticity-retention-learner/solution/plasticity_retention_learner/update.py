@@ -82,6 +82,10 @@ def encode(
 ) -> tuple[torch.Tensor, torch.Tensor | float, torch.Tensor | float]:
     """Encode one augmented view, and a second one for the contrastive loss.
 
+    After the warm-up this also takes one step of the translator, on the
+    anchor's and the encoder's features of the first view and of blends
+    made from it.
+
     Args:
         learner: The learner being trained.
         inputs: Images in [0, 1], shape (batch, channels, height, width).
