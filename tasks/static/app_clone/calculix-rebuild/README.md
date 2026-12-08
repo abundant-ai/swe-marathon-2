@@ -974,3 +974,13 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
 the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
 0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
+
+### 2026-12-08
+
+PR #23 was merged at its v22 state plus the reward ramp; versions 25 to 29 had not been pushed.
+This revision replays them onto `main` (`tests/verify.py` keeps the ramp and `raw_scores.json`;
+the 5 % `PROGRESS.md` penalty now applies to the raw score, before the ramp) and drops
+`m_bad_number_beamnldyeortho`, the one case the v29 oracle did not reproduce. Evidence for v29 is
+under "Oddish trials and QA": oracle raw 0.99998, do-nothing 0, CUA controls 0.000 / 0.301 /
+0.603, one Opus 5.5 trial at raw 0.213. Not yet run: the oracle on this exact revision (v29 plus
+the ramp and the dropped case), and the v29 QA audit has not been read.
