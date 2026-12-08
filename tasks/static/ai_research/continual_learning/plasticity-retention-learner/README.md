@@ -4434,3 +4434,19 @@ without waiting.
   120 is the service's own "describe" trial).
 - Agent trials at 18:08 UTC: 118 (codex) about 10 h 20 min in, 119
   (deepseek) about 6 h in, both running.
+
+### 2026-12-08 (hundred-and-twenty-second entry)
+
+- Results page updated and published (version `1796753518-f5db`): a
+  paragraph on the version 26 reference, its row in the table, trial 117
+  as lost, trials 118 and 119 as running.
+- The reference is 0.005 short, so the search continues around the new
+  setting. diag12 submitted at 18:14 UTC (`…-diag12-d2b2c10e`, eight runs
+  on the practice stream, all with the blend-fitted translator): hold 60
+  and 150; at hold 100, contrastive weight 3, a 30% label share on the
+  encoder, a translator of width 1,024, a translator that is not reset
+  when classes arrive, a prediction offset of 0.01 on the newest pair,
+  and three generated vectors per example in place of two.
+- Rule, from the lesson of the last entry: the base is 0.419 with a spread
+  of 0.005. Any run at 0.427 or more is repeated with a second seed; a
+  setting whose two-run mean is 0.427 or more goes to the hidden streams.
