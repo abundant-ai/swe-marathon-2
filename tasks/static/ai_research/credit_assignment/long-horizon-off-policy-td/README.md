@@ -2677,3 +2677,28 @@ Experiment results after the rerun, three held-out seeds, mean excess error:
 - OMR is faster than the selected reference on 28 of the 29 task-family instances. The one loss
   is still the public one-hot sparse MDP.
 - The paper's exogenous table, its win count and the figures were updated from these records.
+
+### 2026-12-08 — version 17 submitted
+
+The user approved submitting version 17 after the experiment grid, the paper update and an oracle
+check. All three are done:
+- The grid was rerun and the paper's exogenous table rebuilt (previous entry).
+- The re-staged bundle, 173 files, graded locally without judges or Lean:
+  - local reward 0.530, passed;
+  - accuracy 0.682 (0.688 on the 12 chain cases), better than the best reference in 27 of 28 cases;
+  - stability 8/8;
+  - tabular 0.579;
+  - control 0.960.
+
+`oddish run … -c scripts/oddish/agents-v17.yaml --background` at 23:06 UTC created Oddish task
+version 16 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 126 | oracle | — |
+| 127 | nop | — |
+| 128 | codex | GPT-6.2 Sol, reasoning effort max |
+| 129 | mini-swe-agent | DeepSeek v4.1 Flash |
+| 125, 130 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
+
+Results, with agent, checking and total time, will be added as the trials finish.
