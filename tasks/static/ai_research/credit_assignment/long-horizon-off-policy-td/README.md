@@ -2287,3 +2287,27 @@ re-tuning cases. A real increase would need a new research problem that the know
 history-split empirical model with an exact solve and a least-squares readout) does not solve,
 and an oracle that solves it. Whether the judged parts already separate agents can only be seen
 in Oddish runs.
+
+### 2026-12-08 — feasibility of a redesign: credit assignment from episode returns only
+
+Candidate research problem for a redesign: the learner sees only each episode's discounted return
+(no per-step rewards) and must still estimate Q^π of the original task. Quick probe (one-hot
+key-door and umbrella, length 40, 30,000 steps, seed 0, mean excess error; scratch code only):
+
+| Learner | key-door | umbrella |
+| --- | --- | --- |
+| oracle with per-step rewards | 0.024 | 0.068 |
+| oracle fed the return on the last step | 0.193 | 0.372 |
+| least-squares return decomposition, then the oracle | 1.53 | 3.20 |
+| LSTD(λ 1) on the delayed reward | 5.44 | 10.9 |
+| tree-backup(λ 1) on the delayed reward | 0.50 | 0.71 |
+
+- The problem is genuinely hard: plain least-squares decomposition per (observation, action) is
+  far worse than doing nothing, because rewards along paths that are always visited together are
+  not identified, and the min-norm split puts them in the wrong place. Q^π is only partly
+  identified from returns, so an oracle would first have to establish which values are
+  identifiable under off-policy data, and that is open-ended research.
+- It also breaks the current scoring: the naive oracle already beats the references by 2–3×, so
+  credit measured against tuned references would not reward solving it.
+- Not pursued without the user's approval: it would need new environment code, a new reference
+  set, a new scoring basis and a new oracle, with no assurance that an oracle exists.
