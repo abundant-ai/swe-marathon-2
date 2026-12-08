@@ -81,7 +81,9 @@ exit 0
 EOF
 chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset
 mkdir -p /logs/verifier/ux
-/opt/cua-venv/bin/cua-verify run \
+[ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
+# The key goes to cua-verify only; it strips credentials from the commands its explorer runs.
+ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --rubric "$here/sessions" \
   --out-dir /logs/verifier/ux \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
@@ -93,5 +95,23 @@ mkdir -p /logs/verifier/ux
   --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
 pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'
+# Up to 1,300 turns leave a PNG each; past 300 MB the per-step frames go (all but each session's
+# last five), so the logs stay small enough to collect. The shots saved for the checks are kept.
+traces=/logs/verifier/ux/cua_traces
+if [ -d "$traces" ] && [ "$(du -sm "$traces" | cut -f1)" -gt 300 ]; then
+  for d in "$traces"/*/; do
+    ls "$d"step_*.png 2>/dev/null | sort -V | head -n -5 | xargs -r rm -f
+  done
+fi
+python3 - <<'PY' || true
+import json
+try:
+    d = json.load(open("/logs/verifier/ux/reward-details.json"))
+    for v in d.get("verdicts", []):
+        print(f"[cua] {v.get('criterion_id')}: {v.get('status')} ({v.get('failure_source')}) {str(v.get('reason'))[:300]}")
+    print(f"[cua] reward {d.get('reward')}")
+except Exception as e:
+    print(f"[cua] no details: {e}")
+PY
 pkill -f "Xephyr :[23]" ; pkill -f "Xvfb :1 " ; true
 exit $rc
