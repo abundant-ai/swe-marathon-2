@@ -39,6 +39,14 @@ type = "binary"
 weight = 1.0
 ```
 
+### Context shared by every session (`--context-file`)
+
+A rubric directory often needs the same preamble in each session: how to start the app, what is
+on screen, rules that hold for all criteria. Put it in one text file and pass
+`--context-file shared.md` (to `run` and to `rejudge`): it is placed before each session's
+`[cua] description`, so both the Explorer and the judge read it, and `{P:name}` placeholders are
+filled in it as well.
+
 ### Multi-level rubric criteria & modifiers
 
 - `type = "binary"` (default): `passed` → `1.0`, else `0.0`.

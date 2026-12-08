@@ -1459,3 +1459,28 @@ def test_judge_visible_bash_output_reaches_judge_only_for_marked_commands(
             ]
             + ["--judge-bash-output", "cat"]
         )
+
+
+def test_context_file_is_shared_by_every_session(tmp_path: Path) -> None:
+    rubric_dir = tmp_path / "rubric"
+    rubric_dir.mkdir()
+    (rubric_dir / "01_a.toml").write_text(
+        '[cua]\ndescription = "Session A on {P:model}."\n[[criterion]]\nid = "a"\ndescription = "A."\n',
+        encoding="utf-8",
+    )
+    (rubric_dir / "02_b.toml").write_text(
+        '[[criterion]]\nid = "b"\ndescription = "B."\n', encoding="utf-8"
+    )
+    context = tmp_path / "shared.md"
+    context.write_text("Start the app with run-app {P:model}.\n", encoding="utf-8")
+
+    rubric = load_rubric(
+        rubric_dir, {"model": "bracket.step"}, context=context.read_text("utf-8")
+    )
+    assert [s.description for s in rubric.sessions] == [
+        "Start the app with run-app bracket.step.\n\nSession A on bracket.step.",
+        "Start the app with run-app bracket.step.",
+    ]
+    assert load_rubric(rubric_dir, {"model": "x"}).sessions[1].description == ""
+    with pytest.raises(ValueError, match="missing from params"):
+        load_rubric(rubric_dir, {"model": "x"}, context="{P:unknown}")
