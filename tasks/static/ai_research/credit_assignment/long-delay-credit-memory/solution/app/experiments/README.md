@@ -8,9 +8,9 @@ and evaluate on 1,000 episodes. I ran them on the CPU, one core per run, with
 ```
 # success map: 31 public instances x 3 seeds, twins for every run below 0.9
 python experiments/run_instances.py --set map --seeds 0,1,2 --out experiments/out/map.jsonl
-# ablations: 4 instances x 3 seeds per variant
+# ablations: 4 instances x 2 seeds per variant
 for v in full no_optimism no_pooling one_event; do
-  python experiments/run_instances.py --set ablation --seeds 0,1,2 --variant $v --out experiments/out/ablation.jsonl
+  python experiments/run_instances.py --set ablation --seeds 0,1 --variant $v --out experiments/out/ablation.jsonl
 done
 # reference agents on small T-mazes, seed 0, CPU, no time limit
 for r in ddqn_lstm ppo_gae; do
