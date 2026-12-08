@@ -2064,3 +2064,17 @@ Proposition 2; `dev/PROGRESS.md`.
 - **Agent time.** The goal asks for work that fills about six hours. `task.toml` keeps the
   12-hour agent limit the user chose on 2026-12-05; the change is in the difficulty, not the
   limit.
+
+### 2026-12-08 — Oddish version 15 submitted
+
+- The user asked to submit version 15 for GPT and DeepSeek, which lifts the hold of 2026-12-07
+  for this run.
+- Restaged the bundle with `scripts/package.py` from `9fbfe06b`. It is byte-identical to the
+  bundle the packaged oracle check graded at 0.5627. Preflight: no findings. Manifest digest
+  `2fc9e18a215d4477` (`experiment/oddish/bundle-manifest-v15.sha256`).
+- Submitted with `scripts/oddish/agents-v15.yaml`: oracle, nop, GPT-6.2 Sol (codex, maximum
+  effort) and DeepSeek v4.1 Flash (mini-swe-agent), one attempt each, in the Q1 experiment.
+  Oddish created task version 14 for it, because our version 14 was never uploaded. Four trials
+  were created.
+- The local proxy-agent measurement of version 15 is still running; its result will be compared
+  with the Oddish model trials.
