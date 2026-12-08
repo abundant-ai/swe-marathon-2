@@ -4459,3 +4459,9 @@ without waiting.
 - Results page republished at 20:10 UTC on request: trial 121 (second
   measurement of the new reference) shown as being scored, trial 118 at
   its 12-hour limit, trial 119 about 8 hours in. diag12 still running.
+- diag12 finished at 20:08 UTC (`experiment/v25/diag12-d2b2c10e/`). Means
+  on the practice stream, base 0.419: hold 60 0.419; hold 150 0.417;
+  contrastive weight 3 0.418; 30% label share 0.399; translator width
+  1,024 0.418; translator not reset 0.415; offset 0.01 on the newest pair
+  0.421; three generated vectors per example 0.422. None reaches 0.427, so
+  none is repeated and the version 26 reference stays.
