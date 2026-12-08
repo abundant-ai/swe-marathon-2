@@ -1,5 +1,4 @@
-"""Numerical tables generated from the MOPAC sources (PM7, elements H C N O F P S Cl Br).
-Taken from the MOPAC source."""
+"""PM7 parameter tables of the elements H C N O F P S Cl Br, from the MOPAC source."""
 
 ELEMENT_PARAMS = {
     1: {

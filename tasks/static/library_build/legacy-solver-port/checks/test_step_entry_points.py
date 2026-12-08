@@ -9,7 +9,7 @@ TASK = Path(__file__).resolve().parents[1]
 def test_entry_point_scores_all_ten_areas_with_the_area_reward():
     text = (TASK / "tests" / "verify.py").read_text()
     assert '"--step",\n        "10"' in text
-    assert '"43,32,5,79,42,42,48,39,9,40"' in text
+    assert '"43,32,5,80,42,42,48,39,9,40"' in text
     assert '"--reward-mode",\n        "area"' in text
 
 

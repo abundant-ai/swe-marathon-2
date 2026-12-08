@@ -28,6 +28,7 @@ import errno
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -301,25 +302,42 @@ def kill_solver_processes(wait=60.0):
         time.sleep(0.05)
 
 
-# Every number written must have at most MAX_DIGITS significant digits and a decimal exponent within +-MAX_EXPONENT
-# (zero aside): every binary64 value qualifies, and the exact rational comparison of such a number with a reference stays
-# small (a short token such as 1e-1000000000000 would otherwise need a denominator of a trillion digits).
+# Every number written must have at most MAX_DIGITS significant digits (the digits of the number as written, leading zeros
+# not counted) and, unless it is zero, a normalized exponent (that of scientific notation with one nonzero digit before the
+# point: 360e400 is 3.6e402) within +-MAX_EXPONENT: every binary64 value qualifies, and the exact rational comparison of
+# such a number with a reference stays small (a short token such as 1e-1000000000000 would otherwise need a denominator
+# of a trillion digits).
 MAX_DIGITS = 40
 MAX_EXPONENT = 400
+_FLOAT_TOKEN = re.compile(r"-?(\d+)(?:\.(\d+))?(?:[eE]([-+]?\d+))?")
+
+
+class OutOfRange(ValueError):
+    """A number token outside the written range: the job fails (it is not a harness error)."""
+
+
+def parse_number_token(tok):
+    """json parse_float hook: an exact Decimal, built only after the token is known to be small. A zero is zero whatever
+    its exponent; a nonzero token whose exponent is too large to be in range is rejected before Decimal sees it."""
+    m = _FLOAT_TOKEN.fullmatch(tok)
+    if not m:
+        raise OutOfRange(tok)
+    digits = (m.group(1) + (m.group(2) or "")).lstrip("0")
+    if not digits:
+        return Decimal("-0" if tok.startswith("-") else "0")
+    if m.group(3) and len(m.group(3).lstrip("+-").lstrip("0")) > 12:
+        raise OutOfRange(
+            "exponent"
+        )  # beyond 1e12: no coefficient of an out.json of 50 MB brings it back in range
+    return Decimal(tok)
 
 
 def is_number(v):
     if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
         return False
-    d = (
-        v
-        if isinstance(v, Decimal)
-        else Decimal(repr(v))
-        if isinstance(v, float)
-        else None
-    )
-    if d is None:  # int
-        return abs(v) < 10 ** (MAX_EXPONENT + 1)
+    if isinstance(v, int):
+        return v == 0 or len(str(abs(v)).lstrip("0")) <= MAX_DIGITS
+    d = v if isinstance(v, Decimal) else Decimal(repr(v))
     if not d.is_finite():
         return False
     if d.is_zero():
@@ -392,7 +410,9 @@ def read_output(path, fields=()):
         raise ValueError("out.json is not a regular file")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd) as fh:
-        got = json.loads(fh.read(), parse_constant=reject_constant, parse_float=Decimal)
+        got = json.loads(
+            fh.read(), parse_constant=reject_constant, parse_float=parse_number_token
+        )
     if not isinstance(got, dict):
         raise TypeError("out.json is not an object")
     check_schema(got, set(fields))

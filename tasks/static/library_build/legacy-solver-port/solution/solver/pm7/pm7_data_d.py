@@ -1,6 +1,6 @@
-"""PM7 tables of the elements added with the d-orbital area (taken from
+"""PM7 tables of the elements with d orbitals: Al Si As I Ti Fe Co Ni Cu Zr Mo Pd Ag (from
 models/parameters_for_PM7_C.F90 and models/parameters_C.F90 of the MOPAC source).  Bond parameters are listed
-for every pair of the elements H C N O F P S Cl Br and the new ones."""
+for every pair of these elements and of H C N O F P S Cl Br."""
 
 ELEMENT_PARAMS_D = {
     13: {

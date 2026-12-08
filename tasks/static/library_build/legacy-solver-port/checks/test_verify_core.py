@@ -643,3 +643,28 @@ def test_a_number_beyond_the_written_range_fails_without_expanding_it(tmp_path):
         "open(sys.argv[2], 'w').write(json.dumps(v).replace('0.1,', '0.1000000000000000000000000000000000000001e-1000000000000,'))",
     )
     assert run(tmp_path, tiny)["reward"] == 0.0
+
+
+def test_number_tokens_zero_integers_and_normalized_exponent():
+    from decimal import Decimal
+
+    p = verify_core.parse_number_token
+    assert p("0e1000000000000000000") == 0 and verify_core.is_number(
+        p("0e1000000000000000000")
+    )
+    assert p("-0.000e-99999999999999999") == 0
+    assert not verify_core.is_number(p("360e400"))  # normalized exponent 402
+    assert verify_core.is_number(p("3.6e398"))
+    with pytest.raises(ValueError):
+        p("1e1000000000000000000")
+    assert verify_core.is_number(10**39) and not verify_core.is_number(10**40)
+    assert not verify_core.is_number(int("1" * 41))
+    assert verify_core.is_number(Decimal("-114.670886985483"))
+
+
+def test_a_zero_written_with_a_huge_exponent_is_read_as_zero(tmp_path):
+    # a state energy of 0 written as 0e1000000000000000000 is a valid zero and is compared like any other value
+    out = tmp_path / "o.json"
+    out.write_text('{"heat_of_formation": 0e1000000000000000000, "dipole": 1.0}')
+    got = verify_core.read_output(str(out), ("heat_of_formation", "dipole"))
+    assert got["heat_of_formation"] == 0

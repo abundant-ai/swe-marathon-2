@@ -16,7 +16,7 @@ from . import pm7_data as D
 from . import pm7_data_d as DD
 from .constants import EV, FPC_9, MASS
 
-# element tables: the nine elements of areas 1-6 (pm7_data) and the elements added with the d-orbital area (pm7_data_d)
+# element tables: H C N O F P S Cl Br (pm7_data) and the elements with d orbitals (pm7_data_d)
 ELEMENT_PARAMS = {**D.ELEMENT_PARAMS, **DD.ELEMENT_PARAMS_D}
 GUESS = {**D.GUESS, **DD.GUESS_D}
 EHEAT = {**D.EHEAT, **DD.EHEAT_D}

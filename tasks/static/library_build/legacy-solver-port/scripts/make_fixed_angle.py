@@ -3,6 +3,8 @@
 dihedrals). Same construction as the `fixed` variant of make_pilot7.py (step-1 optimization molecules, Z-matrix from
 zmat.py, PRECISE EF GNORM=0.001), with the flag of one bond angle and of one bond set to 0.
 usage (mopac-linref image): python3 make_fixed_angle.py /build/mopac /src/step1 /out NAME...
+With VARIANT=plain in the environment: plain Z-matrix jobs (all flags 1; 1SCF for a single point, PRECISE EF GNORM=0.01
+for an optimization), named zmat_<name> (v15 audit: no scored Z-matrix job was a UHF triplet).
 """
 
 import json, os, re, shutil, subprocess, sys
@@ -50,18 +52,24 @@ for name in NAMES:
         if t not in ("XYZ", "GRAD", "1SCF", "NOINTER", "PRECISE", "EF")
         and not t.startswith(("AUX", "GNORM", "T="))
     ]
-    kw = " ".join(
-        base + ["PRECISE", "EF", "GNORM=0.001", "AUX(PRECISION=9)", "NOINTER", "T=1200"]
-    )
+    plain = os.environ.get("VARIANT") == "plain"
+    is_opt = "EF" in L[0].split()
+    if plain:
+        job = ["PRECISE", "EF", "GNORM=0.01"] if is_opt else ["1SCF"]
+        tail = ["T=1200"] if is_opt else []
+    else:
+        is_opt, job, tail = True, ["PRECISE", "EF", "GNORM=0.001"], ["T=1200"]
+    kw = " ".join(base + job + ["AUX(PRECISION=9)", "NOINTER"] + tail)
     refs = zmat.build_refs(x)
     if refs is None:
         print("skip (collinear)", name, flush=True)
         continue
     zr = zmat.to_zmat(x, refs)
     flags = [[1, 1, 1] for _ in zr]
-    flags[int(rng.integers(2, len(zr)))][1] = 0  # fix one bond angle
-    flags[int(rng.integers(1, len(zr)))][0] = 0  # and one bond
-    key = f"fixed_angle_{name}"
+    if not plain:
+        flags[int(rng.integers(2, len(zr)))][1] = 0  # fix one bond angle
+        flags[int(rng.integers(1, len(zr)))][0] = 0  # and one bond
+    key = f"zmat_{name}" if plain else f"fixed_angle_{name}"
     body = zmat.write_zmat(els, zr, flags)
     w = f"{OUT}/_work/{key}"
     os.makedirs(w, exist_ok=True)
@@ -78,17 +86,18 @@ for name in NAMES:
     g = lambda tag: float(re.search(tag + r"=\s*(\S+)", a).group(1).replace("D", "E"))
     ref = dict(
         kind="fmt",
-        variant="fixed",
+        variant="zmat" if plain else "fixed",
         elements=els,
         keywords=kw,
         heat_of_formation=g("HEAT_OF_FORMATION:KCAL/MOL"),
         atom_charges=vec(a, "ATOM_CHARGES"),
         ionization_potential=g("IONIZATION_POTENTIAL:EV"),
         dipole=g("DIPOLE:DEBYE"),
-        optimized_geometry=vec(a, "ATOM_X_OPT:ANGSTROMS"),
         internal_coordinates=parse_arc(f"{w}/{key}.arc"),
     )
-    assert len(ref["optimized_geometry"]) == 3 * len(els)
+    if is_opt:
+        ref["optimized_geometry"] = vec(a, "ATOM_X_OPT:ANGSTROMS")
+        assert len(ref["optimized_geometry"]) == 3 * len(els)
     d = f"{OUT}/hidden/{key}"
     os.makedirs(d, exist_ok=True)
     json.dump(ref, open(f"{d}/{key}.json", "w"))

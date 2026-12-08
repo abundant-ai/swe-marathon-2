@@ -2,8 +2,7 @@
 
 The small-molecule code (``corrections.py``) scans all atoms in Python loops; here the same
 algorithms are evaluated with identical loop order and identical formulas, but candidate atoms
-come from a k-d tree and the dispersion sum is vectorised.  ``tests`` in NOTES.md compare both
-code paths on crambin.
+come from a k-d tree and the dispersion sum is vectorised.
 """
 
 import math

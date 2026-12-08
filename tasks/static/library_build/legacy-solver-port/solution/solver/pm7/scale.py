@@ -5,7 +5,7 @@ post-SCF corrections); what changes is how it is organised:
 
 * Pairs closer than 7 A (TRUNC_1) use the exact NDDO two-center integrals.  Beyond 7 A the
   PM7 feathering turns every two-center quantity into a point-charge interaction
-  (checked numerically in NOTES.md), so those pairs are handled with a monopole field
+  (the feathering of PM7, see twocenter.py), so those pairs are handled with a monopole field
   (dense atom-atom 1/R matrix) plus the point-charge exchange term -pt*P_{mu,la} on the
   sparsity pattern (pairs up to RK), and the resonance integrals up to RH.
 * All matrices (H, F, P) live in one block-sparse pattern stored as CSR data arrays.
