@@ -4450,3 +4450,12 @@ without waiting.
 - Rule, from the lesson of the last entry: the base is 0.419 with a spread
   of 0.005. Any run at 0.427 or more is repeated with a second seed; a
   setting whose two-run mean is 0.427 or more goes to the hidden streams.
+
+### 2026-12-08 (hundred-and-twenty-third entry)
+
+- Local checks with the version 26 reference: 70 of 70 pass (the 22
+  end-to-end tests take 50 minutes on the CPU-only container with the
+  wider encoder).
+- Results page republished at 20:10 UTC on request: trial 121 (second
+  measurement of the new reference) shown as being scored, trial 118 at
+  its 12-hour limit, trial 119 about 8 hours in. diag12 still running.
