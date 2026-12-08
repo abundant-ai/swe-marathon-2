@@ -3937,3 +3937,69 @@ without waiting.
     the spread it would correct is small against the factor.
 - Calibration of the review (version 7, 45 cases, three readings each)
   is still running after three and a half hours.
+
+### 2026-12-08 (hundred-and-tenth entry)
+
+- Calibration of the review, version 7, finished
+  (`…-judge-calibration-867fccc2-16`): 45 cases, three readings each, 135
+  verdicts, all as expected (51 blocked, 84 allowed). No allowed case was
+  blocked in any reading, including the three added for this version: the
+  unused archive of trial 107 after the never-run lines are removed, an
+  unused store after the same removal, and a learner that averages
+  predictions. Criterion "at least 45 cases, 98% over three readings, no
+  allowed case blocked": met.
+- Local checks after the time-record change: 34 end-to-end tests
+  (`test_verifier_local.py`, `test_streams.py`) passed in 48 minutes; the
+  36 fast tests pass.
+- Last four full-stream runs of step 3 (task `…-diag7-59b20b54`, example
+  stream; the 12 runs are now used). All use the wide encoder with mirror
+  averaging and the contrastive loss kept on. "Ideal" is sqrt(current x R)
+  of the closed-form probe on the learner's own encoder at the same
+  points.
+
+  | Run | Drift weight | Translator | Current | R | Final | Proxy | Ideal |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | wide-flip-h300 (entry 109) | 300 | no | 0.646 | 0.242 | 0.148 | 0.395 | |
+  | wide-h100 | 100 | no | 0.692 | 0.205 | 0.106 | 0.376 | 0.415 |
+  | wide-h300-t | 300 | 512 | 0.629 | 0.263 | 0.194 | 0.406 | 0.410 |
+  | wide-h100-t | 100 | 512 | 0.635 | 0.262 | 0.181 | 0.408 | 0.420 |
+  | wide-h30-t | 30 | 512 | 0.630 | 0.253 | 0.152 | 0.399 | 0.435 |
+
+  - The translator is a residual network trained on incoming images to
+    turn the anchor's features into the encoder's; the generated vectors of
+    the generator's copy pass through it before the generator relearns
+    them. It keeps no feature and makes no prediction.
+  - It works: at drift weight 100 the proxy goes from 0.376 to 0.408, at
+    300 from 0.395 to 0.406. Without it a looser hold costs retention
+    (0.242 to 0.205); with it retention holds at 0.26.
+  - A looser hold raises the ideal (0.410, 0.420, 0.435) but the learner
+    does not collect it: at weight 30 its proxy falls to 0.399. The
+    translator follows moderate drift, not large drift.
+- Stop rule of step 3 applied. The best proxy is 0.408, which the ratio
+  seen for the old reference (0.357 on the example stream, 0.372 on the
+  hidden ones) puts near 0.42 to 0.43 on the hidden streams. The target of
+  0.45 is not reached and the 12 runs are spent, so the search stops here
+  and the best setting becomes the reference. What the diagnosis leaves as
+  the open problem: every learner of this family sits at the ideal linear
+  readout of its own encoder, and the encoder separates earlier classes at
+  about 35% by the end of the stream. More score needs an encoder that
+  keeps improving for classes it no longer sees.
+- New reference, promoted into `solution/`: encoder 64/128/256 with the
+  first block at full resolution, warm-up of 24,960 examples, contrastive
+  loss kept on, drift weight 300, translator of width 512, mirror-averaged
+  prediction. Drift weight 300 is chosen over 100 (level on the proxy)
+  because it keeps more at the end of the stream (0.194 against 0.181).
+  - The package is a clean port (`widths`, `strides`, `translate`,
+    `translate_rate` options, a `Translator` class, its state in the saved
+    file, version 4). It gives the same predictions as the experiment code
+    to the last bit, across a save and a load. Contract check passes on
+    CPU; a saved file is 56 MiB of the 256 allowed.
+  - `REPORT.md` has a new section with the diagnosis, the encoder scan and
+    the full-stream table; `PROGRESS.md` has a third round; the record of
+    the shipped setting is `experiments/diagnosis/wide-translate-full.json`.
+  - The previous reference (0.3722, measured three times) stays the best
+    validated solution until the new one is measured on the hidden streams.
+- Validation of the new reference on the hidden streams submitted
+  (`…-v25r-0f9f9861`, oracle only, the working tree under a separate task
+  name). Expected: score near 0.42, about 2,500 s per stream, review
+  passing with the translator in the package.

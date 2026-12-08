@@ -52,6 +52,8 @@ class Encoder(nn.Module):
         multiscale: bool = False,
         fast: bool = False,
         pyramid: bool = False,
+        widths: tuple[int, ...] = (),
+        strides: tuple[int, ...] = (),
     ) -> None:
         """Build the blocks and the projection of their summaries.
 
@@ -61,14 +63,16 @@ class Encoder(nn.Module):
                 projection, not the projection alone.
             fast: Use narrower blocks and halve the resolution in the first one.
             pyramid: Pool every block to 4x4 as well as to 2x2.
+            widths: Channels of each block; empty for the widths `fast` selects.
+            strides: Stride of each block; empty for the strides `fast` selects.
         """
         super().__init__()
-        widths = (48, 96, 160) if not fast else (32, 64, 128)
+        widths = tuple(widths) or ((48, 96, 160) if not fast else (32, 64, 128))
         self.multiscale = multiscale
         self.pool_sizes = (2, 4) if pyramid else (2,)
         cells = 1 + sum(size**2 for size in self.pool_sizes)
         self.dimensions = tuple(cells * width for width in widths)
-        strides = (2 if fast else 1, 2, 2)
+        strides = tuple(strides) or (2 if fast else 1, *(2,) * (len(widths) - 1))
         self.blocks = nn.ModuleList(
             Block(incoming, outgoing, stride)
             for incoming, outgoing, stride in zip((channels, *widths), widths, strides)
@@ -109,6 +113,44 @@ class Encoder(nn.Module):
         return functional.normalize(torch.cat((*centered, projected), dim=1), dim=1)
 
 
+class Translator(nn.Module):
+    """Maps unit feature vectors of an earlier encoder to those of the current one."""
+
+    def __init__(self, dimension: int, width: int) -> None:
+        """Build a residual map that starts as the identity.
+
+        Args:
+            dimension: Length of a feature vector.
+            width: Hidden width.
+        """
+        super().__init__()
+        self.inner = nn.Sequential(
+            nn.Linear(dimension, width),
+            nn.LayerNorm(width),
+            nn.SiLU(),
+            nn.Linear(width, dimension),
+        )
+        self.reset()
+
+    @torch.no_grad()
+    def reset(self) -> None:
+        """Return to the identity map."""
+        self.inner[-1].weight.zero_()
+        self.inner[-1].bias.zero_()
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        """Translate unit-length feature vectors.
+
+        Args:
+            features: Unit-length vectors of the earlier encoder.
+
+        Returns:
+            Unit-length vectors in the space of the current encoder.
+        """
+        features = features.float()
+        return functional.normalize(features + self.inner(features).float(), dim=1)
+
+
 class Classifier(nn.Module):
     """The encoder, a cosine readout, and the optional contrast and residual layers."""
 
@@ -130,6 +172,8 @@ class Classifier(nn.Module):
             config["multiscale"],
             config["fast"],
             config.get("pyramid", False),
+            tuple(config.get("widths", ())),
+            tuple(config.get("strides", ())),
         )
         dimension = self.encoder.dimension
         self.head = nn.Linear(dimension, n_outputs, bias=False)

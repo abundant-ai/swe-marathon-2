@@ -5,6 +5,9 @@
 The classifier uses one shared convolutional encoder and one trainable cosine
 readout row per class. Group normalization is per image. The feature vector
 combines spatially pooled responses and response energy from multiple scales.
+The encoder has three blocks of 64, 128 and 256 channels; the first works at
+the full 32x32 resolution. A prediction averages the scores of an image and
+its mirror image.
 
 The whole network trains on every batch of the stream. An earlier version of
 this learner trained the encoder for 4,800 examples and then froze it, which
@@ -13,26 +16,37 @@ to generate features instead of images. That version is the one behind the
 screening and ablation tables below. A fixed encoder is not allowed here, so
 the coordinate system is now kept by a loss instead of by freezing:
 
-- The encoder has a short warm-up of 4,800 examples, or until a third
-  distinct label appears, on the supervised loss alone.
+- The encoder has a warm-up of 24,960 examples, half of the first task, or
+  until a third distinct label appears, on the supervised loss and a
+  two-view contrastive loss. The contrastive loss stays on for the whole
+  stream.
 - After the warm-up, each time unseen labels arrive, the encoder is copied
   into an anchor. This is the moment the generator is copied too, so the
   generator's copy and the anchor describe the same feature space.
 - On every later batch the encoder takes an AdamW step, at its unchanged
-  rate of 0.001, on the classification losses plus 1,000 times one minus the
-  cosine between its features of the incoming images and the anchor's
-  features of the same images. The encoder can keep fitting the arriving
-  classes in the directions that leave the features of incoming images in
-  place; it cannot drift away from the space the generator was trained in.
-- The anchor never computes a prediction. It is a target only.
+  rate of 0.001, on the classification and contrastive losses plus 300 times
+  one minus the cosine between its features of the incoming images and the
+  anchor's features of the same images. The encoder can keep fitting the
+  arriving classes in the directions that leave the features of incoming
+  images in place.
+- What drift remains is followed instead of forbidden. A small residual
+  network, the translator, is trained on every batch to turn the anchor's
+  features of the incoming images into the encoder's features of the same
+  images. It starts as the identity each time the anchor is taken. The
+  vectors the generator's copy produces for earlier classes pass through it
+  before the generator relearns them, so the generator's picture of earlier
+  classes moves with the encoder. Only incoming images train it, and no
+  feature is kept.
+- Neither the anchor nor the translator computes a prediction.
 
-With this weight the features move little between two task changes, and the
-learner behaves much like the frozen one while every weight is still being
-trained. A weight of 100 together with the two-view contrastive loss, kept
-on for the whole stream, learned the arriving classes better and kept the
-earlier ones worse (see "The encoder that keeps training" below). The
-generator learns only after the warm-up; only classes it actually trains on
-become eligible for replay.
+An earlier version held the encoder with a weight of 1,000 and no
+translator. The features then moved very little between two task changes
+and the learner behaved much like the frozen one. Loosening the hold without
+the translator learned the arriving classes better and kept the earlier
+ones worse; the translator is what makes the looser hold pay (see "A wider
+encoder and a generator that follows it" below). The generator learns only
+after the warm-up; only classes it actually trains on become eligible for
+replay.
 
 The conditional feature generator learns from the current augmented minibatch.
 It has one gradient-trained embedding per class and a shared decoder. For each
@@ -53,8 +67,8 @@ This reduces the effect of the imbalance between the many old classes and
 the few active ones. At prediction time, every seen class competes in one
 space with no task mask, task oracle, or recency offset.
 
-The checkpoint contains network weights, the anchor encoder, one generator snapshot, AdamW
-moments, label-presence flags, counters, configuration, and the augmentation
+The checkpoint contains network weights, the anchor encoder, the translator,
+one generator snapshot, AdamW moments, label-presence flags, counters, configuration, and the augmentation
 and replay generator state. No real or synthetic batch, feature, or class
 estimate is persisted. Prediction is read-only and uses neither the training
 optimizer nor the replay generator. CPU and A100 checks compare uninterrupted
@@ -72,7 +86,7 @@ over five reads spread along the stream. Both are among all 100 outputs.
 | Encoder | Current | Earlier | Learner seconds per stream |
 |---|---:|---:|---:|
 | Frozen after 4,800 examples (the earlier version) | 69.2% | 20.9% | about 975 |
-| Trained throughout, drift weight 1,000, no contrastive loss (**shipped**) | 72.5% | 19.1% | about 1,770 |
+| Trained throughout, drift weight 1,000, no contrastive loss (shipped then) | 72.5% | 19.1% | about 1,770 |
 | Trained throughout, drift weight 100, contrastive loss kept on | 81.5% | 14.8% | about 1,960 |
 
 Training the encoder throughout under a strong drift penalty costs nothing
@@ -86,7 +100,7 @@ weights 10 and 100 without the contrastive loss, were started and lost to a
 machine failure before they reported; they are not measured.
 
 On the example stream (seed 21, `experiments/kept-training-full.json`, run on
-CPU with the supplied `run_stream.py`) the shipped setting reaches 71.3%
+CPU with the supplied `run_stream.py`) that setting reaches 71.3%
 current and 19.0% earlier, a geometric mean of 0.368. Current accuracy is
 71.6% over the first ten tasks and 81.3% over the last ten, so learning does
 not slow down along the stream. Earlier-class accuracy at the five reads is
@@ -94,8 +108,85 @@ not slow down along the stream. Earlier-class accuracy at the five reads is
 again and again.
 
 What this does not solve: most earlier examples are still misclassified.
-The limit is the replay generator, not the encoder. A network of this size
-trained on all classes together classifies about 60% of held-out images.
+A network of this size trained on all classes together classifies about 60%
+of held-out images. The next section measures where the difference is lost.
+
+## A wider encoder and a generator that follows it
+
+The numbers of this section come from `experiments/diagnose.py` on the
+example stream (seed 21, all 50 tasks). The shipped setting's record is
+`experiments/diagnosis/wide-translate-full.json`. Current is the accuracy on the two
+classes being taught, among all 100 outputs, at ten points of the stream;
+earlier is the accuracy on the classes of earlier tasks at five points. The
+last column is the geometric mean of the two.
+
+Where the earlier version lost its score was measured first. For each
+learner, a closed-form linear classifier was fitted on its features of
+training images of every class (a probe that the learner itself may not
+use), which gives the best a linear readout could do on that encoder.
+
+| Probe on the earlier version | Current | Earlier | Mean |
+|---|---:|---:|---:|
+| Its own readout, trained with generated features | 60.1% | 21.2% | 0.357 |
+| Closed-form readout on the same features | 30.7% | 31.7% | 0.312 |
+| For comparison, not allowed here: the whole network rehearsed on stored images | 48.2% | 46.1% | 0.471 |
+
+The generated-feature readout is already as good as an ideal linear
+readout of the encoder it sits on; it trades earlier-class accuracy for
+current-class accuracy and ends slightly ahead. A better generator or a
+better readout could not add much. The encoder was the limit: trained on
+the first two classes only and then held, it separates all 100 classes at
+about 33% with 500 images per class. Stored images do better because they
+let the encoder itself keep learning every class, which is not available
+here.
+
+Encoders were then compared after the first task with the same probe
+(`experiments/featscan.py`, 200 images per class, mirror-averaged):
+
+| Encoder | 100-class probe | ms per batch |
+|---|---:|---:|
+| 32/64/128 channels, half resolution (earlier version) | 30.9% | 17.8 |
+| 48/96/160, full resolution, contrastive loss | 37.3% | 24.1 |
+| 64/128/256, full resolution in the first block, contrastive loss | 37.6% | 24.4 |
+| The same with four blocks | 38.4% | 25.4 |
+| The same, never trained | 34.7% | - |
+
+Then full streams:
+
+| Setting | Current | Earlier | Mean |
+|---|---:|---:|---:|
+| Earlier version, mirror-averaged | 60.1% | 21.2% | 0.357 |
+| Wide encoder, hold 1,000 | 60.3% | 23.5% | 0.377 |
+| Wide encoder, generator twice as wide | 61.1% | 23.2% | 0.377 |
+| Wide encoder, four generated vectors per example | 59.8% | 23.8% | 0.378 |
+| Wide encoder, warm-up of 4,800 examples | 57.4% | 21.3% | 0.350 |
+| Wide encoder, hold 300, contrastive loss kept on | 64.6% | 24.2% | 0.395 |
+| Wide encoder, hold 100, contrastive loss kept on | 69.2% | 20.5% | 0.376 |
+| **Wide encoder, hold 300, translator (shipped)** | **62.9%** | **26.3%** | **0.406** |
+| Wide encoder, hold 100, translator | 63.5% | 26.2% | 0.408 |
+| Wide encoder, hold 30, translator | 63.0% | 25.3% | 0.399 |
+
+The wider encoder is worth 0.02 and the looser hold another 0.02. Without
+the translator a looser hold stops paying at 100: against hold 300 the
+arriving classes are learned five points better and the earlier ones four
+points worse, because
+the generator's copy describes a feature space the encoder has left. With
+the translator, hold 100 and hold 300 are level and hold 30 is slightly
+behind. Hold 300 is shipped: of the two level settings it keeps more of the
+earlier classes at the end of the stream (19.4% against 18.1%).
+
+The closed-form probe on the shipped learner's own encoder gives 41.0%
+current and 41.1% earlier, a mean of 0.410, so the trained readout is again
+level with the ideal linear readout of its encoder. What is left is in the
+encoder: at the end of the stream it separates the 98 earlier classes at
+about 35%, against about 60% for a network of this size trained on all
+classes together.
+
+Things that added half a point or less: a larger generator, more generated
+vectors per example, max-pooled or finer-pooled summaries, batch
+normalization, a fourth block and a warm-up over three tasks. A trained
+output map with a variance and covariance loss lowered the probe from 37%
+to between 20% and 27%.
 
 ## Short-stream screening
 

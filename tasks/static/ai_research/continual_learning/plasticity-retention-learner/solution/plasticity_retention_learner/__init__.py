@@ -12,7 +12,7 @@ from plasticity_retention_runtime import StreamSpec
 from torch.nn import functional
 
 from plasticity_retention_learner.checkpoint import load_learner, save_learner
-from plasticity_retention_learner.network import Classifier
+from plasticity_retention_learner.network import Classifier, Translator
 from plasticity_retention_learner.replay import FeatureReplay
 from plasticity_retention_learner.update import train_batch
 
@@ -22,7 +22,7 @@ DEFAULTS: dict[str, Any] = {
     "warm_classes": 2,
     "global_weight": 0.5,
     "augment": True,
-    "contrast": 0.0,
+    "contrast": 1.0,
     "multiscale": True,
     "fast": True,
     "old_row_rate": 0.0,
@@ -32,7 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "generator_distill": 3.0,
     "replay_weight": 1.0,
     "readout_width": 0,
-    "burn_examples": 4800,
+    "burn_examples": 24960,
     "replay_old_rate": 0.2,
     "replay_real_mass": 0.45,
     "pyramid": False,
@@ -41,11 +41,15 @@ DEFAULTS: dict[str, Any] = {
     "replay_residual": 0.0,
     "replay_fake_margin": 0.0,
     "balance": 0.32,
-    "flip_prediction": False,
+    "flip_prediction": True,
     "energy_generator": True,
     "readout_rate": 0.001,
     "readout_scale": 0.7,
-    "hold": 1000.0,
+    "hold": 300.0,
+    "widths": (64, 128, 256),
+    "strides": (1, 2, 2),
+    "translate": 512,
+    "translate_rate": 0.001,
 }
 """The configuration of the learner; `config` entries replace these one by one.
 
@@ -84,6 +88,11 @@ readout_rate: Step size of the residual readout.
 readout_scale: Scale of the residual added to the features.
 hold: Weight of keeping the features of incoming images close to those of the
     encoder as it was when the newest classes arrived.
+widths: Channels of the encoder's blocks; empty for those `fast` selects.
+strides: Strides of the encoder's blocks; empty for those `fast` selects.
+translate: Hidden width of the network that carries generated vectors from
+    the feature space of the held copy into that of the encoder; 0 for none.
+translate_rate: Step size of that network.
 """
 
 
@@ -131,6 +140,20 @@ class Learner:
         self.optimizer: torch.optim.Optimizer = torch.optim.AdamW(
             trainable, lr=0.001, weight_decay=0.01, fused=fused
         )
+        self.translator: Translator | None = None
+        self.translator_optimizer: torch.optim.Optimizer | None = None
+        if self.config["translate"]:
+            with torch.random.fork_rng(devices=[]):
+                torch.random.default_generator.manual_seed(seed + 1)
+                self.translator = Translator(
+                    self.network.encoder.dimension, self.config["translate"]
+                ).to(self.device)
+            self.translator_optimizer = torch.optim.AdamW(
+                self.translator.parameters(),
+                lr=self.config["translate_rate"],
+                weight_decay=0.0,
+                fused=fused,
+            )
         self.readout_optimizer: torch.optim.Optimizer | None = None
         if self.network.readout is not None:
             self.readout_optimizer = torch.optim.AdamW(
@@ -167,6 +190,8 @@ class Learner:
         if not bool((active & ~self.held).any()):
             return
         self.anchor.load_state_dict(self.network.encoder.state_dict())
+        if self.translator is not None:
+            self.translator.reset()
         self.held.logical_or_(active)
 
     def observe(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:

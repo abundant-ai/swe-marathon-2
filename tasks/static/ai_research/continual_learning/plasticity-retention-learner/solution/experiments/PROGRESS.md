@@ -71,3 +71,37 @@
   moving encoder learns new classes much better, and that the generator's
   copy does not follow it; closing that gap is the open problem.
 
+## Third round: where the score is lost, and a generator that follows the encoder
+
+- Question first: is the score lost in the generator, in the readout or in
+  the encoder? `diagnose.py` now fits a closed-form linear classifier on the
+  learner's features of training images of every class at each audit. It is
+  a probe only; the learner may not keep such statistics.
+- On the example stream the shipped learner reads 60.1% on the classes being
+  taught and 21.2% on earlier ones (geometric mean 0.357). The closed-form
+  readout on the same encoder reads 30.7% and 31.7% (0.312). The trained
+  readout is already level with the best linear readout of its encoder, so
+  neither a better generator nor a better readout can add much. The encoder
+  is the limit.
+- `featscan.py` compared encoders after the first task with the same probe.
+  Full resolution in the first block matters most, then the contrastive
+  loss, then width: 30.9% for the shipped 32/64/128 encoder, 37.6% for
+  64/128/256 with the first block at full resolution. Averaging with the
+  mirror image adds two to three points everywhere.
+- Full streams with the wide encoder: 0.377 with hold 1,000; 0.395 with
+  hold 300 and the contrastive loss kept on; 0.376 with hold 100, where the
+  generator's copy no longer describes the space the encoder is in.
+- Hypothesis: let the generator follow the encoder. A residual network, the
+  translator, is trained on incoming images to turn the anchor's features
+  into the encoder's, and carries the copy's generated vectors across before
+  the generator relearns them. Measured: 0.406 at hold 300, 0.408 at hold
+  100, 0.399 at hold 30. Without it hold 100 gave 0.376.
+- Shipped: wide encoder, mirror-averaged prediction, contrastive loss kept
+  on, hold 300, translator of width 512. At hold 300 the earlier classes are
+  kept slightly better at the end of the stream than at hold 100.
+- The closed-form probe on the shipped learner reads 0.410, again level
+  with its trained readout. What remains is in the encoder: it separates
+  the earlier classes at about 35% at the end of the stream.
+- Not helpful: a wider generator, four generated vectors per example, a
+  warm-up of 4,800 examples (0.350), a trained output map with a variance
+  and covariance loss.

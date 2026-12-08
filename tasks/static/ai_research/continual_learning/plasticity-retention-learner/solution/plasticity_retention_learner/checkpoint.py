@@ -11,7 +11,7 @@ from plasticity_retention_runtime import StreamSpec
 if TYPE_CHECKING:
     from plasticity_retention_learner import Learner
 
-VERSION = 3
+VERSION = 4
 
 
 def save_learner(learner: Learner, path: Path) -> None:
@@ -35,6 +35,12 @@ def save_learner(learner: Learner, path: Path) -> None:
         "examples": learner.examples,
         "optimizer": learner.optimizer.state_dict(),
         "readout_optimizer": readout_optimizer,
+        "translator": None
+        if learner.translator is None
+        else learner.translator.state_dict(),
+        "translator_optimizer": None
+        if learner.translator_optimizer is None
+        else learner.translator_optimizer.state_dict(),
         "replay": None if learner.replay is None else learner.replay.state_dict(),
         "generator": learner.generator.get_state(),
     }
@@ -69,6 +75,9 @@ def load_learner(learner_class: type[Learner], path: Path, spec: StreamSpec) -> 
     learner.optimizer.load_state_dict(state["optimizer"])
     if learner.readout_optimizer is not None:
         learner.readout_optimizer.load_state_dict(state["readout_optimizer"])
+    if learner.translator is not None:
+        learner.translator.load_state_dict(state["translator"])
+        learner.translator_optimizer.load_state_dict(state["translator_optimizer"])
     if learner.replay is not None:
         learner.replay.load_state_dict(state["replay"])
     return learner

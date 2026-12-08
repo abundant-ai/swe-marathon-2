@@ -318,6 +318,10 @@ class FeatureReplay:
                 )
                 with torch.no_grad():
                     fake = self.teacher.decode(latent, fake_labels)
+                    if learner.translator is not None:
+                        scale = math.sqrt(fake.shape[1])
+                        unit = functional.normalize(fake.float(), dim=1)
+                        fake = learner.translator(unit) * scale
                 distilled = self.model.decode(latent, fake_labels)
                 distill_loss = functional.mse_loss(distilled, fake)
                 loss = loss + config["generator_distill"] * distill_loss

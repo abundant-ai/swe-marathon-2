@@ -91,13 +91,19 @@ def encode(
                 functional.cross_entropy(similarity, pairs)
                 + functional.cross_entropy(similarity.T, pairs)
             ) * 0.5
-        if learner.settled and config["hold"]:
+        if learner.settled and (config["hold"] or learner.translator is not None):
             first_view = images[: labels.numel()]
             with torch.no_grad():
                 earlier = learner.anchor(
                     first_view.contiguous(memory_format=torch.channels_last)
                 )
             drift = (1 - (features.float() * earlier.float()).sum(1)).mean()
+            if learner.translator is not None:
+                moved = learner.translator(earlier)
+                gap = (1 - (moved * features.detach().float()).sum(1)).mean()
+                gap.backward()
+                learner.translator_optimizer.step()
+                learner.translator_optimizer.zero_grad(set_to_none=True)
     return features, contrast_loss, drift
 
 
