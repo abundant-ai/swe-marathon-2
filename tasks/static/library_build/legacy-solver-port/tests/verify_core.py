@@ -151,8 +151,12 @@ def within(a, b, limit):
 
 
 def dist(x):
+    """Interatomic distances in binary64, each as sqrt((dx*dx + dy*dy) + dz*dz) with dx = x_i - x_j (in this order)."""
     x = np.array(x, float).reshape(-1, 3)
-    return np.linalg.norm(x[:, None] - x[None], axis=-1)
+    d = x[:, None] - x[None]
+    return np.sqrt(
+        (d[..., 0] * d[..., 0] + d[..., 1] * d[..., 1]) + d[..., 2] * d[..., 2]
+    )
 
 
 def shortest_decimal(x):
@@ -267,6 +271,8 @@ def copy_artifact(src, dst):
     while todo:
         s, d = todo.pop()
         os.makedirs(d, exist_ok=True)
+        # folders readable and searchable by the solver's uid, never writable by it (no state carried between cases)
+        os.chmod(d, 0o755)
         for entry in os.scandir(s):
             target = os.path.join(d, entry.name)
             if entry.is_symlink():
@@ -646,19 +652,6 @@ def main(argv=None):
         os.makedirs(solver)  # a link in place of the folder is not followed: no solver
     else:
         copy_artifact(a.solver, solver)
-    for root, dirs, files in os.walk(solver):
-        for n in dirs + files:
-            mode = os.stat(os.path.join(root, n)).st_mode & 0o777
-            # readable by the solver's uid, never writable by it (no state carried between cases)
-            os.chmod(
-                os.path.join(root, n),
-                (
-                    mode
-                    | 0o444
-                    | (0o111 if n in dirs else (0o011 if mode & 0o100 else 0))
-                )
-                & ~0o022,
-            )
     os.chmod(solver, 0o755)
     # the allowance counts the jobs' own run time only (not staging, comparison or cleanup), in integer nanoseconds
     job_ns = 0

@@ -3,6 +3,24 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
+## Update 2026-12-09 (later): version 23
+
+Version 22 passed nop 0.0 and oracle 1.0 (415/415 hidden, 47/47 examples; trials 160 and 161); an Opus trial on version
+22 (trial 169) was started with the user's approval. The v22 audit (trial 162) reported 6 findings. Fixed: (1) the
+distance formula is fully specified in the brief and in the verifier: `sqrt((dx*dx + dy*dy) + dz*dz)` in binary64 in that
+order (regression in `checks/`); (2) the mode pass after staging that used `os.walk` (recursive in Python 3.11) is gone:
+the iterative copy sets every folder to 0755 and every file to 0755 or 0644 itself (regression through `main` with a
+tree deeper than the recursion limit); (3) the brief states that the reference of each `state_energies` entry is the
+six-decimal number of the original's main-output state table (all 433 stored entries have six decimals), the one
+exception to the `AUX(PRECISION=9)` rule; (4) no-AUX cases for the four remaining input paths: a PDB job, a plain Z-matrix,
+a protein single point and a protein optimization with a fixed number of cycles (`scripts/make_noaux.py`; the protein
+single point adds MOZYME to both runs, as its reference was made, and every comparison of the main output with and
+without AUX is identical); (5) the brief's sentence about how the port is judged is replaced by the product requirement
+(the numbers `run.py` writes must match the original's for every job in scope); output-only grading stays in
+`verification_explanation`. Not changed: the verifier does not check that native code was built from source (the task is
+graded on outputs, as `verification_explanation` states). Hidden cases: 47, 33, 7, 85, 47, 47, 50, 43, 10 and 50 (419);
+the reference solution passes the 4 new cases.
+
 ## Update 2026-12-09: version 22
 
 Version 21 passed nop 0.0 and oracle 1.0 (401/401 hidden, 46/46 examples; trials 152 and 153). Its audit (trial 154)

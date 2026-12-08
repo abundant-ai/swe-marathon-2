@@ -817,3 +817,40 @@ def test_the_reference_is_the_full_precision_value_not_the_rounded_main_report()
     assert verify_core.within(Decimal("-114.67109"), Decimal("-114.67099"), 1e-4)
     assert not verify_core.within(Decimal("-114.67109"), stored, 1e-4)
     assert verify_core.within(Decimal("-114.670886985483"), stored, 1e-4)
+
+
+def test_a_deep_regular_tree_in_the_solver_does_not_stop_grading(tmp_path):
+    refs = tmp_path / "refs"
+    make_refs(refs)
+    solver = tmp_path / "solver"
+    deep = solver
+    for _ in range(300):
+        deep = deep / "d"
+    deep.mkdir(parents=True)
+    (deep / "table.txt").write_text("1\n")
+    (solver / "run.py").write_text(GOOD)
+    out = tmp_path / "reward.json"
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(250)  # below the depth of the tree
+    try:
+        verify_core.main(
+            [
+                "--step",
+                "1",
+                "--solver",
+                str(solver),
+                "--refs",
+                str(refs),
+                "--out",
+                str(out),
+            ]
+        )
+    finally:
+        sys.setrecursionlimit(limit)
+    assert json.loads(out.read_text())["reward"] == 1.0
+
+
+def test_distances_follow_the_published_operation_order():
+    x = [0.0, 0.0, 0.0, 0.9252911034218823, 1.7998629055929063, 0.3159686736417586]
+    dx, dy, dz = x[3], x[4], x[5]
+    assert verify_core.dist(x)[1, 0] == ((dx * dx + dy * dy) + dz * dz) ** 0.5

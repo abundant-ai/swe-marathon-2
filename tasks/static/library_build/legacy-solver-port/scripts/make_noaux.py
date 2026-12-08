@@ -13,7 +13,12 @@ the stored reference of the source case, kept only when
     the files or the date and time, and apart from blocks that only the run with AUX prints (with AUX, FORCE also prints
     the dipole of the input geometry): no line of the run without AUX is missing from or different in the run with AUX.
     AUX changes what is written, not what is computed.
-Output: /out/step<N>/hidden/<case>/<case>.{mop,json}; a log of the comparison is printed.
+Protein single points (area 3): the references are the original's MOZYME results, so both runs add MOZYME, and the
+run with AUX must reproduce the stored heat within half of the area's limit (the stored input was written from the
+geometry of the reference run). The protein optimization with a fixed number of cycles (area 9) likewise only within half
+of its limit (0.25 kcal/mol): the original's own result moves by up to 0.23 kcal/mol between runs. A PDB job keeps its PDB file under the new case's name (GEO_DAT names it).
+Names given after the output folder restrict the run to those source cases.
+Output: /out/step<N>/hidden/<case>/<case>.{mop,json[,pdb]}; a log of the comparison is printed.
 """
 
 import difflib
@@ -40,7 +45,14 @@ SOURCES = [
     (7, "d_silver_fluoride_opt"),
     (8, "ci_formamide_c4r3"),
     (10, "pbc_ptfe_layer"),
+    # added for version 23: the input paths of the v22 audit (PDB, plain Z-matrix, protein single point and protein
+    # fixed-cycle optimization)
+    (4, "pdb_acetate"),
+    (4, "zmat_bromomethane"),
+    (3, "crambin_1ejg", {"extra": "MOZYME", "heat_tol": 0.5}),
+    (9, "bR1ap9_a54_98_c3", {"heat_tol": 0.25}),
 ]
+ONLY = set(sys.argv[2:])
 SKIP = re.compile(
     r"AUX|TIME|SECOND|DATE|CPU|WALL|JOB|VERSION|MOPAC|\.MOP|\.ARC|\.AUX|\.OUT|MON |TUE |WED |THU |FRI |SAT |SUN |"
     r"KEYWORD|PRECISION|NOINTER|TITLE|STACK|LICENSE|THREAD",
@@ -52,15 +64,17 @@ def name_of(source):
     return source[:-4] + "_noaux_opt" if source.endswith("_opt") else source + "_noaux"
 
 
-def run(text):
+def run(text, files=None):
     d = tempfile.mkdtemp()
     try:
         open(f"{d}/j.mop", "w").write(text)
+        for n, content in (files or {}).items():
+            open(f"{d}/{n}", "w").write(content)
         subprocess.run(
             ["env", "-i", "PATH=/usr/bin:/bin", MOPAC, "j.mop"],
             cwd=d,
             capture_output=True,
-            timeout=900,
+            timeout=7200,
             check=False,
         )
         out = open(f"{d}/j.out").read() if os.path.exists(f"{d}/j.out") else ""
@@ -80,31 +94,59 @@ def body(out, names):
 
 
 def main():
-    for step, src in SOURCES:
+    for step, src, *opt in SOURCES:
+        opt = opt[0] if opt else {}
+        if ONLY and src not in ONLY:
+            continue
         base = f"{REFS}/step{step}/hidden/{src}"
         ref = json.load(open(f"{base}/{src}.json"))
         lines = open(f"{base}/{src}.mop").read().splitlines()
         case = name_of(src)
         kw = re.sub(r"\s*\bAUX(\([^)]*\))?", "", lines[0]).strip()
         assert "AUX" not in kw.upper()
+        pdb_a, pdb_b = {}, {}
+        if os.path.exists(f"{base}/{src}.pdb"):
+            content = open(f"{base}/{src}.pdb").read()
+            assert f'GEO_DAT="{src}.pdb"' in kw
+            kw = kw.replace(f'GEO_DAT="{src}.pdb"', f'GEO_DAT="{case}.pdb"')
+            pdb_a, pdb_b = {f"{src}.pdb": content}, {f"{case}.pdb": content}
         text = "\n".join([kw, case] + lines[2:]) + "\n"
-        out_a, aux_a = run("\n".join(lines) + "\n")
-        out_b, aux_b = run(text)
+        extra = opt.get("extra", "")
+        out_a, aux_a = run(
+            "\n".join([(lines[0] + " " + extra).strip()] + lines[1:]) + "\n", pdb_a
+        )
+        out_b, aux_b = run(
+            "\n".join([(kw + " " + extra).strip()] + text.splitlines()[1:]) + "\n",
+            pdb_b,
+        )
         m = re.search(r"HEAT_OF_FORMATION:KCAL/MOL=\s*(\S+)", aux_a)
         heat = float(m.group(1).replace("D", "E")) if m else None
-        same_heat = heat == float(ref["heat_of_formation"])
+        if heat is None:
+            # an optimization stopped after a fixed number of cycles (area 9): the heat of the kept geometry as the
+            # main output prints it, which is where scripts/make_step9.py reads the reference
+            hs = re.findall(
+                r"CURRENT (?:BEST )?VALUE OF HEAT OF FORMATION =\s*(-?\d+\.\d+)", out_a
+            )
+            heat = float(hs[-1]) if hs else None
+        tol = opt.get("heat_tol", 0.0)
+        same_heat = (
+            heat is not None and abs(heat - float(ref["heat_of_formation"])) <= tol
+        )
         a, b = body(out_a, (src, case)), body(out_b, (src, case))
+        if not a or not b:
+            print(f"step{step} {case}: no output", flush=True)
+            continue
         ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
         diff = [
             (a[i1:i2], b[j1:j2])
             for tag, i1, i2, j1, j2 in ops
             if tag in ("replace", "insert")
         ]
-        extra = sum(i2 - i1 for tag, i1, i2, j1, j2 in ops if tag == "delete")
+        only_aux = sum(i2 - i1 for tag, i1, i2, j1, j2 in ops if tag == "delete")
         ok = same_heat and not aux_b and not diff and len(b) > 20
         print(
-            f"step{step} {case:36s} heat {'reproduced' if same_heat else 'NOT REPRODUCED'}; "
-            f".out lines {len(a)}/{len(b)}, only with AUX {extra}, differing blocks {len(diff)}; aux without AUX: {bool(aux_b)} -> "
+            f"step{step} {case:36s} heat {'reproduced' if same_heat else 'NOT REPRODUCED'} (diff {heat - float(ref['heat_of_formation']) if heat is not None else None}); "
+            f".out lines {len(a)}/{len(b)}, only with AUX {only_aux}, differing blocks {len(diff)}; aux without AUX: {bool(aux_b)} -> "
             + ("kept" if ok else "DROPPED"),
             flush=True,
         )
@@ -115,6 +157,8 @@ def main():
         d = f"{OUT}/step{step}/hidden/{case}"
         os.makedirs(d, exist_ok=True)
         open(f"{d}/{case}.mop", "w").write(text)
+        for n, content in pdb_b.items():
+            open(f"{d}/{n}", "w").write(content)
         rec = dict(ref)
         rec["keywords"] = kw
         json.dump(rec, open(f"{d}/{case}.json", "w"), indent=1)
