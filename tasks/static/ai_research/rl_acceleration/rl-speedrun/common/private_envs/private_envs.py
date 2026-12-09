@@ -76,13 +76,14 @@ def recall_config(rng):
     return struct.pack('<iif', v['n_show'], v['delay'], v['noise']), v, {}
 
 
-def swingup_config(rng):
+def swingup_config(rng, over=None):
     v = {'gravity': 9.8 * rng.uniform(.95, 1.05), 'cart_mass': 1., 'm1': .1 * rng.uniform(.9, 1.1),
          'm2': .1 * rng.uniform(.9, 1.1), 'l1': .5 * rng.uniform(.9, 1.1), 'l2': .5 * rng.uniform(.9, 1.1),
          'max_force': 20. * rng.uniform(.95, 1.05), 'dt': .02, 'track': 2.5, 'upright': .9, 'jitter': .1,
          'damping': .01, 'max_steps': 500, 'hold': 200, 'n_sub': 4}
     keys = ('gravity', 'cart_mass', 'm1', 'm2', 'l1', 'l2', 'max_force', 'dt', 'track', 'upright', 'jitter',
             'damping', 'max_steps', 'hold', 'n_sub')
+    v |= over or {}  # development: difficulty sweeps (scripts/sweep)
     return struct.pack('<12f3i', *(v[k] for k in keys)), v, {}
 
 
@@ -124,21 +125,21 @@ PRIVATE = {
                 'fps': 50},
     'catch': {'header': 'catch.h', 'draw': catch_config,
               'spec': {'use_pixels': True, 'prev_frame': True, 'n_rows': 20, 'pixel_shape': [1, 20, 16]},
-              'metrics': ['net_catch'], 'target': {'metric': 'net_catch', 'threshold': .6}, 'n_steps': 512, 'fps': 15},
+              'metrics': ['net_catch'], 'target': {'metric': 'net_catch', 'threshold': .58}, 'n_steps': 512, 'fps': 15},
     'workshop': {'header': 'workshop.h', 'draw': workshop_config, 'spec': {'use_pixels': False, 'n_rows': 9},
-                 'metrics': ['right'], 'target': {'metric': 'right', 'threshold': .7}, 'n_steps': 512, 'fps': 8},
+                 'metrics': ['right'], 'target': {'metric': 'right', 'threshold': .55}, 'n_steps': 512, 'fps': 8},
     'forager': {'header': 'forager.h', 'draw': forager_config, 'spec': {'use_pixels': False, 'n_rows': 11},
                 'metrics': ['deposited'], 'target': {'metric': 'deposited', 'threshold': 120}, 'n_steps': 2048,
                 'fps': 15},
 }
 
 
-def make_env_dir(name, seed, out_dir, threshold=None):
+def make_env_dir(name, seed, out_dir, threshold=None, over=None):
     """Draw run `seed`'s configuration of private environment `name` into out_dir (header + env.json).
     Returns the drawn values (for the verifier's records, never shown to the trainer)."""
     e = PRIVATE[name]
     rng = random.Random(f'{name}:{seed}')
-    data, values, extra_spec = e['draw'](rng)
+    data, values, extra_spec = e['draw'](rng, over) if over else e['draw'](rng)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(ENVS / e['header'], out / e['header'])

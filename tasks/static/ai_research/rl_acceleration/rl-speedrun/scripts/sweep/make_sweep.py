@@ -120,6 +120,20 @@ PLANS = {
                                                    [('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})],
                                                    **CURVE)]
     ),
+    # r5: swingup difficulty between the single pole (solved in 0.5 s of training) and the r4 double
+    # pendulum (0.36 at 160 s): more force, a lower bar for "up", a shorter upper link
+    'r5': [
+        {'env': 'swingup', 'variant': label, 'override': MLP | {'gamma': .99, 'cooldown': .2, 'n_epochs': 3000,
+                                                                 'n_steps': 256},
+         'env_over': over, 'seeds': [1], **CURVE}
+        for label, over in [
+            ('f30-up8', {'max_force': 30., 'upright': .8}),
+            ('f40-up7', {'max_force': 40., 'upright': .7}),
+            ('f30-up8-l2s', {'max_force': 30., 'upright': .8, 'l2': .3}),
+            ('f30-up8-m2l', {'max_force': 30., 'upright': .8, 'm2': .05}),
+            ('f20-up5', {'upright': .5}),
+            ('f40-up8-l2s', {'max_force': 40., 'upright': .8, 'l2': .3})]
+    ],
 }
 
 SOLVE = '''#!/usr/bin/env bash

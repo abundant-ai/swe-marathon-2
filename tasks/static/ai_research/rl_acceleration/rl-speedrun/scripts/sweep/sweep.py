@@ -1,7 +1,7 @@
 """Sweep oracle configurations on the private environments (development; GPU).
 
 Reads /solution/plan.json: a list of {"env": NAME, "variant": LABEL, "override": {...}, "seeds": [...],
-"cap": SECONDS}. For each entry and seed it draws the private environment's configuration for that
+"cap": SECONDS, optional "threshold" and "env_over" (configuration values overriding the drawn ones)}. For each entry and seed it draws the private environment's configuration for that
 seed, runs the oracle trainer cold through `rlspeed.run` with ORACLE_OVERRIDE, evaluates the kept
 policies with `rlspeed.evaluate --all` (every policy, so the learning curve is visible), and records
 the time to target and the curve. Writes /app/sweep/results.json after every run.
@@ -62,7 +62,7 @@ def main():
             for d in (env_dir, run_dir):
                 if d.exists():
                     shutil.rmtree(d)
-            pe.make_env_dir(entry['env'], seed, env_dir, threshold=entry.get('threshold'))
+            pe.make_env_dir(entry['env'], seed, env_dir, threshold=entry.get('threshold'), over=entry.get('env_over'))
             env = dict(os.environ, ORACLE_SEED=str(seed), ORACLE_OVERRIDE=json.dumps(entry['override']))
             cap = entry.get('cap', 300)
             r = sh([sys.executable, '-m', 'rlspeed.run', '--trainer', str(TRAINER), '--env', str(env_dir),
