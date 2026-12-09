@@ -326,6 +326,12 @@ def test_desktop_session_actions_zoom_and_error_stopping(tmp_path: Path) -> None
             assert shot_path.name == "mesh_3d-after.png"
             assert shot_path.exists()
 
+            # A label of any length gives a file name the file system accepts.
+            _, long_path = await desk.save_named_shot("mesh_3d", "3d print page " * 40)
+            assert long_path.exists() and len(long_path.name) <= 100
+            _, twin_path = await desk.save_named_shot("mesh_3d", "3d print page " * 40)
+            assert twin_path.exists() and twin_path != long_path
+
             # A failing action must stop the batch immediately without running later actions.
             err_res = await desk.execute(
                 [
@@ -2068,3 +2074,130 @@ def test_bash_user_drops_privileges_and_never_falls_back(
     assert "ANTHROPIC_API_KEY" not in started["env"]
     assert "VERIFIER_PRIVATE_PATH" not in started["env"]
     assert started["cwd"] == str(tmp_path)
+
+
+def test_defect_reruns_overturn_only_what_a_retest_shows_working(
+    tmp_path: Path,
+) -> None:
+    # Judge verdicts per criterion, one per explorer session that covers it.
+    sequences: dict[str, list[tuple[str, str]]] = {
+        "ok": [("pass", "none")],
+        "slip": [("fail", "app_defect"), ("pass", "none")],
+        "real": [("fail", "app_defect")] * 3,
+        "vanish": [("fail", "app_defect"), ("fail", "insufficient_evidence")] * 2,
+        "negated": [("fail", "app_defect")],
+    }
+    counts = dict.fromkeys(sequences, 0)
+    explored: list[tuple[str, list[str]]] = []
+
+    class StubExplorer:
+        name = "stub"
+        model = "fake"
+        system_prompt_sha256 = "seq"
+
+        async def explore_session(
+            self,
+            target: AppTarget,
+            session_id: str,
+            criteria: list[Criterion],
+            *,
+            max_turns: int,
+            artifacts_dir: Path,
+            rubric_description: str = "",
+            instruction_override: str | None = None,
+        ) -> SessionEvidence:
+            explored.append((artifacts_dir.name, [c.id for c in criteria]))
+            return SessionEvidence(
+                session_id=session_id,
+                criterion_ids=[c.id for c in criteria],
+                model="fake",
+                artifacts_dir=str(artifacts_dir),
+            )
+
+    class SequenceJudge:
+        model = "seq-judge"
+        system_prompt_sha256 = "j"
+        schema_sha256 = "s"
+        include_explorer_report = False
+
+        async def grade_criterion(
+            self,
+            criterion: Criterion,
+            evidence: SessionEvidence,
+            *,
+            rubric_description: str = "",
+            samples: int = 1,
+        ) -> tuple[CriterionVerdict, str]:
+            status, source = sequences[criterion.id][counts[criterion.id]]
+            counts[criterion.id] += 1
+            return (
+                CriterionVerdict(
+                    criterion_id=criterion.id,
+                    status=status,  # type: ignore[arg-type]
+                    failure_source=source,  # type: ignore[arg-type]
+                    weight=criterion.weight,
+                    reason=f"{criterion.id} {status}/{source} #{counts[criterion.id]}",
+                ),
+                "seq-judge",
+            )
+
+    rubric = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                criteria=[
+                    Criterion(id="ok", description="A"),
+                    Criterion(id="slip", description="B"),
+                    Criterion(id="real", description="C"),
+                    Criterion(id="vanish", description="D"),
+                    Criterion(id="negated", description="E", negate=True),
+                ],
+            )
+        ]
+    )
+
+    def run(out: str, policy: Policy) -> Any:
+        counts.update(dict.fromkeys(counts, 0))
+        explored.clear()
+        return asyncio.run(
+            run_cua(
+                AppTarget(kind="desktop", display=":99"),
+                rubric,
+                tmp_path / out,
+                explorer=StubExplorer(),
+                judge=SequenceJudge(),  # type: ignore[arg-type]
+                policy=policy,
+            )
+        )
+
+    # Default: a shown defect is never re-tested.
+    report = run("plain", Policy())
+    assert explored == [("run_1", ["ok", "slip", "real", "vanish", "negated"])]
+    plain = {v.criterion_id: v.status for v in report.verdicts}
+    assert plain["slip"] == "fail"
+
+    # Re-tests cover only the criteria that showed a defect, never a negated one.
+    report = run("retest", Policy(defect_reruns=2))
+    assert explored == [
+        ("run_1", ["ok", "slip", "real", "vanish", "negated"]),
+        ("run_1_defect1", ["slip", "real", "vanish"]),
+        ("run_1_defect2", ["real", "vanish"]),
+    ]
+    by_id = {v.criterion_id: v for v in report.verdicts}
+    assert [v.criterion_id for v in report.verdicts] == list(sequences)
+    # The slip is overturned by the re-test that shows the feature working.
+    assert (by_id["slip"].status, by_id["slip"].defect_reruns) == ("pass", 1)
+    assert by_id["slip"].first_failure == "slip fail/app_defect #1"
+    # A defect that reproduces stays, with its first verdict.
+    assert (by_id["real"].status, by_id["real"].defect_reruns) == ("fail", 2)
+    assert by_id["real"].reason == "real fail/app_defect #1"
+    # A re-test that shows nothing does not clear a defect that was shown.
+    assert by_id["vanish"].status == "fail"
+    assert by_id["vanish"].failure_source == "app_defect"
+    assert by_id["negated"].defect_reruns == 0
+    assert by_id["ok"].defect_reruns == 0
+    assert len(report.sessions) == 3
+    assert report.provenance["defect_reruns"] == "2"
+
+    with pytest.raises(ValueError):
+        Policy(defect_reruns=-1)

@@ -80,6 +80,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         timeout_s=args.timeout_s,
         on_turn_limit=args.on_turn_limit,
         evidence_reruns=args.evidence_reruns,
+        defect_reruns=args.defect_reruns,
         unmeasured=args.unmeasured,
         max_unmeasured_weight=args.max_unmeasured_weight,
         retry=RetryPolicy(
@@ -303,6 +304,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=default_policy.evidence_reruns,
         help="Extra explorer sessions for criteria judged insufficient_evidence",
+    )
+    run_p.add_argument(
+        "--defect-reruns",
+        type=int,
+        default=default_policy.defect_reruns,
+        help=(
+            "Extra explorer sessions for criteria judged app_defect; a criterion fails only "
+            "if no re-test shows it working"
+        ),
     )
     _add_unmeasured_args(run_p, default_policy)
     run_p.add_argument("--enable-bash", action="store_true")

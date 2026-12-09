@@ -267,6 +267,14 @@ class CriterionVerdict(BaseModel):
     agreement: float | None = None
     artifacts_dir: str | None = None
     evidence_reruns: int = 0
+    defect_reruns: int = Field(
+        default=0,
+        description="Re-tests of this criterion after a verdict that showed an app defect.",
+    )
+    first_failure: str | None = Field(
+        default=None,
+        description="The reason of the app-defect verdict that a re-test overturned.",
+    )
     excluded: bool = False
 
     @model_validator(mode="after")

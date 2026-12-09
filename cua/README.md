@@ -63,11 +63,11 @@ Install a pinned wheel from GitHub Releases (published automatically when pushin
 ```dockerfile
 # Desktop target (e.g. Xvfb / Xephyr):
 RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl"
+    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.3/cua_verifier-0.1.3-py3-none-any.whl"
 
 # Web target (Playwright Chromium):
 RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
+    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.3/cua_verifier-0.1.3-py3-none-any.whl" \
  && /opt/cua-venv/bin/playwright install --with-deps chromium
 ```
 
@@ -124,6 +124,7 @@ output can only come from the tool you name and not from an `echo` appended to i
 - `--samples N` — rollout samples per session with early-stop majority voting (default `1`).
 - `--judge-samples N` — judge votes per criterion on the same evidence with early-stop majority voting (default `1`).
 - `--evidence-reruns N` — extra Explorer sessions for criteria the Judge marked `insufficient_evidence` (the Explorer never showed the state, so nothing is known about the app). Each rerun covers only those criteria, after a reset, and its verdicts replace the earlier ones; a shown `app_defect` is never rerun (default `0`).
+- `--defect-reruns N` — extra Explorer sessions for criteria the Judge marked `app_defect`. Each re-test covers only those criteria, after a reset. A criterion keeps its failure unless a re-test shows it working; the re-test's verdict then replaces it and `first_failure` in `reward-details.json` keeps the overturned reason. A re-test that shows the defect again, or shows nothing, changes nothing. Use it when one Explorer slip (a click that did not land, a tooltip that did not appear) must not fail a criterion on a correct build; a defect that reproduces still fails. The cost is leniency toward a defect that only appears sometimes. Criteria with `negate = true` are never re-tested (default `0`).
 - `--unmeasured fail|exclude` — what a criterion still `insufficient_evidence` after the reruns does to the reward: `fail` scores it as judged (default); `exclude` leaves it out of the weighted mean (`excluded: true` in `reward-details.json`). With `exclude`, more than `--max-unmeasured-weight` of the rubric weight unmeasured (default `0.15`), or nothing measured at all, is an infra error: no reward, exit `2`. Criteria with `negate = true` are never excluded: unverified, they keep their score of `0`.
 - `--bash-user NAME` — run the Explorer's bash tool as this account instead of the verifier's own (needs root and `setpriv`). Commands get the account's uid and gid, no supplementary groups, no-new-privs, its home as working directory, and an environment built from scratch (`PATH`, `HOME`, `USER`, `LOGNAME`, plus `DISPLAY`, `LANG`, `LC_ALL`, `TZ` when set). Use it when the app under test can show text to the Explorer and the verifier's files must stay out of reach. If the account cannot be used, the run stops with an infra error; it never falls back to the verifier's user.
 - `--scoring weighted_mean|all_or_nothing` — how criterion verdicts combine into `reward.json` (default `weighted_mean`).
