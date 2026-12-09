@@ -256,8 +256,11 @@ BoundaryLayer Field = 1;
         "intervals": rnd.choice([6, 7, 9, 11, 13]),
         "isovalue": r2(rnd.uniform(0.25, 0.6) * 200 * Lb),
         "phys_name": rnd.choice(["inlet", "wall_left", "support", "load_face", "rim"]) + f"_{rnd.randint(10, 99)}",
-        "box_vin": rnd.choice([0.002, 0.0025, 0.003, 0.004]),
-        "box_xmax": r2(rnd.uniform(0.015, 0.035)),
+        # the Box must be finer than the script's Threshold field (up to lc >= 0.004) over a wide part
+        # of the sink, and stop well short of its depth (0.04): a Box that changes nothing, or one
+        # whose bounds do not matter, would hide a wrong Box field
+        "box_vin": rnd.choice([0.002, 0.0025]),
+        "box_xmax": r2(rnd.uniform(0.015, 0.025)),
         "cut_d": r2(-Lb / 2),
         "fillet_r": r2(rnd.uniform(0.02, 0.04)),
         "nparts": rnd.choice([3, 4, 5, 6]),

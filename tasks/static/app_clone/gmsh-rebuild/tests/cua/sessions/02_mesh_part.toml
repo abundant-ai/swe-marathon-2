@@ -1,0 +1,74 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "mesh_3d"
+weight = 1.0
+type = "rubric"
+description = '''
+3D meshing of the part at a chosen size.
+
+All of these must hold, on bracket.step with Tools > Options > Mesh > General > Element size factor
+= {P:size_factor} in both: (1) Mesh > 1D, 2D, 3D in the tree draws a mesh in both, alike (same
+density and pattern on the holes and the rounded corner); (2) Tools > Statistics then shows the same
+numbers of nodes, triangles and tetrahedra in both; (3) the message line / terminal reports the same
+meshing steps ('Done meshing 3D' ...); (4) Mesh > Set order 2 updates the statistics the same way in
+both; (5) File > Export of the order-2 mesh to `bracket_o2.msh` (MSH 4.1 ASCII) writes files
+`/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits): the
+second-order nodes lie on the curved CAD surfaces (the holes, the rounded corner) at the same
+positions, which equal counts alone do not show.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
+Element size factor = {P:size_factor}, Enter; in each tree: Mesh > 1D, 2D, 3D once each (screenshot
+both after 3D); Tools > Statistics (screenshot both, Mesh part); Mesh > Set order 2, Update in the
+statistics window (screenshot both); File > Export in each, type bracket_o2.msh, OK, accept the
+options dialog; `/cua/bin/inspect cmp` then `/cua/bin/inspect diff` of the two bracket_o2.msh.
+'''
+levels = [
+  '''
+No higher level applies: meshing does nothing, crashes or gives a visibly different mesh; or a
+condition fails in a way level 1 does not describe; or the screenshots and command output do not
+show the submission meeting the conditions (a step was not done, or no screenshot follows the
+action).
+''',
+  '''
+Only this case: a 3D mesh appears and looks alike but some numbers differ or the order-2 files
+differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "mesh_quality"
+weight = 1.0
+type = "rubric"
+description = '''
+Element quality: statistics, quality plots and optimisation.
+
+All of these must hold, on bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
+Tools > Statistics shows the same quality measures (SICN, gamma, SIGE: min, average, max, or as
+listed) in both; (2) its Plot button for one measure (the same in both) adds the same
+post-processing view (name, kind of plot, range on its scale) in both; (3) Mesh > Optimize 3D
+(Netgen) in the tree changes the element count and the quality numbers the same way in both.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; Tools > Statistics (screenshot
+both, quality part); in the statistics window press the first quality measure's Plot button (X-Y
+plot if offered) in each (screenshot both, with the new view); then Mesh > Optimize 3D (Netgen) once
+in each tree, Update in the statistics window (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: quality numbers are missing or differ; or a condition fails in a way level
+1 does not describe; or the screenshots and command output do not show the submission meeting the
+conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: (1) holds but the plot or the optimisation differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

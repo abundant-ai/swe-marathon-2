@@ -1,0 +1,34 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "options_dialog"
+weight = 1.0
+type = "rubric"
+description = '''
+Options window and quad meshing set through it.
+
+All of these must hold: (1) Tools > Options lists the same categories in both, and Mesh shows the
+same tabs and, on General, the same fields and values; (2) on heatsink.geo, setting the 2D algorithm
+to Frontal-Delaunay for Quads and Recombine all triangular meshes on, then Mesh > 2D, gives a
+quad-dominant mesh drawn alike in both; (3) Tools > Statistics shows the same numbers of nodes,
+triangles and quadrangles in both.
+
+Steps, the same in both programs: start both on `heatsink.geo`; Tools > Options in each, select Mesh
+(screenshot both: General and each other tab); on General set 2D algorithm = Frontal-Delaunay for
+Quads and check Recombine all triangular meshes; Mesh > 2D (screenshot both); Tools > Statistics
+(screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the dialog does not open or its structure differs; or a condition fails in
+a way level 1 does not describe; or the screenshots and command output do not show the submission
+meeting the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: (1) holds but the recombined mesh or its numbers differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

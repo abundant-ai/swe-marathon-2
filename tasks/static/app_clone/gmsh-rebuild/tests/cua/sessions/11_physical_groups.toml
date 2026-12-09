@@ -1,0 +1,34 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "physical_groups"
+weight = 0.75
+type = "rubric"
+description = '''
+Tagging boundaries for a solver.
+
+All of these must hold, on phys.geo (a 2D plate model): (1) Geometry > Physical groups > Add > Curve
+opens the same dialog in both (name and tag fields); (2) after typing the name {P:phys_name},
+selecting curves 1 and 3 with the mouse and 'e', the group appears in Tools > Visibility (Physical
+groups) in both with that name and tag; (3) `/cua/bin/inspect diff /cua/sub/phys.geo
+/cua/ref/phys.geo` prints nothing, both ending with the same appended Physical Curve command.
+
+Steps, the same in both programs: start both on `phys.geo`; Geometry > Physical groups > Add > Curve
+in each (screenshot both dialogs); type {P:phys_name}, click curve 1 and curve 3 (the bottom and top
+edges), 'e' (screenshot both); Tools > Visibility, Physical groups (screenshot both);
+`/cua/bin/inspect tail -3` both phys.geo and `/cua/bin/inspect diff` them.
+'''
+levels = [
+  '''
+No higher level applies: no group can be added; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the group is created and listed alike but the files differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

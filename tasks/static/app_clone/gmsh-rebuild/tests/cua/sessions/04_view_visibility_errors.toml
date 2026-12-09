@@ -1,0 +1,103 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "view_navigation"
+weight = 0.5
+type = "rubric"
+description = '''
+Rotating, panning, zooming and preset views.
+
+All of these must hold, on bracket.step in both: (1) a left-button drag rotates, a right-button drag
+pans, the wheel zooms, each like the reference (screenshots after each); (2) the X, Y and Z buttons
+in the status bar give the same views, and 1:1 resets the scale like the reference; (3) Axes mode
+set in Tools > Options > General draws the same axes with the same tick labels.
+
+Steps, the same in both programs: start both on `bracket.step`; in each: drag left from the centre
+to the right by a quarter of the area; drag right; scroll up 3 notches; click X, Y, Z in the status
+bar; click 1:1; screenshot both after each; then set Axes mode (Ruler) in General options
+(screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the view does not respond; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: one control differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "visibility_physical"
+weight = 0.75
+type = "rubric"
+description = '''
+Physical groups and visibility on a parametric model.
+
+All of these must hold, on heatsink.geo: (1) Tools > Visibility, Physical groups, lists the same
+groups (sink, contact, convection) with the same dimensions and tags in both; (2) after Mesh > 2D,
+with every group selected but 'convection' (click its row, then '-', Invert selection), Apply
+changes the drawing the same way in both (the same faces hidden or kept, compared with the same view
+rotation; Apply works recursively by default, so faces bounding the still-selected volume group may
+stay drawn, in both alike), and selecting all again ('*') and Apply gives the same drawing in both;
+the selection method matters only through the list shown in the screenshots; (3) Visibility's Mesh
+entities or Elementary entities list has the same entries in both.
+
+Steps, the same in both programs: start both on `heatsink.geo`; Mesh > 2D in each; Tools >
+Visibility, select the Physical groups list (screenshot both); to hide 'convection': click its row
+once (a plain click selects only that row), then the '-' button at the top left of the list (Invert
+selection: every row but 'convection' selected), Apply (screenshot both lists and drawings; say in
+the report, for each program, which faces disappeared and which stayed; rotate both the same way to
+see the contact face if needed); then the '*' button at the top left (select all), Apply (screenshot
+both); show the Elementary entities list (screenshot both). The '*' button toggles: it selects
+every row unless every row is already selected, so before clicking it check that both lists show the
+same rows selected, and keep both Visibility windows open from the first step to the last.
+'''
+levels = [
+  '''
+No higher level applies: the window does not open or the lists differ; or a condition fails in a way
+level 1 does not describe; or the screenshots and command output do not show the submission meeting
+the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the lists match but hiding differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "errors_console"
+weight = 0.75
+type = "rubric"
+description = '''
+A script error deep in a real model.
+
+All of these must hold: (1) File > Open of broken.geo (a plate with four holes, an error on line
+{P:broken_line}) shows the same error message, naming line {P:broken_line}, in the status line and
+in Tools > Message Console in both; (2) what was defined before the error (the plate outline and the
+four holes) is drawn alike in both; (3) both keep running and then open heatsink.geo normally.
+
+Steps, the same in both programs: start both on `heatsink.geo`; File > Open > broken.geo in each
+(screenshot both); Tools > Message Console (screenshot both, scrolled to the error); File > Open >
+heatsink.geo (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: nothing is reported or the submission crashes; or a condition fails in a
+way level 1 does not describe; or the screenshots and command output do not show the submission
+meeting the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the error is reported but its text or line differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

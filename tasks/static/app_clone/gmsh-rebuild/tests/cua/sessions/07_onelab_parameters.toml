@@ -1,0 +1,34 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "onelab_parameters"
+weight = 1.0
+type = "rubric"
+description = '''
+A parameter study through ONELAB.
+
+All of these must hold, on heatsink.geo: (1) the tree shows the Parameters group with the same four
+parameters (fin count, fin height, fin thickness, mesh size), values, ranges and widgets in both;
+(2) changing the fin count to {P:heatsink_nfin_new} rebuilds the model with that many fins in both;
+(3) Mesh > 3D then gives the same statistics (nodes, triangles, tetrahedra) in both.
+
+Steps, the same in both programs: start both on `heatsink.geo`; expand Parameters in each
+(screenshot both); click the range button (':') next to each numeric parameter to show its min : max
+: step, in both (screenshot both); set Fin count = {P:heatsink_nfin_new} with the same widget in
+each, press Enter (and Run once if the model has not been rebuilt; do the same in both) (screenshot
+both); Mesh > 3D once; Tools > Statistics (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: no parameters appear; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the parameters are listed alike but the rebuilt model or its mesh differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

@@ -29,8 +29,8 @@ UID = 10001
 BUILD_TIMEOUT = 2 * 3600
 GRADE_TIMEOUT = 5.5 * 3600
 CUA_TIMEOUT = (
-    2.5 * 3600
-)  # with the build: 10 h, inside task.toml's 11 h verifier timeout
+    3.5 * 3600
+)  # with the build: 11 h, inside task.toml's 12 h verifier timeout
 RESERVE = OUTPUT / ".reward.reserve"
 
 

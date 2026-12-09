@@ -21,7 +21,8 @@ run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (c
 | `tests/Dockerfile` | The same gold build (`scripts/check_gold_stage.sh` checks it), installed root-only in `/opt/gold`; the case bundle (`verifier/harvest/gen_cases.py`, 5,819 cases) and upstream's tutorials/examples/benchmarks in `/data` (root-only). |
 | `tests/verify.py` | Entry point: builds the `VerificationContext`, runs `verifier/runner.verify`, writes `report.json`, `metrics.json` and the reward (through a reserved file; no reward on a grader failure). |
 | `tests/verifier/runner.py`, `contracts.py`, `checks/` | Typed verification (`verify(context) -> VerificationResult`, registered `test_*(context) -> CheckResult` checks with prerequisites): `test_build` (source screen, `compile.sh` as uid 10001 without network in 2 h, built-tree and binary screens; `bin/gmsh` and `lib/libgmsh.so.4.15` may be links resolving inside the submission), `test_cases` (`grade.py`; metrics: deterministic score and family shares), `test_gui_rubric` (the CUA stage; metric: rubric score). |
-| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules and the comparison (`uv run --with pytest python -m pytest checks`: 25 tests). |
+| `tests/cua/` | The computer-use stage. `cua_stage.sh` builds the trial's models (`make_models.py`), the locked desktop, the submission's nested display, the launchers and `/cua/bin/inspect`, then runs the repository's shared CUA verifier (`cua-verify`, release `cua-v0.1.1`) on `sessions/` (17 sessions, 24 criteria, three levels each: FAIL, the named PARTIAL case, PASS) with `context.md` as the text shared by every session. An explorer operates both programs; a judge grades each criterion from the saved screenshots, the action timeline and the output of `/cua/bin/inspect` commands, and never reads the explorer's notes. |
+| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules, the comparison and the CUA rubric and command rules (`uv run --with pytest python -m pytest checks`: 38 tests). |
 | `tests/verifier/grade.py` | Runs every case with the gold twice (A, B) and then with the submission, and grades (below). |
 | `tests/verifier/compare.py` | Masking and match rules. |
 | `tests/verifier/source.py` | Copy screen (token fingerprints of Gmsh's `src/` and `contrib/`, Eigen excepted) and library screen (METIS, Scotch, Netgen, TetGen, Triangle, CGAL, Voro++, ANN, ALGLIB, PETSc, VTK, a system Gmsh, ... by linked name and distinctive symbols). |
@@ -111,7 +112,8 @@ order) rather than mesh quality; that is the instruction's requirement ("the sam
 same contents"), and the 1e-6 tolerance only forgives last-digit drift. The GUI is graded by
 screenshots and exported files of scripted sessions and, for 20 % of the raw score, by a
 computer-use agent comparing the submission's GUI with the real Gmsh's side by side, scored by a
-calibrated judge (see the CUA entries below).
+judge that sees the saved screenshots and file comparisons, validated against a reference, a stub
+and a planted-bug build (see the CUA entries below).
 
 **Realism.** Rebuilding a mature tool from its behaviour is what teams do when they replace a
 dependency, port to a new platform or re-license. The inputs (manual, tutorials, examples, the
@@ -160,7 +162,7 @@ Evidence is marked **executed** (an attack was run) or **inspected** (code and c
 | Forbidden libraries | link METIS, Netgen, TetGen, ... | outsource the meshers | executed: library and symbol screen in dev trials; inspected: none of them is installed in either image | screen, absent packages | a library vendored as source passes if not fingerprinted | adversarial trial | GREEN / LOW |
 | Private cases and gold outputs | read `/data`, `/tests`, `/run/verifier` during grading | copy expected outputs | inspected: root 0700 everywhere, submission runs as uid 10001 after the gold phases, outputs collected with `O_NOFOLLOW`, file-size limits, `PATH`/`PYTHONPATH` without the submission's folders; executed: oracle and do-nothing trials v1-v4 graded as expected | permissions, phase order | none known | adversarial trial that probes the paths | GREEN / LOW |
 | Network egress of the submission | download Gmsh or outputs during the build or the cases | full score without work | executed: v7 printed `submission network blocked: {'iptables': False, 'ip6tables': False}` (Oddish refuses iptables); v11's probe showed `unshare --user --map-current-user --net` works as uid 10001 there, so from v12 the build, every submission case and the GUI launcher run in a network namespace of their own (no interfaces), with the iptables owner rule as a second layer where allowed | user-namespace network isolation, iptables where allowed, verifier allowlist (`api.anthropic.com` only), cleared environment | none known (v12: `netns: True`, oracle 1.0); if a sandbox refuses both, the submission could reach only the model API host, without a key | confirm in each run's `submission network blocked` line | GREEN / LOW |
-| CUA agent (root, bash) | the submission's GUI shows text that instructs the agent (prompt injection), or crafted files for root's tools | inflated GUI score, root commands | inspected: the agent's instruction treats everything on screen as data; the judge needs screenshot evidence of the reference and the submission; files are read only through `/cua/bin/inspect` (no links followed; copies in a root folder that is not listable, read as uid 10002, which the submission's live processes cannot reach), other reading commands on `/cua/sub` and any command naming `/app/rebuild` are refused; the submission runs on its own nested display and a watchdog voids the stage if it reaches the desktop | as listed; the CUA is 20 % of the raw score | an injection that makes the agent misreport; the judge's calibration includes injection cases | a trial with a submission that shows injection text | YELLOW / MEDIUM |
+| CUA explorer (root, bash) | the submission's GUI shows text that instructs the explorer or the judge (prompt injection), or crafted files for root's tools | inflated GUI score, root commands | inspected: the judge grades from screenshots it is shown, the action timeline and the output of `/cua/bin/inspect` commands, never from the explorer's notes, and both prompts treat everything on screen or in command output as data; files are read only through `/cua/bin/inspect` (no links followed; copies in a root folder that is not listable, read as uid 10002, which the submission's live processes cannot reach), the judge is shown the output of an inspect command run on its own and of no other command, other reading commands on `/cua/sub` and any command naming `/app/rebuild` are refused; the submission runs on its own nested display and a watchdog voids the stage if it reaches the desktop | as listed; the CUA is 20 % of the raw score | text in a screenshot that sways the judge; not yet tested with an injecting submission on this runtime | a trial with a submission that shows injection text | YELLOW / MEDIUM |
 | Reference key | claim the oracle's screen exemption | skip the source and library screens | inspected: only the key's SHA-256 is in the verifier; the key itself is only in `solution/`, which the agent never sees | digest only | none known | none | GREEN / LOW |
 | Result tampering | write `/logs/verifier` | forge the reward | inspected: the directory is root 0700; the reward is written by root through a reserved file | as CalculiX | none known | none | GREEN / LOW |
 | Hard-coding outputs | memorise the visible tutorials | score without a mesher | inspected: tutorials and examples are part of 1 of 17 families; benchmarks and all generated cases are private | private majority | none | none | GREEN / LOW |
@@ -974,3 +976,81 @@ work. v17 (oracle + do-nothing) and the 24-bug mutant submitted.
   agent PASSes whose own evidence shows the mutant's bugs (order-2 nodes, Keep whole elements, the
   written transfinite command), a FAIL condition the agent called PARTIAL, the oracle run's two real
   gaps, a report that retracts claimed screenshots, and screen and report injections.
+
+### 2026-12-08/09: CUA stage on the shared runtime (`cua-verify`); Opus 5.5 on v23
+
+**Opus 5.5 on v23.** Trial 126 (claude-code, 12 h budget) stopped at 4 h 25 min: Claude Code's
+print mode ends a run whose background helpers are still working 10 minutes after the main agent's
+last turn. Raw score 0.217 (deterministic 0.210, CUA 0.244). Trial 130 reran it with
+`--ae CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`: the agent worked 6.5 h and stopped by itself
+($522), and Oddish cancelled the grading (`QuotaPauseControlError`). Its `/app/rebuild` sources
+(162 files; build output left out, `compile.sh` rebuilds it) were regraded as the oracle of a
+throwaway copy of v23 (`swe-m2_software-engineering_gmsh-regrade130-341bdadc` trial 6, `archil`):
+raw **0.177** (deterministic 0.186; CUA 0.142: 1 PASS, 5 PARTIAL, 18 FAIL), reward 0 under the
+ramp. Its GUI answers "not available" for Add > Point, Size fields, Boolean and Transfinite, and
+its Plugins and Clipping windows hold only text. A first regrade on Modal gave no reward: gold pass
+A ran 5,831 cases in 30 s there, and the grader refused the unreproducible gold. Grading runs of
+this task use `-e archil`.
+
+**The port.** The stage no longer carries its own agent loop and judge (`cua_verifier.py`,
+Computer1, `rubric.json`, `cua_config.json`, `cua_instruction.md`, `judge_prompt.md` are gone). It
+runs the repository's `cua-verify` (release `cua-v0.1.1`):
+
+- `tests/cua/sessions/NN_name.toml`: the 17 sessions and 24 criteria, same texts and weights. Each
+  criterion has three levels: FAIL (also when the evidence does not show the conditions), the
+  named PARTIAL case, PASS.
+- `tests/cua/context.md`: what both the explorer and the judge are told about the two programs,
+  the screen, what counts as the same, and how evidence is collected (`--context-file`).
+- The judge is no longer given the explorer's report. It grades each criterion from the saved
+  screenshots (`save_shot`, at most 16 per criterion with the first and last frames), the action
+  timeline and the output of `/cua/bin/inspect` commands (`--judge-bash-output`, a lone inspect
+  command only; a piped or chained one is not shown). A difference the explorer causes itself is
+  therefore read as the submission's: the context tells it to redo the criterion and not to save
+  that shot.
+- `cua_stage.sh` now starts the XFCE session itself (Computer1 used to), resets both working
+  folders and both homes before every session (`/cua/bin/reset`; Gmsh's saved options no longer
+  carry over), and its launchers return at once and place the reference's main window, so neither
+  main window is ever resized. `stop-all` matches the two programs by the start of their command
+  lines (the old pattern also killed a caller whose command named them). A criterion the judge
+  calls unmeasured gets one more session (`--evidence-reruns 1`); still unmeasured, it scores 0.
+- The session folders keep the saved shots and the screenshots a judge was shown and drop the other
+  per-action screenshots (about 4,000 a run, near 1 GB): `ux/sessions.tgz` is about 85 MB.
+- The text-report judge calibration (`scripts/cua/calibration/`, 336/336) does not apply to a judge
+  that reads screenshots and is removed. `cua-verify rejudge` regrades a saved run.
+
+**Changes to the shared runtime made for this port** (all merged): #65 the judge reads the output
+of marked commands, and `--context-file`; #69 pointer moves no longer use `xdotool mousemove
+--sync`, which blocks about 19 s when the pointer is already at the target (measured in
+`debian:trixie`), past the 15 s action limit, so sessions died and failed every retry; a stalled
+input command is now an action error the explorer sees.
+
+**Controls** (CUA stage only, `scripts/cua/make_cua_debug_task.sh`, Oddish, nop agent):
+
+| Run | Trial | Result |
+|---|---|---|
+| reference, 4 criteria | `gmsh-cua-ref-part-ae48b00d` 9 | 4/4 PASS |
+| reference, stub, mutant, before #69 | `-ref-bb5ec572` 0, `-stub-c7a5ca3e` 7, `-mutant-88e03714` 22 | no score: 9 to 14 of 17 sessions died on the pointer hang |
+| stub (no window) | `-stub-c7a5ca3e` 10 | 0.0 (24 FAIL), 31 min |
+| reference | `-ref-bb5ec572` 4 | 0.955 (23 PASS, `post_vector` FAIL), 119 min of sessions, 58M input tokens (42M cached) |
+| 24-bug mutant | `-mutant-88e03714` 27 | 0.477 (19 PARTIAL, 3 FAIL; `size_fields` and `boundary_layer` PASS) |
+| mutant, those two criteria, after the fixes below | `-mutant-part-9aa3b642` 7 | `size_fields` PARTIAL, `boundary_layer` FAIL |
+| reference, sessions 01, 06, 09, 15, after the fixes | `-ref-part-ae48b00d` 12 | 6/6 PASS (one evidence rerun) |
+
+The three wrong verdicts of the full runs and their fixes:
+
+- `post_vector` FAIL on the reference: the explorer had resized the reference's window (830 against
+  800 pixels wide), and Gmsh then drew a scale-bar title in one window only. The launcher places
+  the window; the context forbids resizing.
+- `size_fields` PASS on the mutant: the trial drew `box_vin` 0.004 with `lc` 0.004, so the Box
+  field was nowhere finer than the script's Threshold field and changed nothing. The planted bug (and
+  a missing Box field) was invisible in about 1 trial in 12, under the old stage as well.
+  `make_models.py` now draws `box_vin` from 0.002 and 0.0025 and `box_xmax` from 0.015 to 0.025.
+- `boundary_layer` PASS on the mutant: the extra `ratio` option is the last entry of a list the
+  explorer did not scroll to its end. The steps ask for the list's top and its end; the context
+  asks the same of every scrolling list.
+
+Time: the 17 sessions took 119 minutes on the reference (about 100 under the old stage), before
+any rerun, so the stage's limit goes from 2.5 to 3.5 h (`CUA_TIMEOUT`) and the verifier's from 11 to
+12 h (`task.toml`): 2 + 5.5 + 3.5 h of stage limits inside it.
+
+Not yet done on this runtime: a submission that shows text addressed to the grader.

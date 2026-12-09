@@ -1,0 +1,74 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "post_vector"
+weight = 1.0
+type = "rubric"
+description = '''
+A solver's displacement field: vectors, warping, scale.
+
+All of these must hold, on beam.msh (a cantilever's mesh with a 4-step displacement field): (1)
+opening it adds the view 'Displacement' under Post-processing in both, drawn alike (arrows along the
+beam, same colour map, same scale bar title and values) at the first step; (2) in the view's
+options, Vector display = Displacement with Displacement factor {P:displacement_factor} shows the
+same bent beam in both in the default view (the free end bends down, -y, by the same amount), and
+seen from the side with the status bar Y button the free end is also displaced in -z by the same
+amount in both (a beam that stays straight in that view has lost the z component); (3) Intervals
+type = Iso-values with {P:intervals} intervals gives the same banded colouring and scale bar in
+both; (4) File > Merge of beam_stress.msh adds the view 'von Mises stress [MPa]' with the same range
+in both.
+
+Steps, the same in both programs: start both on `beam.msh`; screenshot both; open the view's options
+(the arrow next to its name > Options) in each: Vector display = Displacement, Displacement factor =
+{P:displacement_factor}, Enter (screenshot both, default view, no rotation); status bar Y button in
+both (screenshot both: the free end's z displacement; if a drawing has not changed, move the mouse
+into its graphics area, click Y again and take a fresh screenshot before judging); back to the
+default view (status bar Z button); Intervals type = Iso-values, Number of intervals = {P:intervals}
+(screenshot both); File > Merge, beam_stress.msh (screenshot both trees and drawings).
+'''
+levels = [
+  '''
+No higher level applies: the view does not display; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the view displays alike but an option acts differently.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "post_animation"
+weight = 1.0
+type = "rubric"
+description = '''
+Stepping through a transient result.
+
+All of these must hold, on beam.msh: (1) the status bar shows the animation buttons in both;
+stepping forward three times shows steps 2, 3 and 4, each drawn alike (the beam's colouring changing
+with the load) with the same scale-bar values as the reference; (2) the view's options (General tab)
+show the same time step as the drawing; (3) stepping back returns to step 1; (4) play animates and
+pressing it again stops, in both.
+
+Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's
+animation button three times, screenshot both after each step; open the view's options, General tab
+(screenshot both); step back to the first step (screenshot both); press play, wait a few seconds,
+press it again (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the steps cannot be changed; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the steps draw alike but the step numbers or the scale differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
