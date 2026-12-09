@@ -15,7 +15,7 @@ Values are mean ± seed standard error; full curves in the archives.
 | chain_tile | tile | 64000 | 0.0123 ± 3.38e-04 | q_lambda | 0.3203 ± 0.0077 | 26× | 0.0050 ± 0.0014 | 0.0090 |
 | sparse_tab | one_hot | 200000 | 0.0298 ± 0.0074 | lstd | 0.0208 ± 0.0017 | 0.697× | 0.0228 ± 0.0036 | 0.0666 |
 | sparse_tile | tile | 64000 | 0.1999 ± 0.0043 | retrace | 0.2283 ± 0.0075 | 1.14× | 0.1897 ± 0.0015 | 0.1913 |
-| key_alias_exo | aliased | 64000 | 0.0656 ± 0.0013 | lstd | 0.1716 ± 0.0020 | 2.61× | 0.0036 ± 6.06e-04 | 0.0072 |
+| key_alias_exo | aliased | 64000 | 0.0657 ± 0.0014 | lstd | 0.1716 ± 0.0020 | 2.61× | 0.0036 ± 6.06e-04 | 0.0072 |
 | umb_tile_exo | tile | 64000 | 0.1617 ± 0.0100 | q_lambda | 0.6052 ± 0.0329 | 3.74× | 0.0448 ± 0.0148 | 0.0896 |
 | key_tab150 | one_hot | 200000 | 0.0060 ± 5.05e-04 | lstd | 0.0505 ± 0.0011 | 8.4× | -6.65e-11 ± 6.66e-16 | -6.65e-11 |
 | chain_tab50 | one_hot | 200000 | -1.02e-10 ± 7.10e-16 | rbis | 6.14e-04 ± 5.80e-05 | — | -1.01e-10 ± 5.88e-16 | -1.01e-10 |
@@ -33,8 +33,8 @@ Values are mean ± seed standard error; full curves in the archives.
 | sparse_rand | random | 48000 | 0.0109 ± 0.0054 | lstd | 0.1699 ± 0.0101 | 15.6× | 0.0100 ± 0.0071 | 0.0241 |
 | sparse_alias | aliased | 48000 | 0.0398 ± 0.0164 | lstd | 0.2837 ± 0.0513 | 7.13× | 0.0450 ± 0.0278 | 0.1002 |
 | key_alias_exo8 | aliased | 64000 | 0.1224 ± 4.07e-04 | lstd | 0.1374 ± 0.0035 | 1.12× | 0.1217 ± 2.56e-04 | 0.1243 |
-| key_alias_exo64 | aliased | 64000 | 0.1240 ± 6.27e-04 | lstd | 0.1659 ± 0.0051 | 1.34× | 0.1220 ± 5.42e-04 | 0.1256 |
-| chain_alias_exo | aliased | 48000 | 0.1225 ± 0.0105 | lstd | 0.3747 ± 0.0248 | 3.06× | 0.0133 ± 0.0044 | 0.0279 |
+| key_alias_exo64 | aliased | 64000 | 0.1241 ± 5.72e-04 | lstd | 0.1659 ± 0.0051 | 1.34× | 0.1220 ± 5.42e-04 | 0.1256 |
+| chain_alias_exo | aliased | 48000 | 0.1430 ± 0.0097 | lstd | 0.3747 ± 0.0248 | 2.62× | 0.0323 ± 0.0231 | 0.0800 |
 
 OMR is strictly faster on **28/29** tasks; **12** wins achieve at least 8× or zero at numerical tolerance.
 
@@ -68,7 +68,7 @@ OMR is strictly faster on **28/29** tasks; **12** wins achieve at least 8× or z
 
 | Case | OMR | Raw rewards | One warm sweep | Projected feedback |
 | --- | --- | --- | --- | --- |
-| key_tile | 0.0251 ± 0.0031 | 0.5799 ± 0.0597 | 0.3969 ± 7.73e-04 | — |
+| key_tile | 0.0251 ± 0.0031 | 0.5799 ± 0.0597 | 0.3981 ± 0.0018 | — |
 | umb_rand | 0.0046 ± 6.80e-04 | 0.0584 ± 0.0058 | 0.0239 ± 6.43e-04 | — |
 | sparse_tab | 0.0298 ± 0.0074 | 0.0298 ± 0.0074 | 0.1195 ± 4.90e-04 | — |
 | baird | 6.91e-09 ± 1.54e-11 | — | — | 0.6866 ± 1.27e-09 |
@@ -77,7 +77,7 @@ OMR is strictly faster on **28/29** tasks; **12** wins achieve at least 8× or z
 | chain_tab30k | 0.3315 ± 0.0023 | 0.3315 ± 0.0023 | 0.7575 ± 2.03e-04 | — |
 | key_rand | 0.0033 ± 1.80e-04 | 0.0159 ± 0.0037 | 0.0434 ± 1.28e-04 | — |
 | key_rand_noise | 0.0041 ± 7.06e-04 | 0.0766 ± 0.0209 | 0.0434 ± 2.70e-04 | — |
-| umb_tile | 0.1489 ± 0.0054 | 2.1426 ± 0.3591 | 0.6212 ± 0.0024 | — |
+| umb_tile | 0.1489 ± 0.0054 | 2.1426 ± 0.3591 | 0.6607 ± 0.0064 | — |
 | hidden_mix | 9.02e-05 ± 6.42e-05 | 9.02e-05 ± 6.42e-05 | 0.5696 ± 2.54e-04 | 0.5926 ± 0.0020 |
 
 ## Held-out failures
