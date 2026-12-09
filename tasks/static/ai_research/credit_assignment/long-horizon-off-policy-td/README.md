@@ -3031,3 +3031,33 @@ Oracle components: stability 16/16, tabular 0.579, accuracy 0.684, control 0.960
 report 0.81. Both theory judges rated all four theorems (tabular, linear, credit assignment,
 control) complete. The scale-free constant-rate rule and the corrected Proposition 4 closed the gap
 found in trial 140. GPT-6.2 Sol (151) started after the oracle and is running.
+
+### 2026-12-09 — version 19 GPT-6.2 Sol result: it passes in 55 minutes
+
+| Trial | Result | Reward | Agent | Checking | Total |
+| --- | --- | --- | --- | --- | --- |
+| 151 (GPT-6.2 Sol, max reasoning) | passed | 0.831 | 55.0 min | 26.4 min | 86.9 min |
+
+Components, with the oracle's (149) in brackets: stability 16/16 (16/16), tabular 0.599 (0.579),
+accuracy 0.657 (0.684), control 0.961 (0.960), theory 0.88 (0.75), report 0.875 (0.81). The
+agent stopped on its own after 64 steps and 90 tool calls.
+
+GPT reached the oracle's level by a different route. Its learner keys a tabular model on the exact
+bytes of each step's sparse feature rows (plus the target policy row in evaluation). It screens out
+exogenous coordinates with two heuristics: indices that change between successive steps with the
+same target row, and indices whose rate is flat over relative time within an episode. It then solves
+the empirical Bellman equations and regresses the solution on the supplied features. This works
+because every feature map in the task is a deterministic function of the state and the exogenous
+state, so once the exogenous coordinates are removed, an exact observation key identifies a state
+(or an aliased class) and certainty-equivalence planning on it is close to optimal. Both theory
+judges rated three of the four theorems complete and the control theorem a gap; the verifier still
+marked the run as passed.
+
+The version 19 pre-trial review also raised four must-fix findings: a run passes even when a judge
+rates a required proof as a gap; a run passes when tabular cases miss the 1% target (the oracle and
+GPT both converge on 2 of 5); a valid HTML `<img>` figure link can fail the figure gate; and the
+unit-test gate trusts an attestation the submission can write.
+
+So version 19 does not meet the difficulty goal: the best model matches the oracle in under an
+hour. The next version has to remove the exact-key shortcut with a real research problem instead
+of a stricter threshold.
