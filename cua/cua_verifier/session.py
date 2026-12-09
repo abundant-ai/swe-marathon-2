@@ -84,9 +84,14 @@ class ComputerSession(Protocol):
     def format_action_log(self, max_chars: int = 120_000) -> str: ...
 
 
+_MAX_SLUG_CHARS = 80
+
+
 def sanitize_slug(text: str) -> str:
+    """A file-name-safe form of a label, at most 80 characters: a shot's name is built from two
+    of these, and a longer label from the model would pass the file system's 255-byte limit."""
     slug = _SAFE_LABEL_RE.sub("_", text.strip().lower()).strip("_")
-    return slug or "shot"
+    return slug[:_MAX_SLUG_CHARS].rstrip("_") or "shot"
 
 
 def format_action_entries(

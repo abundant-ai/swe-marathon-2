@@ -326,6 +326,12 @@ def test_desktop_session_actions_zoom_and_error_stopping(tmp_path: Path) -> None
             assert shot_path.name == "mesh_3d-after.png"
             assert shot_path.exists()
 
+            # A label of any length gives a file name the file system accepts.
+            _, long_path = await desk.save_named_shot("mesh_3d", "3d print page " * 40)
+            assert long_path.exists() and len(long_path.name) <= 100
+            _, twin_path = await desk.save_named_shot("mesh_3d", "3d print page " * 40)
+            assert twin_path.exists() and twin_path != long_path
+
             # A failing action must stop the batch immediately without running later actions.
             err_res = await desk.execute(
                 [
