@@ -6,13 +6,13 @@ keeps the earlier ones in its trained weights. No language model is involved
 in the learner. [Candidate brief](instruction.md) ·
 [Survey and candidate selection](../README.md)
 
-**Status: version 26 uploaded (2026-12-08); its reference measures 0.445.** The
+**Status: frozen at version 27 (2026-12-09), the final version; its reference measures 0.462.** The
 section below describes the task as it stands. The sections after it, from
 "Author decisions" to "First experiment", were written at the proposal stage
 and are kept for the record; where they differ from "Current design", the
 current design holds. The development log at the end records every step.
 
-## Current design (version 26)
+## Current design (version 27, final)
 
 **Problem.** One learner for a class-incremental CIFAR-100 stream: 50 tasks of
 two classes, about 49,920 examples per task in batches of 32, earlier classes
@@ -62,7 +62,9 @@ gives P 0.72 and R 0.19, letting it learn gives P 0.81 and R 0.15, and a
 wider encoder with a trained map that carries the generator's features
 after it gives P 0.75 and R 0.24 (the reference of version 25); fitting
 that map on blends of incoming images as well, with a looser hold, gives
-P 0.78 and R 0.26 (the reference of version 26). A full
+P 0.78 and R 0.26 (the reference of version 26); drawing replay from a
+running average of the generator gives P 0.755 and R 0.283 (the
+reference of version 27). A full
 stream takes 30 to 40 minutes of GPU for such a learner, so about ten
 sequential full runs fit in six hours and twenty in twelve. None of this is added work for its
 own sake: it is the open problem of continual representation learning
@@ -76,7 +78,8 @@ without stored data.
 | 21 | codex, trial 96: encoder frozen after warm-up, generated feature replay | 0.380 | 63 min | No, frozen encoder |
 | 23 | `solution/`: trial 96's learner with an encoder that keeps training | 0.372 | n/a | Reference of versions 23 and 24 |
 | 25 | wider encoder held loosely (hold 300), a translator that carries generated features after it, mirror-averaged prediction | 0.425 | n/a | Reference of version 25 |
-| 26 | `solution/`: as 25 with hold 100 and the translator also fitted on blends of two incoming images | 0.445 | n/a | Reference of version 26 |
+| 26 | as 25 with hold 100 and the translator also fitted on blends of two incoming images | 0.445 | n/a | Reference of version 26 |
+| 27 | `solution/`: as 26 with replay drawn from a running average of the generator (3% per step) | 0.462 | n/a | Reference of version 27, the final version |
 
 **Agent runs under the six-hour rule.**
 
@@ -96,8 +99,11 @@ rules and the brief of version 24 and changes the reference (0.425; streams
 0.435, 0.426, 0.413; about 2,250 s each) and the measurement (review of
 executed code only, start-up time forgiven). Version 26 changes only the
 reference again (0.445; streams 0.450, 0.459, 0.427; about 2,830 s each).
+Version 27, the final one, changes the reference once more (0.462; streams
+0.466, 0.469, 0.452; about 2,500 s each) and carries the final-check fixes
+of entry 132; rules, brief and measurement are otherwise those of version 25.
 The first 12-hour run to finish, trial 118 (codex, version 25, 11 h 55 min),
-scores 0.384 (P 0.498, R 0.297): 0.86 of the version 26 reference and
+scores 0.384 (P 0.498, R 0.297): 0.83 of the version 27 reference and
 0.07 to 0.09 above the same agent's six-hour runs. Trial 119 (deepseek,
 11 h 53 min) scores 0.044 (P 0.897, R 0.002): it learns each pair and
 keeps almost nothing.
@@ -131,25 +137,27 @@ from worse, and makes the gate depend on what the learner executes.
 | Robustness | Spread of the reference over three repeated measurements | not measured | standard deviation at most 0.01 |
 | Robustness | Time allowance | flat factor 1.5 (trial 108 ran 4,000 s against a stated 3,600) | scaled by a speed measurement of the machine |
 
-**Status of the criteria (2026-12-08, 18:10 UTC, after 52 full-stream runs).**
+**Status of the criteria (2026-12-09, 07:40 UTC, at the freeze).**
 
 | Measure | Result | Met? |
 | --- | --- | --- |
-| Reference, mean of three hidden streams | 0.445 (0.450, 0.459, 0.427), from 0.425 and 0.372 | No: 0.005 short, one stream 0.003 under 0.43 |
-| Reference retention at performance of 0.72 or more | 0.255 at 0.778 | No |
-| Reference time per stream | 2,799 to 2,857 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.86: trial 118, 12 hours, 0.384 of 0.445 (six-hour runs 0.71); trial 119 0.10 | No: above 0.75 on the first of four runs (two finished) |
+| Reference, mean of three hidden streams | 0.462 (0.466, 0.469, 0.452), from 0.445, 0.425 and 0.372 | Yes |
+| Reference retention at performance of 0.72 or more | 0.283 at 0.755 | Yes |
+| Reference time per stream | 2,457 to 2,569 s, every check passed | Yes |
+| Best agent run as a share of the reference | 0.83: trial 118, 12 hours, 0.384 of 0.462 (six-hour runs 0.68); trial 119 0.10 | No: above 0.75 on the first of four runs (two finished) |
 | Agent time used | trial 118 used 11 h 55 min of 12; trial 119 11 h 53 min; trials 112, 113 and 117 lost to the platform | Yes (two runs, median 11 h 54 min) |
 | 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek 0.044 at 12 hours against 0.078 at 6 hours (review set aside): -0.034 | Yes for codex, no for deepseek |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed, trial 119 passed with 488 unexecuted lines set aside |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit) | Yes |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit); the 0.462 one measured once | Yes for the earlier references; one measurement of the final one |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
-The reference is now 0.005 under its target. The gain from 0.425 came from
-a setting that the practice stream showed as only 0.013 better; it was
-found by repeating settings over seeds and measuring the one that
-repeated on the hidden streams (entries 114 to 121).
+The reference meets its three targets. Both gains since 0.425 came from
+settings the practice stream showed as small (0.013 and 0.003); they were
+found by repeating settings over seeds and measuring on the hidden streams
+the one whose effect repeated (entries 114 to 121, 128 to 133). The one
+criterion not met is the best agent's share of the reference (0.83 against
+at most 0.75, two of four runs finished).
 
 **Research challenges.**
 
@@ -4741,3 +4749,33 @@ without waiting.
     not by namespaces.
 - Remaining: the local test suite is re-running on the fixed code; then
   the frozen bundle is uploaded with one reference run.
+
+### 2026-12-09 (hundred-and-thirty-third entry)
+
+- `v26s` (trial `…-v26s-cf8f2d68-0`) finished: **0.4623** (streams 0.4659,
+  0.4686, 0.4524; P 0.7496, 0.7486, 0.7678; R 0.2896, 0.2933, 0.2665),
+  2,457 to 2,569 learner seconds, largest file 92 MiB, all six checks
+  passed including the source review. Against 0.4453: every stream up
+  (0.016, 0.010, 0.025), P down 0.023, R up 0.028. The estimate stated
+  before the result was P 0.73, R 0.277, mean 0.450; retention moved more
+  than estimated and performance less.
+- The promotion rule stated in entry 131 is met (0.450 needed, no stream
+  down, under 3,600 s, review passed). Under the standing instruction that
+  the strongest validated learner becomes the reference, the average is
+  ported into `solution/` although entry 132 said the reference would not
+  change: `replay.py` and `__init__.py` are the measured files with two
+  docstrings added; `REPORT.md` gains the section "An averaged generator
+  as the source of replay" and one sentence in the method;
+  `experiments/PROGRESS.md` two items; the practice record is
+  `experiments/diagnosis/average-full.json`.
+- Local: Ruff clean; save and load restore the average and predictions
+  are identical after a restore (CPU, 91 MiB).
+- This is version 27, the final version. Criteria table updated: the
+  three reference targets are met (0.462, every stream at least 0.452;
+  retention 0.283 at performance 0.755; about 2,500 s). The agent-share
+  criterion is not: 0.83.
+- `scripts/prepare.py` staged, `scripts/package.py` built, uploaded at
+  07:45 UTC as version 27 of the task; reference run is trial 125 (the
+  platform added trial 124, a model run that was not requested). It is
+  the second measurement of the 0.462 reference and the first run of the
+  fixed verifier. Result pending.

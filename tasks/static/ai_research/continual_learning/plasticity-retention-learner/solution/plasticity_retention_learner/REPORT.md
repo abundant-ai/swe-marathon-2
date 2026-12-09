@@ -22,7 +22,9 @@ the coordinate system is now kept by a loss instead of by freezing:
   stream.
 - After the warm-up, each time unseen labels arrive, the encoder is copied
   into an anchor. This is the moment the generator is copied too, so the
-  generator's copy and the anchor describe the same feature space.
+  generator's copy and the anchor describe the same feature space. The copy
+  is taken from a running average of the generator's weights (3% of the way
+  to the current weights at each step), not from its last weights.
 - On every later batch the encoder takes an AdamW step, at its unchanged
   rate of 0.001, on the classification and contrastive losses plus 100 times
   one minus the cosine between its features of the incoming images and the
@@ -117,8 +119,9 @@ of held-out images. The next section measures where the difference is lost.
 
 The numbers of this section come from `experiments/diagnose.py` on the
 example stream (seed 21, all 50 tasks). The shipped setting's record is
-`experiments/diagnosis/blend-translate-full.json`; that of the hold-300 setting it
-replaced is `experiments/diagnosis/wide-translate-full.json`. Current is the accuracy on the two
+`experiments/diagnosis/average-full.json`; those of the two settings before
+it are `experiments/diagnosis/blend-translate-full.json` and
+`experiments/diagnosis/wide-translate-full.json`. Current is the accuracy on the two
 classes being taught, among all 100 outputs, at ten points of the stream;
 earlier is the accuracy on the classes of earlier tasks at five points. The
 last column is the geometric mean of the two.
@@ -213,7 +216,7 @@ run again with another learner seed, and the blend setting a third time:
 | Setting | Runs | Mean of runs |
 |---|---|---:|
 | Hold 30, linear translator | 0.417, 0.405 | 0.411 |
-| **Hold 100, translator also fitted on blends (shipped)** | **0.421, 0.416, 0.420** | **0.419** |
+| **Hold 100, translator also fitted on blends (kept)** | **0.421, 0.416, 0.420** | **0.419** |
 
 The blend setting repeats within 0.005 and is shipped. Blends give the
 translator inputs away from the two arriving classes, which is where the
@@ -221,13 +224,46 @@ generated vectors of earlier classes lie; at hold 30 the same change did
 not help, so it is the pair of a moderate hold and the wider fit that
 pays, not blends alone.
 
-On the same three full streams as above the shipped learner reaches 77.8%
+On the same three full streams as above this setting reaches 77.8%
 current and 25.5% earlier; the geometric mean per stream is 0.450, 0.459
 and 0.427, 0.445 on average, against 0.425 for hold 300: 3.0 points more
 on arriving classes and 1.4 more on earlier ones. The gain is larger than
 on the example stream (0.013). A stream takes about 2,830 learner seconds,
 the anchor's and the encoder's second forward pass on the blends being the
 extra cost, and the saved file is unchanged at 87 MiB.
+
+### An averaged generator as the source of replay
+
+Until here the frozen copy that produces the vectors of earlier classes
+was the generator as it stood when new classes arrived. The generator's
+last steps before that moment are fitted to two classes only, and the
+copy inherits whatever those steps did to the others. The shipped learner
+keeps a running average of the generator's weights (each step moves the
+average 3% of the way to the current weights) and takes the frozen copy
+from the average. The average is a third network of the same size that
+only produces replay inputs; prediction does not use it.
+
+| Setting (example stream) | Current | Earlier | Mean |
+|---|---:|---:|---:|
+| No average (previous setting) | 65.6% | 27.1% | 0.422 |
+| Average at 0.2% per step | | | 0.418 |
+| Average at 0.8% per step, three learner seeds | 61.4% | 29.6% | 0.426, 0.421, 0.417 |
+| **Average at 3% per step (shipped), two learner seeds** | 62.1% | 29.1% | **0.424, 0.425** |
+
+On the example stream the average moves about two points from arriving
+classes to earlier ones in every run and leaves the mean within run-to-run
+variation (0.4245 against 0.419 to 0.422). Combining it with a stronger
+pull of the generator towards its copy, three generated vectors per
+example, or a constant added to the scores of the newest two classes gave
+0.412 to 0.424, no better.
+
+On the three full streams the effect is larger: 75.5% current and 28.3%
+earlier, with a geometric mean per stream of 0.466, 0.469 and 0.452,
+0.462 on average against 0.445 without the average. Every stream gains
+(0.016, 0.010, 0.025). Arriving classes lose 2.3 points and earlier
+classes gain 2.8. A stream takes about 2,500 learner seconds and the saved
+file grows from 87 to 92 MiB. One measurement of each; the example stream
+understated the gain here as it did for the blends.
 
 Later batches changed nothing: a contrastive weight of 3, a classification
 loss that reaches the encoder at 30% or not at all after the warm-up

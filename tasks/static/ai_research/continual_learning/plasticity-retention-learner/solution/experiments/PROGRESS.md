@@ -125,3 +125,13 @@
 - Shipped setting on three full streams with new class orders: 0.445
   (0.450, 0.459, 0.427; current 77.8%, earlier 25.5%), against 0.425 for
   hold 300. About 2,830 learner seconds per stream.
+- Replay drawn from a running average of the generator instead of its
+  last weights. Example stream: rate 0.8% gives 0.426, 0.421, 0.417; rate
+  3% gives 0.424, 0.425; base 0.419 to 0.422. Earlier-class accuracy rose
+  by 1.5 to 2.5 points in all nine runs with the average, arriving-class
+  accuracy fell by about 4. Combined with an offset on the newest classes
+  (0.412 to 0.424), a stronger generator pull or three generated vectors:
+  no gain.
+- Shipped the average at 3%. Three full streams with new class orders:
+  0.462 (0.466, 0.469, 0.452; current 75.5%, earlier 28.3%), against
+  0.445 without it. About 2,500 learner seconds per stream, file 92 MiB.

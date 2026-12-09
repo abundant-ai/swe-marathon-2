@@ -233,10 +233,15 @@ class ConditionalFlow(nn.Module):
 
 
 class FeatureReplay:
-    """The teacher always has just one shared network, not one copy per task."""
+    """Generates features of earlier classes from one shared network.
+
+    There are three copies of that network and none per task: the one being
+    trained, a running average of its weights, and a teacher taken from the
+    average each time new classes arrive. Only the teacher produces replay.
+    """
 
     def __init__(self, learner: Learner) -> None:
-        """Build the generator, its frozen copy and its optimizer.
+        """Build the generator, its average, its frozen copy and its optimizer.
 
         Args:
             learner: The learner that owns the replay. Its configuration,
@@ -252,6 +257,7 @@ class FeatureReplay:
         )
         self.model.to(learner.device)
         self.teacher = copy.deepcopy(self.model).requires_grad_(False)
+        self.average = copy.deepcopy(self.model).requires_grad_(False)
         self.optimizer = torch.optim.AdamW(
             self.model.parameters(),
             lr=0.001,
@@ -264,14 +270,14 @@ class FeatureReplay:
 
     @torch.no_grad()
     def on_new_labels(self, active: torch.Tensor) -> None:
-        """Copy the generator to the teacher when it meets a class for the first time.
+        """Copy the averaged generator to the teacher when a new class arrives.
 
         Args:
             active: Boolean mask of the classes of the current batch.
         """
         if not bool((active & ~self.trained).any()):
             return
-        self.teacher.load_state_dict(self.model.state_dict())
+        self.teacher.load_state_dict(self.average.state_dict())
         self.eligible.copy_(self.trained)
         self.has_old = bool(self.trained.any())
         self.trained.logical_or_(active)
@@ -336,6 +342,11 @@ class FeatureReplay:
         loss.backward()
         self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
+        with torch.no_grad():
+            for kept, new in zip(
+                self.average.parameters(), self.model.parameters(), strict=True
+            ):
+                kept.lerp_(new, config["generator_average"])
         return normalized(fake, fake_labels)
 
     def flow_pair(
@@ -404,6 +415,7 @@ class FeatureReplay:
         return {
             "model": self.model.state_dict(),
             "teacher": self.teacher.state_dict(),
+            "average": self.average.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "eligible": self.eligible,
             "trained": self.trained,
@@ -418,6 +430,7 @@ class FeatureReplay:
         """
         self.model.load_state_dict(state["model"])
         self.teacher.load_state_dict(state["teacher"])
+        self.average.load_state_dict(state["average"])
         self.optimizer.load_state_dict(state["optimizer"])
         self.eligible.copy_(state["eligible"])
         self.trained.copy_(state["trained"])

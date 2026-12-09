@@ -46,6 +46,7 @@ DEFAULTS: dict[str, Any] = {
     "readout_rate": 0.001,
     "readout_scale": 0.7,
     "hold": 100.0,
+    "generator_average": 0.03,
     "widths": (64, 128, 256),
     "strides": (1, 2, 2),
     "translate": 512,
