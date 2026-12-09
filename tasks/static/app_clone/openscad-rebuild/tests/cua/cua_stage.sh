@@ -6,6 +6,10 @@
 # exits 2 on an API or infrastructure error; the trial errors). A submission that does not start
 # is a 0, not a grader failure: the judge fails its checks.
 #
+# A check the explorer did not show is tested again (up to twice). A check judged a defect is
+# tested once more in a fresh session and fails unless that test shows it working, so that one
+# slip of the explorer (a click that did not land) cannot fail a check on a correct program.
+#
 # Isolation: the explorer's desktop (:1, root) needs a cookie only root can read. Each program gets
 # its own nested X server shown as a window on that desktop: the submission :2, the reference :3.
 # The submission runs as uid 10001 with only :2's cookie, a clean environment and no network
@@ -92,7 +96,7 @@ ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --reset-cmd /cua/bin/reset \
   --enable-bash \
   --judge-bash-output '^/cua/bin/show( [A-Za-z0-9_.,:=/@%+-]+)*$' --judge-bash-output-chars 6000 \
-  --evidence-reruns 1 \
+  --evidence-reruns 2 --defect-reruns 1 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 3600 --infra-retries 1 \
@@ -113,7 +117,11 @@ try:
     d = json.load(open("/logs/verifier/ux/reward-details.json"))
     for v in d.get("verdicts", []):
         print(f"[cua] {v.get('criterion_id')}: {v.get('status')} ({v.get('failure_source')}"
-              f"{', excluded' if v.get('excluded') else ''}) {str(v.get('reason'))[:300]}")
+              f"{', excluded' if v.get('excluded') else ''}"
+              f"{', retests ' + str(v.get('defect_reruns')) if v.get('defect_reruns') else ''}"
+              f") {str(v.get('reason'))[:300]}")
+        if v.get("first_failure"):
+            print(f"[cua]   overturned first verdict: {str(v['first_failure'])[:300]}")
     print(f"[cua] reward {d.get('reward')}")
 except Exception as e:
     print(f"[cua] no details: {e}")

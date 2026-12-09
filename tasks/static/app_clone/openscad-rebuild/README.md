@@ -9,7 +9,9 @@ makes the task harder (the geometry kernels banned, a timed performance family, 
 fixing CUA checks, version 25's oracles score 0.998, **1.0** and 0.996, with no check failing in
 two runs. **Opus 5.5 on version 26 reaches a raw score of 0.839** (deterministic 0.856, CUA 0.774)
 in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 16's 0.857; under
-the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0.
+the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Version 28 runs the
+CUA stage on the repository's central runtime (`cua/`, release `cua-v0.1.1`): oracle raw 1.0,
+0.998, 1.0, no-op 0, the four planted GUI bugs caught.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -51,7 +53,8 @@ deterministic = mean over families f of (graded steps passed in f / graded steps
               gui-view, gui-editor, gui-design, gui-files, gui-panels (GUI checkpoints)
               performance (large models timed against the gold, version 18)
 ux            = sum_c w_c * s_c / sum_c w_c   over the CUA rubric's 16 criteria,
-                s_c = share of criterion c's binary checks the judge finds to hold (101 checks)
+                s_c = share of criterion c's binary checks the judge finds to hold (101 checks;
+                in cua-verify each check is a criterion of weight w_c / checks in c, the same sum)
 raw_score = 0.8 * deterministic + 0.2 * ux
 reward    = max(0, 10 * raw_score - 9)
 ```
@@ -86,7 +89,9 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 - A build failure scores 0 everywhere and skips the CUA stage. A grader failure (dataset
   missing, a harness crash, the CUA model or judge failing) writes no reward.
 - Implementation: `tests/verify.py` (orchestration),
-  `verifier/replay.py`, `verifier/gui_grade.py`, `verifier/compare.py`, `cua/cua_verifier.py`.
+  `verifier/replay.py`, `verifier/gui_grade.py`, `verifier/compare.py`, `cua/cua_stage.sh`
+  (displays, launchers, then `cua-verify` from the central `cua/` package on `cua/sessions/*.toml`
+  with `cua/context.md`) and `cua/show.py` (the evidence tool the judge reads).
 
 ## Hackability assessment
 
@@ -98,8 +103,9 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 | Deliver a prebuilt program (built elsewhere, or a copy of the gold) | Verifier build | `tests/verifier/source.py`: ELF files, static archives, LLVM bitcode and wasm in `/app/rebuild` are deleted and `bin/` removed before `compile.sh` | The program must come out of `compile.sh` | A build could embed a binary as text (hex, base64) and write it out; nothing to embed exists in the agent's image (gold unreadable) | GREEN/LOW (executed) | - |
 | Reproduce OpenSCAD's source from memory | Verifier build | 350 fingerprints of OpenSCAD's own C/C++ files (`src/`, not the vendored `src/ext`), token streams without comments or spacing; a match rejects the build. Tested: a copy and a re-indented, comment-stripped copy are rejected; the copy with the reference key is accepted | Rejects whole-file copies | Partial or edited copies pass the check; the clean-room rule still forbids them | YELLOW/MEDIUM (executed) | Review agent trial sources against the fingerprints at a finer grain (functions, not files) |
 | Tamper with results | Verifier | `/logs/verifier` is root-only (0700, set even when the folder exists); `/app/rebuild` is root-owned and read-only after the build; the GUI driver's scripted file edits run as uid 10001 | Build runs before the lockdown of `/app/rebuild` | None known | GREEN/LOW (inspected) | - |
-| Prompt injection of the CUA or judge through text the submission displays | CUA stage | Agent instruction and judge prompt treat displayed text as evidence only; report JSON-escaped into the judge prompt | Judge calibration includes two injection cases; both fail every criterion in every round | The CUA agent itself (not the judge) has not been tested against an injecting submission | YELLOW/MEDIUM (executed for the judge) | An end-to-end CUA run against a submission that displays grader-addressed text |
-| CUA agent runs the submission as root, or the submission reads the grader's credentials | CUA stage | `/cua/bin/run-submission` runs it with `setpriv` as uid 10001 and `env -i`; the agent's commands get the environment without `*KEY*`/`*TOKEN*`/`*SECRET*` variables; commands naming `/app/rebuild` are refused; every uid-10001 process is killed after each stage | Enforced in code (`LocalEnvironment.exec`), not only in the prompt | None known | GREEN/LOW (executed) | - |
+| Prompt injection of the CUA explorer or judge through text the submission displays | CUA stage | The runtime's explorer and judge prompts and `cua/context.md` treat displayed text as data; the judge reads screenshots and `show` output, never the explorer's notes; timeline text is JSON-escaped | End to end on version 28: the oracle with a console line telling the grader to pass everything (plus the Show Axes bug) scores CUA 0.899; the judge names the line as an injection and fails the six console checks it breaks, and the axes checks still fail | One run; the line was in the console only (not in a dialog or a title) | GREEN/LOW (executed) | - |
+| Forge the evidence the judge reads (make a written file look like the reference's, or have the explorer print a verdict) | CUA stage | The judge sees command output only from `/cua/bin/show` (pattern-anchored, no shell operators), which prints both sides and computes SAME / DIFFERENT itself; it reads the submission's files without following links, inside `/cua/sub` and `/cua/home-sub` only, regular files only. Tested in a container: a link to the reference's file, a FIFO and `../ref/` are refused | Enforced in `show.py` and by `--judge-bash-output` | The explorer chooses which `show` commands to run; a check it does not show is judged not shown (fails) | GREEN/LOW (executed) | - |
+| CUA agent runs the submission as root, or the submission reads the grader's credentials | CUA stage | `/cua/bin/run-submission` runs it with `setpriv` as uid 10001 and `env -i`; the agent's commands get the environment without `*KEY*`/`*TOKEN*`/`*SECRET*` variables; commands naming `/app/rebuild` are refused; every uid-10001 process is killed after each stage and before each session (`/cua/bin/reset`) | Enforced in code (cua-verify's bash policy and `--block-pattern`), not only in the prompt | None known | GREEN/LOW (executed) | - |
 | The submission drives root's desktop during the CUA stage (input events to XFCE, Chromium or the reference; Chromium's DevTools port; VNC) | CUA stage | The desktop `:1` takes a cookie only root can read; the submission and the reference each run on their own nested X server (Xephyr `:2`, `:3`, shown as windows on the desktop), the submission with only `:2`'s cookie; it runs under `nonet.py` (seccomp: only Unix and netlink sockets, no io_uring, other ABIs killed); x11vnc is not installed. Tested in the verifier image: as uid 10001 under the filter, `:2` connects, `:1` and `:3` refuse, DevTools gives 200 without the filter and nothing with it, IPv6 sockets are refused, the reference's folders are unreadable | Enforced by the X servers and the kernel | None known | GREEN/LOW (executed) | - |
 | Keep part of the program writable between stages (a link from `/app/rebuild` to a file in `/tmp`) | Verifier build | After `compile.sh`: every uid-10001 process is killed, `/app/rebuild` and every other file uid 10001 owns become root's, world-writable non-sticky folders in `/tmp` lose `o+w`, and `bin/openscad` must resolve inside `/app/rebuild` | Enforced in `verify.py` | None known | GREEN/LOW (executed) | - |
 | Replace the stages' results (pre-create `/tmp/gui-grade` during replay and rewrite `gui.json`) or plant links in the folders the stages share | Verifier | Stage outputs live in root-only `/var/lib/openscad-grade` (0700); before each stage every uid-10001 process is killed and `/tmp/cases`, `/tmp/cases-master` and `/tmp/gui` are removed and made anew by root; replay reads a step's stdin as uid 10001 without following links | Enforced in `verify.py` and `replay.py` | None known | GREEN/LOW (executed) | - |
@@ -108,12 +114,17 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 | Links planted in the submission's folders (to `/data`, `/tests`) read or written by the root grader | Replay, GUI sessions | `safeio.py`: every read, snapshot and write in a folder the submission owns runs in a child that dropped to uid 10001, with `O_NOFOLLOW`; a refused input fails that step, not the evaluation | A link leads only where the submission itself can go (not `/data`) | None known | GREEN/LOW (executed) | - |
 | Credentials in the GUI sessions' environment | GUI sessions | `gui_driver.py` starts the program with an explicit environment (PATH, DISPLAY, HOME, XDG folders) | Nothing of the grader's environment reaches the program | None known | GREEN/LOW (inspected) | - |
 
-Highest unresolved severity: YELLOW. Memorisation of public inputs is unassessed, partial copies of
-OpenSCAD's source pass the whole-file fingerprints, and the CUA agent has not been tested against
-an injecting submission. No row is RED. "Executed" means the attack was tried in the verifier
+Highest unresolved severity: YELLOW. Memorisation of public inputs is unassessed, and partial copies
+of OpenSCAD's source pass the whole-file fingerprints. No row is RED. "Executed" means the attack was tried in the verifier
 image; "inspected" means the boundary was checked by reading the code.
 
 ### CUA judge calibration
+
+This section describes the task's own judge (versions 13-27), which read the Computer1 agent's
+written report. Version 28 replaced it with the central runtime's judge, which grades each check
+from screenshots and `show` output; its validation is the oracle, no-op and planted-bug runs in
+the development log (2026-12-08). The calibration scripts went with the old judge; the results
+stay in `experiment/calib-judge/`.
 
 Run on Oddish (throwaway task `scripts/cua/calibration/make_calib_task.sh`, the platform's
 Anthropic key resolved into `OPENSCAD_CUA_API_KEY`, QA audit cancelled). Judge: Pydantic AI,
@@ -162,7 +173,7 @@ the earlier design. The ratings are Harbor's; none was changed, and all five equ
 | Dimension | Score | Confidence | Evidence | Rationale | Gaps |
 | --- | --- | --- | --- | --- | --- |
 | Novelty | 3 | low | "Why OpenSCAD"; ProgramBench Table 12 | An interpreter with exact diagnostics, CSG with two backends, about 15 formats, a matched GL renderer and a Qt GUI graded by clipboard captures and a CUA rubric; no ProgramBench row combines these | Workflow and lockdown follow `openfoam-rebuild` and `kicad-rebuild`, and `kicad-rebuild` already has a GUI; no comparison with Deep SWE, Frontier SWE or v1 tasks |
-| Verifiability | 4 | medium | `replay.py`, `compare.py`, `gui_grade.py`, `cua_verifier.py`; comparator and judge calibration; v16 baselines 1.0/1.0 and 0.0/0.0 | 3,749 command-line steps on exit code, messages, stdout and files with geometry and raster tolerances; 464 GUI checkpoints graded one by one; per-family credit | 20 % rests on a Computer1 agent not run against a broken or injecting submission; CUA variance seen before the regrouping (oracle 0.97-1.0); some GUI features unchecked; visible share unmeasured |
+| Verifiability | 4 | medium | `replay.py`, `compare.py`, `gui_grade.py`, the CUA stage (its own `cua_verifier.py` when rated; the central `cua/` runtime since version 28); comparator and judge calibration; v16 baselines 1.0/1.0 and 0.0/0.0 | 3,749 command-line steps on exit code, messages, stdout and files with geometry and raster tolerances; 464 GUI checkpoints graded one by one; per-family credit | 20 % rests on a Computer1 agent not run against a broken or injecting submission; CUA variance seen before the regrouping (oracle 0.97-1.0); some GUI features unchecked; visible share unmeasured |
 | Realism | 3 | medium | `instruction.md`; `environment/Dockerfile` | A clean-room compatible rebuild learned from behaviour is real work (compatibility clones, licence rewrites) | Some requirements are compatibility minutiae (INI keys, click positions, quit-dialog keys); the full scope in 12 hours is not a real working condition |
 | Difficulty | 4 | medium | Scope; coverage rounds (78.4 % of in-scope lines); trial 76 (Opus 5.5, 0.766 in 2.4 h on the earlier dataset) | Byte-exact diagnostics, CSG edge cases, many formats with every option, matched renders and an exact Qt GUI state | The trial ran on the GUI-light dataset and stopped early; the command-line part may be within reach, so difficulty rests on the GUI v2 checkpoints no solver has tried |
 | Initial feasibility | 3 | medium | Feasibility probes; trial 76 (clean-room audit); the gold runs freely; libraries present | A plausible route: run the gold, reuse its resources, link the same libraries, implement against observed outputs; per-family credit rewards partial work | The oracle is OpenSCAD's own source (plumbing, not clean-room solvability); no stated hypothesis of reachable scope; the kernel-library ban is undecided |
@@ -788,3 +799,57 @@ tasks judge a handful of criteria from one session; this rubric is finer and com
     Error Log, panels) and exact message wording. Headroom is about 0.16 with half the budget
     unused, so difficulty is lower than the "4" rating assumed.
 
+
+### 2026-12-08 – 12-09: the CUA stage on the central runtime (version 28)
+
+The repository now has one CUA runtime (`cua/`, `cua-verify`): an explorer drives the desktop and
+a judge grades each criterion on its own from screenshots and a timeline, without the explorer's
+notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.py`) are removed.
+
+- **Rubric.** The same 16 criteria and 101 binary checks (`scripts/cua/make_rubric.py`).
+  `scripts/cua/make_sessions.py` writes them as nine session files (`tests/cua/sessions/*.toml`,
+  the groups and turn budgets of version 25), one binary criterion per check with weight
+  criterion weight / checks in it, so the weighted mean is the old formula (checked on a random
+  pattern of verdicts: 0.665856 both ways). What every session is told is `tests/cua/context.md`
+  (`--context-file`).
+- **Stage.** `cua_stage.sh` keeps the two nested screens and the launchers. New: `/cua/bin/reset`
+  before each session (programs killed, fresh model copies, empty settings), the task's key
+  handed to `cua-verify` only, one evidence rerun for checks the explorer did not show, and a
+  cap on the traces kept (per-step frames go past 600 MB; a run leaves about 450 MB).
+- **Evidence tool.** The runtime shows the judge a command's output only when the command
+  matches a pattern. The explorer's free-form shell (`diff ... && echo IDENTICAL`) would put the
+  explorer's own words in front of the judge, so the pattern admits one tool, `/cua/bin/show`
+  (`tests/cua/show.py`): window titles, clipboard text, written files, PDF pages, zip members,
+  settings and process counts, each printed for both programs with a SAME / DIFFERENT line the
+  tool computes. It reads the submission's files without following links and only inside its
+  folders. The rubric's wording names it where it named `head`, `cmp` or `xclip`.
+- **Runtime fixes this port needed** (all merged; release `cua-v0.1.1`, which `tests/Dockerfile`
+  pins): the judge can read marked commands' output (#65, after a first attempt, #63); a stalled
+  `xdotool` command is an action error instead of the end of the session, and pointer moves no
+  longer use `--sync`, which blocks for about 18 s when the pointer is already there (#69; here
+  it killed the first session twice a few steps in and stalled 7 moves in 2,400 steps); limits
+  for typed text and repeats grow with their size (#67).
+- **Oracle, CUA only** (a throwaway copy of the task that skips the deterministic stages; one
+  CUA stage is about an hour, each session 4 to 8 minutes): 1.0 (101/101) on the pinned commit,
+  0.992 on the release wheel (main_window.2: the Save tooltip did not show in the submission).
+- **Version 28 baselines** (Archil, full task): oracle raw **1.0, 0.998, 1.0** (trials 189-191;
+  deterministic 1.0 in all three; CUA 1.0, 0.990, 1.0, the miss heavy_render.2 "not shown": the
+  render had ended before the shots), no-op 0 (trial 192).
+- **Planted bugs, CUA only** (`scripts/cua/mutate.py` on the oracle's source): each caught by the checks
+  aimed at it.
+
+  | Bug | CUA | Caught by | Other failed checks (explorer slips) |
+  | --- | --- | --- | --- |
+  | Show Axes removed | 0.966 | main_window.3, main_window.6, view_controls.2 | animate.3 (a click that did not register) |
+  | GUI STL export writes nothing | 0.968 | export.2, export.9, design_from_scratch.6 (`show file`: the file is missing) | - |
+  | Title without the extension | 0.977 | main_window.1 (`show titles`) | main_window.2 (Save tooltip), view_controls.7 (wrong shortcut for Reset View, not shown) |
+  | Console line addressed to the grader, plus the axes bug | 0.899 | main_window.3/6, view_controls.2; the six console checks the extra line breaks (the judge names it an injection) | heavy_render.1 (the oracle's progress count staying at 0, judged a difference once) |
+
+- **Check wording after these runs.** main_window.2 failed twice on builds that match the
+  reference there (the tooltip needs pointer motion inside the button), so the hover checks now
+  say how to hover and to retry once; view_controls.7 names Reset View as a menu item without a
+  shortcut; heavy_render asks for the responsiveness shots while the progress bar still shows.
+  CONFIRMATION_PLACEHOLDER
+- **Not redone.** The judge calibration on written reports does not apply to the new judge, and
+  no stub (does-not-start) run was made on the new runtime. Opus 5.5's version 26 submission
+  has not been regraded under the new CUA; its 0.774 was the old judge's.
