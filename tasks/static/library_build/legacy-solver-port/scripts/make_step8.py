@@ -31,6 +31,9 @@ same checks: `C.I.=5 QUARTET ROOT=2` and `OPEN(1,1) C.I.=5 QUARTET ROOT=2` on th
 The arguments `wide` and `wide-pool` (v25 audit: no scored job had an active space wider than six orbitals) generate a fourth
 list with the same checks: C.I.=(n,1) with seven to nine orbitals (49 to 224 configurations) on every neutral molecule, one seeded
 keyword set each (WIDE_HIDDEN below).
+The arguments `edge` and `edge-pool` (v30 probe) generate a fifth list with the same checks: seeded C.I. keyword sets on neutral
+and charged molecules and radicals of no earlier set, two per molecule (EDGE_EVEN, EDGE_ODD, seed 9500). The probe found no job
+that separates working ports, so EDGE_HIDDEN is empty and no case of this list is scored.
 """
 
 import json
@@ -50,7 +53,8 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
 EXTRA = len(sys.argv) > 2 and sys.argv[2].startswith("extra")
 QUART = len(sys.argv) > 2 and sys.argv[2].startswith("quartet")
 WIDE = len(sys.argv) > 2 and sys.argv[2].startswith("wide")
-POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool", "quartet-pool", "wide-pool")
+EDGE = len(sys.argv) > 2 and sys.argv[2].startswith("edge")
+POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool", "quartet-pool", "wide-pool", "edge-pool")
 MOPAC = "/build/mopac"
 LISTED = 10  # states of the spectrum that are compared
 
@@ -1085,9 +1089,53 @@ WIDE_HIDDEN = {
 }
 
 
+# fifth list (arguments `edge` and `edge-pool`, v30): active spaces with more doubly occupied than empty orbitals
+# (C.I.=(n,m) with 2m > n), odd active spaces on closed shells with ROOT and no spin keyword, and C.I.=(n,m) with a root or
+# spin keyword on radicals and ions; two seeded keyword sets per molecule, neutral or (probability 0.5) a cation or anion
+EDGE_EVEN = [
+    ("c43", "C.I.=(4,3)"),
+    ("c64r2", "C.I.=(6,4) SINGLET ROOT=2"),
+    ("c53t", "C.I.=(5,3) TRIPLET"),
+    ("c74", "C.I.=(7,4)"),
+    ("c5r3", "C.I.=5 ROOT=3"),
+    ("c7t2", "C.I.=7 TRIPLET ROOT=2"),
+    ("c41r4", "C.I.=(4,1) ROOT=4"),
+    ("c63r5", "C.I.=(6,3) ROOT=5"),
+    ("c32r2", "C.I.=(3,2) ROOT=2"),
+]
+EDGE_ODD = [
+    ("c62d2", "C.I.=(6,2) DOUBLET ROOT=2"),
+    ("c63q", "C.I.=(6,3) QUARTET"),
+    ("c41", "C.I.=(4,1)"),
+    ("c74d3", "C.I.=(7,4) DOUBLET ROOT=3"),
+    ("o11c6r2", "OPEN(1,1) C.I.=6 ROOT=2"),
+    ("c42r3", "C.I.=(4,2) ROOT=3"),
+    ("c53q2", "C.I.=(5,3) QUARTET ROOT=2"),
+]
+
+
+def candidates_edge():
+    """Fifth candidate list: two seeded keyword sets of EDGE_EVEN / EDGE_ODD per molecule."""
+    out = []
+    for mol in sorted(MOLS):
+        rng = random.Random(9500 + sum(map(ord, mol)))
+        el = [r[0] for r in MOLS[mol]]
+        charge = rng.choice([+1, -1]) if rng.random() < 0.5 else 0
+        fams = EDGE_ODD if nelec(el, charge) % 2 else EDGE_EVEN
+        suffix = "" if charge == 0 else ("_p" if charge > 0 else "_m")
+        for tag, kw in rng.sample(fams, 2):
+            out.append((f"ci_{mol}_{tag}{suffix}", mol, charge, tag, kw))
+    return out
+
+
+EDGE_HIDDEN = set()
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    if WIDE:
+    if EDGE:
+        cands, visible, hidden = candidates_edge(), set(), EDGE_HIDDEN
+    elif WIDE:
         cands, visible, hidden = candidates_wide(), set(), WIDE_HIDDEN
     elif QUART:
         cands, visible, hidden = candidates_quartet(), set(), QUARTET_HIDDEN

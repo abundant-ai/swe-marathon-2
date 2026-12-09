@@ -124,6 +124,87 @@ LINEAR_A0 = {
         ("H", 1.09, 109.5, -120.0, 3, 2, 4),
     ],
 }
+
+# third pass (PROBE_ODD=1, v29): Z-matrices that are legal but not in the usual form: a bond angle above 180 degrees or below
+# zero (the atom is placed as with the angle of the other sign or 360 minus it and the dihedral turned by 180 degrees), and
+# atoms 2 and 3 written without reference atoms (the original supplies its default connectivity)
+ODD = {
+    "methanol_wide": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("O", 1.43, 0, 0, 1, 0, 0),
+        ("H", 0.96, 108.0, 0, 2, 1, 0),
+        ("H", 1.10, 250.5, -120.0, 1, 2, 3),
+        ("H", 1.10, 109.5, 180.0, 1, 2, 3),
+        ("H", 1.10, 109.5, -60.0, 1, 2, 3),
+    ],
+    "methanol_neg": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("O", 1.43, 0, 0, 1, 0, 0),
+        ("H", 0.96, 108.0, 0, 2, 1, 0),
+        ("H", 1.10, -109.5, -120.0, 1, 2, 3),
+        ("H", 1.10, 109.5, 180.0, 1, 2, 3),
+        ("H", 1.10, 109.5, -60.0, 1, 2, 3),
+    ],
+    "ethanol_wide": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("C", 1.52, 0, 0, 1, 0, 0),
+        ("O", 1.43, 109.5, 0, 2, 1, 0),
+        ("H", 0.96, 108.5, 180.0, 3, 2, 1),
+        ("H", 1.10, 250.5, -120.0, 1, 2, 3),
+        ("H", 1.10, 110.5, 180.0, 1, 2, 3),
+        ("H", 1.10, 110.5, -60.0, 1, 2, 3),
+        ("H", 1.10, 109.5, 120.0, 2, 1, 3),
+        ("H", 1.10, -109.5, 60.0, 2, 1, 3),
+    ],
+    "acetaldehyde_wide3": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("C", 1.50, 0, 0, 1, 0, 0),
+        ("O", 1.21, 236.0, 0, 2, 1, 0),
+        ("H", 1.11, 115.0, 180.0, 2, 1, 3),
+        ("H", 1.09, 110.0, 0.0, 1, 2, 3),
+        ("H", 1.09, 110.0, 120.0, 1, 2, 3),
+        ("H", 1.09, 110.0, -120.0, 1, 2, 3),
+    ],
+    "fluoroethane_neg3": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("C", 1.52, 0, 0, 1, 0, 0),
+        ("F", 1.38, -109.5, 0, 2, 1, 0),
+        ("H", 1.09, 110.0, 120.0, 2, 1, 3),
+        ("H", 1.09, 110.0, -120.0, 2, 1, 3),
+        ("H", 1.09, 110.0, 180.0, 1, 2, 3),
+        ("H", 1.09, 250.0, -120.0, 1, 2, 3),
+        ("H", 1.09, 110.0, -60.0, 1, 2, 3),
+    ],
+    "formic_acid_neg3": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("O", 1.20, 0, 0, 1, 0, 0),
+        ("O", 1.34, -124.0, 0, 1, 2, 0),
+        ("H", 0.97, 106.0, 0.0, 3, 1, 2),
+        ("H", 1.10, 125.0, 180.0, 1, 2, 3),
+    ],
+    "propene_wide": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("C", 1.34, 0, 0, 1, 0, 0),
+        ("C", 1.50, 235.5, 0, 2, 1, 0),
+        ("H", 1.09, 121.0, 0.0, 1, 2, 3),
+        ("H", 1.09, 121.0, 180.0, 1, 2, 3),
+        ("H", 1.09, 118.0, 180.0, 2, 1, 3),
+        ("H", 1.10, -110.5, 120.0, 3, 2, 1),
+        ("H", 1.10, 110.5, 120.0, 3, 2, 7),
+        ("H", 1.10, 110.5, -120.0, 3, 2, 7),
+    ],
+    "dimethyl_ether_turns": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("O", 1.42, 0, 0, 1, 0, 0),
+        ("C", 1.42, -111.7, 0, 2, 1, 0),
+        ("H", 1.10, 109.5, 180.0, 1, 2, 3),
+        ("H", 1.10, 469.5, 60.0, 1, 2, 3),
+        ("H", 1.10, 109.5, -60.0, 1, 2, 3),
+        ("H", 1.10, 109.5, 180.0, 3, 2, 1),
+        ("H", 1.10, -250.5, 60.0, 3, 2, 1),
+        ("H", 1.10, 109.5, -60.0, 3, 2, 1),
+    ],
+}
 ROTORS = [
     "toluene",
     "chloroethane",
@@ -207,11 +288,14 @@ def keep(key, kw, els, body, is_opt):
 
 if os.environ.get("PROBE_A0"):
     LINEAR, ROTORS = LINEAR_A0, []
+if os.environ.get("PROBE_ODD"):
+    LINEAR, ROTORS = ODD, []
 
 for name, rows in LINEAR.items():
     els = [r[0] for r in rows]
-    keep(f"zmat_linear_{name}", SP, els, lines_of(rows), False)
-    keep(f"zmat_linear_{name}_opt", OPT, els, lines_of(rows), True)
+    pre = "zmat_odd_" if os.environ.get("PROBE_ODD") else "zmat_linear_"
+    keep(f"{pre}{name}", SP, els, lines_of(rows), False)
+    keep(f"{pre}{name}_opt", OPT, els, lines_of(rows), True)
 
 for name in ROTORS:
     mp = f"{REF}/hidden/{name}/{name}.mop"

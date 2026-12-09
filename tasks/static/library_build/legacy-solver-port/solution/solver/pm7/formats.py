@@ -1,5 +1,6 @@
 """Input formats: Z-matrix (dummy atoms, fixed flags) and PDB (GEO_DAT), plus internal-coordinate output."""
 
+import math
 import os
 import re
 
@@ -76,10 +77,25 @@ def _collinear(p, q, r):
     )
 
 
+def _geout_row(ang, dih):
+    """The original's printout (geout.F90) of the angle and dihedral of atom 4 on: the angle is brought into 0 to 180
+    degrees, the dihedral turned by 180 degrees when the angle is reflected, and the dihedral brought into -180 to 180."""
+    w = ang - math.trunc(ang / 360.0) * 360.0
+    if w < -1.0e-6:
+        w += 360.0
+    if w > 180.000001:
+        dih += 180.0
+        w = 360.0 - w
+    s = math.copysign(0.5 - 1.0e-9, dih)
+    dih = dih - math.trunc(dih / 360.0 + s - 1.0e-9) * 360.0
+    return w, dih
+
+
 def cart_to_zmat(x, refs, vals=None):
-    """Internal coordinates of the Cartesian geometry x. A dihedral that the geometry does not determine (the atom or its
-    third reference on the line of the other two) is the one of the Z-matrix itself (vals), as the original prints its
-    own internal coordinates."""
+    """Internal coordinates of the Cartesian geometry x, as the original prints them (geout.F90). Two values come from the
+    Z-matrix itself (vals) rather than from the geometry: the angle of atom 3, which the original prints as it stores it
+    (no reduction to 0 to 180 degrees, so 236 stays 236 and -124 stays -124), and a dihedral that the geometry does not
+    determine (the atom or its third reference on the line of the other two), reduced as the original's printout does."""
     out = []
     for i, (a, b, c) in enumerate(refs):
         r = ang = dih = 0.0
@@ -87,11 +103,13 @@ def cart_to_zmat(x, refs, vals=None):
             r = float(np.linalg.norm(x[i] - x[a]))
         if b is not None:
             ang = _angle(x[i], x[a], x[b])
+            if vals is not None and c is None:
+                ang = float(vals[i][1])
         if c is not None:
             if vals is not None and (
                 _collinear(x[i], x[a], x[b]) or _collinear(x[a], x[b], x[c])
             ):
-                dih = float(vals[i][2])
+                dih = _geout_row(float(vals[i][1]), float(vals[i][2]))[1]
             else:
                 dih = _dihedral(x[i], x[a], x[b], x[c])
         out.append([r, ang, dih])

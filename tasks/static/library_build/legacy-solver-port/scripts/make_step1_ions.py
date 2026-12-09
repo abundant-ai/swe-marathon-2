@@ -415,6 +415,56 @@ CANDS = {
 }
 
 
+# second list (argument `ctriplet`, v29 audit: no area-1 optimization was a charged UHF triplet): even-electron ions in their
+# triplet state, mostly ions of the radicals above; output goes to /out/pool like the first list
+CTRIPLET = {
+    "nitrenium_triplet": ([("N",), ("H", 0, 1.03), ("H", 0, 1.03, 1, 140.0)], +1, "TRIPLET"),
+    "phosphenium_triplet": ([("P",), ("H", 0, 1.42), ("H", 0, 1.42, 1, 120.0)], +1, "TRIPLET"),
+    "methylnitrenium_triplet": (
+        [
+            ("N",),
+            ("C", 0, 1.35),
+            ("H", 0, 1.03, 1, 130.0),
+            ("H", 1, 1.09, 0, 110.0, 2, 180.0),
+            ("H", 1, 1.09, 0, 110.0, 2, 60.0),
+            ("H", 1, 1.09, 0, 110.0, 2, -60.0),
+        ],
+        +1,
+        "TRIPLET",
+    ),
+    "phenylnitrenium_triplet": (
+        ring_with([("N", 0, 1.35, 1, 120.0, 2, 180.0), ("H", 6, 1.03, 0, 120.0, 1, 0.0)]),
+        +1,
+        "TRIPLET",
+    ),
+    "benzyl_cation_triplet": (
+        ring_with([("C", 0, 1.40, 1, 120.0, 2, 180.0), ("H", 6, 1.08, 0, 120.0, 1, 0.0), ("H", 6, 1.08, 0, 120.0, 1, 180.0)]),
+        +1,
+        "TRIPLET",
+    ),
+    "benzyl_anion_triplet": (
+        ring_with([("C", 0, 1.40, 1, 120.0, 2, 180.0), ("H", 6, 1.08, 0, 120.0, 1, 0.0), ("H", 6, 1.08, 0, 120.0, 1, 180.0)]),
+        -1,
+        "TRIPLET",
+    ),
+    "phenoxenium_triplet": (ring_with([("O", 0, 1.28, 1, 120.0, 2, 180.0)]), +1, "TRIPLET"),
+    "methyl_cation_triplet": (M["methyl_radical"], +1, "TRIPLET"),
+    "methyl_anion_triplet": (M["methyl_radical"], -1, "TRIPLET"),
+    "allyl_cation_triplet": (M["allyl_radical"], +1, "TRIPLET"),
+    "allyl_anion_triplet": (M["allyl_radical"], -1, "TRIPLET"),
+    "vinyl_cation_triplet": (M["vinyl_radical"], +1, "TRIPLET"),
+    "ethyl_cation_triplet": (M["ethyl_radical"], +1, "TRIPLET"),
+    "hydroxymethyl_anion_triplet": (M["hydroxymethyl_radical"], -1, "TRIPLET"),
+    "methylthiyl_cation_triplet": (M["methylthiyl_radical"], +1, "TRIPLET"),
+    "methoxy_cation_triplet": (M["methoxy"], +1, "TRIPLET"),
+    "nitrogen_dioxide_anion_triplet": (M["nitrogen_dioxide"], -1, "TRIPLET"),
+    "formyl_cation_triplet": (M["formyl_radical"], +1, "TRIPLET"),
+    "hydroperoxyl_cation_triplet": (M["hydroperoxyl"], +1, "TRIPLET"),
+    "ethanethiyl_cation_triplet": (M["ethanethiol_radical"], +1, "TRIPLET"),
+}
+CANDS.update(CTRIPLET)
+
+
 def keywords(charge, spin, pre=False):
     parts = ["PM7"]
     if charge:
@@ -588,8 +638,11 @@ def process(name):
 
 
 def main():
-    names = sorted(CANDS) if MODE == "pool" else MODE.split(",")
-    group = "pool" if MODE == "pool" else "hidden"
+    if MODE == "ctriplet":
+        names, group = sorted(CTRIPLET), "pool"
+    else:
+        names = sorted(CANDS) if MODE == "pool" else MODE.split(",")
+        group = "pool" if MODE == "pool" else "hidden"
     os.makedirs(OUT, exist_ok=True)
     with ThreadPoolExecutor(4) as ex:
         results = list(ex.map(process, names))
@@ -611,7 +664,7 @@ def main():
         logs.append(log)
     json.dump(
         {"kept": kept, "cases": logs},
-        open(f"{OUT}/generation_log_{group}.json", "w"),
+        open(f"{OUT}/generation_log_{MODE if MODE == 'ctriplet' else group}.json", "w"),
         indent=1,
     )
     print("kept", kept, "of", len(names))

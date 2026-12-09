@@ -3,7 +3,28 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 29 (v28 audit fixes)
+## Update 2026-12-09 (latest): version 30 (trial 197 results, harder hidden cases)
+
+The approved Opus trial on version 26 (trial 197, 3.61 h, $206.83) scored reward 0.4: areas 3, 4, 8 and 9 passed fully
+(area means: 1: 0.91, 2: 0.29, 5: 0.79, 6: 0.72, 7: 0.97, 10: 0.87). Version 30 adds hidden cases probed against the trial-197
+and trial-169 solvers (the reference solver passes all of them):
+
+* Area 1 (+9): charged UHF triplet geometry optimizations (`make_step1_ions.py ctriplet`; nitrenium, phosphenium,
+  methylnitrenium, phenylnitrenium, benzyl anion, methyl anion, HOO+, CH3S+, NO2-). This follows the v29 audit finding that no
+  optimization was a charged triplet.
+* Area 4 (+15): Z-matrix inputs whose bond angles lie outside 0 to 180 degrees (250, -110, 469.5 and -250.5;
+  `make_zmat_probe.py` with `PROBE_ODD=1`). The original folds such an angle when it prints the final Z-matrix (geout: angle
+  above 180 becomes 360 minus the angle, and the dihedral moves by 180 degrees). The brief now says that such angles are valid
+  input. The reference `cart_to_zmat` follows the same rule; propene_wide_opt is dropped (the reference finds another methyl
+  conformation). Trial 197 fails several of these, so it no longer passes area 4.
+* Area 3 (+2): strained bacteriorhodopsin copies (`make_protein_strained.py`, seeded Gaussian noise of 0.04 and 0.06 Angstrom
+  on bR_1c3w and bR_1ap9; references from the original, checked on a rotated copy). The reference solver takes 63 s and 139 s;
+  trial 197's SCF does not converge on bR_1ap9_s06 within 219 cycles (its heat keeps oscillating, far from the reference).
+* Area 8: an edge probe of 87 C.I. jobs (`make_step8.py edge`) found no case that the trial solvers fail; none is added.
+
+Hidden cases: 63, 51, 9, 116, 57, 58, 63, 57, 10 and 61 (545).
+
+## Update 2026-12-09: version 29 (v28 audit fixes)
 
 Version 28 (513 hidden) passed nop 0 / oracle 1.0 (513/513). Its audit:
 
