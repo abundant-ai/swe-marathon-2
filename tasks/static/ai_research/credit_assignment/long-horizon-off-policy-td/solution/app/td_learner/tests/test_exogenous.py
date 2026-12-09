@@ -72,3 +72,18 @@ def test_constant_episode_rates_make_no_rate_link():
     linked = np.ones(2, dtype=bool)
     kept = detector._episode_links(label, linked, np.array([0]))
     assert kept.tolist() == [0]
+
+
+def test_rate_links_do_not_depend_on_the_scale_of_the_features():
+    """Small but real rate variation links components whatever the feature values' scale."""
+    rng = np.random.default_rng(5)
+    shared = rng.uniform(0.2, 0.8, size=400)  # a choice made at the start sets both rates
+    for factor in (1.0, 1e-12):
+        detector = Detector(2, 1, 2)
+        for rate in shared:
+            detector.episode_index.append(np.arange(2))
+            detector.episode_rate.append(factor * np.array([rate, 1.0 - rate]))
+        label = np.array([0, 1])
+        linked = np.ones(2, dtype=bool)
+        kept = detector._episode_links(label, linked, np.array([0]))
+        assert kept.tolist() == [0, 1]

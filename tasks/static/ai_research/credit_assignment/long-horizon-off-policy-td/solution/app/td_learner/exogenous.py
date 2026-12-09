@@ -235,10 +235,12 @@ class Detector:
         position = np.searchsorted(components, label[member])
         select = sparse.csr_matrix((np.ones(member.size), (member, position)), shape=(self.dim, components.size))
         own = np.asarray((rates @ select).todense())  # (episodes, components)
-        scale = np.maximum(1.0, np.abs(own).max(axis=0))
+        scale = np.abs(own).max(axis=0)
         own -= own.mean(axis=0)
         # a rate that is constant in exact arithmetic (a component on at every step, say) leaves only
-        # rounding noise here, whose z is meaningless; such a component has no rate link
+        # rounding noise here, whose z is meaningless; such a component has no rate link. The test is
+        # relative to the component's largest rate, so it does not change when every feature value is
+        # multiplied by the same positive number.
         own[:, np.abs(own).max(axis=0) <= RATE_TOLERANCE * scale] = 0.0
         total = own.T @ own
         variance = (own**2).T @ (own**2)

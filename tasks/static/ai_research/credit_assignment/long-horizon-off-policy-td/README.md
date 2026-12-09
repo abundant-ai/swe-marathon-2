@@ -2892,3 +2892,34 @@ at 06:51 UTC created Oddish task version 18 with these trials:
 | 139, 144 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
 
 Results, with agent, checking and total time, will be added as the trials finish.
+
+### 2026-12-09 — version 18 oracle and empty-submission results; the constant-rate rule made scale-free
+
+The rerun built cleanly. Results so far:
+
+| Trial | Result | Reward | Agent | Checking | Total |
+| --- | --- | --- | --- | --- | --- |
+| 141 (nop) | passed (scores 0) | 0 | | | 12.4 min |
+| 140 (oracle) | not passed, theory incomplete | 0.705 | 0.8 min | 51.0 min | 57.1 min |
+
+The oracle's other components match the local grade: stability 16/16, tabular 0.579, accuracy
+0.684, control 0.960, report 0.75, Lean 3 of 3. Theory scored 0.40: both judges rated tabular
+convergence and control complete, and linear convergence and credit assignment wrong, for the same
+reason. The rule that treats an episode rate as constant compared its spread with 10⁻⁹ times
+max(1, largest rate). Multiplying every feature value by a small enough number therefore made
+every component look constant, while the population drop set D* of Proposition 4 kept its rate
+links. So Proposition 4's claim D_n = D*, and the default-learner results built on it, were false
+as stated.
+
+Fix for version 19:
+- The code compares the spread with 10⁻⁹ times the component's largest absolute rate, so the rule
+  does not depend on the scale of the features. A new unit test with features scaled by 10⁻¹²
+  fails under the old rule and passes under the new one.
+- Proposition 4 defines D* with the same rule: only components whose relative spread exceeds 10⁻⁹
+  can be rate-linked. Condition (a) adds that no relative spread equals 10⁻⁹ exactly, and the proof
+  shows that the empirical test settles on the population one.
+- On the five public chain cases, the old and new rules made the same decision for every component
+  at every update, for all three held-out seeds (15 runs), so the recorded curves stand.
+
+An independent review of the revised proposition is running. GPT-6.2 Sol (142) and DeepSeek v4.1
+Flash (143) started at 07:50 UTC on the version 18 bundle, whose task files are unchanged.
