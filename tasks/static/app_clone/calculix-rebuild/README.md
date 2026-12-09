@@ -916,9 +916,24 @@ reproduce on arm64 with or without the changes (`m_missing_data_multistage_radia
 cgx cases differed gold against gold under full load and passed when rerun alone, again with
 either grader. The CUA disk rule was run in the stage with a stand-in for `cua-verify`: 1.5 GiB
 after two starts is allowed, 1.5 GiB after one voids the stage. On Oddish: oracle **1.0** (raw 1.0,
-computer-use stage 22/22, verifier 79 min), do-nothing **0.0**. QA: **1 must-fix, 11 should-fix**,
-none about the six fixes' correctness; the must-fix (the scripted GUI sessions' `HOME`) is older
-than this version.
+computer-use stage 22/22, verifier 79 min), do-nothing **0.0**. QA: **1 must-fix, 11 should-fix**.
+
+| v36 finding | Outcome |
+|---|---|
+| must-fix: scripted GUI sessions ran cgx with `HOME` set to its work folder, whose every new entry is compared with the gold's | fixed: `HOME` is a new folder beside the work folder (`new_home`), not graded; the user menu's `.cgx` is staged there. The gold's cgx writes Mesa's shader cache into `HOME` (`.cache/mesa_shader_cache_db/...`), so the old file list required those entries of every submission in all 31 sessions |
+| CUA `run-submission-ccx` has no 120 s stop | fixed: the broker stops the run and returns 124 (a hanging stand-in: 124 after 121 s, nothing left running) |
+| A timeout of the GUI runner (30 min) counts against the candidate | fixed: the session is rerun alone, then a grader error |
+| CUA: the per-start allowance is pooled over a session's starts | declined: cgx and ccx run at the same time in a session, so files cannot be attributed to one start; the pooled limit never fails a submission that keeps the instruction's limit |
+| GUI: entries named `hcpy_0*` are left out of the file list | declined: they are the gold's own temporary hardcopy files, whose presence depends on timing |
+| The reward ramp's zero at raw 0.9 is not in the instruction; a missing `PROGRESS.md` (5 % of the raw score) halves a perfect reward | declined: the repository's reward design (PR #23), the same for every rebuild task |
+| Unmeasured CUA criteria leave the score (up to 15 % of the weight) | declined: decided in the port; a criterion the explorer could not measure is not evidence against the submission |
+| `.frd` node coordinates share the results' tolerance; a form feed in place of a line break is read as one | declined: the tolerance is upstream's 0.1 % for every number, and a writer does not produce a form feed by accident |
+| Progress judge's generation settings are not recorded | declined: the model id, prompt and schema hashes are saved; the settings are the SDK's defaults |
+| `[metadata.task_rating]` in `task.toml` | declined, as for v35 |
+
+**v37** (2026-12-09, the three v36 fixes). Checked locally with the gold as the candidate: 31 of 31
+scripted GUI sessions pass; `gui_user_menu`'s menu screenshots are byte-identical to the old
+harness's. Oracle and do-nothing: pending.
 
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
@@ -1123,4 +1138,5 @@ release `cua-v0.1.1`, has an oracle of 1.0 and a do-nothing score of 0.0.
 
 PRs #64 and #68 are merged: `main` is v35. Its QA audit has no must-fix finding and ten
 should-fix; six are fixed in v36 and four declined, each with its reason in the table under
-"Oddish trials and QA".
+"Oddish trials and QA". v36's audit found one must-fix that predates it (the scripted GUI
+sessions' `HOME`); v37 fixes it and two of that audit's should-fix items.

@@ -41,6 +41,7 @@ XEPHYR_SOCKET = "/tmp/.X11-unix/X2"
 XEPHYR_TITLE = "SUBMISSION display"
 XEPHYR_START_SEC = 20
 WINDOW_SEARCH_SEC = 15
+RUN_LIMIT_SEC = 120   # one ccx run (instruction)
 
 # The submission's environment: nothing of the grader's (no credentials). Unchanged from the
 # launchers this broker replaces.
@@ -175,8 +176,19 @@ class Broker:
             os.close(fd)
         proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
                                 env={"PATH": "/usr/bin:/bin"})
-        # Wait for the program; if the caller goes away first, its program goes with it.
+        # Wait for the program; if the caller goes away first, its program goes with it. A ccx run
+        # is stopped after the instruction's 120 s, as in the batch cases (exit 124); cgx is
+        # interactive and stays until the session ends.
+        deadline = time.monotonic() + RUN_LIMIT_SEC if op == "run-submission-ccx" else None
         while proc.poll() is None:
+            if deadline is not None and time.monotonic() > deadline:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+                os.write(ferr, f"ccx stopped after {RUN_LIMIT_SEC} s\n".encode())
+                return 124
             r, _, _ = select.select([conn], [], [], 0.5)
             if r:
                 try:

@@ -20,7 +20,8 @@ following links. A screenshot the harness fails to take, an X server that does n
 image tool that times out on well-formed images is the grader's failure: the session runs again,
 and if it happens again the grader stops (exit 2).
 
-Each session runs in a fixed folder /tmp/gui-work/<name> (cgx writes input paths into some files).
+Each session runs in a fixed folder /tmp/gui-work/<name> (cgx writes input paths into some files),
+with HOME a new folder beside it (/tmp/gui-work/<name>.home) that is not graded.
 A session passes when cgx creates or changes exactly what the gold's does in its work folder, at
 any depth (and no more than 1 GiB of files), the candidate's session ends normally (its window opens, and cgx exits
 within QUIT_WAIT s of `quit` with the gold's exit status), its terminal log matches (compare.py
@@ -103,7 +104,8 @@ def free_display(display: str):
 def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
     """Run one session (harness as root; cgx as uid if given). Returns its result folder."""
     free_display(display)
-    shutil.rmtree(Path("/tmp/gui-work") / name, ignore_errors=True)
+    for d in (name, name + ".home"):   # the session's work folder and cgx's HOME
+        shutil.rmtree(Path("/tmp/gui-work") / d, ignore_errors=True)
     shutil.rmtree(out / name, ignore_errors=True)
     script = H / "gui_sessions.py" if kind == "base" else H / "features/gui/sessions_extra.py"
     cwd = H if kind == "base" else H / "features/gui"
@@ -118,7 +120,7 @@ def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
     try:
         log, _ = p.communicate(timeout=1800)
     except subprocess.TimeoutExpired:
-        log = b"runner timed out"
+        log = b"runner timed out"   # the harness's own limit: see infra() in main
     finally:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -128,7 +130,8 @@ def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
     if uid is not None:  # anything cgx left running as this session's user (no other session has it)
         subprocess.run(["pkill", "-KILL", "-u", str(uid)], capture_output=True)
     (out / f"{name}.runner.log").write_bytes((log or b"")[-20000:])
-    shutil.rmtree(Path("/tmp/gui-work") / name, ignore_errors=True)
+    for d in (name, name + ".home"):   # the session's work folder and cgx's HOME
+        shutil.rmtree(Path("/tmp/gui-work") / d, ignore_errors=True)
     return out / name / "r1"
 
 
@@ -344,12 +347,14 @@ def grade(a):
     # the grader's failure, not the candidate's: run it again alone, and stop with a grader error
     # if that happens again
     def infra(n):
-        return (b"did not start" in (read(cand_dir / f"{n}.runner.log") or b"")
+        log = read(cand_dir / f"{n}.runner.log") or b""
+        return (b"did not start" in log or log.strip() == b"runner timed out"
                 or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
     for k, n in [it for it in items if infra(it[1])]:
         cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
         if infra(n):
-            raise GraderError(f"session {n}: the X server did not start or a screenshot could not be taken")
+            raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
+                              "or the session's runner timed out")
     # nothing of the candidate's may run while its images are inspected under its user
     subprocess.run(["pkill", "-KILL", "-u", ",".join(map(str, uids))], capture_output=True)
     global IMAGE_UID
