@@ -79,6 +79,12 @@ typed values, mouse) and compare.
 
 - The submission's display can redraw late. Before comparing a state, move the mouse over its
   graphics area or wait a second, then look again.
+- Drag in a graphics area (rotate with the left button, pan with the right) only with
+  `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` (BUTTON 1 left, 2 middle, 3 right), once for each program,
+  with the same movement from the same place in each graphics area. It drags slowly; a faster
+  drag, from the `computer` tool or a chain of `xdotool` commands, loses part of its movement,
+  and not the same part in the two programs. If a drag did not act in one program, stop both and
+  start the criterion again: a second drag in one of them leaves the two views different.
 - To put a value in a field: click the field, press Ctrl+A, type the value, and check that the
   field shows only that value before pressing Enter or a button. A double or triple click does not
   always select the old text on the submission's display.

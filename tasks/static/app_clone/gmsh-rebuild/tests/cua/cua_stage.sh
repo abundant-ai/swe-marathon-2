@@ -85,6 +85,28 @@ pkill -KILL -f '^/opt/gold/bin/gmsh( |$)' 2>/dev/null
 pkill -KILL -f '^xterm .*-T REFERENCE terminal ' 2>/dev/null
 sleep 1; echo "stopped"
 X
+# One drag, done the same way in either program: press, a pause, the movement in ten steps, a
+# pause, release (about two seconds). A fast drag loses part of its movement, and not the same
+# part in the two programs (the reference sits under the window manager, the submission on its
+# nested display), which would show as a difference between them.
+cat > /cua/bin/drag <<'X'
+#!/bin/sh
+[ $# -ge 4 ] || { echo "usage: /cua/bin/drag X1 Y1 X2 Y2 [BUTTON]   (BUTTON: 1 left, 2 middle, 3 right)" >&2; exit 2; }
+for v in "$1" "$2" "$3" "$4" "${5:-1}"; do
+  case $v in ''|*[!0-9]*) echo "drag: whole pixel coordinates and a button number, got '$v'" >&2; exit 2;; esac
+done
+export DISPLAY="${DISPLAY:-:1}"
+b=${5:-1}; n=10
+xdotool mousemove "$1" "$2"; sleep 0.4
+xdotool mousedown "$b"; sleep 0.3
+i=1
+while [ $i -le $n ]; do
+  xdotool mousemove $(( $1 + ($3 - $1) * i / n )) $(( $2 + ($4 - $2) * i / n )); sleep 0.08
+  i=$((i + 1))
+done
+sleep 0.3; xdotool mouseup "$b"; sleep 0.3
+echo "dragged button $b from $1,$2 to $3,$4"
+X
 # Clean state for a session (run before each one, and before a retry): both programs stopped, the
 # working folders back to this trial's models and both homes empty, so nothing a session wrote or
 # saved (files, Gmsh's own option files) reaches the next. Entries the submission's user left in
