@@ -14,12 +14,14 @@
   files, and the standard output and error of each ccx run) matches by compare.py, and the
   candidate writes nothing the gold does not write, at any depth of the work folder: no other file
   or folder, and no staged input rewritten (status, convergence and solver logs, restart and .eig
-  files excepted). No program run may write more than 1 GiB of files.
+  files excepted; restart and .eig files the gold writes must be written, non-empty). No program
+  run may write more than 1 GiB of files.
 - A file one run hands to the next (restart, eigenmode, view-factor and sensitivity files) must be
   written, non-empty; the next run then starts in a folder holding only its own inputs and the
   handed-over files (the earlier run's other files are put back after it).
 - With --fresh-seed, it also generates new decks (gen_cases.py with that seed), runs the gold on
-  them twice and grades the outputs whose two gold runs agree: family "fresh". Rows marked "live"
+  them twice and grades the outputs whose two gold runs agree: family "fresh" (a grader error when
+  fewer than half of a procedure's decks can be graded). Rows marked "live"
   in graded.jsonl are graded the same way, but must be reproducible and grade every "require"d
   output (else a grader error).
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
@@ -283,6 +285,9 @@ NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
 # Files a candidate may write although the gold does not (instruction: optional logs and the
 # private binary restart and eigenmode files).
 OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES + (".rout", ".rin", ".eig")
+# Of those, the files the instruction requires all the same, in the candidate's own format: written
+# and not empty whenever the gold writes them (their content is never compared).
+REQUIRED_PRIVATE = (".rout", ".eig")
 
 
 def gradable(name: str) -> bool:
@@ -307,6 +312,12 @@ def markers(files: dict):
     return None
 
 
+def stalled(files: dict):
+    """The first program run of a case that hit the time limit or could not be started, if one
+    (an earlier run's exit code is kept as "rc@<k>"; the last run's is returned by run_case)."""
+    return next((n for n in sorted(files) if n.startswith("rc@") and files[n] in (b"124", b"127")), None)
+
+
 def grade_case(case, a, lock):
     """-> result dict; None for a fresh case the gold does not reproduce (not graded); a result with
     "gold_error" when the live gold run disagrees with the recording (a grader failure)."""
@@ -329,8 +340,10 @@ def _grade_case(case, a, uid):
     graded = case.get("graded")
     if graded is None:  # fresh and live decks: the gold run twice decides what is graded
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
-        if rg2 != rg or rg in (124,) or rg < 0 or markers(fg2):
-            return gold_error(f"gold exits {rg} then {rg2}") if fixed else None
+        if rg2 != rg or rg in (124,) or rg < 0 or markers(fg2) or stalled(fg) or stalled(fg2):
+            return gold_error(f"gold exits {rg} then {rg2}"
+                              + (f", {stalled(fg) or stalled(fg2)} is a timeout" if stalled(fg) or stalled(fg2) else "")) \
+                if fixed else None
         graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and (b.strip() or is_stream(n))
                   and (b"\0" not in b[:65536] or gradable_binary(n, b))
                   and compare(n, b, fg2[n], output_kind(n, case))[0]]
@@ -342,12 +355,15 @@ def _grade_case(case, a, uid):
     else:  # recorded case: the live gold must reproduce the recording, or the grader is broken
         graded = [n for n in graded if gradable(n)]
         missing = [n for n in graded if n not in fg]
-        if rg != case.get("rc", rg) or missing:
-            # a slow machine or a stall: run the gold once more with five times the time limit
+        if rg != case.get("rc", rg) or missing or stalled(fg):
+            # a slow machine or a stall (at any step: recorded cases take the gold under 20 s): run the
+            # gold once more with five times the time limit
             rg, fg = run_case(case, a.bundle, a.gold_bin, None, a.timeout * 5, a.workroot)
             missing = [n for n in graded if n not in fg]
         if markers(fg):
             return gold_error(f"the gold: {markers(fg)}")
+        if stalled(fg):
+            return gold_error(f"the gold's {stalled(fg)} is a timeout or a failed start")
         if rg != case.get("rc", rg) or missing:
             return gold_error(f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}")
         # an output the gold leaves empty (a file opened and never written) is not graded
@@ -362,9 +378,14 @@ def _grade_case(case, a, uid):
         res.update({"pass": False, "detail": f"exit code {rc}, gold {rg}"})
         return res
     # every file the gold writes must be written (also those not compared: unstable values)
-    absent = sorted(n for n in fg if not is_stream(n) and not optional(n) and n not in fc)
+    absent = sorted(n for n in fg if not is_stream(n) and n not in fc
+                    and (not optional(n) or n.endswith(REQUIRED_PRIVATE)))
     if absent:
         res.update({"pass": False, "detail": f"{absent[0]} not written"})
+        return res
+    hollow = sorted(n for n in fg if n.endswith(REQUIRED_PRIVATE) and fg[n] and not fc[n])
+    if hollow:
+        res.update({"pass": False, "detail": f"{hollow[0]} is empty"})
         return res
     for name in graded:
         if name not in fc:
@@ -390,6 +411,9 @@ def fresh_cases(seed, outdir: Path):
                    check=True, stdout=subprocess.DEVNULL)
     rows = [json.loads(l) for l in (d / "cases.jsonl").read_text().splitlines()]
     return [dict(r, family="fresh", set="") for r in rows], d
+
+
+FRESH_MIN_SHARE = 0.5   # of a procedure's generated decks that must be graded (the gold reproduces them)
 
 
 def main():
@@ -424,7 +448,7 @@ def main():
     recorded = [c for c in cases if c.get("graded") is not None or c.get("family") == "cli" or c.get("live")]
     expected_families = sorted({c.get("family") for c in recorded} | {"cli"} | ({"fresh"} if a.fresh_seed is not None else set()))
     t0 = time.time()
-    results = []
+    results, fresh_procs = [], {}   # fresh decks per procedure: generated, graded
     with ThreadPoolExecutor(a.jobs) as ex, open(a.out / "results.jsonl", "w") as f:
         for r in ex.map(lambda c: grade_case(c, a, None), cases):
             if r is not None:   # None: a case graded by live gold runs that the gold does not reproduce
@@ -433,8 +457,11 @@ def main():
             fresh, d = fresh_cases(a.fresh_seed, a.out)
             bundle = a.bundle
             a.bundle = d
-            for r in ex.map(lambda c: grade_case(c, a, None), fresh):
+            for c, r in zip(fresh, ex.map(lambda c: grade_case(c, a, None), fresh)):
+                s_ = fresh_procs.setdefault(c["proc"], {"generated": 0, "graded": 0})
+                s_["generated"] += 1
                 if r is not None:
+                    s_["graded"] += 1
                     results.append(r); f.write(json.dumps(r) + "\n")
             a.bundle = bundle
     gold_errors = [r for r in results if r.get("pass") is None]
@@ -447,7 +474,7 @@ def main():
         s_["share"] = s_["passed"] / s_["total"] if s_["total"] else 0.0
     summary = {"families": fam, "cases": len(results), "passed": sum(r["pass"] for r in results),
                "seconds": round(time.time() - t0), "fresh_seed": a.fresh_seed, "gold_errors": len(gold_errors),
-               "expected_families": expected_families}
+               "expected_families": expected_families, "fresh_procedures": fresh_procs}
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "families"}))
     # grader failures: the gold did not reproduce its recording, or no fresh case could be graded
@@ -465,6 +492,12 @@ def main():
         if need not in fam:
             print(f"GRADER ERROR: no {need} case could be graded", file=sys.stderr)
             sys.exit(2)
+    # fresh decks the gold does not reproduce are not graded; no procedure may thin out that way
+    thin = [f"{p} ({s_['graded']} of {s_['generated']})" for p, s_ in sorted(fresh_procs.items())
+            if s_["graded"] < FRESH_MIN_SHARE * s_["generated"]]
+    if thin:
+        print(f"GRADER ERROR: too few fresh decks graded for {', '.join(thin)}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

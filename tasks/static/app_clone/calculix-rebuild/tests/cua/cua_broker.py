@@ -166,6 +166,13 @@ class Broker:
         else:
             os.write(ferr, f"unknown operation {op!r}\n".encode())
             return 2
+        # One line per start of a submission program: cua_reset.py allows the session the
+        # instruction's 1 GiB of files for each of them.
+        fd = os.open(os.path.join(self.ux, "starts.txt"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, f"{time.strftime('%H:%M:%S')} {op}\n".encode())   # one write: whole lines
+        finally:
+            os.close(fd)
         proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
                                 env={"PATH": "/usr/bin:/bin"})
         # Wait for the program; if the caller goes away first, its program goes with it.

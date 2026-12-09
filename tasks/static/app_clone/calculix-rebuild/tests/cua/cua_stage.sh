@@ -24,7 +24,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 OBS=10002
 mkdir -p "$UX" && chmod 700 /logs/verifier "$UX"   # the rubric trajectory and the reward; root only
-rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/reward.json" "$UX/cua_error.json"
+rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/starts.txt" "$UX/reward.json" "$UX/cua_error.json"
 getent group $OBS >/dev/null || groupadd --gid $OBS cuaobs
 getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home --home-dir /cua/home-obs \
   --shell /usr/sbin/nologin cuaobs || { echo "cannot create the observer's user" >&2; exit 1; }
@@ -300,7 +300,7 @@ if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then
   echo '{"reward": 0.0, "voided": "the submission connected to the desktop display (see display_violation.log)"}' > "$UX/reward.json"
   echo "[cua] voided: the submission connected to the desktop display" >&2
 elif [ $rc = 0 ] && [ -s "$UX/over_limit.txt" ]; then
-  echo '{"reward": 0.0, "voided": "the submission wrote more than 1 GiB of files in a session (see over_limit.txt)"}' > "$UX/reward.json"
+  echo '{"reward": 0.0, "voided": "the submission wrote more than 1 GiB of files per program start (see over_limit.txt)"}' > "$UX/reward.json"
   echo "[cua] voided: $(tail -1 "$UX/over_limit.txt")" >&2
 fi
 exit $rc
