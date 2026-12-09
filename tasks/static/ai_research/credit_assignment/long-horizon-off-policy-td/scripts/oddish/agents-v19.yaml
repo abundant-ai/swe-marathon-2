@@ -1,0 +1,18 @@
+# Version 19: the version 18 task (instruction, environment and tests unchanged) with the oracle
+# fixed after the theory judges of trial 140 found that Proposition 4 ignored the constant-rate rule.
+# GPT-6.2 Sol is rerun because trial 142 timed out in agent setup; DeepSeek ran on version 18 (143).
+# Prepared on 2026-12-09; submitting it waits for the user's approval.
+# Only GPT and DeepSeek are evaluated, per the user's instruction of 2026-12-07.
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1

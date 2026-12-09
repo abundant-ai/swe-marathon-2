@@ -2953,3 +2953,16 @@ the scale fix works (the decisions were unchanged with all feature values multip
 
 The rest of Proposition 4 and of the scope paragraph was found correct. A comparison of the
 original rule with the new one on the five public chain cases is running.
+
+### 2026-12-09 — version 19 oracle ready
+
+On the five public chain cases, the original constant-rate rule and the final one made the same
+decision for every component at every update, for all three held-out seeds (15 runs). No component
+had a relative spread between 10⁻¹⁴ and 10⁻⁵, so the rule is far from any boundary there and the
+recorded curves stand. All 24 learner unit tests pass. The bundle was re-staged (173 files) and the
+local grade, without judges or Lean, matches version 18 exactly: stability 8/8, tabular 0.579,
+accuracy 0.684 (27/28), control 0.960, local reward 0.530, passed.
+
+`scripts/oddish/agents-v19.yaml` is prepared: oracle, nop, and a GPT-6.2 Sol rerun. The task files
+candidates see are unchanged since version 18, so DeepSeek's trial 143 stands. Submitting waits for
+the user's approval.
