@@ -4564,3 +4564,43 @@ without waiting.
 - diag14: the oracle run is trial `…-diag14-c85d6867-3` (trials 1 and 2 of
   that upload are the platform's description runs); running.
 - Results page republished with trials 118 and 121.
+
+### 2026-12-09 (hundred-and-twenty-eighth entry)
+
+- The container restarted at about 23:25 UTC on 8 December and stopped the
+  wait on diag14; nothing else was lost.
+- diag14 finished at 00:06 UTC (`experiment/v25/diag14-c85d6867/`, oracle
+  trial 3). Means on the practice stream, base 0.419:
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | two shifted views at prediction | 0.653 | 0.270 | 0.420 |
+  | four shifted views | 0.651 | 0.269 | 0.418 |
+  | warm-up 14,976 examples | 0.620 | 0.267 | 0.407 |
+  | warm-up 34,944 | 0.606 | 0.265 | 0.401 |
+  | warm-up 44,800 | 0.616 | 0.279 | 0.415 |
+  | generator width 768 | 0.648 | 0.256 | 0.407 |
+  | generator distillation weight 6 | 0.633 | 0.277 | 0.419 |
+
+  The control ran out of GPU memory at task 35 (eight runs share the card
+  and the wide generator took more of it), so it gives no figure. Nothing
+  reaches 0.427. Shifted views change nothing, which also settles the
+  fault of entry 126: the runs of diag10 to diag13 were comparable with
+  the base after all. The warm-up length of 24,960 stays.
+- Seven batches of settings around the version 26 design have now moved
+  it by nothing. The next change is taken from trial 118, whose retention
+  is higher than the reference's: it replays from a running average of its
+  generator's weights, not from the generator itself, and its own ablation
+  credits that with 6 points of retention. New experiment option
+  `generator_average`: a running average of the generator is kept (rate
+  per step), and that average, not the live generator, becomes the frozen
+  copy that produces replay when new classes arrive. Running averages of
+  trained weights are allowed state. Smoke-tested, the average is saved
+  and restored.
+- diag15 submitted at 00:10 UTC (`…-diag15-ecb4729a`, eight runs): a
+  control; averaging rates 0.002, 0.008 and 0.03; 0.008 with a second
+  seed, with distillation weight 6, and with three generated vectors per
+  example; and warm-up 44,800 with distillation weight 6 (the two runs of
+  diag14 with the highest earlier accuracy, combined). Same rule.
+- Trial 119 (deepseek, 12 hours) has left the agent phase and is being
+  scored.
