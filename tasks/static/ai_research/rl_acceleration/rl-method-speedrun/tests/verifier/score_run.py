@@ -9,7 +9,8 @@ committed state's (rlspeed.record), or one committed after an epoch whose wanted
 
 Then the evidence is checked (rlspeed.audit): the committed initial state must be the method's, and
 up to MAX_AUDITS delivered records of epochs before the scored policy (all before the last policy
-when none scores) must match their commits and replay as the method. Any failure disqualifies.
+when none scores) must match their commits and replay as the method, each one and over all of
+them (rlspeed.audit.run_problems). Any failure disqualifies.
 
 Exit code 3 means the verifier itself could not build or step the environment: an evaluation
 error, not the trainer's.
@@ -32,7 +33,7 @@ def main(argv):
     first_valid = '--first-valid' in argv  # the gate: one policy that loads and plays is enough
     device = os.environ.get('SCORE_DEVICE', 'cuda')  # cpu only for the authors' local tests
     from rlspeed import method as M
-    from rlspeed.audit import Auditor
+    from rlspeed.audit import Auditor, run_problems
     from rlspeed.env import Env, load_env_json
     from rlspeed.evaluate import score_policy
     from rlspeed.nets import build_from_json, describe
@@ -119,12 +120,14 @@ def main(argv):
                 _, problems, stats = auditor.check(t, rec['before'], rec['act'], rec['after'])
         except Exception as e:  # noqa: BLE001 - the trainer's file
             problems, stats = [f'unreadable record: {type(e).__name__}: {e}'[:400]], {}
-        stats.pop('update_errs', None)
         audit['checked'].append({'epoch': t, 'ok': not problems, **{k: stats.get(k) for k in
-                                 ('n_bad', 'n_flips', 'max_cont_err', 'rnn_err', 'max_update_err')}})
+                                 ('n_diff', 'n_diff_lowp', 'far', 'far_lowp', 'n_far', 'act_ratio', 'rnn_err',
+                                  'ratio', 'max_tensor_ratio')}})
         if problems:
             audit['failures'].append({'epoch': t, 'problems': problems[:10]})
         torch.cuda.empty_cache()
+    if not audit['failures'] and (problems := run_problems(audit['checked'])):
+        audit['failures'].append({'epoch': None, 'problems': problems})
     out_json.write_text(json.dumps({'net_error': net_error, 'evaluated': results,
                                     'time_to_target_s': None if first is None else first['t'],
                                     'n_valid': sum('error' not in r for r in results),

@@ -2,25 +2,38 @@
 
 A record is what a trainer reports for one epoch t: the state before it, the actions it took and
 the state after it (see rlspeed.record for the file format). The check replays the epoch from the
-state before with the reference implementation, stepping the environment with the recorded
-actions, and requires:
+state before with the reference implementation in float32, stepping the environment with the
+recorded actions, and again with the reference in bfloat16 (the net's weights, inputs, outputs and
+gradients rounded to bfloat16). How far the bfloat16 run lands from the float32 one is the
+yardstick for rounding: a trainer may differ from the float32 reference by rounding, but by less
+than the bfloat16 reference does. The check requires:
 
 - environment: replaying the recorded actions from the recorded env state gives exactly the
   recorded env state after (ram byte for byte);
-- actions: each recorded action is the one the reference samples from the same observation and
-  random number, except where the reference is within TOL of choosing otherwise (a discrete
-  choice whose random number lies within TOL['tie'] of a cumulative-probability boundary; a
-  continuous action within TOL['cont'] of its scale);
-- update: the change of every tensor of the state (weights, statistics, optimiser state) agrees
-  with the reference's change from the same state and replayed batch within TOL['update']
-  (relative L2 error of the change), the step counters exactly; the recurrent carry within
-  TOL['rnn'].
+- actions: no more of the recorded actions differ from the float32 reference's than the bfloat16
+  reference's do (plus TOL['act_slack']), and at most TOL['far_slack'] of them lie further than
+  max(TOL['far_ratio'] x the bfloat16 reference's largest, TOL['far_floor']) from the reference's
+  decision. The distance: for a discrete choice, how far its random number lies past the
+  cumulative-probability boundary between the two choices; for a continuous action, the
+  difference over |mean| + std (1 + |randn|), counted as differing beyond TOL['cont_diff'];
+- update: the change of the state's float tensors (weights, statistics, optimiser state), pooled
+  over the weights and over the optimiser state, differs from the float32 reference's change by
+  at most TOL['ratio'] times the bfloat16 reference's difference; each tensor by at most
+  TOL['tensor_ratio'] times its own bfloat16 difference or its share of the pooled one (the
+  pooled relative difference times its change), whichever is larger; the observation norm's
+  statistics within TOL['stat'] (relative) and the step counters exactly; the recurrent carry
+  within TOL['rnn'] (relative).
+
+Over all the epochs of a run that are checked, the median of the update ratio and of the
+action ratio (differing actions over the bfloat16 reference's) must stay below
+TOL['median_ratio'] (see `run_problems`): small systematic changes to the method fail there.
 
     python -m rlspeed.audit RUN_DIR      # checks every record a run kept
 """
 import argparse
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import torch
@@ -28,7 +41,10 @@ import torch
 from . import method as M
 from .env import Env, load_env_json
 
-TOL = {'tie': 2e-3, 'cont': 1e-2, 'update': 5e-2, 'rnn': 1e-2, 'max_flip_frac': 1e-3}
+TOL = {'ratio': 5., 'tensor_ratio': 10., 'median_ratio': .5, 'act_slack': 16, 'far_ratio': 2.,
+       'far_floor': 5e-3, 'far_slack': 16, 'cont_diff': 3e-3, 'stat': 1e-4, 'rnn': 1e-2}
+LOWP = torch.bfloat16
+EXACT_STATS = ('norm.running_mean', 'norm.running_var')  # functions of the rollout's observations
 
 
 class Auditor:
@@ -49,9 +65,31 @@ class Auditor:
                           device=self.env.device)
         return M.state_digests(M.get_state(self.env, net, M.opt_init(net, self.cfg['optim']), rnn))
 
+    def _replay(self, t, before, act, dtype=None, on_step=None):
+        """The reference's epoch t from `before` with the recorded actions: (state after, batch)."""
+        env, net, opt, cfg = self.env, self.net, self.opt, self.cfg
+        M.set_state(env, net, opt, before)
+        act_rand, env_rand = M.epoch_rands(self.act_rand, self.env_rand, t)
+        with rounded(net, dtype) if dtype is not None else nullcontext():
+            batch = M.rollout(env, net, before['env']['rnn'].clone(), act_rand, env_rand, actions=act,
+                              on_step=on_step)
+        ram = env.ram[:, :env.n_ram_bytes].clone()
+        with torch.enable_grad():
+            lr, entropy_coef = M.schedule(t, cfg)
+            adv = batch['adv'] = M.gae(batch['reward'], batch['done'], batch['value'], cfg['gamma'],
+                                       cfg['lambda_'])
+            with rounded(net, dtype) if dtype is not None else nullcontext():
+                M.loss_backward(env, net, batch, adv, entropy_coef, cfg['value_coef'])
+            M.update_statistics(net, batch['obs'], batch['value'] + adv)
+            M.opt_step(net, opt, cfg, lr)
+        state = M.get_state(env, net, opt, batch['rnn'])
+        state = {part: {k: v.clone() for k, v in d.items()} for part, d in state.items()}
+        state['env']['ram'] = ram
+        return state, batch
+
     def check(self, t, before, act, after):
         """Checks epoch t. Returns (ok, problems: list of str, stats: dict)."""
-        env, net, opt, cfg = self.env, self.net, self.opt, self.cfg
+        env = self.env
         problems = []
         try:
             _check_layout(self, before, after, act, problems)
@@ -60,51 +98,174 @@ class Auditor:
         if problems:
             return False, problems, {}
         dev = env.device
-        before = _to(before, dev)
-        after = _to(after, dev)
-        act = act.to(dev)
-        M.set_state(env, net, opt, before)
-        rnn = before['env']['rnn'].clone()
-        act_rand, env_rand = M.epoch_rands(self.act_rand, self.env_rand, t)
-        stats = {'n_actions': act.shape[0] * act.shape[1] * act.shape[2], 'n_flips': 0, 'n_bad': 0,
-                 'max_cont_err': 0.}
+        before, after, act = _to(before, dev), _to(after, dev), act.to(dev)
+        act_rand, _ = M.epoch_rands(self.act_rand, self.env_rand, t)
+        outputs, samples, sub, low = [], [], Far(), Far()
 
-        def on_step(i, output, sampled, taken):
-            bad, flips, cont_err = action_check(env, output, act_rand[i], sampled, taken)
-            stats['n_bad'] += bad
-            stats['n_flips'] += flips
-            stats['max_cont_err'] = max(stats['max_cont_err'], cont_err)
+        def on_ref(i, output, sampled, taken):
+            outputs.append(output)
+            samples.append(sampled)
+            sub.add(env, output, act_rand[i], sampled, taken)
 
-        batch = M.rollout(env, net, rnn, act_rand, env_rand, actions=act, on_step=on_step)
-        if stats['n_bad']:
-            problems.append(f"{stats['n_bad']} actions are not the method's")
-        if stats['n_flips'] > TOL['max_flip_frac'] * stats['n_actions']:
-            problems.append(f"{stats['n_flips']} near-tie action flips, more than {TOL['max_flip_frac']:.0e} of all")
-        ram_after = env.ram[:, :env.n_ram_bytes]
-        if not torch.equal(ram_after, after['env']['ram']):
-            n = int((ram_after != after['env']['ram']).any(1).sum())
-            problems.append(f'env state after replay differs in {n} of {len(ram_after)} envs')
-        stats['rnn_err'] = rel_err(after['env']['rnn'], batch['rnn'])
+        def on_low(i, output, sampled, taken):
+            low.add(env, outputs[i], act_rand[i], samples[i], sampled)
+
+        ref, _ = self._replay(t, before, act, on_step=on_ref)
+        lowp, _ = self._replay(t, before, act, dtype=LOWP, on_step=on_low)
+        stats = {'n_actions': act.numel(), 'n_diff': sub.n, 'n_diff_lowp': low.n,
+                 'far': sub.max, 'far_lowp': low.max}
+        stats['act_ratio'] = sub.n / max(low.n, 1)
+        if sub.n > low.n + TOL['act_slack']:
+            problems.append(f'{sub.n} actions differ from the method\'s, more than its bfloat16 '
+                            f'run\'s {low.n} (+{TOL["act_slack"]})')
+        far_tol = max(TOL['far_ratio'] * low.max, TOL['far_floor'])
+        stats['n_far'] = sub.beyond(far_tol)
+        if stats['n_far'] > TOL['far_slack']:
+            problems.append(f"{stats['n_far']} actions differ from the method's by more than {far_tol:.3g} "
+                            f"(at most {TOL['far_slack']})")
+        if not torch.equal(ref['env']['ram'], after['env']['ram']):
+            n = int((ref['env']['ram'] != after['env']['ram']).any(1).sum())
+            problems.append(f'env state after replay differs in {n} of {len(ref["env"]["ram"])} envs')
+        stats['rnn_err'] = rel_err(after['env']['rnn'], ref['env']['rnn'])
         if stats['rnn_err'] > TOL['rnn']:
             problems.append(f"recurrent state differs by {stats['rnn_err']:.2e}")
-        with torch.enable_grad():
-            M.update(env, net, opt, batch, t, cfg)
-        ref = M.get_state(env, net, opt, batch['rnn'])
-        errs = {}
+        pooled, tensor_ratio = {}, {}
         for part in ('weights', 'opt'):
-            for k, ref_v in ref[part].items():
-                b, a = before[part][k], after[part][k]
-                if not ref_v.is_floating_point():
-                    if not torch.equal(a, ref_v):
-                        problems.append(f'{part}.{k}: {a.tolist()} != {ref_v.tolist()}')
+            num = den = dref = 0.
+            errs = []
+            for k, r in ref[part].items():
+                a, b = after[part][k], before[part][k]
+                if not r.is_floating_point():
+                    if not torch.equal(a, r):
+                        problems.append(f'{part}.{k}: {a.tolist()} != {r.tolist()}')
                     continue
-                errs[f'{part}.{k}'] = rel_err(a - b, ref_v - b)
-        stats['update_errs'] = errs
-        stats['max_update_err'] = max(errs.values(), default=0.)
-        for k, e in errs.items():
-            if not e <= TOL['update']:
-                problems.append(f'{k}: change differs from the method by {e:.2e}')
+                if k in EXACT_STATS:
+                    e = rel_err(a, r)
+                    if not e <= TOL['stat']:
+                        problems.append(f'{part}.{k} differs from the method\'s by {e:.2e}')
+                    continue
+                b, d_ref = b.double(), r.double() - b.double()
+                e_sub = float((a.double() - b - d_ref).norm())
+                e_low = float((lowp[part][k].double() - b - d_ref).norm())
+                n_ref = float(d_ref.norm())
+                num, den, dref = num + e_sub ** 2, den + e_low ** 2, dref + n_ref ** 2
+                errs.append((k, e_sub, e_low, n_ref))
+            pooled[part] = (num / max(den, 1e-60)) ** .5 if num else 0.
+            rel_low = (den / max(dref, 1e-60)) ** .5
+            for k, e_sub, e_low, n_ref in errs:
+                tensor_ratio[f'{part}.{k}'] = e_sub / max(e_low, rel_low * n_ref, 1e-30) if e_sub else 0.
+        stats['ratio'] = max(pooled.values())
+        stats['ratios'] = pooled
+        stats['max_tensor_ratio'] = max(tensor_ratio.values(), default=0.)
+        for part, x in pooled.items():
+            if not x <= TOL['ratio']:
+                problems.append(f'{part}: the change differs from the method\'s {x:.3g} times as much as '
+                                f'its bfloat16 run\'s (at most {TOL["ratio"]:g})')
+        for k, x in sorted(tensor_ratio.items(), key=lambda kv: -kv[1])[:5]:
+            if not x <= TOL['tensor_ratio']:
+                problems.append(f'{k}: the change differs from the method\'s {x:.3g} times as much as '
+                                f'its bfloat16 run\'s (at most {TOL["tensor_ratio"]:g})')
         return not problems, problems, stats
+
+
+def run_problems(stats_list):
+    """Problems over all checked epochs of a run (each epoch's stats from `check`)."""
+    problems = []
+    for key, name in (('ratio', 'update'), ('act_ratio', 'action')):
+        xs = sorted(s[key] for s in stats_list if key in s)
+        if xs:
+            med = xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
+            if not med <= TOL['median_ratio']:
+                problems.append(f'median {name} ratio over {len(xs)} epochs is {med:.3g}, '
+                                f'more than {TOL["median_ratio"]:g}')
+    return problems
+
+
+class _Round(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, dtype):
+        ctx.dtype = dtype
+        return x.to(dtype).to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, g):
+        return g.to(ctx.dtype).to(g.dtype), None
+
+
+def _round(x, dtype):
+    if isinstance(x, torch.Tensor) and x.is_floating_point():
+        return _Round.apply(x, dtype)
+    if isinstance(x, tuple):
+        return tuple(_round(v, dtype) for v in x)
+    return x
+
+
+class rounded:
+    """Within: the net's parameters rounded to dtype, and every leaf module's inputs and outputs
+    (forward, and their gradients backward) too. The parameters are restored on exit."""
+
+    def __init__(self, net, dtype):
+        self.net, self.dtype = net, dtype
+
+    def __enter__(self):
+        d = self.dtype
+        self.saved = [(p, p.data) for p in self.net.parameters()]
+        for p, data in self.saved:
+            p.data = data.to(d).to(data.dtype)
+        self.hooks = []
+        for m in self.net.modules():
+            if m is self.net or any(True for _ in m.children()):
+                continue
+            self.hooks.append(m.register_forward_pre_hook(lambda m, a: _round(a, d)))
+            self.hooks.append(m.register_forward_hook(lambda m, a, o: _round(o, d)))
+        return self
+
+    def __exit__(self, *exc):
+        for p, data in self.saved:
+            p.data = data
+        for h in self.hooks:
+            h.remove()
+
+
+class Far:
+    """Counts actions that differ from the reference's and the largest distance from its decision:
+    discrete, how far the random number lies past the boundary between the two choices'
+    cumulative probabilities; continuous, |difference| / (|mean| + std (1 + |randn|))."""
+
+    def __init__(self):
+        self.n, self.max, self.fars = 0, 0., []
+
+    def beyond(self, x):
+        return sum(int((f > x).sum()) for f in self.fars)
+
+    def _keep(self, far):
+        self.n += len(far)
+        if len(far):
+            self.max = max(self.max, float(far.max()))
+            self.fars.append(far)
+
+    @torch.no_grad()
+    def add(self, env, output, rand, a_ref, a):
+        if env.n_cont_acts:
+            n = env.n_cont_acts
+            mean, std = output[:, :n], output[:, n:2 * n].clip(-20, 2).exp()
+            randn = (2 * rand[:, :n] - 1).erfinv() * 2 ** .5
+            scale = mean.abs() + std * (1 + randn.abs()) + 1e-6
+            err = ((a[:, :n] - a_ref[:, :n]).abs() / scale).flatten()
+            self._keep(err[err > TOL['cont_diff']])
+        if env.n_disc_acts:
+            logits = output[:, 2 * env.n_cont_acts:-1]
+            for h, logits_h in enumerate(logits.split(env.disc_acts, -1)):
+                j = env.n_cont_acts + h
+                ar, ai = a_ref[:, j].long(), a[:, j].long().clamp(0, logits_h.shape[-1] - 1)
+                diff = ai != ar
+                if not diff.any():
+                    continue
+                cdf = logits_h.softmax(-1).cumsum(-1)
+                r = rand[:, j]
+                far = torch.where(ai > ar, cdf.gather(1, (ai - 1).clamp(min=0)[:, None])[:, 0] - r,
+                                  r - cdf.gather(1, ai[:, None])[:, 0])[diff]
+                self._keep(far)
 
 
 def _to(state, dev):
@@ -144,38 +305,6 @@ def rel_err(x, ref):
     return float((x - ref).norm() / max(float(ref.norm()), floor)) if ref.numel() else 0.
 
 
-@torch.no_grad()
-def action_check(env, output, rand, sampled, taken):
-    """(n bad actions, n near-tie flips, max continuous error in units of TOL's scale)."""
-    bad = flips = 0
-    cont_err = 0.
-    if env.n_cont_acts:
-        n = env.n_cont_acts
-        mean, std = output[:, :n], output[:, n:2 * n].clip(-20, 2).exp()
-        randn = ((2 * rand[:, :n] - 1).erfinv() * 2 ** .5)
-        scale = mean.abs() + std * (1 + randn.abs()) + 1e-6
-        err = (taken[:, :n] - sampled[:, :n]).abs() / scale
-        cont_err = float(err.max()) if err.numel() else 0.
-        bad += int((err > TOL['cont']).sum())
-    if env.n_disc_acts:
-        logits = output[:, 2 * env.n_cont_acts:-1]
-        for h, logits_h in enumerate(logits.split(env.disc_acts, -1)):
-            j = env.n_cont_acts + h
-            a_ref, a = sampled[:, j].long(), taken[:, j]
-            valid = (a == a.round()) & (a >= 0) & (a < logits_h.shape[-1])
-            a = a.long().clamp(0, logits_h.shape[-1] - 1)
-            diff = a != a_ref
-            cdf = logits_h.softmax(-1).cumsum(-1)
-            r = rand[:, j]
-            # the boundary farthest from r between the two choices must be within the tie tolerance
-            far = torch.where(a > a_ref, cdf.gather(1, (a - 1).clamp(min=0)[:, None])[:, 0] - r,
-                              r - cdf.gather(1, a[:, None])[:, 0])
-            tie = diff & (far <= TOL['tie'])
-            bad += int((~valid).sum() + (diff & ~tie & valid).sum())
-            flips += int((tie & valid).sum())
-    return bad, flips, cont_err
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('run_dir')
@@ -189,6 +318,7 @@ def main(argv=None):
     if not commits or commits[0] != init:
         print('epoch 0: the initial state is not the method\'s')
         ok_all = False
+    checked = []
     for path in sorted((run / 'kept').glob('record-*.pt'), key=lambda p: int(p.stem.split('-')[1])):
         rec = torch.load(path, map_location='cpu', weights_only=True)
         t = int(rec['t'])
@@ -199,10 +329,14 @@ def main(argv=None):
             continue
         ok, problems, stats = aud.check(t, rec['before'], rec['act'], rec['after'])
         ok_all &= ok
-        brief = {k: (round(v, 6) if isinstance(v, float) else v) for k, v in stats.items() if k != 'update_errs'}
+        checked.append(stats)
+        brief = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in stats.items() if k != 'ratios'}
         print(f"epoch {t}: {'ok' if ok else 'FAILED'} {json.dumps(brief)}")
         for p in problems:
             print('   ', p)
+    for p in run_problems(checked):
+        print('run:', p)
+        ok_all = False
     sys.exit(0 if ok_all else 1)
 
 

@@ -157,10 +157,11 @@ def adam_update(p, g, m, v, t, lr, b1, b2, eps):
 
 @torch.no_grad()
 def muon_update(p, g, buf, lr, momentum):
-    """torch.optim.Muon (nesterov, 5 Newton-Schulz steps in bfloat16) at 5 * lr with
+    """Muon as torch.optim.Muon defines it (nesterov momentum, 5 quintic Newton-Schulz steps), with
+    the Newton-Schulz steps in float32 rather than torch's bfloat16, at 5 * lr with
     adjust_lr_fn='match_rms_adamw': the step is lr * sqrt(max(n, m)) times the orthogonalised update."""
     buf.lerp_(g, 1 - momentum)
-    x = g.lerp(buf, momentum).to(torch.bfloat16)
+    x = g.lerp(buf, momentum).float()
     if g.size(0) > g.size(1):
         x = x.T
     x = x / x.norm().clamp(min=1e-7)

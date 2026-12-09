@@ -1,6 +1,6 @@
 """Write a throwaway Oddish task: the flash oracle with epoch records, audited against rlspeed.method.
 
-Usage: python make_auditexp.py CASES ORACLE_S REFERENCE_S RATE [NAME]
+Usage: python make_auditexp.py CASES ORACLE_S REFERENCE_S RATE [NAME [MODE]]
 Output: <task>/experiment/auditexp/<name>/, ready for `oddish run ... -a oracle`.
 """
 import shutil
@@ -44,7 +44,7 @@ echo "{\\"reward\\": $r}" > /logs/verifier/reward.json
 '''
 
 
-def write(cases, oracle_s, ref_s, rate, name):
+def write(cases, oracle_s, ref_s, rate, name, mode='audit'):
     root = TASK / 'experiment' / 'auditexp' / name
     shutil.rmtree(root, ignore_errors=True)
     (root / 'tests').mkdir(parents=True)
@@ -54,8 +54,9 @@ def write(cases, oracle_s, ref_s, rate, name):
     shutil.copytree(TASK / 'common' / 'private_envs', sol / 'private_envs',
                     ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copy(HERE / 'exp.py', sol / 'exp.py')
+    shutil.copy(HERE / 'diag.py', sol / 'diag.py')
     (sol / 'solve.sh').write_text(f'#!/usr/bin/env bash\nset -uo pipefail\n'
-                                  f'python3 /solution/exp.py {cases} {oracle_s} {ref_s} {rate} 2>&1 | tail -c 20000\n')
+                                  f'python3 /solution/exp.py {cases} {oracle_s} {ref_s} {rate} {mode} 2>&1 | tail -c 20000\n')
     (root / 'tests' / 'test.sh').write_text(TEST)
     (root / 'instruction.md').write_text('# Audit experiment\n\nDevelopment experiment; run with the oracle agent.\n')
     (root / 'task.toml').write_text(TASK_TOML.format(name=name))
@@ -66,4 +67,4 @@ def write(cases, oracle_s, ref_s, rate, name):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    print(write(a[0], a[1], a[2], a[3], a[4] if len(a) > 4 else 'rl-method-auditexp'))
+    print(write(a[0], a[1], a[2], a[3], a[4] if len(a) > 4 else 'rl-method-auditexp', a[5] if len(a) > 5 else 'audit'))
