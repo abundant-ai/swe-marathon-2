@@ -105,20 +105,23 @@ def recall_policy(v):
 
 
 def swingup_policy(v):
-    def pol(obs, t, state, g):
-        c, s, w = obs[:, 0], obs[:, 1], obs[:, 2]
-        theta = torch.atan2(s, c)
-        energy = .5 * w ** 2 / 3 * v['length'] - 1.5 * v['gravity'] / v['length'] * (1 - c) * v['length'] / 3
-        pump = torch.sign(w * c + 1e-6) * torch.sign(-energy + 1e-6)
-        pump = torch.where(c < .0, torch.sign(w + 1e-6), pump)
-        hold = (-6 * theta - 1.5 * w).clamp(-1, 1)
-        return torch.where(c > .85, hold, pump)[:, None]
+    """Energy pumping with the cart kept near the middle, then a PD balance (nominal parameters)."""
+    F, track, m, l, g = v['max_force'], v['track'], v['pole_mass'], v['half_len'], v['gravity']
+
+    def pol(obs, t, state, g_):
+        x, xd, c, s, w = obs.unbind(1)
+        th = torch.atan2(s, c)
+        energy = .5 * (4 / 3) * m * l ** 2 * w ** 2 + m * g * l * (c - 1)
+        pump = (5 * energy * torch.sign(w * c + 1e-9)).clamp(-.5, .5) - .3 * x / track - .15 * xd
+        bal = (40 * th + 8 * w + 2 * x + 4 * xd) / F
+        return torch.where(c > .8, bal, pump).clamp(-1, 1)[:, None]
     return pol
 
 
-def catch_policy(v, env):
-    """Reads the env's ram (two frames: the current frame's objects start at byte 16)."""
-    h, w, pw = 20, 16, 3
+def catch_policy(v, env, n_obj=5, pw=2):
+    """Reads the env's ram (two frames: the current frame starts after the previous one)."""
+    h, w = 20, 16
+    base = 4 * n_obj + 4
 
     def landing(x, dx, steps):
         for _ in range(steps):
@@ -134,42 +137,55 @@ def catch_policy(v, env):
         out = torch.zeros(ram.shape[0], 1)
         for a in range(ram.shape[0]):
             r = ram[a].tolist()
-            paddle = r[16 + 12]
+            paddle = r[base + 4 * n_obj]
             objs = []
-            for i in range(3):
-                x, y, dx, kind = r[16 + 4 * i:20 + 4 * i]
+            for i in range(n_obj):
+                x, y, dx, kind = r[base + 4 * i:base + 4 * i + 4]
                 if kind:
                     steps = h - 1 - y
                     objs.append((steps, landing(x, dx, steps), kind))
             objs.sort()
-            target = paddle + 1
-            for steps, lx, kind in objs:
-                if kind == 1 and abs(lx - (paddle + 1)) <= steps + 1:
-                    target = lx
+            bad = [(s, lx) for s, lx, k in objs if k == 2]
+
+            def safe(p, s, bad=bad):  # no bad object lands on paddle position p at step s
+                return all(not (bs == s and p <= lx < p + pw) for bs, lx in bad)
+            target = paddle
+            for steps, lx, kind in objs:  # the soonest reachable good object
+                p = min(max(lx - (pw - 1) // 2, 0), w - pw)
+                if kind == 1 and abs(p - paddle) <= steps and safe(p, steps):
+                    target = p
                     break
-            for steps, lx, kind in objs:  # a bad one landing soon under the paddle: step aside
-                if kind == 2 and steps <= 2 and paddle - 1 <= lx <= paddle + pw:
-                    target = paddle + 1 + (3 if lx <= paddle + 1 else -3)
-            d = target - (paddle + 1)
-            out[a, 0] = 1 if d < 0 else 2 if d > 0 else 0
+            move = 1 if target < paddle else 2 if target > paddle else 0
+            nxt = paddle + (move == 2) - (move == 1)
+            if not safe(nxt, 0) and not safe(nxt, 1):
+                for alt in (0, 1, 2):
+                    q = min(max(paddle + (alt == 2) - (alt == 1), 0), w - pw)
+                    if safe(q, 0) and safe(q, 1):
+                        move = alt
+                        break
+            out[a, 0] = move
         return out
     return pol
 
 
-def workshop_policy(v):
-    nk = 3
+def workshop_policy(v, n_items=3, nk=4):
+    """Knows the recipe: goes to the nearest item it can still finish before it expires."""
+    recipe = torch.tensor(v['recipe']).view(nk, 2)
+    w = 4 + nk
 
     def pol(obs, t, state, g):
-        rel = [obs[:, 3 + i * (2 + nk):5 + i * (2 + nk)] for i in range(2)]
-        kinds = [obs[:, 5 + i * (2 + nk):5 + i * (2 + nk) + nk].argmax(1) for i in range(2)]
-        d = [r.abs().sum(1) for r in rel]
-        near = (d[1] < d[0]).long()
-        dx = torch.where(near == 1, rel[1][:, 0], rel[0][:, 0])
-        dy = torch.where(near == 1, rel[1][:, 1], rel[0][:, 1])
-        kind = torch.where(near == 1, kinds[1], kinds[0])
+        rel = torch.stack([obs[:, 3 + i * w:5 + i * w] for i in range(n_items)], 1)
+        stage = torch.stack([obs[:, 5 + i * w] for i in range(n_items)], 1).long()
+        ttl = torch.stack([obs[:, 6 + i * w] for i in range(n_items)], 1)
+        kind = torch.stack([obs[:, 7 + i * w:7 + i * w + nk].argmax(1) for i in range(n_items)], 1)
+        d = rel.abs().sum(2)
+        cost = torch.where(ttl > d + (2 - stage), d, 1e9 + d)
+        i = cost.argmin(1, keepdim=True)
+        dx, dy = rel[:, :, 0].gather(1, i)[:, 0], rel[:, :, 1].gather(1, i)[:, 0]
+        k, st = kind.gather(1, i)[:, 0], stage.gather(1, i)[:, 0].clamp(max=1)
         here = (dx == 0) & (dy == 0)
         move = torch.where(here, 0, step_toward(dx, dy))
-        tool = torch.where(here, kind + 1, 0)
+        tool = torch.where(here, recipe[k, st], 0)
         return torch.stack([move, tool], 1)
     return pol
 

@@ -58,15 +58,15 @@ def _bfs(wall, src):
 
 
 def maze_config(rng):
-    size = rng.choice([13, 15])
-    wall = _maze_walls(rng, size, p_loop=.08)
+    size = rng.choice([21, 23, 25])
+    wall = _maze_walls(rng, size, p_loop=.05)
     open_cells = [(x, y) for y in range(size) for x in range(size) if not wall[y][x]]
     exit_ = rng.choice(open_cells)
     far = max(_bfs(wall, exit_).values())
     max_steps = int(1.5 * far) + 16
-    rows = [sum(wall[y][x] << x for x in range(size)) for y in range(size)] + [0] * (16 - size)
+    rows = [sum(wall[y][x] << x for x in range(size)) for y in range(size)] + [0] * (32 - size)
     values = {'size': size, 'exit_x': exit_[0], 'exit_y': exit_[1], 'max_steps': max_steps, 'walls': rows}
-    return struct.pack('<4i16H', size, exit_[0], exit_[1], max_steps, *rows), values, {}
+    return struct.pack('<4i32I', size, exit_[0], exit_[1], max_steps, *rows), values, {}
 
 
 # the others ------------------------------------------------------------------------------------
@@ -77,24 +77,26 @@ def recall_config(rng):
 
 
 def swingup_config(rng):
-    v = {'gravity': 10. * rng.uniform(.9, 1.1), 'mass': rng.uniform(.9, 1.1), 'length': rng.uniform(.9, 1.1),
-         'max_torque': 2. * rng.uniform(.9, 1.), 'dt': .05, 'damping': .1, 'upright_cos': .95,
-         'max_steps': 200, 'hold': 100}
-    data = struct.pack('<7f2i', *(v[k] for k in ('gravity', 'mass', 'length', 'max_torque', 'dt', 'damping',
-                                                  'upright_cos', 'max_steps', 'hold')))
-    return data, v, {}
+    v = {'gravity': 9.8 * rng.uniform(.95, 1.05), 'cart_mass': 1., 'pole_mass': .1 * rng.uniform(.9, 1.1),
+         'half_len': .5 * rng.uniform(.9, 1.1), 'max_force': 8. * rng.uniform(.97, 1.03), 'dt': .02, 'track': 2.,
+         'upright_cos': .9, 'jitter': .1, 'max_steps': 500, 'hold': 200, 'n_sub': 2}
+    keys = ('gravity', 'cart_mass', 'pole_mass', 'half_len', 'max_force', 'dt', 'track', 'upright_cos', 'jitter',
+            'max_steps', 'hold', 'n_sub')
+    return struct.pack('<9f3i', *(v[k] for k in keys)), v, {}
 
 
 def catch_config(rng):
-    v = {'n_drop': 20, 'spawn_every': rng.randint(5, 7), 'fall_every': 1, 'p_good': .6, 'p_drift': .5}
+    v = {'n_drop': 40, 'spawn_every': rng.choice([2, 3]), 'fall_every': 1, 'p_good': .5, 'p_drift': .7}
     data = struct.pack('<3i2f', v['n_drop'], v['spawn_every'], v['fall_every'], v['p_good'], v['p_drift'])
     return data, v, {}
 
 
 def workshop_config(rng):
-    size = rng.choice([6, 7])
-    v = {'size': size, 'n_items': 12, 'max_steps': 12 * (size + 2), 'idle_cost': .05}
-    return struct.pack('<3if', v['size'], v['n_items'], v['max_steps'], v['idle_cost']), v, {}
+    size = rng.choice([8, 9])
+    recipe = [rng.randint(1, 4) for _ in range(8)]  # tool for (kind, stage), kind-major
+    v = {'size': size, 'n_items': 20, 'max_steps': 400, 'ttl': 2 * size + rng.randint(2, 6), 'idle_cost': .05,
+         'recipe': recipe}
+    return struct.pack('<4if8b', v['size'], v['n_items'], v['max_steps'], v['ttl'], v['idle_cost'], *recipe), v, {}
 
 
 def forager_config(rng):
@@ -110,17 +112,18 @@ def forager_config(rng):
 
 # name -> header, config draw, spec, metric, target, eval steps
 PRIVATE = {
-    'maze': {'header': 'maze.h', 'draw': maze_config, 'spec': {'use_pixels': False, 'n_rows': 16},
+    'maze': {'header': 'maze.h', 'draw': maze_config, 'spec': {'use_pixels': False, 'n_rows': 32},
              'metrics': ['escaped'], 'target': {'metric': 'escaped', 'threshold': .95}, 'n_steps': 512, 'fps': 10},
     'recall': {'header': 'recall.h', 'draw': recall_config, 'spec': {'use_pixels': False, 'n_rows': 1},
                'metrics': ['all_right'], 'target': {'metric': 'all_right', 'threshold': .9}, 'n_steps': 256,
                'fps': 4},
     'swingup': {'header': 'swingup.h', 'draw': swingup_config, 'spec': {'use_pixels': False, 'n_rows': 1},
-                'metrics': ['upright'], 'target': {'metric': 'upright', 'threshold': .9}, 'n_steps': 400, 'fps': 20},
+                'metrics': ['upright'], 'target': {'metric': 'upright', 'threshold': .85}, 'n_steps': 1000,
+                'fps': 50},
     'catch': {'header': 'catch.h', 'draw': catch_config,
               'spec': {'use_pixels': True, 'prev_frame': True, 'n_rows': 20, 'pixel_shape': [1, 20, 16]},
               'metrics': ['net_catch'], 'target': {'metric': 'net_catch', 'threshold': .8}, 'n_steps': 512, 'fps': 15},
-    'workshop': {'header': 'workshop.h', 'draw': workshop_config, 'spec': {'use_pixels': False, 'n_rows': 7},
+    'workshop': {'header': 'workshop.h', 'draw': workshop_config, 'spec': {'use_pixels': False, 'n_rows': 9},
                  'metrics': ['right'], 'target': {'metric': 'right', 'threshold': .9}, 'n_steps': 512, 'fps': 8},
     'forager': {'header': 'forager.h', 'draw': forager_config, 'spec': {'use_pixels': False, 'n_rows': 11},
                 'metrics': ['deposited'], 'target': {'metric': 'deposited', 'threshold': 100}, 'n_steps': 2048,

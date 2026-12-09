@@ -15,9 +15,9 @@
 #ifndef N_RAW_OBS
 #define N_RAW_OBS        7
 #endif
-#define MAZE_MAX         16
+#define MAZE_MAX         32
 
-typedef struct { i32 size, exit_x, exit_y, max_steps; u16 walls[MAZE_MAX]; } EnvConfig;  // walls: bit x of row y
+typedef struct { i32 size, exit_x, exit_y, max_steps; u32 walls[MAZE_MAX]; } EnvConfig;  // walls: bit x of row y
 typedef struct { i8 x, y; i16 step; } EnvObsRam;
 typedef struct { EnvObsRam obs; } EnvRam;
 #define N_RAM_OBS_BYTES ((i32)sizeof(EnvObsRam))
@@ -25,7 +25,7 @@ typedef struct { EnvObsRam obs; } EnvRam;
 
 static inline i32 maze_open(EnvConfig *config, i32 x, i32 y) {
     if (x < 0 || y < 0 || x >= config->size || y >= config->size) return 0;
-    return !((config->walls[y] >> x) & 1);
+    return !((config->walls[y] >> x) & 1u);
 }
 
 static inline void env_reset(EnvConfig *config, EnvRam *ram, f32 *rand) {

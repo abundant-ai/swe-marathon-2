@@ -18,8 +18,13 @@ from make_gpu_probe import slug
 MLP = {'net': 'mlp', 'n_hidden': 128, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 128}
 
 
-def variants(env, base, sweeps):
-    return [{'env': env, 'variant': label, 'override': base | o, 'seeds': [1], 'cap': 300} for label, o in sweeps]
+def variants(env, base, sweeps, cap=300, threshold=None):
+    """threshold: overrides the target so the oracle never stops early, for whole learning curves."""
+    return [{'env': env, 'variant': label, 'override': base | o, 'seeds': [1], 'cap': cap, 'threshold': threshold}
+            for label, o in sweeps]
+
+
+CURVE = {'cap': 240, 'threshold': 1e9}
 
 
 PLANS = {
@@ -43,6 +48,33 @@ PLANS = {
         + variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2}, [
             ('e500', {'n_epochs': 500}), ('e1500', {'n_epochs': 1500}),
             ('e1500-g999', {'n_epochs': 1500, 'gamma': .999})])
+    ),
+    # r2: harder maze (21-25), cart-pole swing-up, denser catch, two-stage workshop; whole curves
+    'r2': (
+        variants('maze', MLP | {'gamma': .99, 'lr': .005, 'cooldown': .2, 'entropy_coef': .03}, [
+            ('e2000', {'n_epochs': 2000}), ('e5000', {'n_epochs': 5000}),
+            ('e2000-ns256', {'n_epochs': 2000, 'n_steps': 256}), ('e2000-h256', {'n_epochs': 2000, 'n_hidden': 256})],
+            **CURVE)
+        + variants('recall', {'net': 'mingru', 'n_layers': 1, 'n_agents': 4096, 'n_steps': 64, 'gamma': .9,
+                              'cooldown': .2, 'n_epochs': 3000}, [
+            ('h64-anvil', {'n_hidden': 64, 'optim': 'anvil2'}), ('h64-l2-muon', {'n_hidden': 64, 'n_layers': 2,
+                                                                                 'optim': 'muon'}),
+            ('h128-anvil-lr002', {'n_hidden': 128, 'optim': 'anvil2', 'lr': .002}),
+            ('h16-ns32-muon', {'n_hidden': 16, 'n_steps': 32, 'optim': 'muon', 'n_epochs': 6000})], **CURVE)
+        + variants('swingup', MLP | {'n_hidden': 64, 'gamma': .99, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-ns256-g995', {'n_epochs': 1000, 'n_steps': 256, 'gamma': .995}),
+            ('e1000-h128', {'n_epochs': 1000, 'n_hidden': 128})], **CURVE)
+        + variants('catch', MLP | {'embed': {'patch_size': 4, 'embed_dim': 8}, 'gamma': .99, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-h256', {'n_epochs': 1000, 'n_hidden': 256}),
+            ('e1000-g95', {'n_epochs': 1000, 'gamma': .95})], **CURVE)
+        + variants('workshop', MLP | {'gamma': .97, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-h256', {'n_epochs': 1000, 'n_hidden': 256}), ('e1000-g99', {'n_epochs': 1000, 'gamma': .99})],
+            **CURVE)
+        + variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2}, [
+            ('e500', {'n_epochs': 500}), ('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})], **CURVE)
     ),
 }
 

@@ -13,8 +13,8 @@
 #define N_CONT_ACTS      0
 #define N_AGENTS_PER_ENV 1
 #define N_RANDS          4
-#define MAX_OBJ          3
-#define PADDLE_W         3
+#define MAX_OBJ          5
+#define PADDLE_W         2
 #ifndef IMG_H
 #define IMG_H            20
 #endif
