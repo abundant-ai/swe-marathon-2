@@ -53,7 +53,7 @@ def candidate_problems():
     return found
 
 
-def stage_private(t_ref_file=None):
+def stage_private(t_ref_file=None, calibration_cap=None):
     private = TASK / 'tests' / 'private'
     shutil.rmtree(private, ignore_errors=True)
     private.mkdir(parents=True)
@@ -65,12 +65,16 @@ def stage_private(t_ref_file=None):
     if t_ref_file:
         for name, t in json.loads(Path(t_ref_file).read_text()).items():
             ref['envs'][name]['t_ref_s'] = t
+    if calibration_cap:  # the oracle on the calibration seeds, each run capped at calibration_cap s
+        for e in ref['envs'].values():
+            e |= {'seeds': CALIBRATION_SEEDS, 't_ref_s': calibration_cap / 16}
     (private / 'reference.json').write_text(json.dumps(ref, indent=1) + '\n')
     return ref
 
 
-def build_bundle(hours):
-    dist = TASK / 'dist' / NAME
+def build_bundle(hours, calibration_cap=None):
+    name = NAME + ('-tref' if calibration_cap else '')
+    dist = TASK / 'dist' / name
     shutil.rmtree(dist, ignore_errors=True)
     dist.mkdir(parents=True)
     for d in ('environment', 'tests', 'solution'):
@@ -81,6 +85,11 @@ def build_bundle(hours):
     (dist / 'instruction.md').write_text(brief)
     toml = (TASK / 'task.toml').read_text()
     toml = re.sub(r'(\[agent\]\ntimeout_sec = )\d+', rf'\g<1>{hours * 3600}', toml)
+    if calibration_cap:
+        n_runs = len(REFERENCE['envs']) * len(CALIBRATION_SEEDS)
+        toml = toml.replace(f'name = "abundant/{NAME}"', f'name = "abundant/{name}"')
+        toml = re.sub(r'(\[verifier\]\n(?:.*\n)*?timeout_sec = )\d+',
+                      rf'\g<1>{int(n_runs * (calibration_cap + 120) + 1800)}', toml)
     (dist / 'task.toml').write_text(toml)
     return dist
 
@@ -89,13 +98,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--hours', type=int, default=12)
     ap.add_argument('--t-ref', help='JSON {env: seconds} overriding REFERENCE t_ref_s (from calibration)')
+    ap.add_argument('--calibration', type=float, metavar='CAP_S',
+                    help='build dist/<task>-tref: the private runs use the calibration seeds, each capped at CAP_S; '
+                         'run it with the oracle and take each environment\'s median time to target as t_ref')
     a = ap.parse_args()
     problems = candidate_problems()
     if problems:
         raise SystemExit('candidate-visible files name grading internals: ' + '; '.join(problems))
-    ref = stage_private(a.t_ref)
+    ref = stage_private(a.t_ref, a.calibration)
     missing = [e for e, v in ref['envs'].items() if not v['t_ref_s']]
-    dist = build_bundle(a.hours)
+    dist = build_bundle(a.hours, a.calibration)
     print(f'staged tests/private; bundle {dist} ({a.hours} h)')
     if missing:
         print(f'warning: no t_ref for {missing}: the verifier will refuse to score')

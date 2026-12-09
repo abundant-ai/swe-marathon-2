@@ -15,7 +15,7 @@ Each environment comes with a target, a metric and a threshold, and a time limit
 Everything we provide is in `/opt/rlspeed`. `envs/` holds the public environments. Each is a C header that compiles both as host code and as CUDA device code, with an `env.json` that gives its configuration, observation, action heads, target and time limit. The `rlspeed` Python package steps environments on the CPU and defines exactly what a policy observes. It is slow and is there to define behaviour, not to train with.
 
 ```
-python -m rlspeed.run --trainer /app/trainer --env /opt/rlspeed/envs/atari_pong --out DIR
+python -m rlspeed.run --trainer /app/trainer --env /opt/rlspeed/envs/atari_pong-pixels --out DIR
 python -m rlspeed.evaluate DIR
 ```
 
