@@ -915,7 +915,10 @@ reproduce on arm64 with or without the changes (`m_missing_data_multistage_radia
 `f_mat_mohr_coulomb_hardening`: the gold's exit code differs from the x86 recording), and three
 cgx cases differed gold against gold under full load and passed when rerun alone, again with
 either grader. The CUA disk rule was run in the stage with a stand-in for `cua-verify`: 1.5 GiB
-after two starts is allowed, 1.5 GiB after one voids the stage. Oracle and do-nothing: pending.
+after two starts is allowed, 1.5 GiB after one voids the stage. On Oddish: oracle **1.0** (raw 1.0,
+computer-use stage 22/22, verifier 79 min), do-nothing **0.0**. QA: **1 must-fix, 11 should-fix**,
+none about the six fixes' correctness; the must-fix (the scripted GUI sessions' `HOME`) is older
+than this version.
 
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
