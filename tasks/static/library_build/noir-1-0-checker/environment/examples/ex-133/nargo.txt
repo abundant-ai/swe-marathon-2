@@ -1,0 +1,57 @@
+warning: variable does not need to be mutable
+   ┌─ src/lib.nr:25:13
+   │
+25 │     let mut x = n;
+   │             -
+   │
+
+warning: variable does not need to be mutable
+   ┌─ src/lib.nr:32:13
+   │
+32 │     let mut tick = || { seen += 1; };
+   │             ----
+   │
+
+warning: variable does not need to be mutable
+   ┌─ src/lib.nr:38:13
+   │
+38 │     let mut kept = n * 3;
+   │             ----
+   │
+
+error: Expected type &mut _, found type &u32
+  ┌─ src/lib.nr:7:5
+  │
+7 │     *r = 0;
+  │     --
+  │
+
+error: `r` is a `&` reference, so it cannot be written to
+  ┌─ src/lib.nr:7:6
+  │
+7 │     *r = 0;
+  │      -
+  │
+
+error: Variable `count` must be mutable to be assigned to
+   ┌─ src/lib.nr:13:9
+   │
+13 │         count = count + n;
+   │         -----
+   │
+
+error: Cannot mutate immutable variable `total`
+   ┌─ src/lib.nr:20:18
+   │
+20 │     add_one(&mut total);
+   │                  -----
+   │
+
+error: Mutable variable seen captured in lambda must be a mutable reference
+   ┌─ src/lib.nr:32:25
+   │
+32 │     let mut tick = || { seen += 1; };
+   │                         ---- Use '&mut' instead of 'mut' to capture a mutable variable.
+   │
+
+Aborting due to 5 previous errors

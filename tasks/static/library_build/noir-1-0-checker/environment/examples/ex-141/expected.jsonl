@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/lib.nr", "line": 28, "column": 5, "message": "No matching impl found for `u32: Weight`"}
+{"severity": "error", "file": "src/lib.nr", "line": 35, "column": 34, "message": "expected type U, found type T"}

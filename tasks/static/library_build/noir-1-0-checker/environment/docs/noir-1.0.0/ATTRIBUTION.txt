@@ -1,0 +1,7 @@
+Source: https://github.com/noir-lang/noir, tag v1.0.0, commit 275d3ab1a5c916c6ea73e8d6b943f685f574500c
+Path in the source tree: docs/versioned_docs/version-v1.0.0 (Markdown pages only; the NoirJS reference, the tooling pages and the page on getting started with an AI agent are not included)
+Retrieved: 2026-12-04
+Licence: dual Apache-2.0 / MIT (LICENSE-APACHE, LICENSE-MIT in this folder).
+Changes in this copy: in language/comptime.md, language/attributes.md, guides/thinking_in_circuits.md
+and reference/nargo_commands.md a few words of prose were replaced by synonyms (two headings
+included). Code blocks and all other pages are as released.

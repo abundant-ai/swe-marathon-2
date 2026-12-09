@@ -1,0 +1,14 @@
+warning: struct `Triangle` is never constructed
+  ┌─ src/lib.nr:1:8
+  │
+1 │ struct Triangle {
+  │        -------- struct is never constructed
+  │
+
+warning: unused function area
+  ┌─ src/lib.nr:7:8
+  │
+7 │     fn area(self) -> Field {
+  │        ---- unused function
+  │
+

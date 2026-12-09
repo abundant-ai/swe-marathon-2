@@ -1,0 +1,11 @@
+{"severity": "warning", "file": "src/main.nr", "line": 36, "column": 5, "message": "Unused expression result of type bool"}
+{"severity": "warning", "file": "src/main.nr", "line": 37, "column": 9, "message": "unused variable both"}
+{"severity": "warning", "file": "src/main.nr", "line": 4, "column": 8, "message": "struct `Door` is never constructed"}
+{"severity": "warning", "file": "src/main.nr", "line": 16, "column": 4, "message": "unused function wait_for_open"}
+{"severity": "warning", "file": "src/main.nr", "line": 27, "column": 18, "message": "unused function spin"}
+{"severity": "error", "file": "src/main.nr", "line": 8, "column": 4, "message": "Duplicate definitions of function with name enter found"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 12, "message": "Only `comptime` globals may be mutable"}
+{"severity": "error", "file": "src/main.nr", "line": 18, "column": 5, "message": "`loop` is only allowed in unconstrained functions"}
+{"severity": "error", "file": "src/main.nr", "line": 20, "column": 13, "message": "break is only allowed in unconstrained functions"}
+{"severity": "error", "file": "src/main.nr", "line": 29, "column": 5, "message": "`loop` must have at least one `break` in it"}
+{"severity": "error", "file": "src/main.nr", "line": 37, "column": 16, "message": "Cannot add a `bool` to a `bool"}

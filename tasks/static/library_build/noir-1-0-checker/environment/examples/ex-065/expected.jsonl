@@ -1,0 +1,1 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 2, "column": 8, "message": "struct `MyStruct` is never constructed"}

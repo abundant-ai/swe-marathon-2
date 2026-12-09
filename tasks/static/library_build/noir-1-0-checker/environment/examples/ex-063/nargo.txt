@@ -1,0 +1,15 @@
+error: Functions cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/lib.nr:16:23
+   │
+16 │     let op = unsafe { pick_op() };
+   │                       ---------
+   │
+
+error: Cannot pass a reference from an unconstrained runtime to an constrained runtime
+   ┌─ src/lib.nr:18:22
+   │
+18 │     let s = unsafe { slot(x) };
+   │                      -------
+   │
+
+Aborting due to 2 previous errors

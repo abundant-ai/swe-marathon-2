@@ -1,0 +1,6 @@
+{"severity": "warning", "file": "src/main.nr", "line": 10, "column": 45, "message": "unused variable weights"}
+{"severity": "warning", "file": "src/main.nr", "line": 10, "column": 61, "message": "unused variable hook"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 17, "message": "unnecessary pub keyword on parameter for function tally"}
+{"severity": "error", "file": "src/main.nr", "line": 10, "column": 54, "message": "Invalid type found in the entry point to a program"}
+{"severity": "error", "file": "src/main.nr", "line": 10, "column": 67, "message": "Invalid type found in the entry point to a program"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 33, "message": "unnecessary pub keyword on return type for function tally"}

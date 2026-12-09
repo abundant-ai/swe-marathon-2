@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 7, "column": 9, "message": "unused variable e"}
+{"severity": "warning", "file": "src/lib.nr", "line": 12, "column": 5, "message": "Unused expression result of type bool"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 13, "message": "Type annotation needed"}
+{"severity": "error", "file": "src/lib.nr", "line": 17, "column": 20, "message": "no associated item named `open` found for `Store`"}
+{"severity": "error", "file": "src/lib.nr", "line": 18, "column": 7, "message": "Object type is unknown in field access"}

@@ -1,0 +1,5 @@
+{"severity": "error", "file": "src/lib.nr", "line": 9, "column": 5, "message": "missing field z in struct Tile"}
+{"severity": "error", "file": "src/lib.nr", "line": 13, "column": 7, "message": "Type Tile has no member named height"}
+{"severity": "error", "file": "src/lib.nr", "line": 17, "column": 9, "message": "Expected a tuple with 2 elements, found one with 3 elements"}
+{"severity": "error", "file": "src/lib.nr", "line": 22, "column": 6, "message": "Non homogeneous array, different element types found at indices (0,1)"}
+{"severity": "error", "file": "src/lib.nr", "line": 27, "column": 5, "message": "Expected a function, but found a(n) u32"}

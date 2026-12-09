@@ -1,0 +1,14 @@
+warning: struct `Rectangle` is never constructed
+  ┌─ src/lib.nr:1:8
+  │
+1 │ struct Rectangle {
+  │        --------- struct is never constructed
+  │
+
+warning: unused function log_area
+   ┌─ src/lib.nr:12:4
+   │
+12 │ fn log_area(r: Rectangle) {
+   │    -------- unused function
+   │
+

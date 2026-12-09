@@ -1,0 +1,32 @@
+error: Type Row has no member named values
+   ┌─ src/lib.nr:14:1
+   │
+14 │ #[describe]
+   │ ----------- While running this function attribute
+   ·
+25 │                 self.index + self.values
+   │                                   ------
+   │
+
+error: Comptime-only type `Quoted` cannot be used in non-comptime function
+   ┌─ src/lib.nr:10:19
+   │
+10 │ pub fn label() -> Quoted {
+   │                   ------
+   │
+
+error: Non-comptime variable `i` referenced in comptime code
+  ┌─ src/lib.nr:7:23
+  │
+7 │     comptime { square(i) }
+  │                       - Non-comptime variables can't be used in comptime code
+  │
+
+error: `quote` cannot be used in runtime code
+   ┌─ src/lib.nr:11:5
+   │
+11 │     quote { squares }
+   │     ----------------- Wrap this in a `comptime` block or function to use it
+   │
+
+Aborting due to 4 previous errors

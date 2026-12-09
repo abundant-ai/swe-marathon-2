@@ -1,0 +1,15 @@
+error: Integers must have the same bit width LHS is 32, RHS is 16
+  ┌─ src/main.nr:3:20
+  │
+3 │     let age: u16 = this_year - birth_year;
+  │                    ----------------------
+  │
+
+error: The value `300` cannot fit into `u8` which has range `0..=255`
+  ┌─ src/main.nr:4:21
+  │
+4 │     let limit: u8 = 300;
+  │                     ---
+  │
+
+Aborting due to 2 previous errors

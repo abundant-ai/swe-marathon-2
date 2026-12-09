@@ -1,0 +1,7 @@
+warning: struct `MyStruct` is never constructed
+  ┌─ src/lib.nr:2:8
+  │
+2 │ struct MyStruct {
+  │        -------- struct is never constructed
+  │
+

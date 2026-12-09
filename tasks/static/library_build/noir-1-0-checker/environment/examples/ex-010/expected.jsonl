@@ -1,0 +1,4 @@
+{"severity": "warning", "file": "src/main.nr", "line": 5, "column": 9, "message": "unused variable area"}
+{"severity": "error", "file": "src/main.nr", "line": 1, "column": 5, "message": "Could not resolve 'geometry' in path"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 21, "message": "Could not resolve 'Rectangle' in path"}
+{"severity": "error", "file": "src/main.nr", "line": 5, "column": 16, "message": "Could not resolve 'geometry' in path"}

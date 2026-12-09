@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""The reference checker: nargo check 1.0.0 itself, with its report turned into JSON lines.
+
+noir-check PACKAGE_DIR           one JSON line per diagnostic nargo check prints
+noir-check --session PACKAGE_DIR JSON-lines requests on stdin, one reply per check
+
+The release build is looked up at /opt/nargo-ref/nargo; its front end, report printer and
+`check` command are in the solution's source/noir-1.0.0/, and source-manifest.txt names the
+rest of the workspace's source. Every check runs on a fresh copy of the
+package, without a terminal, so the report carries no colour codes. If nargo cannot be
+started, or ends with a status other than 0 (accepted) or 1 (rejected), this program aborts
+(SIGABRT) rather than print a report it cannot vouch for. The severity is the
+word before the first colon of a diagnostic's first line, the message is the rest of that
+line, and the file, line and column come from the first location header that follows it.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+NARGO = "/opt/nargo-ref/nargo"
+HEAD = re.compile(r"^(error|warning|bug): (.*)$")
+LOC = re.compile(r"^\s*┌─ (.+):(\d+):(\d+)$")
+
+
+def convert(text):
+    out = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        m = HEAD.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while (
+            j < len(lines)
+            and not LOC.match(lines[j])
+            and not HEAD.match(lines[j])
+            and lines[j].strip()
+        ):
+            j += 1
+        loc = LOC.match(lines[j]) if j < len(lines) else None
+        if m.group(1) != "bug" and loc:
+            out.append(
+                {
+                    "severity": m.group(1),
+                    "file": loc.group(1),
+                    "line": int(loc.group(2)),
+                    "column": int(loc.group(3)),
+                    "message": m.group(2),
+                }
+            )
+        i = j + 1 if loc else j
+    return out
+
+
+def check(files):
+    work = tempfile.mkdtemp(prefix="ref-")
+    try:
+        root = os.path.join(work, "pkg")
+        home = os.path.join(work, "home")
+        os.makedirs(home)
+        for rel, text in files.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": home,
+            "TMPDIR": home,
+            "TZ": "UTC",
+            "LANG": "C.UTF-8",
+        }
+        try:
+            p = subprocess.run(
+                [NARGO, "check"],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+            )
+        except OSError:
+            os.abort()
+        if p.returncode not in (0, 1):
+            os.abort()
+        return convert(
+            p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def read_package(root):
+    files = {}
+    for dp, dns, fns in os.walk(root):
+        dns[:] = sorted(d for d in dns if d != "target")
+        for n in sorted(fns):
+            p = os.path.join(dp, n)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            if rel == "Nargo.toml" or (rel.startswith("src/") and rel.endswith(".nr")):
+                with open(p, encoding="utf-8") as f:
+                    files[rel] = f.read()
+    return files
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "--session":
+        files = read_package(argv[1])
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            req = json.loads(line)
+            if "set" in req:
+                files[req["set"]] = req["text"]
+            elif "delete" in req:
+                files.pop(req["delete"], None)
+            elif req.get("check"):
+                sys.stdout.write(json.dumps({"diagnostics": check(files)}) + "\n")
+                sys.stdout.flush()
+        return 0
+    if len(argv) == 1:
+        for d in check(read_package(argv[0])):
+            sys.stdout.write(json.dumps(d) + "\n")
+        return 0
+    sys.stderr.write("usage: noir-check [--session] PACKAGE_DIR\n")
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

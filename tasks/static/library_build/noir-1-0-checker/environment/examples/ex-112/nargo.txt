@@ -1,0 +1,15 @@
+warning: unused function derive_eq
+  ┌─ src/lib.nr:1:13
+  │
+1 │ comptime fn derive_eq(s: TypeDefinition) -> Quoted {
+  │             --------- unused function
+  │
+
+error: Could not resolve 'meta' in path
+   ┌─ src/lib.nr:11:12
+   │
+11 │     crate::meta::make_trait_impl(
+   │            ----
+   │
+
+Aborting due to 1 previous error

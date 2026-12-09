@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 17, "column": 7, "message": "unused trait CompSciStudent"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 22, "message": "Could not resolve 'String' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 8, "column": 28, "message": "Could not resolve 'String' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 12, "column": 30, "message": "Could not resolve 'String' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 18, "column": 30, "message": "Could not resolve 'String' in path"}

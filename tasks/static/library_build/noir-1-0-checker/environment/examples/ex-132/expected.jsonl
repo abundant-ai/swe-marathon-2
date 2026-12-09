@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/lib.nr", "line": 27, "column": 36, "message": "No method named 'weigh' found for type 'u16'"}
+{"severity": "error", "file": "src/lib.nr", "line": 61, "column": 19, "message": "No matching impl found for `u8: Tagged`"}

@@ -1,0 +1,15 @@
+warning: unused function derive_ord
+  ┌─ src/lib.nr:1:13
+  │
+1 │ comptime fn derive_ord(s: TypeDefinition) -> Quoted {
+  │             ---------- unused function
+  │
+
+error: Could not resolve 'meta' in path
+   ┌─ src/lib.nr:14:12
+   │
+14 │     crate::meta::make_trait_impl(s, name, signature, for_each_field, quote {}, body)
+   │            ----
+   │
+
+Aborting due to 1 previous error

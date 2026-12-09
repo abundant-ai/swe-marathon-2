@@ -1,0 +1,1 @@
+{"severity": "warning", "file": "src/main.nr", "line": 11, "column": 5, "message": "Unused expression result of type [Field; (0 - 1)]"}

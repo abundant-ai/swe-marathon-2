@@ -1,0 +1,22 @@
+error: Vectors cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/lib.nr:27:24
+   │
+27 │     let all = unsafe { read_all(n) };
+   │                        -----------
+   │
+
+error: Vectors cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/lib.nr:29:22
+   │
+29 │     let b = unsafe { read_batch(n) };
+   │                      -------------
+   │
+
+error: Vectors cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/lib.nr:32:25
+   │
+32 │     let pair = unsafe { echo((n, @[n])) };
+   │                         ---------------
+   │
+
+Aborting due to 3 previous errors

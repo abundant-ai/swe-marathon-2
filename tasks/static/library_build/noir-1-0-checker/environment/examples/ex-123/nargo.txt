@@ -1,0 +1,8 @@
+error: `ps` is a `&` reference, so it cannot be written to
+  ┌─ src/main.nr:4:5
+  │
+4 │     ps[0] = 1; // Error: `ps` is a `&` reference, so it cannot be written to
+  │     --
+  │
+
+Aborting due to 1 previous error
