@@ -4800,3 +4800,8 @@ without waiting.
   gone through the fixed verifier on the platform. The 0.462 measurement
   comes from the `v26s` run: the same learner files on the verifier before
   the fixes. A resubmission is scheduled for 08:20 UTC.
+- Local test suite on the fixed code: `pytest checks`, 70 passed in 62
+  minutes (CPU). It started before the average was ported into
+  `solution/`, so the tests that load the reference may have read either
+  version; the ported files were checked separately (save, load, identical
+  predictions).
