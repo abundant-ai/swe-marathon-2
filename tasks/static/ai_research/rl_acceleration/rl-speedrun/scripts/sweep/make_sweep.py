@@ -97,6 +97,29 @@ PLANS = {
            + variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2},
                       [('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})], **CURVE)]
     ),
+    # r4: double-pendulum swingup, shape-coded catch, recall with 4 symbols and 15-30 delays, maze 27-31;
+    # seed variance for workshop and forager
+    'r4': (
+        variants('swingup', MLP | {'gamma': .99, 'cooldown': .2}, [
+            ('e2000', {'n_epochs': 2000}), ('e5000', {'n_epochs': 5000}),
+            ('e2000-ns256-g995', {'n_epochs': 2000, 'n_steps': 256, 'gamma': .995}),
+            ('e2000-h256', {'n_epochs': 2000, 'n_hidden': 256})], **CURVE)
+        + variants('catch', MLP | {'embed': {'patch_size': 4, 'embed_dim': 8}, 'gamma': .95, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-p2', {'n_epochs': 1000, 'embed': {'patch_size': 2, 'embed_dim': 8}})], **CURVE)
+        + variants('recall', {'net': 'mingru', 'n_hidden': 64, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 64,
+                              'gamma': .9, 'cooldown': .2, 'n_epochs': 3000, 'optim': 'muon'}, [
+            ('h64-l2-muon', {}), ('h128-l2-muon', {'n_hidden': 128}),
+            ('h64-l2-muon-e6000', {'n_epochs': 6000})], **CURVE)
+        + [e | {'seeds': [1, 2]} for e in variants(
+            'maze', MLP | {'gamma': .99, 'lr': .005, 'cooldown': .2, 'entropy_coef': .03}, [
+                ('e5000', {'n_epochs': 5000}), ('e5000-ns256', {'n_epochs': 5000, 'n_steps': 256})], **CURVE)]
+        + [e | {'seeds': [2, 3]} for e in variants('workshop', MLP | {'gamma': .99, 'cooldown': .2},
+                                                   [('e1000-g99', {'n_epochs': 1000})], **CURVE)]
+        + [e | {'seeds': [4, 5]} for e in variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2},
+                                                   [('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})],
+                                                   **CURVE)]
+    ),
 }
 
 SOLVE = '''#!/usr/bin/env bash

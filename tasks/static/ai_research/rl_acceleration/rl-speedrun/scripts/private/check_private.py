@@ -1,5 +1,5 @@
 """Sanity-check the private environments on the CPU: they build, random play stays below the target,
-and a scripted policy that knows the configuration reaches it.
+and a scripted policy that knows the configuration does well (none for swingup).
 
 Usage: python check_private.py [--seeds 3] [--only NAME ...] [--device cpu]
 Prints, per environment and seed, the target metric of random play and of the scripted policy.
@@ -104,20 +104,6 @@ def recall_policy(v):
     return pol
 
 
-def swingup_policy(v):
-    """Energy pumping with the cart kept near the middle, then a PD balance (nominal parameters)."""
-    F, track, m, l, g = v['max_force'], v['track'], v['pole_mass'], v['half_len'], v['gravity']
-
-    def pol(obs, t, state, g_):
-        x, xd, c, s, w = obs.unbind(1)
-        th = torch.atan2(s, c)
-        energy = .5 * (4 / 3) * m * l ** 2 * w ** 2 + m * g * l * (c - 1)
-        pump = (5 * energy * torch.sign(w * c + 1e-9)).clamp(-.5, .5) - .3 * x / track - .15 * xd
-        bal = (40 * th + 8 * w + 2 * x + 4 * xd) / F
-        return torch.where(c > .8, bal, pump).clamp(-1, 1)[:, None]
-    return pol
-
-
 def catch_policy(v, env, n_obj=5, pw=2):
     """Reads the env's ram (two frames: the current frame starts after the previous one)."""
     h, w = 20, 16
@@ -143,7 +129,7 @@ def catch_policy(v, env, n_obj=5, pw=2):
                 x, y, dx, kind = r[base + 4 * i:base + 4 * i + 4]
                 if kind:
                     steps = h - 1 - y
-                    objs.append((steps, landing(x, dx, steps), kind))
+                    objs.append((steps, landing(x, dx, steps), 1 if (v['good_mask'] >> (kind - 1)) & 1 else 2))
             objs.sort()
             bad = [(s, lx) for s, lx, k in objs if k == 2]
 
@@ -210,7 +196,7 @@ def forager_policy(v):
     return pol
 
 
-SCRIPTED = {'maze': maze_policy, 'recall': recall_policy, 'swingup': swingup_policy, 'catch': catch_policy,
+SCRIPTED = {'maze': maze_policy, 'recall': recall_policy, 'catch': catch_policy,
             'workshop': workshop_policy, 'forager': forager_policy}
 
 
@@ -230,9 +216,11 @@ def main():
             row = env.env_metrics.index(pe.PRIVATE[name]['target']['metric'])
             n_steps = pe.PRIVATE[name]['n_steps']
             r, nr = run(env, random_policy(env), n_steps, row)
-            env = Env(d, n_agents=a.agents, device=a.device)
-            pol = SCRIPTED[name](values, env) if name == 'catch' else SCRIPTED[name](values)
-            s, ns = run(env, pol, n_steps, row)
+            s, ns = math.nan, 0
+            if name in SCRIPTED:  # swingup has none: the oracle's learning curve shows its target is reachable
+                env = Env(d, n_agents=a.agents, device=a.device)
+                pol = SCRIPTED[name](values, env) if name == 'catch' else SCRIPTED[name](values)
+                s, ns = run(env, pol, n_steps, row)
             th = pe.PRIVATE[name]['target']['threshold']
             print(f'{name:9} seed {seed}: random {r:8.3f} ({nr:6d})  scripted {s:8.3f} ({ns:6d})  threshold {th}  '
                   f'obs {env.obs_shape} acts {env.disc_acts}+{env.n_cont_acts}', flush=True)

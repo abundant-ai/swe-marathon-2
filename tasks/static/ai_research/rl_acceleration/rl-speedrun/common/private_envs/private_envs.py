@@ -58,7 +58,7 @@ def _bfs(wall, src):
 
 
 def maze_config(rng):
-    size = rng.choice([21, 23, 25])
+    size = rng.choice([27, 29, 31])
     wall = _maze_walls(rng, size, p_loop=.05)
     open_cells = [(x, y) for y in range(size) for x in range(size) if not wall[y][x]]
     exit_ = rng.choice(open_cells)
@@ -72,22 +72,24 @@ def maze_config(rng):
 # the others ------------------------------------------------------------------------------------
 
 def recall_config(rng):
-    v = {'n_show': 3, 'delay': rng.randint(10, 20), 'noise': 1.}
+    v = {'n_show': 4, 'delay': rng.randint(15, 30), 'noise': 1.}
     return struct.pack('<iif', v['n_show'], v['delay'], v['noise']), v, {}
 
 
 def swingup_config(rng):
-    v = {'gravity': 9.8 * rng.uniform(.95, 1.05), 'cart_mass': 1., 'pole_mass': .1 * rng.uniform(.9, 1.1),
-         'half_len': .5 * rng.uniform(.9, 1.1), 'max_force': 8. * rng.uniform(.97, 1.03), 'dt': .02, 'track': 2.,
-         'upright_cos': .9, 'jitter': .1, 'max_steps': 500, 'hold': 200, 'n_sub': 2}
-    keys = ('gravity', 'cart_mass', 'pole_mass', 'half_len', 'max_force', 'dt', 'track', 'upright_cos', 'jitter',
-            'max_steps', 'hold', 'n_sub')
-    return struct.pack('<9f3i', *(v[k] for k in keys)), v, {}
+    v = {'gravity': 9.8 * rng.uniform(.95, 1.05), 'cart_mass': 1., 'm1': .1 * rng.uniform(.9, 1.1),
+         'm2': .1 * rng.uniform(.9, 1.1), 'l1': .5 * rng.uniform(.9, 1.1), 'l2': .5 * rng.uniform(.9, 1.1),
+         'max_force': 20. * rng.uniform(.95, 1.05), 'dt': .02, 'track': 2.5, 'upright': .9, 'jitter': .1,
+         'damping': .01, 'max_steps': 500, 'hold': 200, 'n_sub': 4}
+    keys = ('gravity', 'cart_mass', 'm1', 'm2', 'l1', 'l2', 'max_force', 'dt', 'track', 'upright', 'jitter',
+            'damping', 'max_steps', 'hold', 'n_sub')
+    return struct.pack('<12f3i', *(v[k] for k in keys)), v, {}
 
 
 def catch_config(rng):
-    v = {'n_drop': 40, 'spawn_every': rng.choice([2, 3]), 'fall_every': 1, 'p_good': .5, 'p_drift': .7}
-    data = struct.pack('<3i2f', v['n_drop'], v['spawn_every'], v['fall_every'], v['p_good'], v['p_drift'])
+    v = {'n_drop': 40, 'spawn_every': rng.choice([2, 3]), 'fall_every': 1, 'good_mask': rng.choice([1, 2, 4, 3, 5, 6]),
+         'p_drift': .7}
+    data = struct.pack('<4if', v['n_drop'], v['spawn_every'], v['fall_every'], v['good_mask'], v['p_drift'])
     return data, v, {}
 
 
@@ -126,7 +128,7 @@ PRIVATE = {
     'workshop': {'header': 'workshop.h', 'draw': workshop_config, 'spec': {'use_pixels': False, 'n_rows': 9},
                  'metrics': ['right'], 'target': {'metric': 'right', 'threshold': .7}, 'n_steps': 512, 'fps': 8},
     'forager': {'header': 'forager.h', 'draw': forager_config, 'spec': {'use_pixels': False, 'n_rows': 11},
-                'metrics': ['deposited'], 'target': {'metric': 'deposited', 'threshold': 100}, 'n_steps': 2048,
+                'metrics': ['deposited'], 'target': {'metric': 'deposited', 'threshold': 120}, 'n_steps': 2048,
                 'fps': 15},
 }
 
