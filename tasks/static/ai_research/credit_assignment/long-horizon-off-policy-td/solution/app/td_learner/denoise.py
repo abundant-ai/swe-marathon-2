@@ -193,6 +193,7 @@ class Denoiser:
             return True
         if len(rows) < CALIBRATION_ROWS:
             return False
+        exact, rows = list(exact[:CALIBRATION_SAMPLE]), list(rows[:CALIBRATION_SAMPLE])  # the window
         keys = [e + r.tobytes() for e, r in zip(exact, rows)]
         if len(set(keys)) < len(keys):  # an exact repeat: noise-free data
             self.decided = True

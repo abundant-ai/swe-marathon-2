@@ -3233,3 +3233,22 @@ and on every noisy one it turns on. The noisy experiment curves were recomputed;
 unchanged within their standard errors (σ = 0.6: 0.0012, 31.7× better than LSTD; public noisy
 instance: 0.0114 against 0.231). Learner unit tests: 29 passed, including a new test that appending
 rows never changes an earlier row's cell.
+
+An independent review of the rewritten Proposition 5 against the code found thirteen points, all
+now addressed:
+
+- **The main gap.** T₀ (the last opening) is not a stopping time, and the final centers depend on the
+  data, so the claim "Markov from T₀ on" did not follow. The proof now goes through a uniform law
+  of large numbers over nearest-center maps with at most M centers (each cell an intersection of
+  half-spaces).
+- **Two code mismatches.** Packets were keyed on a cell's first row instead of its ID, and the
+  repeat test could look past the 4,096-row window. Both are fixed. Neither changes any noisy
+  result: cells could only share a first row without noise, or after step 1a dropped slots, and
+  step 1a is off at 32 or 64 slots.
+- **The rest.** The readout's design term now goes through uniform integrability. The proposition
+  states its assumptions: a fixed drop set, a noise density, and exact arithmetic. It also says
+  that a spurious cell's mean is biased by selection, and its wording follows the per-episode
+  assignment the code does.
+
+`pytest checks/`: 116 passed, 2 skipped. Learner tests: 29 passed.
+

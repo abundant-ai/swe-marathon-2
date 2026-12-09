@@ -92,7 +92,7 @@ class Learner:
         self.state_packet = np.empty(0, dtype=np.int64)  # the packet of each model state
 
     def _packet_of(self, index: np.ndarray, values: np.ndarray, policy: np.ndarray | None,
-                   behavior: np.ndarray | None) -> int:
+                   behavior: np.ndarray | None, cell: int = -1) -> int:
         """The packet id of a row once the exogenous features are removed (registering it if new)."""
         if self.drop.size:
             gone = self.dropped[index] & (values != 0.0)
@@ -107,6 +107,8 @@ class Learner:
         key = index.tobytes() + values.tobytes()
         if self.evaluation:
             key += policy.tobytes() + behavior.tobytes()
+        if cell >= 0:  # a denoised row: the cell, not its stored row, identifies the packet
+            key += b"cell" + cell.to_bytes(8, "little")
         known = self.packet_ids.get(key)
         if known is None:
             known = self.packet_ids[key] = len(self.packet_index)
@@ -142,7 +144,7 @@ class Learner:
                 self.raw_target.append(policy[tick] if self.evaluation else None)
                 self.raw_behavior.append(behavior[tick])
                 self.raw_cluster.append(cluster)
-                self.raw_packet.append(self._packet_of(index[tick], row, self.raw_target[-1], behavior[tick]))
+                self.raw_packet.append(self._packet_of(index[tick], row, self.raw_target[-1], behavior[tick], cluster))
             raw[tick] = known
         packet_of = np.asarray(self.raw_packet, dtype=np.int64)
         return raw, np.where(raw >= 0, packet_of[np.maximum(raw, 0)], -1)
@@ -151,7 +153,8 @@ class Learner:
         """Recompute every raw row's packet and every stored step's history after ``drop`` changed."""
         self.packet_ids, self.packet_index, self.packet_features, self.packet_policy = {}, [], [], []
         self.raw_packet = [self._packet_of(self.raw_index[r], self.raw_features[r], self.raw_target[r],
-                                           self.raw_behavior[r]) for r in range(len(self.raw_index))]
+                                           self.raw_behavior[r], self.raw_cluster[r])
+                           for r in range(len(self.raw_index))]
         packet_of = np.asarray(self.raw_packet, dtype=np.int64)
         self.packet = np.where(self.raw >= 0, packet_of[np.maximum(self.raw, 0)], -1)
         for first, rows, terminated in self.episodes:
