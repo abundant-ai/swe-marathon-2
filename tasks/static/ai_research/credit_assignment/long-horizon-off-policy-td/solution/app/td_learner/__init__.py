@@ -188,6 +188,23 @@ class Learner:
         state, rest = np.divmod(self.readout_keys, self.readout_rows * self.spec.num_actions)
         return state * max(1, len(self.raw_index)) * self.spec.num_actions + rest
 
+    def _state_of(self, rows: np.ndarray) -> np.ndarray:
+        """Current model state of each stored step in ``rows`` (-1 if it has none)."""
+        leaf = leaves(self.hashes[rows], self.splits)
+        return np.fromiter((self.leaf_ids.get(int(h), -1) for h in leaf), np.int64, rows.size)
+
+    def _carry_steps(self, rows: np.ndarray, before: np.ndarray, value: np.ndarray) -> np.ndarray:
+        """Warm start after a change of D: each new state takes the mean old value of its steps."""
+        warm = np.zeros(self.model.size, dtype=np.float64)
+        if not value.size or not rows.size:
+            return warm
+        after = self._state_of(rows)
+        keep = (before >= 0) & (before < value.size) & (after >= 0)
+        total = np.bincount(after[keep], weights=value[before[keep]], minlength=self.model.size)
+        count = np.bincount(after[keep], minlength=self.model.size)
+        np.divide(total, count, out=warm, where=count > 0)
+        return warm
+
     def _carry(self, end: int, splits: list[tuple[np.ndarray, ...]], ids: dict[int, int], value: np.ndarray) -> np.ndarray:
         """Warm start after a rebuild: each new state takes the old value of the old state it refines."""
         rows = np.flatnonzero(self.packet[:end] >= 0)
@@ -271,10 +288,12 @@ class Learner:
                 self.drop = drop
                 self.dropped = np.zeros(len(self.theta), dtype=bool)
                 self.dropped[drop] = True
+                # packet IDs change, so carry values through the stored steps instead of the tree
+                rows = np.flatnonzero(self.packet[:start] >= 0)
+                carried = (rows, self._state_of(rows), self.value)
                 self._repacket()
-                old_value = np.empty(0, dtype=np.float64)  # new packet IDs: nothing to carry
             else:
-                old_value = self.value
+                carried = None
             counted = self.has_next & (self.packet >= 0)
             old_splits, old_ids = self.splits, self.leaf_ids
             keep = eligible(self.tick, self.cap, self.window)
@@ -287,7 +306,10 @@ class Learner:
             self.readout_keys = np.empty(0, dtype=np.int64)
             self.readout_counts = np.empty(0, dtype=np.float64)
             self._count(0)
-            self.value = self._carry(start, old_splits, old_ids, old_value)
+            if carried is None:
+                self.value = self._carry(start, old_splits, old_ids, self.value)
+            else:
+                self.value = self._carry_steps(*carried)
         else:
             self._count(start)
         return True
