@@ -4604,3 +4604,34 @@ without waiting.
   diag14 with the highest earlier accuracy, combined). Same rule.
 - Trial 119 (deepseek, 12 hours) has left the agent phase and is being
   scored.
+
+### 2026-12-09 (hundred-and-twenty-ninth entry)
+
+- diag15 finished at 02:19 UTC (`experiment/v25/diag15-ecb4729a/`):
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | control | 0.656 | 0.271 | 0.422 |
+  | averaged generator, rate 0.002 | 0.612 | 0.286 | 0.418 |
+  | rate 0.008 | 0.614 | 0.296 | 0.426 |
+  | rate 0.008, seed 1 | 0.610 | 0.291 | 0.421 |
+  | rate 0.03 | 0.616 | 0.292 | 0.424 |
+  | rate 0.008, distillation weight 6 | 0.601 | 0.293 | 0.420 |
+  | rate 0.008, three generated vectors | 0.610 | 0.294 | 0.423 |
+  | warm-up 44,800, distillation weight 6 | 0.618 | 0.280 | 0.416 |
+
+- Replaying from the averaged generator is the first change in eight
+  batches with a consistent effect: earlier accuracy rises by 0.02 to
+  0.025 in all six runs that use it, and mistakes sent to the newest pair
+  fall from 0.235 to about 0.20. Current accuracy falls by 0.04, so the
+  mean moves only from 0.419–0.422 to 0.424 (two seeds at rate 0.008),
+  under the 0.427 bar. The product of the two accuracies is slightly
+  higher (0.182 against 0.178): a small step of the frontier and a slide
+  along it toward retention.
+- diag16 submitted at 02:20 UTC (`…-diag16-6c83212d`, eight runs, all with
+  the averaged generator at 0.008): the score offset on the newest pair at
+  -0.01, -0.02 and -0.04 (favouring the newest classes, to slide back
+  toward current accuracy), two seeds each; a third seed of the plain
+  averaged setting; a second seed of rate 0.03. Same rule: a two-run mean
+  of 0.427 or more goes to the hidden streams.
+- Trial 119 is still being scored (02:20 UTC).
