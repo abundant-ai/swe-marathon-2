@@ -56,3 +56,19 @@ def test_learner_with_exogenous_features_approaches_the_plain_error():
     plain = runner.run(base, make_learner, "evaluation", 60_000, 7).metric[-1]
     extended = runner.run(instance, make_learner, "evaluation", 60_000, 7).metric[-1]
     assert extended <= 2.0 * plain + 0.01
+
+
+def test_constant_episode_rates_make_no_rate_link():
+    """Components on at every step have constant rates; rounding noise must not link them."""
+    detector = Detector(2, 1, 2)
+    rng = np.random.default_rng(3)
+    value = 0.37  # a feature value that is not exact in binary
+    for _ in range(400):
+        length = int(rng.integers(50, 900))
+        rate = np.full(length, value).sum() / length  # as an episode's rate is computed
+        detector.episode_index.append(np.arange(2))
+        detector.episode_rate.append(np.array([rate, rate]))
+    label = np.array([0, 1])
+    linked = np.ones(2, dtype=bool)
+    kept = detector._episode_links(label, linked, np.array([0]))
+    assert kept.tolist() == [0]
