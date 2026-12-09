@@ -4775,7 +4775,28 @@ without waiting.
   retention 0.283 at performance 0.755; about 2,500 s). The agent-share
   criterion is not: 0.83.
 - `scripts/prepare.py` staged, `scripts/package.py` built, uploaded at
-  07:45 UTC as version 27 of the task; reference run is trial 125 (the
+  07:11 UTC as version 27 of the task; reference run is trial 125 (the
   platform added trial 124, a model run that was not requested). It is
   the second measurement of the 0.462 reference and the first run of the
-  fixed verifier. Result pending.
+  fixed verifier.
+
+### 2026-12-09 (hundred-and-thirty-fourth entry)
+
+- Trial 125 failed in 2 min 17 s at `image_build_failed`: the reference
+  was copied in, then the build of the verifier image failed on the
+  platform. The build log is not retrievable from here. Trials 126 and 127
+  (resubmissions) failed at once on the same cached image.
+- Changed one comment line in `tests/Dockerfile` to get a fresh image
+  (platform version 28, trial 129): failed the same way after 2 min 16 s.
+- Control: the `v26s` bundle, whose verifier built and ran this morning,
+  with only that comment line changed (`…-ctl-3658173c`): its image build
+  failed too. So the fault is not in the final-check edits; the verifier
+  image that built on 8 December no longer builds on the platform today.
+- Checked from here, all sound: the unpinned install of the review client
+  resolves, installs and imports on Python 3.12; every wheel address in
+  `tests/private/uv.lock` answers; both base images exist; the Ubuntu
+  archives answer. No step of the Dockerfile is shown to fail.
+- State: version 27's content is final and pushed, but no run has yet
+  gone through the fixed verifier on the platform. The 0.462 measurement
+  comes from the `v26s` run: the same learner files on the verifier before
+  the fixes. A resubmission is scheduled for 08:20 UTC.
