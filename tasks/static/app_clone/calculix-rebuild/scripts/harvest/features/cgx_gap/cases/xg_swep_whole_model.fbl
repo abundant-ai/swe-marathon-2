@@ -1,0 +1,23 @@
+read sphere_vol.fbd
+pnt q1 3 0 0
+pnt q2 4 0 0
+pnt q3 4 1 0
+line m1 q1 q2 2
+line m2 q2 q3 2
+lcmb C1 + m1 + m2
+seta SUB s A001
+seta ALLG p all
+seta ALLG l all
+seta ALLG c all
+seta ALLG s all
+seta ALLG b all
+seta ALLG se SUB
+seta ALLG sh SPH1
+swep ALLG UP tra 0 0 2 3 a
+prnt se UP
+prnt b
+seta LIN l m1 m2
+comp LIN do
+swep LIN ROT rot q1 q2 30 2
+prnt se ROT
+send all fbd

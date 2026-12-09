@@ -1,0 +1,134 @@
+seto AALL
+pnt Ac0 0.000000 0.000000 0.000000
+pnt Ac1 0.000000 0.000000 1.000000
+pnt Ap000 1.000000 0.000000 0.000000
+pnt Ap001 1.000000 0.000000 1.000000
+pnt Ap010 0.866025 0.500000 0.000000
+pnt Ap011 0.866025 0.500000 1.000000
+pnt Ap100 2.000000 0.000000 0.000000
+pnt Ap101 2.000000 0.000000 1.000000
+pnt Ap110 1.732051 1.000000 0.000000
+pnt Ap111 1.732051 1.000000 1.000000
+line Ar00 Ap000 Ap100 2
+line Ar01 Ap001 Ap101 2
+line Ar10 Ap010 Ap110 2
+line Ar11 Ap011 Ap111 2
+line Aa00 Ap000 Ap010 Ac0 4
+line Aa01 Ap001 Ap011 Ac1 4
+line Aa10 Ap100 Ap110 Ac0 4
+line Aa11 Ap101 Ap111 Ac1 4
+line Az00 Ap000 Ap001 2
+line Az01 Ap010 Ap011 2
+line Az10 Ap100 Ap101 2
+line Az11 Ap110 Ap111 2
+surf Azb blend Ar00 Aa10 Ar10 Aa00
+surf Azt blend Ar01 Aa11 Ar11 Aa01
+surf Ari blend Aa00 Az01 Aa01 Az00
+surf Aro blend Aa10 Az11 Aa11 Az10
+surf At0 blend Ar00 Az10 Ar01 Az00
+surf At1 blend Ar10 Az11 Ar11 Az01
+body AB Azb Azt Ari Aro At0 At1
+setc AALL
+seta ARI s Ari
+seta ARO s Aro
+seta AT0 s At0
+seta AT1 s At1
+seta AZB s Azb
+seta AZT s Azt
+seto BALL
+pnt Bc0 0.000000 0.000000 0.000000
+pnt Bc1 0.000000 0.000000 1.000000
+pnt Bp000 2.000000 0.000000 0.000000
+pnt Bp001 2.000000 0.000000 1.000000
+pnt Bp010 1.732051 1.000000 0.000000
+pnt Bp011 1.732051 1.000000 1.000000
+pnt Bp100 3.000000 0.000000 0.000000
+pnt Bp101 3.000000 0.000000 1.000000
+pnt Bp110 2.598076 1.500000 0.000000
+pnt Bp111 2.598076 1.500000 1.000000
+line Br00 Bp000 Bp100 2
+line Br01 Bp001 Bp101 2
+line Br10 Bp010 Bp110 2
+line Br11 Bp011 Bp111 2
+line Ba00 Bp000 Bp010 Bc0 4
+line Ba01 Bp001 Bp011 Bc1 4
+line Ba10 Bp100 Bp110 Bc0 4
+line Ba11 Bp101 Bp111 Bc1 4
+line Bz00 Bp000 Bp001 2
+line Bz01 Bp010 Bp011 2
+line Bz10 Bp100 Bp101 2
+line Bz11 Bp110 Bp111 2
+surf Bzb blend Br00 Ba10 Br10 Ba00
+surf Bzt blend Br01 Ba11 Br11 Ba01
+surf Bri blend Ba00 Bz01 Ba01 Bz00
+surf Bro blend Ba10 Bz11 Ba11 Bz10
+surf Bt0 blend Br00 Bz10 Br01 Bz00
+surf Bt1 blend Br10 Bz11 Br11 Bz01
+body BB Bzb Bzt Bri Bro Bt0 Bt1
+setc BALL
+seta BRI s Bri
+seta BRO s Bro
+seta BT0 s Bt0
+seta BT1 s Bt1
+seta BZB s Bzb
+seta BZT s Bzt
+seto CALL
+pnt Cc0 0.000000 0.000000 0.000000
+pnt Cc1 0.000000 0.000000 1.000000
+pnt Cp000 1.980000 0.000000 0.000000
+pnt Cp001 1.980000 0.000000 1.000000
+pnt Cp010 1.714730 0.990000 0.000000
+pnt Cp011 1.714730 0.990000 1.000000
+pnt Cp100 3.000000 0.000000 0.000000
+pnt Cp101 3.000000 0.000000 1.000000
+pnt Cp110 2.598076 1.500000 0.000000
+pnt Cp111 2.598076 1.500000 1.000000
+line Cr00 Cp000 Cp100 2
+line Cr01 Cp001 Cp101 2
+line Cr10 Cp010 Cp110 2
+line Cr11 Cp011 Cp111 2
+line Ca00 Cp000 Cp010 Cc0 3
+line Ca01 Cp001 Cp011 Cc1 3
+line Ca10 Cp100 Cp110 Cc0 3
+line Ca11 Cp101 Cp111 Cc1 3
+line Cz00 Cp000 Cp001 3
+line Cz01 Cp010 Cp011 3
+line Cz10 Cp100 Cp101 3
+line Cz11 Cp110 Cp111 3
+surf Czb blend Cr00 Ca10 Cr10 Ca00
+surf Czt blend Cr01 Ca11 Cr11 Ca01
+surf Cri blend Ca00 Cz01 Ca01 Cz00
+surf Cro blend Ca10 Cz11 Ca11 Cz10
+surf Ct0 blend Cr00 Cz10 Cr01 Cz00
+surf Ct1 blend Cr10 Cz11 Cr11 Cz01
+body CB Czb Czt Cri Cro Ct0 Ct1
+setc CALL
+seta CRI s Cri
+seta CRO s Cro
+seta CT0 s Ct0
+seta CT1 s Ct1
+seta CZB s Czb
+seta CZT s Czt
+
+elty AALL he8
+elty BALL he8
+elty CALL he20
+mesh all
+comp ARO d
+seta AO n ARO
+comp AO f
+comp BRI d
+seta BI n BRI
+comp BI f
+comp CRI d
+seta CI n CRI
+comp CI f
+
+seta A1 se AO
+seta A2 se AO
+seta A3 se AO
+send A1 CI abq areampc presfit s
+send A2 CI abq areampc presfit f0.05
+send A3 CI abq areampc slide
+prnt se NA*
+send all abq

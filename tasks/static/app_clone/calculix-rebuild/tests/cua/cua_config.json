@@ -7,6 +7,7 @@
   "instruction_path": "cua_instruction.md",
   "judge_prompt_path": "judge_prompt.md",
   "max_turns": 150,
+  "max_reruns": 2,
   "extra_tools": [
     "bash"
   ],

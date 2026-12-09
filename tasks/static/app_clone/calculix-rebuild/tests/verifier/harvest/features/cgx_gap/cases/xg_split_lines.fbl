@@ -1,0 +1,27 @@
+pnt p1 0 0 0
+pnt p2 4 0 0
+pnt s1 1 1 0
+pnt s2 2 1.5 0
+pnt s3 3 1 0
+seqa SQ pnt s1 s2 s3
+line SP p1 p2 SQ 12
+pnt q1 0 3 0
+pnt q2 4 3 0
+pnt qc 2 3 0
+pnt q3 0 5 0
+pnt q4 4 7 0
+line ST q3 q4 8
+line AR q1 q2 qc 8
+pnt m1 2.1 1.48 0
+split SP m1
+prnt l
+pnt k1 2.6 -10 -1
+pnt k2 2.6 10 -1
+pnt k3 2.6 -10 1
+shpe HK pln k1 k2 k3
+seta ln l AR ST
+split ln HK
+prnt l
+prnt p
+prnt se
+send all fbd

@@ -1,0 +1,9 @@
+read cant.frd
+ds 1 e 1
+ds 2 e 1
+read cant.frd new
+read xg_read_frd_pos.frd pos1
+prnt se pos1
+ds 2 e 7
+enq all hit set pos1 1. h
+prnt se hit

@@ -10,6 +10,8 @@ r2, rt) and the arm64 cross-check (xarch_check.py). Rules:
     crashed (signal) or timed out, or if it is in a feature group's DROP notes (already removed);
   - per output (each file, and stdout): grade it only if it is text, byte-stable r1 vs r2 after
     masking, and passes compare.py r1 vs the 4-thread run and r1 vs arm64;
+  - grade the streams of every ccx run (stdout on its message blocks, even when there are none);
+    drop a case where one of them is not stable;
   - drop a case whose graded outputs are empty (only the exit code would be checked: a program
     that does nothing could pass it).
 Writes <out_dir>/cases.jsonl ({"id", "set", "family", "rc", "graded": [names], "kinds": {...}})
@@ -19,7 +21,7 @@ import argparse, collections, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import compare, is_binary  # noqa: E402
+from compare import compare, gradable_binary, is_binary, is_stream, output_kind  # noqa: E402
 
 CRASH = {-6, -11, 134, 139}
 MAX_GOLD_SECONDS = 20.0   # graded runs are stopped after 120 s: keep at least 6x headroom
@@ -28,6 +30,7 @@ MAX_GOLD_SECONDS = 20.0   # graded runs are stopped after 120 s: keep at least 6
 # the undocumented .12d file.
 NOT_GRADED_NAMES = {"spooles.out"}
 NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
+PRIVATE_SUFFIXES = (".rout", ".rin", ".eig")   # restart and eigenmode files: the program's own format
 
 
 def is_cgx(case):
@@ -67,14 +70,14 @@ def main():
         d = a.rec / cid
         graded, kinds = [], {}
         for name in sorted(n for n in r["stable"] if n not in ("rc", "file_set")):
-            if name in NOT_GRADED_NAMES or name.endswith(NOT_GRADED_SUFFIXES):
+            if not is_stream(name) and (name in NOT_GRADED_NAMES or name.endswith(NOT_GRADED_SUFFIXES + PRIVATE_SUFFIXES)):
                 out_why["not graded by rule (solver logs)"] += 1; continue
             if name in r.get("empty", []):
                 out_why["empty file (created, never written)"] += 1; continue
             p = d / "r1" / name
             if p.exists():
                 data = p.read_bytes()
-                if is_binary(data):
+                if is_binary(data) and not gradable_binary(name, data):
                     out_why["binary"] += 1; continue
             elif "threads_tol" in r or "alt_tol" in r:
                 # outputs not kept: text outputs are exactly those with a tolerance verdict
@@ -85,7 +88,7 @@ def main():
                 out_why["missing in recording"] += 1; continue
             if not r["stable"][name]:
                 out_why["unstable r1 vs r2"] += 1; continue
-            kind = "text" if (name == "stdout" and is_cgx(case)) else None
+            kind = output_kind(name, case)
             if "threads_tol" in r:          # verdict computed in the recording container
                 if not r["threads_tol"].get(name, True):
                     out_why["differs with 4 threads"] += 1; continue
@@ -98,16 +101,17 @@ def main():
             xf = x.get("files", {}).get(name)
             if xf is not None and not xf[0]:
                 out_why["differs on arm64"] += 1; continue
-            if name == "stdout" and not is_cgx(case):
-                # ccx stdout is graded on its message lines only; skip if there are none
-                if data is None:
-                    if not r.get("stdout_messages", True):
-                        out_why["stdout without messages"] += 1; continue
-                elif compare(name, data, b"")[0]:   # an empty stdout matches: no message lines
-                    out_why["stdout without messages"] += 1; continue
             graded.append(name)
-            kinds[name] = kind or ("ccx-stdout" if name == "stdout" else ("frd" if name.endswith(".frd") else "text"))
-        if not graded:
+            kinds[name] = kind
+        # every ccx run's streams are graded (its messages; also when there are none, so that a
+        # message the gold does not print fails): a case where one is unstable is dropped
+        runs = [k for k, s_ in enumerate(case.get("steps", [{}])) if "copy" not in s_]
+        need = [n for k in runs if "cgx" not in case.get("steps", [{}])[k]
+                for n in ((["stdout", "stderr"]) if k == runs[-1] else [f"stdout@{k}", f"stderr@{k}", f"rc@{k}"])]
+        if [n for n in need if n not in graded]:
+            why["a ccx stream unstable"] += 1; continue
+        # the exit codes and a stream that may stay empty do not make a case worth grading alone
+        if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
             why["nothing to grade but the exit code"] += 1; continue
         kept.append({**{k: v for k, v in case.items() if k not in ("family",)}, "family": f, "subfamily": sub,
                      "rc": r["rc"], "graded": graded, "kinds": kinds})

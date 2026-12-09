@@ -1,0 +1,5 @@
+read xg_inp_neighq.inp inp
+neigh all 0.01 abq tie yes
+neigh all 0.01 abq nsc tie
+neigh all 0.01 nas equ 123 c
+prnt se +*

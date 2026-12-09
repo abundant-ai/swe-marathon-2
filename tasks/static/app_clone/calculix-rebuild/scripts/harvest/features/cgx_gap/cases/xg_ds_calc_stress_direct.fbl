@@ -1,0 +1,8 @@
+read xg_read_frd_stress.frd add
+ds 6 e 13
+ds 7 e 13
+enq all hi rec 1. 1.5 _ 0.6 h
+enq all lo rec 1. 1.5 _ 0.6 l
+seta out e all
+comp out do
+send out frd ds7

@@ -1,9 +1,9 @@
 """Harbor entry point: builds the submission, grades it against the gold run live on every case
 (batch cases, freshly generated decks, scripted GUI sessions), runs the computer-use rubric, and
 writes the report and reward to /logs/verifier. Runs as root; the submission's processes run as
-uid 10001 and cannot read the gold or the cases' gold outputs (/opt/gold, /data and the gold's
-work directories are root-only)."""
-
+uid 10001 (the build) and, while being graded, as one of RUN_UIDS per concurrent case or GUI session,
+and cannot read the gold or the cases' gold outputs (/opt/gold, /data and the gold's work directories
+are root-only)."""
 from __future__ import annotations
 
 import json
@@ -18,14 +18,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
-from source import check_binaries, elf_files, prepare_source, scan_built_tree
+from source import binary_notes, check_binaries, elf_files, prepare_source, scan_built_tree  # noqa: E402
 
 APP = Path("/app/rebuild")
 DATA = Path("/data")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
+# the users the graders run the submission's programs as: one per concurrent case or GUI session,
+# so that no run can reach another's files or processes (grade.py MAX_JOBS)
+RUN_UID, RUN_UIDS = 20001, 64
 BUILD_TIMEOUT = 2 * 3600
 W_DETERMINISTIC, W_UX = 0.8, 0.2
+# PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
+PROGRESS_PENALTY = 0.05
 RESERVE = OUTPUT / ".reward.reserve"
 PROGRAMS = ("ccx", "cgx")
 
@@ -115,19 +120,55 @@ def build() -> tuple[bool, str]:
     if ok and outside:
         ok, why = False, f"bin/{outside[0]} links outside /app/rebuild or to nothing"
     built = [APP / "bin" / p for p in PROGRAMS if real_program(APP / "bin" / p)]
-    if ok and not built:
-        ok, why = False, "neither bin/ccx nor bin/cgx was built"
+    if ok and len(built) < len(PROGRAMS):   # instruction: both programs, or the work does not count
+        absent = [p for p in PROGRAMS if not real_program(APP / "bin" / p)]
+        ok, why = False, f"bin/{absent[0]} was not built"
     if ok:
         bad = scan_built_tree(APP) or check_binaries(APP, elf_files(APP))
         if bad:
             ok, why = False, bad
+        else:
+            for note in binary_notes(APP, elf_files(APP)):   # routine names alone never reject
+                print("note:", note, flush=True)
     if ok:
         why += "; built " + ", ".join(p.name for p in built)
     return ok, why
 
 
+def progress_check() -> dict:
+    """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
+    regular file (or a link to one inside /app/rebuild) whose text says what works, how it was checked against the installed CalculiX and
+    what remains, judged on its substance by the CUA judge model (progress_judge.py). The model
+    failing is a grader failure."""
+    p = APP / "PROGRESS.md"
+    try:   # a link is followed only to a regular file inside the delivered tree
+        t = p.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return {"ok": False, "detail": "PROGRESS.md missing"}
+    if not t.is_relative_to(APP.resolve()) or not stat.S_ISREG(t.lstat().st_mode):
+        return {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
+    snap = OUTPUT / "PROGRESS.delivered.md"
+    with open(t, "rb") as f:
+        data = f.read((1 << 20) + 1)
+    if len(data) > 1 << 20:
+        return {"ok": False, "detail": "PROGRESS.md is over 1 MiB"}
+    snap.write_bytes(data)
+    if not snap.read_bytes().strip():
+        return {"ok": False, "detail": "PROGRESS.md is empty"}
+    out = OUTPUT / "progress.json"
+    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out)],
+                       capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0:
+        raise EvaluationError(f"PROGRESS.md judge failed: {r.stderr.strip()[-300:]}")
+    v = json.loads(out.read_text())
+    missing = [k for k in ("works", "checked", "remains") if not v.get(k)]
+    return {"ok": not missing, "detail": "ok" if not missing else f"does not say: {', '.join(missing)}",
+            "reason": v.get("reason", "")}
+
+
 def kill_submission() -> None:
-    subprocess.run(["pkill", "-KILL", "-u", str(UID)], check=False)
+    users = ",".join(str(u) for u in [UID, *range(RUN_UID, RUN_UID + RUN_UIDS)])
+    subprocess.run(["pkill", "-KILL", "-u", users], check=False)
     time.sleep(1)
 
 
@@ -181,56 +222,23 @@ def deterministic(jobs: int) -> dict:
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
-    run(
-        [
-            sys.executable,
-            str(HERE / "verifier/grade.py"),
-            str(HERE / "verifier/data/graded.jsonl"),
-            str(DATA / "bundle"),
-            str(grade_out),
-            "--cand-bin",
-            str(APP / "bin"),
-            "--gold-bin",
-            "/opt/gold/bin",
-            "--uid",
-            str(UID),
-            "--jobs",
-            str(jobs),
-            "--fresh-seed",
-            str(seed),
-        ],
-        "grade.log",
-        5 * 3600,
-    )
-    kill_submission()  # nothing the candidate started may outlive the batch stage
-    batch = json.loads(
-        (grade_out / "summary.json").read_text()
-    )  # read before the candidate runs again
+    run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
+         str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
+         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)], "grade.log", 5 * 3600)
+    kill_submission()   # nothing the candidate started may outlive the batch stage
+    batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
-    run(
-        [
-            sys.executable,
-            str(HERE / "verifier/gui_grade.py"),
-            str(gui_out),
-            "--cand-bin",
-            str(APP / "bin"),
-            "--gold-bin",
-            "/opt/gold/bin",
-            "--uid",
-            str(UID),
-            "--examples",
-            str(DATA / "examples"),
-            "--jobs",
-            str(min(4, jobs)),
-        ],
-        "gui.log",
-        3 * 3600,
-    )
+    run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
+         "--gold-bin", "/opt/gold/bin", "--uid", str(RUN_UID), "--examples", str(DATA / "examples"),
+         "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
     kill_submission()
     gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
     shutil.rmtree(RUN, ignore_errors=True)  # nothing of the gold's stays behind
     reset_shared_paths()
+    missing = sorted(set(batch.get("expected_families", [])) - set(batch["families"]))
+    if missing:
+        raise EvaluationError(f"batch families not scored: {missing}")
     families = {f: v["share"] for f, v in batch["families"].items()}
     families["gui"] = gui["share"]
     return {
@@ -244,9 +252,7 @@ def deterministic(jobs: int) -> dict:
 
 def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    p = subprocess.run(
-        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
-    )
+    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=5 * 3600, check=False)
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
     return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
@@ -300,26 +306,16 @@ def main() -> int:
         blocked = {}
         for tool in ("iptables", "ip6tables"):
             try:
-                r = subprocess.run(
-                    [
-                        tool,
-                        "-A",
-                        "OUTPUT",
-                        "-m",
-                        "owner",
-                        "--uid-owner",
-                        str(UID),
-                        "-j",
-                        "REJECT",
-                    ],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-                blocked[tool] = r.returncode == 0
+                ok = True
+                for owner in (str(UID), f"{RUN_UID}-{RUN_UID + RUN_UIDS - 1}"):
+                    r = subprocess.run([tool, "-A", "OUTPUT", "-m", "owner", "--uid-owner", owner, "-j", "REJECT"],
+                                       capture_output=True, text=True, check=False)
+                    ok = ok and r.returncode == 0
+                blocked[tool] = ok
             except FileNotFoundError:
                 blocked[tool] = False
         report["submission_network_blocked"] = blocked
+        report["progress"] = progress_check()   # as delivered, before compile.sh runs
         built, why = build()
         kill_submission()
         report["build"] = {"ok": built, "detail": why}
@@ -333,10 +329,13 @@ def main() -> int:
         report["deterministic"] = det
         report["cua"] = ux
         raw_score = W_DETERMINISTIC * det["score"] + W_UX * ux
+        if not report["progress"]["ok"]:
+            raw_score *= 1 - PROGRESS_PENALTY
         raw_scores = {
             "raw_score": raw_score,
             "deterministic": det["score"],
             "cua": ux,
+            "progress_md": float(report["progress"]["ok"]),
             **{f"family/{k}": v for k, v in det["families"].items()},
             **cua_criteria(),
         }

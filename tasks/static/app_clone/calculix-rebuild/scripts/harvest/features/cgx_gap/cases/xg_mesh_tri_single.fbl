@@ -1,0 +1,36 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 0 1 0
+pnt p4 2 0 0
+pnt p5 3 0 0
+pnt p6 2 1 0
+pnt p7 4 0 0
+pnt p8 5 0 0
+pnt p9 4 1 0
+pnt pm 4.5 0.5 0
+line a1 p1 p2 1
+line a2 p2 p3 1
+line a3 p3 p1 1
+gsur T3 + BLEND + a1 + a2 + a3
+line b1 p4 p5 2
+line b2 p5 p6 2
+line b3 p6 p4 2
+gsur T6 + BLEND + b1 + b2 + b3
+line c1 p7 p8 1
+line c2 p8 pm 1
+line c3 pm p9 1
+lcmb CC + c2 + c3
+line c4 p9 p7 1
+gsur TC + BLEND + c1 + CC + c4
+seta ST3 s T3
+seta ST6 s T6
+seta STC s TC
+elty ST3 tr3
+elty ST6 tr6
+elty STC tr3
+mesh all
+prnt in
+seta fall n all
+comp fall f
+area fall
+send all abq

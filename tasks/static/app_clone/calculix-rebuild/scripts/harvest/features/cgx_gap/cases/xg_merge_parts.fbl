@@ -1,0 +1,70 @@
+pnt A1 0 0 0
+pnt A2 2 0 0
+pnt A3 2 1 0
+pnt A4 0 1 0
+pnt Ac 1 0.5 0
+pnt Am 1 1.2 0
+pnt A5 0 0 1
+pnt A6 2 0 1
+pnt A7 2 1 1
+pnt A8 0 1 1
+pnt A9 1 0 0
+seqa AQ pnt Am
+line Aa A1 A9 2
+line Ab A9 A2 2
+lcmb AC + Aa + Ab
+line Ad A2 A3 Ac 2
+line Ae A3 A4 AQ 4
+line Af A4 A1 2
+gsur AS + BLEND + AC + Ad + Ae + Af
+line Ag A5 A6 4
+line Ah A6 A7 2
+line Ai A7 A8 4
+line Aj A8 A5 2
+gsur AT + BLEND + Ag + Ah + Ai + Aj
+line Ak A1 A5 2
+line Al A2 A6 2
+line An A3 A7 2
+line Ao A4 A8 2
+pnt B1 0 0 0
+pnt B2 2 0 0
+pnt B3 2 1 0
+pnt B4 0 1 0
+pnt Bc 1 0.5 0
+pnt Bm 1 1.2 0
+pnt B5 0 0 1
+pnt B6 2 0 1
+pnt B7 2 1 1
+pnt B8 0 1 1
+pnt B9 1 0 0
+seqa BQ pnt Bm
+line Ba B1 B9 2
+line Bb B9 B2 2
+lcmb BC + Ba + Bb
+line Bd B2 B3 Bc 2
+line Be B3 B4 BQ 4
+line Bf B4 B1 2
+gsur BS + BLEND + BC + Bd + Be + Bf
+line Bg B5 B6 4
+line Bh B6 B7 2
+line Bi B7 B8 4
+line Bj B8 B5 2
+gsur BT + BLEND + Bg + Bh + Bi + Bj
+line Bk B1 B5 2
+line Bl B2 B6 2
+line Bn B3 B7 2
+line Bo B4 B8 2
+prnt in
+merg p all
+merg l all
+merg c all
+merg s all
+prnt in
+prnt l
+prnt c
+prnt s
+body BB AS AT
+elty all he8
+mesh all
+prnt in
+send all fbd

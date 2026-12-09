@@ -1,0 +1,15 @@
+read xg_geo_mixl.inp
+volu HEXS
+volu PENTS
+volu TETS
+volu all
+seta fq n QUADS
+comp fq f
+area fq
+seta ft n TRIS
+comp ft f
+area ft
+seta fv n HEXS PENTS TETS
+comp fv f
+area fv
+prnt se

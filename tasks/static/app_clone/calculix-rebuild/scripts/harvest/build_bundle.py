@@ -13,7 +13,7 @@ relative to) and "family". GUI sessions are not batch cases and have their own r
 import argparse, json, shutil, subprocess, sys
 from pathlib import Path
 
-FEATURES = ["dynamics", "sensitivity", "materials", "control", "thermal", "contact", "cfd", "cgx_am", "cgx_nz"]
+FEATURES = ["dynamics", "sensitivity", "materials", "control", "thermal", "contact", "cfd", "cgx_am", "cgx_nz", "cgx_gap"]
 
 
 def run(*a):

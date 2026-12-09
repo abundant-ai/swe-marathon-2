@@ -1,0 +1,20 @@
+read xg_read_frd_short.frd
+prnt usr
+ds 1 e 1
+prnt par
+ds 1 e 4
+ds 2 e 1
+ds 2 e 7
+ds 3 e 8
+ds 4 e 1
+ds 5 e 6
+ds 6 e 2
+ds 7 e 1
+ds 8 e 1
+ds 9 e 3
+ds 10 e 1
+ds 11 e 1
+prnt se all
+seta out e all
+comp out do
+send out frd

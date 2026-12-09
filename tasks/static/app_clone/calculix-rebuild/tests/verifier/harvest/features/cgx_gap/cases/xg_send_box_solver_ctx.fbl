@@ -1,0 +1,34 @@
+read xg_box8.frd
+seta BX0 n 1 - 41 5
+seta BX2 n 5 - 45 5
+seta BZ1 n 31 - 45 1
+seta BZ0 n 1 - 15 1
+seta BY0 n 1 - 5 1
+seta BY0 n 16 - 20 1
+seta BY0 n 31 - 35 1
+comp BX0 f
+comp BX2 f
+comp BZ1 f
+comp BZ0 f
+comp BY0 f
+ds 1 e 1
+ds 2 e 1
+ds 3 e 1
+
+send all abq tmf
+send all abq sta 2900.
+send all abq crp 2. 2900. 2
+send all ans tmf
+send all ans sta 2900.
+send all ans crp 1. 2900. 1
+send all abq ds5
+send all abq ds4+
+send all ans ds1
+send all nas ds
+send all tcg ds1
+send all tcg c
+send all abq c
+send all ans c
+send all nas c
+send all ast c
+send all sam c

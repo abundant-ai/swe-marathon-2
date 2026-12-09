@@ -1,0 +1,22 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 2 0 0
+pnt p4 2 1 0
+pnt p5 0 1 0
+line l1 p1 p2 2
+line l2 p2 p3 2
+lcmb CB + l1 + l2
+line l3 p3 p4 2
+line l4 p4 p5 4
+line l5 p5 p1 2
+gsur S1 + BLEND + CB + l3 + l4 + l5
+seta ns s S1
+nurs ! ns
+seta part s S1
+comp part do
+copy part cp tra 0 0 1 a
+copy part cr rot x 30
+prnt c
+prnt S
+prnt se
+send all fbd

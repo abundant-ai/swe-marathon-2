@@ -1,0 +1,9 @@
+read xg_read_frd_short.frd add
+ds 2 e 3
+ds 3 e 5
+ds 6 e 1
+ds 7 e 2
+seta out e all
+comp out do
+send out frd
+send out abq

@@ -1,0 +1,8 @@
+read xg_geo_mixl.inp
+seta orig e all
+comp orig do
+copy orig m1 mir x
+copy orig m2 mir z
+prnt in
+volu all
+send all abq

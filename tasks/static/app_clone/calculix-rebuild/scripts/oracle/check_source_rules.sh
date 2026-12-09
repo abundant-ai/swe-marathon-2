@@ -58,5 +58,5 @@ expect reject "upstream ccx file behind a NUL byte (prepare_source)" "$(py 'prin
 # 10. a stripped dynamic program that carries SPOOLES routine names in its messages
 rm -rf /tmp/t10 && mkdir -p /tmp/t10/bin && printf '#include <stdio.h>\nint main(int c, char **v){if(c>5)puts("FrontMtx_aggregateList failed; InpMtx_init failed");return 0;}\n' > /tmp/t10/m.c \
   && gcc -O2 -rdynamic -o /tmp/t10/bin/ccx /tmp/t10/m.c -lm && strip /tmp/t10/bin/ccx && rm /tmp/t10/m.c
-expect reject "stripped dynamic program with SPOOLES names (check_binaries)" "$(py 'r=Path("/tmp/t10"); print(source.check_binaries(r, source.elf_files(r)) or "")')"
+expect accept "stripped dynamic program with SPOOLES names: a note, not a rejection (check_binaries)" "$(py 'r=Path("/tmp/t10"); print(source.check_binaries(r, source.elf_files(r)) or "")')"
 exit $fail

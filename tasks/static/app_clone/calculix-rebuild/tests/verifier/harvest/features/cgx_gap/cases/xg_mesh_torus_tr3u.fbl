@@ -1,0 +1,29 @@
+pnt o 0 0 0
+pnt oz 0 0 5
+shpe TOR tor o 10. oz 2.
+pnt t1 11 0 -1.7320508
+pnt t2 11 0 1.7320508
+pnt t3 5.5 9.5262794 1.7320508
+pnt t4 5.5 9.5262794 -1.7320508
+pnt t5 12 0 0
+pnt t6 6 10.392305 0
+pnt cl 0 0 -1.7320508
+pnt cu 0 0 1.7320508
+pnt c1 10 0 0
+pnt c2 5 8.6602540 0
+line u1 t1 t5 c1 4
+line u2 t5 t2 c1 4
+lcmb U + u1 + u2
+line v1 t2 t3 cu 6
+line w1 t3 t6 c2 4
+line w2 t6 t4 c2 4
+lcmb W + w1 + w2
+line v2 t4 t1 cl 6
+gsur T1 + TOR + U + v1 + W + v2
+elty all tr3u
+mesh all
+prnt in
+seta fall n all
+comp fall f
+area fall
+send T1 fbd

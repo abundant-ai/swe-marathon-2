@@ -1,0 +1,35 @@
+pnt a1 0 1 0
+pnt a2 2 1.5 0
+pnt a3 4 1 0
+seqa SQ pnt a2
+line prof a1 a3 SQ 10
+seta tgt l prof
+pnt q1 0.5 3 0
+pnt q2 1.5 0 2.5
+pnt q3 3 -2 -2
+pnt q4 3.5 0.2 0.1
+seta mv p q1 q2 q3 q4
+proj mv tgt rad x
+prnt p q1
+prnt p q2
+prnt p q3
+prnt p q4
+prnt se -NOPRJ
+pnt r1 1 0 0
+pnt r2 1 5 0
+pnt r3 3 0 5
+pnt r4 3 5 5
+line g1 r1 r2 4
+line g2 r2 r4 4
+line g3 r4 r3 4
+line g4 r3 r1 4
+gsur G + BLEND + g1 + g2 + g3 + g4
+seta SG s G
+elty SG qu4
+mesh SG
+seta gs s G
+comp gs do
+seta nd n gs
+proj nd tgt rad x 0.1
+seta nds n all
+send nds abq

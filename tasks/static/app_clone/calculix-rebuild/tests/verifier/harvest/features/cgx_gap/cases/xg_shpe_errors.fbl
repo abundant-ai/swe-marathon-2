@@ -1,0 +1,17 @@
+pnt p1 0 0 0
+pnt p2 0 0 1
+pnt p3 1 0 0
+shpe ! cyl p1 p2 1.
+shpe ! con p1 p2 1. 0.5
+shpe ! sph p1 2.
+shpe ! tor p1 3. p2 0.5
+shpe E1 pln p1 p3 nopnt
+shpe E2 cyl nopnt p2 1.
+shpe E3 cyl p1 nopnt 1.
+shpe E4 con nopnt p2 1. 0.5
+shpe E5 con p1 nopnt 1. 0.5
+shpe E6 sph nopnt 2.
+shpe E7 tor nopnt 3. p2 0.5
+shpe E8 tor p1 3. nopnt 0.5
+shpe E9 cyl p1 p2 -1.
+prnt sh

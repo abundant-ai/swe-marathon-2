@@ -4,9 +4,10 @@ from runs/stability.json (gui_stability.py output).
 
     make_records.py            (run in this folder after run_cov.sh)
 
-A session is stable when both runs ended "ok" (cgx left through `quit`), the masked terminal logs
+A session is stable when both runs ended "ok" (cgx left through `quit`, with the same exit status), the masked terminal logs
 are equal, and every written file is byte-identical, pixel-identical (png) or differs only in a
-known volatile line (PostScript %%CreationDate)."""
+known volatile line (PostScript %%CreationDate). Screenshot checkpoints are chosen separately
+(../../gui_stability.py roster)."""
 import json, re, sys
 from pathlib import Path
 
@@ -35,7 +36,8 @@ def main():
                 r.write(json.dumps({"id": name, "stable": False, "reason": "not run"}) + "\n"); continue
             files = {n: v for n, v in rep["files"].items()}
             bad = [n for n, v in files.items() if not file_ok(n, v, runs / name)]
-            stable = rep["status"] == ["ok", "ok"] and rep["terminal"] and not bad
+            ex = rep.get("exit", ["0", "0"])   # exit status after `quit` (gui_stability.py)
+            stable = rep["status"] == ["ok", "ok"] and ex[0] == ex[1] and rep["terminal"] and not bad
             r.write(json.dumps({"id": name, "family": "gui", "stable": stable, "status": rep["status"],
                                 "terminal_same": rep["terminal"], "files": len(files),
                                 "images": sum(n.endswith(".png") for n in files), "unstable_files": bad}) + "\n")

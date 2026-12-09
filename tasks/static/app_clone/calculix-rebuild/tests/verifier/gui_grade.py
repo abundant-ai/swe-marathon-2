@@ -3,22 +3,37 @@
 cgx, and compare what they leave.
 
     gui_grade.py <out_dir> --cand-bin /app/rebuild/bin --gold-bin /opt/gold/bin [--uid 10001]
-                 [--examples /data/examples] [--jobs 4]
+                 [--examples /data/examples] [--jobs 4] [--roster data/gui_sessions.json] [--all-shots]
 
-Sessions: harvest/gui_sessions.py (base) and harvest/features/gui/sessions_extra.py (extra),
-restricted to data/gui_sessions.json (sessions stable over two gold runs in the recording).
+Roster (data/gui_sessions.json, explicit): `graded` lists the sessions graded, `excluded` the
+sessions left out with the reason, `screenshots` the checkpoints graded per graded session. Every
+session the runners define must be graded or excluded, and every graded session must exist and
+have a checkpoint list; otherwise the grader stops with exit 2. Sessions come from
+harvest/gui_sessions.py (base) and harvest/features/gui/sessions_extra.py (extra).
 
 Isolation: every gold session runs first (phase 1), with its outputs in a root-only folder, so no
 candidate process exists while gold outputs are produced. In phase 2 the harness (Xvfb, xterm,
-xdotool, the session script) still runs as root; only cgx runs as --uid, with a clean
-environment, in the session's work folder. Results are collected without following links.
+xdotool, the session script) still runs as root; only cgx runs, with a clean environment, in the
+session's work folder, as a user of its own (one of --jobs users from --uid on, one per concurrent
+session; every process of that user is ended after the session). Results are collected without
+following links. A screenshot the harness fails to take, an X server that does not start, or an
+image tool that times out on well-formed images is the grader's failure: the session runs again,
+and if it happens again the grader stops (exit 2).
 
 Each session runs in a fixed folder /tmp/gui-work/<name> (cgx writes input paths into some files).
-A session passes when the candidate's session ends normally, its terminal log matches (compare.py
-text rules, masked), every file the gold wrote is written and matches (compare.py), and every
-image (.png, .tga, .gif, and .ps rasterised with Ghostscript) matches by pixels: at most IMG_TOL of
-the pixels differ by more than a 10 % colour fuzz, at the same size. Screenshots (shot-*.png) are
-evidence only. A gold session that does not run is a grader failure (exit 2).
+A session passes when cgx creates or changes exactly what the gold's does in its work folder, at
+any depth (and no more than 1 GiB of files), the candidate's session ends normally (its window opens, and cgx exits
+within QUIT_WAIT s of `quit` with the gold's exit status), its terminal log matches (compare.py
+text rules, masked), every file the gold wrote is written and matches (compare.py), every image
+(.png, .tga, .gif, and .ps rasterised with Ghostscript) matches by pixels (at most IMG_TOL of the
+pixels differ by more than a 10 % colour fuzz, at the same size), and every graded screenshot
+checkpoint matches the gold's: same size, at most SHOT_MAX_PX pixels differ by more than
+SHOT_FUZZ. Checkpoints: a menu held open, after a menu choice / drag / click / wheel turn, and the
+final display (see gui_sessions.py); the screen holds only cgx's windows (Xvfb 1600x900x24, no
+window manager, terminal or clock; Mesa software GL), so the whole screen is compared. The
+graded checkpoints are listed per session in data/gui_sessions.json ("screenshots"). A gold session that does not run or end normally, or
+that misses a graded checkpoint, is a grader failure (exit 2). --all-shots compares every
+checkpoint the gold wrote.
 Writes <out_dir>/results.json (per session) and summary.json (passed, total, share).
 """
 import argparse, json, os, queue, shutil, signal, stat, subprocess, sys, tempfile
@@ -31,22 +46,47 @@ sys.path.insert(0, str(H))
 from compare import compare  # noqa: E402
 
 IMG_TOL = 0.02
+SHOT_FUZZ = "2%"     # per-pixel colour tolerance for screenshots
+SHOT_MAX_PX = 4      # px allowed per screenshot (one changed letter in a menu label is about 25)
 IMAGES = (".png", ".tga", ".gif")
 EXAMPLES = Path("/data/examples")
-ALLOW = HERE / "data/gui_sessions.json"
-MAX_READ = 64 * 2**20
+ROSTER = HERE / "data/gui_sessions.json"
+QUIT_WAIT = 10   # gui_sessions.QUIT_WAIT
+MAX_READ = 256 * 2**20   # the batch limit; a larger file counts as not written
 
 
-def sessions():
+class GraderError(Exception):
+    pass
+
+
+def sessions(roster: dict):
+    """The graded sessions, in roster order, as (kind, name). The roster must account for every
+    session the runners define, and every graded session must exist."""
     base = subprocess.run([sys.executable, "-c", "import gui_sessions; print('\\n'.join(gui_sessions.SESSIONS))"],
                           cwd=H, capture_output=True, text=True, check=True).stdout.split()
     extra = subprocess.run([sys.executable, str(H / "features/gui/sessions_extra.py"), "list", "/tmp/x"],
                            cwd=H / "features/gui", capture_output=True, text=True, check=True).stdout.split()
-    items = [("base", s) for s in base] + [("extra", s) for s in extra]
-    if ALLOW.is_file():
-        keep = set(json.load(open(ALLOW))["graded"])
-        items = [(k, s) for k, s in items if s in keep]
-    return items
+    if set(base) & set(extra) or len(set(base)) != len(base) or len(set(extra)) != len(extra):
+        raise GraderError("a session name is defined twice by the runners")
+    kind = {**{s: "base" for s in base}, **{s: "extra" for s in extra}}
+    graded, excluded = roster.get("graded"), roster.get("excluded", {})
+    shots = roster.get("screenshots")
+    if not graded or not isinstance(shots, dict):
+        raise GraderError("roster has no graded sessions or no screenshots table")
+    problems = []
+    if len(set(graded)) != len(graded):
+        problems.append("graded twice: " + ", ".join(sorted({s for s in graded if graded.count(s) > 1})))
+    if missing := [s for s in graded if s not in kind]:
+        problems.append("graded but not defined by the runners: " + ", ".join(missing))
+    if both := sorted(set(graded) & set(excluded)):
+        problems.append("both graded and excluded: " + ", ".join(both))
+    if loose := sorted(set(kind) - set(graded) - set(excluded)):
+        problems.append("defined but neither graded nor excluded: " + ", ".join(loose))
+    if noshots := [s for s in graded if not isinstance(shots.get(s), list)]:
+        problems.append("graded without a screenshot list: " + ", ".join(noshots))
+    if problems:
+        raise GraderError("; ".join(problems))
+    return [(kind[s], s) for s in graded]
 
 
 def free_display(display: str):
@@ -85,8 +125,8 @@ def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
         except ProcessLookupError:
             pass
         p.wait()
-    if uid is not None:  # anything cgx left running as the candidate's user in this session
-        subprocess.run(["pkill", "-KILL", "-u", str(uid), "-f", f"/tmp/gui-work/{name}"], capture_output=True)
+    if uid is not None:  # anything cgx left running as this session's user (no other session has it)
+        subprocess.run(["pkill", "-KILL", "-u", str(uid)], capture_output=True)
     (out / f"{name}.runner.log").write_bytes((log or b"")[-20000:])
     shutil.rmtree(Path("/tmp/gui-work") / name, ignore_errors=True)
     return out / name / "r1"
@@ -108,19 +148,26 @@ CODER = {".png": "png", ".tga": "tga", ".gif": "gif"}   # ImageMagick reads each
 IMAGE_UID = None   # set by main(): the candidate's user, who runs the image tools (never root)
 
 
-def _tool(args, cwd):
+def _tool(args, cwd, host=True):
     """Run an image tool on the candidate's files as the candidate's user, with a time limit: its
-    images and PostScript are untrusted input for ImageMagick and Ghostscript."""
+    images and PostScript are untrusted input for ImageMagick and Ghostscript. A tool reading
+    images already known to be well-formed (host=True) that times out twice is the grader's
+    failure (GraderError); otherwise a time-out returns None (the candidate's file is at fault)."""
     who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
-    try:
-        return subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
-                              env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
-    except subprocess.TimeoutExpired:
-        return None
+    for attempt in range(2 if host else 1):
+        try:
+            return subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
+                                  env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
+        except subprocess.TimeoutExpired:
+            pass
+    if host:
+        raise GraderError(f"{args[0]} timed out twice comparing images")
+    return None
 
 
-def image_ok(gold: bytes, cand: bytes, suffix: str):
-    """Compare two images (PostScript rasterised first) by pixels."""
+def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None):
+    """Compare two images (PostScript rasterised first) by pixels: the share (max_frac, default
+    IMG_TOL) or number (max_px) of pixels that differ by more than fuzz."""
     with tempfile.TemporaryDirectory() as d:
         if IMAGE_UID is not None and os.geteuid() == 0:
             os.chown(d, IMAGE_UID, IMAGE_UID)
@@ -133,43 +180,85 @@ def image_ok(gold: bytes, cand: bytes, suffix: str):
         if suffix == ".ps":
             for x in (a, b):
                 _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
-                       f"-sOutputFile={x}.png", str(x)], d)
+                       f"-sOutputFile={x}.png", str(x)], d, host=False)
             a, b = Path(f"{a}.png"), Path(f"{b}.png")
             if not b.exists():
                 return False, "PostScript does not render"
         ra = _tool(["identify", "-format", "%w %h", f"{coder}:{a}"], d)
-        rb = _tool(["identify", "-format", "%w %h", f"{coder}:{b}"], d)
+        rb = _tool(["identify", "-format", "%w %h", f"{coder}:{b}"], d, host=False)   # the candidate's file
         ia, ib = (ra.stdout if ra else ""), (rb.stdout if rb else "")
         if not ia:
             raise RuntimeError(f"gold image unreadable ({a.name})")
         if not ib or ia != ib:
             return False, f"image size {ib or '?'} != gold {ia}"
-        r = _tool(["compare", "-metric", "AE", "-fuzz", "10%", f"{coder}:{a}", f"{coder}:{b}", "null:"], d)
+        r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}", f"{coder}:{b}", "null:"], d)
         try:
             n = float(r.stderr.split()[0])
         except (AttributeError, ValueError, IndexError):
             return False, "image unreadable"
+        if max_px is not None:
+            return n <= max_px, f"{int(n)} px differ"
         w, h = map(int, ia.split())
         frac = n / (w * h)
-        return frac <= IMG_TOL, f"{frac:.2%} of pixels differ"
+        return frac <= (IMG_TOL if max_frac is None else max_frac), f"{frac:.2%} of pixels differ"
 
 
-def judge(name, g: Path, c: Path):
-    res = {"session": name, "pass": True, "detail": "ok"}
-    if (read(c / "status") or b"").strip() != b"ok":
-        return dict(res, **{"pass": False, "detail": "session did not run (no window or no normal end)"})
-    for f in sorted(p.name for p in g.iterdir()):
-        if f.startswith("shot-") or f == "status":
-            continue
-        gb, cb = (g / f).read_bytes(), read(c / f)
+def judge(name, g: Path, c: Path, checkpoints):
+    """checkpoints: the screenshot names graded (None: every one the gold wrote). Every graded
+    checkpoint is compared (and reported in `shots`), even after another check failed."""
+    res = {"session": name, "pass": True, "detail": "ok", "shots": {}}
+    fails = []
+    status = (read(c / "status") or b"").strip().decode(errors="replace")
+    gexit, cexit = (read(g / "exit") or b"").strip(), (read(c / "exit") or b"").strip()
+    if status != "ok":
+        fails.append(f"session did not end normally ({status or 'no status'}: no window, or cgx did not "
+                     f"exit within {QUIT_WAIT} s of quit)")
+    elif cexit != gexit:
+        fails.append(f"exit status after quit {cexit.decode(errors='replace')} != gold {gexit.decode()}")
+    if not fails and read(c / "toomuch") is not None:
+        fails.append(f"cgx wrote {(read(c / 'toomuch') or b'').decode().strip()} of files (limit 1 GiB per run)")
+    if not fails:   # what cgx created or changed in its work folder, at any depth, as the gold did
+        gi = set((read(g / "inventory") or b"").decode(errors="replace").split("\n")) - {""}
+        ci = set((read(c / "inventory") or b"").decode(errors="replace").split("\n")) - {""}
+        if ci - gi:
+            fails.append(f"wrote {sorted(ci - gi)[0]}, which the gold does not write")
+        elif gi - ci:
+            fails.append(f"{sorted(gi - ci)[0]} not written")
+    if not fails:
+        collided = (read(c / "collided") or b"").decode(errors="replace").split()
+        harness = lambda f: f.startswith("shot-") or f in ("status", "exit", "collided", "terminal.log", "inventory",
+                                                           "toomuch", "capture_errors")
+        extra = sorted({p.name for p in c.iterdir() if not harness(p.name)}
+                       - {p.name for p in g.iterdir()}) + collided
+        if extra:
+            fails.append(f"wrote {extra[0]}, which the gold does not write")
+    if not fails:
+        for f in sorted(p.name for p in g.iterdir()):
+            if f.startswith("shot-") or f in ("status", "exit", "collided", "inventory", "toomuch", "capture_errors"):
+                continue
+            gb, cb = (g / f).read_bytes(), read(c / f)
+            if cb is None:
+                fails.append(f"{f} not written"); break
+            if f.endswith(IMAGES + (".ps",)):
+                ok, msg = image_ok(gb, cb, Path(f).suffix)
+            else:
+                ok, msg = compare(f, gb, cb, "text" if f == "terminal.log" else None)
+            if not ok:
+                fails.append(f"{f}: {msg}"); break
+    names = sorted(p.name for p in g.iterdir() if p.name.startswith("shot-")) if checkpoints is None else checkpoints
+    for f in names:
+        gb, cb = read(g / f), read(c / f)
+        if gb is None:
+            raise GraderError(f"gold session {name} did not write graded checkpoint {f}")
         if cb is None:
-            return dict(res, **{"pass": False, "detail": f"{f} not written"})
-        if f.endswith(IMAGES + (".ps",)):
-            ok, msg = image_ok(gb, cb, Path(f).suffix)
+            ok, msg = False, "not taken (the session ended early)"
         else:
-            ok, msg = compare(f, gb, cb, "text" if f == "terminal.log" else None)
+            ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_px=SHOT_MAX_PX)
+        res["shots"][f] = msg if ok else f"FAIL {msg}"
         if not ok:
-            return dict(res, **{"pass": False, "detail": f"{f}: {msg}"})
+            fails.append(f"screenshot {f}: {msg}")
+    if fails:
+        res.update({"pass": False, "detail": fails[0] + (f" (+{len(fails) - 1} more)" if len(fails) > 1 else "")})
     return res
 
 
@@ -177,9 +266,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     ap.add_argument("--cand-bin", type=Path, required=True); ap.add_argument("--gold-bin", type=Path, required=True)
-    ap.add_argument("--uid", type=int, default=10001); ap.add_argument("--examples", type=Path)
+    ap.add_argument("--uid", type=int, default=20001, help="first of --jobs users, one per concurrent session")
+    ap.add_argument("--examples", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--roster", type=Path, default=ROSTER)
+    ap.add_argument("--all-shots", action="store_true", help="grade every checkpoint the gold wrote")
     a = ap.parse_args()
+    try:
+        grade(a)
+    except GraderError as e:
+        print(f"GRADER ERROR: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def grade(a):
     global EXAMPLES, H
     # The session runners (run as root) and the files the sessions open, in a root-only folder: the
     # runner copies each session's inputs into the session's work folder for cgx.
@@ -210,43 +310,49 @@ def main():
     gold_dir, cand_dir = a.out / "gold", a.out / "cand"
     for d in (gold_dir, cand_dir):
         d.mkdir(mode=0o700); os.chmod(d, 0o700)
-    items = sessions()
+    roster = json.loads(a.roster.read_text())
+    items = sessions(roster)
     displays = queue.Queue()
     for k in range(a.jobs):
-        displays.put(f":{40 + k}")
+        displays.put(k)
+    uids = [a.uid + k for k in range(a.jobs)]   # one user per concurrent session (display slot)
 
     def with_display(fn, item):
-        d = displays.get()
+        k = displays.get()
         try:
-            return fn(item, d)
+            return fn(item, f":{40 + k}", uids[k])
         finally:
-            displays.put(d)
+            displays.put(k)
     # phase 1: the gold, alone
     with ThreadPoolExecutor(a.jobs) as ex:
         gold = dict(zip(items, ex.map(lambda it: with_display(
-            lambda i, d: run_session(i[0], i[1], gold_dir, a.gold_bin / "cgx", d, None), it), items)))
-    failed = [n for (k, n), g in gold.items() if (read(g / "status") or b"").strip() != b"ok"]
+            lambda i, d, u: run_session(i[0], i[1], gold_dir, a.gold_bin / "cgx", d, None), it), items)))
+    failed = [n for (k, n), g in gold.items() if (read(g / "status") or b"").strip() != b"ok"
+              or (read(g / "capture_errors") or b"").strip()]
     if failed:
-        print(f"GRADER ERROR: gold sessions did not run: {failed}", file=sys.stderr)
-        sys.exit(2)
+        raise GraderError(f"gold sessions did not run, end normally or get their screenshots: {failed}")
     # phase 2: the candidate
     with ThreadPoolExecutor(a.jobs) as ex:
         cand = dict(zip(items, ex.map(lambda it: with_display(
-            lambda i, d: run_session(i[0], i[1], cand_dir, a.cand_bin / "cgx", d, a.uid), it), items)))
-    # a session whose X server did not start is the grader's failure, not the candidate's: run it
-    # again alone, and stop with a grader error if it still cannot start
-    def no_display(n):
-        return b"did not start" in (read(cand_dir / f"{n}.runner.log") or b"")
-    for k, n in [it for it in items if no_display(it[1])]:
-        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", a.uid)
-        if no_display(n):
-            print(f"GRADER ERROR: the X server for session {n} did not start", file=sys.stderr)
-            sys.exit(2)
+            lambda i, d, u: run_session(i[0], i[1], cand_dir, a.cand_bin / "cgx", d, u), it), items)))
+    # a session whose X server did not start, or whose screenshots the harness could not take, is
+    # the grader's failure, not the candidate's: run it again alone, and stop with a grader error
+    # if that happens again
+    def infra(n):
+        return (b"did not start" in (read(cand_dir / f"{n}.runner.log") or b"")
+                or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
+    for k, n in [it for it in items if infra(it[1])]:
+        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
+        if infra(n):
+            raise GraderError(f"session {n}: the X server did not start or a screenshot could not be taken")
     # nothing of the candidate's may run while its images are inspected under its user
-    subprocess.run(["pkill", "-KILL", "-u", str(a.uid)], capture_output=True)
+    subprocess.run(["pkill", "-KILL", "-u", ",".join(map(str, uids))], capture_output=True)
     global IMAGE_UID
     IMAGE_UID = a.uid
-    results = [judge(n, gold[(k, n)], cand[(k, n)]) for k, n in items]
+    results = [judge(n, gold[(k, n)], cand[(k, n)], None if a.all_shots else roster["screenshots"][n])
+               for k, n in items]
+    if [r["session"] for r in results] != [n for _, n in items]:
+        raise GraderError("not every rostered session was judged")
     passed = sum(1 for r in results if r["pass"])
     (a.out / "results.json").write_text(json.dumps(results, indent=1))
     summary = {"passed": passed, "total": len(results), "share": passed / len(results) if results else 0.0}

@@ -1,0 +1,15 @@
+read sphere_vol.fbd
+mesh all
+seta SPH s A006 A004
+comp SPH do
+seta SPN n SPH
+comp SPN f
+msg on
+send SPN abq slide s
+send SPN abq slidef s
+send SPN ans slide s
+msg off
+send SPN abq spc nor 0.01
+send SPN ans spc nor 0.01
+send SPN abq slide c
+send all stl

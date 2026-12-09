@@ -1,0 +1,23 @@
+read cant.frd
+ds 1 e 1
+ds 2 e 1
+seta orig e all
+comp orig do
+copy orig c1 rot x 90
+ds 2 e 1
+prnt n 300
+copy orig c2 mir y
+ds 1 e 2
+prnt n 600
+copy orig c3 rad x 1.
+copy orig c4 scal 2 2 2
+prnt in
+seta nn n 1 2 3 300 600 900
+prnt se nn
+send nn frd ds1
+send nn frd ds2
+seta sw n 1 2 3 4
+swep sw sw2 tra 0 0 -1 2
+prnt se sw2
+ds 1 e 1
+send sw2 frd ds1

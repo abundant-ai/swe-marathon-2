@@ -1,0 +1,115 @@
+{"id": "xg_send_box_film_rad", "family": "cgx_gap", "inputs": ["cases/xg_send_box_film_rad.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_film_rad.fbl"}]}
+{"id": "xg_send_box_bc_ds", "family": "cgx_gap", "inputs": ["cases/xg_send_box_bc_ds.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_bc_ds.fbl"}]}
+{"id": "xg_send_box_solver_ctx", "family": "cgx_gap", "inputs": ["cases/xg_send_box_solver_ctx.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_solver_ctx.fbl"}]}
+{"id": "xg_send_box_exports", "family": "cgx_gap", "inputs": ["cases/xg_send_box_exports.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_exports.fbl"}]}
+{"id": "xg_send_box_frd_bin", "family": "cgx_gap", "inputs": ["cases/xg_send_box_frd_bin.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_frd_bin.fbl"}]}
+{"id": "xg_send_box_foam_ds", "family": "cgx_gap", "inputs": ["cases/xg_send_box_foam_ds.fbl", "cases/xg_box8.frd"], "steps": [{"cgx": "xg_send_box_foam_ds.fbl"}]}
+{"id": "xg_send_foam_cyclic_ring", "family": "cgx_gap", "inputs": ["cases/xg_send_foam_cyclic_ring.fbl"], "steps": [{"cgx": "xg_send_foam_cyclic_ring.fbl"}]}
+{"id": "xg_send_names_elsets", "family": "cgx_gap", "inputs": ["cases/xg_send_names_elsets.fbl", "cases/xg_sblk.fbd"], "steps": [{"cgx": "xg_send_names_elsets.fbl"}]}
+{"id": "xg_send_mesh_te4", "family": "cgx_gap", "inputs": ["cases/xg_send_mesh_te4.fbl", "cases/xg_cube_te4.inp"], "steps": [{"cgx": "xg_send_mesh_te4.fbl"}]}
+{"id": "xg_send_mesh_te10", "family": "cgx_gap", "inputs": ["cases/xg_send_mesh_te10.fbl", "cases/xg_cube_te10.inp"], "steps": [{"cgx": "xg_send_mesh_te10.fbl"}]}
+{"id": "xg_send_mesh_pe6", "family": "cgx_gap", "inputs": ["cases/xg_send_mesh_pe6.fbl", "cases/xg_cube_pe6.inp"], "steps": [{"cgx": "xg_send_mesh_pe6.fbl"}]}
+{"id": "xg_send_mesh_pe15", "family": "cgx_gap", "inputs": ["cases/xg_send_mesh_pe15.fbl", "cases/xg_cube_pe15.inp"], "steps": [{"cgx": "xg_send_mesh_pe15.fbl"}]}
+{"id": "xg_send_shell_faces", "family": "cgx_gap", "inputs": ["inputs/plate.fbd", "cases/xg_send_shell_faces.fbl"], "steps": [{"cgx": "xg_send_shell_faces.fbl"}]}
+{"id": "xg_send_plane_qu8e", "family": "cgx_gap", "inputs": ["inputs/plate.fbd", "cases/xg_send_plane_qu8e.fbl"], "steps": [{"cgx": "xg_send_plane_qu8e.fbl"}]}
+{"id": "xg_send_plane_qu4s", "family": "cgx_gap", "inputs": ["inputs/plate.fbd", "cases/xg_send_plane_qu4s.fbl"], "steps": [{"cgx": "xg_send_plane_qu4s.fbl"}]}
+{"id": "xg_send_plane_qu8c", "family": "cgx_gap", "inputs": ["inputs/plate.fbd", "cases/xg_send_plane_qu8c.fbl"], "steps": [{"cgx": "xg_send_plane_qu8c.fbl"}]}
+{"id": "xg_send_beam_edges", "family": "cgx_gap", "inputs": ["inputs/plate.fbd", "cases/xg_send_beam_edges.fbl"], "steps": [{"cgx": "xg_send_beam_edges.fbl"}]}
+{"id": "xg_send_slide_sphere", "family": "cgx_gap", "inputs": ["inputs/sphere_vol.fbd", "cases/xg_send_slide_sphere.fbl"], "steps": [{"cgx": "xg_send_slide_sphere.fbl"}]}
+{"id": "xg_send_slide_ring_x_s", "family": "cgx_gap", "inputs": ["cases/xg_send_slide_ring_x_s.fbl"], "steps": [{"cgx": "xg_send_slide_ring_x_s.fbl"}]}
+{"id": "xg_send_slide_ring_y_s", "family": "cgx_gap", "inputs": ["cases/xg_send_slide_ring_y_s.fbl"], "steps": [{"cgx": "xg_send_slide_ring_y_s.fbl"}]}
+{"id": "xg_send_slide_ring_z_s", "family": "cgx_gap", "inputs": ["cases/xg_send_slide_ring_z_s.fbl"], "steps": [{"cgx": "xg_send_slide_ring_z_s.fbl"}]}
+{"id": "xg_mpc_cyc_x", "family": "cgx_gap", "inputs": ["cases/xg_mpc_cyc_x.fbl"], "steps": [{"cgx": "xg_mpc_cyc_x.fbl"}]}
+{"id": "xg_mpc_cyc_y", "family": "cgx_gap", "inputs": ["cases/xg_mpc_cyc_y.fbl"], "steps": [{"cgx": "xg_mpc_cyc_y.fbl"}]}
+{"id": "xg_mpc_cyc_z", "family": "cgx_gap", "inputs": ["cases/xg_mpc_cyc_z.fbl"], "steps": [{"cgx": "xg_mpc_cyc_z.fbl"}]}
+{"id": "xg_mpc_cyc_printflag", "family": "cgx_gap", "inputs": ["cases/xg_mpc_cyc_printflag.fbl"], "steps": [{"cgx": "xg_mpc_cyc_printflag.fbl"}]}
+{"id": "xg_mpc_area_ind_he8", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_he8.fbl", "cases/xg_ind_he8.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_he8.fbl"}]}
+{"id": "xg_mpc_area_ind_he20", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_he20.fbl", "cases/xg_ind_he20.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_he20.fbl"}]}
+{"id": "xg_mpc_area_ind_pe6", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_pe6.fbl", "cases/xg_ind_pe6.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_pe6.fbl"}]}
+{"id": "xg_mpc_area_ind_pe15", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_pe15.fbl", "cases/xg_ind_pe15.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_pe15.fbl"}]}
+{"id": "xg_mpc_area_ind_te4", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_te4.fbl", "cases/xg_ind_te4.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_te4.fbl"}]}
+{"id": "xg_mpc_area_ind_te10", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_ind_te10.fbl", "cases/xg_ind_te10.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_ind_te10.fbl"}]}
+{"id": "xg_mpc_area_nas_rbe", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_nas_rbe.fbl", "cases/xg_ind_pe15.inp", "cases/xg_dep_he8.inp"], "steps": [{"cgx": "xg_mpc_area_nas_rbe.fbl"}]}
+{"id": "xg_mpc_area_cylsys", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_cylsys.fbl"], "steps": [{"cgx": "xg_mpc_area_cylsys.fbl"}]}
+{"id": "xg_mpc_area_presfit_ring", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_presfit_ring.fbl"], "steps": [{"cgx": "xg_mpc_area_presfit_ring.fbl"}]}
+{"id": "xg_mpc_area_forced_ring", "family": "cgx_gap", "inputs": ["cases/xg_mpc_area_forced_ring.fbl"], "steps": [{"cgx": "xg_mpc_area_forced_ring.fbl"}]}
+{"id": "xg_map_axisym_rz", "family": "cgx_gap", "inputs": ["cases/xg_map_axisym_rz.fbl", "cases/xg_axi_rz.frd"], "steps": [{"cgx": "xg_map_axisym_rz.fbl"}]}
+{"id": "xg_map_axisym_rx", "family": "cgx_gap", "inputs": ["cases/xg_map_axisym_rx.fbl", "cases/xg_axi_rx.frd"], "steps": [{"cgx": "xg_map_axisym_rx.fbl"}]}
+{"id": "xg_map_axisym_ry", "family": "cgx_gap", "inputs": ["cases/xg_map_axisym_ry.fbl", "cases/xg_axi_ry.frd"], "steps": [{"cgx": "xg_map_axisym_ry.fbl"}]}
+{"id": "xg_map_planar_y_z", "family": "cgx_gap", "inputs": ["cases/xg_map_planar_y_z.fbl", "cases/xg_pl_xz.frd", "cases/xg_pl_xy.frd", "cases/xg_sblk.fbd"], "steps": [{"cgx": "xg_map_planar_y_z.fbl"}]}
+{"id": "xg_cfd_duns2d_periodic_0", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns2d_periodic_0.fbl", "cases/xg_cas2d_0.fbd"], "steps": [{"cgx": "xg_cfd_duns2d_periodic_0.fbl"}]}
+{"id": "xg_cfd_isaac2d_periodic_0", "family": "cgx_gap", "inputs": ["cases/xg_cfd_isaac2d_periodic_0.fbl", "cases/xg_cas2d_0.fbd"], "steps": [{"cgx": "xg_cfd_isaac2d_periodic_0.fbl"}]}
+{"id": "xg_cfd_duns2d_periodic_1", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns2d_periodic_1.fbl", "cases/xg_cas2d_1.fbd"], "steps": [{"cgx": "xg_cfd_duns2d_periodic_1.fbl"}]}
+{"id": "xg_cfd_isaac2d_periodic_1", "family": "cgx_gap", "inputs": ["cases/xg_cfd_isaac2d_periodic_1.fbl", "cases/xg_cas2d_1.fbd"], "steps": [{"cgx": "xg_cfd_isaac2d_periodic_1.fbl"}]}
+{"id": "xg_cfd_duns2d_periodic_2", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns2d_periodic_2.fbl", "cases/xg_cas2d_2.fbd"], "steps": [{"cgx": "xg_cfd_duns2d_periodic_2.fbl"}]}
+{"id": "xg_cfd_isaac2d_periodic_2", "family": "cgx_gap", "inputs": ["cases/xg_cfd_isaac2d_periodic_2.fbl", "cases/xg_cas2d_2.fbd"], "steps": [{"cgx": "xg_cfd_isaac2d_periodic_2.fbl"}]}
+{"id": "xg_cfd_duns2d_periodic_3", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns2d_periodic_3.fbl", "cases/xg_cas2d_3.fbd"], "steps": [{"cgx": "xg_cfd_duns2d_periodic_3.fbl"}]}
+{"id": "xg_cfd_isaac2d_periodic_3", "family": "cgx_gap", "inputs": ["cases/xg_cfd_isaac2d_periodic_3.fbl", "cases/xg_cas2d_3.fbd"], "steps": [{"cgx": "xg_cfd_isaac2d_periodic_3.fbl"}]}
+{"id": "xg_cfd_duns2d_open", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns2d_open.fbl", "cases/xg_cas2d_0.fbd"], "steps": [{"cgx": "xg_cfd_duns2d_open.fbl"}]}
+{"id": "xg_cfd_duns3d_periodic_0", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns3d_periodic_0.fbl", "cases/xg_ch3d_0.fbd"], "steps": [{"cgx": "xg_cfd_duns3d_periodic_0.fbl"}]}
+{"id": "xg_cfd_duns3d_periodic_1", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns3d_periodic_1.fbl", "cases/xg_ch3d_1.fbd"], "steps": [{"cgx": "xg_cfd_duns3d_periodic_1.fbl"}]}
+{"id": "xg_cfd_duns3d_periodic_2", "family": "cgx_gap", "inputs": ["cases/xg_cfd_duns3d_periodic_2.fbl", "cases/xg_ch3d_2.fbd"], "steps": [{"cgx": "xg_cfd_duns3d_periodic_2.fbl"}]}
+{"id": "xg_cfd_isaac3d", "family": "cgx_gap", "inputs": ["cases/xg_cfd_isaac3d.fbl", "cases/xg_ch3d_0.fbd"], "steps": [{"cgx": "xg_cfd_isaac3d.fbl"}]}
+{"id": "xg_send_fbd_subset_writers", "family": "cgx_gap", "inputs": ["cases/xg_send_fbd_subset_writers.fbl"], "steps": [{"cgx": "xg_send_fbd_subset_writers.fbl"}]}
+{"id": "xg_split_tet4_oblique", "family": "cgx_gap", "inputs": ["cases/xg_split_tet4_oblique.fbl", "cases/xg_geo_tet4.inp"], "steps": [{"cgx": "xg_split_tet4_oblique.fbl"}]}
+{"id": "xg_split_tet4_nodal", "family": "cgx_gap", "inputs": ["cases/xg_split_tet4_nodal.fbl", "cases/xg_geo_tet4.inp"], "steps": [{"cgx": "xg_split_tet4_nodal.fbl"}]}
+{"id": "xg_split_tet4_diag", "family": "cgx_gap", "inputs": ["cases/xg_split_tet4_diag.fbl", "cases/xg_geo_tet4.inp"], "steps": [{"cgx": "xg_split_tet4_diag.fbl"}]}
+{"id": "xg_split_tet10_oblique", "family": "cgx_gap", "inputs": ["cases/xg_split_tet10_oblique.fbl", "cases/xg_geo_tet10.inp"], "steps": [{"cgx": "xg_split_tet10_oblique.fbl"}]}
+{"id": "xg_split_tet10_nodal", "family": "cgx_gap", "inputs": ["cases/xg_split_tet10_nodal.fbl", "cases/xg_geo_tet10.inp"], "steps": [{"cgx": "xg_split_tet10_nodal.fbl"}]}
+{"id": "xg_split_tet10_diag", "family": "cgx_gap", "inputs": ["cases/xg_split_tet10_diag.fbl", "cases/xg_geo_tet10.inp"], "steps": [{"cgx": "xg_split_tet10_diag.fbl"}]}
+{"id": "xg_split_tet_mark", "family": "cgx_gap", "inputs": ["cases/xg_split_tet_mark.fbl", "cases/xg_geo_tet10.inp"], "steps": [{"cgx": "xg_split_tet_mark.fbl"}]}
+{"id": "xg_split_tet4_by_faces", "family": "cgx_gap", "inputs": ["cases/xg_split_tet4_by_faces.fbl", "cases/xg_geo_tet4s.inp"], "steps": [{"cgx": "xg_split_tet4_by_faces.fbl"}]}
+{"id": "xg_split_tet10_by_faces", "family": "cgx_gap", "inputs": ["cases/xg_split_tet10_by_faces.fbl", "cases/xg_geo_tet10s.inp"], "steps": [{"cgx": "xg_split_tet10_by_faces.fbl"}]}
+{"id": "xg_split_tet10_by_surf", "family": "cgx_gap", "inputs": ["cases/xg_split_tet10_by_surf.fbl", "cases/xg_geo_tet10.inp"], "steps": [{"cgx": "xg_split_tet10_by_surf.fbl"}]}
+{"id": "xg_split_body_plane", "family": "cgx_gap", "inputs": ["cases/xg_split_body_plane.fbl"], "steps": [{"cgx": "xg_split_body_plane.fbl"}]}
+{"id": "xg_split_surf_nos", "family": "cgx_gap", "inputs": ["cases/xg_split_surf_nos.fbl"], "steps": [{"cgx": "xg_split_surf_nos.fbl"}]}
+{"id": "xg_split_lines", "family": "cgx_gap", "inputs": ["cases/xg_split_lines.fbl"], "steps": [{"cgx": "xg_split_lines.fbl"}]}
+{"id": "xg_split_surf_by_surf", "family": "cgx_gap", "inputs": ["cases/xg_split_surf_by_surf.fbl"], "steps": [{"cgx": "xg_split_surf_by_surf.fbl"}]}
+{"id": "xg_mesh_block_multi", "family": "cgx_gap", "inputs": ["cases/xg_mesh_block_multi.fbl"], "steps": [{"cgx": "xg_mesh_block_multi.fbl"}]}
+{"id": "xg_mesh_he20_multi", "family": "cgx_gap", "inputs": ["cases/xg_mesh_he20_multi.fbl"], "steps": [{"cgx": "xg_mesh_he20_multi.fbl"}]}
+{"id": "xg_mesh_tri_single", "family": "cgx_gap", "inputs": ["cases/xg_mesh_tri_single.fbl"], "steps": [{"cgx": "xg_mesh_tri_single.fbl"}]}
+{"id": "xg_mesh_tr3u_lcmb", "family": "cgx_gap", "inputs": ["cases/xg_mesh_tr3u_lcmb.fbl"], "steps": [{"cgx": "xg_mesh_tr3u_lcmb.fbl"}]}
+{"id": "xg_mesh_torus_qu4", "family": "cgx_gap", "inputs": ["cases/xg_mesh_torus_qu4.fbl"], "steps": [{"cgx": "xg_mesh_torus_qu4.fbl"}]}
+{"id": "xg_mesh_torus_tr3u", "family": "cgx_gap", "inputs": ["cases/xg_mesh_torus_tr3u.fbl"], "steps": [{"cgx": "xg_mesh_torus_tr3u.fbl"}]}
+{"id": "xg_volu_area_lin", "family": "cgx_gap", "inputs": ["cases/xg_volu_area_lin.fbl", "cases/xg_geo_mixl.inp"], "steps": [{"cgx": "xg_volu_area_lin.fbl"}]}
+{"id": "xg_volu_area_quad", "family": "cgx_gap", "inputs": ["cases/xg_volu_area_quad.fbl", "cases/xg_geo_mixq.inp"], "steps": [{"cgx": "xg_volu_area_quad.fbl"}]}
+{"id": "xg_swep_rot_nurbs", "family": "cgx_gap", "inputs": ["cases/xg_swep_rot_nurbs.fbl"], "steps": [{"cgx": "xg_swep_rot_nurbs.fbl"}]}
+{"id": "xg_swep_shell_quad", "family": "cgx_gap", "inputs": ["cases/xg_swep_shell_quad.fbl", "cases/xg_geo_shq.inp"], "steps": [{"cgx": "xg_swep_shell_quad.fbl"}]}
+{"id": "xg_copy_results_rot_mir", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_copy_results_rot_mir.fbl"], "steps": [{"cgx": "xg_copy_results_rot_mir.fbl"}]}
+{"id": "xg_copy_mir_lin", "family": "cgx_gap", "inputs": ["cases/xg_copy_mir_lin.fbl", "cases/xg_geo_mixl.inp"], "steps": [{"cgx": "xg_copy_mir_lin.fbl"}]}
+{"id": "xg_copy_lcmb_nurs", "family": "cgx_gap", "inputs": ["cases/xg_copy_lcmb_nurs.fbl"], "steps": [{"cgx": "xg_copy_lcmb_nurs.fbl"}]}
+{"id": "xg_nurs_edges_2", "family": "cgx_gap", "inputs": ["cases/xg_nurs_edges_2.fbl"], "steps": [{"cgx": "xg_nurs_edges_2.fbl"}]}
+{"id": "xg_nurs_edges_3", "family": "cgx_gap", "inputs": ["cases/xg_nurs_edges_3.fbl"], "steps": [{"cgx": "xg_nurs_edges_3.fbl"}]}
+{"id": "xg_nurs_redefine", "family": "cgx_gap", "inputs": ["cases/xg_nurs_redefine.fbl"], "steps": [{"cgx": "xg_nurs_redefine.fbl"}]}
+{"id": "xg_fillet_spline", "family": "cgx_gap", "inputs": ["cases/xg_fillet_spline.fbl"], "steps": [{"cgx": "xg_fillet_spline.fbl"}]}
+{"id": "xg_merge_parts", "family": "cgx_gap", "inputs": ["cases/xg_merge_parts.fbl"], "steps": [{"cgx": "xg_merge_parts.fbl"}]}
+{"id": "xg_body_lcmb_edges", "family": "cgx_gap", "inputs": ["cases/xg_body_lcmb_edges.fbl"], "steps": [{"cgx": "xg_body_lcmb_edges.fbl"}]}
+{"id": "xg_proj_rad_lines", "family": "cgx_gap", "inputs": ["cases/xg_proj_rad_lines.fbl"], "steps": [{"cgx": "xg_proj_rad_lines.fbl"}]}
+{"id": "xg_del_variants", "family": "cgx_gap", "inputs": ["cases/xg_del_variants.fbl"], "steps": [{"cgx": "xg_del_variants.fbl"}]}
+{"id": "xg_shpe_errors", "family": "cgx_gap", "inputs": ["cases/xg_shpe_errors.fbl"], "steps": [{"cgx": "xg_shpe_errors.fbl"}]}
+{"id": "xg_read_frd_short_lazy", "family": "cgx_gap", "inputs": ["cases/xg_read_frd_short_lazy.fbl", "cases/xg_read_frd_short.frd"], "steps": [{"cgx": "xg_read_frd_short_lazy.fbl"}]}
+{"id": "xg_read_frd_short_direct", "family": "cgx_gap", "inputs": ["cases/xg_read_frd_short_direct.fbl", "cases/xg_read_frd_short.frd"], "steps": [{"cgx": "xg_read_frd_short_direct.fbl"}]}
+{"id": "xg_ds_calc_stress_variants", "family": "cgx_gap", "inputs": ["cases/xg_ds_calc_stress_variants.fbl", "cases/xg_read_frd_stress.frd"], "steps": [{"cgx": "xg_ds_calc_stress_variants.fbl"}]}
+{"id": "xg_ds_calc_stress_direct", "family": "cgx_gap", "inputs": ["cases/xg_ds_calc_stress_direct.fbl", "cases/xg_read_frd_stress.frd"], "steps": [{"cgx": "xg_ds_calc_stress_direct.fbl"}]}
+{"id": "xg_post_copy_cyclic_results", "family": "cgx_gap", "inputs": ["cases/xg_post_copy_cyclic_results.fbl", "cases/xg_read_frd_cyclic.frd"], "steps": [{"cgx": "xg_post_copy_cyclic_results.fbl"}]}
+{"id": "xg_post_copy_results_rot_mir", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_post_copy_results_rot_mir.fbl"], "steps": [{"cgx": "xg_post_copy_results_rot_mir.fbl"}]}
+{"id": "xg_read_frd_bin_back", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_read_frd_bin_back.fbl", "cases/xg_read_frd_bin_pre.fbl"], "steps": [{"cgx": "xg_read_frd_bin_pre.fbl"}, {"cgx": "xg_read_frd_bin_back.fbl"}]}
+{"id": "xg_read_frd_dbin_back", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_read_frd_dbin_back.fbl", "cases/xg_read_frd_dbin_pre.fbl"], "steps": [{"cgx": "xg_read_frd_dbin_pre.fbl"}, {"cgx": "xg_read_frd_dbin_back.fbl"}]}
+{"id": "xg_read_frd_dbin_lazy", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_read_frd_dbin_lazy.fbl", "cases/xg_read_frd_dbin_pre.fbl"], "steps": [{"cgx": "xg_read_frd_dbin_pre.fbl"}, {"cgx": "xg_read_frd_dbin_lazy.fbl"}]}
+{"id": "xg_read_frd_new_and_set", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_read_frd_new_and_set.fbl", "cases/xg_read_frd_pos.frd"], "steps": [{"cgx": "xg_read_frd_new_and_set.fbl"}]}
+{"id": "xg_ds_trfm_tensor", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_ds_trfm_tensor.fbl"], "steps": [{"cgx": "xg_ds_trfm_tensor.fbl"}]}
+{"id": "xg_inp_solid_types_initial", "family": "cgx_gap", "inputs": ["cases/xg_inp_solid_types_initial.fbl", "cases/xg_inp_solid.inp"], "steps": [{"cgx": "xg_inp_solid_types_initial.fbl"}]}
+{"id": "xg_inp_cfd_faces", "family": "cgx_gap", "inputs": ["cases/xg_inp_cfd_faces.fbl", "cases/xg_inp_cfd.inp"], "steps": [{"cgx": "xg_inp_cfd_faces.fbl"}]}
+{"id": "xg_inp_loads_steps", "family": "cgx_gap", "inputs": ["cases/xg_inp_loads_steps.fbl", "cases/xg_inp_loads.inp", "cases/xg_inp_loads_mesh.inp"], "steps": [{"cgx": "xg_inp_loads_steps.fbl"}]}
+{"id": "xg_inp_read_modes", "family": "cgx_gap", "inputs": ["cases/xg_inp_read_modes.fbl", "cases/xg_inp_list.inp", "cases/xg_inp_solid.inp"], "steps": [{"cgx": "xg_inp_read_modes.fbl"}]}
+{"id": "xg_inp_user_temp_include", "family": "cgx_gap", "inputs": ["cases/xg_inp_user_temp_include.fbl", "cases/xg_inp_utemp.inp"], "steps": [{"cgx": "xg_inp_user_temp_include.fbl"}]}
+{"id": "xg_read_list_nodes_faces", "family": "cgx_gap", "inputs": ["cases/xg_read_list_nodes_faces.fbl", "cases/xg_inp_list.inp", "cases/xg_rl_faces.lst", "cases/xg_rl_faces2.lst", "cases/xg_rl_nodes.lst"], "steps": [{"cgx": "xg_read_list_nodes_faces.fbl"}]}
+{"id": "xg_read_vtk_cells_data", "family": "cgx_gap", "inputs": ["cases/xg_read_vtk_cells_data.fbl", "cases/xg_read_vtk.vtk"], "steps": [{"cgx": "xg_read_vtk_cells_data.fbl"}]}
+{"id": "xg_post_call_userfunctions", "family": "cgx_gap", "inputs": ["cases/xg_post_call_userfunctions.fbl", "cases/xg_inp_neigh.inp", "cases/xg_call_move.txt", "cases/skv.txt"], "steps": [{"cgx": "xg_post_call_userfunctions.fbl"}]}
+{"id": "xg_post_neigh_tet_wedge", "family": "cgx_gap", "inputs": ["cases/xg_post_neigh_tet_wedge.fbl", "cases/xg_inp_neigh.inp"], "steps": [{"cgx": "xg_post_neigh_tet_wedge.fbl"}]}
+{"id": "xg_post_neigh_quadratic", "family": "cgx_gap", "inputs": ["cases/xg_post_neigh_quadratic.fbl", "cases/xg_inp_neighq.inp"], "steps": [{"cgx": "xg_post_neigh_quadratic.fbl"}]}
+{"id": "xg_post_sete_seti", "family": "cgx_gap", "inputs": ["inputs/blk.fbd", "cases/xg_post_sete_seti.fbl"], "steps": [{"cgx": "xg_post_sete_seti.fbl"}]}
+{"id": "xg_post_enq_points", "family": "cgx_gap", "inputs": ["inputs/blk.fbd", "cases/xg_post_enq_points.fbl"], "steps": [{"cgx": "xg_post_enq_points.fbl"}]}
+{"id": "xg_post_map_volu_all_ds", "family": "cgx_gap", "inputs": ["inputs/cant.frd", "cases/xg_post_map_volu_all_ds.fbl"], "steps": [{"cgx": "xg_post_map_volu_all_ds.fbl"}]}
+{"id": "xg_sets_sete_all_types", "family": "cgx_gap", "inputs": ["inputs/sphere_vol.fbd", "cases/xg_sets_sete_all_types.fbl"], "steps": [{"cgx": "xg_sets_sete_all_types.fbl"}]}
+{"id": "xg_swep_whole_model", "family": "cgx_gap", "inputs": ["inputs/sphere_vol.fbd", "cases/xg_swep_whole_model.fbl"], "steps": [{"cgx": "xg_swep_whole_model.fbl"}]}

@@ -1,0 +1,47 @@
+pnt p1 0 0 0
+pnt p2 4 0 0
+pnt pa 4.3 1.5 0
+pnt p3 4.2 3 0
+line l1 p1 p2 4
+seqa SA pnt pa
+line S1 p2 p3 SA 6
+fil l1 S1 0.5
+pnt r1 10 0 0
+pnt rb 12 0.3 0
+pnt r2 14 0 0
+pnt r3 10 3 0
+seqa SB pnt rb
+line S2 r1 r2 SB 6
+line l3 r1 r3 4
+fil S2 l3 0.5
+pnt t1 20 3 0
+pnt t2 20 0 0
+pnt tc 22 -0.2 0
+pnt t3 24 0.2 0
+pnt t4 26 0.2 0
+line l5 t1 t2 4
+seqa SC pnt tc
+line S3 t3 t2 SC 6
+line l6 t4 t3 2
+lcmb CC + l6 + S3
+fil l5 S3 0.5
+pnt m1 30 0 0
+pnt m2 33 0 0
+pnt mb 31.6 0.1 0
+pnt m3 31.5 -1 0
+pnt m4 31.2 1.5 0
+line n1 m1 m2 4
+seqa SD pnt mb
+line S4 m3 m4 SD 6
+int n1 S4
+pnt k1 40 0 0
+pnt k2 42 0 0
+pnt kc 41 -1 0
+line ka k1 k2 kc 4
+line kb k2 m2 2
+fil ka kb 0.3
+prnt l
+prnt c
+prnt p
+length all
+send all fbd

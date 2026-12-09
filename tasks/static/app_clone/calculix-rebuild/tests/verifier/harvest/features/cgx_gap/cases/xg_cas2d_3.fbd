@@ -1,0 +1,52 @@
+# 2D cascade channel, rows y 0..0.5..1, columns x 0..4
+pnt P00 0.000 0.000 0.
+pnt P10 1.000 0.000 0.
+pnt P20 2.000 0.000 0.
+pnt P30 3.000 0.000 0.
+pnt P40 4.000 0.000 0.
+pnt P01 0.000 0.500 0.
+pnt P11 1.000 0.500 0.
+pnt P21 2.000 0.500 0.
+pnt P31 3.000 0.500 0.
+pnt P41 4.000 0.500 0.
+pnt P02 0.000 1.000 0.
+pnt P12 1.000 1.000 0.
+pnt P22 2.000 1.000 0.
+pnt P32 3.000 1.000 0.
+pnt P42 4.000 1.000 0.
+line H00 P00 P10 6
+line H10 P10 P20 6
+line H20 P20 P30 6
+line H30 P30 P40 6
+line H01 P01 P11 6
+line H11 P11 P21 6
+line H21 P21 P31 6
+line H31 P31 P41 6
+line H02 P02 P12 6
+line H12 P12 P22 6
+line H22 P22 P32 6
+line H32 P32 P42 6
+line V00 P00 P01 4
+line V10 P10 P11 4
+line V20 P20 P21 4
+line V30 P30 P31 4
+line V40 P40 P41 4
+line V01 P01 P02 4
+line V11 P11 P12 4
+line V21 P21 P22 4
+line V31 P31 P32 4
+line V41 P41 P42 4
+gsur C00 + BLEND + H00 + V10 - H01 - V00
+gsur C10 + BLEND + V20 - H11 - V10 + H10
+gsur C20 + BLEND - H21 - V20 + H20 + V30
+gsur C30 + BLEND - V30 + H30 + V40 - H31
+gsur C01 + BLEND - V01 + H01 + V11 - H02
+gsur C11 + BLEND + H11 + V21 - H12 - V11
+gsur C21 + BLEND + V31 - H22 - V21 + H21
+gsur C31 + BLEND - H32 - V31 + H31 + V41
+seta in l V00 V01
+seta out l V40 V41
+seta cyc0 l H00 H02
+seta cyc1 l H10 H12
+seta cyc2 l H20 H22
+seta cyc3 l H30 H32

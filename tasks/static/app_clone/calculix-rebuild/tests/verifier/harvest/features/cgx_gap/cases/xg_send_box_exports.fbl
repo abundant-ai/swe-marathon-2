@@ -1,0 +1,34 @@
+read xg_box8.frd
+seta BX0 n 1 - 41 5
+seta BX2 n 5 - 45 5
+seta BZ1 n 31 - 45 1
+seta BZ0 n 1 - 15 1
+seta BY0 n 1 - 5 1
+seta BY0 n 16 - 20 1
+seta BY0 n 31 - 35 1
+comp BX0 f
+comp BX2 f
+comp BZ1 f
+comp BZ0 f
+comp BY0 f
+ds 1 e 1
+ds 2 e 1
+ds 3 e 1
+
+ds 4 e 1
+ds 5 e 1
+send all frd ds-1
+send all frd dsl
+send all frd ds5+ e1,4-6
+send all vtk ds5
+send all vtu ds4
+send all vtk v
+send all dar ds5
+send all dar ds4 e1
+send all lst
+seqa SQ nod 1 2 3 4 5 10 15
+ds 5 e 1
+send SQ dar
+send SQ seq
+send SQ frd
+send all stl

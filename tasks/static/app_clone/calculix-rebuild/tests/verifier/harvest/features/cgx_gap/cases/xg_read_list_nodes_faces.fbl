@@ -1,0 +1,9 @@
+read xg_inp_list.inp inp
+read xg_rl_faces.lst -e
+prnt sq
+read xg_rl_faces2.lst -e2
+read xg_rl_nodes.lst -n
+read xg_rl_nodes.lst -n2
+read xg_rl_nodes.lst -x
+prnt se xg_rl*
+send xg_rl_faces abq names

@@ -1,0 +1,13 @@
+read xg_ch3d_0.fbd
+valu WallTemperature 320.
+valu temperature 288.
+valu pressure 1.e5
+valu stagnation-pressure 1.2e5
+valu stagnation-temperature 300.
+valu u-velocity 120.
+valu v-velocity 5.
+valu ini-velocity-factor 0.8
+elty all he8
+mesh all block
+send all isaac FARFIELD in EXTRAPOLATE out TANGENCY zlo TANGENCY zhi TANGENCY cyc0 TANGENCY cyc1
+send all isaac FARFIELD in EXTRAPOLATE out periodic cyc0

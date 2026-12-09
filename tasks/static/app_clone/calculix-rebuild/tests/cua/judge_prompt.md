@@ -16,6 +16,28 @@ order; the first that fits decides:
 3. FAIL in every other case: a condition shown not to hold (outside the named PARTIAL case), the
    program not starting, or evidence that is missing, vague or only claimed.
 
+For every verdict other than PASS, also say why (`cause`): `difference_shown` when the evidence
+shows the submission behaving differently from the reference (different output, picture, file or
+behaviour, or it does not start or cannot do a step the reference does); `evidence_missing` when no
+such difference is shown and the criterion falls short only because a step was not performed, a
+shot is missing or unreadable, the agent made a slip, or the reference itself was not brought to
+the compared state. A criterion that is not PASS for missing evidence is run again in a new session
+(at most twice); one that still lacks evidence is left out of the score, so `evidence_missing` must
+never stand for a failure of the submission:
+
+- The submission crashing, exiting, hanging, not opening its window or terminal, showing an empty,
+  black, garbled or wrong picture, printing an error or nothing where the reference prints a
+  result, ignoring input the reference accepts, or writing no file or a different one is always
+  `difference_shown`, also when the agent then could not go on with the later steps because of it.
+- When the agent did a step in the reference but could not do it in the submission because of the
+  submission's behaviour (no window to click, a menu that does not open, a command with no
+  effect), that is `difference_shown`.
+- `evidence_missing` is only for a state of the submission that was never put to the test: the
+  agent did not perform the step in it, did not shoot it, or shot it unreadably, while nothing
+  shown points to a fault of the submission. When unsure whether the submission or the agent is
+  at fault and the shots show the submission not doing what the reference does, use
+  `difference_shown`.
+
 Rate each criterion on its own. Do not reward a criterion for strengths shown under another one.
 
 The reference is the real cgx 2.24 and defines correct behaviour. When the report shows both

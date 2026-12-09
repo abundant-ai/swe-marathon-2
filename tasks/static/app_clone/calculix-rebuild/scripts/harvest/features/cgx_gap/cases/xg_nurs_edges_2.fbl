@@ -1,0 +1,15 @@
+pnt p1 0 0 0
+pnt p2 2 0 0
+pnt pc 1 -1 0
+pnt pd 1 1 0
+line a1 p1 p2 pc 6
+line a2 p2 p1 pd 6
+gsur S2 + BLEND + a1 + a2
+seta ns s S2
+nurs ! ns
+prnt S
+prnt s
+elty all tr3u
+mesh all
+prnt in
+send all abq

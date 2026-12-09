@@ -1,0 +1,11 @@
+read xg_ind_he20.inp
+read xg_dep_he8.inp add
+seta DA se DSURF
+seta DB se DSURF
+seta DC se DSURF
+seta DD se DSURF
+send DA ISURF abq areampc 123 u
+send DB ISURF ans areampc 123 u100
+send DC ISURF abq areampc t u
+send DD ISURF abq areampc 123 c
+send all abq

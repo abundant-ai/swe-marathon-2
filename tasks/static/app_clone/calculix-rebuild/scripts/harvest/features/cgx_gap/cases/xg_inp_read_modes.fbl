@@ -1,0 +1,7 @@
+read xg_inp_list.inp inp
+read xg_inp_list.inp inp add
+prnt info
+read xg_inp_list.inp inp nom
+read xg_inp_solid.inp inp add
+prnt info
+send all abq

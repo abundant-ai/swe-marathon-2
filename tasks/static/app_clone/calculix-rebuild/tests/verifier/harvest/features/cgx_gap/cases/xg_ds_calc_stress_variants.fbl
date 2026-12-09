@@ -1,0 +1,19 @@
+read xg_read_frd_stress.frd
+ds 1 e 1
+ds 1 e 7
+ds 2 e 7
+ds 2 e 9
+ds 3 e 7
+ds 4 e 8
+ds 5 e 1
+ds 6 e 7
+ds 6 e 10
+ds 7 e 13
+ds 7 e 24
+ds 8 e 7
+ds 9 e 1
+ds 10 e 4
+prnt se all
+seta out e all
+comp out do
+send out frd ds+

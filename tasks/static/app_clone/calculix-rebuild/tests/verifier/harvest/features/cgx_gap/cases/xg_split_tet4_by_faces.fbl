@@ -1,0 +1,9 @@
+read xg_geo_tet4s.inp
+seta cut e SHEET
+comp cut do
+seta tsplit e TETS
+split tsplit cut
+prnt se
+volu +etop
+volu +ebot
+send tsplit abq

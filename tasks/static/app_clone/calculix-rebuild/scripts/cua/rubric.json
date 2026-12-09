@@ -63,7 +63,7 @@
       "label": "Exported model solves with the submission's ccx and post-processes",
       "weight": 1.0,
       "passing_definition": "PASS requires: both chains complete; the legend maxima of the displacement magnitude agree within 0.1 %; and doubling the load doubles the submission's maximum. PARTIAL if the submission's ccx and cgx complete the chain but the maxima differ by more than 0.1 % or doubling the load does not double the maximum. FAIL if the submission's ccx or cgx cannot complete the chain.",
-      "procedure": "write a short ccx deck with bash that *INCLUDEs the files from bc_export and adds a material, a solid section and a *STATIC step with a *NODE FILE request for U; run it with `/cua/bin/run-submission-ccx` and `/cua/bin/run-reference-ccx`; open each .frd in its own cgx, `ds 1 e 4`, read the legend maximum; double the load, rerun with the submission's ccx and read the maximum again."
+      "procedure": "write a short ccx deck with bash that *INCLUDEs the files from bc_export (each session starts with only the models in the folders: if this session has not done bc_export, first mesh geometry.fbd and export the files as bc_export says) and adds a material, a solid section and a *STATIC step with a *NODE FILE request for U; run it with `/cua/bin/run-submission-ccx` and `/cua/bin/run-reference-ccx`; open each .frd in its own cgx, `ds 1 e 4`, read the legend maximum; double the load, rerun with the submission's ccx and read the maximum again."
     },
     {
       "id": "hardcopy_graph",

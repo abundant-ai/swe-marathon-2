@@ -1,0 +1,10 @@
+read xg_geo_tet10.inp
+pnt a1 0.83 0 0
+pnt a2 1.07 1 0
+pnt a3 0.91 0 1
+shpe HP pln a1 a2 a3
+seta tsplit e TETS
+split tsplit HP e
+prnt se
+prnt se +eorig
+send +eorig abq names

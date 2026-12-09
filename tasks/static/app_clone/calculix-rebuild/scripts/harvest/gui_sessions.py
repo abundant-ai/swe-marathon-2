@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Scripted cgx GUI sessions under Xvfb (xdotool), graded on what they write: cgx's terminal
-output (commands are echoed there with their results), files from `send`, and `hcpy png` images
-(compared by image metrics, not bytes). Screenshots are evidence only.
+output (commands are echoed there with their results), files from `send`, `hcpy png` images
+(compared by image metrics, not bytes), screenshots of the display at fixed checkpoints, and how
+cgx ends after `quit`.
 
     gui_sessions.py <session|all> <out_dir> [--cgx cgx] [--display :N] [--runs 2]
 
-cgx runs inside an xterm (its command line is the parent terminal); the graphics window is placed
-at (0, 0). Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
+cgx runs without a terminal emulator or window manager (its output goes to terminal.log); the
+graphics window is placed at (0, 0) on a 1600x900x24 Xvfb screen, so a screenshot of the root
+window holds only cgx's windows (no clock, no pointer).
+
+Screenshots (checkpoints): shot-NN-open.png while a menu is held open on the entry about to be
+chosen, shot-NN.png after a menu choice or a drag (base sessions; the extra sessions also after
+clicks and wheel turns), shot-final.png after the last action. `status` is ok, no-window, or
+killed (cgx did not exit within QUIT_WAIT seconds of `quit`); `exit` holds cgx's exit status
+after `quit` (or "none").
+
+Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
 y = 31 + 13 (k + j) (measured on the reference cgx).
 """
@@ -17,7 +27,23 @@ EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"
 # GUI_RUN_AS=<uid>: the harness (X server, xterm, xdotool) stays with the caller; only cgx runs as
 # that user, with a clean environment. Its terminal log is opened by the caller's shell.
 RUN_AS = os.environ.get("GUI_RUN_AS")
-MAX_COLLECT = 64 * 2**20
+MAX_FILE = 256 * 2**20   # cgx may not write a larger file (RLIMIT_FSIZE, as in the batch runs)
+MAX_COLLECT = MAX_FILE
+MAX_TOTAL = 1024 * 2**20   # all files one cgx run writes, together (instruction)
+MAX_ENTRIES = 100_000
+# The harness's own observations in a session's result folder; a file cgx writes under one of these
+# names is not collected but listed in "collided" (the judge fails the session for it). `inventory`
+# lists everything cgx created or changed in its work folder, at any depth; `toomuch` says that cgx
+# wrote more than MAX_TOTAL; `capture_errors` lists screenshots the harness itself failed to take.
+HARNESS = {"terminal.log", "status", "exit", "collided", "inventory", "toomuch", "capture_errors"}
+
+
+def harness_name(f: str) -> bool:
+    return f in HARNESS or f.startswith("shot-")
+QUIT_WAIT = 10   # seconds cgx has to exit after `quit` (instruction)
+START_WAIT = 20  # seconds for cgx's window to appear (instruction)
+# cgx's GL is Mesa's software renderer on Xvfb for gold and candidate alike
+GL_ENV = "LIBGL_ALWAYS_SOFTWARE=1"
 
 
 def prepare_work(work: Path):
@@ -27,16 +53,60 @@ def prepare_work(work: Path):
             os.chown(p, int(RUN_AS), int(RUN_AS))
 
 
-def safe_collect(work: Path, before: set, out: Path):
-    """Copy the regular files cgx created (never following links, at most MAX_COLLECT bytes each)."""
+def snapshot(work: Path):
+    """Every entry under the work folder, links not followed: relative path -> (kind, size,
+    modification time, inode), kind d, f or o (link or other). None when there are too many."""
     import stat
-    for f in sorted(set(os.listdir(work)) - before):
+    out = {}
+    for dirpath, dirs, files in os.walk(work, followlinks=False):
+        for n in dirs + files:
+            p = os.path.join(dirpath, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            kind = "d" if stat.S_ISDIR(st.st_mode) else "f" if stat.S_ISREG(st.st_mode) else "o"
+            out[os.path.relpath(p, work)] = (kind, st.st_size, st.st_mtime_ns, st.st_ino)
+            if len(out) > MAX_ENTRIES:
+                return None
+    return out
+
+
+def safe_collect(work: Path, before: dict, out: Path, skip=()):
+    """`before`: snapshot(work) before cgx started. Writes `inventory` (every entry cgx created or
+    changed, at any depth; folders end in /) and, when those files hold more than MAX_TOTAL,
+    `toomuch`; copies the regular files cgx created at the top (never following links,
+    non-blocking, at most MAX_COLLECT bytes each) next to the harness's observations; a name the
+    harness uses is listed in `collided` instead. Names in `skip` are left out. Call after the
+    harness's own files are written, before `status` and `exit`."""
+    import stat
+    snap = snapshot(work)
+    if snap is None:
+        (out / "toomuch").write_text(f"more than {MAX_ENTRIES} entries\n")
+        snap = {}
+    ch = {k: v for k, v in snap.items() if k.split("/")[0] not in skip
+          and (k not in before if v[0] == "d" else before.get(k) != v)}
+    (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items())))
+    total = sum(v[1] for v in ch.values() if v[0] == "f")
+    if total > MAX_TOTAL:
+        (out / "toomuch").write_text(f"{total} bytes\n")
+    collided = []
+    for f in sorted(k for k, v in ch.items() if "/" not in k and k not in before):
         p = work / f
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COLLECT:
             continue
-        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
-            (out / f).write_bytes(src.read())
+        if harness_name(f) or (out / f).exists():
+            collided.append(f)
+            continue
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as src:
+            if stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                (out / f).write_bytes(src.read(MAX_COLLECT + 1))
+    (out / "collided").write_text("".join(f + "\n" for f in collided))
 MAIN = {"Datasets": 0, "Viewing": 1, "Animate": 2, "Frame": 3, "Zoom": 4, "Center": 5, "Enquire": 6,
         "Cut": 7, "Graph": 8, "Orientation": 9, "Hardcopy": 10, "Help": 11, "Toggle CommandLine": 12}
 VIEWING = ["Show All Elements With Light", "Show Bad Elements", "FILL", "LINES", "DOTS", "Flip shell elements",
@@ -148,6 +218,7 @@ class Session:
         time.sleep(0.3)
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
+        self.capture_errors = []
 
     def xdo(self, *a):
         return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
@@ -158,21 +229,25 @@ class Session:
         # other program of the caller's user is on the session's display while cgx runs.
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
-            prog = (f"setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {prog}")
+            prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
+                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is the work folder (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
-        env = dict(self.env, OMP_NUM_THREADS="1", **({} if RUN_AS else {"HOME": str(self.work)}))
+        env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),
+                   **({} if RUN_AS else {"HOME": str(self.work)}))
         self.term = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
-        for _ in range(40):
+        # the instruction's 20 s from start, on a monotonic clock, with a last search at the deadline
+        deadline = time.monotonic() + START_WAIT
+        while True:
+            last = time.monotonic() >= deadline
             r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
             ids = [w for w in r.stdout.split() if w]
             if ids:
                 self.wid = ids[0]; break
-            time.sleep(0.5)
-        else:
-            return False
+            if last:
+                return False
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
         self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
         return True
 
@@ -180,7 +255,7 @@ class Session:
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
         time.sleep(wait)
 
-    def menu(self, main, sub):
+    def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
         self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
@@ -188,6 +263,8 @@ class Session:
         if sub is not None:
             j = VIEWING.index(sub) if isinstance(sub, str) else sub
             self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); time.sleep(0.5)
+        if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
+            self.shot(shot)
         self.xdo("mouseup", 1); time.sleep(1.2)
 
     def drag(self, button, x1, y1, x2, y2):
@@ -197,18 +274,43 @@ class Session:
         self.xdo("mouseup", button); time.sleep(1)
 
     def shot(self, path):
-        subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools, capture_output=True)
+        """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or
+        time-out) is listed in capture_errors: a grader failure, never the candidate's."""
+        for attempt in range(2):
+            try:
+                r = subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools,
+                                   capture_output=True, timeout=60)
+                if r.returncode == 0 and Path(path).is_file() and Path(path).stat().st_size > 0:
+                    return
+            except subprocess.TimeoutExpired:
+                pass
+            Path(path).unlink(missing_ok=True)
+            time.sleep(1)
+        self.capture_errors.append(Path(path).name)
 
     def close(self):
-        self.cmd("quit", 1)
+        """Type `quit` and wait up to QUIT_WAIT s for cgx to exit; then stop what is left.
+        Returns cgx's exit status, or None when it did not exit (it is then killed)."""
+        code = None
+        if self.term:
+            self.cmd("quit", 0)
+            deadline = time.monotonic() + QUIT_WAIT
+            while True:
+                last = time.monotonic() >= deadline
+                if self.term.poll() is not None:
+                    code = self.term.returncode; break
+                if last:
+                    break
+                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
         for p in (self.term, self.xvfb):
-            if p:
+            if p and p.poll() is None:
                 p.terminate()
                 try:
                     p.wait(5)
                 except subprocess.TimeoutExpired:
                     p.kill()
         subprocess.run(["pkill", "-f", f"Xvfb {self.display}"], capture_output=True)
+        return code
 
 
 def run(name, out: Path, cgx, display):
@@ -226,7 +328,7 @@ def run(name, out: Path, cgx, display):
     if RUN_AS:  # a copied folder tree must belong to the cgx user too
         subprocess.run(["chown", "-R", f"{RUN_AS}:{RUN_AS}", str(work)], check=False)
     prepare_work(work)
-    before = set(os.listdir(work))
+    before = snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
     s = Session(cgx, display, work, out / "terminal.log")
     s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
@@ -239,7 +341,7 @@ def run(name, out: Path, cgx, display):
             if kind == "cmd":
                 s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
             elif kind == "menu":
-                s.menu(act[1], act[2])
+                s.menu(act[1], act[2], shot=out / f"shot-{i:02d}-open.png")
             elif kind == "drag":
                 s.drag(*act[1:])
             elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
@@ -248,10 +350,14 @@ def run(name, out: Path, cgx, display):
                 s.cmd(f"hcpy png {act[1]}", 2)
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         s.shot(out / "shot-final.png")
-    s.close()
+    code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
+    if status == "ok" and code is None:
+        status = "killed"
     safe_collect(work, before, out)
+    (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
+    (out / "exit").write_text(f"{'none' if code is None else code}\n")
     shutil.rmtree(work, ignore_errors=True)
     return status
 

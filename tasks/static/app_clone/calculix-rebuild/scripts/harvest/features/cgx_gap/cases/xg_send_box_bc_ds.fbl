@@ -1,0 +1,39 @@
+read xg_box8.frd
+seta BX0 n 1 - 41 5
+seta BX2 n 5 - 45 5
+seta BZ1 n 31 - 45 1
+seta BZ0 n 1 - 15 1
+seta BY0 n 1 - 5 1
+seta BY0 n 16 - 20 1
+seta BY0 n 31 - 35 1
+comp BX0 f
+comp BX2 f
+comp BZ1 f
+comp BZ0 f
+comp BY0 f
+ds 1 e 1
+ds 2 e 1
+ds 3 e 1
+
+send BX0 abq spc 123 ds4 e1
+send BX0 abq spc t ds1 e1
+send BX2 abq spc 1 ds4
+send BX2 ans spc 2 ds4 e2
+send BX2 nas spc 3 0.002
+send BZ1 abq spc nor ds1 e1
+send BZ1 ans spc nor 0.01
+send BZ1 abq spc nor 0.1 0.2 0.3
+send BZ0 abq spcf 123 ds4 e1
+send BZ0 abq spcf t 300.
+send BZ1 abq pres ds5 e1
+send BZ1 abq pres ds5 e3 -
+send BZ1 abq trac ds4 e1
+send BZ1 abq trac ds4 e1 +
+send BX2 ans pres ds5 e1
+send BX2 nas pres ds5 e1
+send BX0 abq force 1. -2. 0.5
+send BX0 ans force 0. 0. 10.
+send BX0 nas force 3. 0. 0.
+send BX0 tcg force 1. 1. 1.
+send BX0 tcg spc 123
+send BZ1 tcg pres 1.5

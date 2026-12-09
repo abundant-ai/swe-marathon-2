@@ -1,0 +1,24 @@
+read blk.fbd
+seta ref p p7
+enq all near set ref 0.01 i
+prnt se near
+enq all ax cyl x 0. 0. 0.01 a
+enq all ay cyl y 1.4142 _ 0.01 a
+enq all az cyl z _ 1. 0.01 a
+enq all c1 cx 1. 90. _ 0.01 a
+enq all c2 cy _ _ 1. 0.01 a
+enq all c3 cz 2.2361 26.565 0. 0.01 a
+prnt se a*
+prnt se c*
+elty all he8
+mesh all
+seta refn n 1
+enq all nn set refn 0.6 a
+enq all np set ref 0.6 a
+seta nodes n all
+enq nodes zz rec 1. _ _ 0.01 a
+enq nodes cn cy 1. 0. _ 0.3 a
+prnt se nn
+prnt se np
+prnt se zz
+prnt se cn

@@ -1,0 +1,19 @@
+read xg_inp_neigh.inp inp
+call
+seta zs n 1 2
+call set zs z 0.
+call set zs q 0.
+call move Nall xg_call_move.txt
+seta top n all
+call add top 1 1
+call dom
+prnt se dom
+call readskv
+ds 1 e 1
+ds 2 e 4
+call add top 1 3
+call add top 2 5
+call abs 1 2
+call unknownfn
+send all frd ds
+send all abq

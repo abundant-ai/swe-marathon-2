@@ -1,0 +1,8 @@
+read xg_inp_cfd.inp inp
+prnt se
+prnt se *stp*
+ds 1 e 1
+ds 2 e 1
+ds l e 1
+send all frd ds
+send all abq

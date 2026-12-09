@@ -4,8 +4,9 @@
     sessions_extra.py <session|all|list> <out_dir> [--cgx cgx] [--display :N] [--runs 2]
 
 Each session is graded like the base sessions: cgx's terminal log (masked), every file it
-writes (`send`, hcpy menu entries, ...) and `hcpy png` images. Screenshots (shot-*.png) are
-evidence only.
+writes (`send`, hcpy menu entries, ...), `hcpy png` images, the screenshots at the checkpoints
+(shot-NN-open.png with a menu held open, shot-NN.png after a menu choice, drag, click or wheel
+turn, shot-final.png) and how cgx ends after `quit` (`status`, `exit`; see gui_sessions.py).
 
 Geometry used for picking (window at (0,0), drawing area x 172..775, y 7..608):
 after `rot -z` + `frame` on a 20 x 20 model in the xy plane (plate.fbd, block.frd top face,
@@ -84,29 +85,14 @@ def pk(key, mx, my):
 
 
 class Sess(G.Session):
-    def menupath(self, pts):
+    def menupath(self, pts, shot=None):
         self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
         for x, y in pts:
             self.xdo("mousemove", x, y); time.sleep(0.5)
+        if shot:   # the open menus, the entry about to be chosen highlighted
+            self.shot(shot)
         self.xdo("mouseup", 1); time.sleep(1.5)
-
-    def close(self):
-        # leave cgx with the QUIT menu entry if `quit` was not typed by the session; wait for exit
-        self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, "quit"); self.xdo("key", "Return")
-        clean = False
-        for _ in range(20):
-            if self.term.poll() is not None:
-                clean = True; break
-            time.sleep(0.5)
-        for p in (self.term, self.xvfb):
-            if p and p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(5)
-                except subprocess.TimeoutExpired:
-                    p.kill()
-        subprocess.run(["pkill", "-f", f"Xvfb {self.display}"], capture_output=True)
-        return clean
+    # close(): gui_sessions.Session.close (types `quit`, waits for cgx's exit, returns its status)
 
 
 def do(s, act, out, i):
@@ -122,7 +108,7 @@ def do(s, act, out, i):
         s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, f"hcpy png {act[1]}"); s.xdo("key", "Return")
         time.sleep(2.5)
     elif kind == "menu":
-        s.menupath(act[1])
+        s.menupath(act[1], shot=out / f"shot-{i:02d}-open.png")
     elif kind == "keyat":  # a key pressed with the pointer at (x, y)
         s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); time.sleep(0.8)
     elif kind == "key":  # keys at the current pointer position
@@ -158,7 +144,7 @@ def run(name, out: Path, cgx, display):
         src = EX / f[3:] if f.startswith("ex:") else HERE / f
         shutil.copy(src, work / Path(f).name)
     G.prepare_work(work)
-    before = set(os.listdir(work))
+    before = G.snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
     s = Sess(cgx, display, work, out / "terminal.log")
     status = "ok"
@@ -168,12 +154,14 @@ def run(name, out: Path, cgx, display):
         for i, act in enumerate(spec["actions"]):
             do(s, act, out, i)
         s.shot(out / "shot-final.png")
-    clean = s.close()
+    code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
-    if status == "ok" and not clean:
+    if status == "ok" and code is None:
         status = "killed"
-    G.safe_collect(work, before | {f for f in os.listdir(work) if f.startswith("hcpy_0")}, out)
+    G.safe_collect(work, before, out, skip={f for f in os.listdir(work) if f.startswith("hcpy_0")})
+    (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
+    (out / "exit").write_text(f"{'none' if code is None else code}\n")
     shutil.rmtree(work, ignore_errors=True)
     return status
 

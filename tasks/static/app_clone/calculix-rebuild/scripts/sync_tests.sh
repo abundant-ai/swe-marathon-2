@@ -17,7 +17,7 @@ keep = {"build_bundle.py", "gen_cases.py", "mutate_cases.py", "option_cases.py",
         "features/gui/sessions_extra.py", "features/gui/plate.fbd",
         "features/cgx_nz/cases/cube.stl", "features/cgx_nz/cases/two.vol"}
 keep |= {str(p.relative_to(src)) for p in (src / "features/gui/src").rglob("*") if p.is_file()}
-groups = ["dynamics", "sensitivity", "materials", "control", "thermal", "contact", "cfd", "cgx_am", "cgx_nz"]
+groups = ["dynamics", "sensitivity", "materials", "control", "thermal", "contact", "cfd", "cgx_am", "cgx_nz", "cgx_gap"]
 for g in groups:
     cases = src / "features" / g / "cases.jsonl"
     keep.add(str(cases.relative_to(src)))

@@ -655,15 +655,200 @@ the agent's typing never reached the reference in three instances (no mesh, no c
 now told to type through `/cua/bin/at`, which puts the pointer in the drawing area first, and to
 check the terminal. v23 carries both fixes.
 
+**v24** (2026-12-02, one rerun for missing evidence): do-nothing **0.0**. QA: **20 must-fix, 8
+should-fix** (v21: none must-fix). The audit changed at v22 (numbered checks T1-T11), and most
+findings concern grading code unchanged since v21. All were addressed in v25:
+
+| Finding | v25 |
+| --- | --- |
+| F1, F21: outputs over 64 MiB skipped, restart handoffs cut at 64 MiB | files read whole up to the 256 MiB write limit; the limit is in the instruction |
+| F2: 1 GiB per built file undisclosed | in the instruction |
+| F3: ARPACK/SPOOLES routine names reject a build | names only logged (`binary_notes`); linked libraries still reject |
+| F4: PROGRESS.md not graded | missing or without what works / how checked / what remains: score x 0.95 (disclosed) |
+| F5: one program enough for credit | both `bin/ccx` and `bin/cgx` required |
+| F6: GUI screenshots not compared | 272 stable screenshots per run compared (menus held open, after drags, final), at most 4 px beyond 2 % colour |
+| F7: extra user-facing files not checked | a file the gold does not write fails the case (logs, restart and `.eig` excepted; disclosed) |
+| F8: earlier runs of a multi-step case ignored | every run's exit code, stdout and stderr graded (`rc@k`, `stdout@k`, `stderr@k`) |
+| F9: modularity not reviewed | the instruction says the structure is not scored |
+| F10: ccx messages lose continuation lines | message blocks: the message line and its continuation lines |
+| F11: missing cases or sessions shrink the denominator | roster checks in `grade.py`, `gui_grade.py` and `verify.py`: a grader error |
+| F12: a 0.1 % block tolerance hides small components | per-column tolerance (0.1 % of the column's largest value) plus 1e-4 of the block's |
+| F13: GUI quit status unchecked | exit status after `quit` must equal the gold's |
+| F14: rating digest does not match `tests/cua/rubric.json` | it is the digest of the harbor check rubric (`resources/task-implementation.toml`); noted in `task.toml` |
+| F15: nested display start unbounded | Xephyr start checked and bounded; failure is a grader error |
+| F16, F17: action log and shot sampling drop evidence silently | larger limits, omissions named to the judge |
+| F18: `--report` replays the wrong batch | per-criterion evidence manifest in the report |
+| F19: unmeasured criteria scored as failures | up to two reruns; still unmeasured: out of the score; over 3 criteria or 15 % of the weight: grader error |
+| F20: the observer's shell runs as root | observer user `cuaobs` (uid 10002) with no credentials; a root broker starts the submission and saves shots; confinement checked at stage start |
+| F22: field alignment not checked | every token starts or ends in the gold's column |
+| F23: judge model ids per attempt | recorded per criterion and attempt |
+| F24: reference exemption by an artifact key | kept: only the key's digest ships, so a submission cannot claim it, and the reference must be built by the same path as any submission |
+| F25: dated recording note in `gui_sessions.json` | removed |
+| F26: binary `.frd` not graded | decoded (format flags 2 and 3) and compared like text `.frd` (about 670 outputs) |
+| F27: stdout and stderr merged | captured and graded separately; stated in the instruction |
+| F28: only whole-file copies caught | winnowed 40-token fingerprints of all upstream sources (LAPACK k-grams removed): 99 % of 30 % excerpts caught, 0 of 18,164 unrelated files rejected |
+
+**v25** (2026-12-03): do-nothing **0.0**. QA: **15 must-fix, 1 should-fix**, all new (none of
+v24's came back). Addressed in v26:
+- PROGRESS.md judged on substance by the judge model (`tests/progress_judge.py`: what works, how
+  it was checked, what remains), no length or keyword rule; the instruction no longer states the
+  deduction, the "not scored" note on structure or "the work does not count".
+- The verifier image has `/app/docs` and `/app/tests` exactly as the agent's (compile.sh may read
+  them), and the same `xz-utils` and `vim-tiny`.
+- Instruction: the GUI's 20 s window and 10 s quit deadlines; ccx's progress text while solving
+  is the submission's to word (messages are not).
+- Every file the gold writes must be written, also those not compared; an undecodable gold `.frd`
+  is a grader error.
+- Bytecode (`.pyc`, `__pycache__`, Java classes, BEAM, Lua, zip archives holding compiled members)
+  deleted before the build; ar archives only when they hold objects (source-only archives kept).
+- CUA: any criterion still unmeasured after two reruns is a grader error; the reference binaries
+  are executable by the observer's group only and `/app/rebuild` stays root's (group 10001 may enter
+  it), both checked as uid 10001 at stage start; the broker runs the submission under the 256 MiB
+  file limit; a missing provider model id is recorded as null.
+- GUI: cgx runs under the 256 MiB file limit; files it writes under the harness's names are not
+  collected and fail the session, as does any file the gold does not write.
+- Restart-file copies and output reads open non-blocking and check the opened file's type.
+- Shipped files no longer narrate how the archive, fingerprints or screenshot list were made.
+- Not changed: ccx's 12-line message blocks (the recorded graded set uses them) and extra files in
+  the CUA session (the session is judged on behaviour).
+
+**v25 oracle: 1.000** (all 18 families 1.0 with cgx_gap and the GUI screenshots; CUA 22/22 PASS;
+PROGRESS.md ok; verifier 14,668 s).
+
+**v26** (2026-12-03): do-nothing **0.0**. QA: **14 must-fix, 1 should-fix**, all new. Addressed in
+v27:
+- `.frd` records: every value must sit in the gold's fixed-width slot (a blank slot with the value
+  shifted passed); a binary gold `.frd` needs a binary candidate file in the same float/double
+  encoding.
+- Bytecode is recognised by content only (a text file named `.beam` is kept); `.pyc` by its header.
+- Forbidden libraries are matched on the linked library's file name (`libarpack.so.2`, Debian's
+  `libpetsc_real.so`), not on a prefix (`libspooles-logging.so` passes).
+- The GUI's 20 s start and 10 s quit deadlines on a monotonic clock with a last check at the deadline.
+- A case whose files together exceed 1 GiB fails without being read (stated in the instruction).
+- A command-line case the gold does not reproduce is a grader error, never dropped.
+- Up to 80 shots per criterion reach the judge; PROGRESS.md is judged whole (up to 1 MiB, stated)
+  and its verdict records the prompt and schema digests.
+- The instruction says ccx's free progress text may not contain ERROR, WARNING or *INFO.
+- Not changed: modularity has no automated check (a stated requirement that no grader can judge
+  fairly); `task.toml`'s rating block is required by the repository's rating policy; the two failing
+  substructure decks grade only their `.frd` because their stderr differs between two gold runs and
+  their stdout in the alternative build (recorded); `hcpy_0.*` of the hardcopy menu session stays
+  uncollected until its stability is measured.
+
+**v27** (2026-12-03): oracle **1.0**, do-nothing **0.0**. QA: **17 must-fix, 2 should-fix**, all
+new. Addressed in v28:
+- Batch inventory: everything a case's runs create or change in the work folder, at any depth
+  (folders, links, rewritten inputs), is compared with the gold's; the 1 GiB limit applies per
+  program run (two runs that each write 600 MiB of logs pass), and the instruction says so.
+- Handoffs (restart, `.eig`, view-factor, sensitivity files): the producing run must write a
+  non-empty file, and the next run starts in a folder holding only its own inputs and the
+  handed-over files (the earlier run's other files are put back after it). A new live case runs a
+  `WRITE ONLY` view-factor deck and reads its file back. View-factor files moved to the
+  private-format group in the instruction; `.12d` is listed with the optional logs.
+- ccx's streams are graded in every case (1,695 stdouts added, also those with no message: a
+  spurious message fails). Nine cases whose messages differ with 4 threads or on arm64 were dropped
+  (8,733 recorded cases plus 3 live ones graded).
+- A message's lines are the gold's: lines the candidate prints right after them (progress without
+  a blank line) are not compared; the instruction defines a message (up to the next blank line, at
+  most 12 lines).
+- `.frd` values must be plain decimal numbers that C's `atof` reads whole (`1_00000E+01` and Fortran
+  `D` exponents fail).
+- Two live static decks grade the `.frd` of the wedge and binary-output beam cases, whose
+  static+frequency `.frd` differs with 4 threads; a live case whose required output is not stable
+  over two gold runs is a grader error. A third (binary-output wedges) was dropped after the v28
+  oracle: its binary `.frd` differed between two gold runs.
+- Concurrent batch cases and GUI sessions each run as their own user (uids 20001-20064, network
+  blocked like 10001), and every process of that user is ended after each run.
+- GUI: an `inventory` of everything cgx created or changed (at any depth) must match the gold's;
+  more than 1 GiB fails; a screenshot the harness fails to take, or an image tool timing out on
+  well-formed images, reruns the session and then stops the grader.
+- CUA: every session and rerun starts from fresh folders holding only the models (no file of an
+  earlier session can stand in for this one's); more than 1 GiB written in a session fails its
+  criteria; `end_to_end` makes its own exports when its rerun runs alone.
+- Prebuilt-file deletion checks the PE header behind `MZ` and the BEAM tag behind `FOR1` (a
+  `compile.sh` starting `MZ=1` is kept); a library named like a forbidden package that the build
+  made in the tree is the submission's own (the source screen still applies).
+- PROGRESS.md may be a link to a regular file inside `/app/rebuild`.
+- The instruction no longer asks for a modular layout (no grader can check it fairly); the GUI
+  roster no longer narrates how its exclusion was found.
+- Not changed: the reference solution builds upstream CalculiX (it is the oracle: the gold itself,
+  exempted from the clean-room screens by its key); `harbor_report` stays in the repository's
+  `task.toml` (required by the rating policy) and is stripped from the Oddish upload.
+
+**v28** (2026-12-03): do-nothing **0.0**; the oracle stopped with a grader error: 8,935 of 8,936
+cases reproduced, and the new live case `f_ctl_binary_output_wedges_static` wrote a binary `.frd`
+that differed between two gold runs. Dropped in v29.
+
+**v29** (2026-12-03): oracle **0.99998** (8,934/8,935 batch cases, 31/31 GUI sessions, CUA 1.000
+on all 22 criteria, `PROGRESS.md` accepted), do-nothing **0.0**. The one failing case,
+`m_bad_number_beamnldyeortho`, prints its messages in a different order from the recording (the
+gold's own output is not reproducible for this deck); it is dropped after v29.
+
+CUA controls on v29's stage (throwaway tasks, `scripts/cua/make_cua_debug_task.sh`, which now
+seals `/app/rebuild` as the verifier does: root-owned, no group or other write):
+
+| Control | CUA reward | Earlier |
+|---|---|---|
+| stub (a cgx that opens no window) | 0.000 | about 0 |
+| mutant (planted bugs, `controls/mutate_cgx.py`) | 0.301 | 0.46-0.50 |
+| visual (bugs that only show on screen) | 0.603 | about 0.61 |
+
+### Agent trial (v29, Claude Code, claude-opus-5-5)
+
+One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
+cancelled after an hour): raw score **0.213** (deterministic 0.172, CUA 0.378, `PROGRESS.md`
+accepted). Under the linear ramp added on 2026-12-04 that is a reward of 0. The agent stopped on its
+own after 9 h 14 min of its 12 h (cost $565); grading took 3 h 10 min.
+
+| Family | Share passed | Family | Share passed |
+|---|---|---|---|
+| cli | 1.000 | contact | 0.172 |
+| suite | 0.324 | mut | 0.153 |
+| opt | 0.293 | control | 0.147 |
+| gen | 0.247 | dynamics | 0.096 |
+| fresh | 0.242 | cfd | 0.061 |
+| cgx_am | 0.237 | cgx | 0.050 |
+| cgx_gap | 0.035 | cgx_nz | 0.024 |
+| materials | 0.013 | thermal, sensitivity, gui | 0.000 |
+
+Its ccx finishes about 640 of the 654 upstream decks with the right exit code, but contact, CFD,
+design sensitivity, mesh refinement, crack propagation, electromagnetics and cavity radiation are
+not implemented (its own `PROGRESS.md` says so). Its cgx opens a real window; every scripted GUI
+session failed (screenshots 2-50 % of pixels off, terminal text, extra files). CUA: PASS on
+`open_results`, `end_to_end`, `prepro_mesh`, `sweep_body` and `errors`; PARTIAL on seven; FAIL on
+ten (picking, cut/zoom, vectors, result display among them).
+
+**v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
+the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
+(`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as
+uid 10001 and saves the shots. The stage checks the confinement as `cuaobs` before any session
+(`isolation.txt`: `observer_confinement=ok` on the end-to-end reference run, CUA 1.000, three
+criteria passed after one rerun). Residual: Computer1's own GUI actions and the XFCE session run as
+root, so the observer could still open a root terminal through the desktop; closing that needs
+Computer1's whole desktop under another user. Oddish's kernel has `protected_symlinks=0`; root no
+longer works in the submission's folder. The model API's rate limit (hit by v24's oracle while
+several CUA runs shared the organisation's 10M input tokens per minute) is waited out (60-300 s
+steps) instead of failing the stage.
+
+**v25 dataset** (re-recorded 2026-12-03 with the new comparator, record task `52237cf5`): 8,885
+cases recorded, **8,742 graded**, now including `cgx_gap` (115 cases written to reach cgx code the
+grader missed: merged cgx line coverage 61.1 % -> 70.3 %). Outputs dropped: 490 differ with 4
+threads, 308 in the alternative build (-O3, Debian LAPACK), 447 binary files that do not decode or
+are private. The GUI screenshot table comes from two gold-vs-gold runs (throwaway task
+`guishots-db6faa1f`): 272 checkpoints kept, 56 unstable (all in `gui_animate_menu` once the animation
+runs); the oracle build passed 31/31 sessions, a menu-label mutant 26/31, a wrong quit status 0/31.
+
 ## What the copy and library screening can and cannot catch
 
 `tests/verifier/source.py` guards against the direct shortcuts, and
 `scripts/oracle/check_source_rules.sh` tests it:
-- upstream CalculiX, SPOOLES or arpack-ng C/Fortran sources under any file name, before and after
-  the build (token-stream fingerprints, so comments and spacing don't matter);
+- upstream CalculiX, SPOOLES or arpack-ng C/Fortran code under any file name, before and after
+  the build, whole or in part (winnowed 40-token fingerprints of the token stream, so comments,
+  spacing and Fortran spelling variants don't matter; `upstream.winnow.xz`);
 - prebuilt native files, which are deleted before the build;
 - the listed sparse and eigen solver libraries linked by any ELF file in the tree;
-- their entry points defined in any ELF file, stripped or not.
+- the installed programs' own bytes inside any ELF file. Their entry-point names are only
+  logged: a self-written routine may carry such a name.
 
 The reference solution is CalculiX itself and is exempt by its key, so the oracle validates the
 grading harness end to end, not that a clean-room rebuild is feasible; the self-test is the check
@@ -757,7 +942,7 @@ families      = suite, gen, mut, opt, cli, fresh (ccx batch); cfd, contact, cont
 family score  = cases passed / cases graded in that family
 deterministic = mean of the 17 family scores
 cua           = sum(weight_c * s_c) / sum(weight_c),  s_c = 1 PASS, 0.5 PARTIAL, 0 FAIL
-raw_score = 0.8 * deterministic + 0.2 * cua
+raw_score = 0.8 * deterministic + 0.2 * cua      (times 0.95 when PROGRESS.md is not accepted)
 reward    = max(0, 10 * raw_score - 9)
 ```
 
@@ -789,3 +974,13 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
 the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
 0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
+
+### 2026-12-08
+
+PR #23 was merged at its v22 state plus the reward ramp; versions 25 to 29 had not been pushed.
+This revision replays them onto `main` (`tests/verify.py` keeps the ramp and `raw_scores.json`;
+the 5 % `PROGRESS.md` penalty now applies to the raw score, before the ramp) and drops
+`m_bad_number_beamnldyeortho`, the one case the v29 oracle did not reproduce. Evidence for v29 is
+under "Oddish trials and QA": oracle raw 0.99998, do-nothing 0, CUA controls 0.000 / 0.301 /
+0.603, one Opus 5.5 trial at raw 0.213. Not yet run: the oracle on this exact revision (v29 plus
+the ramp and the dropped case), and the v29 QA audit has not been read.

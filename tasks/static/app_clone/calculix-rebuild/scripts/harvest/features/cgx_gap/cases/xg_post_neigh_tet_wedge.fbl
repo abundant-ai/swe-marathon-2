@@ -1,0 +1,5 @@
+read xg_inp_neigh.inp inp
+neigh all 0.01 abq tie
+prnt se +*
+neigh all 0.01 abq equ
+neigh all 0.01 abq con 1e6 0.2

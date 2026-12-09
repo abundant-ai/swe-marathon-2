@@ -1,0 +1,14 @@
+read xg_inp_loads.inp inp
+prnt se
+prnt amp
+prnt amp A*
+prnt mat STEEL
+ds 1 e 1
+ds 2 e 1
+ds 3 e 1
+ds 4 e 1
+ds 5 e 1
+ds 6 e 1
+ds 7 e 1
+ds l e 1
+send all frd ds
