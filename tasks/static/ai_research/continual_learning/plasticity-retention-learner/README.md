@@ -4695,3 +4695,49 @@ without waiting.
   continues identically, file 91 MiB.
 - Promotion rule unchanged: hidden mean at least 0.450 (previous +0.005),
   no stream down by more than 0.005, under 3,600 s, review passes.
+
+### 2026-12-09 (hundred-and-thirty-second entry)
+
+- Author instruction: fix the task version, do the final check and bug
+  fix. The task is frozen at the version 26 design; no further reference
+  tuning goes into `solution/`. The `v26s` measurement is still running
+  and will be logged as a record only.
+- Final check, executed: Ruff 0.17.6 clean (62 files), `scripts/prepare.py`
+  staged, `scripts/package.py` built the bundle. An independent read-only
+  review of the brief, the staged files, the verifier and the
+  configuration found no fault in the reward arithmetic, reward
+  publication, save points and read plan, restart and probe logic, time
+  accounting, staging, leaks (hidden seeds appear nowhere a learner can
+  read; the learner image copies no `checks/`, `scripts/`, solution or
+  verifier) or the timeouts (worst case about 6 h against 28,800 s).
+- Fixed from that review:
+  - `tests/verify.py`: a missing review key now stops the run before any
+    stream instead of after all of them (`require_review_key`); the
+    docstring of `verify` names all four gate checks.
+  - `tests/verifier/runner.py`: `shared_roots` iterated a list it was
+    removing from and skipped the next sibling; a non-dictionary reply
+    and a `learner.pt` that cannot be unlinked (a folder in its place) now
+    count as the learner's failure, not an evaluation error with no
+    reward.
+  - `tests/verifier/judging/executed.py`: `builtins`, `sys.modules` and
+    `getattr(sys|os|torch, …)` join the patterns that make a package be
+    reviewed whole, so tracing cannot be reached by a spelled-out name.
+  - `instruction.md`: `predict` returns finite scores (a non-finite row
+    was already counted wrong; the brief did not say so).
+- Reported and left as they are, because changing them would change the
+  measured protocol at the freeze:
+  - The five retention reads fall at fixed fifths of the stream and the
+    plan is readable, so a learner could favour current classes except
+    near those points. The source review is the only guard.
+  - A very large finite mask on unseen classes widens the spread that the
+    repeat and resume tolerances scale with.
+  - Hidden streams read 200 held-out images per task against 100 in
+    practice, so timed `predict` work is about double; the 1.5 allowance
+    factor covers it.
+  - The stopped-training scan could flag a large constant float buffer
+    (a fixed position table); parameter shapes are collected from direct
+    attributes only.
+  - Reader and learner processes are separated by users and folder modes,
+    not by namespaces.
+- Remaining: the local test suite is re-running on the fixed code; then
+  the frozen bundle is uploaded with one reference run.

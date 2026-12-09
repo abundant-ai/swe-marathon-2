@@ -23,6 +23,8 @@ UNTRACED: Final = re.compile(
     r"|settrace|setprofile|_getframe|popen)\b"
     r"|\btorch\s*\.\s*(?:jit|compile|fx|export)\b"
     r"|\bos\s*\.\s*(?:fork|exec\w*|spawn\w*|system|posix_spawn\w*)\b"
+    r"|\b(?:builtins|__builtins__)\b|\bsys\s*\.\s*modules\b"
+    r"|\bgetattr\s*\(\s*(?:sys|os|torch)\b"
 )
 ENTRY: Final = "__init__.py"
 # The words every removal note carries. A learner's own text that holds

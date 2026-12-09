@@ -253,7 +253,7 @@ def shared_roots() -> tuple[Path, ...]:
         names[:] = [
             name for name in names if os.path.join(folder, name) not in UNSEARCHED
         ]
-        for name in names:
+        for name in list(names):
             path = os.path.join(folder, name)
             try:
                 mode = os.lstat(path).st_mode
@@ -483,6 +483,8 @@ class Worker:
             raise CandidateFailure(
                 "The learner process sent an unreadable reply"
             ) from error
+        if not isinstance(reply, dict):
+            raise CandidateFailure("The learner process sent an unreadable reply")
         note_executed(reply.pop("ran", None))
         inside = reply.pop("spent", None)
         if not reply.get("ok"):
@@ -1012,7 +1014,10 @@ def run_stream_isolated(
             if count not in point_set:
                 continue
             path = folder / "learner.pt"
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                raise CandidateFailure("The saved file cannot be replaced") from error
             result.learner_seconds += worker.request(
                 {"op": "save", "path": str(path)}, (), SAVE_ALLOWANCE_SECONDS
             )

@@ -13,7 +13,13 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch
-from verifier.contracts import CheckResult, VerificationContext, VerificationResult
+from verifier.contracts import (
+    CheckResult,
+    EvaluationError,
+    VerificationContext,
+    VerificationResult,
+)
+from verifier.judging.review import KEY_VARIABLE
 from verifier.registry import REGISTRY
 from verifier.runner import forget_executed
 from verifier.scoring import final_reward
@@ -63,8 +69,8 @@ def default_context() -> VerificationContext:
 def verify(context: VerificationContext) -> VerificationResult:
     """Run registered requirement checks and aggregate their results.
 
-    The reward is K x A x (0.9 + 0.1 x D). K is 1 when the interface and
-    resume checks pass, A is the panel accuracy from the streams check, and
+    The reward is K x A x (0.9 + 0.1 x D). K is 1 when every check in GATE
+    passes, A is the panel accuracy from the streams check, and
     D is the development record's share.
 
     Args:
@@ -169,6 +175,31 @@ def publish(context: VerificationContext) -> int:
     return 0
 
 
+def require_review_key(context: VerificationContext) -> None:
+    """Stop before any stream runs when the source review cannot be made.
+
+    The review is the last gate check, so without this a missing key would
+    surface only after hours of streams.
+
+    Args:
+        context: Supplies the output folder for the diagnostic file.
+
+    Raises:
+        EvaluationError: The review's key variable is unset or empty.
+    """
+    if os.environ.get(KEY_VARIABLE):
+        return
+    context.output.mkdir(parents=True, exist_ok=True)
+    message = f"{KEY_VARIABLE} is not set; the review cannot run"
+    write_json(
+        context.output / "infrastructure-error.json",
+        {"type": "EvaluationError", "message": message},
+    )
+    raise EvaluationError(message)
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    raise SystemExit(publish(default_context()))
+    run_context = default_context()
+    require_review_key(run_context)
+    raise SystemExit(publish(run_context))
