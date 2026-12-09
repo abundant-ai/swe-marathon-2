@@ -1848,8 +1848,10 @@ upload of the package with the new `task.toml` was tried four times on
 2026-12-09 and Oddish answered "Internal Server Error" each time, also with a
 shortened `source_ref`, while preflight passed and status calls worked. A
 copy of the graded package with only a comment line added to `task.toml`
-failed the same way, so the rating block is not the cause: the platform was
-rejecting every new upload at the time. Until an upload goes through, the
+failed the same way, and so did a changed probe package under another task
+name, so the rating block is not the cause. The archive reaches storage and
+the platform's `tasks/upload/complete` call then returns 500; this lasted
+from 08:50 to at least 10:45 UTC across sixteen attempts. Until an upload goes through, the
 platform's graded copy is version 14, which equals the committed task except
 for that block.
 
