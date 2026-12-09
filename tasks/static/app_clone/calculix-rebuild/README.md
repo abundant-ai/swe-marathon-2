@@ -402,7 +402,7 @@ visual-bug runs are that run's verdicts after review against the shots and the p
 
 ### CUA stage on the central runtime (2026-12-08)
 
-The stage now runs `cua-verify` (the repository's `cua/` package, release `cua-v0.1.0`, installed
+The stage now runs `cua-verify` (the repository's `cua/` package, release `cua-v0.1.1`, installed
 from its wheel in `tests/Dockerfile`) instead of the task's own Computer1 driver and judge.
 
 - **Rubric.** `scripts/cua/make_sessions.py` writes `tests/cua/sessions/*.toml` and the shared
@@ -454,8 +454,8 @@ alone, and retries a session up to five times on a model API failure (before: on
 locally: with a wrong API key the stage loads the rubric, resets, reaches the model call and
 stops as a grader failure (exit 2, no reward); `inspect` lists, compares and prints files of both
 folders and refuses a planted link, a named pipe, a nested path and a path outside the three
-folders. Open in `cua/`: #67 and #69 fix a pointer move that can stall a desktop session (seen
-in the OpenSCAD and Gmsh ports, in no CalculiX run so far); the pin moves to the next release.
+folders. Release `cua-v0.1.1` (2026-12-09, #67 and #69) fixes a pointer move that could stall a
+desktop session (seen in the OpenSCAD and Gmsh ports, in no CalculiX run); the task installs it.
 
 ## Oddish trials and QA
 
