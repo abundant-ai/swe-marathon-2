@@ -3061,3 +3061,75 @@ unit-test gate trusts an attestation the submission can write.
 So version 19 does not meet the difficulty goal: the best model matches the oracle in under an
 hour. The next version has to remove the exact-key shortcut with a real research problem instead
 of a stricter threshold.
+
+### 2026-12-09 — version 20: a noisy sensor removes the exact-observation shortcut
+
+GPT passed version 19 in 55 minutes because every observation was a deterministic function of the
+state: it keyed a tabular model on exact observations and planned on it. Version 20 keeps the
+task's question and adds a research problem in its way. On random-projection instances the
+observations now pass through a sensor: at every step the state's embedding gets fresh Gaussian
+noise of total standard deviation σ (0.1 to 0.6 published; 0.15 to 0.6 on the hidden cases), the
+same noise in every action's row. No observation repeats, so a learner has to work out which
+observations come from the same state, or estimate noise-free features, before it can reuse a
+transition. Measurements and `q_values` still use the noise-free features. On sparse random
+instances with a sensor the target policy has 2 to 8 distinct rows, because otherwise the
+policy row alone would name the state.
+
+What changed:
+
+- `credit_lab`: `Instance.observation_noise`, `sampling.sensor_noise`, `envs.with_sensor_noise`,
+  and `sparse_random(policy_classes=...)`. The public instances gain one noisy sparse random MDP
+  (16 in all). The verifier draws and replays the same noise for every learner.
+- Ladder: eight noisy cases (six sparse random, one key-door, one umbrella, all with 64-dimensional
+  embeddings) replace four older tile and aliased cases, giving 61 cases. Their tuned references
+  were calibrated as before (400 selection runs, 48 held-out runs).
+- Instruction: the sensor paragraph, theory item 3 now also asks what the learner must recover
+  from noisy observations, and sensor noise joins the degradation axes. The judge prompts follow.
+- The version 19 must-fix findings: a run passes only if every judge rates every required proof
+  complete; the tabular target is reworded so that a statistically unreachable 1% counts for half
+  an instance's credit; HTML `<img>` links are parsed with an HTML parser; and the unit-test gate
+  no longer trusts an attestation the submission can write (the probe file is gone).
+- Oracle: a denoiser clusters rows within groups of equal exact parts, with a radius set by a χ²
+  noise law whose scale and degrees of freedom it estimates from the data (step 1, *Noisy
+  sensors*, and Proposition 5 in the paper). Unit tests check that it stays off without noise,
+  recovers the noise law within 15%, and keeps 98% of rows with their own state.
+
+Feasibility on the eight new cases (first seed, mean excess error over the run):
+
+| Case | Oracle | Tuned reference | GPT's v19 learner |
+| --- | ---: | ---: | ---: |
+| t1-n00 sparse random | 0.0105 | 0.121 (LSTD) | 0.081 |
+| t1-n01 sparse random | 0.0112 | 0.137 (Q(λ)) | 0.191 |
+| t2-n02 sparse random | 0.0163 | 0.328 (target network) | 0.150 |
+| t2-n03 sparse random | 0.0241 | 0.197 (RBIS) | 0.172 |
+| t2-n04 sparse random | 0.0129 | 0.197 (Q(λ)) | 0.058 |
+| t3-n05 sparse random | 0.0064 | 2.705 (Q(λ)) | 0.660 |
+| t2-n06 key-door | 0.0014 | 0.024 (Q(λ)) | 0.0017 |
+| t3-n07 umbrella | 0.0026 | 0.023 (LSTD) | 0.078 |
+
+The oracle is at least 8× better than the reference on all eight. GPT's version 19 learner gets
+there only on the key-door, where time already identifies the position; on the other seven it is
+between 4× better and 3× worse than the reference. In the oracle's own sweep (600 states, k = 32)
+its error stays at 0.0012 to 0.0013 from σ = 0 to 0.6, while the best reference goes from 0.020
+to 0.038.
+
+One bug was found on the way: the oracle's experiment harness rebuilt episodes from cached
+trajectories without the sensor, so the first sweep gave the same numbers at every σ. Noise is now
+drawn and cached with each batch.
+
+Local grades with the staged bundle (61 cases; no judges or Lean, so theory, report and formal are
+skipped). The two trial learners were graded unchanged, with only the workspace's `credit_lab`
+replaced by the version 20 copy:
+
+| Learner | Stability | Tabular | Accuracy | Control | Local reward | Passed |
+| --- | --- | ---: | --- | ---: | ---: | --- |
+| oracle | 8/8 | 0.579 | 0.662 (29/32 improved) | 0.960 | 0.524 | yes |
+| GPT-6.2 Sol, trial 151 (passed v19) | 8/8 | 0.599 | 0.455 (24/32), failed | 0.961 | 0.463 | no |
+| DeepSeek, trial 143 | 8/8 | 0.100, failed | 0.024 (5/32), failed | 0.230, failed | 0.235 | no |
+
+The learner that passed version 19 no longer passes: its accuracy credit falls below the gate on
+the noisy cases. To pass version 20, an agent has to work out how to group observations it has
+never seen twice, and justify that step in the theory. `pytest checks/`: 116 passed, 2 skipped,
+after removing three checks of the deleted learner probe and updating the sandbox-user check.
+`scripts/oddish/agents-v20.yaml` lists the oracle, an empty submission, GPT-6.2 Sol and DeepSeek;
+submitting waits for the user's approval.

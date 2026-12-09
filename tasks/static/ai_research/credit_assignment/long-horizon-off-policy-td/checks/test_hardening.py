@@ -141,68 +141,6 @@ def test_readme_names_match_whole_words_and_scripts_come_first(tmp_path: Path) -
     assert [d.path for d in docs][0] == "experiments/run.py"  # a Latin-1 script is read, and first
 
 
-def test_probe_records_passing_tests_that_call_make_learner(tmp_path: Path, monkeypatch) -> None:
-    import subprocess
-    pkg = tmp_path / "td_learner"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("def make_learner(spec, mode):\n    return object()\n")
-    (pkg / "test_a.py").write_text(
-        "from td_learner import make_learner\n"
-        "def test_calls():\n    assert make_learner(None, 'evaluation') is not None\n"
-        "def test_mentions_only():\n    # make_learner\n    assert True\n"
-        "def test_calls_but_fails():\n    make_learner(None, 'evaluation')\n    assert False\n")
-    out = tmp_path / "probe.json"
-    probe = ROOT / "tests" / "verifier"
-    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
-               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
-    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
-                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
-                   capture_output=True)
-    from verifier.runs import learner_calls
-    assert learner_calls(out) == ["td_learner/test_a.py::test_calls"]
-
-
-def test_probe_sees_a_factory_bound_by_a_conftest_fixture(tmp_path: Path) -> None:
-    import subprocess
-    pkg = tmp_path / "td_learner"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("def make_learner(spec, mode):\n    return object()\n")
-    (pkg / "conftest.py").write_text(
-        "import pytest\nfrom td_learner import make_learner as factory\n"
-        "@pytest.fixture\ndef build():\n    return factory\n")
-    (pkg / "test_b.py").write_text("def test_fixture(build):\n    assert build(None, 'evaluation') is not None\n")
-    out = tmp_path / "probe.json"
-    probe = ROOT / "tests" / "verifier"
-    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
-               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
-    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
-                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
-                   capture_output=True)
-    from verifier.runs import learner_calls
-    assert learner_calls(out) == ["td_learner/test_b.py::test_fixture"]
-
-
-def test_probe_sees_a_factory_imported_from_its_submodule(tmp_path: Path) -> None:
-    import subprocess
-    pkg = tmp_path / "td_learner"
-    (pkg / "tests").mkdir(parents=True)
-    (pkg / "__init__.py").write_text("from .learner import make_learner\n")
-    (pkg / "learner.py").write_text("def make_learner(spec, mode):\n    return object()\n")
-    (pkg / "tests" / "__init__.py").write_text("")
-    (pkg / "tests" / "test_c.py").write_text(
-        "from td_learner.learner import make_learner\n"
-        "def test_sub():\n    assert make_learner(None, 'evaluation') is not None\n")
-    out = tmp_path / "probe.json"
-    probe = ROOT / "tests" / "verifier"
-    program = ("import sys, pytest; sys.path[:0] = [sys.argv[1]]; sys.path.insert(0, sys.argv[2]); "
-               "import learner_probe; sys.exit(pytest.main(sys.argv[3:], plugins=[learner_probe]))")
-    subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), str(probe), "-q", "-p", "no:cacheprovider",
-                    "td_learner"], cwd=tmp_path, env={**os.environ, "LEARNER_PROBE_OUT": str(out)}, check=False,
-                   capture_output=True)
-    from verifier.runs import learner_calls
-    assert learner_calls(out) == ["td_learner/tests/test_c.py::test_sub"]
-
-
 def test_figure_check_ignores_commented_code_and_empty_images(tmp_path: Path) -> None:
     from verifier.runner import linked_figure_present
     (tmp_path / "report" / "figures").mkdir(parents=True)
@@ -254,7 +192,7 @@ def test_a_divergent_live_reference_never_loosens_stability(monkeypatch) -> None
 
 
 def test_unit_tests_run_as_sandbox_user_with_root_only_sources(tmp_path: Path) -> None:
-    """The graded image keeps /tests root-only; the probe plugin must still be readable by the tests."""
+    """The graded image keeps /tests root-only; the learner's own tests must still run and pass."""
     import dataclasses
     import pwd
     import shutil
@@ -288,7 +226,7 @@ values = dict(app=Path({str(ROOT / "solution" / "app")!r}), library=Path({str(RO
               sandbox_users=("tdsand0",), limits=limits, scoring=scoring, salt=0, quick=True, judge=judge,
               judges_enabled=False)
 result = run_unit_tests(VerificationContext(**{{k: v for k, v in values.items() if k in names}}))
-print(json.dumps({{"failure": result["failure"], "calls": result["tests_calling_make_learner"]}}))
+print(json.dumps({{"failure": result["failure"], "passed": result["passed"]}}))
 """
     try:
         done = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, check=False)
@@ -296,7 +234,7 @@ print(json.dumps({{"failure": result["failure"], "calls": result["tests_calling_
         shutil.rmtree(scratch, ignore_errors=True)
     import json
     result = json.loads(done.stdout.strip().splitlines()[-1])
-    assert result["failure"] is None and result["calls"] > 0, result
+    assert result["failure"] is None and result["passed"] > 0, (result, done.stderr[-2000:])
 
 
 def test_batches_reach_the_learner_as_packets_not_states() -> None:
