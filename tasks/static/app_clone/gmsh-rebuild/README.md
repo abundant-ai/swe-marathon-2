@@ -1245,3 +1245,24 @@ No run of v28 or v29 completed: from about 17:20 on 2026-12-09 every image build
 download of the Gmsh source archive, because `gitlab.onelab.info` (and `gmsh.info`) stopped
 answering. Attempts on `archil` failed there and Oddish retried them on Modal, where the same
 build fails. The image build needs that host whenever its layers are not cached.
+
+v30's audit (trial 178): 13 findings, 2 must-fix, and none about paths any more. Each was read
+again; none costs a correct submission score or lets a wrong one gain any, so each was disputed
+on Oddish with its reason (a dispute is how Oddish records an accepted finding; a version with
+an open finding is rejected).
+
+| v30 finding | Tier | Reason recorded |
+|---|---|---|
+| A fractional tag next to a whole one passes as round-off (`8.000001` for `8`) | must | as for v27: a coordinate of exactly 1 is printed `1`, so a whole number next to a nearby real is what round-off looks like; a fractional tag gains nothing |
+| The GUI driver and plan belong to the submission's user; cases share displays; a detached process outlives its case | must | the plan holds keys and clicks, not pictures; the gold's outputs are root-only and each work folder is removed after its case; one case reaches only the same submission's other cases |
+| Standard output and error are compared as one stream | should | accepted limit; splitting them loses the interleaving |
+| A file of exactly 1 GiB passes the "under 1 GiB" screen | should | one byte, no effect |
+| A CUA FAIL can come from missing evidence | should | unmeasured criteria get another session; what remains is the measured explorer noise |
+| PDF is compared as a rendered picture | should | the same drawings are compared as EPS, PS and SVG text |
+| Long arrays are digested to length and sums in the basis-function probes | should | known limit; the arrays are used in order by graded upstream examples |
+| Fixed waits in GUI cases | should | the gold runs under the same waits (see v25) |
+| Comments and rating metadata in files the solver does not see | should | kept on purpose |
+| `/app/timer.sh` counts from the container's start | should | it can only show less time than is left |
+| A family missing from the image would drop out of the average | should | all 17 are generated in the build and reported by every run |
+| `gmshMalloc` is the one function of `gmshc.h` no case calls | should | a helper with no behaviour to compare |
+| A comparator tool error counts as a mismatch | should | hypothetical; the stability limits bound it (see v24) |
