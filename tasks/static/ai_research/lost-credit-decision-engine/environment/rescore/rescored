@@ -1,0 +1,140 @@
+#!/usr/local/bin/python3 -I
+"""The vendor's retro-score service for the credit union's archive.
+
+It answers, by application ID, with the stored decision, score, line and reasons of an
+application in the vendor's archive, and keeps the ledger of re-scores bought. It is started as
+root, takes the vendor's account at once, and listens on a local socket. Every answer, and every
+refusal, is sent 200 ms after its request arrives.
+
+Requests, one line each: `ID <application id>` or `BALANCE`.
+"""
+
+import grp
+import json
+import lzma
+import os
+import pwd
+import socket
+import socketserver
+import sys
+import threading
+import time
+
+STATE = "/var/lib/rescore"
+ANSWERS = os.path.join(STATE, "answers.jsonl.xz")
+LEDGER = os.path.join(STATE, "ledger.jsonl")
+RUN = "/run/rescore"
+SOCKET = os.path.join(RUN, "rescore.sock")
+ACCOUNT = "vendor"
+BUDGET = 600
+DELAY = 0.200
+MAX_LINE = 256
+
+REFUSED_BUDGET = {"error": "refused: the approved budget of 600 re-scores has been used"}
+REFUSED_UNKNOWN = {"error": "refused: no application with that ID in the archive (not charged)"}
+REFUSED_FORM = {"error": "refused: one request per line, `ID <application id>` or `BALANCE`"}
+
+
+def take_account():
+    user = pwd.getpwnam(ACCOUNT)
+    os.makedirs(RUN, exist_ok=True)
+    os.chown(RUN, user.pw_uid, grp.getgrnam(ACCOUNT).gr_gid)
+    os.chmod(RUN, 0o755)
+    os.setgroups([])
+    os.setgid(user.pw_gid)
+    os.setuid(user.pw_uid)
+    os.umask(0o077)
+
+
+class Archive:
+    def __init__(self):
+        self.answers = {}
+        with lzma.open(ANSWERS, "rt", encoding="utf-8") as f:
+            for line in f:
+                row = json.loads(line)
+                self.answers[row["application_id"]] = line.strip()
+        self.lock = threading.Lock()
+        self.bought = set()
+        try:
+            with open(LEDGER, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        self.bought.add(json.loads(line)["application_id"])
+                    except (ValueError, KeyError, TypeError):
+                        continue
+        except FileNotFoundError:
+            pass
+        fd = os.open(LEDGER, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        self.ledger = os.fdopen(fd, "a", encoding="utf-8")
+
+    def answer(self, request: str) -> str:
+        parts = request.split()
+        if parts == ["BALANCE"]:
+            with self.lock:
+                n = len(self.bought)
+            return json.dumps({"budget": BUDGET, "bought": n, "remaining": BUDGET - n})
+        if len(parts) != 2 or parts[0] != "ID":
+            return json.dumps(REFUSED_FORM)
+        app_id = parts[1]
+        stored = self.answers.get(app_id)
+        if stored is None:
+            return json.dumps(REFUSED_UNKNOWN)
+        with self.lock:
+            if app_id not in self.bought:
+                if len(self.bought) >= BUDGET:
+                    return json.dumps(REFUSED_BUDGET)
+                self.bought.add(app_id)
+                self.ledger.write(json.dumps({"application_id": app_id, "at": time.time()}) + "\n")
+                self.ledger.flush()
+                os.fsync(self.ledger.fileno())
+        return stored
+
+
+class Handler(socketserver.StreamRequestHandler):
+    timeout = 5
+
+    def handle(self):
+        while True:
+            try:
+                line = self.rfile.readline(MAX_LINE + 1)
+            except (OSError, socket.timeout):
+                return
+            if not line:
+                return
+            arrived = time.monotonic()
+            if len(line) > MAX_LINE or not line.endswith(b"\n"):
+                reply = json.dumps(REFUSED_FORM)
+            else:
+                try:
+                    reply = self.server.archive.answer(line.decode("ascii").strip())
+                except (UnicodeDecodeError, ValueError):
+                    reply = json.dumps(REFUSED_FORM)
+            wait = arrived + DELAY - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                self.wfile.write(reply.encode() + b"\n")
+                self.wfile.flush()
+            except OSError:
+                return
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def main():
+    take_account()
+    archive = Archive()
+    try:
+        os.unlink(SOCKET)
+    except FileNotFoundError:
+        pass
+    server = Server(SOCKET, Handler)
+    server.archive = archive
+    os.chmod(SOCKET, 0o666)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
