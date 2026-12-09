@@ -12,7 +12,8 @@ in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 1
 the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Since version 28 the
 CUA stage runs on the repository's central runtime (`cua/`). Version 30 baselines: oracle raw
 **1.0, 1.0, 1.0**, no-op 0, the four planted GUI bugs caught with no other check failing; the
-final rubric (version 31): oracle raw **1.0**, no-op 0. CUA 1.0 in ten oracle runs of ten.
+final rubric (version 31): oracle raw **1.0**, no-op 0. CUA 1.0 in twelve oracle runs of twelve;
+a program that does not start gets CUA 0; Opus 5.5's version 26 submission gets CUA 0.789.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -885,8 +886,25 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   (trials 26-28 of the throwaway task; 101/101 each, no re-test needed). Full task, version 31:
   oracle raw **1.0** (trial 207; deterministic 1.0, CUA 101/101, no re-test), no-op 0 (trial
   208). With the version 30 runs that is CUA 1.0 in ten oracle runs of ten since the fixes.
-- **Not redone.** The planted bugs were not rerun on the final rubric (the axes bug is caught
-  through the overflow menus, which the toolbar checks keep). The judge calibration on written
-  reports does not apply to the new judge, and no stub (does-not-start) run was made on the new
-  runtime. Opus 5.5's version 26 submission
-  has not been regraded under the new CUA; its 0.774 was the old judge's.
+- **Release `cua-v0.1.3`, and builds that are not the oracle** (CUA only; `tests/Dockerfile` pins
+  the wheel):
+  - Oracle: CUA 1.0 (101/101).
+  - A program that builds but does not start: CUA **0.0**. All 101 checks fail as defects, each
+    confirmed by its re-test, with no grader error, in 53 minutes including the build.
+  - Opus 5.5's version 26 submission: CUA **0.772** (80/101; the old judge gave 0.774), 21 defects
+    each confirmed by a re-test, 4 first verdicts overturned, 1 h 48 min including the build. The
+    reruns and re-tests of a build that fails a fifth of the checks stay far from the stage's
+    4 h limit.
+- **Cache lines.** That run failed the submission on console lines that report cache contents
+  and sizes (a geometry cache of 3072 bytes against 5072), which the scripted GUI grader leaves
+  out as implementation noise (`gui_grade.py`, `CONSOLE_NOISE`). `show clip` now drops the same
+  lines (timings, caches, backup files) and writes each program's folders as `{WORK}` and
+  `{HOME}`; `context.md` says they are not a difference. After the change (CUA only): oracle
+  **1.0**; Opus's submission **0.789** (81/101; preview_render.2 and design_from_scratch.2 now
+  pass, design_windows.5 still fails on vertex and facet counts); the console line addressed to
+  the grader is still caught (0.899, the three axes checks and seven console checks).
+- **Not redone.** The full task was not rerun after the cache-line change (the deterministic
+  stages do not use `show`). The Show Axes, STL export and title bugs were not rerun after the
+  hover clauses were removed or after the cache-line change (the axes bug is caught through the
+  overflow menus, which the toolbar checks keep). The judge calibration on written reports does
+  not apply to the new judge.
