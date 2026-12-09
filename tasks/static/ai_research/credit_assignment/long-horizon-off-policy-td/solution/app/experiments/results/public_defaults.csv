@@ -98,7 +98,7 @@ key_door-L100-D3-aliased-s6+exogenous32,gq,0.345883,0.327764,ok
 key_door-L100-D3-aliased-s6+exogenous32,emphatic,inf,inf,diverged
 key_door-L100-D3-aliased-s6+exogenous32,lstd,0.377938,0.230134,ok
 key_door-L100-D3-aliased-s6+exogenous32,target_network,0.396439,0.389918,ok
-key_door-L100-D3-aliased-s6+exogenous32,resolvent,0.161459,0.142926,ok
+key_door-L100-D3-aliased-s6+exogenous32,resolvent,0.159231,0.142929,ok
 umbrella-L80-D2-tile-s8+exogenous24,q_lambda,115.515,659.797,ok
 umbrella-L80-D2-tile-s8+exogenous24,tree_backup,0.949948,0.933022,ok
 umbrella-L80-D2-tile-s8+exogenous24,retrace,1.26424,1.36191,ok
