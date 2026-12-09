@@ -1,0 +1,12 @@
+[project]
+name = "wallet-runs"
+version = "5.8.6"
+description = "wallet-runs runs the claims desk and its payouts"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "wallet_runs.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
