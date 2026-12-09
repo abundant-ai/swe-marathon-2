@@ -5,17 +5,30 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import os
 import pwd
 import re
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from PIL import Image
-from pydantic_ai.computer_use import ComputerToolAction, Region
+from pydantic_ai.computer_use import (
+    Click,
+    ComputerToolAction,
+    Drag,
+    MouseMove,
+    Point,
+    Region,
+    Scroll,
+    Zoom,
+)
+
+MODEL_IMAGE_MAX_LONG_EDGE = 1568
+MODEL_IMAGE_MAX_PIXELS = 1_150_000
 
 _SECRET_ENV_RE = re.compile(
     r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|LOGFIRE", re.IGNORECASE
@@ -114,6 +127,89 @@ def crop_zoom(
         buf = io.BytesIO()
         cropped.save(buf, format="PNG")
         return buf.getvalue()
+
+
+def fit_model_image_size(size: tuple[int, int]) -> tuple[int, int]:
+    """Fit `size` inside vision-API downscaling limits so model coordinates stay aligned."""
+    w, h = size
+    long_edge = max(w, h)
+    total = w * h
+    scale = min(
+        1.0,
+        MODEL_IMAGE_MAX_LONG_EDGE / long_edge
+        if long_edge > MODEL_IMAGE_MAX_LONG_EDGE
+        else 1.0,
+        math.sqrt(MODEL_IMAGE_MAX_PIXELS / total)
+        if total > MODEL_IMAGE_MAX_PIXELS
+        else 1.0,
+    )
+    if scale >= 1.0:
+        return (w, h)
+    return (max(1, int(w * scale)), max(1, int(h * scale)))
+
+
+def scale_png_for_model(
+    png_bytes: bytes,
+    target_size: tuple[int, int] | None = None,
+) -> bytes:
+    """Resize `png_bytes` to `target_size` (or proportionally into model limits if omitted)."""
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        desired = (
+            target_size if target_size is not None else fit_model_image_size(img.size)
+        )
+        if img.size == desired:
+            return png_bytes
+        resized = img.resize(desired, Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        resized.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+def scale_action_to_screen(
+    action: ComputerToolAction,
+    model_size: tuple[int, int],
+    screen_size: tuple[int, int],
+) -> ComputerToolAction:
+    """Map coordinates on an action from model-image pixels back to native screen pixels."""
+    if model_size == screen_size:
+        return action
+    mw, mh = model_size
+    sw, sh = screen_size
+
+    def _pt(x: int, y: int) -> tuple[int, int]:
+        return (
+            max(0, min(sw - 1, round(x * sw / mw))),
+            max(0, min(sh - 1, round(y * sh / mh))),
+        )
+
+    if isinstance(action, Click):
+        if action.x is None or action.y is None:
+            return action
+        sx, sy = _pt(action.x, action.y)
+        return replace(action, x=sx, y=sy)
+    if isinstance(action, MouseMove):
+        sx, sy = _pt(action.x, action.y)
+        return replace(action, x=sx, y=sy)
+    if isinstance(action, Drag):
+        path = tuple(
+            Point(x=sx, y=sy) for sx, sy in (_pt(p.x, p.y) for p in action.path)
+        )
+        return replace(action, path=path)
+    if isinstance(action, Scroll):
+        if action.x is None or action.y is None:
+            return action
+        sx, sy = _pt(action.x, action.y)
+        return replace(action, x=sx, y=sy)
+    if isinstance(action, Zoom):
+        r = action.region
+        left = max(0, min(sw - 1, round(r.left * sw / mw)))
+        top = max(0, min(sh - 1, round(r.top * sh / mh)))
+        right = max(left + 1, min(sw, round(r.right * sw / mw)))
+        bottom = max(top + 1, min(sh, round(r.bottom * sh / mh)))
+        return replace(
+            action, region=Region(left=left, top=top, right=right, bottom=bottom)
+        )
+    return action
 
 
 def clip_middle(text: str, max_chars: int) -> str:
