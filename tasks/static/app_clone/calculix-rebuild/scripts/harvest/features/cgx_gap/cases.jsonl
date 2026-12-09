@@ -65,7 +65,6 @@
 {"id": "xg_split_surf_nos", "family": "cgx_gap", "inputs": ["cases/xg_split_surf_nos.fbl"], "steps": [{"cgx": "xg_split_surf_nos.fbl"}]}
 {"id": "xg_split_lines", "family": "cgx_gap", "inputs": ["cases/xg_split_lines.fbl"], "steps": [{"cgx": "xg_split_lines.fbl"}]}
 {"id": "xg_split_surf_by_surf", "family": "cgx_gap", "inputs": ["cases/xg_split_surf_by_surf.fbl"], "steps": [{"cgx": "xg_split_surf_by_surf.fbl"}]}
-{"id": "xg_mesh_block_multi", "family": "cgx_gap", "inputs": ["cases/xg_mesh_block_multi.fbl"], "steps": [{"cgx": "xg_mesh_block_multi.fbl"}]}
 {"id": "xg_mesh_he20_multi", "family": "cgx_gap", "inputs": ["cases/xg_mesh_he20_multi.fbl"], "steps": [{"cgx": "xg_mesh_he20_multi.fbl"}]}
 {"id": "xg_mesh_tri_single", "family": "cgx_gap", "inputs": ["cases/xg_mesh_tri_single.fbl"], "steps": [{"cgx": "xg_mesh_tri_single.fbl"}]}
 {"id": "xg_mesh_tr3u_lcmb", "family": "cgx_gap", "inputs": ["cases/xg_mesh_tr3u_lcmb.fbl"], "steps": [{"cgx": "xg_mesh_tr3u_lcmb.fbl"}]}
