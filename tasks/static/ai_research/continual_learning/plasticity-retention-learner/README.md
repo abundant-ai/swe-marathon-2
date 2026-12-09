@@ -149,7 +149,7 @@ from worse, and makes the gate depend on what the learner executes.
 | 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek 0.044 at 12 hours against 0.078 at 6 hours (review set aside): -0.034 | Yes for codex, no for deepseek |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed, trial 119 passed with 488 unexecuted lines set aside |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit); the 0.462 one measured once | Yes for the earlier references; one measurement of the final one |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit); the 0.462 one measured once (platform image builds failed on 9 December, entries 134 to 136) | Yes for the earlier references; one measurement of the final one |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
 The reference meets its three targets. Both gains since 0.425 came from
@@ -4826,3 +4826,22 @@ without waiting.
 - `experiment/v25/probe.sh` resubmits the final bundle under a probe name
   with a fresh image every 50 minutes, twice, and stops at the first one
   whose images build; that run then serves as the confirming measurement.
+
+### 2026-12-09 (hundred-and-thirty-sixth entry)
+
+- Both probe submissions failed at `image_build_failed`:
+  `…-final0928-53a10ef7-0` (result read 09:37 UTC) and
+  `…-final1027-09c4cb12-0` (10:35 UTC). That makes eight failed builds
+  today across the final bundle, two controls and two probes, over about
+  3.5 hours, on both images.
+- No further resubmission is scheduled. Task content is not changed to
+  chase a cause that every check from here places outside it.
+- Final state: version 27 is the final version (platform version 28
+  differs by one Dockerfile comment). Its reference measures 0.462 on the
+  hidden streams (`…-v26s-cf8f2d68-0`, same learner files, verifier
+  before the six final-check fixes). The fixed verifier passes the local
+  test suite (70 passed) but has not run on the platform.
+- Open, needs platform access: read a build log
+  (`modal image logs im-5WY1fEBqPCfUPmgOH9ezCd`), then submit the bundle
+  once with `experiment/oddish/oracle-only.yaml` to confirm 0.462 on the
+  fixed verifier.
