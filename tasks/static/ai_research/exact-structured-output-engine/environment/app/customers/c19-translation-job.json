@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "required": ["source", "target", "text"],
+  "properties": {
+    "source": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 5
+    },
+    "target": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 5
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 200
+    }
+  },
+  "not": {
+    "properties": {
+      "source": {
+        "const": "en"
+      },
+      "target": {
+        "const": "en"
+      }
+    },
+    "required": ["source", "target"]
+  }
+}

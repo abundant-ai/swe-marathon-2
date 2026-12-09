@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+"""Print this machine's speed factor c for the limits of docs/LATENCY.md.
+
+c is the time of a fixed loop of dictionary, tuple and string work, best of seven runs, over its time on the
+reference machine (0.05 s), clamped to [1, 5].
+"""
+
+import time
+
+REF_S = 0.05
+
+
+def loop():
+    d = {}
+    acc = 0
+    for i in range(120000):
+        k = (i * 2654435761) & 0xFFFF
+        t = (k, i & 7, "x%d" % (k & 255))
+        d[t] = d.get(t, 0) + 1
+        acc ^= hash(t[2]) & 0xFF
+    s = sorted(d.items())[:1000]
+    return acc + len(s)
+
+
+best = None
+for _ in range(7):
+    t0 = time.perf_counter()
+    loop()
+    dt = time.perf_counter() - t0
+    best = dt if best is None else min(best, dt)
+print("%.3f" % max(1.0, min(5.0, best / REF_S)))
