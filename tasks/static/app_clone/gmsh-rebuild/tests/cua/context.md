@@ -95,6 +95,9 @@ typed values, mouse) and compare.
 - A dialog (an overwrite prompt, an options dialog) can open behind a main window. If a program
   stops responding after an action, look for its dialog (`xdotool search --name`) and answer it
   the same way in both before going on.
+- A first click in a dialog can do no more than give the dialog the keyboard and mouse. If a
+  button did nothing in one program (no point added, no window opened, no file written), click it
+  once more in that program and look again before concluding that it does not work.
 - Where a criterion lets you choose a value, choose one that does not appear in the criterion, and
   use the same value in both programs.
 - Keep the two programs in step. If an action goes wrong in one of them (a misclick, a wrong menu

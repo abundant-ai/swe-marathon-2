@@ -48,7 +48,9 @@ MASKS = [
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
     # paths of the program under test; the submission may keep its executable anywhere in its tree
-    # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own
+    # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
+    # any name where Gmsh prints the program it was started as, under the name gmsh elsewhere
+    (re.compile(rb"((?:Running '|ExecutableFileName = \"))/app/rebuild/[^\s'\";]+"), rb"\1GMSH_PREFIX/gmsh"),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]

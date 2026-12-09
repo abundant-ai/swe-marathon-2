@@ -58,6 +58,15 @@ def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
     gold = b"Info : Running '/opt/gold/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n"
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/libexec/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    # a launcher may start an executable of any name
+    assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/libexec/gmsh-core t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -3 -o out.msh' [Gmsh 4.15.2]\n")
+    opt = b'General.ExecutableFileName = "/opt/gold/bin/gmsh";\n'
+    assert same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/app/rebuild/libexec/gmsh-core";\n')
+    assert not same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/usr/bin/gmsh";\n')
+    # the name is free only there: any other path under the submission is compared as written
+    assert not same(tmp_path, "<log>", b"Info : Reading '/opt/gold/bin/gmsh'\n", b"Info : Reading '/app/rebuild/bin/gmsh-real'\n")
     assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh t2.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
     assert not same(tmp_path, "<log>", gold, b"Info : Running '/usr/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
 

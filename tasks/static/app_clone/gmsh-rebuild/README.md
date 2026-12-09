@@ -1210,3 +1210,21 @@ version; it is not in v27.
 
 **Opus 5.5 on v27.** Trial 158 (claude-code, 12 h budget, `archil`, background ceiling off) was
 launched on 2026-12-09; result pending when this was written.
+
+### 2026-12-09: v28 (the launcher's program path; a first click in a dialog)
+
+Oddish rejects a version while any audit finding is open, so each of v27's twelve was looked at
+again before disputing it. One did not hold up: the program-path finding, declined for v25 and
+v27. `test_build` allows `bin/gmsh` to be a launcher, and the instruction says printed paths may
+differ, but a launcher that starts `/app/rebuild/libexec/gmsh-core` printed that name in the
+"Running '...'" line and lost the log of nearly every command-line case, because the mask needed
+the executable to be called `gmsh`. v28 masks any path under `/app/rebuild` where Gmsh prints the
+program it was started as (the "Running '" line and `General.ExecutableFileName`); elsewhere a
+path is still masked only under the name `gmsh`. The oracle's output is masked exactly as before.
+
+v28 also adds one rule to the CUA context, from the injection control above: a first click in a
+dialog can only give it focus, so a button that did nothing is clicked once more before the
+explorer concludes that it does not work.
+
+`checks/`: 44 tests (the mask test covers the launcher names, the option and a path that must
+still differ).
