@@ -1841,9 +1841,15 @@ experiment `streaming-deep-rl-v12-final` (`a7195123`), which holds only the
 final package; 116 and 117 are in the earlier experiment `53fc5a0d`. Each
 oracle grading took about 55 minutes.
 
-After that grading, two files changed and nothing was re-uploaded: `task.toml`
-gained the `[metadata.task_rating]` block and `MUJOCO_LOG.TXT` was deleted.
-Neither is read by the runner or the verifier.
+After that grading, two files changed: `task.toml` gained the
+`[metadata.task_rating]` block and `MUJOCO_LOG.TXT` was deleted (it was never
+in the uploaded package). Neither is read by the runner or the verifier. An
+upload of the package with the new `task.toml` was tried four times on
+2026-12-09 and Oddish answered "Internal Server Error" each time, also with a
+shortened `source_ref`, while preflight passed and status calls worked. The
+cause was not isolated; the nested metadata tables are the only difference
+from the package that uploads. The platform's graded copy is therefore
+version 14, which equals the committed task except for that block.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
