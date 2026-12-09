@@ -63,11 +63,11 @@ Install a pinned wheel from GitHub Releases (published automatically when pushin
 ```dockerfile
 # Desktop target (e.g. Xvfb / Xephyr):
 RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl"
+    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl"
 
 # Web target (Playwright Chromium):
 RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl" \
+    "cua-verifier[web,logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
  && /opt/cua-venv/bin/playwright install --with-deps chromium
 ```
 
