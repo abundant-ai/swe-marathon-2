@@ -933,7 +933,12 @@ computer-use stage 22/22, verifier 79 min), do-nothing **0.0**. QA: **1 must-fix
 
 **v37** (2026-12-09, the three v36 fixes). Checked locally with the gold as the candidate: 31 of 31
 scripted GUI sessions pass; `gui_user_menu`'s menu screenshots are byte-identical to the old
-harness's. Oracle and do-nothing: pending.
+harness's. On Oddish: oracle **1.0** (raw 1.0, computer-use stage 22/22, verifier 82 min),
+do-nothing **0.0**. QA: **0 must-fix, 9 should-fix**: five repeat findings declined above (GUI
+waits, cgx stdout on 55 cases, unmeasured criteria, the pooled disk allowance, the rating
+metadata), and four are new and not acted on (view-factor files are not checked for use by a later
+run in closed cavities, the sign of repeated modes' mass values is not compared, the oracle builds
+upstream's sources, `hardcopy_graph` asks what `v1.png` shows while its steps list files).
 
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
@@ -1139,4 +1144,5 @@ release `cua-v0.1.1`, has an oracle of 1.0 and a do-nothing score of 0.0.
 PRs #64 and #68 are merged: `main` is v35. Its QA audit has no must-fix finding and ten
 should-fix; six are fixed in v36 and four declined, each with its reason in the table under
 "Oddish trials and QA". v36's audit found one must-fix that predates it (the scripted GUI
-sessions' `HOME`); v37 fixes it and two of that audit's should-fix items.
+sessions' `HOME`); v37 fixes it and two of that audit's should-fix items. v37: oracle 1.0,
+do-nothing 0.0, no must-fix.
