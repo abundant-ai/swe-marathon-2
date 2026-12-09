@@ -85,6 +85,10 @@ typed values, mouse) and compare.
   drag, from the `computer` tool or a chain of `xdotool` commands, loses part of its movement,
   and not the same part in the two programs. If a drag did not act in one program, stop both and
   start the criterion again: a second drag in one of them leaves the two views different.
+- The mouse wheel zooms a graphics area. Scroll a list only with the pointer over that list, a few
+  notches at a time, and look at both drawings afterwards: if one changed size or place and the
+  other did not, your scrolling or a window you moved did it. Stop both programs and start the
+  criterion again; do not save shots of that state.
 - To put a value in a field: click the field, press Ctrl+A, type the value, and check that the
   field shows only that value before pressing Enter or a button. A double or triple click does not
   always select the old text on the submission's display.
