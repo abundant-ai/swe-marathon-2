@@ -1228,3 +1228,8 @@ explorer concludes that it does not work.
 
 `checks/`: 44 tests (the mask test covers the launcher names, the option and a path that must
 still differ).
+
+v28's own oracle and do-nothing runs were cancelled at their start for v29, which adds one
+sentence to the CUA context from v28's audit: paths, dates and run times printed in messages may
+differ, as the instruction says. The judge had already treated them so in every oracle run; the
+context now says it.
