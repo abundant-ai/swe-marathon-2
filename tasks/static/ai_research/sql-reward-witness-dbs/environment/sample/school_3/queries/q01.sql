@@ -1,0 +1,1 @@
+SELECT q.c1, q.c2 FROM (SELECT e.id, t.subject FROM enrollments e JOIN courses c ON e.course_id = c.id JOIN teachers t ON c.teacher_id = t.id WHERE (c.title = 'zulu' AND c.credits > 4 OR c.starts_on <> DATE '2025-11-15')) AS q(c1, c2) WHERE q.c1 >= 105

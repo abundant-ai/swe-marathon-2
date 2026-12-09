@@ -1,0 +1,1 @@
+SELECT q.c1, q.c2, q.c3, q.c4 FROM (SELECT id, name, joined_on, branch_id FROM members WHERE joined_on >= DATE '2015-12-14' OR premium AND NOT premium) AS q(c1, c2, c3, c4) WHERE q.c3 > DATE '2016-06-04'

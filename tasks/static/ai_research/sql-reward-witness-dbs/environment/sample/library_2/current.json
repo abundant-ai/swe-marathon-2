@@ -1,0 +1,326 @@
+{
+ "authors": [
+  {
+   "born_on": "1968-02-09",
+   "id": 10,
+   "name": "Rae"
+  },
+  {
+   "born_on": "1938-03-30",
+   "id": 11,
+   "name": "Ola"
+  },
+  {
+   "born_on": "1903-10-11",
+   "id": 12,
+   "name": "Eli"
+  },
+  {
+   "born_on": "1935-08-27",
+   "id": 15,
+   "name": "Dee"
+  },
+  {
+   "born_on": "1957-09-04",
+   "id": 16,
+   "name": "Uma"
+  },
+  {
+   "born_on": "1919-09-01",
+   "id": 17,
+   "name": "Dee"
+  }
+ ],
+ "books": [
+  {
+   "author_id": 12,
+   "genre": "science",
+   "id": 1,
+   "isbn": "IS-423",
+   "pages": 1747,
+   "title": "sigma"
+  },
+  {
+   "author_id": 12,
+   "genre": "science",
+   "id": 4,
+   "isbn": "IS-288",
+   "pages": 1825,
+   "title": "jade"
+  },
+  {
+   "author_id": 15,
+   "genre": "poetry",
+   "id": 5,
+   "isbn": "IS-441",
+   "pages": 344,
+   "title": "zulu"
+  },
+  {
+   "author_id": null,
+   "genre": "history",
+   "id": 6,
+   "isbn": "IS-019",
+   "pages": 1867,
+   "title": "bravo"
+  },
+  {
+   "author_id": 10,
+   "genre": "poetry",
+   "id": 7,
+   "isbn": "IS-261",
+   "pages": 1005,
+   "title": "echo"
+  },
+  {
+   "author_id": null,
+   "genre": "novel",
+   "id": 8,
+   "isbn": "IS-264",
+   "pages": 10,
+   "title": "bravo"
+  },
+  {
+   "author_id": 12,
+   "genre": "poetry",
+   "id": 9,
+   "isbn": "IS-797",
+   "pages": 1265,
+   "title": null
+  },
+  {
+   "author_id": 15,
+   "genre": "poetry",
+   "id": 10,
+   "isbn": "IS-658",
+   "pages": 1801,
+   "title": "ruby"
+  },
+  {
+   "author_id": 12,
+   "genre": "poetry",
+   "id": 11,
+   "isbn": "IS-565",
+   "pages": 720,
+   "title": "jade"
+  },
+  {
+   "author_id": 12,
+   "genre": "science",
+   "id": 12,
+   "isbn": "IS-024",
+   "pages": 462,
+   "title": "lima"
+  },
+  {
+   "author_id": 10,
+   "genre": "poetry",
+   "id": 14,
+   "isbn": "IS-168",
+   "pages": 349,
+   "title": "kilo"
+  },
+  {
+   "author_id": 12,
+   "genre": "novel",
+   "id": 16,
+   "isbn": "IS-448",
+   "pages": 1602,
+   "title": null
+  }
+ ],
+ "branches": [
+  {
+   "code": "BR-871",
+   "id": 10,
+   "name": "Knoll",
+   "seats": 60
+  },
+  {
+   "code": "BR-186",
+   "id": 13,
+   "name": "Oak",
+   "seats": 13
+  },
+  {
+   "code": "BR-695",
+   "id": 14,
+   "name": "Glen",
+   "seats": 24
+  },
+  {
+   "code": "BR-109",
+   "id": 15,
+   "name": "Moor",
+   "seats": 150
+  },
+  {
+   "code": "BR-983",
+   "id": 16,
+   "name": "Fern",
+   "seats": 60
+  },
+  {
+   "code": "BR-609",
+   "id": 17,
+   "name": "Oak",
+   "seats": 270
+  },
+  {
+   "code": "BR-170",
+   "id": 20,
+   "name": "Fern",
+   "seats": 180
+  },
+  {
+   "code": "BR-792",
+   "id": 23,
+   "name": "North",
+   "seats": 270
+  }
+ ],
+ "holds": [
+  {
+   "book_id": null,
+   "id": 10,
+   "member_id": 1,
+   "placed_at": "2024-08-12 08:15:00",
+   "queue_no": 3
+  },
+  {
+   "book_id": null,
+   "id": 11,
+   "member_id": 5,
+   "placed_at": "2024-03-04 17:45:00",
+   "queue_no": 8
+  },
+  {
+   "book_id": 7,
+   "id": 12,
+   "member_id": 6,
+   "placed_at": "2025-04-30 12:45:00",
+   "queue_no": 5
+  },
+  {
+   "book_id": 11,
+   "id": 15,
+   "member_id": 3,
+   "placed_at": "2026-09-14 17:30:00",
+   "queue_no": 2
+  },
+  {
+   "book_id": null,
+   "id": 18,
+   "member_id": 3,
+   "placed_at": "2024-05-18 08:00:00",
+   "queue_no": 3
+  },
+  {
+   "book_id": 8,
+   "id": 20,
+   "member_id": 9,
+   "placed_at": "2025-09-10 07:00:00",
+   "queue_no": 1
+  },
+  {
+   "book_id": 1,
+   "id": 22,
+   "member_id": 6,
+   "placed_at": "2024-05-23 09:30:00",
+   "queue_no": 1
+  },
+  {
+   "book_id": 9,
+   "id": 23,
+   "member_id": 1,
+   "placed_at": "2026-09-02 10:45:00",
+   "queue_no": 7
+  },
+  {
+   "book_id": 1,
+   "id": 24,
+   "member_id": 9,
+   "placed_at": "2024-08-08 18:00:00",
+   "queue_no": 7
+  },
+  {
+   "book_id": 11,
+   "id": 25,
+   "member_id": 7,
+   "placed_at": "2024-03-01 12:00:00",
+   "queue_no": 4
+  },
+  {
+   "book_id": 12,
+   "id": 28,
+   "member_id": 7,
+   "placed_at": "2026-04-02 18:30:00",
+   "queue_no": 7
+  },
+  {
+   "book_id": 1,
+   "id": 30,
+   "member_id": 10,
+   "placed_at": "2025-06-08 09:15:00",
+   "queue_no": 2
+  }
+ ],
+ "members": [
+  {
+   "branch_id": 17,
+   "id": 1,
+   "joined_on": "2012-01-25",
+   "name": null,
+   "premium": true
+  },
+  {
+   "branch_id": 20,
+   "id": 3,
+   "joined_on": "2019-03-20",
+   "name": "Uma",
+   "premium": false
+  },
+  {
+   "branch_id": 14,
+   "id": 5,
+   "joined_on": "2018-07-09",
+   "name": "Pia",
+   "premium": true
+  },
+  {
+   "branch_id": 13,
+   "id": 6,
+   "joined_on": "2010-06-12",
+   "name": "Tia",
+   "premium": false
+  },
+  {
+   "branch_id": 10,
+   "id": 7,
+   "joined_on": "2017-08-12",
+   "name": "Gus",
+   "premium": false
+  },
+  {
+   "branch_id": 14,
+   "id": 9,
+   "joined_on": "2013-11-20",
+   "name": "Yuri",
+   "premium": true
+  },
+  {
+   "branch_id": 16,
+   "id": 10,
+   "joined_on": "2017-04-04",
+   "name": "Rae",
+   "premium": false
+  },
+  {
+   "branch_id": 13,
+   "id": 11,
+   "joined_on": "2017-09-20",
+   "name": "Ben",
+   "premium": true
+  }
+ ]
+}

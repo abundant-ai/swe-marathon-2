@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c3) AS d FROM (SELECT id, NULLIF(seats, 289), COALESCE(NULLIF(seats, 289), 0) FROM branches) AS q(c1, c2, c3)

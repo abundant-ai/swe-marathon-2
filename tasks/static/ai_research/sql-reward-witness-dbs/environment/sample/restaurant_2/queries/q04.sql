@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c1) AS d FROM (SELECT s.id, s.role FROM staff s WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.waiter_id = s.id AND o.guests <> 7 AND o.tip >= 355.00)) AS q(c1, c2)

@@ -1,0 +1,1 @@
+SELECT s.teacher_id, MAX(s.r), COUNT(*) FROM (SELECT teacher_id, SUM(credits) OVER (PARTITION BY teacher_id ORDER BY credits RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS r FROM courses) s GROUP BY s.teacher_id

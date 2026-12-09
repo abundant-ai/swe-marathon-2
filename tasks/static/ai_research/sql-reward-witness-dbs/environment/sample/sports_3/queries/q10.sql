@@ -1,0 +1,1 @@
+WITH q(c1, c2) AS (SELECT p.id, v.name FROM players p JOIN teams t ON p.team_id = t.id JOIN venues v ON t.home_id = v.id WHERE t.founded_on <= DATE '1941-01-11' AND t.founded_on < DATE '1941-01-11') SELECT q.c1, COUNT(*) AS n FROM q GROUP BY q.c1

@@ -1,0 +1,232 @@
+{
+ "authors": [
+  {
+   "born_on": "1902-09-18",
+   "id": 10,
+   "name": "Kim"
+  },
+  {
+   "born_on": "1966-05-27",
+   "id": 13,
+   "name": "Pia"
+  },
+  {
+   "born_on": "1911-03-23",
+   "id": 15,
+   "name": "Mia"
+  },
+  {
+   "born_on": "1914-03-02",
+   "id": 16,
+   "name": "Sol"
+  },
+  {
+   "born_on": "1951-09-05",
+   "id": 19,
+   "name": "Dee"
+  },
+  {
+   "born_on": "1936-11-29",
+   "id": 22,
+   "name": "Ida"
+  }
+ ],
+ "books": [
+  {
+   "author_id": null,
+   "genre": "poetry",
+   "id": 1,
+   "isbn": "IS-395",
+   "pages": 607,
+   "title": "ruby"
+  },
+  {
+   "author_id": 10,
+   "genre": "science",
+   "id": 3,
+   "isbn": "IS-642",
+   "pages": 1021,
+   "title": "alpha"
+  },
+  {
+   "author_id": 15,
+   "genre": "history",
+   "id": 5,
+   "isbn": "IS-676",
+   "pages": 10,
+   "title": "tango"
+  },
+  {
+   "author_id": 10,
+   "genre": "science",
+   "id": 6,
+   "isbn": "IS-303",
+   "pages": 408,
+   "title": "gamma"
+  },
+  {
+   "author_id": null,
+   "genre": "novel",
+   "id": 9,
+   "isbn": "IS-543",
+   "pages": 1204,
+   "title": "echo"
+  },
+  {
+   "author_id": 19,
+   "genre": "poetry",
+   "id": 11,
+   "isbn": "IS-559",
+   "pages": 806,
+   "title": "bravo"
+  },
+  {
+   "author_id": 13,
+   "genre": "history",
+   "id": 12,
+   "isbn": "IS-953",
+   "pages": null,
+   "title": "bravo"
+  }
+ ],
+ "branches": [
+  {
+   "code": "BR-534",
+   "id": 100,
+   "name": "Vale",
+   "seats": 150
+  },
+  {
+   "code": "BR-819",
+   "id": 101,
+   "name": "North",
+   "seats": 60
+  },
+  {
+   "code": null,
+   "id": 104,
+   "name": "Pine",
+   "seats": 150
+  },
+  {
+   "code": "BR-295",
+   "id": 105,
+   "name": "Ridge",
+   "seats": 150
+  },
+  {
+   "code": "BR-637",
+   "id": 106,
+   "name": "Isle",
+   "seats": 0
+  },
+  {
+   "code": "BR-005",
+   "id": 107,
+   "name": "Quay",
+   "seats": 195
+  }
+ ],
+ "loans": [
+  {
+   "back_on": "2026-06-30",
+   "book_id": 9,
+   "fine": "66.00",
+   "id": 1,
+   "member_id": 4,
+   "out_on": "2026-08-01"
+  },
+  {
+   "back_on": "2025-01-03",
+   "book_id": 5,
+   "fine": "23.35",
+   "id": 2,
+   "member_id": 5,
+   "out_on": "2026-11-23"
+  },
+  {
+   "back_on": "2024-05-14",
+   "book_id": 6,
+   "fine": "87.40",
+   "id": 3,
+   "member_id": 3,
+   "out_on": "2024-03-27"
+  },
+  {
+   "back_on": "2025-03-19",
+   "book_id": 9,
+   "fine": "93.59",
+   "id": 4,
+   "member_id": 4,
+   "out_on": "2026-08-24"
+  },
+  {
+   "back_on": "2024-10-04",
+   "book_id": 5,
+   "fine": "56.00",
+   "id": 7,
+   "member_id": 4,
+   "out_on": "2025-06-08"
+  },
+  {
+   "back_on": "2024-01-01",
+   "book_id": 1,
+   "fine": "20.06",
+   "id": 8,
+   "member_id": 2,
+   "out_on": "2026-03-09"
+  },
+  {
+   "back_on": "2025-06-13",
+   "book_id": 3,
+   "fine": "13.56",
+   "id": 11,
+   "member_id": 2,
+   "out_on": "2026-09-26"
+  }
+ ],
+ "members": [
+  {
+   "branch_id": 104,
+   "id": 1,
+   "joined_on": null,
+   "name": "Ida",
+   "premium": false
+  },
+  {
+   "branch_id": 105,
+   "id": 2,
+   "joined_on": "2011-11-10",
+   "name": "Lou",
+   "premium": false
+  },
+  {
+   "branch_id": 100,
+   "id": 3,
+   "joined_on": "2022-03-21",
+   "name": "Eli",
+   "premium": false
+  },
+  {
+   "branch_id": 105,
+   "id": 4,
+   "joined_on": "2011-12-27",
+   "name": "Quin",
+   "premium": false
+  },
+  {
+   "branch_id": 106,
+   "id": 5,
+   "joined_on": "2023-03-14",
+   "name": "Mia",
+   "premium": false
+  },
+  {
+   "branch_id": 105,
+   "id": 6,
+   "joined_on": "2011-02-22",
+   "name": "Xan",
+   "premium": false
+  }
+ ]
+}
