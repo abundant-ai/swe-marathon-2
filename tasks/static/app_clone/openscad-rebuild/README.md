@@ -11,8 +11,8 @@ two runs. **Opus 5.5 on version 26 reaches a raw score of 0.839** (deterministic
 in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 16's 0.857; under
 the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Since version 28 the
 CUA stage runs on the repository's central runtime (`cua/`). Version 30 baselines: oracle raw
-**1.0, 1.0, 1.0** (CUA 1.0 in nine runs of nine), no-op 0, the four planted GUI bugs caught with
-no other check failing.
+**1.0, 1.0, 1.0**, no-op 0, the four planted GUI bugs caught with no other check failing; the
+final rubric (version 31): oracle raw **1.0**, no-op 0. CUA 1.0 in ten oracle runs of ten.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -881,8 +881,9 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   characters; the shot's file name passed 255 bytes and the session's 12 checks became infra
   errors (no reward). Labels are cut at 80 characters in file names (same PR).
 - **Final rubric** (toolbar checks without the hover clauses): oracle, CUA only, **1.0, 1.0, 1.0**
-  (trials 26-28 of the throwaway task; 101/101 each, no re-test needed). With the version 30
-  runs that is CUA 1.0 in nine oracle runs of nine since the fixes.
+  (trials 26-28 of the throwaway task; 101/101 each, no re-test needed). Full task, version 31:
+  oracle raw **1.0** (trial 207; deterministic 1.0, CUA 101/101, no re-test), no-op 0 (trial
+  208). With the version 30 runs that is CUA 1.0 in ten oracle runs of ten since the fixes.
 - **Not redone.** The planted bugs were not rerun on the final rubric (the axes bug is caught
   through the overflow menus, which the toolbar checks keep). The judge calibration on written
   reports does not apply to the new judge, and no stub (does-not-start) run was made on the new
