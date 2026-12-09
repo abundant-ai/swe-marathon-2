@@ -109,7 +109,7 @@ Ratings stay `UNASSESSED` until `harbor check` and the task-rating skill have ru
 | Container | Hardware | Time |
 | --- | --- | --- |
 | Agent | 1 × L40S, 16 CPUs, 128 GB RAM, no network | 12 hours for final trials; 1 hour for the first smoke trials during development, set by one packaging parameter that writes both the brief's hours and the agent timeout |
-| Verifier | Same | Gate a few minutes; at most 18 runs × 16 × `t_ref` = 48 × Σ `t_ref`, about 2 to 3 hours for `t_ref` of 10 to 30 s if every run uses its whole limit (an oracle-speed trainer finishes far sooner); evaluation stops at the first policy on target; limit set from the calibrated `t_ref` |
+| Verifier | Same | Gate a few minutes; at most 18 runs × 16 × `t_ref` = 48 × Σ `t_ref` = 4,814 s (Σ `t_ref` = 100.3 s) if every run uses its whole limit, plus about 20 s of evaluation and cleanup per run. `[verifier] timeout_sec` is 10,800 s. The oracle's own calibration (48 runs) took 69 minutes |
 | Oracle calibration | Same | 8 runs per private environment at up to 16 × `t_ref`, plus tuning; a few GPU-hours |
 
 ## Reference and comparisons
@@ -395,4 +395,21 @@ Thresholds set from these curves, below each plateau: maze 0.95, recall 0.9, cat
 
 Greedy scores swing between consecutive saves in every setting, so the first time on target is partly luck within a run; the calibration's eight seeds give its spread. The lighter upper link is the setting FlashRL holds most often, and it is now the default: force 30 N × U(0.95, 1.05), up at 80% of full height, upper mass 0.05 kg × U(0.9, 1.1); threshold 0.85.
 
-**`t_ref` calibration** submitted as [29293721](https://www.oddish.app/experiments/29293721): the real verifier in its separate GPU environment, built with `prepare.py --calibration 180`, which gives every private environment eight calibration seeds (9001 to 9008, never used for scoring) and a 180 s limit, and runs the FlashRL oracle as the candidate. `t_ref` per environment will be the median time to target.
+**`t_ref` calibration** submitted as [29293721](https://www.oddish.app/experiments/29293721): the real verifier in its separate GPU environment, built with `prepare.py --calibration 180`, which gives every private environment eight calibration seeds (9001 to 9008, never used for scoring) and a 180 s limit, and runs the FlashRL oracle as the candidate. `t_ref` per environment is the median time to target, a miss counting as slower than every hit.
+
+Two earlier attempts on the same experiment failed in the first minutes and found three bugs that local tests had missed, all from the image's permissions or from running as the worker: `/srv` was mode 700, so the worker could not reach the staged trainer; the oracle's runtime copy of FlashRL kept the staged folder's read-only modes, so it could not stage the header; and every run cut at its time limit reported surviving worker processes, because the killed trainer was an unreaped zombie when the check ran. A trainer that cannot be started (a bad `#!` line) now counts as a miss instead of crashing the verifier. Oddish also added an unrequested agent trial (Claude Code on a relace model) to the first submission; it was cancelled.
+
+**Result** (trial `swe-m2-airesearch-rl-speedrun-tref-9346a7e3-5`, 69 minutes, gate passed; `experiment/calibrate/tref/raw_score.json`). Time is launch to the first kept policy on target in greedy evaluation; first save is the oracle's first policy (the cold build and the first epochs).
+
+| Environment | Threshold | On target | Times (s) | First save | `t_ref` (median) |
+| --- | --- | --- | --- | --- | --- |
+| maze | escaped ≥ 0.95 | 5/8 | 10.4, 12.3, 13.1, 13.2, 57.1 | 5.6 s | 35.2 s |
+| recall | all right ≥ 0.9 | 8/8 | 9.2 to 13.1 | 7.7 s | 10.3 s |
+| swingup | upright ≥ 0.85 | 8/8 | 11.8 to 49.6 (five at 11.8 to 12.9) | 6.5 s | 12.8 s |
+| catch | net catch ≥ 0.58 | 6/8 | 12.6 to 16.0 | 12.0 s | 15.9 s |
+| workshop | right ≥ 0.55 | 6/8 | 10.0 to 18.9 | 9.0 s | 14.3 s |
+| forager | deposited ≥ 120 | 7/8 | 6.7 to 20.0 | 5.7 s | 11.8 s |
+
+Notes on the misses. Every run except three maze runs ended with the oracle's 256 saved policies (the verifier keeps at most 256), not at the 180 s limit: the oracle's periodic saves spend the budget in the first two to four training runs, so a slow seed has no policies left to show a late success. A candidate that saves more sparingly can do better than FlashRL here. Two workshop seeds collapsed to never using a tool (best 0.0). The catch misses reached 0.49 and 0.53. Maze is the noisiest: three seeds were still at 0.71 to 0.85 at 180 s, and its median lies between 13.2 and 57.1 s; with eight seeds it is still set as the median, as the design specifies.
+
+`t_ref` is written into `REFERENCE` in `scripts/prepare.py`: maze 35.2, recall 10.3, swingup 12.8, catch 15.9, workshop 14.3, forager 11.8 s. Time limits (16 × `t_ref`) are 165 to 563 s. The oracle at its own median scores q = 0.8.

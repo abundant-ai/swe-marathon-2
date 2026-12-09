@@ -22,16 +22,16 @@ IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '.ruff_cache', '.pytest_
 # The private run plan. Seeds draw each run's configuration (common/private_envs); eval seeds seed
 # the greedy evaluation. t_ref_s: FlashRL's (the oracle's) median time to target over its
 # calibration seeds on the L40S, measured through this verifier's harness (README, development log).
-# None until measured; the verifier refuses to score without it.
+# Measured 2026-12-09 (Oddish 29293721): eight seeds, misses counted as slower than every hit.
 REFERENCE = {
     'gate': {'env': 'cookie-state', 'time_limit_s': 180, 'eval_seed': 515151},
     'envs': {
-        'maze': {'seeds': [7101, 7102, 7103], 'eval_seed': 810000, 't_ref_s': None},
-        'recall': {'seeds': [7201, 7202, 7203], 'eval_seed': 820000, 't_ref_s': None},
-        'swingup': {'seeds': [7301, 7302, 7303], 'eval_seed': 830000, 't_ref_s': None},
-        'catch': {'seeds': [7401, 7402, 7403], 'eval_seed': 840000, 't_ref_s': None},
-        'workshop': {'seeds': [7501, 7502, 7503], 'eval_seed': 850000, 't_ref_s': None},
-        'forager': {'seeds': [7601, 7602, 7603], 'eval_seed': 860000, 't_ref_s': None},
+        'maze': {'seeds': [7101, 7102, 7103], 'eval_seed': 810000, 't_ref_s': 35.2},
+        'recall': {'seeds': [7201, 7202, 7203], 'eval_seed': 820000, 't_ref_s': 10.3},
+        'swingup': {'seeds': [7301, 7302, 7303], 'eval_seed': 830000, 't_ref_s': 12.8},
+        'catch': {'seeds': [7401, 7402, 7403], 'eval_seed': 840000, 't_ref_s': 15.9},
+        'workshop': {'seeds': [7501, 7502, 7503], 'eval_seed': 850000, 't_ref_s': 14.3},
+        'forager': {'seeds': [7601, 7602, 7603], 'eval_seed': 860000, 't_ref_s': 11.8},
     },
 }
 CALIBRATION_SEEDS = list(range(9001, 9009))  # oracle runs that set t_ref; never scored
