@@ -88,6 +88,42 @@ LINEAR = {
         ("H", 1.10, 110.0, -120.0, 4, 3, 6),
     ],
 }
+# second pass (PROBE_A0=1, v26 audit): a row whose angle is exactly 0 (the atom continues the line of its first two
+# references) or a nonzero dihedral on an atom that lies on the line of its first two references; either way the dihedral
+# is not fixed by the geometry and the original reports its own value
+LINEAR_A0 = {
+    "acetonitrile_a0": [
+        ("N", 0, 0, 0, 0, 0, 0),
+        ("C", 1.16, 0, 0, 1, 0, 0),
+        ("C", 2.60, 0.0, 0, 1, 2, 0),
+        ("H", 1.10, 110.2, 60.0, 3, 2, 1),
+        ("H", 1.10, 110.2, 120.0, 3, 2, 4),
+        ("H", 1.10, 110.2, -120.0, 3, 2, 4),
+    ],
+    "propyne_d37": [
+        ("H", 0, 0, 0, 0, 0, 0),
+        ("C", 1.06, 0, 0, 1, 0, 0),
+        ("C", 1.20, 180.0, 0, 2, 1, 0),
+        ("C", 1.46, 180.0, 37.0, 3, 2, 1),
+        ("H", 1.10, 110.5, 45.0, 4, 3, 2),
+        ("H", 1.10, 110.5, 120.0, 4, 3, 5),
+        ("H", 1.10, 110.5, -120.0, 4, 3, 5),
+    ],
+    "chloroacetylene_a0": [
+        ("Cl", 0, 0, 0, 0, 0, 0),
+        ("C", 1.64, 0, 0, 1, 0, 0),
+        ("C", 2.84, 0.0, 0, 1, 2, 0),
+        ("H", 3.90, 0.0, 25.0, 1, 2, 3),
+    ],
+    "methyl_isocyanide_a0": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("N", 1.17, 0, 0, 1, 0, 0),
+        ("C", 2.59, 0.0, 0, 1, 2, 0),
+        ("H", 1.09, 109.5, 15.0, 3, 2, 1),
+        ("H", 1.09, 109.5, 120.0, 3, 2, 4),
+        ("H", 1.09, 109.5, -120.0, 3, 2, 4),
+    ],
+}
 ROTORS = [
     "toluene",
     "chloroethane",
@@ -168,6 +204,9 @@ def keep(key, kw, els, body, is_opt):
     shutil.copy(f"{w}/{key}.mop", d)
     print("kept", key, r0["heat_of_formation"], flush=True)
 
+
+if os.environ.get("PROBE_A0"):
+    LINEAR, ROTORS = LINEAR_A0, []
 
 for name, rows in LINEAR.items():
     els = [r[0] for r in rows]

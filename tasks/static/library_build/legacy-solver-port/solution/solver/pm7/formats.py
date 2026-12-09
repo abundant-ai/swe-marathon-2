@@ -68,7 +68,18 @@ def _dihedral(p0, p1, p2, p3):
     return float(np.degrees(np.arctan2(np.dot(m, n2), np.dot(n1, n2))))
 
 
-def cart_to_zmat(x, refs):
+def _collinear(p, q, r):
+    """True when p, q and r lie on a line, so that a dihedral built on them is not fixed by the coordinates."""
+    u, v = p - q, r - q
+    return float(np.linalg.norm(np.cross(u, v))) <= 1e-9 * float(
+        np.linalg.norm(u) * np.linalg.norm(v)
+    )
+
+
+def cart_to_zmat(x, refs, vals=None):
+    """Internal coordinates of the Cartesian geometry x. A dihedral that the geometry does not determine (the atom or its
+    third reference on the line of the other two) is the one of the Z-matrix itself (vals), as the original prints its
+    own internal coordinates."""
     out = []
     for i, (a, b, c) in enumerate(refs):
         r = ang = dih = 0.0
@@ -77,7 +88,12 @@ def cart_to_zmat(x, refs):
         if b is not None:
             ang = _angle(x[i], x[a], x[b])
         if c is not None:
-            dih = _dihedral(x[i], x[a], x[b], x[c])
+            if vals is not None and (
+                _collinear(x[i], x[a], x[b]) or _collinear(x[a], x[b], x[c])
+            ):
+                dih = float(vals[i][2])
+            else:
+                dih = _dihedral(x[i], x[a], x[b], x[c])
         out.append([r, ang, dih])
     return out
 
@@ -264,6 +280,9 @@ def optimise_internal(job, zi, tight=2.0e-4):
             H = H - np.outer(Hs, Hs) / float(s @ Hs) + np.outer(y, y) / float(y @ s)
         e, g = e2, g2
     e, g, xall = fun(qs, last=True)
+    vfinal = zi.vals.copy()
+    for k, (i, col) in enumerate(var):
+        vfinal[i][col] = qs[k] if col == 0 else np.degrees(qs[k])
     xr = xall[zi.real]
     ev = evaluate(z, xr, el, state=state, gnorm=0.0, precise=job.precise, last=True)
     out = {
@@ -273,4 +292,4 @@ def optimise_internal(job, zi, tight=2.0e-4):
         "dipole": ev.dipole,
         "optimized_geometry": np.asarray(xr, float).ravel().tolist(),
     }
-    return out, xall
+    return out, xall, vfinal

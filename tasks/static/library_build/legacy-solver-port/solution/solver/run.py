@@ -64,6 +64,7 @@ def main(argv):
     if job is None:
         job = read_mop(argv[1])
     xall = None
+    zvals = None
     if job.tvec:
         # polymer, layer or crystal (translation vectors): single point of the cell (pm7/periodic.py)
         from pm7 import periodic
@@ -137,7 +138,7 @@ def main(argv):
         res["optimized_geometry"] = np.asarray(job.coords, float).ravel().tolist()
         job.one_scf = False
     elif zi is not None and not job.one_scf and not job.force:
-        res, xall = formats.optimise_internal(job, zi)
+        res, xall, zvals = formats.optimise_internal(job, zi)
     elif (
         len(job.elements) > BIG_ATOMS
         and job.one_scf
@@ -168,7 +169,8 @@ def main(argv):
     if zi is not None:
         if xall is None:
             xall = formats.zmat_to_cart(zi.vals, zi.refs)
-        out["internal_coordinates"] = formats.cart_to_zmat(xall, zi.refs)
+            zvals = zi.vals
+        out["internal_coordinates"] = formats.cart_to_zmat(xall, zi.refs, zvals)
     with open(argv[2], "w") as f:
         json.dump(out, f, indent=1)
     return 0

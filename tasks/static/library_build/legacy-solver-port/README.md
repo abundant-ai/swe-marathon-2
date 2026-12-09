@@ -3,7 +3,26 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 25 (harder: one example per area, probed hidden cases)
+## Update 2026-12-09 (latest): version 27 (v26 audit fixes, harder Z-matrix cases)
+
+Version 26 (v25 audit fixes, 495 hidden) passed nop 0 / oracle 1.0 (495/495); the approved Opus trial runs on version 26.
+The version-26 audit had two should-fix findings:
+
+* F1 (again the solver-folder filter): `task.toml` now says that the filter is a fixed list of names and signatures, not a
+  source audit, and that every number is still computed in the offline container (no MOPAC binary, no Fortran compiler).
+* F2: the reference solution rebuilt `internal_coordinates` from Cartesian coordinates, so a row whose dihedral the
+  geometry does not fix lost its Z-matrix value when an angle is exactly 0 (sin 0 = 0, the plane normal vanishes).
+  `solution/solver/pm7/formats.py` `cart_to_zmat` now takes the dihedral of the Z-matrix (input values, or the optimized
+  values) for such a row: the atom on the line of its first two references, or its three references on a line.
+  The audit's input became a probe (`scripts/make_zmat_probe.py`, `PROBE_A0=1`): angles of exactly 0 (acetonitrile,
+  chloroacetylene, methyl isocyanide) and a nonzero dihedral on an atom at 180 degrees (propyne), single points and
+  optimizations. Trial 169 fails all 8; 6 are added (the reference fails `chloroacetylene_a0_opt`, where the original
+  moves the angle off 0 by 8e-5 degrees and flips the dihedral, and `propyne_d37_opt`). The brief names both kinds of
+  undetermined dihedral.
+
+Hidden cases: 54, 38, 7, 101, 57, 58, 58, 57, 10 and 61 (501).
+
+## Update 2026-12-09: versions 25 and 26 (harder: one example per area, probed hidden cases; v26: v25 audit fixes)
 
 The Opus trial on version 22 (trial 169) scored 0.6 when its solver was graded locally with the version-23 verifier (398 of
 419 hidden cases; areas 4, 5, 6, 8, 9 and 10 complete) after 3.6 h: too easy. Two changes, difficulty first:
