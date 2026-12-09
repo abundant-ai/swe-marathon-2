@@ -138,6 +138,61 @@ for step in sys.argv[2:]:
 g = " ".join(xdo("getwindowgeometry", win).stdout.split())
 print(f"done in window {win}: {g}")
 EOF
+# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a read-only tool on
+# files directly in /cua/sub, /cua/ref or /cua/models. Each file is opened without following links
+# (a link the submission plants cannot stand in for another file), must be a regular file, and is
+# copied into a private folder of the observer's first; the tool runs on the copies. The judge
+# reads the output of an inspect command run on its own, and of no other command.
+cat > /cua/bin/inspect <<'EOF'
+#!/usr/bin/python3 -I
+"""inspect TOOL [options] FILE...: a read-only tool on files directly in /cua/sub, /cua/ref or
+/cua/models (shown as sub/NAME, ref/NAME, models/NAME). Links are not followed.
+TOOL: ls head tail cat wc diff cmp file identify md5sum grep"""
+import os, shutil, stat, subprocess, sys, tempfile
+TOOLS = {"ls", "head", "tail", "cat", "wc", "diff", "cmp", "file", "identify", "md5sum", "grep"}
+ROOTS = ("/cua/sub", "/cua/ref", "/cua/models")
+MAX = 256 * 2**20
+if len(sys.argv) < 3 or sys.argv[1] not in TOOLS:
+    sys.exit(__doc__)
+td = tempfile.mkdtemp(prefix="inspect.", dir=os.environ.get("HOME") or None)
+args, rc = [], 0
+try:
+    for a in sys.argv[2:]:
+        p = os.path.normpath(os.path.join(os.getcwd(), a))
+        parent, name = os.path.split(p)
+        if a.startswith("-") or not ("/" in a or os.path.lexists(p)):
+            args.append(a)                       # an option, a number or a pattern
+        elif p in ROOTS and sys.argv[1] == "ls":
+            args.append(p)                       # a listing of the folder itself: names and sizes only
+        elif parent in ROOTS and name:
+            side = os.path.basename(parent)
+            os.makedirs(os.path.join(td, side), exist_ok=True)
+            args.append(os.path.join(side, name))
+            try:
+                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                continue                         # the tool reports the missing file itself
+            except OSError as e:
+                sys.exit(f"inspect: {a}: {e.strerror} (links are not followed)")
+            with os.fdopen(fd, "rb") as fi:
+                st = os.fstat(fi.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX:
+                    sys.exit(f"inspect: {a}: not a regular file, or larger than {MAX} bytes")
+                with open(os.path.join(td, side, name), "wb") as fo:
+                    shutil.copyfileobj(fi, fo)
+        else:
+            sys.exit(f"inspect: {a}: only files directly in {', '.join(ROOTS)}")
+    try:
+        r = subprocess.run([sys.argv[1], *args], cwd=td, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": td})
+        sys.stdout.buffer.write(r.stdout[:1 << 20]); sys.stderr.buffer.write(r.stderr[:1 << 16])
+        rc = r.returncode
+    except subprocess.TimeoutExpired:
+        print("inspect: timed out", file=sys.stderr); rc = 124
+finally:
+    shutil.rmtree(td, ignore_errors=True)
+sys.exit(rc)
+EOF
 chmod 755 /cua/bin/*
 python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
@@ -212,20 +267,21 @@ fi
 # The explorer's shell runs as the observer (--bash-user), from an environment built from scratch;
 # the model API key stays in this process. A criterion the explorer did not measure gets a new
 # session, up to twice; still unmeasured, it is left out of the score, and more than 15 % of the
-# rubric weight unmeasured is a grader failure. The judge reads every command of the explorer with
-# what it printed (--judge-bash-output .): files the programs wrote are shown that way.
+# rubric weight unmeasured is a grader failure. Of the explorer's commands the judge reads the
+# output of /cua/bin/inspect alone, run on its own: the files the programs wrote are shown that way.
 [ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
 ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
   --rubric "$here/sessions" --context-file "$here/context.md" --params /cua/models/params.json \
   --out-dir "$UX" \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
   --reset-cmd "python3 $here/cua_reset.py $UX" \
-  --enable-bash --bash-user cuaobs --judge-bash-output . --judge-bash-output-chars 4000 \
+  --enable-bash --bash-user cuaobs \
+  --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' --judge-bash-output-chars 4000 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
   --evidence-reruns 2 --unmeasured exclude --max-unmeasured-weight 0.15 \
   --max-judge-shots 48 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
-  --timeout-s 5400 --infra-retries 1 \
+  --timeout-s 5400 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.calculix-rebuild.test_accuracy.jugde.cua_rubric > "$UX/cua_verify.log" 2>&1
 rc=$?
 tail -c 3000 "$UX/cua_verify.log" >&2

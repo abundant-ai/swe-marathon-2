@@ -411,8 +411,13 @@ from its wheel in `tests/Dockerfile`) instead of the task's own Computer1 driver
   (the 17 sessions and their turn budgets) and `explorer_context.md` (what the explorer and the
   judge are told). Each criterion has three levels (FAIL 0, PARTIAL 0.5, PASS 1) and its old
   weight, so the CUA reward is the same weighted mean.
-- **Judge.** Claim-free: it sees the saved shots and every command the explorer ran with what it
-  printed (`--judge-bash-output .`), not the explorer's report. The task's rules (the reference defines correct behaviour; when a miss
+- **Judge.** Claim-free: it sees the saved shots and the output of `/cua/bin/inspect`, not the
+  explorer's report or the output of its other commands. `inspect TOOL FILE...` runs a read-only
+  tool (`ls`, `head`, `diff`, `cmp`, ...) on files directly in `/cua/sub`, `/cua/ref` or
+  `/cua/models`, opened without following links and copied to a private folder first, so a link
+  the submission plants cannot stand in for another file and an `echo` cannot pass as evidence
+  (`--judge-bash-output` matches an inspect command run on its own). The Gmsh and OpenSCAD
+  stages work the same way. The task's rules (the reference defines correct behaviour; when a miss
   is the submission's and when it is missing evidence) are in the session context.
 - **Kept from the old stage** (`cua_stage.sh`): the locked desktop, the submission's nested
   display, the root broker, the display watchdog and the confinement check. The explorer's shell
@@ -443,10 +448,14 @@ The three controls were not rerun after the focus fix. A two-criterion smoke run
 (the gold as the submission): confinement ok, both programs side by side, typed input and a held
 menu in each, fresh folders after a reset.
 
-The runs above used `cua/` at the commit of its pull request #66, before judge-visible command
-output became opt-in (#65). The task now installs release `cua-v0.1.0`; with a wrong API key the
-stage loads the rubric, resets, reaches the model call and stops as a grader failure (exit 2, no
-reward).
+The runs above used `cua/` at the commit of its pull request #66, where the judge read the output
+of every command. The task now installs release `cua-v0.1.0`, shows the judge `/cua/bin/inspect`
+alone, and retries a session up to five times on a model API failure (before: once). Checked
+locally: with a wrong API key the stage loads the rubric, resets, reaches the model call and
+stops as a grader failure (exit 2, no reward); `inspect` lists, compares and prints files of both
+folders and refuses a planted link, a named pipe, a nested path and a path outside the three
+folders. Open in `cua/`: #67 and #69 fix a pointer move that can stall a desktop session (seen
+in the OpenSCAD and Gmsh ports, in no CalculiX run so far); the pin moves to the next release.
 
 ## Oddish trials and QA
 

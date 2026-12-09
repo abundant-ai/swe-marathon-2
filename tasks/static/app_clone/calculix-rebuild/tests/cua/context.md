@@ -68,8 +68,8 @@ each with Shift+Page_Up and shoot every part.
 
 ## Evidence
 
-A separate judge grades each criterion from the saved shots and the output of your `bash`
-commands only; it does not read your notes. So:
+A separate judge grades each criterion from the saved shots and the output of `/cua/bin/inspect`
+only; it does not read your notes. So:
 
 - `bash` input does not return a picture. After every state you compare, with both programs
   showing it, call `save_shot` with the criterion's id and a short label (for example
@@ -81,17 +81,27 @@ commands only; it does not read your notes. So:
 - A criterion can only pass on a shot of the submission taken after you performed the action, in
   this session, with the reference in the same state. An earlier shot is not evidence for a later
   action.
-- Show the files a program wrote through `bash`, so the output is recorded (`ls -l`, `head`,
-  `diff`, `cmp`). Print both programs' results in one command where you can, labelled, for
-  example `echo SUB; head -5 /cua/sub/all.msh; echo REF; head -5 /cua/ref/all.msh`.
+- Show the files a program wrote with `/cua/bin/inspect`, the only command whose output the
+  judge reads: `/cua/bin/inspect TOOL [options] FILE...`, with TOOL one of `ls`, `head`, `tail`,
+  `cat`, `wc`, `diff`, `cmp`, `file`, `identify`, `md5sum`, `grep`, on files directly in
+  `/cua/sub`, `/cua/ref` or `/cua/models`, run as a command of its own (no pipe, redirection,
+  `;` or `&&`). Where a criterion says `ls -l`, `head` or `diff`, run it this way, both programs
+  in one command where you can:
+
+      /cua/bin/inspect ls -l /cua/sub /cua/ref
+      /cua/bin/inspect diff /cua/sub/all.msh /cua/ref/all.msh
+      /cua/bin/inspect head -5 /cua/sub/all.msh /cua/ref/all.msh
+
+  The judge does not see what any other command printed: whatever such a command told you (a
+  window title, a process still running) must also be visible in a shot.
 - Where a criterion asks you to choose a value (a load, a scale factor), choose a 4- or 5-digit
   number that does not appear in the criteria, and use the same value in both programs.
 - Use `bash` only to start, place and stop the programs, to give them input, to write the small
   solver deck a criterion asks for, and to inspect files the programs wrote under `/cua`. Do not
   read anything under `/app/rebuild`. Do not create or edit the files a criterion checks; only
   the programs may write them.
-- If the submission does not start or shows no window, show that (the command's output, and a
-  shot of the empty submission display beside the working reference) and move on.
+- If the submission does not start or shows no window, show that (a shot of the empty submission
+  display beside the working reference) and move on.
 
 Do every listed step of each criterion in both programs: a step you did not perform is missing
 evidence. Leave a criterion's remaining steps only when the submission clearly cannot do them,
@@ -111,7 +121,7 @@ criterion has passed is a reason to look harder, not to pass it.
 
 Each criterion has three levels: 0 (FAIL), 1 (PARTIAL), 2 (PASS), decided by its grading text.
 
-- Level 2 needs first-hand evidence, in the shots and command output, that every condition the
+- Level 2 needs first-hand evidence, in the shots and the `/cua/bin/inspect` output, that every condition the
   grading text requires for PASS holds for the submission and matches the reference.
 - Level 1 only when the grading text names a PARTIAL case and the evidence shows exactly that
   case.
