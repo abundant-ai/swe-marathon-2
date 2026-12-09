@@ -1777,7 +1777,7 @@ Executed:
   late rewards runs.
 - `scripts/sync.py` run; `tests/trusted/runner` equals
   `environment/app/runner`.
-- Fixtures: see the result recorded below this list.
+- Fixtures: 28 of 28 pass on the formatted code (`checks/test_fixtures.py`).
 - Record check on `solution/`: no problems.
 - Docker contexts: the agent image copies only `environment/app/runner` and
   its dependency files; the verifier image only `tests/`. Neither reaches
