@@ -1846,10 +1846,12 @@ After that grading, two files changed: `task.toml` gained the
 in the uploaded package). Neither is read by the runner or the verifier. An
 upload of the package with the new `task.toml` was tried four times on
 2026-12-09 and Oddish answered "Internal Server Error" each time, also with a
-shortened `source_ref`, while preflight passed and status calls worked. The
-cause was not isolated; the nested metadata tables are the only difference
-from the package that uploads. The platform's graded copy is therefore
-version 14, which equals the committed task except for that block.
+shortened `source_ref`, while preflight passed and status calls worked. A
+copy of the graded package with only a comment line added to `task.toml`
+failed the same way, so the rating block is not the cause: the platform was
+rejecting every new upload at the time. Until an upload goes through, the
+platform's graded copy is version 14, which equals the committed task except
+for that block.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
