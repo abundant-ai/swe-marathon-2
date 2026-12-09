@@ -3005,3 +3005,17 @@ DeepSeek's submission is being graded locally without judges.
 | Trial | Result | Reward | Agent | Checking | Total |
 | --- | --- | --- | --- | --- | --- |
 | 143 (DeepSeek, v18) | verifier image build failed | — | 134.8 min | 7.1 min (build) | 148.5 min |
+
+Local grade of DeepSeek's submission (143), with the version 19 bundle's verifier, without judges
+or Lean (the task files are the same as in version 18):
+
+| Component | DeepSeek (143) | Oracle |
+| --- | --- | --- |
+| stability | 8/8 | 8/8 |
+| tabular | 0.100 (1/5 converged) | 0.579 |
+| accuracy | 0.001 (better than the reference in 2/28) | 0.684 (27/28) |
+| control | 0.230 | 0.960 |
+| local reward | 0.228, not passed | 0.530, passed |
+
+Off-policy LSTD with Retrace traces is stable but barely faster than the tuned references, and it
+does nothing about aliasing, memory or the exogenous chain.
