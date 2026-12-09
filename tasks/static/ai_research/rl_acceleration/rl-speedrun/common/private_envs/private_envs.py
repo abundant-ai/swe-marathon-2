@@ -78,8 +78,8 @@ def recall_config(rng):
 
 def swingup_config(rng, over=None):
     v = {'gravity': 9.8 * rng.uniform(.95, 1.05), 'cart_mass': 1., 'm1': .1 * rng.uniform(.9, 1.1),
-         'm2': .1 * rng.uniform(.9, 1.1), 'l1': .5 * rng.uniform(.9, 1.1), 'l2': .5 * rng.uniform(.9, 1.1),
-         'max_force': 20. * rng.uniform(.95, 1.05), 'dt': .02, 'track': 2.5, 'upright': .9, 'jitter': .1,
+         'm2': .05 * rng.uniform(.9, 1.1), 'l1': .5 * rng.uniform(.9, 1.1), 'l2': .5 * rng.uniform(.9, 1.1),
+         'max_force': 30. * rng.uniform(.95, 1.05), 'dt': .02, 'track': 2.5, 'upright': .8, 'jitter': .1,
          'damping': .01, 'max_steps': 500, 'hold': 200, 'n_sub': 4}
     keys = ('gravity', 'cart_mass', 'm1', 'm2', 'l1', 'l2', 'max_force', 'dt', 'track', 'upright', 'jitter',
             'damping', 'max_steps', 'hold', 'n_sub')

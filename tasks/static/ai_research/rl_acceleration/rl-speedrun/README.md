@@ -373,11 +373,26 @@ Changes from it:
 | --- | --- | --- | --- |
 | maze | 21-25, then 27-31 cells | MLP 128 × 2, 5,000 epochs, entropy 0.03 | 0.95: 29 s (r2, 21-25), 12 to 16 s (r4, 27-31, 4 runs) |
 | recall | MinGRU configurations; then 4 symbols and 15-30 delays | MinGRU 64 × 2, Muon, γ 0.9 | 0.9: 24 s (r2), 13 s (r3), 11 s (r4); MinGRU 1-layer and Anvil configurations never passed 0.34 |
-| swingup | cart-pole swing-up; reward fix (r3); double pendulum (r4) | open, see r5 | single pole 6 s (0.5 s of training); double pendulum never above 0.36 in 240 s |
+| swingup | cart-pole swing-up; reward fix (r3); double pendulum (r4); force 30 N, up at 80% height, upper mass halved (r5) | MLP 128 × 2, 256 steps, γ 0.99, 3,000 epochs | single pole 6 s (0.5 s of training); double pendulum never above 0.36 in 240 s (r4); 0.85: 20 s (r5, 1 seed) |
 | catch | kinds as shapes, good set per run (r4) | MLP 128 × 2, patch 4, embed 8, γ 0.95 | plateau 0.59 to 0.74 by seed; 0.6 at 15 to 16 s |
 | workshop | wrong tool resets progress instead of spoiling (r3) | MLP 128 × 2, γ 0.99 | plateau 0.62 to 0.64, reached in one jump at 11 to 36 s |
 | forager | threshold 120 (r4) | MLP 128 × 2, γ 0.995, entropy 0.02 | 120: 15 to 33 s (5 seeds) |
 
 Two failures in round 2 were reward bugs, not tuning: swingup's shaped reward was negative while hanging, so driving off the track (which ends the episode) paid; workshop's wrong tool spoiled the item for −1, so random tool use had negative value and the policy stopped using tools.
 
-Thresholds set from these curves, below each plateau: maze 0.95, recall 0.9, catch 0.58, workshop 0.55, forager 120; swingup after round 5 ([7d2e5d21](https://www.oddish.app/experiments/7d2e5d21)), which sweeps six double-pendulum settings (force 20 to 40 N, "up" at 50% to 80% of full height, a shorter or lighter upper link) through `env_over` in the sweep plan.
+Thresholds set from these curves, below each plateau: maze 0.95, recall 0.9, catch 0.58, workshop 0.55, forager 120, swingup 0.85.
+
+**Sweep round 5** ([7d2e5d21](https://www.oddish.app/experiments/7d2e5d21), `experiment/sweep/results/r5.json`): six double-pendulum settings through `env_over`, one seed each, 240 s, one MLP configuration. Time is launch to the first greedy policy with an upright share of at least 0.85.
+
+| Setting | Best greedy score | 0.85 reached at |
+| --- | --- | --- |
+| force 30 N, up at 80% | 0.98 | 46 s, one spike; mostly 0.3 to 0.5 |
+| force 40 N, up at 70% | 1.0 | 15 s, then 0.3 to 0.5 until 139 s |
+| force 30 N, up at 80%, upper link 0.3 m | 0.51 | never |
+| force 30 N, up at 80%, upper mass 0.05 kg | 1.0 | 20 s; above 0.75 in most evaluations from 73 s |
+| force 20 N, up at 50% | 0.99 | 81 s |
+| force 40 N, up at 80%, upper link 0.3 m | 0.99 | 230 s |
+
+Greedy scores swing between consecutive saves in every setting, so the first time on target is partly luck within a run; the calibration's eight seeds give its spread. The lighter upper link is the setting FlashRL holds most often, and it is now the default: force 30 N × U(0.95, 1.05), up at 80% of full height, upper mass 0.05 kg × U(0.9, 1.1); threshold 0.85.
+
+**`t_ref` calibration** submitted as [29293721](https://www.oddish.app/experiments/29293721): the real verifier in its separate GPU environment, built with `prepare.py --calibration 180`, which gives every private environment eight calibration seeds (9001 to 9008, never used for scoring) and a 180 s limit, and runs the FlashRL oracle as the candidate. `t_ref` per environment will be the median time to target.

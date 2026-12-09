@@ -25,6 +25,7 @@ PRIVATE = {
     'maze': MLP | {'gamma': .99, 'lr': .005, 'entropy_coef': .03, 'n_epochs': 5000},
     'recall': {'net': 'mingru', 'n_hidden': 64, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 64, 'gamma': .9,
                'cooldown': .2, 'n_epochs': 3000, 'optim': 'muon'},
+    'swingup': MLP | {'gamma': .99, 'n_steps': 256, 'n_epochs': 3000},
     'catch': MLP | {'embed': {'patch_size': 4, 'embed_dim': 8}, 'gamma': .95, 'n_epochs': 1000},
     'workshop': MLP | {'gamma': .99, 'n_epochs': 1000},
     'forager': MLP | {'gamma': .995, 'n_steps': 256, 'n_epochs': 500, 'entropy_coef': .02},
