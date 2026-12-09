@@ -135,26 +135,38 @@ class Clusters:
         so a merged cluster simply disappears from its group; its slots stay empty.
         """
         base = float(radius2(np.array([np.inf]))[0])
-        alive = list(range(len(fresh)))
-        sums = [s.copy() for s in sums]
-        counts = list(counts)
+        sums = np.stack(sums)
+        counts = np.asarray(counts, dtype=np.float64)
         target = {f: f for f in fresh}
-        while len(alive) > 1:
-            n = np.asarray([counts[a] for a in alive], dtype=np.float64)
-            m = np.stack([sums[a] for a in alive]) / n[:, None]
-            sq = (m * m).sum(axis=1)
-            d = sq[:, None] + sq[None, :] - 2.0 * (m @ m.T)
-            extra = radius2(n) - base
-            ratio = d / (extra[:, None] + extra[None, :])
-            np.fill_diagonal(ratio, np.inf)
+
+        def ratios(i: int) -> np.ndarray:
+            """Squared distance from cluster i's mean to every mean, over the merge threshold."""
+            m = sums / counts[:, None]
+            d = ((m - m[i]) ** 2).sum(axis=1)
+            extra = radius2(counts) - base
+            out = d / (extra + extra[i])
+            out[i] = np.inf
+            return out
+
+        m = sums / counts[:, None]
+        sq = (m * m).sum(axis=1)
+        extra = radius2(counts) - base
+        ratio = (sq[:, None] + sq[None, :] - 2.0 * (m @ m.T)) / (extra[:, None] + extra[None, :])
+        np.fill_diagonal(ratio, np.inf)
+        while True:  # merge the closest pair until none is within the threshold
             i, j = np.unravel_index(int(ratio.argmin()), ratio.shape)
-            if ratio[i, j] > 1.0:
+            if not ratio[i, j] <= 1.0:
                 break
-            a, b = sorted((alive[i], alive[j]))
-            sums[a] = sums[a] + sums[b]
+            a, b = (i, j) if i < j else (j, i)
+            sums[a] += sums[b]
             counts[a] += counts[b]
+            sums[b] = 0.0
+            counts[b] = np.inf  # a dead cluster: its threshold is infinite, its ratios are set to inf
             target[fresh[b]] = fresh[a]
-            alive.remove(b)
+            ratio[b, :] = ratio[:, b] = np.inf
+            row = ratios(a)
+            row[~np.isfinite(counts)] = np.inf
+            ratio[a, :] = ratio[:, a] = row
         for f in fresh:  # follow merge chains
             t = target[f]
             while target[t] != t:
