@@ -12,10 +12,11 @@ TASK = HERE.parents[1]
 FLASHRL_COMMIT = '64a404b7ab6388ea147eb9b857ab1b80bae57a1a'
 DEFAULT_GPUS = ['A100-80GB', 'L40S', 'A10', 'RTX-PRO-6000']
 
+# git: tplt (train.py --log) runs `git describe`.
 # The official python image from AWS's public mirror: Modal's builder hits Docker Hub's anonymous
 # pull limit (2026-12-09, toomanyrequests on all four first probes).
 DOCKERFILE = f'''FROM public.ecr.aws/docker/library/python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential curl ca-certificates \\
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential curl ca-certificates git \\
  && rm -rf /var/lib/apt/lists/*
 # provenance-okay
 RUN curl -fsSL https://github.com/codingfisch/flashrl/archive/{FLASHRL_COMMIT}.tar.gz | tar xz -C /opt \\
