@@ -132,6 +132,9 @@
 "f_mesh__fld_distance_points_hxt": [
 "<log>"
 ],
+"f_mesh__qqs_with_field": [
+"out.msh"
+],
 "f_occ__api_import_and_transform_step": [
 "a.iges"
 ],

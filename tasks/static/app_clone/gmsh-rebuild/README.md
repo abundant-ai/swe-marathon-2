@@ -1080,3 +1080,29 @@ and the instruction as they were before it.
 | `task.toml` names the rating's check report | should | not changed: the rating records its source |
 
 `checks/`: 42 tests (new: whole numbers exact, the program-path mask, extra files).
+
+### 2026-12-09: v24 and v25 results; fixes for v26
+
+| Version | Oracle | Do-nothing | What the oracle lost |
+|---|---|---|---|
+| v24 (the port) | trial 135: raw 0.998, reward 0.977 (deterministic 1.0000; CUA 23 PASS, 1 PARTIAL; 112 min of sessions) | trial 137: 0 | `view_navigation` |
+| v25 (port + the QA fixes above) | trial 139: raw 0.991, reward 0.908 (deterministic 0.9998; CUA 23 PASS, 1 FAIL) | trial 143: 0 | `algo__3d_o3_boolean`, `post_line_plot` |
+
+Each loss was the grader's, and each is fixed for v26:
+
+- `view_navigation` (v24): the explorer's fast drags lost part of their movement, and not the same
+  part in the two programs (the reference did not act on the first drag, the submission panned 108
+  of 150 pixels); it then redid one side only. The stage provides `/cua/bin/drag`, one slow stepped
+  drag (press, ten steps, release, about 2 s), and the context asks for it for every drag. Three
+  repeats of that session on the reference: 9/9 PASS (`gmsh-cua-ref-part-ae48b00d` trials 15-17).
+- `post_line_plot` (v25): the criterion asked for a colormap list in the Color tab and for axes on a
+  '2D space' plot; the real Gmsh has neither (the colour map is chosen with a digit key over the
+  editor of the Map tab). The explorer could not do the step in two sessions. The criterion now
+  describes the real interface. Three repeats on the reference: 3/3 PASS (trials 20-22).
+- `algo__3d_o3_boolean` (v25): a coordinate that is zero printed as `-0` in one run and `0` in
+  another, and the first version of the whole-number rule compared the two as text. Whole numbers
+  are compared by value.
+- `f_mesh__qqs_with_field` (a deterministic-only oracle run, `gmsh-detcheck-023b79bf` trial 5:
+  0.9997; trials 0 and 6: 1.0000): the quasi-structured quad mesher with a size field gave a
+  different mesh on the third run of the same gold after gold A and B had agreed. Its `out.msh` is
+  on the exclusion list (`make_excluded.py` keeps it there).
