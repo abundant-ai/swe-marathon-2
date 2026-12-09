@@ -9,6 +9,30 @@ authors = [{name = "Qingyuan"}]
 [metadata]
 reward_type = "continuous"
 
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "trial-backed"
+rated_at = "2026-12-09T08:47:05Z"
+source_ref = "commit 1277bc126ecaf3f032bcf4ee1668a321ad9a59a9, task tree 4298277ba3a0cbe0de959a81402637bfb8ed5689"
+harbor_report = "experiment/review/check-result.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 4
+verifiability = 3
+realism = 4
+difficulty = 4
+initial_feasibility = 4
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "high"
+
 [agent]
 timeout_sec = 21600
 user = "candidate"

@@ -1785,20 +1785,51 @@ Executed:
   excluding `.git` now sits at the task root so packaging does not depend on
   a file under `experiment/`.
 
-Not done, and why:
+Harbor review and task rating, 2026-12-09. `harbor check` as a job could not
+run here. It starts a `python:3.13-slim` container and installs the review
+agent inside it; the first attempt found no Docker daemon (started by hand),
+the second was rate-limited by Docker Hub (image then pulled from
+`mirror.gcr.io`), and the third failed at `apt-get update` because containers
+in the authoring environment have no route to the network. The review itself
+was then run outside the container: Harbor's own `assemble_check_task` built
+the wrapper from `resources/task-implementation.toml` (SHA-256 `5fcba0cf…db70`)
+and its built-in prompt, the prompt was given to the same agent and default
+model on the host with read-only tools, and Harbor's `validate.py` accepted
+the result. The reviewed snapshot is the committed task directory at commit
+`1277bc12` (tree `4298277ba3a0`), without `experiment/`. The raw result is
+`experiment/review/check-result.json`, with the prompt beside it. This is not a
+`check_report.json` from a Harbor job, and it is one review by one model.
 
-- `harbor check` and the task-rating follow-up. Tried three times on
-  2026-12-09 with `resources/task-implementation.toml`. The check starts a
-  `python:3.13-slim` container, installs Node and Claude Code in it, and runs
-  a model review there. The first attempt found no Docker daemon (started by
-  hand afterwards), the second was rate-limited by Docker Hub (the image was
-  then pulled from `mirror.gcr.io`), and the third failed at `apt-get update`
-  because containers in the authoring environment have no route to the
-  network: the outbound proxy listens on the host's loopback address. The
-  review would also need a model API key inside the container, and the
-  environment has none. No rubric finding was produced, so `task.toml` has no
-  `[metadata.task_rating]` block, and none is invented. It has to be run from
-  a machine with Docker networking and a key.
+Findings: 15 criteria pass, 2 fail, 2 do not apply (no LLM judge, single
+turn).
+
+- `ultra_long_horizon` fails: the six-hour limit is the author's decision and
+  is far below the five-day workload target. Not changed.
+- `security_and_anti_cheat` fails: H2, H3 and H6 in the hackability
+  assessment are open and confirmed by fixtures. Closing them needs a new
+  task version; they stay recorded as known limits.
+- Acted on: a stray `MUJOCO_LOG.TXT` at the task root showed up in the
+  reviewed file tree and is removed.
+- The review's oracle note says "6 of 6" gradings while listing eight trials;
+  the count in this README (ten at 0.575, one at 0.583) is the right one.
+
+Task quality rating (stage: trial-backed; stored in `task.toml` under
+`[metadata.task_rating]`):
+
+| Dimension | Score | Confidence | Evidence | Rationale | Gaps |
+|---|---|---|---|---|---|
+| Novelty | 4 | medium | Comparison table under Task design dimensions; 2026 literature notes | Rule-enforced streaming learner, one configuration over two action types, three operating conditions; the nearest task (FrontierSWE `optimizer-design`) is supervised and unconstrained in state | Survey is not exhaustive; some sources read as listings only |
+| Verifiability | 3 | high | `tests/verifier/`, 28 fixtures, oracle graded to the same digits ten times, standard error reported | The outcome measure is concrete and repeatable, with floor and ceiling calibrated separately | Rules 2, 5 and 6 are only partly checked: fixtures `scaled_ring` and `ema_difference` pass as compliant, and selection by shape is undetected |
+| Realism | 4 | medium | `instruction.md` context, `solution/REPORT.md` | A research-engineering hand-off: learner, report with ablations and negative results, run records | Six hours is short for such an engagement; the operating conditions are synthetic |
+| Difficulty | 4 | medium | Seven Codex sessions at 0 to 0.17, six using the full time; one Claude Code session about 0.46; oracle 0.575 | Build from memory with no reference, one configuration for both action types, gains hard to tell from seed noise | Two agents only, and one Claude Code session |
+| Initial feasibility | 4 | high | Oracle 0.575 in ten gradings; about 110 screened variants in `solution/experiments/` | A documented path exists and its main uncertainties were measured | Continuous control stays near 0.24 and no tried route moves it |
+
+Difference from the review: it suggested 4 for verifiability and gave "high"
+confidence everywhere. Verifiability is recorded as 3 because the review's own
+gaps and its `security_and_anti_cheat` failure say three streaming rules
+cannot be verified mechanically, which does not meet the anchor for 4 (major
+requirements have credible assessment). Confidence is lowered to medium where
+the evidence is a partial survey, a design argument, or two agents.
 
 Final package, graded 2026-12-09 after the image fix. Two no-submission
 trials (116, 118) scored 0.0. Two oracle gradings (117, 119) both gave raw
@@ -1809,6 +1840,10 @@ reformatting did not move the score. Trials 118 and 119 are in the Oddish
 experiment `streaming-deep-rl-v12-final` (`a7195123`), which holds only the
 final package; 116 and 117 are in the earlier experiment `53fc5a0d`. Each
 oracle grading took about 55 minutes.
+
+After that grading, two files changed and nothing was re-uploaded: `task.toml`
+gained the `[metadata.task_rating]` block and `MUJOCO_LOG.TXT` was deleted.
+Neither is read by the runner or the verifier.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
