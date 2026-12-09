@@ -28,6 +28,9 @@ first two sets (EXTRA_VISIBLE, EXTRA_HIDDEN below). The first list and its seeds
 The arguments `quartet` and `quartet-pool` (v18 audit: no scored job selected a quartet with ROOT) generate a third list with the
 same checks: `C.I.=5 QUARTET ROOT=2` and `OPEN(1,1) C.I.=5 QUARTET ROOT=2` on the neutral radicals of no earlier set
 (QUARTET_HIDDEN below).
+The arguments `wide` and `wide-pool` (v25 audit: no scored job had an active space wider than six orbitals) generate a fourth
+list with the same checks: C.I.=(n,1) with seven to nine orbitals (49 to 224 configurations) on every neutral molecule, one seeded
+keyword set each (WIDE_HIDDEN below).
 """
 
 import json
@@ -46,7 +49,8 @@ import numpy as np
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
 EXTRA = len(sys.argv) > 2 and sys.argv[2].startswith("extra")
 QUART = len(sys.argv) > 2 and sys.argv[2].startswith("quartet")
-POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool", "quartet-pool")
+WIDE = len(sys.argv) > 2 and sys.argv[2].startswith("wide")
+POOL = len(sys.argv) > 2 and sys.argv[2] in ("pool", "extra-pool", "quartet-pool", "wide-pool")
 MOPAC = "/build/mopac"
 LISTED = 10  # states of the spectrum that are compared
 
@@ -663,6 +667,32 @@ def candidates_quartet():
     return out
 
 
+WIDE_EVEN = [
+    ("c71", "C.I.=(7,1)"),
+    ("c71r2", "C.I.=(7,1) SINGLET ROOT=2"),
+    ("c81", "C.I.=(8,1)"),
+    ("c81t2", "C.I.=(8,1) TRIPLET ROOT=2"),
+    ("c91r3", "C.I.=(9,1) SINGLET ROOT=3"),
+]
+WIDE_ODD = [
+    ("c71", "C.I.=(7,1)"),
+    ("c71d2", "C.I.=(7,1) DOUBLET ROOT=2"),
+    ("c81q", "C.I.=(8,1) QUARTET"),
+]
+
+
+def candidates_wide():
+    """Fourth candidate list: active spaces of seven to nine orbitals, one seeded keyword set per neutral molecule."""
+    out = []
+    for mol in sorted(MOLS):
+        rng = random.Random(9100 + sum(map(ord, mol)))
+        el = [r[0] for r in MOLS[mol]]
+        fams = WIDE_ODD if nelec(el, 0) % 2 else WIDE_EVEN
+        tag, kw = rng.choice(fams)
+        out.append((f"ci_{mol}_{tag}", mol, 0, tag, kw))
+    return out
+
+
 # ------------------------------------------------------------------ running the original program
 def fl(block):
     return [float(x.replace("D", "E")) for x in block.split()]
@@ -1043,9 +1073,23 @@ QUARTET_HIDDEN = {
 }
 
 
+# Chosen from the fourth list (`wide-pool`).
+WIDE_HIDDEN = {
+    "ci_acetonitrile_c81",
+    "ci_allyl_radical_c81q",
+    "ci_diazomethane_c71",
+    "ci_dimethyl_sulfide_c81t2",
+    "ci_propene_c71r2",
+    "ci_sulfur_monoxide_dioxide_c81",
+    "ci_vinyl_radical_c71d2",
+}
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    if QUART:
+    if WIDE:
+        cands, visible, hidden = candidates_wide(), set(), WIDE_HIDDEN
+    elif QUART:
         cands, visible, hidden = candidates_quartet(), set(), QUARTET_HIDDEN
     elif EXTRA:
         cands, visible, hidden = candidates_extra(), EXTRA_VISIBLE, EXTRA_HIDDEN

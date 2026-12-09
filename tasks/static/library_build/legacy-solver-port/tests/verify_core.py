@@ -27,6 +27,7 @@ The solver directory is copied alone into a clean temp dir; jobs run with a mini
 import argparse
 import errno
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -263,6 +264,11 @@ def tolerances(ref):
     raise ValueError(k)
 
 
+# file signatures that are not copied: ELF executables and shared libraries, static libraries, Python bytecode of this
+# interpreter (importlib.util.MAGIC_NUMBER) and zip archives (zipimport, wheels, eggs)
+SKIPPED_HEADERS = (b"\x7fELF", b"!<arch>", importlib.util.MAGIC_NUMBER, b"PK\x03\x04")
+
+
 def copy_artifact(src, dst):
     """Copy the candidate's solver folder as plain files and folders. Links, devices and other special entries are not
     copied (a link could point at a file the candidate must not read, and the copy is made with the verifier's privileges).
@@ -280,9 +286,11 @@ def copy_artifact(src, dst):
             if entry.is_dir(follow_symlinks=False):
                 todo.append((entry.path, target))
             elif entry.is_file(follow_symlinks=False):
+                if entry.name.endswith((".pyc", ".pyo")):
+                    continue  # compiled Python is not used: the port is delivered as Python source
                 with open(entry.path, "rb") as fh:
-                    if fh.read(7).startswith((b"\x7fELF", b"!<arch>")):
-                        continue  # prebuilt executables and libraries are not used: the port is source, C is built at run time
+                    if fh.read(7).startswith(SKIPPED_HEADERS):
+                        continue  # prebuilt executables, libraries, bytecode and zip archives are not used: the port is source, C is built at run time
                 shutil.copyfile(entry.path, target, follow_symlinks=False)
                 # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
                 executable = entry.stat(follow_symlinks=False).st_mode & 0o111

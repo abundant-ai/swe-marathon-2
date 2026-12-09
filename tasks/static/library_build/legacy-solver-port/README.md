@@ -33,8 +33,17 @@ The Opus trial on version 22 (trial 169) scored 0.6 when its solver was graded l
    failures were `BIRAD TRIPLET`, outside the brief), 13 more cells, Z-matrix soft-rotor optimizations (the reference
    solution misses some of them as well, so none is used), an odd-electron protein (out of the reference solution's scope).
    With these cases trial 169 would complete only areas 5, 9 and 10 (0.3).
+3. **Audit of version 25** (two should-fix findings, both fixed):
+   * F1: the solver folder filter dropped only ELF and `!<arch>` files. It now also drops `*.pyc`/`*.pyo` files and files
+     that begin with the bytecode signature of the verifier's Python (`importlib.util.MAGIC_NUMBER`) or the zip signature
+     (`tests/verify_core.py` `SKIPPED_HEADERS`); the brief says so and that the port is delivered as source;
+   * F2: no C.I. case had an active space wider than six orbitals. `make_step8.py wide` (fourth list, C.I.=(7,1) to (9,1))
+     adds 7 hidden cases (28 to 147 configurations; ground state, SINGLET ROOT=2, TRIPLET ROOT=2, DOUBLET ROOT=2, QUARTET).
+     Many molecules of the list are too small for seven orbitals (the original stops with "NUMBER OF M.O.s REQUESTED IN
+     C.I. IS GREATER THAN THE NUMBER OF ORBITALS"), so they are not candidates. The reference solution and trial 169 pass
+     all 19 candidates that pass the checks.
 
-Hidden cases: 54, 38, 7, 95, 57, 58, 58, 50, 10 and 61 (488); examples: one per area (10).
+Hidden cases: 54, 38, 7, 95, 57, 58, 58, 57, 10 and 61 (495); examples: one per area (10).
 
 ## Update 2026-12-09: version 24
 
