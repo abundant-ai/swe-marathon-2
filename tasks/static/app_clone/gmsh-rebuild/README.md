@@ -1049,4 +1049,8 @@ The three wrong verdicts of the full runs and their fixes:
   explorer did not scroll to its end. The steps ask for the list's top and its end; the context
   asks the same of every scrolling list.
 
+Time: the 17 sessions took 119 minutes on the reference (about 100 under the old stage), before
+any rerun, so the stage's limit goes from 2.5 to 3.5 h (`CUA_TIMEOUT`) and the verifier's from 11 to
+12 h (`task.toml`): 2 + 5.5 + 3.5 h of stage limits inside it.
+
 Not yet done on this runtime: a submission that shows text addressed to the grader.
