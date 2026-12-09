@@ -413,3 +413,18 @@ Two earlier attempts on the same experiment failed in the first minutes and foun
 Notes on the misses. Every run except three maze runs ended with the oracle's 256 saved policies (the verifier keeps at most 256), not at the 180 s limit: the oracle's periodic saves spend the budget in the first two to four training runs, so a slow seed has no policies left to show a late success. A candidate that saves more sparingly can do better than FlashRL here. Two workshop seeds collapsed to never using a tool (best 0.0). The catch misses reached 0.49 and 0.53. Maze is the noisiest: three seeds were still at 0.71 to 0.85 at 180 s, and its median lies between 13.2 and 57.1 s; with eight seeds it is still set as the median, as the design specifies.
 
 `t_ref` is written into `REFERENCE` in `scripts/prepare.py`: maze 35.2, recall 10.3, swingup 12.8, catch 15.9, workshop 14.3, forager 11.8 s. Time limits (16 × `t_ref`) are 165 to 563 s. The oracle at its own median scores q = 0.8.
+
+**Full oracle trial of the real task** (`swe-m2-airesearch-rl-speedrun-52eb70a3-0`, [7689038a](https://www.oddish.app/experiments/7689038a), linked to collection [6d33bbbd](https://www.oddish.app/experiments/6d33bbbd)): reward **0.632** (K = 1, S = 0.632), verifier about 30 minutes, no evaluation error. Scoring seeds 7101 to 7603, three per environment:
+
+| Environment | Times (s) | Mean q |
+| --- | --- | --- |
+| maze | miss, 10.5, miss | 0.33 |
+| recall | 10.5, 13.2, 11.0 | 0.77 |
+| swingup | 12.0, 11.8, 12.0 | 0.82 |
+| catch | 14.0, miss, 14.1 | 0.56 |
+| workshop | 18.6, 18.6, 11.8 | 0.77 |
+| forager | 17.5, 7.3, miss | 0.54 |
+
+All four misses are the oracle running out of its 256 saved policies before the time limit (maze after 206 s with a best of 0.46 and 0.81; catch after 39 s at 0.54; forager after 47 s at 117), as in the calibration. The oracle therefore scores 0.63 rather than about 0.8: a trainer as fast as FlashRL that spends its policy budget more carefully would score higher. The extra Oddish trial (Claude Code on `relace/glm-5.3-flash`) appeared again on this task's first submission and was cancelled.
+
+**Checks.** `harbor lint` passes on the built bundle. `harbor check` (a model-based review) needs model credentials this session lacks; it and the task rating remain open.
