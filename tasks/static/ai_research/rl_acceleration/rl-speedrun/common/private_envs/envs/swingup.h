@@ -69,7 +69,8 @@ env_step(EnvConfig *config, EnvRam *ram, f32 *act, f32 *rand, f32 *reward, i8 *d
     i32 off = fabsf(x) > config->track;
     i32 up = !off && o->cos_th > config->upright_cos;
     if (ram->step > config->max_steps - config->hold) ram->n_up += up;
-    reward[0] = off ? -1.f : .1f * (o->cos_th - .1f * x * x / (config->track * config->track) - .01f * u * u);
+    // non-negative while on the track, so leaving it (which ends the episode) never pays
+    reward[0] = off ? 0.f : .1f * (.5f * (1.f + o->cos_th) * (1.f - .2f * x * x / (config->track * config->track)) - .01f * u * u + .01f);
     done[0] = off || ram->step >= config->max_steps;
     metrics[0] = done[0] ? (f32)ram->n_up / config->hold : NAN;  // upright share
     if (done[0]) env_reset(config, ram, rand);

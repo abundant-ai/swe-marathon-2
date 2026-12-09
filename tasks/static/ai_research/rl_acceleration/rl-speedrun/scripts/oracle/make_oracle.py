@@ -18,6 +18,16 @@ TASK = HERE.parents[1]
 TRAINER = TASK / 'solution' / 'trainer'
 PIN = '64a404b7ab6388ea147eb9b857ab1b80bae57a1a'
 NET_DEFAULTS = {'net': 'mlp', 'n_hidden': 64, 'n_layers': 1, 'n_agents': 4096, 'embed': None}  # train.py
+# Private environments: the fastest configuration of the sweeps (scripts/sweep, README development log),
+# applied over train.py's defaults like FlashRL's own CONFIGS entries.
+MLP = {'net': 'mlp', 'n_hidden': 128, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 128, 'cooldown': .2}
+PRIVATE = {
+    'maze': MLP | {'gamma': .99, 'lr': .005, 'entropy_coef': .03, 'n_epochs': 5000},
+    'recall': {'net': 'mingru', 'n_hidden': 64, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 64, 'gamma': .9,
+               'cooldown': .2, 'n_epochs': 3000, 'optim': 'muon'},
+    'catch': MLP | {'embed': {'patch_size': 4, 'embed_dim': 8}, 'gamma': .95, 'n_epochs': 1000},
+    'forager': MLP | {'gamma': .995, 'n_steps': 256, 'n_epochs': 500, 'entropy_coef': .02},
+}
 
 
 def main(flashrl_dir):
@@ -43,6 +53,7 @@ def main(flashrl_dir):
         merged = HPARAMS | NET_DEFAULTS | cfg
         name = f"{Env(n_agents=64, device='cpu', **Env.CONFIGS[config].get('env_kwargs', {})).name}-{config}"
         configs[name] = merged
+    configs |= {name: HPARAMS | NET_DEFAULTS | cfg for name, cfg in PRIVATE.items()}
     configs['_default'] = HPARAMS | NET_DEFAULTS  # train.py's untuned defaults, for any other env
     (TRAINER / 'configs.json').write_text(json.dumps(configs, indent=1) + '\n')
     print(f'vendored FlashRL {PIN[:8]}; {len(configs)} configs')

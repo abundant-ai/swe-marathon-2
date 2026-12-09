@@ -1,9 +1,9 @@
 // Two action heads: where to move, and which tool to use. N_ITEMS items lie on a grid, each of one of
 // N_KINDS kinds. An item is finished in two stages; each (kind, stage) needs one tool, fixed for a run by
 // the recipe (EnvConfig) and never shown. The right tool advances the item (+0.5, +1 when finished); a
-// wrong tool spoils it (-1); a tool used on an empty cell costs a little. Items expire after `ttl` steps.
-// A finished, spoiled or expired item is replaced at a random cell. An episode ends after `n_items` items
-// are finished, spoiled or expired, or after `max_steps` steps.
+// wrong tool sends it back to its first stage (-0.2); a tool used on an empty cell costs a little. Items
+// expire after `ttl` steps. A finished or expired item is replaced at a random cell. An episode ends after
+// `n_items` items are finished or expired, or after `max_steps` steps.
 // metric: finished items / n_items.
 #include "../core.h"
 
@@ -72,9 +72,9 @@ env_step(EnvConfig *config, EnvRam *ram, f32 *act, f32 *rand, f32 *reward, i8 *d
                 it->stage++;
                 reward[0] = it->stage == 2 ? 1.f : .5f;
                 if (it->stage == 2) { ram->right++; gone[hit] = 1; }
-            } else {
-                reward[0] = -1.f;
-                gone[hit] = 1;
+            } else {  // a wrong tool undoes the item's progress
+                reward[0] = -.2f;
+                it->stage = 0;
             }
         }
     }

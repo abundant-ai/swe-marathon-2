@@ -76,6 +76,27 @@ PLANS = {
         + variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2}, [
             ('e500', {'n_epochs': 500}), ('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})], **CURVE)
     ),
+    # r3: swingup and workshop after their reward fixes; seeds 2 and 3 of round 2's best configurations
+    'r3': (
+        variants('swingup', MLP | {'n_hidden': 64, 'gamma': .99, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-ns256-g995', {'n_epochs': 1000, 'n_steps': 256, 'gamma': .995}),
+            ('e1000-h128', {'n_epochs': 1000, 'n_hidden': 128})], **CURVE)
+        + variants('workshop', MLP | {'gamma': .97, 'cooldown': .2}, [
+            ('e1000', {'n_epochs': 1000}), ('e3000', {'n_epochs': 3000}),
+            ('e1000-ent03', {'n_epochs': 1000, 'entropy_coef': .03}), ('e1000-g99', {'n_epochs': 1000, 'gamma': .99})],
+            **CURVE)
+        + [e | {'seeds': [2, 3]} for e in
+           variants('maze', MLP | {'gamma': .99, 'lr': .005, 'cooldown': .2, 'entropy_coef': .03},
+                    [('e5000', {'n_epochs': 5000})], **CURVE)
+           + variants('recall', {'net': 'mingru', 'n_hidden': 64, 'n_layers': 2, 'n_agents': 4096, 'n_steps': 64,
+                                 'gamma': .9, 'cooldown': .2, 'n_epochs': 3000, 'optim': 'muon'},
+                      [('h64-l2-muon', {})], **CURVE)
+           + variants('catch', MLP | {'embed': {'patch_size': 4, 'embed_dim': 8}, 'gamma': .95, 'cooldown': .2},
+                      [('e1000-g95', {'n_epochs': 1000})], **CURVE)
+           + variants('forager', MLP | {'gamma': .995, 'n_steps': 256, 'cooldown': .2},
+                      [('e500-ent02', {'n_epochs': 500, 'entropy_coef': .02})], **CURVE)]
+    ),
 }
 
 SOLVE = '''#!/usr/bin/env bash
