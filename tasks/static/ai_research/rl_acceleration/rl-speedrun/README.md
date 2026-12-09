@@ -318,3 +318,31 @@ What it shows. FlashRL's claims hold on the L40S, within seed noise, for 12 of 1
 **Oracle sweep** ([`scripts/sweep`](scripts/sweep)), round 1 submitted as `rl-speedrun-sweep-r1-l40s-faf6015c` ([0deafa99](https://www.oddish.app/experiments/0deafa99)): three FlashRL configurations per private environment, one seed each, a 300 s cap, every kept policy evaluated greedily. Its purpose is to find configurations, and if needed environment difficulty, that put FlashRL's time to target between 25 and 60 s.
 
 **Next.** Read the calibration and sweep results; adjust environment difficulty and oracle configurations; then measure `t_ref` over 8 seeds per private environment and build the verifier.
+
+### 2026-12-09, sweep round 1; harder private environments; verifier
+
+**Verifier, `task.toml`, `prepare.py`** (commit `d77f55d0`). See *Verification design*. `prepare.py --calibration CAP_S` builds a copy of the task (`dist/<task>-tref`) whose private runs use the eight calibration seeds with each run capped at `CAP_S`; run with the oracle, each environment's median time to target is its `t_ref`.
+
+**Oracle GPU build fix.** Sweep r1's first trial failed on every private environment: FlashRL's split GPU build copies every header by its path relative to `/`, and the oracle's staged header included `core.h` by absolute path, so nvcc saw two `core.h` copies ("METRIC_REWARD_COL conflicts with a previous declaration"). The oracle now runs FlashRL from a temporary copy and stages the header in that copy's `env/` folder, where `#include "../core.h"` resolves as for FlashRL's own envs. The calibration trial `a58f23ac` ran the old oracle, so it was cancelled and resubmitted as [6ff340e0](https://www.oddish.app/experiments/6ff340e0).
+
+**Sweep r1 results** (`rl-speedrun-sweep-r1-l40s-faf6015c-3`, 33 min, seed 1, time from launch to the first greedy policy on target):
+
+| Env | Best of 3 configs | What it showed |
+| --- | --- | --- |
+| maze (13, 15) | 9.1 s | 3 to 12 s of training; greedy score swings between saves |
+| recall | not reached (0.25 vs 0.9) | MinGRU 32 and 64, muon: stuck at two of three symbols |
+| swingup (pendulum) | 5.6 s | solved within 0.2 s of the first save |
+| catch | 12.7 s | about 1 s of training after an 11 s pixel build |
+| workshop | 9.7 s | about 0.4 s of training |
+| forager | 32 s | 26 s of training; in range |
+
+Four of six were build-bound: at FlashRL's throughput (10⁸ to 10⁹ steps/s on small observations) classic-control-sized problems take well under a second. A `t_ref` set by FlashRL's build time would score compilers, not training.
+
+**Changes (round 2).**
+- `maze`: 21 to 25 cells a side (walls as `u32` rows), loop rate 0.05.
+- `swingup`: now a cart-pole swing-up on a ±2 m track with a force too weak to lift the pole directly; leaving the track ends the episode; pole length and mass jitter ±10% per episode, unobserved; target: upright (cos > 0.9) share of the last 200 of 500 steps. A NumPy model of the dynamics and the scripted policy (energy pumping, then PD balance) found the force range where the scripted policy succeeds; it scores 1.0 at force 8 on the CPU check, random play 0.
+- `catch`: up to 5 objects at once, a 2-wide paddle, a drop every 2 or 3 steps, 40 drops. Random play −0.007; a greedy scripted policy 0.55 to 0.62.
+- `workshop`: 3 items of 4 kinds, finished in two stages, each (kind, stage) needing one of 4 tools from a recipe fixed per run and never shown; items expire after 2 × size + 2 to 6 steps; grid 8 or 9. Random play 0.004; a scripted policy that knows the recipe 0.77.
+- `recall` and `forager` unchanged; recall gets a wider oracle sweep.
+
+Targets are no longer fixed in advance: round 2 ([afc1508a](https://www.oddish.app/experiments/afc1508a)) runs 4 configurations per environment (2 for forager) for 240 s with an unreachable training threshold, so the oracle never stops early and every saved policy is evaluated. Each threshold will be set from those curves, below the oracle's plateau and well above random and early play.
