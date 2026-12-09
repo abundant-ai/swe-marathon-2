@@ -2981,3 +2981,27 @@ task version 19 with these trials:
 | 148, 152 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
 
 DeepSeek v4.1 Flash (143, version 18) had been running for 2 h 17 min at submission and continues.
+
+### 2026-12-09 — DeepSeek trial 143: 135 minutes of work, then the verifier image failed to build
+
+DeepSeek v4.1 Flash (143, version 18) worked for 134.8 minutes and 525 steps, then ended on its
+own, saying every requirement was met. Its submission is RLSTD: off-policy LSTD(λ) with Retrace
+traces, solved exactly on the active features up to 2,000 dimensions and by a projected GQ(λ)
+gradient above that. It also wrote a paper and six Lean claims.
+
+The trial then failed while building the verifier image, so it has no reward. The failure was my
+fault. `lake update` lost the network once, as on earlier hosts, and the retry loop added for
+version 18 then failed on every later attempt: each retry began with `elan toolchain install`,
+which exits with an error when the toolchain is already installed. So the loop retried nothing.
+
+Fix (both Dockerfiles): the install counts as done when `elan toolchain list` already shows the
+toolchain, so a retry goes on to `lake update`. A shell simulation with stub commands confirms it
+under `dash`: the first `lake update` fails, the second attempt succeeds. The local checks pass.
+This changes the task's image files, so it needs a new task version; the version 19 trials (149
+to 151) were submitted before the fix and use the old loop.
+
+DeepSeek's submission is being graded locally without judges.
+
+| Trial | Result | Reward | Agent | Checking | Total |
+| --- | --- | --- | --- | --- | --- |
+| 143 (DeepSeek, v18) | verifier image build failed | — | 134.8 min | 7.1 min (build) | 148.5 min |

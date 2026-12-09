@@ -22,8 +22,9 @@ RUN curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors -o /tmp/elan.tar.gz
     && /tmp/elan-init -y --no-modify-path --default-toolchain none && rm /tmp/elan-init \
     && git config --system --add safe.directory '*'
 COPY formal/ /opt/formal/
-RUN cd /opt/formal && for i in 1 2 3 4 5 6; do \
-        elan toolchain install "$(cat lean-toolchain)" && elan default "$(cat lean-toolchain)" && lake update && lake exe cache get && break; \
+RUN cd /opt/formal && T="$(cat lean-toolchain)" && for i in 1 2 3 4 5 6; do \
+        { elan toolchain install "$T" || elan toolchain list | grep -qF "$T"; } \
+        && elan default "$T" && lake update && lake exe cache get && break; \
         [ "$i" = 6 ] && exit 1; rm -rf .lake/packages; sleep $((20 * i)); done \
     && lake build Spec \
     && chown -R root:root /opt/elan /opt/formal && chmod -R a+rX,go-w /opt/elan /opt/formal
