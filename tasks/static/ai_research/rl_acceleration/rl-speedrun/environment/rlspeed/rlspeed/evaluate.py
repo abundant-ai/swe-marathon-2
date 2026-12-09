@@ -3,7 +3,8 @@
 A policy is evaluated on a fresh batch of env.json's eval.n_agents agents, reset from a fixed seed,
 for eval.n_steps steps of greedy play. Its score is the mean of every value the target metric
 emits in that window (the env sets a metric at episode ends or at events; unset values are NaN
-and are skipped). The policy is on target when the score is >= target.threshold.
+and are skipped). The policy is on target when the score is >= target.threshold and the metric emitted
+at least eval.min_values values (default MIN_VALUES), so that a score is never one or two episodes.
 
     python -m rlspeed.evaluate RUN_DIR                    # policies kept by rlspeed.run, in order,
                                                           # stopping at the first on target
@@ -22,6 +23,7 @@ from .env import Env, load_env_json
 from .nets import load_policy
 
 EVAL_SEED = 12345
+MIN_VALUES = 256
 
 
 @torch.no_grad()
@@ -79,7 +81,8 @@ def score_policy(env_dir, net_json, policy_pt, device=None, seed=EVAL_SEED, n_ag
             rnn_h = rnn_h * (1 - done.float()).view(-1, 1, 1)
     n = int(count)
     score = float(total) / n if n else math.nan
-    return {'score': score, 'n_values': n, 'on_target': n > 0 and score >= info['target']['threshold'],
+    min_values = info['eval'].get('min_values', MIN_VALUES)
+    return {'score': score, 'n_values': n, 'on_target': n >= min_values and score >= info['target']['threshold'],
             'threshold': info['target']['threshold'], 'metric': metric, 'n_agents': n_agents,
             'n_steps': n_steps, 'eval_s': round(time.perf_counter() - t0, 3)}
 

@@ -160,13 +160,16 @@ def main(env_dir, out_dir):
     def log(msg):
         print(f'[oracle {time.monotonic() - t0:8.3f}s] {msg}', flush=True)
 
+    # Greedy play can lag the sampled training metric (snake-32x32: the metric reaches 25, greedy stays
+    # near 20), so reaching the target in training does not end the trainer: it starts the next seed
+    # until MAX_POLICIES are saved (or the time limit stops it). Time to target is the first greedy hit.
     seed = int(os.environ.get('ORACLE_SEED', '1'))
     while saver.n < MAX_POLICIES:
         log(f'run seed {seed}: {cfg}')
         if train_run(Env, cfg, seed, saver, threshold, metric, log):
-            log('training metric reached the target; done')
-            return
+            log('training metric reached the target')
         seed += 1
+    log(f'{MAX_POLICIES} policies saved; done')
 
 
 if __name__ == '__main__':

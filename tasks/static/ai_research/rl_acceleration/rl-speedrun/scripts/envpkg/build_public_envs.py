@@ -9,6 +9,7 @@ holds no training hyperparameters. core.h and common.h are copied next to the en
 Usage: python build_public_envs.py FLASHRL_DIR   (run with a Python that has torch; CPU is enough)
 """
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -25,11 +26,24 @@ PUBLIC = [
     ('SelfplayPong', 'state', 1024), ('SelfplayPong', 'pixels', 1024),
     ('Cartpole', 'state', 600), ('Cartpole', 'pixels', 600),
     ('Snake', '8x8', 2048), ('Snake', '32x32', 2048),
-    ('AtariPong', 'pixels', 4096), ('AtariPong', 'ram', 4096),
+    ('AtariPong', 'pixels', 16384), ('AtariPong', 'ram', 16384),  # a won game is about 4,000 steps
     ('AtariBreakout', 'pixels', 8192), ('AtariBreakout', 'ram', 8192),
     ('G2048', 'state', 4096),
 ]
 EVAL_AGENTS = 1024
+# time_limit_s: 16 x the oracle's median cold time to target over 8 seeds on the L40S (calibration,
+# README development log), rounded up to 10 s, at least 60 s. snake-32x32 (oracle 0/8 greedy) uses
+# the replication's 15.1 s; g2048 (1/8) its one success, 67.5 s.
+ORACLE_MEDIAN_S = {
+    'cookie-state': 5.22, 'cookie-hide': 5.64, 'cookie-pixels': 6.34, 'selfplay_pong-state': 5.13,
+    'selfplay_pong-pixels': 5.93, 'cartpole-state': 5.15, 'cartpole-pixels': 10.53, 'snake-8x8': 6.09,
+    'snake-32x32': 15.1, 'atari_pong-pixels': 13.48, 'atari_pong-ram': 5.52, 'atari_breakout-pixels': 15.76,
+    'atari_breakout-ram': 7.67, 'g2048-state': 67.53,
+}
+
+
+def time_limit(name):
+    return max(60, 10 * math.ceil(16 * ORACLE_MEDIAN_S[name] / 10))
 
 
 def capture(flashrl, Env, config):
@@ -85,7 +99,7 @@ def main(flashrl_dir):
             'fps': env.FPS,
             'target': {'metric': Env.TARGET.get('metric', 'return'), 'threshold': threshold},
             'eval': {'n_agents': EVAL_AGENTS, 'n_steps': eval_steps},
-            'time_limit_s': None,
+            'time_limit_s': time_limit(name),
         }
         (out / 'env.json').write_text(json.dumps(doc, indent=2) + '\n')
         print(name, doc['target'], f'obs {env.n_obs}', f'acts {env.disc_acts}/{env.n_cont_acts}')

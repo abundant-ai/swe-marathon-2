@@ -346,3 +346,23 @@ Four of six were build-bound: at FlashRL's throughput (10⁸ to 10⁹ steps/s on
 - `recall` and `forager` unchanged; recall gets a wider oracle sweep.
 
 Targets are no longer fixed in advance: round 2 ([afc1508a](https://www.oddish.app/experiments/afc1508a)) runs 4 configurations per environment (2 for forager) for 240 s with an unreachable training threshold, so the oracle never stops early and every saved policy is evaluated. Each threshold will be set from those curves, below the oracle's plateau and well above random and early play.
+
+**Calibration on the L40S** (`rl-speedrun-calibrate-l40s-6a8bbb7b-3`, [6ff340e0](https://www.oddish.app/experiments/6ff340e0), 2 h 55 min). GPU parity: rlspeed's CUDA build matches FlashRL's on all 14 public configurations (300 steps, 1,024 agents, same actions and random numbers). The oracle, launched cold through `rlspeed.run` and scored greedily by `rlspeed.evaluate`, 8 seeds each:
+
+| Configuration | Reached | Median time to target, s (range) |
+| --- | --- | --- |
+| cookie-state, cookie-hide, cookie-pixels | 8/8 each | 5.2, 5.6, 6.3 (each within ±0.1) |
+| selfplay_pong-state, -pixels | 8/8 each | 5.1, 5.9 |
+| cartpole-state, -pixels | 8/8 each | 5.1, 10.5 |
+| snake-8x8 | 8/8 | 6.1 |
+| snake-32x32 | 0/8 | none: the training metric reached 25 at about 19 s and the oracle stopped; greedy play stayed near 20 |
+| atari_pong-ram, -pixels | 8/8 each | 5.5, 13.5 |
+| atari_breakout-ram, -pixels | 8/8 each | 7.7, 15.8 (14.8 to 20.6) |
+| g2048-state | 1/8 | 67.5; greedy win rate 0.67 to 0.69 against 0.70 |
+
+Every time is build-dominated except 2048: the first policy arrives 5 to 14 s after launch and is usually already on target. Evaluation noise (one policy, 5 evaluation seeds) is small everywhere except Atari Pong, where 4,096 evaluation steps finished only 0 to 11 episodes across 1,024 agents, so a score was one episode or NaN.
+
+Changes from it:
+- Atari Pong's evaluation runs 16,384 steps (a won game is about 4,000), and a policy is on target only if the metric emitted at least 256 values (`rlspeed.evaluate.MIN_VALUES`, overridable per environment as `eval.min_values`).
+- The oracle no longer exits when its training metric first reaches the target; it starts the next seed until it has saved 256 policies. Greedy play lags the training metric on snake-32x32.
+- Public `time_limit_s` = 16 × the median above, rounded up to 10 s, at least 60 s (snake-32x32 from the replication's 15.1 s; 2048 from its one success): 90 to 260 s, and 1,090 s for 2048.
