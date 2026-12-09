@@ -1802,6 +1802,17 @@ Not done, and why:
   and the final package differ from package 10 in the verifier's matcher
   (covered by the fixtures), the oracle's records, and formatting.
 
+Image builds, diagnosed and fixed the same day. Three probe packages, each
+with one step of the agent Dockerfile removed (system packages, the
+dependency install, the `uv` stage), all failed within a minute, so none of
+those steps was the cause. A fourth probe that pulled the base image from the
+public ECR mirror of the official images built both images and its
+no-submission trial scored 0. Pulls of `python:3.12-slim` from Docker Hub
+were what failed on the platform. Both Dockerfiles now start
+`FROM public.ecr.aws/docker/library/python:3.12-slim`; the mirror serves the
+same image (index digest `sha256:5b5fe805…c15016` on both registries on
+2026-12-09), so nothing inside the images changes.
+
 Known limits carried into the frozen version, all dispositioned earlier:
 `check` measures clean shapes only; the stored-experience and parameter-copy
 detectors can be evaded by a determined candidate; one configuration per
