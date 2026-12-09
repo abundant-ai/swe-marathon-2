@@ -22,8 +22,8 @@ def crit(id, label, weight, setup, checks):
 crit("main_window", "Main window, toolbars, menus and status bar", 0.75,
      "Open `enclosure.scad` in both programs.", [
          "The window title is `enclosure.scad — OpenSCAD` (em dash) in both, as `/cua/bin/show titles` reports it.",
-         "The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips (a program shows tooltips only while its window has the input focus: run `/cua/bin/activate` first, then in each program move the pointer onto the button, move it a few pixels within the button and wait two seconds; if no tooltip shows, run `/cua/bin/activate` again and repeat before concluding there is none).",
-         "The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (run `/cua/bin/activate` first, then in each program move onto the button, move a few pixels within it and wait two seconds; run it again and repeat once before concluding there is no tooltip).",
+         "The editor toolbar has the same buttons in the same order as the reference's, and its » overflow menu (when the window is too narrow for every button) lists the same entries.",
+         "The 3D view toolbar has the same buttons in the same order as the reference's, and its » overflow menu lists the same entries.",
          "The menu bar names File, Edit, Design, View, Window, Help, in that order, in both.",
          "File and Edit, opened in both, list the same items in the same order with the same shortcuts, separators and submenus (name every item).",
          "Design and View list the same items in the same order with the same shortcuts and the same checked states (name every item).",

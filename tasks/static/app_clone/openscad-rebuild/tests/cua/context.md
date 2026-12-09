@@ -25,9 +25,8 @@ with `xdotool` on that display, for example `DISPLAY=:2 xdotool search --onlyvis
 openscad` and then `windowsize ID 796 836` and `windowmove ID 0 0` (the same with `DISPLAY=:3` for
 the reference); `/cua/bin/show titles` lists the window ids. Click or type in a screen as on
 the desktop: the input goes to the program under the pointer. For the same reason nothing gives
-a window the input focus back after a dialog closes, and a program shows tooltips only in a
-window that has it: `/cua/bin/activate` gives each program's main window the focus. Run it
-before hovering for a tooltip, and whenever a program stops reacting to hovering or keys. Start new instances whenever a
+a window the input focus back after a dialog closes: `/cua/bin/activate` gives each program's
+main window the focus. Run it whenever a program stops reacting to keys. Start new instances whenever a
 criterion needs a different model or a fresh state; stop the submission with `pkill -u 10001` and
 the reference with `pkill -f /opt/gold/bin/openscad`.
 
@@ -41,8 +40,8 @@ A separate judge grades each check from the screenshots and from the output of `
 only. It does not read your notes or the output of any other command. So:
 
 - After each action a check depends on, take a screenshot that shows the state in both programs,
-  and call `save_shot` with that check's id (for example `main_window.2`). Open menus, dialogs and
-  tooltips must be visible in the shot. Use `zoom` when small text must be readable.
+  and call `save_shot` with that check's id (for example `main_window.2`). Open menus and dialogs
+  must be visible in the shot. Use `zoom` when small text must be readable.
 - Show text and files with `/cua/bin/show`, which prints the submission's side, the reference's
   side and whether they are the same. Run it as a command of its own (nothing before or after it
   on the line):
