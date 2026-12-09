@@ -70,8 +70,9 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
     for rel in (PROGRAM, LIBRARY):
         if ok and (app / rel).is_symlink() and not real_file(app, app / rel, False):
             ok, why = False, f"{rel} links outside {app} or to nothing"
-    if ok and not (prog or lib):
-        ok, why = False, f"neither {PROGRAM} nor {LIBRARY} was built"
+    if ok and not (prog and lib):
+        missing = " and ".join(r for r, b in ((PROGRAM, prog), (LIBRARY, lib)) if not b)
+        ok, why = False, f"compile.sh did not build {missing}"
     if ok:
         bad = scan_built_tree(app) or check_binaries(app, elf_files(app))
         if bad:

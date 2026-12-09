@@ -96,12 +96,12 @@ Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`.
 your build needs it), as an unprivileged user, without network access and within two hours, it
 builds the program `/app/rebuild/bin/gmsh` and the API library
 `/app/rebuild/lib/libgmsh.so.4.15`, which exports the functions of `gmshc.h`. Python scripts
-reach your library through the stock `/app/api/gmsh.py`, which the grader supplies (see below),
-so you need not ship that file. If `compile.sh` does not build them from your source, the work
-does not count. Compiled files you leave in `/app/rebuild` (executables, shared or static
-libraries, object files) and the whole `/app/rebuild/bin` folder are deleted before `compile.sh`
-runs. `compile.sh` is run with `bash`; file permissions such as the execute bit may not survive
-the copy, so do not rely on them.
+reach your library through the stock `/app/api/gmsh.py`, which is provided at run time (see
+below), so you need not ship that file. `compile.sh` must build both from your source: compiled
+files you leave in `/app/rebuild` (executables, shared or static libraries, object files) and the
+whole `/app/rebuild/bin` folder are deleted before it runs. `compile.sh` is run with `bash`; file
+permissions such as the execute bit may not survive the copy, so do not rely on them. Keep every
+file in `/app/rebuild` under 1 GiB, including what the build leaves there.
 
 Your program and library will run where Gmsh is not installed, with one thread
 (`OMP_NUM_THREADS=1`), as a user that cannot write to `/app/rebuild`, with `HOME` and `TMPDIR`
@@ -117,8 +117,7 @@ You choose the languages, structure and names.
 
 ## Working practice
 
-Only the behaviour of your program and library is assessed; the following is advice for a code
-base this size. Keep the parts separate, with clear interfaces: the `.geo` parser and
+The following is advice for a code base this size. Keep the parts separate, with clear interfaces: the `.geo` parser and
 interpreter, the geometry kernels, each mesher, the optimisers, the file readers and writers,
 post-processing and plugins, the API layer, the renderer and the GUI. Keep
 `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which commands, options,

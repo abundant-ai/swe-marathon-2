@@ -26,9 +26,9 @@ def test_gui_rubric(context: VerificationContext) -> CheckResult:
         for v in json.load(open(ux / "reward-details.json"))["verdicts"]:
             verdicts[v["criterion_id"]] = v["status"].upper()
             print(f"[cua] {v['criterion_id']}: {v['status'].upper()} ({v['failure_source']}) - {v['reason']}", flush=True)
-    except (OSError, ValueError, KeyError):
-        pass
-    reward = json.load(open(ux / "reward.json"))
+        reward = json.load(open(ux / "reward.json"))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise EvaluationError(f"CUA stage left no readable result: {e}")
     score = float(reward["reward"])
     if not 0.0 <= score <= 1.0:
         raise EvaluationError(f"CUA reward out of range: {score}")

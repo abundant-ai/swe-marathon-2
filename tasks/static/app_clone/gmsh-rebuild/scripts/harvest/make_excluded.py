@@ -21,6 +21,14 @@ KNOWN = ["api__examples__api__" + n for n in ("multi_process.py", "multi_thread.
 d = json.load(open(sys.argv[1]))
 cases = sorted({c for c, e in d.items() if e["rc"] in CRASH or e["status"] == "rc-differs"} | set(KNOWN))
 comps = {c: sorted(e["bad"]) for c, e in sorted(d.items()) if c not in cases and e["bad"]}
+# Outputs the two recordings agreed on but a later live run did not: the quasi-structured quad mesher
+# with a size field gave a different mesh on the third run of the same gold (2026-12-09, a
+# deterministic-only oracle run), where gold A and B had agreed.
+LIVE = {"f_mesh__qqs_with_field": ["out.msh"]}
+for c, names in LIVE.items():
+    if c not in cases:
+        comps[c] = sorted(set(comps.get(c, [])) | set(names))
+comps = dict(sorted(comps.items()))
 Path(sys.argv[2]).write_text(json.dumps({"cases": cases, "components": comps},
                                         indent=0) + "\n")
 print(f"{len(cases)} cases, {sum(map(len, comps.values()))} components in {len(comps)} cases excluded")
