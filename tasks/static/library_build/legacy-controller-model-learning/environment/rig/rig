@@ -1,0 +1,125 @@
+#!/usr/local/bin/python3 -I
+"""rig: drive the SH-40 on the service rig.
+
+  rig send LINE    send one line; print the controller's response block
+  rig run FILE     send every line of FILE in order; print each line and its block
+                   in the session-log format ("> line", "< frame"); stops at the first
+                   line the rig refuses for lack of rig time
+  rig shell        like run, reading lines from standard input
+  rig reset        power-cycle the unit (a homing cycle)
+  rig status       homing cycles and rig-seconds used and left (free)
+
+Exit status: 0 done, 2 usage, 3 rig time used up, 4 rig not reachable, 5 line refused.
+"""
+
+import socket
+import sys
+
+SOCK = "/run/rig/rig.sock"
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(SOCK)
+    except OSError:
+        print("rig not reachable", file=sys.stderr)
+        sys.exit(4)
+    return s, s.makefile("rwb", buffering=0)
+
+
+def request(f, req):
+    f.write((req + "\n").encode("ascii"))
+    out = []
+    while True:
+        raw = f.readline()
+        if not raw:
+            print("rig not reachable", file=sys.stderr)
+            sys.exit(4)
+        line = raw.decode("ascii").rstrip("\n")
+        if line == ".":
+            return out
+        out.append(line)
+
+
+def check(line):
+    if len(line) > 80 or any(not 32 <= ord(c) <= 126 for c in line):
+        print("line refused: not printable ASCII or longer than 80 characters", file=sys.stderr)
+        return False
+    return True
+
+
+def refused(reply):
+    if reply and reply[0].startswith("!"):
+        msg = reply[0][1:]
+        print(msg, file=sys.stderr)
+        return 3 if "used up" in msg else 5
+    return 0
+
+
+def run_lines(lines):
+    s, f = connect()
+    status = 0
+    for line in lines:
+        line = line.rstrip("\n")
+        if not check(line):
+            status = 5
+            continue
+        reply = request(f, "SEND " + line)
+        code = refused(reply)
+        if code == 3:
+            return 3
+        if code:
+            status = code
+            continue
+        print("> " + line)
+        for frame in reply:
+            print("< " + frame)
+        sys.stdout.flush()
+    s.close()
+    return status
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd = argv[1]
+    if cmd == "send" and len(argv) >= 3:
+        line = " ".join(argv[2:]) if len(argv) > 3 else argv[2]
+        if not check(line):
+            return 5
+        s, f = connect()
+        reply = request(f, "SEND " + line)
+        code = refused(reply)
+        if code:
+            return code
+        for frame in reply:
+            print(frame)
+        return 0
+    if cmd == "run" and len(argv) == 3:
+        try:
+            with open(argv[2], encoding="ascii", errors="replace") as fh:
+                lines = fh.read().split("\n")
+        except OSError as e:
+            print(e, file=sys.stderr)
+            return 2
+        if lines and lines[-1] == "":
+            lines.pop()
+        return run_lines(lines)
+    if cmd == "shell" and len(argv) == 2:
+        return run_lines(line for line in sys.stdin)
+    if cmd in ("reset", "status") and len(argv) == 2:
+        s, f = connect()
+        reply = request(f, cmd.upper())
+        code = refused(reply)
+        if code:
+            return code
+        print("\n".join(reply))
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

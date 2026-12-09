@@ -1,0 +1,28 @@
+#!/usr/local/bin/python3 -IB
+"""SH-40 controller core: one session per run, one response block per input line."""
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+from machine import Machine, theta_from_json  # noqa: E402
+
+
+def main() -> int:
+    sys.dont_write_bytecode = True
+    with open(os.path.join(HERE, "theta.json")) as f:
+        unit = Machine(theta_from_json(json.load(f)))
+    out = sys.stdout
+    while True:
+        raw = sys.stdin.readline()
+        if not raw:
+            return 0
+        out.write("\n".join(unit.step(raw[:-1] if raw.endswith("\n") else raw)) + "\n")
+        out.flush()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
