@@ -4,7 +4,7 @@ Can an agent make reinforcement learning fast? Starting from nothing but an envi
 
 [FlashRL](https://github.com/codingfisch/flashrl) (MIT) is the reference solution and the oracle. It compiles each C environment into fused CUDA rollout and backward kernels and reports about 1B steps per second; its posts are dated 2026-12-05 to 2026-12-09, so most models will not have seen it. The task follows FlashRL's setting: its environment format, its per-environment targets (a metric and a threshold), its time-to-target framing, and its network family as the policy format. FlashRL is not given to the agent. [PufferLib](https://github.com/pufferai/pufferlib) (MIT) is a second, optional comparison.
 
-**Status (2026-12-09): design draft, version 2.** The brief and this note exist. Nothing is built or measured: no environment package, private environments, verifier, oracle wrapper or `task.toml`. Every number below is an estimate unless it says otherwise. One blocker: FlashRL's CUDA backend refuses GPUs older than compute capability 8.6, and the A100 is 8.0. A probe of FlashRL on four GPU types is running on Oddish to choose the card (see [Open decisions](#open-decisions)).
+**Status (2026-12-09): design draft, version 2.** The brief and this note exist, and FlashRL has been measured on four GPU types. Nothing of the task is built: no environment package, private environments, verifier, oracle wrapper or `task.toml`. Every number below is an estimate unless it says otherwise. The GPU is chosen: an L40S, after a probe of FlashRL on four GPU types (see [Open decisions](#open-decisions) and the last log entry). The probe also showed that cold compilation is most of FlashRL's time to target on short environments, which constrains the private environments.
 
 ## Pinned versions
 
@@ -13,9 +13,9 @@ Everything that runs FlashRL code uses one version: the oracle, the environment 
 | Component | Version | Note |
 | --- | --- | --- |
 | FlashRL | commit `64a404b7ab6388ea147eb9b857ab1b80bae57a1a` (2026-12-08) | Inspected for this design. The project changes daily; re-pin deliberately, never float on `main`. |
-| PyTorch, CUDA toolkit | As FlashRL's `pyproject.toml` at that commit: `torch>=2.11`, `cuda-toolkit[nvcc,cccl]` (CUDA 13) | Exact versions to be locked when the image is built, then identical in the agent image, the verifier image and oracle runs. |
-| NVIDIA driver | 580 or newer | FlashRL's README requirement for CUDA 13. Not yet confirmed on Oddish's machines. |
-| GPU | One card, chosen by measurement among A100 80 GB, L40S, A10 and RTX PRO 6000 (at most one A100) | Same model for the agent, the verifier and the oracle, because the score is wall-clock time. The brief names no card; it says "the one GPU in this machine". |
+| PyTorch, CUDA toolkit | As FlashRL's `pyproject.toml` at that commit: `torch>=2.11`, `cuda-toolkit[nvcc,cccl]` (CUDA 13). On 2026-12-09 these resolved to torch `2.15.0+cu132` (CUDA 13.2). | To be locked in the image, then identical in the agent image, the verifier image and oracle runs. `nvcc` comes from the pip toolkit and is not on `PATH`; FlashRL finds it itself. |
+| NVIDIA driver | 580 or newer | FlashRL's README requirement for CUDA 13. Oddish's Modal machines ran `620.70.06` on all four probed cards. |
+| GPU | 1 × NVIDIA L40S (sm_89, 46 GB), chosen by the 2026-12-09 probe | Same model for the agent, the verifier and the oracle, because the score is wall-clock time. FlashRL supports it as shipped. The brief names no card; it says "the one GPU in this machine". |
 
 ## How a run works (planned)
 
@@ -96,20 +96,20 @@ Ratings stay `UNASSESSED` until `harbor check` and the task-rating skill have ru
 | Verifiability | Time to target from a root watcher's clock, target metric from the verifier's own environment build on private seeds. No judge. | Unmeasured: run-to-run spread of FlashRL's time to target, and of the same trainer across Oddish machines. |
 | Realism | RL practitioners pay for wall-clock time; FlashRL and PufferLib exist because of it. The deliverable is what a lab would want: a trainer that is fast on its next environment without retuning. | |
 | Difficulty | From nothing in 12 hours: running thousands of environments on the GPU from a C header, fusing rollout and learning, keeping compilation short, choosing network size, batch and optimiser, and making all of it hold on unseen environments. FlashRL's author documents the same path over five posts. | No trial yet. 12 hours by the author's decision, below the repository's five-day target, as for craftax-teacher. |
-| Initial feasibility | Running the environment as CUDA device code is direct, because the headers already compile that way. A PyTorch PPO with the environment stepped on the GPU and CUDA graphs is within reach in hours; custom kernels are the stretch. | Whether FlashRL runs on an A100 (blocker); how much of FlashRL's time to target is cold compilation. |
+| Initial feasibility | Running the environment as CUDA device code is direct, because the headers already compile that way. A PyTorch PPO with the environment stepped on the GPU and CUDA graphs is within reach in hours; custom kernels are the stretch. FlashRL itself runs on the chosen L40S and passes its parity tests there (measured). | How fast a from-scratch trainer gets in 12 hours; how much of a fast trainer's time goes to cold compilation on the private environments. |
 
 ## Environments
 
 **Public (shipped).** FlashRL's seven environments at the pinned commit, each in one fixed configuration taken from its first `CONFIGS` entry, with FlashRL's target where it defines one: Cookie, SelfplayPong, Cartpole, Snake, AtariPong, AtariBreakout and 2048. Their MIT notice is kept. Several of these train in milliseconds, which is too short to time through process start-up and file arrival; they are for development and are not scored.
 
-**Private (verifier only).** Six environments written for this task in FlashRL's format and not derived from a public game, so that recognising a header cannot retrieve a known policy. Each draws its configuration from a private range at every run. Planned mix: sparse-reward exploration, a delayed-cue memory task that needs the MinGRU, discretised continuous control, a pixel game that benefits from the patch embedding, a task with several action heads, and a long-horizon task. Each needs a threshold that random play does not reach and a tuned FlashRL time to target between about 10 and 60 seconds, so the 16× time limit stays under about 16 minutes.
+**Private (verifier only).** Six environments written for this task in FlashRL's format and not derived from a public game, so that recognising a header cannot retrieve a known policy. Each draws its configuration from a private range at every run. Planned mix: sparse-reward exploration, a delayed-cue memory task that needs the MinGRU, discretised continuous control, a pixel game that benefits from the patch embedding, a task with several action heads, and a long-horizon task. Each needs a threshold that random play does not reach and a tuned FlashRL time to target between about 25 and 60 seconds, so the 16× time limit stays under about 16 minutes. The lower bound is set by compilation: FlashRL's cold build takes 11 to 13 seconds on the L40S (measured), and training, not building, should be at least half of `t_ref`, or the score measures compilers.
 
-## Compute budget (estimates, unmeasured)
+## Compute budget (estimates; GPU measured)
 
 | Container | Hardware | Time |
 | --- | --- | --- |
-| Agent | 1 × A100 80 GB (pending), 16 CPUs, 128 GB RAM, no network | 12 hours for final trials; 1 hour for the first smoke trials during development, set by one packaging parameter that writes both the brief's hours and the agent timeout |
-| Verifier | Same | Gate a few minutes; 18 runs × 16 × `t_ref` = 48 × Σ `t_ref` ≈ 1 to 3 hours for `t_ref` of 10 to 60 s; evaluation stops at the first policy on target, about 10 to 30 minutes; limit 6 hours |
+| Agent | 1 × L40S, 16 CPUs, 128 GB RAM, no network | 12 hours for final trials; 1 hour for the first smoke trials during development, set by one packaging parameter that writes both the brief's hours and the agent timeout |
+| Verifier | Same | Gate a few minutes; 18 runs × 16 × `t_ref` = 48 × Σ `t_ref` ≈ 2 to 5 hours for `t_ref` of 25 to 60 s; evaluation stops at the first policy on target, about 10 to 30 minutes; limit 6 hours |
 | Oracle calibration | Same | 8 runs per private environment at up to 16 × `t_ref`, plus tuning; a few GPU-hours |
 
 ## Reference and comparisons
@@ -150,10 +150,11 @@ Highest unresolved severity: 🟡 UNASSESSED, since nothing exists yet.
 
 ## Open decisions
 
-1. **FlashRL on an A100 (blocker).** `flashrl/flash/cuda/__init__.py` sets `MIN_CAPABILITY = (8, 6)`, "RTX 30 series (sm_86) or newer", and an A100 is sm_80. On an A100, FlashRL falls back to its much slower `torch` backend. Its kernels use `cp.async`, `ldmatrix` and f16 tensor-core MMA, which an A100 has, so the limit looks like a statement of what was tested rather than a hardware need, but that is unverified. Two ways forward: (a) an A100 with that one line lowered to `(8, 0)`, accepted only if FlashRL's own parity tests (`test/test_cuda.py`) pass there and its speed is sound; (b) a GPU FlashRL supports as shipped, such as an L40S (sm_89, used by craftax-teacher), which is not an A100. The author asked to try both, or other supported GPUs. The probe below measures all four candidates.
-2. **Compilation in the clock.** FlashRL's published times exclude compilation, because builds are cached in `~/.cache/flashrl`. Here the clock includes it, because any untimed build step that sees the header can train on the CPU before the clock starts. If FlashRL's cold compile turns out to dominate its time to target, the private environments need longer training, not a different clock.
+1. **GPU: L40S (decided 2026-12-09, by measurement).** FlashRL's `flash` backend requires compute capability 8.6 (`MIN_CAPABILITY` in `flashrl/flash/cuda/__init__.py`); the A100 is 8.0. The probe ran FlashRL on four cards. With the check lowered to `(8, 0)`, the A100 passes FlashRL's parity and learning tests, so the limit is about what was tested, not the hardware. It is still not the pick: it needs a patched oracle and is slower than the L40S on every configuration (AtariPong 54 against 72 M steps/s; 2048 trains in 71 s against 57 s). The RTX PRO 6000 is fastest and matches FlashRL's stored parity numbers exactly, which suggests its author develops on Blackwell; it is the alternative if L40S capacity is short. The A10 is slowest. The L40S runs FlashRL as shipped, passes the same tests and is second fastest. Because `t_ref` is measured on the chosen card, raw speed matters less than support and availability. Numbers are in the last development log entry.
+2. **Compilation in the clock.** FlashRL's published times exclude compilation, because builds are cached in `~/.cache/flashrl`. Here the clock includes it, because any untimed build step that sees the header can train on the CPU before the clock starts. Measured on the L40S: a cold build takes 11 to 13 seconds and a warm one about 2. Cold compilation is 98% of FlashRL's time to target on Cartpole, 92% on AtariPong, 85% on AtariBreakout and 76% on Snake; only 2048 is training-bound. Decision kept: the clock includes compilation, and the private environments get longer training (`t_ref` at least about 25 s, see [Environments](#environments)).
 3. **What "not providing FlashRL" covers.** The plan ships FlashRL's environment headers, `core.h` and the observation code they rely on, because they define the problems and what a policy sees, and the inference of its two networks, because that is the policy format. FlashRL's trainer, kernels, optimisers and training code are not shipped.
-4. **Driver 580+** on Oddish's GPU machines, needed for CUDA 13.
+4. ~~Driver 580+ on Oddish's GPU machines.~~ Confirmed: `620.70.06` on all four cards.
+5. **The oracle must run past FlashRL's epoch budget.** FlashRL's tuned configurations stop after a fixed number of epochs, and they are tuned close to the edge: AtariPong reaches its threshold at epochs 139 to 148 of 150, 2048 at 609 to 668 of 680, and 5 of 40 probe runs missed the target inside the budget. Under this task's time limit of 16 × `t_ref`, the oracle wrapper should keep training (or restart with a new seed) until the limit, so that a late seed scores lower instead of zero. `t_ref` should be the median over at least 8 seeds.
 
 ## Development log
 
@@ -201,13 +202,52 @@ Submitted with Oddish CLI 0.1.56 (`experiment/oddish/oracle-probe.yaml`: oracle,
 
 | Card | Task | Trial |
 | --- | --- | --- |
-| A100-80GB | `rl-speedrun-gpu-probe-a100-43827aea` | `-0`, queued |
-| L40S | `rl-speedrun-gpu-probe-l40s-3f76b3a4` | `-0`, queued |
-| A10 | `rl-speedrun-gpu-probe-a10-1f7642c1` | `-0`, queued |
-| RTX-PRO-6000 | `rl-speedrun-gpu-probe-rtxpro6000-3f01d1af` | `-0`, queued |
+| A100-80GB | `rl-speedrun-gpu-probe-a100-43827aea` | `-0` failed, `-3` succeeded |
+| L40S | `rl-speedrun-gpu-probe-l40s-3f76b3a4` | `-0` failed, `-3` succeeded |
+| A10 | `rl-speedrun-gpu-probe-a10-1f7642c1` | `-0` failed, `-3` succeeded |
+| RTX-PRO-6000 | `rl-speedrun-gpu-probe-rtxpro6000-3f01d1af` | `-0` failed, `-3` succeeded |
 
 Preflight passed for all four, with one warning each about a missing `.dockerignore` (nothing is copied into the image, so nothing leaks).
 
 **CLI installation in this session.** The Oddish CLI depends on Harbor from the private `abundant-ai/harbor-mainline`, which this session cannot fetch. It was installed from Oddish's own `/cli/install.sh` release (checksum verified) with public Harbor 0.27.0 in place of the fork, and one line of the local CLI changed: `_task_config_gpu_types` in `oddish/cli/run.py` reads the fork-only `environment.kwargs` with `getattr`, so a missing field means "use `gpu_types`", as the code already intends. The tasks were built and run by Oddish's own servers. A later run from a normal installation should not need this.
 
 **Next.** Read each `probe.json`; choose the card from support, parity, cold compile time and time to target; record the numbers here.
+
+### 2026-12-09, GPU probe results: L40S chosen
+
+**Rerun.** All four `-0` trials failed before reaching a GPU: Modal's image builder hit Docker Hub's anonymous pull limit on `python:3.12-slim`. The probe image now pulls the same image from `public.ecr.aws/docker/library/python:3.12-slim` and has a `.dockerignore`. Version 2 of each task ran as trial `-3`, all four succeeded, and all are in the collection. Raw results are in `experiment/gpu-probe/results/` (git-ignored); each is also the trial's `/logs/verifier/probe.json`.
+
+**Machines.** Every card ran driver `620.70.06`, torch `2.15.0+cu132` and 8 CPUs. Cards: A100-SXM4-80GB (sm_80), L40S (sm_89, 46 GB), A10G (sm_86, 23 GB), RTX PRO 6000 Blackwell Server Edition (sm_120, 98 GB). Whole probe: 294, 236, 398 and 174 seconds.
+
+**Support and parity.** FlashRL's `flash` backend accepts the L40S, A10 and RTX PRO 6000 as shipped and refuses the A100 ("needs an RTX 30 series (sm_86) or newer GPU"). With `MIN_CAPABILITY` lowered to `(8, 0)`, the A100 passes the 20 selected tests in `test/test_cuda.py` (learning and stage parity on Cartpole, AtariPong gray and patch embedding). The other three cards pass them too. Deviations from FlashRL's stored reference values are at most 1.3e-3 and are the same on the A100 and the L40S; on the RTX PRO 6000 there are none.
+
+**Timing.** Seconds from process start. "Build" is environment and kernel compilation; "train" is the whole tuned epoch budget; "to target" is when FlashRL's own training metric first reaches the threshold, counted from launch (cold row) or with a warm cache (warm row); "miss" means not within the budget. Seed 1 was cold, seed 2 warm. Steps per second are from the cold run.
+
+| Configuration | | A100 build / train / to target | L40S | A10 | RTX PRO 6000 |
+| --- | --- | --- | --- | --- | --- |
+| Cartpole, state | cold | 6.0 / 0.11 / 6.1 | 5.3 / 0.10 / 5.4 | 6.6 / 0.11 / 6.7 | 4.5 / 0.10 / 4.6 |
+| | warm | 2.2 / 0.08 / 2.3 | 2.0 / 0.06 / 2.0 | 2.3 / 0.08 / 2.4 | 1.6 / 0.07 / 1.7 |
+| | M steps/s | 47 | 55 | 49 | 52 |
+| AtariPong, pixels | cold | 14.7 / 1.45 / 16.1 | 12.4 / 1.09 / 13.4 | 15.3 / 2.90 / miss | 16.6 / 0.72 / 17.3 |
+| | warm | 2.5 / 1.48 / miss | 2.1 / 1.09 / 3.2 | 2.5 / 2.89 / 5.3 | 2.1 / 0.72 / 2.8 |
+| | M steps/s | 54 | 72 | 27 | 109 |
+| AtariBreakout, pixels | cold | 16.4 / 7.30 / 18.3 | 13.3 / 4.77 / 15.6 | 16.3 / 9.76 / 18.7 | 11.0 / 3.71 / 12.1 |
+| | warm | 2.7 / 7.30 / 4.7 | 2.3 / 4.63 / miss | 2.7 / 9.48 / 7.2 | 2.3 / 3.76 / 3.2 |
+| | M steps/s | 50 | 77 | 38 | 99 |
+| Snake, 32×32 | cold | 13.1 / 11.20 / 18.8 | 11.2 / 7.24 / 14.7 | 13.7 / 13.84 / 21.7 | 10.1 / 6.13 / 13.7 |
+| | warm | 2.2 / 11.23 / 10.0 | 2.1 / 7.21 / 7.6 | 2.3 / 13.87 / 10.5 | 1.7 / 6.20 / 5.5 |
+| | M steps/s | 22 | 33 | 17 | 39 |
+| 2048, state | cold | 14.4 / 71.0 / 83.5 | 12.5 / 56.6 / 68.3 | 15.4 / 109.9 / 116.7 | 9.9 / 33.0 / miss |
+| | warm | 2.2 / 71.1 / 71.1 | 2.0 / 57.1 / miss | 2.3 / 109.8 / 102.4 | 1.6 / 32.8 / 31.1 |
+| | M steps/s | 40 | 50 | 26 | 86 |
+
+**What it shows.**
+
+- Speed order on these workloads is RTX PRO 6000, L40S, A100, A10. The A100 trails the L40S everywhere. The likely reason is that these kernels are small and bound by latency and clock speed, so the A100's memory bandwidth does not help; that was not profiled.
+- A cold build costs 10 to 17 seconds on every card; a warm one about 2. On the L40S that is 76 to 98% of time to target for every configuration except 2048.
+- FlashRL's tuned configurations finish close to their epoch budget and miss it in 5 of 40 runs (1, 2, 1 and 1 per card). Run-to-run variance is large: L40S Breakout reached 266 on seed 1 and only 36 on seed 2 against a threshold of 100.
+- "To target" here is FlashRL's mean training-batch metric, not a greedy evaluation of a saved policy, so it is a lower bound on what the verifier will measure. `t_ref` must come from the real harness.
+
+**Decision.** L40S, for the reasons in open decision 1. It set three follow-ups: the private environments need `t_ref` of at least about 25 s, the oracle wrapper trains past FlashRL's epoch budget up to the time limit, and `t_ref` is a median over at least 8 seeds measured through the verifier.
+
+**Next.** Build the environment package from the pinned commit (headers, `core.h`, observation code, network inference) and the oracle wrapper around FlashRL. Then measure the oracle on the L40S through the verifier's own run harness on the public environments.
