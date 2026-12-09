@@ -263,7 +263,9 @@ def numbers_close(a: bytes, b: bytes) -> bool:
         if x == y:
             continue
         if WHOLE.fullmatch(x) and WHOLE.fullmatch(y):
-            return False
+            if int(x) != int(y):   # "-0" and "0" are the same number (a zero that drifted in sign)
+                return False
+            continue
         try:
             fx, fy = float(x), float(y)
         except ValueError:

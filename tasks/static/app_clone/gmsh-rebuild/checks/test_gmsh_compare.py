@@ -32,6 +32,7 @@ def test_whole_numbers_are_exact(tmp_path):
     assert not same(tmp_path, "<log>", b"Info : 4000000 nodes 8000000 elements\n", b"Info : 4000001 nodes 8000000 elements\n")
     assert same(tmp_path, "o.msh", b"1000000 2500000.5\n", b"1000000 2500000.6\n")          # a real: within 1e-6
     assert same(tmp_path, "o.msh", b"7 3\n", b"7 2.9999999999999996\n")                    # a real printed as 3
+    assert same(tmp_path, "o.msh", b"-1.4 0 0.5\n", b"-1.4 -0 0.5000000000001\n")           # a zero that drifted in sign
 
 
 def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
