@@ -3252,3 +3252,8 @@ now addressed:
 
 `pytest checks/`: 116 passed, 2 skipped. Learner tests: 29 passed.
 
+
+Local grade of the version 21 oracle, against the staged version 20 tests (no judges, no Lean; the
+code fixes from the review touch neither noisy case here): passed, reward 0.533. Stability 8/8,
+tabular 0.579, accuracy 0.693 (30/32 improved, against 0.662 and 29/32 for version 20), control
+0.960. The theory judges have not seen the new Proposition 5 yet.
