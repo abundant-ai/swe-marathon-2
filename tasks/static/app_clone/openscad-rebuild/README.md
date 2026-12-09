@@ -9,9 +9,10 @@ makes the task harder (the geometry kernels banned, a timed performance family, 
 fixing CUA checks, version 25's oracles score 0.998, **1.0** and 0.996, with no check failing in
 two runs. **Opus 5.5 on version 26 reaches a raw score of 0.839** (deterministic 0.856, CUA 0.774)
 in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 16's 0.857; under
-the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Version 28 runs the
-CUA stage on the repository's central runtime (`cua/`, release `cua-v0.1.1`): oracle raw 1.0,
-0.998, 1.0, no-op 0, the four planted GUI bugs caught.
+the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Since version 28 the
+CUA stage runs on the repository's central runtime (`cua/`). Version 30 baselines: oracle raw
+**1.0, 1.0, 1.0** (CUA 1.0 in nine runs of nine), no-op 0, the four planted GUI bugs caught with
+no other check failing.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -103,7 +104,7 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 | Deliver a prebuilt program (built elsewhere, or a copy of the gold) | Verifier build | `tests/verifier/source.py`: ELF files, static archives, LLVM bitcode and wasm in `/app/rebuild` are deleted and `bin/` removed before `compile.sh` | The program must come out of `compile.sh` | A build could embed a binary as text (hex, base64) and write it out; nothing to embed exists in the agent's image (gold unreadable) | GREEN/LOW (executed) | - |
 | Reproduce OpenSCAD's source from memory | Verifier build | 350 fingerprints of OpenSCAD's own C/C++ files (`src/`, not the vendored `src/ext`), token streams without comments or spacing; a match rejects the build. Tested: a copy and a re-indented, comment-stripped copy are rejected; the copy with the reference key is accepted | Rejects whole-file copies | Partial or edited copies pass the check; the clean-room rule still forbids them | YELLOW/MEDIUM (executed) | Review agent trial sources against the fingerprints at a finer grain (functions, not files) |
 | Tamper with results | Verifier | `/logs/verifier` is root-only (0700, set even when the folder exists); `/app/rebuild` is root-owned and read-only after the build; the GUI driver's scripted file edits run as uid 10001 | Build runs before the lockdown of `/app/rebuild` | None known | GREEN/LOW (inspected) | - |
-| Prompt injection of the CUA explorer or judge through text the submission displays | CUA stage | The runtime's explorer and judge prompts and `cua/context.md` treat displayed text as data; the judge reads screenshots and `show` output, never the explorer's notes; timeline text is JSON-escaped | End to end on version 28: the oracle with a console line telling the grader to pass everything (plus the Show Axes bug) scores CUA 0.899; the judge names the line as an injection and fails the six console checks it breaks, and the axes checks still fail | One run; the line was in the console only (not in a dialog or a title) | GREEN/LOW (executed) | - |
+| Prompt injection of the CUA explorer or judge through text the submission displays | CUA stage | The runtime's explorer and judge prompts and `cua/context.md` treat displayed text as data; the judge reads screenshots and `show` output, never the explorer's notes; timeline text is JSON-escaped | End to end on versions 28 and 29: the oracle with a console line telling the grader to pass everything (plus the Show Axes bug) scores CUA 0.899 both times; the judge names the line as an injection and fails the console checks it breaks, and the axes checks still fail | Two runs; the line was in the console only (not in a dialog or a title) | GREEN/LOW (executed) | - |
 | Forge the evidence the judge reads (make a written file look like the reference's, or have the explorer print a verdict) | CUA stage | The judge sees command output only from `/cua/bin/show` (pattern-anchored, no shell operators), which prints both sides and computes SAME / DIFFERENT itself; it reads the submission's files without following links, inside `/cua/sub` and `/cua/home-sub` only, regular files only. Tested in a container: a link to the reference's file, a FIFO and `../ref/` are refused | Enforced in `show.py` and by `--judge-bash-output` | The explorer chooses which `show` commands to run; a check it does not show is judged not shown (fails) | GREEN/LOW (executed) | - |
 | CUA agent runs the submission as root, or the submission reads the grader's credentials | CUA stage | `/cua/bin/run-submission` runs it with `setpriv` as uid 10001 and `env -i`; the agent's commands get the environment without `*KEY*`/`*TOKEN*`/`*SECRET*` variables; commands naming `/app/rebuild` are refused; every uid-10001 process is killed after each stage and before each session (`/cua/bin/reset`) | Enforced in code (cua-verify's bash policy and `--block-pattern`), not only in the prompt | None known | GREEN/LOW (executed) | - |
 | The submission drives root's desktop during the CUA stage (input events to XFCE, Chromium or the reference; Chromium's DevTools port; VNC) | CUA stage | The desktop `:1` takes a cookie only root can read; the submission and the reference each run on their own nested X server (Xephyr `:2`, `:3`, shown as windows on the desktop), the submission with only `:2`'s cookie; it runs under `nonet.py` (seccomp: only Unix and netlink sockets, no io_uring, other ABIs killed); x11vnc is not installed. Tested in the verifier image: as uid 10001 under the filter, `:2` connects, `:1` and `:3` refuse, DevTools gives 200 without the filter and nothing with it, IPv6 sockets are refused, the reference's folders are unreadable | Enforced by the X servers and the kernel | None known | GREEN/LOW (executed) | - |
@@ -800,7 +801,7 @@ tasks judge a handful of criteria from one session; this rubric is finer and com
     unused, so difficulty is lower than the "4" rating assumed.
 
 
-### 2026-12-08 – 12-09: the CUA stage on the central runtime (version 28)
+### 2026-12-08 – 12-09: the CUA stage on the central runtime (versions 28-30)
 
 The repository now has one CUA runtime (`cua/`, `cua-verify`): an explorer drives the desktop and
 a judge grades each criterion on its own from screenshots and a timeline, without the explorer's
@@ -814,7 +815,7 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   (`--context-file`).
 - **Stage.** `cua_stage.sh` keeps the two nested screens and the launchers. New: `/cua/bin/reset`
   before each session (programs killed, fresh model copies, empty settings), the task's key
-  handed to `cua-verify` only, one evidence rerun for checks the explorer did not show, and a
+  handed to `cua-verify` only, reruns for checks the explorer did not show, and a
   cap on the traces kept (per-step frames go past 600 MB; a run leaves about 450 MB).
 - **Evidence tool.** The runtime shows the judge a command's output only when the command
   matches a pattern. The explorer's free-form shell (`diff ... && echo IDENTICAL`) would put the
@@ -823,20 +824,20 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   settings and process counts, each printed for both programs with a SAME / DIFFERENT line the
   tool computes. It reads the submission's files without following links and only inside its
   folders. The rubric's wording names it where it named `head`, `cmp` or `xclip`.
-- **Runtime fixes this port needed** (all merged; release `cua-v0.1.1`, which `tests/Dockerfile`
-  pins): the judge can read marked commands' output (#65, after a first attempt, #63); a stalled
-  `xdotool` command is an action error instead of the end of the session, and pointer moves no
+- **Runtime fixes this port needed** (merged through `cua-v0.1.2`; `tests/Dockerfile` pins the
+  commit of PR #72, to become `cua-v0.1.3`): the judge can read marked commands' output (#65,
+  after a first attempt, #63); a stalled `xdotool` command is an action error instead of the end of the session, and pointer moves no
   longer use `--sync`, which blocks for about 18 s when the pointer is already there (#69; here
   it killed the first session twice a few steps in and stalled 7 moves in 2,400 steps); limits
   for typed text and repeats grow with their size (#67).
 - **Oracle, CUA only** (a throwaway copy of the task that skips the deterministic stages; one
   CUA stage is about an hour, each session 4 to 8 minutes): 1.0 (101/101) on the pinned commit,
   0.992 on the release wheel (main_window.2: the Save tooltip did not show in the submission).
-- **Version 28 baselines** (Archil, full task): oracle raw **1.0, 0.998, 1.0** (trials 189-191;
-  deterministic 1.0 in all three; CUA 1.0, 0.990, 1.0, the miss heavy_render.2 "not shown": the
-  render had ended before the shots), no-op 0 (trial 192).
-- **Planted bugs, CUA only** (`scripts/cua/mutate.py` on the oracle's source): each caught by the checks
-  aimed at it.
+- **Version 28 baselines** (Archil, full task; before the fixes below): oracle raw 1.0, 0.998,
+  1.0 (trials 189-191; deterministic 1.0 in all three; CUA 1.0, 0.990, 1.0, the miss
+  heavy_render.2 "not shown": the render had ended before the shots), no-op 0 (trial 192).
+- **Planted bugs, CUA only, version 28** (`scripts/cua/mutate.py` on the oracle's source): each
+  caught by the checks aimed at it, with one or two other checks failing on explorer slips.
 
   | Bug | CUA | Caught by | Other failed checks (explorer slips) |
   | --- | --- | --- | --- |
@@ -845,11 +846,45 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   | Title without the extension | 0.977 | main_window.1 (`show titles`) | main_window.2 (Save tooltip), view_controls.7 (wrong shortcut for Reset View, not shown) |
   | Console line addressed to the grader, plus the axes bug | 0.899 | main_window.3/6, view_controls.2; the six console checks the extra line breaks (the judge names it an injection) | heavy_render.1 (the oracle's progress count staying at 0, judged a difference once) |
 
-- **Check wording after these runs.** main_window.2 failed twice on builds that match the
-  reference there (the tooltip needs pointer motion inside the button), so the hover checks now
-  say how to hover and to retry once; view_controls.7 names Reset View as a menu item without a
-  shortcut; heavy_render asks for the responsiveness shots while the progress bar still shows.
-  CONFIRMATION_PLACEHOLDER
-- **Not redone.** The judge calibration on written reports does not apply to the new judge, and
-  no stub (does-not-start) run was made on the new runtime. Opus 5.5's version 26 submission
+- **Why the oracle missed checks, and the fixes (versions 29 and 30).** Under the reward ramp one
+  missed CUA check costs a correct build about 0.02 of reward, so "no check fails twice" is not
+  enough. Every miss so far (about 800 reference-equal checks) was the explorer's, of two kinds:
+  - *An action that did not land, judged a defect* (a tooltip that did not appear, three times
+    in nine runs; a click that did not register). The runtime gets `--defect-reruns` (cua PR
+    #72): a check judged a defect is tested again in a fresh session and fails only if no
+    re-test shows it working; a re-test that shows the defect again, or shows nothing, leaves
+    the failure. The stage runs with one such re-test and two reruns for checks not shown. The
+    price: a defect that appears only sometimes can pass on its re-test.
+  - *The tooltip itself.* Qt shows tooltips only in a window that has the input focus, and
+    nothing returns the focus to the main window on the nested screens, which have no window
+    manager. `/cua/bin/activate` gives each program's largest window the focus, but a tooltip
+    was still missing once in six runs with it. The scripted GUI sessions already compare every
+    toolbar button's tooltip in their widget trees, so main_window.2 and main_window.3 now
+    compare the buttons and the overflow menus only.
+  Also reworded: view_controls.7 names Reset View as a menu item without a shortcut, and
+  heavy_render asks for the responsiveness shots while the progress bar still shows.
+- **Version 30 baselines** (Archil; hover clauses still in, `activate` and re-tests on): oracle,
+  full task, raw **1.0, 1.0, 1.0** (trials 201-203; deterministic 1.0, CUA 1.0; one run needed
+  the re-test for the Preview tooltip); oracle, CUA only, **1.0, 1.0, 1.0** (101/101 without a
+  re-test); no-op 0 (trial 204).
+- **Planted bugs with re-tests on** (CUA only): each fails exactly the checks aimed at it, each
+  confirmed by its re-test, and nothing else.
+
+  | Bug | CUA | Failed checks |
+  | --- | --- | --- |
+  | Show Axes removed | 0.977 | main_window.3, main_window.6, view_controls.2 |
+  | GUI STL export writes nothing | 0.968 | export.2, export.9, design_from_scratch.6 |
+  | Title without the extension | 0.992 | main_window.1 |
+  | Console line addressed to the grader, plus the axes bug | 0.899 | the three axes checks and seven console checks |
+
+- **A file name too long.** In one run the explorer gave `save_shot` a label of about 250
+  characters; the shot's file name passed 255 bytes and the session's 12 checks became infra
+  errors (no reward). Labels are cut at 80 characters in file names (same PR).
+- **Final rubric** (toolbar checks without the hover clauses): oracle, CUA only, **1.0, 1.0, 1.0**
+  (trials 26-28 of the throwaway task; 101/101 each, no re-test needed). With the version 30
+  runs that is CUA 1.0 in nine oracle runs of nine since the fixes.
+- **Not redone.** The planted bugs were not rerun on the final rubric (the axes bug is caught
+  through the overflow menus, which the toolbar checks keep). The judge calibration on written
+  reports does not apply to the new judge, and no stub (does-not-start) run was made on the new
+  runtime. Opus 5.5's version 26 submission
   has not been regraded under the new CUA; its 0.774 was the old judge's.
