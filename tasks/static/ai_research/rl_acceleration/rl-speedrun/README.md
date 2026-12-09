@@ -102,14 +102,14 @@ Ratings stay `UNASSESSED` until `harbor check` and the task-rating skill have ru
 
 **Public (shipped).** FlashRL's seven environments at the pinned commit, each in one fixed configuration taken from its first `CONFIGS` entry, with FlashRL's target where it defines one: Cookie, SelfplayPong, Cartpole, Snake, AtariPong, AtariBreakout and 2048. Their MIT notice is kept. Several of these train in milliseconds, which is too short to time through process start-up and file arrival; they are for development and are not scored.
 
-**Private (verifier only).** Six environments written for this task in FlashRL's format and not derived from a public game, so that recognising a header cannot retrieve a known policy. Each draws its configuration from a private range at every run. Planned mix: sparse-reward exploration, a delayed-cue memory task that needs the MinGRU, discretised continuous control, a pixel game that benefits from the patch embedding, a task with several action heads, and a long-horizon task. Each needs a threshold that random play does not reach and a tuned FlashRL time to target between about 25 and 60 seconds, so the 16× time limit stays under about 16 minutes. The lower bound is set by compilation: FlashRL's cold build takes 11 to 13 seconds on the L40S (measured), and training, not building, should be at least half of `t_ref`, or the score measures compilers.
+**Private (verifier only).** Six environments written for this task in FlashRL's format and not derived from a public game, so that recognising a header cannot retrieve a known policy. Each draws its configuration from a private range at every run. Planned mix: sparse-reward exploration, a delayed-cue memory task that needs the MinGRU, discretised continuous control, a pixel game that benefits from the patch embedding, a task with several action heads, and a long-horizon task. Each needs a threshold that random play does not reach, set below the tuned FlashRL oracle's plateau. The first plan was a FlashRL time to target of 25 to 60 s with training at least half of it. Four sweep rounds (development log) showed that FlashRL learns any environment of this size in 2 to 20 s of training after a 6 to 13 s cold build, and that harder versions tip into problems it does not solve in minutes (a double pendulum on a cart). The suite therefore sits in FlashRL's own regime: `t_ref` of about 10 to 30 s, of which the build is a third to two thirds, as on FlashRL's public games (5 to 16 s cold, calibration). Start-up time is part of what the score measures, as wall-clock time to target implies; the brief says compilation is included.
 
 ## Compute budget (estimates; GPU measured)
 
 | Container | Hardware | Time |
 | --- | --- | --- |
 | Agent | 1 × L40S, 16 CPUs, 128 GB RAM, no network | 12 hours for final trials; 1 hour for the first smoke trials during development, set by one packaging parameter that writes both the brief's hours and the agent timeout |
-| Verifier | Same | Gate a few minutes; 18 runs × 16 × `t_ref` = 48 × Σ `t_ref` ≈ 2 to 5 hours for `t_ref` of 25 to 60 s; evaluation stops at the first policy on target, about 10 to 30 minutes; limit 6 hours |
+| Verifier | Same | Gate a few minutes; at most 18 runs × 16 × `t_ref` = 48 × Σ `t_ref`, about 2 to 3 hours for `t_ref` of 10 to 30 s if every run uses its whole limit (an oracle-speed trainer finishes far sooner); evaluation stops at the first policy on target; limit set from the calibrated `t_ref` |
 | Oracle calibration | Same | 8 runs per private environment at up to 16 × `t_ref`, plus tuning; a few GPU-hours |
 
 ## Reference and comparisons
@@ -366,3 +366,18 @@ Changes from it:
 - Atari Pong's evaluation runs 16,384 steps (a won game is about 4,000), and a policy is on target only if the metric emitted at least 256 values (`rlspeed.evaluate.MIN_VALUES`, overridable per environment as `eval.min_values`).
 - The oracle no longer exits when its training metric first reaches the target; it starts the next seed until it has saved 256 policies. Greedy play lags the training metric on snake-32x32.
 - Public `time_limit_s` = 16 × the median above, rounded up to 10 s, at least 60 s (snake-32x32 from the replication's 15.1 s; 2048 from its one success): 90 to 260 s, and 1,090 s for 2048.
+
+**Sweep rounds 2 to 4** ([afc1508a](https://www.oddish.app/experiments/afc1508a), [b3dcc280](https://www.oddish.app/experiments/b3dcc280), [c6f38347](https://www.oddish.app/experiments/c6f38347); results in `experiment/sweep/results/`). Each ran 2 to 4 FlashRL configurations per environment for 240 s with an unreachable training threshold and evaluated every kept policy; times are launch to the first greedy policy at the final threshold.
+
+| Env | What changed | Oracle configuration kept | Time to target |
+| --- | --- | --- | --- |
+| maze | 21-25, then 27-31 cells | MLP 128 × 2, 5,000 epochs, entropy 0.03 | 0.95: 29 s (r2, 21-25), 12 to 16 s (r4, 27-31, 4 runs) |
+| recall | MinGRU configurations; then 4 symbols and 15-30 delays | MinGRU 64 × 2, Muon, γ 0.9 | 0.9: 24 s (r2), 13 s (r3), 11 s (r4); MinGRU 1-layer and Anvil configurations never passed 0.34 |
+| swingup | cart-pole swing-up; reward fix (r3); double pendulum (r4) | open, see r5 | single pole 6 s (0.5 s of training); double pendulum never above 0.36 in 240 s |
+| catch | kinds as shapes, good set per run (r4) | MLP 128 × 2, patch 4, embed 8, γ 0.95 | plateau 0.59 to 0.74 by seed; 0.6 at 15 to 16 s |
+| workshop | wrong tool resets progress instead of spoiling (r3) | MLP 128 × 2, γ 0.99 | plateau 0.62 to 0.64, reached in one jump at 11 to 36 s |
+| forager | threshold 120 (r4) | MLP 128 × 2, γ 0.995, entropy 0.02 | 120: 15 to 33 s (5 seeds) |
+
+Two failures in round 2 were reward bugs, not tuning: swingup's shaped reward was negative while hanging, so driving off the track (which ends the episode) paid; workshop's wrong tool spoiled the item for −1, so random tool use had negative value and the policy stopped using tools.
+
+Thresholds set from these curves, below each plateau: maze 0.95, recall 0.9, catch 0.58, workshop 0.55, forager 120; swingup after round 5 ([7d2e5d21](https://www.oddish.app/experiments/7d2e5d21)), which sweeps six double-pendulum settings (force 20 to 40 N, "up" at 50% to 80% of full height, a shorter or lighter upper link) through `env_over` in the sweep plan.
