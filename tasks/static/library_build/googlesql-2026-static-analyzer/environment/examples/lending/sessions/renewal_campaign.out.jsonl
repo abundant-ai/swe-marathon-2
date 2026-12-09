@@ -1,0 +1,10 @@
+{"start":"3:1","status":"ok","kind":"create_table","columns":[{"name":"member_id","type":"INT64"},{"name":"full_name","type":"STRING"},{"name":"email","type":"STRING"},{"name":"last_loan","type":"TIMESTAMP"}]}
+{"start":"9:1","status":"ok","kind":"query","columns":[{"name":"lapsed_members","type":"INT64"}],"value_table":false}
+{"start":"13:1","status":"ok","kind":"create_function","returns":"INT64"}
+{"start":"17:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"months","type":"INT64"}],"value_table":false}
+{"start":"21:1","status":"ok","kind":"create_table","columns":[{"name":"member_id","type":"INT64"},{"name":"offer","type":"STRING"},{"name":"sent_on","type":"DATE"}]}
+{"start":"23:1","status":"ok","kind":"query","columns":[{"name":"offer","type":"STRING"},{"name":"n","type":"INT64"}],"value_table":false}
+{"start":"28:1","status":"error","line":28,"column":1,"message":"Table already exists: lapsed"}
+{"start":"30:1","status":"error","line":30,"column":26,"message":"No matching signature for function Lazy_resolution_function:months_away"}
+{"start":"32:1","status":"ok","kind":"create_table_function","columns":[{"name":"member_id","type":"INT64"},{"name":"offer","type":"STRING"}]}
+{"start":"36:1","status":"ok","kind":"query","columns":[{"name":"member_id","type":"INT64"},{"name":"offer","type":"STRING"}],"value_table":false}

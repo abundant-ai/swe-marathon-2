@@ -1,0 +1,22 @@
+Third-party material in the reference solution
+
+The reference runs GoogleSQL's own analyzer through the project's official command-line tool.
+gsqla (in this folder) is the only code written for it; it runs the tool and converts its output.
+
+GoogleSQL (formerly ZetaSQL)
+Copyright Google LLC. Licensed under the Apache License, Version 2.0; the licence text is
+docs/googlesql-2026.12.1/LICENSE in the working machine's /app.
+Source: https://github.com/google/googlesql, release 2026.12.1 (published 2026-12-01), tag commit
+7a2dc7f58effd544ad61527605dbbe96685835e4.
+- execute_query.xz: the release asset execute_query_linux, compressed with xz and otherwise
+  unchanged, retrieved 2026-12-04 from
+  https://github.com/google/googlesql/releases/download/2026.12.1/execute_query_linux
+  (95,951,376 bytes, SHA-256 1f0b770667c5db4fde700ade06a31a290f3d5ef1224b25256776e08f2ac0ebaf, the
+  digest GitHub publishes for the asset). The compressed file's SHA-256 is
+  f98e690ca54feecd17bfcfc1bb3e6a950fad1dbf40a41dd2c6d0d7263bfba5e3. It is a dynamically linked
+  linux x86_64 executable that needs only libc.so.6 and libm.so.6 (glibc 2.34 or later). The
+  release build statically includes GoogleSQL's dependencies (Abseil, Protocol Buffers, ICU, RE2
+  and others) under their own open-source licences, as listed in the GoogleSQL repository.
+  Its readable source is the GoogleSQL repository at the tag commit above,
+  https://github.com/google/googlesql/tree/7a2dc7f58effd544ad61527605dbbe96685835e4 (the tool's
+  own code is googlesql/tools/execute_query/ there).
