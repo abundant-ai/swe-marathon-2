@@ -4656,3 +4656,42 @@ without waiting.
   reference: 0.86 (codex), above the 0.75 target. The two agents are now
   0.34 apart on the same brief, so the task separates them.
 - Results page republished.
+
+### 2026-12-09 (hundred-and-thirty-first entry)
+
+- The container restarted a second time (about 03:55 UTC); only the wait
+  on diag16 was lost.
+- diag16 finished at 04:09 UTC (`experiment/v25/diag16-6c83212d/`), all
+  runs with the averaged generator:
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | rate 0.008, offset -0.01 | 0.620 | 0.290 | 0.424 |
+  | the same, seed 1 | 0.621 | 0.285 | 0.421 |
+  | offset -0.02 | 0.628 | 0.286 | 0.424 |
+  | the same, seed 1 | 0.626 | 0.278 | 0.417 |
+  | offset -0.04 | 0.634 | 0.271 | 0.415 |
+  | the same, seed 1 | 0.638 | 0.266 | 0.412 |
+  | rate 0.008, seed 2 | 0.605 | 0.287 | 0.417 |
+  | rate 0.03, seed 1 | 0.621 | 0.291 | 0.425 |
+
+- Favouring the newest pair buys current accuracy at an equal or larger
+  cost in earlier accuracy; no offset is used. Averaged generator over
+  seeds: rate 0.008 gives 0.426, 0.421, 0.417 (mean 0.421); rate 0.03
+  gives 0.424, 0.425 (mean 0.4245). The base is 0.419 to 0.422. On the
+  practice stream the mean gains 0.003 and misses the 0.427 bar.
+- It goes to the hidden streams all the same, for two reasons stated
+  before the result. First, earlier accuracy rose in all nine averaged
+  runs by 0.015 to 0.025, and two of the open criteria are about retention
+  (0.28 at performance of 0.72 or more; the reference is at 0.255 and
+  0.778, so it has performance to give). Second, the practice stream
+  understated the last hidden gain (entry 121). If the hidden streams
+  shift in proportion, the estimate is about P 0.73, R 0.277, mean 0.450.
+- `v26s` submitted at 04:12 UTC (`…-v26s-cf8f2d68`): the version 26
+  reference with the generator averaged at rate 0.03, and the frozen copy
+  that produces replay taken from the average. The change is made in the
+  bundle copy only; `solution/` is untouched until the result is in.
+  Local smoke test: save and load restore the average, a restored learner
+  continues identically, file 91 MiB.
+- Promotion rule unchanged: hidden mean at least 0.450 (previous +0.005),
+  no stream down by more than 0.005, under 3,600 s, review passes.
