@@ -2966,3 +2966,18 @@ accuracy 0.684 (27/28), control 0.960, local reward 0.530, passed.
 `scripts/oddish/agents-v19.yaml` is prepared: oracle, nop, and a GPT-6.2 Sol rerun. The task files
 candidates see are unchanged since version 18, so DeepSeek's trial 143 stands. Submitting waits for
 the user's approval.
+
+### 2026-12-09 — version 19 submitted
+
+The user approved submitting version 19. The re-staged bundle matched the graded manifest (173
+files). `oddish run … -c scripts/oddish/agents-v19.yaml --background` at 10:07 UTC created Oddish
+task version 19 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 149 | oracle | — |
+| 150 | nop | — |
+| 151 | codex | GPT-6.2 Sol, reasoning effort max |
+| 148, 152 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
+
+DeepSeek v4.1 Flash (143, version 18) had been running for 2 h 17 min at submission and continues.
