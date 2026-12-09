@@ -209,17 +209,20 @@ class DesktopSession:
                 f"X11 display {self.display} is not alive ({sock} missing)"
             )
 
-    async def _xdo(self, *args: str) -> str:
+    async def _xdo(self, *args: str, extra_timeout_s: float = 0.0) -> str:
+        """Run one xdotool command. `extra_timeout_s` is added to the action timeout for input
+        whose duration grows with its size (typed text, repeated keys, clicks and scrolls)."""
         self._ensure_display_alive()
+        limit = self.action_timeout_s + max(0.0, extra_timeout_s)
         try:
             rc, stdout, stderr = await self._runner(
-                ["xdotool", *args], self._env, self.action_timeout_s
+                ["xdotool", *args], self._env, limit
             )
         except TimeoutError as exc:
             # One stalled input command is the model's to see and work around, like any other
             # failed action; it must not end the session.
             raise DesktopActionError(
-                f"xdotool {' '.join(args)} timed out after {self.action_timeout_s:.0f}s"
+                f"xdotool {' '.join(args)[:200]} timed out after {limit:.0f}s"
             ) from exc
         if rc != 0:
             err = (stderr or stdout).decode("utf-8", errors="replace").strip()
@@ -334,7 +337,13 @@ class DesktopSession:
                     self._cursor = (action.x, action.y)
                     await self._move_pointer(action.x, action.y)
                 await self._xdo(
-                    "click", "--repeat", str(action.count), "--delay", "50", btn
+                    "click",
+                    "--repeat",
+                    str(action.count),
+                    "--delay",
+                    "50",
+                    btn,
+                    extra_timeout_s=action.count * 0.1,
                 )
 
             await self._with_modifiers(action.modifiers, _do_click())
@@ -379,7 +388,13 @@ class DesktopSession:
                     self._cursor = (action.x, action.y)
                     await self._move_pointer(action.x, action.y)
                 await self._xdo(
-                    "click", "--repeat", str(action.amount), "--delay", "40", btn
+                    "click",
+                    "--repeat",
+                    str(action.amount),
+                    "--delay",
+                    "40",
+                    btn,
+                    extra_timeout_s=action.amount * 0.08,
                 )
 
             await self._with_modifiers(action.modifiers, _do_scroll())
@@ -387,14 +402,26 @@ class DesktopSession:
 
         elif isinstance(action, TypeText):
             await self._xdo(
-                "type", "--clearmodifiers", "--delay", "20", "--", action.text
+                "type",
+                "--clearmodifiers",
+                "--delay",
+                "20",
+                "--",
+                action.text,
+                extra_timeout_s=len(action.text) * 0.05,
             )
             notes.append(f"type_text({action.text!r})")
 
         elif isinstance(action, PressKeys):
             combo = "+".join(_x11_key(k) for k in action.keys)
             await self._xdo(
-                "key", "--repeat", str(action.repeat), "--delay", "50", combo
+                "key",
+                "--repeat",
+                str(action.repeat),
+                "--delay",
+                "50",
+                combo,
+                extra_timeout_s=action.repeat * 0.1,
             )
             notes.append(f"press_keys({list(action.keys)}, repeat={action.repeat})")
 

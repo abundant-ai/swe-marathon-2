@@ -378,6 +378,40 @@ def test_desktop_stalled_input_command_is_an_action_error(tmp_path: Path) -> Non
     assert ["xdotool", "mousemove", "99", "99"] not in calls
 
 
+def test_desktop_input_limit_grows_with_its_size(tmp_path: Path) -> None:
+    sample_png = _make_png(200, 120)
+    limits: dict[str, float] = {}
+
+    async def fake_runner(
+        args: list[str], env: dict[str, str], timeout_s: float
+    ) -> tuple[int, bytes, bytes]:
+        if args[0] in ("import", "scrot"):
+            Path(args[-1]).write_bytes(sample_png)
+        elif args[0] == "xdotool":
+            limits[args[1]] = max(limits.get(args[1], 0.0), timeout_s)
+        return 0, b"", b""
+
+    async def _run() -> None:
+        async with DesktopSession(
+            ":99", tmp_path, width=200, height=120, runner=fake_runner
+        ) as desk:
+            # 1,000 characters at 20 ms each take 20 s to type: more than the 15 s action limit.
+            res = await desk.execute(
+                [
+                    TypeText(text="x" * 1000),
+                    PressKeys(keys=("down",), repeat=400),
+                    Scroll(direction="down", amount=300, x=10, y=20),
+                ]
+            )
+            assert res.error is None and res.performed == 3
+
+    asyncio.run(_run())
+    assert limits["type"] >= 15.0 + 1000 * 0.02 * 2
+    assert limits["key"] >= 15.0 + 400 * 0.05 * 2
+    assert limits["click"] >= 15.0 + 300 * 0.04 * 2
+    assert limits["mousemove"] == 15.0
+
+
 def test_explorer_judge_and_offline_rejudge_end_to_end(tmp_path: Path) -> None:
     server, url = _start_demo_server()
     explorer_turns = 0
