@@ -1,0 +1,66 @@
+schema_version = "1.4"
+artifacts = ["/var/lib/guard-handoff"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_agent-shell-permission-guard"
+description = "Replace a coding platform's command-prefix checker with a static permission guard for bash and zsh commands, layered policies, filesystem snapshots, deferred edit effects and session approvals."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai-engineering"
+domain = "software-engineering"
+field = "agent-infrastructure"
+subfield = "permission-analysis"
+tags = ["static-analysis", "shell-semantics", "access-control", "filesystem-models", "policy-precedence", "agent-tools"]
+expert_time_estimate_hours = 56
+difficulty_explanation = "Shell parsing, symbolic expansion, command-option roles, configuration effects, symlink resolution and layered policy precedence interact in each decision. Accurate spans, narrow suggestions and stateful approvals require preserving that meaning through nested commands and later results."
+solution_explanation = "The reference separates shell syntax and expansion, snapshot path resolution, command effects, policy resolution and session transitions. It joins effects across possible statuses and computes deferred edit effects by comparing trusted operations before and after an edit."
+verification_explanation = "A clean separate container rebuilds the submitted source offline under an unprivileged identity. Each conversation uses a fresh isolated process. Fixed family populations compare decisions, policy metadata and effect sets with independently adjudicated responses; invalid infrastructure produces no valid reward."
+open_internet_justification = "The application, source build and decision processes operate offline. Image construction retrieves pinned system packages and reference manuals from official repositories."
+
+[metadata.task_rating]
+review_stage = "implementation"
+status = "unassessed"
+
+[metadata.task_rating.scores]
+novelty = "unassessed"
+verifiability = "unassessed"
+realism = "unassessed"
+difficulty = "unassessed"
+initial_feasibility = "unassessed"
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 10240
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 14400
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/bin/python3 -I /usr/local/lib/guard-handoff/collect.py"
+user = "root"
+timeout_sec = 300
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 24576
+storage_mb = 10240
+gpus = 0
+workdir = "/work"
