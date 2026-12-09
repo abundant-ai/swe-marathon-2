@@ -108,6 +108,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     os.chown(OUT, 0, 0)
     SRV.mkdir(exist_ok=True)
+    SRV.chmod(0o711)  # the worker passes through to trainer/, envs/ and runs/ but cannot list /srv
     for d in ('envs', 'eval-envs', 'kept', 'runs', 'cache', 'drawn'):
         (SRV / d).mkdir(exist_ok=True)
     (SRV / 'envs').chmod(0o755)

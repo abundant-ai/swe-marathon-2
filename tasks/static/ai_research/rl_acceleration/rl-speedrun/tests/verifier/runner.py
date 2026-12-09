@@ -86,9 +86,16 @@ def run_trainer(trainer, env_dir, run_root, kept, time_limit):
     log_path = run_root.parent / f'{run_root.name}.log'
     log = open(log_path, 'wb')  # noqa: SIM115 - closed below
     t0 = time.monotonic()
-    proc = subprocess.Popen([str(trainer / 'train'), str(env_dir), str(out)], cwd=home, env=env,
-                            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                            user=WORKER_UID, group=WORKER_UID, extra_groups=[], start_new_session=True)
+    try:
+        proc = subprocess.Popen([str(trainer / 'train'), str(env_dir), str(out)], cwd=home, env=env,
+                                stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                user=WORKER_UID, group=WORKER_UID, extra_groups=[], start_new_session=True)
+    except OSError as e:  # e.g. a missing interpreter on the #! line: the run never started
+        log.close()
+        clean = kill_worker()
+        wipe_worker_files([run_root])
+        return {'ended': f'could not start: {e}', 'wall_s': 0., 'time_limit_s': time_limit, 'net_json_t': None,
+                'policies': [], 'worker_killed': clean, 'log_tail': ''}
     seen, policies, net_t, ended = set(), [], None, 'time limit'
     while True:
         now = time.monotonic() - t0
