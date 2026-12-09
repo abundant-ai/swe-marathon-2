@@ -373,6 +373,7 @@ def evaluate_periodic(z, coords, el, tv):
     nbonds, _ = pbc_corrections.connectivity_periodic(z, coords, lat)
     corr = pbc_corrections.dispersion_energy(z, coords, nbonds, lat)
     corr += pbc_corrections.hbond_energy(z, coords, lat)
+    corr += pbc_corrections.nhco_energy_periodic(z, coords, lat)
     atheat = base_atheat(z) + corr
     res = run_scf(ham, el, atheat, st=ScfState(), gnorm=0.0, last=True, pbc=lat.nid)
     heat = (res.ee + ham.enuclr) * FPC_9 + atheat

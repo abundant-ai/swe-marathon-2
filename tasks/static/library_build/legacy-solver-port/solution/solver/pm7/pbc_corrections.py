@@ -179,3 +179,74 @@ def hbond_energy_and_gradient(z, coords, lat, want_grad):
 
 def hbond_energy(z, coords, lat):
     return hbond_energy_and_gradient(z, coords, lat, False)[0]
+
+
+def setup_nhco_periodic(z, coords, lat):
+    """SETUP_NHCO of a cell: the O=C-N-H groups found with the cell's DISTANCE (shortest over the images of the lattice
+    box), in the loop order of the molecular code."""
+    from .corrections import HTYPE_PM7  # noqa: F401  (same constant)
+
+    m = ImageMetric(lat)
+    xyz = np.asarray(coords, float)
+    n = len(z)
+    d = lambda a, b: m.dist(xyz, a, b)  # noqa: E731
+    nhco = []
+    for j in range(n):
+        if z[j] != 6:
+            continue
+        found = False
+        for i in range(n):
+            if z[i] != 8 or d(i, j) > 1.3:
+                continue
+            for k in range(n):
+                if z[k] != 7 or d(k, j) > 1.6:
+                    continue
+                for l in range(n):  # noqa: E741
+                    if z[l] != 1 or d(k, l) > 1.3:
+                        continue
+                    for mm in range(n):
+                        if mm in (k, l, j) or d(mm, k) > 1.7:
+                            continue
+                        if any(nhco[jj][2] == k for jj in range(0, len(nhco), 2)):
+                            continue
+                        nhco.append((i, j, k, mm))
+                        nhco.append((i, j, k, l))
+                        found = True
+                        break
+                    if found:
+                        break
+                if found:
+                    break
+            if found:
+                break
+    return nhco
+
+
+def nhco_energy_periodic(z, coords, lat):
+    """The N-H-C=O torsion term of a cell (htype * sin^2 of every listed dihedral, DIHED over the images)."""
+    from .corrections import HTYPE_PM7
+
+    m = ImageMetric(lat)
+    xyz = np.asarray(coords, float)
+    return sum(HTYPE_PM7 * math.sin(m.dihed(xyz, a, b, c, d)) ** 2 for a, b, c, d in setup_nhco_periodic(z, xyz, lat))
+
+
+def nhco_gradient_periodic(z, coords, lat, delta=1.0e-8):
+    """The original's central difference of the torsion term, filed like the dispersion gradient: the derivative with
+    respect to atom k goes to the entry of atom k // l123 (the array covers every atom in every cell of the box)."""
+    from .corrections import HTYPE_PM7
+
+    m = ImageMetric(lat)
+    x = np.array(coords, float)
+    g = np.zeros((len(z), 3))
+    for a, b, c, d in setup_nhco_periodic(z, x, lat):
+        for atom in (a, b, c, d):
+            target = atom // lat.l123
+            for k in range(3):
+                x[atom, k] -= delta
+                refh = HTYPE_PM7 * math.sin(m.dihed(x, a, b, c, d)) ** 2
+                x[atom, k] += 2.0 * delta
+                heat = HTYPE_PM7 * math.sin(m.dihed(x, a, b, c, d)) ** 2
+                x[atom, k] -= delta
+                g[target, k] -= (refh - heat) / (2.0 * delta)
+    return g

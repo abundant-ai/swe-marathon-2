@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Area 4 probe candidates (v25). Run in the mopac-linref image:
+
+  python3 make_zmat_probe.py /build/mopac /src/step1 /out
+
+Two families of Z-matrix jobs, both inside the brief's Z-matrix scope:
+  * linear groups: hand-written Z-matrices of molecules with a linear chain (nitriles, alkynes) and no dummy atoms, so that
+    some atom's three reference atoms are collinear; its dihedral is then not defined by the geometry and the original
+    reports the value of its own Z-matrix (single points `1SCF` and optimizations `PRECISE EF GNORM=0.01`);
+  * soft rotors: area-1 molecules with a methyl group, Z-matrix from zmat.py, every methyl hydrogen turned by 12 degrees
+    about its bond, optimized with `PRECISE EF GNORM=0.01` (the original stops where its EF test is met).
+A candidate is kept when the original finishes without an error or fallback convergers and a second run of the same input
+gives identical numbers. Output: /out/hidden/<case>/<case>.{mop,json} (kind fmt, variant zmat).
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import zmat  # noqa: E402
+
+BIN, REF, OUT = sys.argv[1:4]
+BAD = ("CONVERGERS ARE NOW FORCED ON", "UNABLE", "FAILED", "NOT ACHIEVED", "ERROR")
+SP = "PM7 1SCF AUX(PRECISION=9) NOINTER"
+OPT = "PM7 PRECISE EF GNORM=0.01 AUX(PRECISION=9) NOINTER T=1200"
+
+# element, r, angle, dihedral, na, nb, nc (1-based; 0 = none); every flag 1
+LINEAR = {
+    "acetonitrile": [
+        ("N", 0, 0, 0, 0, 0, 0),
+        ("C", 1.16, 0, 0, 1, 0, 0),
+        ("C", 1.44, 180.0, 0, 2, 1, 0),
+        ("H", 1.10, 110.2, 60.0, 3, 2, 1),
+        ("H", 1.10, 110.2, 120.0, 3, 2, 4),
+        ("H", 1.10, 110.2, -120.0, 3, 2, 4),
+    ],
+    "propyne": [
+        ("H", 0, 0, 0, 0, 0, 0),
+        ("C", 1.06, 0, 0, 1, 0, 0),
+        ("C", 1.20, 180.0, 0, 2, 1, 0),
+        ("C", 1.46, 180.0, 0, 3, 2, 1),
+        ("H", 1.10, 110.5, 45.0, 4, 3, 2),
+        ("H", 1.10, 110.5, 120.0, 4, 3, 5),
+        ("H", 1.10, 110.5, -120.0, 4, 3, 5),
+    ],
+    "butyne": [
+        ("C", 0, 0, 0, 0, 0, 0),
+        ("C", 1.20, 0, 0, 1, 0, 0),
+        ("C", 1.46, 180.0, 0, 1, 2, 0),
+        ("C", 1.46, 180.0, 0, 2, 1, 3),
+        ("H", 1.10, 110.5, 30.0, 3, 1, 2),
+        ("H", 1.10, 110.5, 120.0, 3, 1, 5),
+        ("H", 1.10, 110.5, -120.0, 3, 1, 5),
+        ("H", 1.10, 110.5, 75.0, 4, 2, 1),
+        ("H", 1.10, 110.5, 120.0, 4, 2, 8),
+        ("H", 1.10, 110.5, -120.0, 4, 2, 8),
+    ],
+    "chloroacetonitrile": [
+        ("N", 0, 0, 0, 0, 0, 0),
+        ("C", 1.16, 0, 0, 1, 0, 0),
+        ("C", 1.46, 179.0, 0, 2, 1, 0),
+        ("Cl", 1.78, 110.0, 100.0, 3, 2, 1),
+        ("H", 1.10, 109.0, 120.0, 3, 2, 4),
+        ("H", 1.10, 109.0, -120.0, 3, 2, 4),
+    ],
+    "propiolic_aldehyde": [
+        ("H", 0, 0, 0, 0, 0, 0),
+        ("C", 1.06, 0, 0, 1, 0, 0),
+        ("C", 1.20, 180.0, 0, 2, 1, 0),
+        ("C", 1.44, 180.0, 0, 3, 2, 1),
+        ("O", 1.22, 124.0, 30.0, 4, 3, 2),
+        ("H", 1.11, 115.0, 180.0, 4, 3, 5),
+    ],
+    "cyanamide_methyl": [
+        ("N", 0, 0, 0, 0, 0, 0),
+        ("C", 1.16, 0, 0, 1, 0, 0),
+        ("N", 1.34, 180.0, 0, 2, 1, 0),
+        ("C", 1.46, 118.0, 150.0, 3, 2, 1),
+        ("H", 1.01, 115.0, 180.0, 3, 2, 4),
+        ("H", 1.10, 110.0, 60.0, 4, 3, 2),
+        ("H", 1.10, 110.0, 120.0, 4, 3, 6),
+        ("H", 1.10, 110.0, -120.0, 4, 3, 6),
+    ],
+}
+ROTORS = [
+    "toluene",
+    "chloroethane",
+    "dimethyl_sulfide",
+    "methanethiol",
+    "dmso",
+    "trimethylphosphine",
+    "bromomethane",
+    "dimethyl_disulfide",
+    "alanine",
+]
+
+
+def vec(t, key):
+    m = re.search(re.escape(key) + r"\[\d+\]=\s*\n(.*?)\n [A-Z]", t, re.S)
+    return [float(v.replace("D", "E")) for v in m.group(1).split()]
+
+
+def parse_arc(path):
+    L = open(path).read().split("\n")
+    i = max(k for k, line in enumerate(L) if "FINAL GEOMETRY OBTAINED" in line)
+    rows = []
+    for line in L[i + 4 :]:
+        p = line.split()
+        if len(p) < 9 or not re.match(r"^[A-Za-z]{1,2}$", p[0]):
+            break
+        rows.append([float(p[1]), float(p[3]), float(p[5])])
+    return rows
+
+
+def lines_of(rows):
+    out = []
+    for k, (e, r, a, d, na, nb, nc) in enumerate(rows):
+        fr, fa, fd = int(k >= 1), int(k >= 2), int(k >= 3)
+        out.append(f" {e}  {r:.8f} {fr}  {a:.8f} {fa}  {d:.8f} {fd}  {na} {nb} {nc}")
+    return out
+
+
+def run(key, kw, els, body, is_opt, tag):
+    w = f"{OUT}/_work/{key}_{tag}"
+    os.makedirs(w, exist_ok=True)
+    open(f"{w}/{key}.mop", "w").write(f"{kw}\n{key}\n\n" + "\n".join(body) + "\n")
+    subprocess.run([BIN, f"{key}.mop"], cwd=w, env={"PATH": "/usr/bin:/bin"}, capture_output=True)
+    out = open(f"{w}/{key}.out").read() if os.path.exists(f"{w}/{key}.out") else ""
+    bad = [b for b in BAD if b in out]
+    if bad or not os.path.exists(f"{w}/{key}.aux"):
+        return None, bad or ["no aux"], w
+    a = open(f"{w}/{key}.aux").read()
+    g = lambda tag: float(re.search(tag + r"=\s*(\S+)", a).group(1).replace("D", "E"))  # noqa: E731
+    ref = dict(
+        kind="fmt",
+        variant="zmat",
+        elements=els,
+        keywords=kw,
+        heat_of_formation=g("HEAT_OF_FORMATION:KCAL/MOL"),
+        atom_charges=vec(a, "ATOM_CHARGES"),
+        ionization_potential=g("IONIZATION_POTENTIAL:EV"),
+        dipole=g("DIPOLE:DEBYE"),
+        internal_coordinates=parse_arc(f"{w}/{key}.arc"),
+    )
+    if is_opt:
+        ref["optimized_geometry"] = vec(a, "ATOM_X_OPT:ANGSTROMS")
+    return ref, [], w
+
+
+def keep(key, kw, els, body, is_opt):
+    r0, bad, w = run(key, kw, els, body, is_opt, "a")
+    if r0 is None:
+        print("skip", key, bad, flush=True)
+        return
+    r1, bad, _ = run(key, kw, els, body, is_opt, "b")
+    if r1 != r0:
+        print("skip", key, "not reproducible", flush=True)
+        return
+    d = f"{OUT}/hidden/{key}"
+    os.makedirs(d, exist_ok=True)
+    json.dump(r0, open(f"{d}/{key}.json", "w"))
+    shutil.copy(f"{w}/{key}.mop", d)
+    print("kept", key, r0["heat_of_formation"], flush=True)
+
+
+for name, rows in LINEAR.items():
+    els = [r[0] for r in rows]
+    keep(f"zmat_linear_{name}", SP, els, lines_of(rows), False)
+    keep(f"zmat_linear_{name}_opt", OPT, els, lines_of(rows), True)
+
+for name in ROTORS:
+    mp = f"{REF}/hidden/{name}/{name}.mop"
+    L = open(mp).read().split("\n")
+    head = [t for t in L[0].split() if t.startswith("CHARGE=") or t in ("UHF", "DOUBLET", "TRIPLET")]
+    at = [line.split() for line in L[3:] if line.strip()]
+    els = [a[0] for a in at]
+    x = np.array([[float(a[1]), float(a[3]), float(a[5])] for a in at])
+    refs = zmat.build_refs(x)
+    if refs is None:
+        print("skip (collinear)", name, flush=True)
+        continue
+    zr = zmat.to_zmat(x, refs)
+    # methyl carbons: C with three H within 1.2 A
+    methyl = {
+        i
+        for i, e in enumerate(els)
+        if e == "C" and sum(els[j] == "H" and np.linalg.norm(x[i] - x[j]) < 1.2 for j in range(len(els))) == 3
+    }
+    turned = 0
+    rows = []
+    for k, (a, b, c, r, ang, dih) in enumerate(zr):
+        if els[k] == "H" and a in methyl and b is not None and els[b] != "H" and dih is not None:
+            dih = (dih + 12.0 + 180.0) % 360.0 - 180.0
+            turned += 1
+        rows.append((a, b, c, r, ang, dih))
+    if not turned:
+        print("skip (no methyl row)", name, flush=True)
+        continue
+    kw = " ".join(["PM7"] + head + OPT.split()[1:])
+    keep(f"zmat_rotor_{name}_opt", kw, els, zmat.write_zmat(els, rows), True)

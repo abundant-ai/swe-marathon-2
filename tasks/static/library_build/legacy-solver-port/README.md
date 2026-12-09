@@ -3,7 +3,40 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 24
+## Update 2026-12-09 (latest): version 25 (harder: one example per area, probed hidden cases)
+
+The Opus trial on version 22 (trial 169) scored 0.6 when its solver was graded locally with the version-23 verifier (398 of
+419 hidden cases; areas 4, 5, 6, 8, 9 and 10 complete) after 3.6 h: too easy. Two changes, difficulty first:
+
+1. **One example per area.** `/workspace/examples/` keeps `water`, `force_water`, `crambin_1cbn`, `zmat_methane`,
+   `cosmo_water`, `cosmo_grad_water`, `d_sih4`, `ci_water_c4`, `prot_opt_crambin_1cbn_c6` and `pbc_polyethylene`; the other
+   37 examples are hidden cases now (the agent can no longer confirm an area by its examples alone). The brief says that most
+   of each section has no example. The `allfixed_glycine_opt` mention is gone from the brief (the rule stays).
+2. **Hidden cases found by probing a real port.** The trial-169 solver (passes every earlier case of areas 4-6 and 8-10) was
+   run on new in-scope candidates made with the original; a candidate is added when the reference solution passes it:
+   * area 4 (`scripts/make_zmat_probe.py`): Z-matrices of nitriles and alkynes without dummy atoms, so that an atom's three
+     reference atoms are collinear and the original reports the dihedral of its own Z-matrix (6 cases: acetonitrile single
+     point and optimization, chloroacetonitrile optimization, N-methylcyanamide, propynal and propyne single points); the
+     brief now says that such rows are compared like every other row. Trial 169 fails all six;
+   * area 6: the hydroxyl radical (UHF doublet) at three more dielectric constants (`scripts/make_cosmo_probe.py`, second
+     pass `PROBE_OPEN=1`); trial 169 fails the gradients of all of them (0.011 kcal/mol/A against a 5e-3 limit);
+   * area 8: `ci_hydroxylamine_o11c4_m` (`CHARGE=-1 OPEN(1,1) C.I.=4`, from the `make_step8.py pool` set); trial 169 is
+     off by 7e-3 kcal/mol in the heat, everything else exact;
+   * area 10 (`make_step10.py`, new builders): seven hydrogen-bonded molecular crystals (formamide, formic acid, urea and
+     methanol; cubic, monoclinic and triclinic cells; 32 to 64 atoms). They found a bug in the reference solution, not in
+     trial 169: the N-H-C=O torsion term was missing for cells (3.4 and 14.7 kcal/mol in the heat of the formamide and
+     urea crystals). `solution/solver/pm7/pbc_corrections.py` now adds it with the cell's DISTANCE and DIHED (gradient filed
+     like the dispersion gradient);
+   * coverage without a trial-169 failure: COSMO single points and gradients of single-atom anions, linear molecules and
+     molecules with buried atoms (`scripts/make_cosmo_shapes.py`, 12 cases), a d-element cation set (version 24).
+   Probed without a new case: 104 + 144 COSMO candidates (one failure family, above), 165 C.I. candidates (the two other
+   failures were `BIRAD TRIPLET`, outside the brief), 13 more cells, Z-matrix soft-rotor optimizations (the reference
+   solution misses some of them as well, so none is used), an odd-electron protein (out of the reference solution's scope).
+   With these cases trial 169 would complete only areas 5, 9 and 10 (0.3).
+
+Hidden cases: 54, 38, 7, 95, 57, 58, 58, 50, 10 and 61 (488); examples: one per area (10).
+
+## Update 2026-12-09: version 24
 
 Version 23 passed nop 0.0 and oracle 1.0 (trials 174 and 175). Its audit (trial 176) reported 2 findings, both fixed:
 (1) the brief named the `state_energies` of C.I. jobs as the only quantity whose reference is a main-output number; it now

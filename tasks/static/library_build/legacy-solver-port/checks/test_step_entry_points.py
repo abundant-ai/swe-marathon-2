@@ -9,8 +9,8 @@ TASK = Path(__file__).resolve().parents[1]
 def test_entry_point_scores_all_ten_areas_with_the_area_reward():
     text = (TASK / "tests" / "verify.py").read_text()
     assert '"--step",\n        "10"' in text
-    assert '"47,33,7,85,47,47,53,43,10,50"' in text
-    assert '"8,6,1,5,4,4,6,7,1,5"' in text
+    assert '"54,38,7,95,57,58,58,50,10,61"' in text
+    assert '"1,1,1,1,1,1,1,1,1,1"' in text
     assert '"--reward-mode",\n        "area"' in text
 
 
@@ -29,15 +29,12 @@ def test_examples_do_not_collide_and_cover_every_area():
         "force_water.mop",
         "crambin_1cbn.mop",
         "zmat_methane.mop",
-        "pdb_ammonium.pdb",
         "cosmo_water.mop",
         "cosmo_grad_water.mop",
         "d_sih4.mop",
         "ci_water_c4.mop",
-        "ci_methylenimine_exci.mop",
         "prot_opt_crambin_1cbn_c6.mop",
         "pbc_polyethylene.mop",
-        "pbc_n2_crystal.mop",
     ):
         assert needed in names, needed
 

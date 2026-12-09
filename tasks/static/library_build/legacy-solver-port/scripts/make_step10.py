@@ -583,6 +583,42 @@ CH3F = [("C", [0, 0, 0]), ("F", [0, 0, 1.38])] + [
 ]
 
 
+# hydrogen-bonded molecules (added 2026-12-08, v25 probe): amide, acid, urea and alcohol crystals
+FORMAMIDE = [
+    ("C", [0, 0, 0]),
+    ("O", [0, 1.22, 0]),
+    ("N", [1.14, -0.66, 0]),
+    ("H", [-0.94, -0.55, 0]),
+    ("H", [2.06, -0.20, 0]),
+    ("H", [1.12, -1.67, 0]),
+]
+FORMIC_ACID = [
+    ("C", [0, 0, 0]),
+    ("O", [0, 1.21, 0]),
+    ("O", [1.16, -0.67, 0]),
+    ("H", [1.95, -0.10, 0]),
+    ("H", [-0.94, -0.55, 0]),
+]
+UREA = [
+    ("C", [0, 0, 0]),
+    ("O", [0, 1.22, 0]),
+    ("N", [1.16, -0.70, 0]),
+    ("N", [-1.16, -0.70, 0]),
+    ("H", [2.05, -0.25, 0]),
+    ("H", [1.13, -1.70, 0]),
+    ("H", [-2.05, -0.25, 0]),
+    ("H", [-1.13, -1.70, 0]),
+]
+METHANOL = [
+    ("C", [0, 0, 0]),
+    ("O", [1.42, 0, 0]),
+    ("H", [1.75, 0.90, 0]),
+    ("H", [-0.36, -1.03, 0]),
+    ("H", [-0.36, 0.51, 0.89]),
+    ("H", [-0.36, 0.51, -0.89]),
+]
+
+
 def eight_sites(a, mol, tilt=35):
     """eight molecules on the sites of a cubic cell of edge a (rock-salt-like arrangement), alternating orientations."""
     pos = []
@@ -909,6 +945,14 @@ CASES = {
         [([0.25, 0.25, 0.3], rotx(50)), ([0.75, 0.75, 0.7], rotx(-50) @ rotz(30))],
     ),
     # added 2026-12-08: layers and crystals whose translation vectors are far from perpendicular
+    # added 2026-12-08 (v25): hydrogen-bonded molecular crystals (amide, carboxylic acid, urea, alcohol)
+    "formamide_crystal": lambda: eight_sites(7.2, FORMAMIDE),
+    "formic_acid_crystal": lambda: eight_sites(7.0, FORMIC_ACID),
+    "urea_crystal": lambda: four_sites(np.diag([7.0, 7.2, 7.4]), UREA),
+    "methanol_crystal": lambda: eight_sites(7.4, METHANOL),
+    "formamide_crystal_tric": lambda: eight_sites_cell(triclinic(7.1, 7.2, 7.3, 78, 102, 84), FORMAMIDE),
+    "formic_acid_crystal_mono": lambda: eight_sites_cell(monoclinic(7.0, 7.1, 7.2, 110), FORMIC_ACID),
+    "urea_crystal_8": lambda: eight_sites(7.6, UREA),
     "graphane_hex_3x3": lambda: hex_graphane(3),
     "fluorographene_hex_3x3": lambda: hex_graphane(3, "F", 1.38),
     "pe_layer_oblique": lambda: oblique_chains(polyethylene(3), 4.6, 4.0),

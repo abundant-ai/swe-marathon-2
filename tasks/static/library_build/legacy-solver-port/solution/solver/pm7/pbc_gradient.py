@@ -160,4 +160,5 @@ def periodic_gradient(z, coords, el, ev):
             dxyz += _atom_row(ii, *args)
     dxyz += pbc_corrections.dispersion_gradient(z, x, ev.nbonds, lat)
     dxyz += pbc_corrections.hbond_energy_and_gradient(z, x, lat, True)[1]
+    dxyz += pbc_corrections.nhco_gradient_periodic(z, x, lat)
     return dxyz
