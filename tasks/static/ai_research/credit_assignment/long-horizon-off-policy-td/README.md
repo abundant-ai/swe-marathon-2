@@ -3147,3 +3147,23 @@ version 20 with these trials:
 | 164 | codex | GPT-6.2 Sol, reasoning effort max |
 | 165 | mini-swe-agent | DeepSeek v4.1 Flash |
 | 161, 166 | Oddish's automatic QA audits (GLM; GPT-6.2 Sol) | not solves |
+
+### 2026-12-09 — version 20 QA audits: one must-fix, now fixed for the next version
+
+The empty submission (163) scored 0, as it should. The oracle (162) is still in verification.
+Oddish's audit 166 (GPT-6.2 Sol) returned one must-fix and ten should-fix findings; audit 161
+(GLM) wrote the task description and raised none.
+
+- **Must-fix, fixed.** The tabular sentence added in version 20 told candidates how tabular credit
+  is split ("half of an instance's tabular credit ... does not by itself leave item 2 incomplete").
+  It now says only that noisy rewards may not allow 1% for any learner and asks for a report of how
+  close the learner gets. The running trials keep the uploaded text; the disclosure concerns the
+  tabular weights only and does not touch the noisy-sensor cases, so I let them run.
+- **Should-fix, fixed.** The oracle's PROGRESS log mentioned reviews "against the graders'
+  rubric"; it now says reviews of the paper against the code.
+- **Should-fix, left for later.** The report and theory pass flags accept a zero reproducibility
+  score or "partial" paper-code agreement; the control ladder stops at delay 200 and A = 4; the
+  initial values skip the linearity check; the source audit does not separate read failures from
+  no matches; the judge record may lack a backend revision; SVG figures reach the report judge
+  as text; and the unit-test pass count is still read from a JUnit file the sandbox user can write
+  (the count can only be forged by code that is run as the tests anyway).
