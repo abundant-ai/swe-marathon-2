@@ -1087,6 +1087,7 @@ and the instruction as they were before it.
 |---|---|---|---|
 | v24 (the port) | trial 135: raw 0.998, reward 0.977 (deterministic 1.0000; CUA 23 PASS, 1 PARTIAL; 112 min of sessions) | trial 137: 0 | `view_navigation` |
 | v25 (port + the QA fixes above) | trial 139: raw 0.991, reward 0.908 (deterministic 0.9998; CUA 23 PASS, 1 FAIL) | trial 143: 0 | `algo__3d_o3_boolean`, `post_line_plot` |
+| v26 (v25 + the drag helper, `post_line_plot`, whole numbers by value, the `qqs_with_field` exclusion) | trial 147: raw 0.995, reward 0.955 (deterministic 1.0000; CUA 23 PASS, 1 PARTIAL; 99 min of sessions, no rerun) | trial 149: 0 | `post_plugins` |
 
 Each loss was the grader's, and each is fixed for v26:
 
@@ -1127,3 +1128,16 @@ that change what a submission can score are fixed; the others are recorded here 
 
 Each upload is audited afresh and returns a different list, so this is where the audit-driven
 changes stop: later findings of the same kind (no score to gain) are recorded, not acted on.
+- `post_plugins` (v26): wheel scrolling meant for the plugin list reached the submission's
+  graphics area and zoomed its drawing; the explorer noted it and saved the shots anyway. The
+  context now says that the wheel zooms a drawing, where to scroll, and to start again when one
+  drawing changed and the other did not.
+
+Four runs with the reference as the submission (the reference control and the v24, v25 and v26
+oracles) each lost exactly one criterion out of 24 to a slip of the explorer, a different one
+each time: about 4 % per criterion and run. The slips found are fixed one by one, but an explorer
+that operates two programs through 17 sessions will keep making some. The old stage behaved the
+same (v23 oracle: 23 of 24). Under the ramp one lost criterion costs 0.045 to 0.09 of reward.
+`cua-verify --samples 3` would settle each criterion by majority over repeated sessions (about
+one run in eight would then lose a criterion, by the same estimate) for about twice the stage's
+time and cost; it is not turned on.
