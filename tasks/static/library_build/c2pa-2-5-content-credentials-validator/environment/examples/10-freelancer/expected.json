@@ -1,0 +1,153 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://c2pa.org/digitalsourcetype/empty",
+        "softwareAgent": {
+         "name": "Clip Studio",
+         "version": "8.11"
+        },
+        "when": "2026-07-15T23:44:52Z"
+       },
+       {
+        "action": "c2pa.edited"
+       },
+       {
+        "action": "c2pa.orientation"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "exclusions": [
+       {
+        "length": 2915,
+        "start": 20
+       }
+      ],
+      "hash": "b64'vKQXCS7nTn31XAbbPu4SfWN2qyBPlAqFCmYYb591oMM='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Street fair",
+      "photoshop:City": "Oslo"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Provenance Workbench",
+      "version": "2.7.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'KPPwTKJNfR7IbH5hUXSKwbJeDj0cFBksBMYv0lSL5DQ='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'INyYJJECkYC+U9789gFTsFAojH580LYpBJ51BFwC9d4='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'wzsAMsS0+pMNTpS9i0XPyaVhLG+VYG7aKmn64q/dofw='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:76f8143c-420c-4cbd-914a-a186e9deeb51",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5",
+    "signature": {
+     "algorithm": "Ed25519",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Unlisted Issuing CA",
+       "O": "Unlisted Issuer"
+      },
+      "serialNumber": "2919545257",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 16",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "signingCredential.ocsp.skipped",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:27ba3c71-4f51-4267-b337-5ff2af05d0a5": "Trusted"
+ }
+}
