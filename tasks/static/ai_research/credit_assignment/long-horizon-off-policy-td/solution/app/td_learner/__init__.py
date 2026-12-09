@@ -47,6 +47,9 @@ class Learner:
         self.one_backup = False
         # exogenous features, found from the data; packets are the rows without them
         self.detector = Detector(spec.feature_dim, spec.num_actions, spec.max_active)
+        # evaluation only: under a policy that reads the features, the actions would depend on an
+        # exogenous process, and nothing would make its features irrelevant
+        self.detector.enabled &= mode == "evaluation"
         self.drop = np.empty(0, dtype=np.int64)
         self.dropped = np.zeros(spec.feature_dim, dtype=bool)  # membership mask of ``drop``
         self.raw_ids: dict[bytes, int] = {}
@@ -269,8 +272,11 @@ class Learner:
                 self.dropped = np.zeros(len(self.theta), dtype=bool)
                 self.dropped[drop] = True
                 self._repacket()
+                old_value = np.empty(0, dtype=np.float64)  # new packet IDs: nothing to carry
+            else:
+                old_value = self.value
             counted = self.has_next & (self.packet >= 0)
-            old_splits, old_ids, old_value = self.splits, self.leaf_ids, self.value
+            old_splits, old_ids = self.splits, self.leaf_ids
             keep = eligible(self.tick, self.cap, self.window)
             self.splits = grow(self.hashes, outcomes(self.future, self.action, keep), counted, self.action,
                                self.reward, self.first)

@@ -30,7 +30,7 @@ ABLATIONS = {"key_tab150", "key_tile", "key_rand", "key_rand_noise", "umb_rand",
              "umb_tile", "chain_tab30k", "sparse_tab", "two_state", "hidden_mix"}
 FEEDBACK_CASES = {"two_state", "baird", "hidden_mix"}
 EXOGENOUS_CASES = {"key_alias_exo", "umb_tile_exo", "key_alias_exo8", "key_alias_exo64", "chain_alias_exo"}
-IMPLEMENTATION = "omr-memory-7"
+IMPLEMENTATION = "omr-memory-8"
 
 
 def candidates(case: Case, name: str) -> list[dict[str, Any]]:
