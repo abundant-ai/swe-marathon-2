@@ -62,7 +62,7 @@ def parse_keywords(line):
     job["one_scf"] = " 1SCF " in kw
     job["grad"] = " GRAD " in kw
     job["precise"] = " PRECISE " in kw
-    m = re.search(r" CHARGE=(-?\d+)", kw)
+    m = re.search(r" CHARGE=([+-]?\d+)", kw)
     job["charge"] = int(m.group(1)) if m else 0
     msdel = None
     for name, v in (

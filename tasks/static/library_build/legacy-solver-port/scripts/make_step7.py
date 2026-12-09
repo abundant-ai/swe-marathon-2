@@ -645,6 +645,19 @@ CASES = {
         "opt",
     ),
     "cobalt_tetracarbonyl_hydride_opt": (_hcoco4, 0, S1, "opt"),
+    # optimizations of molecules made only of d-orbital elements (v27 audit, subset mode)
+    "diiodine_opt": (lambda: linear(("I", 0.0), ("I", 2.75)), 0, S1, "opt"),
+    "iodine_cation_opt": (lambda: linear(("I", 0.0), ("I", 2.60)), 1, "UHF DOUBLET", "opt"),
+    "aluminum_triiodide_opt": (lambda: ax("Al", "I", TRI, 2.50), 0, S1, "opt"),
+    "silicon_tetraiodide_opt": (lambda: ax("Si", "I", TD, 2.43), 0, S1, "opt"),
+    "titanium_tetraiodide_opt": (lambda: ax("Ti", "I", TD, 2.55), 0, S1, "opt"),
+    "arsenic_triiodide_opt": (
+        lambda: ax("As", "I", np.array([[0.94, 0, -0.34], [-0.47, 0.814, -0.34], [-0.47, -0.814, -0.34]]), 2.55),
+        0,
+        S1,
+        "opt",
+    ),
+    "tetraiodoaluminate_opt": (lambda: ax("Al", "I", TD, 2.55), -1, S1, "opt"),
     # cation optimizations (added 2026-12-08, subset mode)
     "silver_diammine_opt": (lambda: ammines("Ag", LIN, 2.15), 1, S1, "opt"),
     "copper_diammine_opt": (lambda: ammines("Cu", LIN, 1.95), 1, S1, "opt"),
@@ -866,6 +879,12 @@ HIDDEN = {
     "silver_diammine_opt",
     "copper_dicarbonyl_opt",
     "titanium_trichloride_cation_opt",
+    # molecules made only of d-orbital elements (v27 audit; the two aluminum iodides need the fallback convergers)
+    "diiodine_opt",
+    "iodine_cation_opt",
+    "silicon_tetraiodide_opt",
+    "titanium_tetraiodide_opt",
+    "arsenic_triiodide_opt",
 }
 
 NAMES = {k: "d_" + k for k in CASES}

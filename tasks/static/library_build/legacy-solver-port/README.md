@@ -3,7 +3,25 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 27 (v26 audit fixes, harder Z-matrix cases)
+## Update 2026-12-09 (latest): version 28 (v27 audit fixes)
+
+Version 27 (501 hidden) passed nop 0 / oracle 1.0 (501/501). Its audit had four should-fix findings:
+
+* F1, charged UHF jobs in areas 1 and 2: `scripts/make_charged_uhf.py` builds radical cations and anions (UHF DOUBLET) of the
+  area-1 molecules. All 7 FORCE candidates pass the screen and are added to area 2 (trial 169 fails two: methyl chloride and
+  phosphine cations). None of the 9 single-point candidates does: the original's atom charges move by 1e-5 to 4e-3 when
+  the ion is only rotated (its SCF stop point), above the area-1 limit of 1e-5. The brief now says that a UHF single point
+  is of a neutral molecule and that UHF ions occur in optimizations and FORCE jobs.
+* F2, the filter wording: the brief no longer says the port "is delivered as source"; it says that only the numbers each
+  job writes are graded, as `task.toml` does.
+* F3, an optimization of a molecule made only of d-orbital elements: `make_step7.py` (subset mode) adds I2, I2+, SiI4, TiI4
+  and AsI3 optimizations to area 7 (AlI3 and AlI4- need the fallback convergers and are dropped).
+* F4, `CHARGE=+1`: the reference solution read an explicitly signed charge as 0 (`pm7/system.py`); fixed. Three of the new
+  FORCE inputs write `CHARGE=+1`.
+
+Hidden cases: 54, 45, 7, 101, 57, 58, 63, 57, 10 and 61 (513).
+
+## Update 2026-12-09: version 27 (v26 audit fixes, harder Z-matrix cases)
 
 Version 26 (v25 audit fixes, 495 hidden) passed nop 0 / oracle 1.0 (495/495); the approved Opus trial runs on version 26.
 The version-26 audit had two should-fix findings:
