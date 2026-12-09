@@ -156,20 +156,20 @@ agent's environment, and the KiCad files it holds are unreadable there.
 
 ## Task quality ratings
 
-From `harbor check` with `resources/task-implementation.toml` (sha256 `8bab3bf5…`), report in
+From `harbor check` (2026-12-09) with `resources/task-implementation.toml` (sha256
+`5fcba0cf…`) on commit `2d1ca9c1`, the files of Oddish version 26. Report in
 `review/check-result.json`, adopted unchanged; scores in `task.toml` under
-`[metadata.task_rating]`. The review ran on an earlier version, before the model trial, the
-final grader changes and the wider scope; the difficulty row adds the first trial's result. A
-new `harbor check` on the full scope has not been run, so these scores describe the earlier
-scope.
+`[metadata.task_rating]`. Stage: trial-backed. The scores equal those of the 2026-11-27 review
+of version 6 (rubric `8bab3bf5…`), which this one replaces. The reviewer could read the earlier
+table in this README, so the two reviews are not independent.
 
 | Dimension | Score | Confidence | Rationale | Gaps |
 | --- | --- | --- | --- | --- |
-| Novelty | 3 | medium | No benchmark task covers electronics design: design files, ERC and DRC rules, fabrication formats and plots. The method is OpenFOAM's; the domain and deliverables are new. | Deep SWE, Frontier SWE and Multi-Step SWE not compared. |
-| Verifiability | 4 | high | Recorded runs, each passing only if every check does, on a pinned dataset; reference solution 1.0, do-nothing 0.0; calibrated plot tolerance. | KiCad is not fully deterministic; the variation found is absorbed or left out. |
+| Novelty | 3 | medium | No benchmark task covers electronics design: design files, ERC and DRC rules, fabrication formats, 3D exports and renders. The method is OpenFOAM's; the domain and deliverables are new. | Deep SWE, Frontier SWE and Multi-Step SWE not compared. |
+| Verifiability | 4 | high | 26,540 recorded runs in 34 families, each passing only if every check does, on a pinned dataset; reference 1.0 in three runs, do-nothing 0.0; calibrated plot and render tolerances; the trial's 0.623 shows partial work is told from full. | KiCad is not fully deterministic; the variation found is absorbed or left out (103 checks). |
 | Realism | 3 | medium | Teams run `kicad-cli` in CI for ERC/DRC and fabrication outputs; the constraints match a real clean-room rebuild. | No cited demand for a compatible reimplementation. |
-| Difficulty | 3 | medium | File formats, connectivity and net naming, ERC and DRC rules, every fabrication writer, and plots in KiCad's stroke font, in 12 hours. One trial scored 0.61, with families from 0.04 to 1.0. | One trial, one model. |
-| Initial feasibility | 3 | medium | Documented formats, outputs deterministic after normalisation, and the real tool runnable on any input. | DRC geometry and zone fills are the least certain. |
+| Difficulty | 3 | medium | File formats, connectivity, ERC and DRC rules, every fabrication writer, plots in KiCad's stroke font, 3D exports and importers, in 12 hours. Opus 5.5 reached raw 0.623 in 10 h 21 min, with families from 0.00 (`3d-pdf`) to 1.00. | One valid full-scope trial, one model. |
+| Initial feasibility | 3 | medium | Documented formats, outputs deterministic after normalisation, the real tool runnable on any input, and partial credit per family. | DRC geometry, zone fills and the 3D outputs are the least certain. |
 
 Readiness: 16 criteria pass and 2 do not apply. `ultra_long_horizon` fails because the task is
 one 12-hour step; that is the design.
@@ -295,3 +295,8 @@ Version 26 on Oddish: reference 1.0 in three runs (26,540 of 26,540 tests), do-n
 Its audit raised twelve findings, six of them blocking; each was answered as by design or not
 required, and the verdict is accept. The Opus trial was not rerun: versions 24 to 26 grade a
 submission the same way unless it runs past the deadline or leaves processes behind.
+
+Ran `harbor check` on commit `2d1ca9c1` with the current rubric and replaced the ratings of
+version 6: novelty 3, verifiability 4, realism 3, difficulty 3, initial feasibility 3, the same
+scores, now trial-backed. This changed only `[metadata.task_rating]` in `task.toml`, the report
+in `review/` and this README, so it was not uploaded as a new Oddish version.
