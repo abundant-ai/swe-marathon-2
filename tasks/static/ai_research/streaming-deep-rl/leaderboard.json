@@ -12,6 +12,7 @@
    0.583
   ],
   "plan": "fixed plan of 102 runs",
+  "final_package": {"trials_nop": [116, 118], "nop_reward": 0.0, "trials_oracle": [117, 119], "raw": [0.5751392623592405, 0.5751392623592405], "standard_error": 0.040, "experiment": "streaming-deep-rl-v12-final (a7195123) holds 118 and 119", "graded": "2026-12-09"},
   "note": "Three gradings of package version 8 (trials 69, 70, 71) agree to every digit: 0.5751392623592405, standard error 0.040, continuous +0.242, discrete +0.908, every check passed. Lab measurement job: 0.583. Three gradings of package version 9 (trials 81, 82, 83; same learner, record extended with two null sweeps) gave the same 0.5751392623592405. Package 10 (trials 89-91): 0.5751, 0.5751, 0.5829. Trial 91 ran on faster hardware (about 370 s per continuous run against 610 s) and every run's score differs from the other gradings, so the oracle is reproducible bit for bit only on the same machine type; the difference (+0.008) is a fifth of the standard error.",
   "previous": {
    "entry": "trial c0d3fd54-35's learner with a change detector that restarts the learner and discount 0.995 for continuous actions (author, round three), installed 2026-12-08",

@@ -5,7 +5,7 @@ streaming deep reinforcement learning learner: one transition at a time, one
 update per step, no replay buffer, no batches, no target network. The
 candidate-facing request is [instruction.md](instruction.md).
 
-**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eight gradings; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; seven Codex sessions scored 0 to 0.17, six of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
+**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (ten gradings, two of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; seven Codex sessions scored 0 to 0.17, six of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
 There is one task and no scale levels. On 2026-12-06 the author decided to
 drop the S/M/L ladder and keep a single task at the final difficulty: the
 published streaming method is raw score 0, the pool has continuous and discrete
@@ -1790,17 +1790,20 @@ Not done, and why:
 - `harbor check` and the task-rating follow-up: no model credentials in this
   environment. `task.toml` has no `[metadata.task_rating]` block, and none is
   invented.
-- A grading of the final package: the platform has failed every new image
-  build for this task since about 05:20 UTC (trials 103 to 111, a probe
-  package, and the final package's trials 113 and 114 at 06:55 UTC, the last
-  two on the agent image because the runner was reformatted). The build logs
-  are on Modal (`modal image logs im-SsjLN6yD6Enz11aDNtHqpi`) and cannot be
-  read from the authoring environment. Both Dockerfiles are unchanged since
-  package 10, which built; the `uv` base image still resolves and the
-  dependency install completes locally.
-  The oracle's standing score is the package 10 gradings. Packages 11 and 12
-  and the final package differ from package 10 in the verifier's matcher
-  (covered by the fixtures), the oracle's records, and formatting.
+
+Final package, graded 2026-12-09 after the image fix. Two no-submission
+trials (116, 118) scored 0.0. Two oracle gradings (117, 119) both gave raw
+0.5751392623592405, standard error 0.040, every mandatory check passed, the
+research record complete: the same value to every digit as the gradings of
+packages 8, 9 and 10. The verifier's matcher fix, the added records and the
+reformatting did not move the score. Trials 118 and 119 are in the Oddish
+experiment `streaming-deep-rl-v12-final` (`a7195123`), which holds only the
+final package; 116 and 117 are in the earlier experiment `53fc5a0d`. Each
+oracle grading took about 55 minutes.
+
+Before the fix, the platform failed every new image build for this task from
+about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
+at 06:55 UTC).
 
 Image builds, diagnosed and fixed the same day. Three probe packages, each
 with one step of the agent Dockerfile removed (system packages, the
