@@ -1,0 +1,45 @@
+#!/bin/sh
+# levelcheck LEVEL [--plugin FILE] [--fuel N]
+#
+# Runs a plugin on one level the way the editor does (release fuel and memory unless --fuel is
+# given), prints how the run ended, the fuel used and the linear memory at the end, then the
+# report (the last complete line of output) and, for the report's plan and every feature
+# witness, whether it is legal, whether it wins, its length and which features it touches.
+# It knows nothing about a level beyond its rules: it never says whether a level can be
+# finished, what its par is, or whether a feature is needed.
+set -eu
+
+usage() {
+    echo "usage: levelcheck LEVEL [--plugin FILE] [--fuel N]" >&2
+    exit 2
+}
+
+[ $# -ge 1 ] || usage
+level=$1
+shift
+plugin=/app/audit.wasm
+fuel=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --plugin) [ $# -ge 2 ] || usage; plugin=$2; shift 2 ;;
+        --fuel) [ $# -ge 2 ] || usage; fuel=$2; shift 2 ;;
+        *) usage ;;
+    esac
+done
+[ -f "$level" ] || { echo "levelcheck: no such level: $level" >&2; exit 2; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+if [ -n "$fuel" ]; then
+    sluice-host --fuel "$fuel" --out "$work/out" --stats "$work/stats" "$plugin" < "$level"
+else
+    sluice-host --out "$work/out" --stats "$work/stats" "$plugin" < "$level"
+fi
+echo "run:    $(cat "$work/stats")"
+if [ -s "$work/out" ] && [ "$(tail -c 1 "$work/out" | od -An -c | tr -d ' ')" = '\n' ]; then
+    last=$(tail -n 1 "$work/out")
+else
+    last=$(awk '{ prev = cur; cur = $0 } END { print prev }' "$work/out")
+fi
+echo "report: $last"
+sluice-replay "$level" --report "$work/out" | sed 's/^/check:  /'
