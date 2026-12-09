@@ -27,11 +27,13 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
-os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1")
+os.environ.setdefault(
+    "XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+)
 
 TASK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TASK / "environment" / "app"))
-sys.path.insert(0, str(TASK / "solution"))
+sys.path.insert(0, str(TASK / "checks" / "reference"))
 
 
 def random_learner(obs, act, run):
@@ -48,7 +50,12 @@ def random_learner(obs, act, run):
         if act.kind == "discrete":
             action = jax.random.randint(sample, (), 0, act.num_actions)
         else:
-            action = jax.random.uniform(sample, act.shape, minval=jnp.asarray(act.low), maxval=jnp.asarray(act.high))
+            action = jax.random.uniform(
+                sample,
+                act.shape,
+                minval=jnp.asarray(act.low),
+                maxval=jnp.asarray(act.high),
+            )
         return action, {**state, "key": key}
 
     return Learner(init, act_fn, lambda state, *transition: state)
@@ -59,7 +66,11 @@ def zero_learner(obs, act, run):
     import jax.numpy as jnp
     from runner.specs import Learner
 
-    action = jnp.zeros((), jnp.int32) if act.kind == "discrete" else jnp.zeros(act.shape, jnp.float32)
+    action = (
+        jnp.zeros((), jnp.int32)
+        if act.kind == "discrete"
+        else jnp.zeros(act.shape, jnp.float32)
+    )
     return Learner(
         lambda key: {"params": {"unused": jnp.zeros((1,), jnp.float32)}},
         lambda state, observation: (action, state),
@@ -85,8 +96,14 @@ def one_run(job: tuple[str, str, int, int, bool]) -> float | None:
     else:
         drawn = presentations.sample(task.observation_spec, np.random.default_rng(seed))
     obs = drawn.spec(task.observation_spec)
-    make = {"reference": reference.make_learner, "random": random_learner, "zero": zero_learner}[kind]
-    learner = make(obs, task.action_spec, RunConfig(param_budget(obs, task.action_spec), steps))
+    make = {
+        "reference": reference.make_learner,
+        "random": random_learner,
+        "zero": zero_learner,
+    }[kind]
+    learner = make(
+        obs, task.action_spec, RunConfig(param_budget(obs, task.action_spec), steps)
+    )
     compiled = CompiledLearner(export_learner(learner, obs, task.action_spec))
     return final_score(run_stream(compiled, task, drawn, steps, seed), steps)
 
@@ -94,7 +111,11 @@ def one_run(job: tuple[str, str, int, int, bool]) -> float | None:
 def summarise(scores: list[float | None]) -> tuple[float, float, int]:
     """Return mean, standard deviation and count of the runs that produced a score."""
     kept = [score for score in scores if score is not None]
-    return statistics.fmean(kept), (statistics.stdev(kept) if len(kept) > 1 else 0.0), len(kept)
+    return (
+        statistics.fmean(kept),
+        (statistics.stdev(kept) if len(kept) > 1 else 0.0),
+        len(kept),
+    )
 
 
 def main() -> int:
@@ -106,14 +127,27 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tasks", nargs="+", required=True)
     parser.add_argument("--seeds", type=int, default=30)
-    parser.add_argument("--steps", type=int, default=None, help="override run length (pilots only)")
+    parser.add_argument(
+        "--steps", type=int, default=None, help="override run length (pilots only)"
+    )
     parser.add_argument("--floor", choices=("reference", "random"), default="reference")
-    parser.add_argument("--ceiling-multiple", type=int, default=5, help="1 uses the reference at the task's own length")
-    parser.add_argument("--plain", action="store_true", help="tasks as they are: no reordering, padding or scaling")
+    parser.add_argument(
+        "--ceiling-multiple",
+        type=int,
+        default=5,
+        help="1 uses the reference at the task's own length",
+    )
+    parser.add_argument(
+        "--plain",
+        action="store_true",
+        help="tasks as they are: no reordering, padding or scaling",
+    )
     parser.add_argument("--ceilings", type=Path, default=None)
     parser.add_argument("--seeds-per-task", type=int, default=10)
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
-    parser.add_argument("--out", type=Path, default=TASK / "tests" / "private" / "eval.json")
+    parser.add_argument(
+        "--out", type=Path, default=TASK / "tests" / "private" / "eval.json"
+    )
     args = parser.parse_args()
     supplied = json.loads(args.ceilings.read_text()) if args.ceilings else {}
 
@@ -125,20 +159,36 @@ def main() -> int:
             jobs.append(("random", name, 20_000 + seed, steps))
             jobs.append(("zero", name, 40_000 + seed, steps))
             if name not in supplied and args.ceiling_multiple > 1:
-                jobs.append(("ceiling", name, 30_000 + seed, steps * args.ceiling_multiple))
+                jobs.append(
+                    ("ceiling", name, 30_000 + seed, steps * args.ceiling_multiple)
+                )
     with ProcessPoolExecutor(args.jobs) as pool:
         scores = list(
-            pool.map(one_run, [("reference" if k == "ceiling" else k, n, s, t, args.plain) for k, n, s, t in jobs])
+            pool.map(
+                one_run,
+                [
+                    ("reference" if k == "ceiling" else k, n, s, t, args.plain)
+                    for k, n, s, t in jobs
+                ],
+            )
         )
 
     tasks, report = [], []
     for name in args.tasks:
         steps = args.steps or make_task(name).default_steps
-        pick = lambda kind: summarise([score for job, score in zip(jobs, scores) if job[0] == kind and job[1] == name])
+        pick = lambda kind, name=name: summarise(
+            [
+                score
+                for job, score in zip(jobs, scores)
+                if job[0] == kind and job[1] == name
+            ]
+        )
         random, random_sd, random_n = pick("random")
         zero, zero_sd, zero_n = pick("zero")
         trivial = max((random, random_sd, random_n), (zero, zero_sd, zero_n))
-        floor, floor_sd, floor_n = pick("reference") if args.floor == "reference" else trivial
+        floor, floor_sd, floor_n = (
+            pick("reference") if args.floor == "reference" else trivial
+        )
         if name in supplied:
             ceiling, ceiling_sd, ceiling_n = float(supplied[name]), 0.0, 1
         elif args.ceiling_multiple > 1:
@@ -179,7 +229,12 @@ def main() -> int:
         "limits": {"copy_cosine": 0.999, "copy_share": 0.9, "checkpoints": 400},
         "compatibility": {
             # Pool tasks that are not scored still get one run each under the mandatory checks.
-            "tasks": development + [name for name in args.tasks if name not in admitted_names and name not in development],
+            "tasks": development
+            + [
+                name
+                for name in args.tasks
+                if name not in admitted_names and name not in development
+            ],
             "development": development,
             "steps": 200_000,
             "full_steps": 200_000,
@@ -190,11 +245,19 @@ def main() -> int:
     }
     # The individual calibration runs are authoring records and stay out of the task package.
     runs = [
-        {"kind": job[0], "task": job[1], "seed": job[2], "steps": job[3], "score": score}
+        {
+            "kind": job[0],
+            "task": job[1],
+            "seed": job[2],
+            "steps": job[3],
+            "score": score,
+        }
         for job, score in zip(jobs, scores)
     ]
     (TASK / "experiment" / "baselines").mkdir(parents=True, exist_ok=True)
-    (TASK / "experiment" / "baselines" / "calibration_runs.json").write_text(json.dumps(runs, indent=2))
+    (TASK / "experiment" / "baselines" / "calibration_runs.json").write_text(
+        json.dumps(runs, indent=2)
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(settings, indent=2))
     return 0

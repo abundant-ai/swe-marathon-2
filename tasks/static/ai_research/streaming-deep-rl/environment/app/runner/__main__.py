@@ -18,11 +18,19 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
-os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1")
+os.environ.setdefault(
+    "XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+)
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 
-def build(learner_name: str, task_name: str, presentation_seed: int | None, steps: int | None):
+def build(
+    learner_name: str,
+    task_name: str,
+    presentation_seed: int | None,
+    steps: int | None,
+    regime: str | None = None,
+):
     """Compile ``learner_name`` for a task and return everything a run needs.
 
     Args:
@@ -45,15 +53,23 @@ def build(learner_name: str, task_name: str, presentation_seed: int | None, step
     from runner.tasks import make_task
 
     task = make_task(task_name)
+    total_steps = steps or task.default_steps
     if presentation_seed is None:
         presentation = presentations.identity(task.observation_spec)
     else:
-        presentation = presentations.sample(task.observation_spec, np.random.default_rng(presentation_seed))
+        presentation = presentations.sample(
+            task.observation_spec,
+            np.random.default_rng(presentation_seed),
+            action=task.action_spec,
+            total_steps=total_steps,
+            regime=regime,
+        )
     obs_spec = presentation.spec(task.observation_spec)
-    total_steps = steps or task.default_steps
     budget = param_budget(obs_spec, task.action_spec)
     module = importlib.import_module(learner_name)
-    learner = module.make_learner(obs_spec, task.action_spec, RunConfig(budget, total_steps))
+    learner = module.make_learner(
+        obs_spec, task.action_spec, RunConfig(budget, total_steps)
+    )
     compiled = CompiledLearner(export_learner(learner, obs_spec, task.action_spec))
     return compiled, task, presentation, total_steps, budget, obs_spec
 
@@ -61,9 +77,12 @@ def build(learner_name: str, task_name: str, presentation_seed: int | None, step
 def run_one(job: tuple[str, str, int, int | None, int | None]) -> dict:
     """Run one (learner, task, seed) job and return a JSON-ready record."""
     from runner.loop import final_score, run_stream
+    from runner.presentation import regime_of
 
-    learner_name, task_name, seed, steps, presentation_seed = job
-    compiled, task, presentation, total_steps, _, _ = build(learner_name, task_name, presentation_seed, steps)
+    learner_name, task_name, seed, steps, presentation_seed, regime = job
+    compiled, task, presentation, total_steps, _, _ = build(
+        learner_name, task_name, presentation_seed, steps, regime
+    )
     start = time.perf_counter()
     log = run_stream(compiled, task, presentation, total_steps, seed)
     return {
@@ -73,6 +92,7 @@ def run_one(job: tuple[str, str, int, int | None, int | None]) -> dict:
         "steps": log.steps,
         "total_steps": total_steps,
         "presentation_seed": presentation_seed,
+        "regime": regime_of(presentation),
         "score": final_score(log, total_steps),
         "failure": log.failure,
         "episodes": log.episodes,
@@ -92,7 +112,9 @@ def check(learner_name: str, task_names: list[str]) -> int:
         failures += 1
         print(f"PACKAGE: {problem}")
     for task_name in task_names:
-        compiled, task, _, _, budget, obs_spec = build(learner_name, task_name, None, None)
+        compiled, task, _, _, budget, obs_spec = build(
+            learner_name, task_name, None, None
+        )
         description = compiled.describe()
         problems = limit_violations(description, budget)
         failures += bool(problems)
@@ -120,6 +142,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--seeds", nargs="+", type=int, default=[0])
     run.add_argument("--steps", type=int, default=None)
     run.add_argument("--presentation-seed", type=int, default=None)
+    run.add_argument(
+        "--regime",
+        choices=("dropouts", "late_rewards", "change"),
+        default=None,
+        help="hard condition of the drawn presentation; drawn at random when omitted (needs --presentation-seed)",
+    )
     run.add_argument("--jobs", type=int, default=os.cpu_count())
     run.add_argument("--out", type=Path, default=None)
     checker = commands.add_parser("check", help="report sizes, cost and step time")
@@ -128,11 +156,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.learner, args.tasks)
-    jobs = [(args.learner, task, seed, args.steps, args.presentation_seed) for task in args.tasks for seed in args.seeds]
+    jobs = [
+        (args.learner, task, seed, args.steps, args.presentation_seed, args.regime)
+        for task in args.tasks
+        for seed in args.seeds
+    ]
     with ProcessPoolExecutor(max_workers=min(args.jobs, len(jobs))) as pool:
         records = list(pool.map(run_one, jobs))
     for record in records:
-        print(f"{record['task']} seed {record['seed']}: score {record['score']} failure {record['failure']}")
+        print(
+            f"{record['task']} seed {record['seed']}: score {record['score']} failure {record['failure']}"
+        )
     if args.out:
         args.out.write_text(json.dumps(records))
     return 0

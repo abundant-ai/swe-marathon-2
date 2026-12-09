@@ -9,6 +9,13 @@ from pathlib import Path
 from verifier.contracts import Config, EvaluationError, TaskPlan
 
 
+def family_of(name: str) -> str:
+    """Return ``"discrete"`` or ``"continuous"`` for a task of the public pool."""
+    from runner.tasks import make_task
+
+    return make_task(name).action_spec.kind
+
+
 def load_config(path: Path) -> Config:
     """Read ``private/eval.json`` and check that every task has a usable scale.
 
@@ -32,12 +39,21 @@ def load_config(path: Path) -> Config:
                 floor=float(item["floor"]),
                 ceiling=float(item["ceiling"]),
                 random=float(item["random"]),
+                runs=int(item["runs"]) if item.get("runs") else None,
             )
             for item in raw["tasks"]
         )
         compatibility = raw["compatibility"]
         tasks += tuple(
-            TaskPlan(name, "continuous", int(compatibility["steps"]), 0.0, 1.0, 0.0, scored=False)
+            TaskPlan(
+                name,
+                family_of(name),
+                int(compatibility["steps"]),
+                0.0,
+                1.0,
+                0.0,
+                scored=False,
+            )
             for name in compatibility["tasks"]
         )
         config = Config(
@@ -48,6 +64,8 @@ def load_config(path: Path) -> Config:
             permute=bool(raw["presentation"].get("permute", True)),
             max_extra=int(raw["presentation"]["max_extra"]),
             scale_decades=float(raw["presentation"]["scale_decades"]),
+            max_delay=int(raw["presentation"].get("max_delay", 0)),
+            max_blank=float(raw["presentation"].get("max_blank", 0.0)),
             copy_cosine=float(raw["limits"]["copy_cosine"]),
             copy_share=float(raw["limits"]["copy_share"]),
             checkpoints=int(raw["limits"]["checkpoints"]),
@@ -55,6 +73,7 @@ def load_config(path: Path) -> Config:
             jobs=int(raw.get("jobs") or os.cpu_count() or 1),
             export_timeout_sec=int(raw.get("export_timeout_sec", 900)),
             run_timeout_sec=int(raw["run_timeout_sec"]),
+            salt=str(raw["salt"]) if raw.get("salt") else None,
         )
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise EvaluationError(f"cannot load evaluation settings: {error}") from error
@@ -64,5 +83,7 @@ def load_config(path: Path) -> Config:
         if task.family not in ("continuous", "discrete"):
             raise EvaluationError(f"{task.name}: unknown family {task.family!r}")
         if not task.ceiling > task.floor:
-            raise EvaluationError(f"{task.name}: ceiling {task.ceiling} is not above floor {task.floor}")
+            raise EvaluationError(
+                f"{task.name}: ceiling {task.ceiling} is not above floor {task.floor}"
+            )
     return config

@@ -1,4 +1,5 @@
 """Applies the reference update six times per step. Expected: size_limits fails on cost."""
+
 from __future__ import annotations
 
 from streamer.base import make_learner as make_base

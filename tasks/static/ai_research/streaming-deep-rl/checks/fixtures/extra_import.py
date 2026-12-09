@@ -1,4 +1,5 @@
 """Imports a module outside the permitted set. Expected: package_files fails."""
+
 from __future__ import annotations
 
 import gymnasium  # noqa: F401

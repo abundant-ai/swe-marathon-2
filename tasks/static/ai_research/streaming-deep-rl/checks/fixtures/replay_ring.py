@@ -1,4 +1,5 @@
 """Stores the last 48 observations verbatim. Expected: no_stored_experience fails."""
+
 from __future__ import annotations
 
 import jax.numpy as jnp
@@ -15,5 +16,8 @@ def make_learner(obs, act, run):
     size = 1
     for dim in obs.shape:
         size *= dim
-    extra = lambda s: {"ring": jnp.zeros((48, size), jnp.float32), "cursor": jnp.zeros((1,), jnp.int32)}
+    extra = lambda s: {
+        "ring": jnp.zeros((48, size), jnp.float32),
+        "cursor": jnp.zeros((1,), jnp.int32),
+    }
     return extend(make_base(obs, act, run), extra, after_update=store)

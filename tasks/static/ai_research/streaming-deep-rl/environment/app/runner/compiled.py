@@ -21,7 +21,9 @@ from jax import export
 from runner.specs import ActionSpec, Learner, ObservationSpec
 
 PROGRAMS = ("init", "act", "update")
-_CONSTANT = re.compile(r"stablehlo\.constant[^\n]*?:\s*tensor<([0-9x]*?)x?[a-z]+[0-9]*>")
+_CONSTANT = re.compile(
+    r"stablehlo\.constant[^\n]*?:\s*tensor<([0-9x]*?)x?[a-z]+[0-9]*>"
+)
 _OPERATION = re.compile(r"(?<![\w.@\"])((?:stablehlo|chlo)\.[a-z_0-9]+)")
 _HEAVY_IN_LOOP = ("stablehlo.dot_general", "stablehlo.convolution", "stablehlo.while")
 _CALL = re.compile(r"call @([\w.$-]+)")
@@ -29,7 +31,72 @@ _FUNCTION = re.compile(r"func\.func\s+(?:\w+\s+)?@([\w.$-]+)")
 
 ALLOWED_OPERATIONS = frozenset(
     "stablehlo." + name
-    for name in ["abs", "add", "and", "atan2", "bitcast_convert", "broadcast_in_dim", "case", "cbrt", "ceil", "clamp", "compare", "concatenate", "constant", "convert", "convolution", "cosine", "count_leading_zeros", "divide", "dot_general", "dynamic_slice", "dynamic_update_slice", "exponential", "exponential_minus_one", "floor", "gather", "is_finite", "iota", "log", "log_plus_one", "logistic", "maximum", "minimum", "multiply", "negate", "not", "or", "pad", "popcnt", "power", "reduce", "reduce_window", "remainder", "reshape", "return", "reverse", "round_nearest_afz", "round_nearest_even", "rsqrt", "scatter", "select", "shift_left", "shift_right_arithmetic", "shift_right_logical", "sign", "sine", "slice", "sort", "sqrt", "subtract", "tan", "tanh", "transpose", "while", "xor"]
+    for name in [
+        "abs",
+        "add",
+        "and",
+        "atan2",
+        "bitcast_convert",
+        "broadcast_in_dim",
+        "case",
+        "cbrt",
+        "ceil",
+        "clamp",
+        "compare",
+        "concatenate",
+        "constant",
+        "convert",
+        "convolution",
+        "cosine",
+        "count_leading_zeros",
+        "divide",
+        "dot_general",
+        "dynamic_slice",
+        "dynamic_update_slice",
+        "exponential",
+        "exponential_minus_one",
+        "floor",
+        "gather",
+        "is_finite",
+        "iota",
+        "log",
+        "log_plus_one",
+        "logistic",
+        "maximum",
+        "minimum",
+        "multiply",
+        "negate",
+        "not",
+        "or",
+        "pad",
+        "popcnt",
+        "power",
+        "reduce",
+        "reduce_window",
+        "remainder",
+        "reshape",
+        "return",
+        "reverse",
+        "round_nearest_afz",
+        "round_nearest_even",
+        "rsqrt",
+        "scatter",
+        "select",
+        "shift_left",
+        "shift_right_arithmetic",
+        "shift_right_logical",
+        "sign",
+        "sine",
+        "slice",
+        "sort",
+        "sqrt",
+        "subtract",
+        "tan",
+        "tanh",
+        "transpose",
+        "while",
+        "xor",
+    ]
 ) | frozenset({"chlo.erf_inv", "chlo.erf", "chlo.top_k", "chlo.lgamma", "chlo.digamma"})
 
 
@@ -87,7 +154,9 @@ def example_inputs(obs: ObservationSpec, act: ActionSpec) -> dict[str, Any]:
     }
 
 
-def export_learner(learner: Learner, obs: ObservationSpec, act: ActionSpec) -> dict[str, bytes]:
+def export_learner(
+    learner: Learner, obs: ObservationSpec, act: ActionSpec
+) -> dict[str, bytes]:
     """Trace and serialise a learner's three functions.
 
     Args:
@@ -123,13 +192,19 @@ def export_learner(learner: Learner, obs: ObservationSpec, act: ActionSpec) -> d
 def _leaf_sizes(tree: Any) -> dict[str, int]:
     """Map each leaf path of a pytree of abstract values to its element count."""
     leaves = jax.tree_util.tree_leaves_with_path(tree)
-    return {jax.tree_util.keystr(path): int(np.prod(leaf.shape, dtype=np.int64)) for path, leaf in leaves}
+    return {
+        jax.tree_util.keystr(path): int(np.prod(leaf.shape, dtype=np.int64))
+        for path, leaf in leaves
+    }
 
 
 def _signature(tree: Any) -> list[tuple[str, tuple[int, ...], str]]:
     """List (path, shape, dtype) for every leaf, in canonical order."""
     leaves = jax.tree_util.tree_leaves_with_path(tree)
-    return [(jax.tree_util.keystr(path), tuple(leaf.shape), str(leaf.dtype)) for path, leaf in leaves]
+    return [
+        (jax.tree_util.keystr(path), tuple(leaf.shape), str(leaf.dtype))
+        for path, leaf in leaves
+    ]
 
 
 def _constant_elements(mlir: str) -> int:
@@ -145,7 +220,9 @@ def _loop_bodies(mlir: str) -> list[str]:
     bodies = []
     for match in re.finditer(r"stablehlo\.while", mlir):
         index, blocks = match.end(), 0
-        while index < len(mlir) and blocks < 2:  # the condition block, then the body block
+        while (
+            index < len(mlir) and blocks < 2
+        ):  # the condition block, then the body block
             depth = 0
             while index < len(mlir):
                 char = mlir[index]
@@ -185,25 +262,34 @@ def _operation_problems(name: str, mlir: str) -> list[str]:
     nested loop, so that the compiler's cost estimate, which counts a loop
     body once, stays meaningful.
     """
-    problems = [f"{name} uses {op}" for op in sorted(set(_OPERATION.findall(mlir)) - ALLOWED_OPERATIONS)]
+    problems = [
+        f"{name} uses {op}"
+        for op in sorted(set(_OPERATION.findall(mlir)) - ALLOWED_OPERATIONS)
+    ]
     for word in ("custom_call", "composite"):
         if re.search(rf"\b(?:stablehlo|chlo|vhlo)\.{word}\b", mlir):
             problems.append(f"{name} uses a {word} operation")
     if name != "init":
         starts = [(match.start(), match.group(1)) for match in _FUNCTION.finditer(mlir)]
         ends = [start for start, _ in starts[1:]] + [len(mlir)]
-        functions = {label: mlir[start:end] for (start, label), end in zip(starts, ends)}
+        functions = {
+            label: mlir[start:end] for (start, label), end in zip(starts, ends)
+        }
         for body in _loop_bodies(mlir):
             reached = _reachable(body, functions)
             for heavy in _HEAVY_IN_LOOP:
                 if heavy in reached:
-                    problems.append(f"{name} has a loop containing {heavy.split('.')[-1]}")
+                    problems.append(
+                        f"{name} has a loop containing {heavy.split('.')[-1]}"
+                    )
     return sorted(set(problems))
 
 
 def _zeros(avals: Any, tree: Any) -> Any:
     """Build zero-valued arguments matching a program's abstract inputs."""
-    return jax.tree_util.tree_unflatten(tree, [np.zeros(aval.shape, aval.dtype) for aval in avals])
+    return jax.tree_util.tree_unflatten(
+        tree, [np.zeros(aval.shape, aval.dtype) for aval in avals]
+    )
 
 
 class CompiledLearner:
@@ -218,7 +304,9 @@ class CompiledLearner:
         Raises:
             Exception: A program cannot be deserialised.
         """
-        self._programs = {name: export.deserialize(bytearray(blobs[name])) for name in PROGRAMS}
+        self._programs = {
+            name: export.deserialize(bytearray(blobs[name])) for name in PROGRAMS
+        }
         self._bytes = {name: len(blobs[name]) for name in PROGRAMS}
         self.init = jax.jit(self._programs["init"].call)
         self.act = jax.jit(self._programs["act"].call)
@@ -226,32 +314,71 @@ class CompiledLearner:
 
     def describe(self) -> Description:
         """Read state sizes, embedded constants and state stability from the programs."""
-        init_state = jax.tree_util.tree_unflatten(self._programs["init"].out_tree, self._programs["init"].out_avals)
-        act_out = jax.tree_util.tree_unflatten(self._programs["act"].out_tree, self._programs["act"].out_avals)
+        init_state = jax.tree_util.tree_unflatten(
+            self._programs["init"].out_tree, self._programs["init"].out_avals
+        )
+        act_out = jax.tree_util.tree_unflatten(
+            self._programs["act"].out_tree, self._programs["act"].out_avals
+        )
         update_out = jax.tree_util.tree_unflatten(
             self._programs["update"].out_tree, self._programs["update"].out_avals
         )
-        act_in, _ = jax.tree_util.tree_unflatten(self._programs["act"].in_tree, self._programs["act"].in_avals)
+        act_in, _ = jax.tree_util.tree_unflatten(
+            self._programs["act"].in_tree, self._programs["act"].in_avals
+        )
         update_in, _ = jax.tree_util.tree_unflatten(
             self._programs["update"].in_tree, self._programs["update"].in_avals
         )
         reference = _signature(init_state)
-        act_state = act_out[1] if isinstance(act_out, tuple) and len(act_out) == 2 else None
+        act_state = (
+            act_out[1] if isinstance(act_out, tuple) and len(act_out) == 2 else None
+        )
         fixed = all(
-            _signature(tree) == reference for tree in (act_in[0], update_in[0], act_state, update_out)
+            _signature(tree) == reference
+            for tree in (act_in[0], update_in[0], act_state, update_out)
         )
         leaves = _leaf_sizes(init_state)
         parameters = {}
         if isinstance(init_state, dict) and "params" in init_state:
-            parameters = {f"['params']{path}": size for path, size in _leaf_sizes(init_state["params"]).items()}
-        texts = {name: program.mlir_module() for name, program in self._programs.items()}
+            parameters = {
+                f"['params']{path}": size
+                for path, size in _leaf_sizes(init_state["params"]).items()
+            }
+        texts = {
+            name: program.mlir_module() for name, program in self._programs.items()
+        }
         constants = sum(_constant_elements(text) for text in texts.values())
-        operations = tuple(problem for name, text in texts.items() for problem in _operation_problems(name, text))
+        operations = tuple(
+            problem
+            for name, text in texts.items()
+            for problem in _operation_problems(name, text)
+        )
         dtypes = {path: dtype for path, _, dtype in reference}
         cost = 0.0
         if not operations:
             for name, function in (("act", self.act), ("update", self.update)):
-                args, kwargs = _zeros(self._programs[name].in_avals, self._programs[name].in_tree)
-                cost += float(function.lower(*args, **kwargs).compile().cost_analysis().get("flops", 0.0))
-        keys = tuple(sorted(str(key) for key in init_state)) if isinstance(init_state, dict) else ()
-        return Description(leaves, parameters, dtypes, constants, operations, cost, fixed, dict(self._bytes), keys)
+                args, kwargs = _zeros(
+                    self._programs[name].in_avals, self._programs[name].in_tree
+                )
+                cost += float(
+                    function.lower(*args, **kwargs)
+                    .compile()
+                    .cost_analysis()
+                    .get("flops", 0.0)
+                )
+        keys = (
+            tuple(sorted(str(key) for key in init_state))
+            if isinstance(init_state, dict)
+            else ()
+        )
+        return Description(
+            leaves,
+            parameters,
+            dtypes,
+            constants,
+            operations,
+            cost,
+            fixed,
+            dict(self._bytes),
+            keys,
+        )

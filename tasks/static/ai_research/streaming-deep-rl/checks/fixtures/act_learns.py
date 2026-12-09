@@ -1,4 +1,5 @@
 """Changes the parameters inside act. Expected: act_keeps_parameters fails."""
+
 from __future__ import annotations
 
 import jax

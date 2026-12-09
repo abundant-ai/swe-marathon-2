@@ -12,7 +12,11 @@ from runner.specs import ActionSpec, ObservationSpec
 
 
 def step_seconds(
-    learner: CompiledLearner, obs: ObservationSpec, act: ActionSpec, steps: int = 2_000, warmup: int = 200
+    learner: CompiledLearner,
+    obs: ObservationSpec,
+    act: ActionSpec,
+    steps: int = 2_000,
+    warmup: int = 200,
 ) -> float:
     """Return the mean wall-clock time of one ``act`` plus one ``update``.
 
@@ -39,7 +43,15 @@ def step_seconds(
             observation = observations[index % 64]
             action, state = learner.act(state, observation)
             action = np.asarray(action)
-            state = learner.update(state, observation, action, reward, observations[(index + 1) % 64], flag, flag)
+            state = learner.update(
+                state,
+                observation,
+                action,
+                reward,
+                observations[(index + 1) % 64],
+                flag,
+                flag,
+            )
         return state
 
     state = advance(warmup, state)

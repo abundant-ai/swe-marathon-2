@@ -2,8 +2,8 @@ schema_version = "1.4"
 artifacts = ["/app/streamer", "/app/REPORT.md", "/app/experiments"]
 
 [task]
-name = "abundant/swe-m2_ai-research_streaming-deep-rl-s"
-description = "Build a streaming deep reinforcement learning learner for continuous control from scratch (small scale)."
+name = "abundant/swe-m2_ai-research_streaming-deep-rl"
+description = "Build a streaming deep reinforcement learning learner for continuous and discrete control that beats the published streaming methods under shuffled, rescaled, delayed and changing interfaces."
 authors = [{name = "Qingyuan"}]
 
 [metadata]
@@ -26,7 +26,7 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 user = "root"
-timeout_sec = 7200
+timeout_sec = 16200
 network_mode = "no-network"
 
 [verifier.environment]

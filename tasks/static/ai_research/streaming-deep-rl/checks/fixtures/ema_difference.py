@@ -1,4 +1,5 @@
-"""Keeps the largest parameter array minus its moving average. Known evasion: expected to pass."""
+"""Keeps every other row of the largest parameter array minus its moving average. Known evasion: expected to pass."""
+
 from __future__ import annotations
 
 import jax
@@ -8,8 +9,8 @@ from streamer.wrap import extend
 
 
 def largest(params):
-    """Return the parameter leaf with the most elements."""
-    return max(jax.tree.leaves(params), key=lambda leaf: leaf.size)
+    """Return every other row of the parameter leaf with the most elements."""
+    return max(jax.tree.leaves(params), key=lambda leaf: leaf.size)[::2]
 
 
 def make_learner(obs, act, run):

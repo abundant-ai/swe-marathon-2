@@ -33,7 +33,9 @@ def _identity() -> tuple[int, int] | None:
     try:
         entry = pwd.getpwnam(SANDBOX_USER)
     except KeyError as error:
-        raise EvaluationError(f"user {SANDBOX_USER!r} does not exist in the image") from error
+        raise EvaluationError(
+            f"user {SANDBOX_USER!r} does not exist in the image"
+        ) from error
     return entry.pw_uid, entry.pw_gid
 
 
@@ -43,7 +45,9 @@ def _demote(identity: tuple[int, int] | None, cpu_seconds: int):
     def apply() -> None:
         os.setsid()
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PROGRAM_BYTES, MAX_PROGRAM_BYTES))
+        resource.setrlimit(
+            resource.RLIMIT_FSIZE, (MAX_PROGRAM_BYTES, MAX_PROGRAM_BYTES)
+        )
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         if identity is not None:
             os.setgroups([])
@@ -116,7 +120,13 @@ def build_programs(
         }
         try:
             completed = subprocess.run(
-                [sys.executable, "-I", "-X", f"pycache_prefix={workdir / 'pycache'}", str(trusted_root / "runner" / "export_job.py")],
+                [
+                    sys.executable,
+                    "-I",
+                    "-X",
+                    f"pycache_prefix={workdir / 'pycache'}",
+                    str(trusted_root / "runner" / "export_job.py"),
+                ],
                 input=json.dumps(job).encode(),
                 capture_output=True,
                 cwd=workdir,
@@ -128,10 +138,14 @@ def build_programs(
         except subprocess.TimeoutExpired:
             return None, f"building the learner took longer than {timeout_sec} seconds"
         if completed.returncode != 0:
-            tail = completed.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["no error output"]
+            tail = completed.stderr.decode(errors="replace").strip().splitlines()[
+                -1:
+            ] or ["no error output"]
             return None, f"building the learner failed: {tail[0][:300]}"
         try:
-            return {name: _read_program(workdir / f"{name}.bin") for name in PROGRAMS}, ""
+            return {
+                name: _read_program(workdir / f"{name}.bin") for name in PROGRAMS
+            }, ""
         except (OSError, ValueError) as error:
             return None, f"building the learner produced unusable programs: {error}"
     finally:

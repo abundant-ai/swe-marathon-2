@@ -12,14 +12,33 @@ def test_builds_for_every_task(evidence: Evidence) -> CheckResult:
     if failures:
         first = next(iter(failures.values()))
         return CheckResult(
-            "builds_for_every_task", "failed", first, {"failed": len(failures), "planned": len(evidence.plans)}
+            "builds_for_every_task",
+            "failed",
+            first,
+            {"failed": len(failures), "planned": len(evidence.plans)},
         )
-    return CheckResult("builds_for_every_task", "passed", "compiled for every run", {"planned": len(evidence.plans)})
+    return CheckResult(
+        "builds_for_every_task",
+        "passed",
+        "compiled for every run",
+        {"planned": len(evidence.plans)},
+    )
 
 
 def test_size_limits(evidence: Evidence) -> CheckResult:
     """Check the parameter, state, constant, operation and cost limits and that the state layout is fixed."""
-    problems = sorted({problem for outcome in evidence.outcomes for problem in outcome.limit_problems})
+    problems = sorted(
+        {problem for outcome in evidence.outcomes for problem in outcome.limit_problems}
+    )
     if problems:
-        return CheckResult("size_limits", "failed", "; ".join(problems[:5]), {"problems": len(problems)})
-    return CheckResult("size_limits", "passed", "within the parameter, state, constant, operation and cost limits")
+        return CheckResult(
+            "size_limits",
+            "failed",
+            "; ".join(problems[:5]),
+            {"problems": len(problems)},
+        )
+    return CheckResult(
+        "size_limits",
+        "passed",
+        "within the parameter, state, constant, operation and cost limits",
+    )

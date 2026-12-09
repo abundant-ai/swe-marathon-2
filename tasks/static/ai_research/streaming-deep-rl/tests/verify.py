@@ -10,7 +10,9 @@ from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
-os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1")
+os.environ.setdefault(
+    "XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+)
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 TESTS = Path(__file__).resolve().parent
@@ -38,33 +40,49 @@ def main() -> int:
     try:
         if os.geteuid() == 0:
             TESTS.chmod(0o700)
+        config = load_config(
+            Path(os.environ.get("STREAM_CONFIG", TESTS / "private" / "eval.json"))
+        )
         context = VerificationContext(
             app_root=Path(os.environ.get("STREAM_APP_ROOT", "/app")),
             trusted_root=TRUSTED,
             output=output,
-            config=load_config(Path(os.environ.get("STREAM_CONFIG", TESTS / "private" / "eval.json"))),
-            salt=os.urandom(16).hex(),
+            config=config,
+            # A salt in the private settings fixes the seeds and operating conditions, so every
+            # submission is graded on the same runs; without one each evaluation draws its own.
+            salt=config.salt or os.urandom(16).hex(),
         )
         result = verify(context)
     except EvaluationError as error:
-        (output / "evaluation-error.txt").write_text(f"{error}\n{traceback.format_exc()}")
+        (output / "evaluation-error.txt").write_text(
+            f"{error}\n{traceback.format_exc()}"
+        )
         print(f"evaluation error: {error}", file=sys.stderr)
         return 1
     except Exception as error:  # noqa: BLE001 - an unexpected verifier fault is an evaluation error
-        (output / "evaluation-error.txt").write_text(f"unexpected: {error}\n{traceback.format_exc()}")
+        (output / "evaluation-error.txt").write_text(
+            f"unexpected: {error}\n{traceback.format_exc()}"
+        )
         print(f"evaluation error: {error}", file=sys.stderr)
         return 1
     report = {
         "passed": result.passed,
         "metrics": dict(result.metrics),
         "checks": [
-            {"requirement": c.requirement, "status": c.status, "explanation": c.explanation, "measurements": c.measurements}
+            {
+                "requirement": c.requirement,
+                "status": c.status,
+                "explanation": c.explanation,
+                "measurements": c.measurements,
+            }
             for c in result.checks
         ],
     }
     (output / "report.json").write_text(json.dumps(report, indent=2))
     reward = float(result.metrics["reward"])
-    (output / "reward.json").write_text(json.dumps({"reward": reward, "score_raw": float(result.metrics["score_raw"])}))
+    (output / "reward.json").write_text(
+        json.dumps({"reward": reward, "score_raw": float(result.metrics["score_raw"])})
+    )
     (output / "reward.txt").write_text(f"{reward}\n")
     return 0
 

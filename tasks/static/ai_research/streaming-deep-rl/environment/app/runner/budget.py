@@ -50,7 +50,11 @@ def param_budget(obs: ObservationSpec, act: ActionSpec) -> int:
     if act.kind == "discrete":
         if conv:
             return conv + _dense(flat, HIDDEN) + _dense(HIDDEN, act.num_actions)
-        return _dense(flat, HIDDEN) + _dense(HIDDEN, HIDDEN) + _dense(HIDDEN, act.num_actions)
+        return (
+            _dense(flat, HIDDEN)
+            + _dense(HIDDEN, HIDDEN)
+            + _dense(HIDDEN, act.num_actions)
+        )
     action_dim = math.prod(act.shape)
     trunk = conv + _dense(flat, HIDDEN) + _dense(HIDDEN, HIDDEN)
     policy = trunk + 2 * _dense(HIDDEN, action_dim)

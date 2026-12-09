@@ -12,5 +12,14 @@ def test_package_files(evidence: Evidence) -> CheckResult:
 
     problems = package_problems(evidence.context.app_root / "streamer")
     if problems:
-        return CheckResult("package_files", "failed", "; ".join(problems[:5]), {"problems": len(problems)})
-    return CheckResult("package_files", "passed", "only Python source within the size limit, with permitted imports")
+        return CheckResult(
+            "package_files",
+            "failed",
+            "; ".join(problems[:5]),
+            {"problems": len(problems)},
+        )
+    return CheckResult(
+        "package_files",
+        "passed",
+        "only Python source within the size limit, with permitted imports",
+    )

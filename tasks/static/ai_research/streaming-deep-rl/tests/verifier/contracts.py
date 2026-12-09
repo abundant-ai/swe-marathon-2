@@ -25,6 +25,8 @@ class TaskPlan:
         random: Mean score of a uniformly random policy, kept for reference.
         scored: Whether the task's runs count towards performance. Unscored
             tasks are run briefly to check that the learner works on them.
+        runs: Number of runs of a scored task, or ``None`` for the default of
+            the settings. Tasks whose scores spread more between runs get more.
     """
 
     name: str
@@ -34,6 +36,7 @@ class TaskPlan:
     ceiling: float
     random: float
     scored: bool = True
+    runs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,8 @@ class Config:
     permute: bool
     max_extra: int
     scale_decades: float
+    max_delay: int
+    max_blank: float
     copy_cosine: float
     copy_share: float
     checkpoints: int
@@ -54,6 +59,7 @@ class Config:
     jobs: int
     export_timeout_sec: int
     run_timeout_sec: int
+    salt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,18 +107,15 @@ class RunPlan:
     Attributes:
         task: The task plan this run belongs to.
         seed: Seed of the learner key, the simulator and the presentation noise.
-        order: Permutation of the padded observation's last axis.
-        extra: Number of appended noise dimensions.
-        observation_scale: Constant multiplied into observations.
-        reward_scale: Constant multiplied into rewards.
+        presentation: The trusted runner's ``Presentation`` for this run:
+            observation order, padding and scales, reward scale and delay,
+            blanking probability, and the replacement that takes over
+            part-way through the run, if any.
     """
 
     task: TaskPlan
     seed: int
-    order: tuple[int, ...]
-    extra: int
-    observation_scale: float
-    reward_scale: float
+    presentation: Any
 
 
 @dataclass(frozen=True)

@@ -34,7 +34,9 @@ def extend(
         return {**state, **extra}
 
     def split(state):
-        return {k: v for k, v in state.items() if k not in names}, {k: state[k] for k in names}
+        return {k: v for k, v in state.items() if k not in names}, {
+            k: state[k] for k in names
+        }
 
     def act(state, observation):
         inner, extra = split(state)

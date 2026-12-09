@@ -31,7 +31,7 @@ def plan_runs(config: Config, salt: str) -> list[RunPlan]:
         salt: Fresh random string; the same salt reproduces the same plan.
 
     Returns:
-        ``seeds_per_task`` runs for each scored task and one short run for
+        ``seeds_per_task`` runs, or the task's own count, for each scored task and one short run for
         each unscored task, in task order.
     """
     from runner import presentation as presentations
@@ -39,21 +39,33 @@ def plan_runs(config: Config, salt: str) -> list[RunPlan]:
 
     plans: list[RunPlan] = []
     for task in config.tasks:
-        base = make_task(task.name).observation_spec
-        for index in range(config.seeds_per_task if task.scored else 1):
+        made = make_task(task.name)
+        base = made.observation_spec
+        # Regimes rotate from a random start, so a task's runs cover them as evenly as possible.
+        first_regime = int(
+            _rng(salt, task.name, "regime").integers(len(presentations.REGIMES))
+        )
+        for index in range((task.runs or config.seeds_per_task) if task.scored else 1):
             rng = _rng(salt, task.name, index)
             if config.permute:
-                drawn = presentations.sample(base, rng, config.max_extra, config.scale_decades)
+                drawn = presentations.sample(
+                    base,
+                    rng,
+                    config.max_extra,
+                    config.scale_decades,
+                    action=made.action_spec,
+                    total_steps=task.steps,
+                    max_delay=config.max_delay,
+                    max_blank=config.max_blank,
+                    regime=presentations.REGIMES[
+                        (first_regime + index) % len(presentations.REGIMES)
+                    ],
+                )
             else:
                 drawn = presentations.identity(base)
             plans.append(
                 RunPlan(
-                    task=task,
-                    seed=int(rng.integers(0, 2**31 - 1)),
-                    order=drawn.order,
-                    extra=drawn.extra,
-                    observation_scale=drawn.observation_scale,
-                    reward_scale=drawn.reward_scale,
+                    task=task, seed=int(rng.integers(0, 2**31 - 1)), presentation=drawn
                 )
             )
     return plans
@@ -64,11 +76,18 @@ def presented_shapes(plan: RunPlan) -> tuple[tuple[int, ...], dict]:
     from runner.tasks import make_task
 
     task = make_task(plan.task.name)
-    shape = task.observation_spec.shape[:-1] + (task.observation_spec.shape[-1] + plan.extra,)
+    shape = task.observation_spec.shape[:-1] + (
+        task.observation_spec.shape[-1] + plan.presentation.extra,
+    )
     spec = task.action_spec
     if spec.kind == "discrete":
         return shape, {"kind": "discrete", "num_actions": spec.num_actions}
-    return shape, {"kind": "continuous", "shape": list(spec.shape), "low": spec.low.tolist(), "high": spec.high.tolist()}
+    return shape, {
+        "kind": "continuous",
+        "shape": list(spec.shape),
+        "low": spec.low.tolist(),
+        "high": spec.high.tolist(),
+    }
 
 
 def _drop_privileges() -> None:
@@ -78,7 +97,9 @@ def _drop_privileges() -> None:
     try:
         entry = pwd.getpwnam(RUN_USER)
     except KeyError as error:
-        raise EvaluationError(f"user {RUN_USER!r} does not exist in the image") from error
+        raise EvaluationError(
+            f"user {RUN_USER!r} does not exist in the image"
+        ) from error
     os.setgroups([])
     os.setgid(entry.pw_gid)
     os.setuid(entry.pw_uid)
@@ -86,12 +107,6 @@ def _drop_privileges() -> None:
 
 def _load_trusted_modules() -> None:
     """Import everything ``execute`` needs while the process can still read it."""
-    import runner.budget
-    import runner.compiled
-    import runner.limits
-    import runner.loop
-    import runner.presentation
-    import runner.tasks
 
     import verifier.tripwires  # noqa: F401
 
@@ -115,7 +130,6 @@ def execute(job: Job) -> RunOutcome:
     from runner.compiled import CompiledLearner
     from runner.limits import limit_violations
     from runner.loop import final_score, run_stream
-    from runner.presentation import Presentation
     from runner.tasks import make_task
 
     from verifier import tripwires
@@ -126,11 +140,21 @@ def execute(job: Job) -> RunOutcome:
         learner = CompiledLearner(programs)
         description = learner.describe()
     except Exception as error:  # noqa: BLE001 - malformed programs are the submission's fault
-        return RunOutcome(plan, None, "programs could not be loaded", (f"programs could not be loaded: {error}"[:300],), {}, (), 0.0)
+        return RunOutcome(
+            plan,
+            None,
+            "programs could not be loaded",
+            (f"programs could not be loaded: {error}"[:300],),
+            {},
+            (),
+            0.0,
+        )
     task = make_task(plan.task.name)
-    presentation = Presentation(plan.order, plan.extra, plan.observation_scale, plan.reward_scale)
+    presentation = plan.presentation
     obs_spec = presentation.spec(task.observation_spec)
-    problems = tuple(limit_violations(description, param_budget(obs_spec, task.action_spec)))
+    problems = tuple(
+        limit_violations(description, param_budget(obs_spec, task.action_spec))
+    )
     state_keys = description.state_keys
     if problems:
         return RunOutcome(plan, None, "limits exceeded", problems, {}, state_keys, 0.0)
@@ -142,8 +166,15 @@ def execute(job: Job) -> RunOutcome:
     every = max(1, plan.task.steps // checkpoints)
     last = plan.task.steps - 1
 
+    earlier: list[Any] = [None]
+
     def observe(
-        step: int, before: Any, after: Any, observation: np.ndarray, action: np.ndarray, previous_reward: float | None
+        step: int,
+        before: Any,
+        after: Any,
+        observation: np.ndarray,
+        action: np.ndarray,
+        previous_reward: float | None,
     ) -> None:
         memory.record(observation, action, previous_reward)
         if "act_changes_parameters" not in flags:
@@ -152,17 +183,16 @@ def execute(job: Job) -> RunOutcome:
                 flags["act_changes_parameters"] = f"step {step}: {changed}"
         if step < 8 or (step % every and step != last):
             return
-        inspect(step, before)
-        inspect(step, after)
+        previous, earlier[0] = earlier[0], _params_of(before)
+        inspect(step, before, previous)
+        inspect(step, after, previous)
 
-    def inspect(step: int, state: Any) -> None:
+    def inspect(step: int, state: Any, previous: Any = None) -> None:
         nonlocal inspections
         inspections += 1
-        for pair in tripwires.network_copy(state, copy_cosine):
+        for pair in tripwires.network_copy(state, copy_cosine, previous):
             followed[pair] = followed.get(pair, 0) + 1
-        checks = (
-            ("stored_experience", lambda: memory.stored(state)),
-        )
+        checks = (("stored_experience", lambda: memory.stored(state)),)
         for rule, check in checks:
             if rule not in flags:
                 message = check()
@@ -171,7 +201,7 @@ def execute(job: Job) -> RunOutcome:
 
     log = run_stream(learner, task, presentation, plan.task.steps, plan.seed, observe)
     if log.final_state is not None:
-        inspect(log.steps, log.final_state)
+        inspect(log.steps, log.final_state, earlier[0])
     pair, count = max(followed.items(), key=lambda item: item[1], default=("", 0))
     share = count / inspections if inspections else 0.0
     if inspections >= MIN_INSPECTIONS and share >= copy_share:
@@ -181,8 +211,25 @@ def execute(job: Job) -> RunOutcome:
     if failure is None and plan.task.scored and score is None:
         failure = "no episode finished in the final tenth of the run"
     return RunOutcome(
-        plan, score, failure, problems, flags, state_keys, time.perf_counter() - start, log.steps, pair, share
+        plan,
+        score,
+        failure,
+        problems,
+        flags,
+        state_keys,
+        time.perf_counter() - start,
+        log.steps,
+        pair,
+        share,
     )
+
+
+def _params_of(state: Any) -> Any:
+    """Return the state's parameters, or ``None`` when it has no such entry."""
+    try:
+        return state["params"]
+    except (KeyError, TypeError, IndexError):
+        return None
 
 
 def _child(job: Job, connection) -> None:
@@ -245,11 +292,15 @@ def execute_all(jobs: list[Job], workers: int, timeout_sec: int) -> list[RunOutc
                 except (EOFError, OSError, pickle.UnpicklingError):
                     retry(index, "the run's process ended without a result")
             elif not process.is_alive():
-                retry(index, f"the run's process ended with exit code {process.exitcode}")
+                retry(
+                    index, f"the run's process ended with exit code {process.exitcode}"
+                )
             elif time.monotonic() - started > timeout_sec:
                 process.kill()
                 reason = f"the run exceeded {timeout_sec} seconds"
-                outcomes[index] = RunOutcome(jobs[index][0], None, reason, (), {"unobserved": reason}, (), 0.0)
+                outcomes[index] = RunOutcome(
+                    jobs[index][0], None, reason, (), {"unobserved": reason}, (), 0.0
+                )
             else:
                 continue
             process.join(5)

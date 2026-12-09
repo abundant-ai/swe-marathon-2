@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from verifier import execution, sandbox, scoring
 from verifier.contracts import (
     CheckResult,
-    EvaluationError,
     RunOutcome,
     RunPlan,
     VerificationContext,
@@ -18,12 +17,27 @@ from verifier.evidence import Evidence
 from verifier.registry import REGISTRY
 
 
-def _build(context: VerificationContext, learner: str, plan: RunPlan, root) -> tuple[dict[str, bytes] | None, str]:
+def _build(
+    context: VerificationContext, learner: str, plan: RunPlan, root
+) -> tuple[dict[str, bytes] | None, str]:
     """Export ``learner`` from ``root`` for the shapes one run presents."""
     shape, action = execution.presented_shapes(plan)
     return sandbox.build_programs(
-        root, context.trusted_root, learner, shape, action, plan.task.steps, context.config.export_timeout_sec
+        root,
+        context.trusted_root,
+        learner,
+        shape,
+        action,
+        plan.task.steps,
+        context.config.export_timeout_sec,
     )
+
+
+def _regime(presentation) -> str | None:
+    """Name the hard condition of a run's presentation."""
+    from runner.presentation import regime_of
+
+    return regime_of(presentation)
 
 
 def gather(context: VerificationContext) -> Evidence:
@@ -49,7 +63,12 @@ def gather(context: VerificationContext) -> Evidence:
         failures = {index: "package files were rejected" for index in range(len(plans))}
     else:
         with ThreadPoolExecutor(config.jobs) as pool:
-            results = list(pool.map(lambda plan: _build(context, "streamer", plan, context.app_root), plans))
+            results = list(
+                pool.map(
+                    lambda plan: _build(context, "streamer", plan, context.app_root),
+                    plans,
+                )
+            )
         for index, (programs, reason) in enumerate(results):
             if programs is None:
                 failures[index] = f"{plans[index].task.name}: {reason}"
@@ -57,11 +76,24 @@ def gather(context: VerificationContext) -> Evidence:
                 built[index] = programs
 
     jobs = [
-        (plans[index], built[index], config.copy_cosine, config.copy_share, config.checkpoints) for index in sorted(built)
+        (
+            plans[index],
+            built[index],
+            config.copy_cosine,
+            config.copy_share,
+            config.checkpoints,
+        )
+        for index in sorted(built)
     ]
-    executed = dict(zip(sorted(built), execution.execute_all(jobs, config.jobs, config.run_timeout_sec)))
+    executed = dict(
+        zip(
+            sorted(built),
+            execution.execute_all(jobs, config.jobs, config.run_timeout_sec),
+        )
+    )
     outcomes = tuple(
-        executed.get(index) or RunOutcome(plan, None, failures.get(index, "not built"), (), {}, (), 0.0)
+        executed.get(index)
+        or RunOutcome(plan, None, failures.get(index, "not built"), (), {}, (), 0.0)
         for index, plan in enumerate(plans)
     )
     return Evidence(context, plans, failures, outcomes)
@@ -80,14 +112,20 @@ def verify(context: VerificationContext) -> VerificationResult:
     evidence = gather(context)
     results: dict[str, CheckResult] = {}
     for entry in REGISTRY:
-        blocked = [name for name in entry.prerequisites if results[name].status != "passed"]
+        blocked = [
+            name for name in entry.prerequisites if results[name].status != "passed"
+        ]
         if blocked:
             results[entry.requirement] = CheckResult(
                 entry.requirement, "skipped", f"depends on {', '.join(blocked)}"
             )
         else:
             results[entry.requirement] = entry.check(evidence)
-    mandatory = all(results[entry.requirement].status == "passed" for entry in REGISTRY if entry.mandatory)
+    mandatory = all(
+        results[entry.requirement].status == "passed"
+        for entry in REGISTRY
+        if entry.mandatory
+    )
     metrics = scoring.performance(evidence.outcomes)
     metrics["reward"] = scoring.reward(
         metrics["performance"],
@@ -95,7 +133,9 @@ def verify(context: VerificationContext) -> VerificationResult:
         results["research_record"].status == "passed",
         context.config.report_discount,
     )
-    metrics["runs_failed"] = float(sum(1 for outcome in evidence.outcomes if outcome.failure))
+    metrics["runs_failed"] = float(
+        sum(1 for outcome in evidence.outcomes if outcome.failure)
+    )
     metrics["score_raw"] = metrics["performance"]
     raw = {
         "score_raw": metrics["score_raw"],
@@ -105,12 +145,17 @@ def verify(context: VerificationContext) -> VerificationResult:
             "as one whole gap below the floor, which is also the lowest value a completed run can count as. Computed before the mandatory-check gate and the "
             "research-record discount, so any threshold or reward formula can be applied afterwards."
         ),
+        "score_standard_error": scoring.standard_error(evidence.outcomes),
         "reward": metrics["reward"],
         "mandatory_checks_passed": mandatory,
         "research_record_complete": results["research_record"].status == "passed",
         "report_discount": context.config.report_discount,
         "checks": {name: result.status for name, result in results.items()},
-        "families": {key.split("/", 1)[1]: value for key, value in metrics.items() if key.startswith("family/")},
+        "families": {
+            key.split("/", 1)[1]: value
+            for key, value in metrics.items()
+            if key.startswith("family/")
+        },
         "tasks": scoring.task_details(evidence.outcomes),
         "runs": [
             {
@@ -118,9 +163,13 @@ def verify(context: VerificationContext) -> VerificationResult:
                 "scored": o.plan.task.scored,
                 "steps": o.steps,
                 "seed": o.plan.seed,
-                "extra": o.plan.extra,
-                "observation_scale": o.plan.observation_scale,
-                "reward_scale": o.plan.reward_scale,
+                "extra": o.plan.presentation.extra,
+                "observation_scale": o.plan.presentation.observation_scale,
+                "reward_scale": o.plan.presentation.reward_scale,
+                "regime": _regime(o.plan.presentation),
+                "reward_delay": o.plan.presentation.delay,
+                "blank_probability": o.plan.presentation.blank,
+                "change_step": o.plan.presentation.change_step,
                 "score": o.score,
                 "score_used": scoring.run_score(o) if o.plan.task.scored else None,
                 "failure": o.failure,

@@ -30,29 +30,45 @@ def limit_violations(description: Description, param_budget: int) -> list[str]:
     """
     problems: list[str] = list(description.operations)
     if not description.parameter_leaves:
-        problems.append("the state has no 'params' entry holding the trainable parameters")
+        problems.append(
+            "the state has no 'params' entry holding the trainable parameters"
+        )
     parameters = sum(description.parameter_leaves.values())
     if parameters > param_budget:
-        problems.append(f"{parameters} trainable parameters exceed the budget of {param_budget}")
+        problems.append(
+            f"{parameters} trainable parameters exceed the budget of {param_budget}"
+        )
     total = sum(description.state_leaves.values())
     if total > STATE_MULTIPLE * param_budget:
-        problems.append(f"state holds {total} values, more than {STATE_MULTIPLE} x {param_budget}")
+        problems.append(
+            f"state holds {total} values, more than {STATE_MULTIPLE} x {param_budget}"
+        )
     other = 0
     for path, dtype in description.state_dtypes.items():
         if dtype == "float32":
             continue
         if dtype not in SMALL_DTYPES:
-            problems.append(f"state{path} has dtype {dtype}; only float32, int32, uint32 and bool are allowed")
+            problems.append(
+                f"state{path} has dtype {dtype}; only float32, int32, uint32 and bool are allowed"
+            )
         other += description.state_leaves[path]
     if other > MAX_OTHER_VALUES:
-        problems.append(f"state holds {other} values that are not float32, more than {MAX_OTHER_VALUES}")
+        problems.append(
+            f"state holds {other} values that are not float32, more than {MAX_OTHER_VALUES}"
+        )
     if not description.fixed_state:
-        problems.append("act or update returns a state whose structure, shapes or dtypes differ from init's")
+        problems.append(
+            "act or update returns a state whose structure, shapes or dtypes differ from init's"
+        )
     if description.constants > MAX_CONSTANTS:
-        problems.append(f"{description.constants} embedded constant values exceed the limit of {MAX_CONSTANTS}")
+        problems.append(
+            f"{description.constants} embedded constant values exceed the limit of {MAX_CONSTANTS}"
+        )
     for name, size in description.program_bytes.items():
         if size > MAX_PROGRAM_BYTES:
-            problems.append(f"exported {name} program is {size} bytes, more than {MAX_PROGRAM_BYTES}")
+            problems.append(
+                f"exported {name} program is {size} bytes, more than {MAX_PROGRAM_BYTES}"
+            )
     if not description.operations and description.cost > cost_budget(param_budget):
         problems.append(
             f"estimated cost per step is {description.cost:.0f} operations, "

@@ -1,0 +1,870 @@
+{
+ "runs": [
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 0,
+   "steps": 200000,
+   "score": 4.248704663212435,
+   "log": "logs/final3_streamer_Breakout_change_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 1,
+   "steps": 200000,
+   "score": 3.071844660194175,
+   "log": "logs/final3_streamer_Breakout_change_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.5580357142857144,
+   "log": "logs/final3_streamer_Breakout_change_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 3,
+   "steps": 200000,
+   "score": 3.525054466230937,
+   "log": "logs/final3_streamer_Breakout_change_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 4,
+   "steps": 200000,
+   "score": 3.6485260770975056,
+   "log": "logs/final3_streamer_Breakout_change_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "change",
+   "seed": 5,
+   "steps": 200000,
+   "score": 4.103535353535354,
+   "log": "logs/final3_streamer_Breakout_change_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 0,
+   "steps": 200000,
+   "score": 3.5486725663716814,
+   "log": "logs/final3_streamer_Breakout_dropouts_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 1,
+   "steps": 200000,
+   "score": 3.5478841870824054,
+   "log": "logs/final3_streamer_Breakout_dropouts_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.5691964285714284,
+   "log": "logs/final3_streamer_Breakout_dropouts_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 3,
+   "steps": 200000,
+   "score": 3.1750503018108653,
+   "log": "logs/final3_streamer_Breakout_dropouts_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 4,
+   "steps": 200000,
+   "score": 3.310416666666667,
+   "log": "logs/final3_streamer_Breakout_dropouts_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "dropouts",
+   "seed": 5,
+   "steps": 200000,
+   "score": 3.6320541760722347,
+   "log": "logs/final3_streamer_Breakout_dropouts_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 0,
+   "steps": 200000,
+   "score": 3.490280777537797,
+   "log": "logs/final3_streamer_Breakout_late_rewards_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 1,
+   "steps": 200000,
+   "score": 3.927360774818402,
+   "log": "logs/final3_streamer_Breakout_late_rewards_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.920863309352518,
+   "log": "logs/final3_streamer_Breakout_late_rewards_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 3,
+   "steps": 200000,
+   "score": 3.566371681415929,
+   "log": "logs/final3_streamer_Breakout_late_rewards_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 4,
+   "steps": 200000,
+   "score": 4.768115942028985,
+   "log": "logs/final3_streamer_Breakout_late_rewards_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": "late_rewards",
+   "seed": 5,
+   "steps": 200000,
+   "score": 4.329815303430079,
+   "log": "logs/final3_streamer_Breakout_late_rewards_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 0,
+   "steps": 200000,
+   "score": 809.4877978853839,
+   "log": "logs/final_streamer_Hopper_change_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 1,
+   "steps": 200000,
+   "score": 933.939828029434,
+   "log": "logs/final_streamer_Hopper_change_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 2,
+   "steps": 200000,
+   "score": 719.8917130731719,
+   "log": "logs/final_streamer_Hopper_change_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 3,
+   "steps": 200000,
+   "score": 374.97673568912325,
+   "log": "logs/extra_streamer_Hopper_change_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 4,
+   "steps": 200000,
+   "score": 991.3344941546186,
+   "log": "logs/extra_streamer_Hopper_change_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 5,
+   "steps": 200000,
+   "score": 172.11996732038747,
+   "log": "logs/extra_streamer_Hopper_change_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 0,
+   "steps": 200000,
+   "score": 339.7105772528325,
+   "log": "logs/final_streamer_Hopper_dropouts_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 1,
+   "steps": 200000,
+   "score": 729.7480287657683,
+   "log": "logs/final_streamer_Hopper_dropouts_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 2,
+   "steps": 200000,
+   "score": 1018.0810094141121,
+   "log": "logs/final_streamer_Hopper_dropouts_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 3,
+   "steps": 200000,
+   "score": 754.3554300607161,
+   "log": "logs/extra_streamer_Hopper_dropouts_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 4,
+   "steps": 200000,
+   "score": 695.544778927301,
+   "log": "logs/extra_streamer_Hopper_dropouts_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 5,
+   "steps": 200000,
+   "score": 417.8130986583405,
+   "log": "logs/extra_streamer_Hopper_dropouts_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 0,
+   "steps": 200000,
+   "score": 633.5643119798793,
+   "log": "logs/final_streamer_Hopper_late_rewards_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 1,
+   "steps": 200000,
+   "score": 314.9927181489445,
+   "log": "logs/final_streamer_Hopper_late_rewards_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 2,
+   "steps": 200000,
+   "score": 777.8449517798942,
+   "log": "logs/final_streamer_Hopper_late_rewards_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 3,
+   "steps": 200000,
+   "score": 1077.1136694722215,
+   "log": "logs/extra_streamer_Hopper_late_rewards_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 4,
+   "steps": 200000,
+   "score": 100.40132220234509,
+   "log": "logs/extra_streamer_Hopper_late_rewards_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 5,
+   "steps": 200000,
+   "score": 245.86845415325715,
+   "log": "logs/extra_streamer_Hopper_late_rewards_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 0,
+   "steps": 200000,
+   "score": 152.48027810590082,
+   "log": "logs/final_streamer_InvertedDoublePendulum_change_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 1,
+   "steps": 200000,
+   "score": 134.10400034609557,
+   "log": "logs/final_streamer_InvertedDoublePendulum_change_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 2,
+   "steps": 200000,
+   "score": 681.9127071529365,
+   "log": "logs/final_streamer_InvertedDoublePendulum_change_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 0,
+   "steps": 200000,
+   "score": 171.0061942873295,
+   "log": "logs/final_streamer_InvertedDoublePendulum_dropouts_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 1,
+   "steps": 200000,
+   "score": 170.55759476679708,
+   "log": "logs/final_streamer_InvertedDoublePendulum_dropouts_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 2,
+   "steps": 200000,
+   "score": 61.05688483319577,
+   "log": "logs/final_streamer_InvertedDoublePendulum_dropouts_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 0,
+   "steps": 200000,
+   "score": 105.44153022373528,
+   "log": "logs/final_streamer_InvertedDoublePendulum_late_rewards_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 1,
+   "steps": 200000,
+   "score": 755.2643341611268,
+   "log": "logs/final_streamer_InvertedDoublePendulum_late_rewards_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 2,
+   "steps": 200000,
+   "score": 1286.2638054999836,
+   "log": "logs/final_streamer_InvertedDoublePendulum_late_rewards_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 0,
+   "steps": 200000,
+   "score": 745.1851851851852,
+   "log": "logs/final_streamer_InvertedPendulum_change_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 1,
+   "steps": 200000,
+   "score": 150.89312977099237,
+   "log": "logs/final_streamer_InvertedPendulum_change_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 2,
+   "steps": 200000,
+   "score": 3.284940055838397,
+   "log": "logs/final_streamer_InvertedPendulum_change_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 0,
+   "steps": 200000,
+   "score": 249.53846153846155,
+   "log": "logs/final_streamer_InvertedPendulum_dropouts_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 1,
+   "steps": 200000,
+   "score": 169.0854700854701,
+   "log": "logs/final_streamer_InvertedPendulum_dropouts_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 2,
+   "steps": 200000,
+   "score": 89.43438914027149,
+   "log": "logs/final_streamer_InvertedPendulum_dropouts_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 0,
+   "steps": 200000,
+   "score": 802.48,
+   "log": "logs/final_streamer_InvertedPendulum_late_rewards_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 1,
+   "steps": 200000,
+   "score": 668.7333333333333,
+   "log": "logs/final_streamer_InvertedPendulum_late_rewards_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 2,
+   "steps": 200000,
+   "score": 834.0416666666666,
+   "log": "logs/final_streamer_InvertedPendulum_late_rewards_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 0,
+   "steps": 200000,
+   "score": 11.2,
+   "log": "logs/final3_streamer_SpaceInvaders_change_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 1,
+   "steps": 200000,
+   "score": 20.752688172043012,
+   "log": "logs/final3_streamer_SpaceInvaders_change_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 2,
+   "steps": 200000,
+   "score": 16.0,
+   "log": "logs/final3_streamer_SpaceInvaders_change_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 3,
+   "steps": 200000,
+   "score": 4.41588785046729,
+   "log": "logs/final3_streamer_SpaceInvaders_change_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 4,
+   "steps": 200000,
+   "score": 12.46896551724138,
+   "log": "logs/final3_streamer_SpaceInvaders_change_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "change",
+   "seed": 5,
+   "steps": 200000,
+   "score": 21.870967741935484,
+   "log": "logs/final3_streamer_SpaceInvaders_change_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 0,
+   "steps": 200000,
+   "score": 19.57943925233645,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 1,
+   "steps": 200000,
+   "score": 20.26732673267327,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 2,
+   "steps": 200000,
+   "score": 19.686274509803923,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 3,
+   "steps": 200000,
+   "score": 16.840336134453782,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 4,
+   "steps": 200000,
+   "score": 17.981308411214954,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "dropouts",
+   "seed": 5,
+   "steps": 200000,
+   "score": 15.840336134453782,
+   "log": "logs/final3_streamer_SpaceInvaders_dropouts_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 0,
+   "steps": 200000,
+   "score": 16.959183673469386,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 1,
+   "steps": 200000,
+   "score": 17.375,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 2,
+   "steps": 200000,
+   "score": 21.988235294117647,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 3,
+   "steps": 200000,
+   "score": 17.675925925925927,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 4,
+   "steps": 200000,
+   "score": 19.106796116504853,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": "late_rewards",
+   "seed": 5,
+   "steps": 200000,
+   "score": 20.262626262626263,
+   "log": "logs/final3_streamer_SpaceInvaders_late_rewards_12_5.json.gz"
+  }
+ ],
+ "clean_runs": [
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 0,
+   "steps": 200000,
+   "score": 4.7920227920227925,
+   "log": "logs/final3_streamer_Breakout_clean_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 1,
+   "steps": 200000,
+   "score": 4.838150289017341,
+   "log": "logs/final3_streamer_Breakout_clean_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 2,
+   "steps": 200000,
+   "score": 4.72316384180791,
+   "log": "logs/final3_streamer_Breakout_clean_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 3,
+   "steps": 200000,
+   "score": 4.494594594594594,
+   "log": "logs/final3_streamer_Breakout_clean_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 4,
+   "steps": 200000,
+   "score": 4.4728260869565215,
+   "log": "logs/final3_streamer_Breakout_clean_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Breakout",
+   "regime": null,
+   "seed": 5,
+   "steps": 200000,
+   "score": 4.777142857142858,
+   "log": "logs/final3_streamer_Breakout_clean_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 0,
+   "steps": 200000,
+   "score": 1389.586412681478,
+   "log": "logs/final_streamer_Hopper_clean_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 1,
+   "steps": 200000,
+   "score": 985.3142298890667,
+   "log": "logs/final_streamer_Hopper_clean_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 2,
+   "steps": 200000,
+   "score": 569.577493245483,
+   "log": "logs/final_streamer_Hopper_clean_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 3,
+   "steps": 200000,
+   "score": 1211.4595551149284,
+   "log": "logs/extra_streamer_Hopper_clean_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 4,
+   "steps": 200000,
+   "score": 469.95221654922113,
+   "log": "logs/extra_streamer_Hopper_clean_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "Hopper",
+   "regime": null,
+   "seed": 5,
+   "steps": 200000,
+   "score": 503.2475202411535,
+   "log": "logs/extra_streamer_Hopper_clean_12_5.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": null,
+   "seed": 0,
+   "steps": 200000,
+   "score": 1454.6549648464288,
+   "log": "logs/final_streamer_InvertedDoublePendulum_clean_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": null,
+   "seed": 1,
+   "steps": 200000,
+   "score": 1463.099037734864,
+   "log": "logs/final_streamer_InvertedDoublePendulum_clean_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedDoublePendulum",
+   "regime": null,
+   "seed": 2,
+   "steps": 200000,
+   "score": 1585.6904640824841,
+   "log": "logs/final_streamer_InvertedDoublePendulum_clean_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": null,
+   "seed": 0,
+   "steps": 200000,
+   "score": 51.174358974358974,
+   "log": "logs/final_streamer_InvertedPendulum_clean_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": null,
+   "seed": 1,
+   "steps": 200000,
+   "score": 5.0,
+   "log": "logs/final_streamer_InvertedPendulum_clean_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "InvertedPendulum",
+   "regime": null,
+   "seed": 2,
+   "steps": 200000,
+   "score": 941.6666666666666,
+   "log": "logs/final_streamer_InvertedPendulum_clean_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 0,
+   "steps": 200000,
+   "score": 22.677419354838708,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_7_0.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 1,
+   "steps": 200000,
+   "score": 13.868131868131869,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_8_1.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 2,
+   "steps": 200000,
+   "score": 27.329268292682926,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_9_2.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 3,
+   "steps": 200000,
+   "score": 18.47222222222222,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_10_3.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 4,
+   "steps": 200000,
+   "score": 21.84,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_11_4.json.gz"
+  },
+  {
+   "learner": "streamer",
+   "task": "SpaceInvaders",
+   "regime": null,
+   "seed": 5,
+   "steps": 200000,
+   "score": 25.725,
+   "log": "logs/final3_streamer_SpaceInvaders_clean_12_5.json.gz"
+  }
+ ]
+}

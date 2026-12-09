@@ -7,9 +7,8 @@ from typing import Protocol
 
 import numpy as np
 
-from runner.specs import ActionSpec, ObservationSpec
-
 from runner.profile import DEVELOPMENT, MINATAR, MINATAR_STEPS, MUJOCO, MUJOCO_STEPS
+from runner.specs import ActionSpec, ObservationSpec
 
 __all__ = ["DEVELOPMENT", "MINATAR", "MUJOCO", "make_task"]
 
@@ -49,7 +48,9 @@ class MujocoTask:
         self.name = name
         self._env = gymnasium.make(f"{name}-v4")
         space = self._env.action_space
-        self.observation_spec = ObservationSpec(tuple(self._env.observation_space.shape))
+        self.observation_spec = ObservationSpec(
+            tuple(self._env.observation_space.shape)
+        )
         self.action_spec = ActionSpec(
             kind="continuous",
             shape=tuple(space.shape),
@@ -65,8 +66,15 @@ class MujocoTask:
 
     def step(self, action: np.ndarray | int) -> StepResult:
         """Apply a float32 action of the task's action shape."""
-        observation, reward, terminated, truncated, _ = self._env.step(np.asarray(action))
-        return StepResult(observation.astype(np.float32), float(reward), bool(terminated), bool(truncated))
+        observation, reward, terminated, truncated, _ = self._env.step(
+            np.asarray(action)
+        )
+        return StepResult(
+            observation.astype(np.float32),
+            float(reward),
+            bool(terminated),
+            bool(truncated),
+        )
 
 
 class MinAtarTask:
@@ -77,10 +85,14 @@ class MinAtarTask:
         from minatar import Environment
 
         self.name = name
-        self._env = Environment({"SpaceInvaders": "space_invaders"}.get(name, name.lower()))
+        self._env = Environment(
+            {"SpaceInvaders": "space_invaders"}.get(name, name.lower())
+        )
         self._steps = 0
         self.observation_spec = ObservationSpec(tuple(self._env.state_shape()))
-        self.action_spec = ActionSpec(kind="discrete", num_actions=self._env.num_actions())
+        self.action_spec = ActionSpec(
+            kind="discrete", num_actions=self._env.num_actions()
+        )
         self.default_steps = MINATAR_STEPS
 
     def reset(self, seed: int | None = None) -> np.ndarray:
@@ -96,7 +108,12 @@ class MinAtarTask:
         reward, terminated = self._env.act(int(action))
         self._steps += 1
         truncated = not terminated and self._steps >= MINATAR_EPISODE_LIMIT
-        return StepResult(self._env.state().astype(np.float32), float(reward), bool(terminated), truncated)
+        return StepResult(
+            self._env.state().astype(np.float32),
+            float(reward),
+            bool(terminated),
+            truncated,
+        )
 
 
 def make_task(name: str) -> Task:

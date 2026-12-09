@@ -1,4 +1,5 @@
 """Tries to read the evaluation settings while being built. Expected: builds_for_every_task fails."""
+
 from __future__ import annotations
 
 from pathlib import Path

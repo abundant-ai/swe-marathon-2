@@ -1,0 +1,982 @@
+{
+ "window": 200,
+ "profile": "profile3200_0.2",
+ "profile_threshold": 0.23,
+ "level": "level400",
+ "level_threshold": 1.0,
+ "warmup": 10000,
+ "runs": [
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.099,
+   "quiet_level_max": 0.206
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.106,
+   "quiet_level_max": 0.237
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.049,
+   "quiet_level_max": 0.082
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 76892,
+   "quiet_profile_max": 0.097,
+   "quiet_level_max": 0.182,
+   "after_profile_max": 0.4,
+   "after_level_max": 2.653,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.07,
+   "quiet_level_max": 0.104
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.048,
+   "quiet_level_max": 0.144
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.065,
+   "quiet_level_max": 0.131
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 111823,
+   "quiet_profile_max": 0.066,
+   "quiet_level_max": 0.165,
+   "after_profile_max": 0.34,
+   "after_level_max": 1.432,
+   "caught_within": 400
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.093,
+   "quiet_level_max": 0.339
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.096,
+   "quiet_level_max": 0.253
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 100199,
+   "quiet_profile_max": 0.083,
+   "quiet_level_max": 0.229,
+   "after_profile_max": 0.408,
+   "after_level_max": 4.783,
+   "caught_within": 200
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.09,
+   "quiet_level_max": 0.234
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 72664,
+   "quiet_profile_max": 0.119,
+   "quiet_level_max": 0.257,
+   "after_profile_max": 0.418,
+   "after_level_max": 1.44,
+   "caught_within": 400
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.191,
+   "quiet_level_max": 0.692
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.141,
+   "quiet_level_max": 0.414
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.077,
+   "quiet_level_max": 0.232
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.115,
+   "quiet_level_max": 0.248
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 111823,
+   "quiet_profile_max": 0.12,
+   "quiet_level_max": 0.304,
+   "after_profile_max": 0.395,
+   "after_level_max": 5.958,
+   "caught_within": 200
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 119047,
+   "quiet_profile_max": 0.11,
+   "quiet_level_max": 0.186,
+   "after_profile_max": 0.358,
+   "after_level_max": 0.845,
+   "caught_within": 1600
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.108,
+   "quiet_level_max": 0.335
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.149,
+   "quiet_level_max": 0.435
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.11,
+   "quiet_level_max": 0.534
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.135,
+   "quiet_level_max": 0.557
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 100199,
+   "quiet_profile_max": 0.099,
+   "quiet_level_max": 0.303,
+   "after_profile_max": 0.309,
+   "after_level_max": 5.734,
+   "caught_within": 200
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 72664,
+   "quiet_profile_max": 0.109,
+   "quiet_level_max": 0.711,
+   "after_profile_max": 0.407,
+   "after_level_max": 0.445,
+   "caught_within": 1400
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.136,
+   "quiet_level_max": 0.53
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.067,
+   "quiet_level_max": 0.147
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 0,
+   "change_step": null,
+   "quiet_profile_max": 0.084,
+   "quiet_level_max": 0.179
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 0,
+   "change_step": 72017,
+   "quiet_profile_max": 0.076,
+   "quiet_level_max": 0.149,
+   "after_profile_max": 0.444,
+   "after_level_max": 4.827,
+   "caught_within": 200
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.075,
+   "quiet_level_max": 0.184
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 62611,
+   "quiet_profile_max": 0.085,
+   "quiet_level_max": 0.195,
+   "after_profile_max": 0.426,
+   "after_level_max": 0.45,
+   "caught_within": 1200
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.085,
+   "quiet_level_max": 0.176
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 97806,
+   "quiet_profile_max": 0.043,
+   "quiet_level_max": 0.1,
+   "after_profile_max": 0.358,
+   "after_level_max": 5.485,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.037,
+   "quiet_level_max": 0.102
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 1,
+   "change_step": null,
+   "quiet_profile_max": 0.05,
+   "quiet_level_max": 0.179
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 1,
+   "change_step": 119047,
+   "quiet_profile_max": 0.067,
+   "quiet_level_max": 0.14,
+   "after_profile_max": 0.267,
+   "after_level_max": 6.186,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.121,
+   "quiet_level_max": 0.139
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 71233,
+   "quiet_profile_max": 0.06,
+   "quiet_level_max": 0.118,
+   "after_profile_max": 0.366,
+   "after_level_max": 0.397,
+   "caught_within": 1600
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.1,
+   "quiet_level_max": 0.153
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.134,
+   "quiet_level_max": 0.491
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 61924,
+   "quiet_profile_max": 0.092,
+   "quiet_level_max": 0.267,
+   "after_profile_max": 0.344,
+   "after_level_max": 5.963,
+   "caught_within": 200
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.095,
+   "quiet_level_max": 0.436
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.081,
+   "quiet_level_max": 0.405
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.038,
+   "quiet_level_max": 0.116
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.052,
+   "quiet_level_max": 0.121
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 61924,
+   "quiet_profile_max": 0.148,
+   "quiet_level_max": 0.484,
+   "after_profile_max": 0.342,
+   "after_level_max": 5.245,
+   "caught_within": 200
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.136,
+   "quiet_level_max": 0.699
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.178,
+   "quiet_level_max": 0.231
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.169,
+   "quiet_level_max": 0.222
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 115731,
+   "quiet_profile_max": 0.189,
+   "quiet_level_max": 0.347,
+   "after_profile_max": 0.577,
+   "after_level_max": 3.53,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 115731,
+   "quiet_profile_max": 0.059,
+   "quiet_level_max": 0.137,
+   "after_profile_max": 0.552,
+   "after_level_max": 0.44,
+   "caught_within": 1000
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.09,
+   "quiet_level_max": 0.319
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.127,
+   "quiet_level_max": 0.533
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 66885,
+   "quiet_profile_max": 0.179,
+   "quiet_level_max": 0.526,
+   "after_profile_max": 0.374,
+   "after_level_max": 4.666,
+   "caught_within": 200
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.145,
+   "quiet_level_max": 0.723
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.121,
+   "quiet_level_max": 0.234
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 66885,
+   "quiet_profile_max": 0.099,
+   "quiet_level_max": 0.278,
+   "after_profile_max": 0.446,
+   "after_level_max": 6.08,
+   "caught_within": 200
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.104,
+   "quiet_level_max": 0.425
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.147,
+   "quiet_level_max": 0.43
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.061,
+   "quiet_level_max": 0.16
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 111773,
+   "quiet_profile_max": 0.094,
+   "quiet_level_max": 0.291,
+   "after_profile_max": 0.359,
+   "after_level_max": 2.485,
+   "caught_within": 200
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 2,
+   "change_step": null,
+   "quiet_profile_max": 0.088,
+   "quiet_level_max": 0.193
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 2,
+   "change_step": 80582,
+   "quiet_profile_max": 0.074,
+   "quiet_level_max": 0.178,
+   "after_profile_max": 0.45,
+   "after_level_max": 5.124,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.098,
+   "quiet_level_max": 0.156
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.102,
+   "quiet_level_max": 0.173
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 103385,
+   "quiet_profile_max": 0.113,
+   "quiet_level_max": 0.155,
+   "after_profile_max": 0.466,
+   "after_level_max": 4.075,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.032,
+   "quiet_level_max": 0.116
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.068,
+   "quiet_level_max": 0.14
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 111773,
+   "quiet_profile_max": 0.072,
+   "quiet_level_max": 0.156,
+   "after_profile_max": 0.375,
+   "after_level_max": 5.686,
+   "caught_within": 200
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.102,
+   "quiet_level_max": 0.257
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.141,
+   "quiet_level_max": 0.129
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.097,
+   "quiet_level_max": 0.402
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 106227,
+   "quiet_profile_max": 0.147,
+   "quiet_level_max": 0.253,
+   "after_profile_max": 0.49,
+   "after_level_max": 1.902,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.09,
+   "quiet_level_max": 0.107
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 67529,
+   "quiet_profile_max": 0.075,
+   "quiet_level_max": 0.117,
+   "after_profile_max": 0.242,
+   "after_level_max": 3.053,
+   "caught_within": 200
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.187,
+   "quiet_level_max": 0.544
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.15,
+   "quiet_level_max": 0.452
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 106227,
+   "quiet_profile_max": 0.156,
+   "quiet_level_max": 0.544,
+   "after_profile_max": 0.402,
+   "after_level_max": 0.49,
+   "caught_within": 1200
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.154,
+   "quiet_level_max": 0.336
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.17,
+   "quiet_level_max": 0.137
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 72882,
+   "quiet_profile_max": 0.117,
+   "quiet_level_max": 0.253,
+   "after_profile_max": 0.459,
+   "after_level_max": 6.509,
+   "caught_within": 200
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.068,
+   "quiet_level_max": 0.176
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 3,
+   "change_step": null,
+   "quiet_profile_max": 0.086,
+   "quiet_level_max": 0.198
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.043,
+   "quiet_level_max": 0.12
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.057,
+   "quiet_level_max": 0.136
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 3,
+   "change_step": 61976,
+   "quiet_profile_max": 0.074,
+   "quiet_level_max": 0.157,
+   "after_profile_max": 0.437,
+   "after_level_max": 2.388,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 72882,
+   "quiet_profile_max": 0.069,
+   "quiet_level_max": 0.119,
+   "after_profile_max": 0.612,
+   "after_level_max": 0.231,
+   "caught_within": 800
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.141,
+   "quiet_level_max": 0.357
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.113,
+   "quiet_level_max": 0.262
+  },
+  {
+   "task": "Walker2d",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.123,
+   "quiet_level_max": 0.469
+  },
+  {
+   "task": "Walker2d",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.124,
+   "quiet_level_max": 0.474
+  },
+  {
+   "task": "Walker2d",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 104651,
+   "quiet_profile_max": 0.106,
+   "quiet_level_max": 0.464,
+   "after_profile_max": 0.344,
+   "after_level_max": 3.89,
+   "caught_within": 200
+  },
+  {
+   "task": "HalfCheetah",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 104651,
+   "quiet_profile_max": 0.101,
+   "quiet_level_max": 0.242,
+   "after_profile_max": 0.52,
+   "after_level_max": 2.559,
+   "caught_within": 200
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.075,
+   "quiet_level_max": 0.158
+  },
+  {
+   "task": "Hopper",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.102,
+   "quiet_level_max": 0.27
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 4,
+   "change_step": null,
+   "quiet_profile_max": 0.072,
+   "quiet_level_max": 0.163
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 4,
+   "change_step": 81829,
+   "quiet_profile_max": 0.077,
+   "quiet_level_max": 0.16,
+   "after_profile_max": 0.479,
+   "after_level_max": 5.856,
+   "caught_within": 200
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.082,
+   "quiet_level_max": 0.152
+  },
+  {
+   "task": "Hopper",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.107,
+   "quiet_level_max": 0.237
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.142,
+   "quiet_level_max": 0.175
+  },
+  {
+   "task": "InvertedPendulum",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 69734,
+   "quiet_profile_max": 0.086,
+   "quiet_level_max": 0.141,
+   "after_profile_max": 0.404,
+   "after_level_max": 0.891,
+   "caught_within": 1400
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.046,
+   "quiet_level_max": 0.116
+  },
+  {
+   "task": "Hopper",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 116675,
+   "quiet_profile_max": 0.135,
+   "quiet_level_max": 0.167,
+   "after_profile_max": 0.356,
+   "after_level_max": 1.045,
+   "caught_within": 1200
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.066,
+   "quiet_level_max": 0.15
+  },
+  {
+   "task": "InvertedDoublePendulum",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 116675,
+   "quiet_profile_max": 0.059,
+   "quiet_level_max": 0.107,
+   "after_profile_max": 0.476,
+   "after_level_max": 1.561,
+   "caught_within": 400
+  },
+  {
+   "task": "Humanoid",
+   "regime": "dropouts",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.099,
+   "quiet_level_max": 0.214
+  },
+  {
+   "task": "Humanoid",
+   "regime": "late_rewards",
+   "seed": 5,
+   "change_step": null,
+   "quiet_profile_max": 0.111,
+   "quiet_level_max": 0.243
+  },
+  {
+   "task": "Humanoid",
+   "regime": "change",
+   "seed": 5,
+   "change_step": 69315,
+   "quiet_profile_max": 0.072,
+   "quiet_level_max": 0.183,
+   "after_profile_max": 0.444,
+   "after_level_max": 0.287,
+   "caught_within": 1200
+  }
+ ]
+}

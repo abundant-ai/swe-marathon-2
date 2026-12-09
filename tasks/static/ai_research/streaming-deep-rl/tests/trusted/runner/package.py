@@ -35,11 +35,19 @@ def _import_problems(source: bytes, relative: Path, package: str) -> list[str]:
             names = [node.module or ""]
             if node.module == "runner":
                 names = [f"runner.{alias.name}" for alias in node.names]
-        elif isinstance(node, ast.Name) and node.id == "__import__" and isinstance(node.ctx, ast.Load):
+        elif (
+            isinstance(node, ast.Name)
+            and node.id == "__import__"
+            and isinstance(node.ctx, ast.Load)
+        ):
             names = ["__import__"]
         else:
             continue
-        problems += [f"{relative} imports {name}" for name in names if not _import_allowed(name, package)]
+        problems += [
+            f"{relative} imports {name}"
+            for name in names
+            if not _import_allowed(name, package)
+        ]
     return problems
 
 
@@ -79,9 +87,13 @@ def package_problems(package: Path) -> list[str]:
                     continue
                 total += item.stat().st_size
                 if total <= MAX_SOURCE_BYTES:
-                    problems += _import_problems(item.read_bytes(), relative, package.name)
+                    problems += _import_problems(
+                        item.read_bytes(), relative, package.name
+                    )
             elif not item.is_dir():
                 problems.append(f"{relative} is not a regular file")
     if total > MAX_SOURCE_BYTES:
-        problems.append(f"package holds {total} bytes of source, more than {MAX_SOURCE_BYTES}")
+        problems.append(
+            f"package holds {total} bytes of source, more than {MAX_SOURCE_BYTES}"
+        )
     return problems

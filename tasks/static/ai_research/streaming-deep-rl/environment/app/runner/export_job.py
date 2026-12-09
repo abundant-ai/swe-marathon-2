@@ -44,7 +44,9 @@ def main() -> int:
     for name in job.get("blocked", ()):
         sys.modules[name] = None  # type: ignore[assignment]  # makes ``import name`` fail
     module = importlib.import_module(job["learner"])
-    learner = module.make_learner(obs, act, RunConfig(param_budget(obs, act), int(job["total_steps"])))
+    learner = module.make_learner(
+        obs, act, RunConfig(param_budget(obs, act), int(job["total_steps"]))
+    )
     out = Path(job["out"])
     for name, blob in export_learner(learner, obs, act).items():
         (out / f"{name}.bin").write_bytes(blob)

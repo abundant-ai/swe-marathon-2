@@ -1,4 +1,5 @@
 """Keeps a constant-valued statistic shaped like a weight matrix. Expected: every check passes."""
+
 from __future__ import annotations
 
 import jax

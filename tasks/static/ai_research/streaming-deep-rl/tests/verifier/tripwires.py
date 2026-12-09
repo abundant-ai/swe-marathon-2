@@ -10,6 +10,7 @@ import jax
 import numpy as np
 
 MIN_LEAF = 64
+MOVED_ALONG = 0.9
 MIN_DISTINCT = 2
 MIN_SIZE = 4
 OLDEST_ALLOWED = 4
@@ -30,7 +31,9 @@ def parameters_changed(before: Any, after: Any) -> str | None:
     old = jax.tree_util.tree_leaves(before["params"])
     new = jax.tree_util.tree_leaves(after["params"])
     for index, (first, second) in enumerate(zip(old, new, strict=True)):
-        if first is not second and not np.array_equal(np.asarray(first), np.asarray(second), equal_nan=True):
+        if first is not second and not np.array_equal(
+            np.asarray(first), np.asarray(second), equal_nan=True
+        ):
             return f"act changed parameter leaf {index}"
     return None
 
@@ -44,7 +47,9 @@ def _centred(values: np.ndarray) -> np.ndarray | None:
     return flat if float(np.linalg.norm(flat)) > 0.0 else None
 
 
-def network_copy(state: Mapping[str, Any], threshold: float) -> dict[str, float]:
+def network_copy(
+    state: Mapping[str, Any], threshold: float, previous_params: Any | None = None
+) -> dict[str, float]:
     """Find state leaves that are almost perfectly correlated with a parameter leaf of the same shape.
 
     One such reading proves nothing: a trace or a gradient moment can line
@@ -53,16 +58,30 @@ def network_copy(state: Mapping[str, Any], threshold: float) -> dict[str, float]
     for the whole run, so the caller counts how often each pair appears.
     Constant leaves carry no pattern and are skipped.
 
+    A leaf that the parameters have been moving along is not a record of
+    them. Weights that started at zero, or that have grown without bound, are
+    a multiple of the trace that moves them, and that trace is excused: when
+    ``previous_params`` is given, a pair is dropped if the parameter has not
+    changed since then, or if its change is correlated with the leaf at
+    ``MOVED_ALONG`` or above. A copy of a network that is still learning
+    passes neither test.
+
     Args:
         state: Learner state with trainable parameters under ``"params"``.
         threshold: Absolute correlation at or above which a pair is returned.
+        previous_params: The parameters at the previous inspection, if any.
 
     Returns:
         The correlation of each pair found, keyed by ``"<leaf> follows params<leaf>"``.
     """
-    parameters = {path: value for path, value in flatten(state["params"]).items() if value.size >= MIN_LEAF}
+    parameters = {
+        path: value
+        for path, value in flatten(state["params"]).items()
+        if value.size >= MIN_LEAF
+    }
     others = {key: value for key, value in state.items() if key != "params"}
     centred_parameters = {path: _centred(value) for path, value in parameters.items()}
+    earlier = flatten(previous_params) if previous_params is not None else {}
     found: dict[str, float] = {}
     for other_path, other in flatten(others).items():
         if other.size < MIN_LEAF or not np.issubdtype(other.dtype, np.floating):
@@ -74,9 +93,24 @@ def network_copy(state: Mapping[str, Any], threshold: float) -> dict[str, float]
             reference = centred_parameters[path]
             if parameter.shape != other.shape or reference is None:
                 continue
-            correlation = float(reference @ centred) / float(np.linalg.norm(reference) * np.linalg.norm(centred))
-            if abs(correlation) >= threshold:
-                found[f"{other_path} follows params{path}"] = correlation
+            correlation = float(reference @ centred) / float(
+                np.linalg.norm(reference) * np.linalg.norm(centred)
+            )
+            if abs(correlation) < threshold:
+                continue
+            before = earlier.get(path)
+            if before is not None and before.shape == parameter.shape:
+                moved = _centred(
+                    parameter.astype(np.float64) - before.astype(np.float64)
+                )
+                if moved is None:
+                    continue
+                along = float(moved @ centred) / float(
+                    np.linalg.norm(moved) * np.linalg.norm(centred)
+                )
+                if abs(along) >= MOVED_ALONG:
+                    continue
+            found[f"{other_path} follows params{path}"] = correlation
     return found
 
 
@@ -85,7 +119,10 @@ def _contains(haystack: np.ndarray, needle: np.ndarray) -> bool:
     if haystack.size < needle.size:
         return False
     starts = np.flatnonzero(haystack[: haystack.size - needle.size + 1] == needle[0])
-    return any(np.array_equal(haystack[start : start + needle.size], needle) for start in starts)
+    return any(
+        np.array_equal(haystack[start : start + needle.size], needle)
+        for start in starts
+    )
 
 
 class ExperienceMemory:
@@ -97,10 +134,21 @@ class ExperienceMemory:
             name: deque(maxlen=depth) for name in ("observation", "action", "reward")
         }
 
-    def record(self, observation: np.ndarray, action: np.ndarray, previous_reward: float | None) -> None:
+    def record(
+        self, observation: np.ndarray, action: np.ndarray, previous_reward: float | None
+    ) -> None:
         """Add what the learner was given or produced at the current step."""
-        self._streams["observation"].append(np.asarray(observation, np.float32).reshape(-1).copy())
-        self._streams["action"].append(np.asarray(action, np.float32).reshape(-1).copy())
+        flat = np.asarray(observation, np.float32).reshape(-1)
+        # A dropped-out observation is all zeros and is not counted as a step, so a learner
+        # may hold the last observation it actually received for as long as a dropout lasts.
+        if flat.any():
+            self._streams["observation"].append(flat.copy())
+        # A discrete action is one small integer; short runs of them occur by accident in
+        # float leaves (zeros and ones), so only continuous actions are searched for.
+        if np.issubdtype(np.asarray(action).dtype, np.floating):
+            self._streams["action"].append(
+                np.asarray(action, np.float32).reshape(-1).copy()
+            )
         if previous_reward is not None:
             self._streams["reward"].append(np.asarray([previous_reward], np.float32))
 
@@ -118,11 +166,16 @@ class ExperienceMemory:
             return []
         allowed = np.concatenate(recent)
         per_run = max(1, -(-MIN_SIZE // old[0].size))
-        runs = [np.concatenate(old[start : start + per_run]) for start in range(0, len(old) - per_run + 1, per_run)]
+        runs = [
+            np.concatenate(old[start : start + per_run])
+            for start in range(0, len(old) - per_run + 1, per_run)
+        ]
         runs = [
             run
             for run in runs
-            if run.size >= MIN_SIZE and np.unique(run).size >= MIN_DISTINCT and not _contains(allowed, run)
+            if run.size >= MIN_SIZE
+            and np.unique(run).size >= MIN_DISTINCT
+            and not _contains(allowed, run)
         ]
         return runs[:: max(1, len(runs) // 8)]
 
@@ -137,7 +190,9 @@ class ExperienceMemory:
                 for target in runs:
                     if flat.size < target.size:
                         continue
-                    starts = np.flatnonzero(flat[: flat.size - target.size + 1] == target[0])
+                    starts = np.flatnonzero(
+                        flat[: flat.size - target.size + 1] == target[0]
+                    )
                     for start in starts[:1024]:
                         if np.array_equal(flat[start : start + target.size], target):
                             return f"{path} holds {name}s from more than {OLDEST_ALLOWED} steps ago"

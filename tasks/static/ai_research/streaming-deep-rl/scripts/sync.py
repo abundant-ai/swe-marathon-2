@@ -24,7 +24,9 @@ def differences() -> list[str]:
     """List files that differ between the public packages and the verifier's copies."""
     found: list[str] = []
     for package in PACKAGES:
-        names = {p.name for root in (SOURCE, TARGET) for p in (root / package).glob("*.py")}
+        names = {
+            p.name for root in (SOURCE, TARGET) for p in (root / package).glob("*.py")
+        }
         for name in sorted(names):
             a, b = SOURCE / package / name, TARGET / package / name
             if not (a.is_file() and b.is_file() and filecmp.cmp(a, b, shallow=False)):
@@ -41,7 +43,11 @@ def main(argv: list[str]) -> int:
         return 1 if drift else 0
     for package in PACKAGES:
         shutil.rmtree(TARGET / package, ignore_errors=True)
-        shutil.copytree(SOURCE / package, TARGET / package, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(
+            SOURCE / package,
+            TARGET / package,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     return 0
 
 

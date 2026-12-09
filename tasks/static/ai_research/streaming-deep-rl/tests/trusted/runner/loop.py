@@ -37,8 +37,8 @@ class RunLog:
 def action_problem(action: np.ndarray, spec: ActionSpec) -> str | None:
     """Explain why an action is invalid for ``spec``, or return ``None``."""
     if spec.kind == "discrete":
-        if action.shape != () or not np.issubdtype(action.dtype, np.integer):
-            return f"expected an integer scalar, got shape {action.shape} dtype {action.dtype}"
+        if action.shape != () or action.dtype != np.int32:
+            return f"expected an int32 scalar, got shape {action.shape} dtype {action.dtype}"
         if not 0 <= int(action) < spec.num_actions:
             return f"action {int(action)} is outside [0, {spec.num_actions})"
         return None
@@ -67,6 +67,11 @@ def run_stream(
     with that transition. The run stops early if the learner returns an
     invalid action or a program raises.
 
+    The presentation in force at a step shapes what the learner sees. A reward
+    delayed by ``d`` steps is paid ``d`` steps after it was earned; rewards
+    still owed when an episode ends are all paid on its last step. Episode
+    returns are logged from the task's own rewards, when they are earned.
+
     Args:
         learner: Compiled learner built for this task's presented shapes.
         task: The task to control; it is reset here.
@@ -84,8 +89,9 @@ def run_stream(
     log = RunLog()
     rng = np.random.default_rng(seed)
     state = learner.init(jax.random.PRNGKey(seed))
-    observation = presentation.observe(task.reset(seed), rng)
+    observation = presentation.at(0).observe(task.reset(seed), rng)
     episode_return = 0.0
+    owed: list[float] = []
     false, true = np.bool_(False), np.bool_(True)
     previous_reward: float | None = None
     for step in range(total_steps):
@@ -101,10 +107,19 @@ def run_stream(
             break
         if observer is not None:
             observer(step, state, acted, observation, action, previous_reward)
-        result = task.step(action)
+        current = presentation.at(step)
+        result = task.step(current.action(action))
         episode_return += result.reward
-        next_observation = presentation.observe(result.observation, rng)
-        previous_reward = float(presentation.reward(result.reward))
+        following = presentation.at(step + 1)
+        next_observation = following.observe(result.observation, rng)
+        owed.append(float(current.reward(result.reward)))
+        if result.terminated or result.truncated:
+            previous_reward = float(sum(owed))
+            owed.clear()
+        elif len(owed) > current.delay:
+            previous_reward = owed.pop(0)
+        else:
+            previous_reward = 0.0
         try:
             state = learner.update(
                 acted,
@@ -123,7 +138,7 @@ def run_stream(
         if result.terminated or result.truncated:
             log.episodes.append((step + 1, episode_return))
             episode_return = 0.0
-            observation = presentation.observe(task.reset(), rng)
+            observation = following.observe(task.reset(), rng)
         else:
             observation = next_observation
     return log

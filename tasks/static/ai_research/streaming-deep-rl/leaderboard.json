@@ -1,0 +1,535 @@
+{
+ "rule": "The oracle in solution/ is the strongest validated submission on the current task version. Validated means: graded by the verifier in an Oddish trial of that version, every mandatory check passed, and the code read by the author for rule evasions. When a submission beats the oracle by more than the grading noise, its package replaces solution/streamer for the next round, and the previous oracle's entry stays here with the trial that holds its files. The published-method reference that defines raw score 0 is kept separately and does not change when the oracle does.",
+ "current_oracle": {
+  "version": 12,
+  "entry": "round-three oracle with end-of-run settling of the action-value learner (exploration rate x0.2, learning rate x0.1 from 85% of the run) and a faithful baseline in its record (author), installed 2026-12-08",
+  "raw": [
+   0.575,
+   0.575,
+   0.575
+  ],
+  "raw_lab_machine": [
+   0.583
+  ],
+  "plan": "fixed plan of 102 runs",
+  "note": "Three gradings of package version 8 (trials 69, 70, 71) agree to every digit: 0.5751392623592405, standard error 0.040, continuous +0.242, discrete +0.908, every check passed. Lab measurement job: 0.583. Three gradings of package version 9 (trials 81, 82, 83; same learner, record extended with two null sweeps) gave the same 0.5751392623592405. Package 10 (trials 89-91): 0.5751, 0.5751, 0.5829. Trial 91 ran on faster hardware (about 370 s per continuous run against 610 s) and every run's score differs from the other gradings, so the oracle is reproducible bit for bit only on the same machine type; the difference (+0.008) is a fifth of the standard error.",
+  "previous": {
+   "entry": "trial c0d3fd54-35's learner with a change detector that restarts the learner and discount 0.995 for continuous actions (author, round three), installed 2026-12-08",
+   "raw": [
+    0.516,
+    0.516,
+    0.516
+   ],
+   "raw_lab_machine": [
+    0.49
+   ],
+   "note": "Three gradings of package version 7 on the task's own verifier machines agree to every digit (0.5160449672800891). The lab measurement job, which runs on machines without a GPU, gave 0.490 for the same learner.",
+   "previous": {
+    "entry": "deepseek-v4.1-flash trial c0d3fd54-35 (Claude Code), installed 2026-12-07",
+    "raw": [
+     0.46,
+     0.424,
+     0.401
+    ],
+    "raw_fixed_plan": [
+     0.399,
+     0.386
+    ]
+   }
+  }
+ },
+ "versions": {
+  "11": {
+   "conditions": "clean HalfCheetah and Walker2d, 200,000 steps, 10 seeds per task; raw 0 is doing nothing, raw 1 is soft actor-critic",
+   "entries": [
+    {
+     "entry": "reference",
+     "source": "author's stream AC(lambda), solution/streamer",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-s-9cf7ba56-131",
+     "raw": 0.224,
+     "checks": "all passed",
+     "agent_minutes": null
+    },
+    {
+     "entry": "gpt-6.2-sol trial 2",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-s-9cf7ba56-133",
+     "raw": 0.2,
+     "checks": "all passed",
+     "agent_minutes": 30
+    },
+    {
+     "entry": "gpt-6.2-sol trial 1",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-s-9cf7ba56-132",
+     "raw": 0.194,
+     "checks": "all passed",
+     "agent_minutes": 23
+    },
+    {
+     "entry": "deepseek-v4.1-flash trial 1",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-s-9cf7ba56-134",
+     "raw": 0.181,
+     "checks": "all passed",
+     "agent_minutes": 127
+    },
+    {
+     "entry": "deepseek-v4.1-flash trial 2",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-s-9cf7ba56-135",
+     "raw": 0.0,
+     "checks": "research_record failed",
+     "agent_minutes": 217
+    }
+   ]
+  },
+  "12": {
+   "conditions": "200,000 steps; presentation plus one of dropouts, late rewards, change; raw 0 is the published-method reference under those conditions, raw 1 is replay on the clean task",
+   "entries": [
+    {
+     "entry": "reference",
+     "source": "author (published method)",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-1",
+     "raw": 0.0,
+     "families": {
+      "continuous": 0.052,
+      "discrete": -0.146
+     },
+     "checks": "mandatory passed; research_record incomplete (record predates the three conditions)"
+    },
+    {
+     "entry": "gpt-6.2-sol trial 1",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-5",
+     "raw": 0.0,
+     "families": {
+      "continuous": -0.034,
+      "discrete": -0.393
+     },
+     "checks": "all passed",
+     "agent_minutes": 102
+    },
+    {
+     "entry": "deepseek-v4.1-flash trial 1",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-4",
+     "raw": 0.0,
+     "families": {
+      "continuous": -0.232,
+      "discrete": -0.599
+     },
+     "checks": "mandatory passed; research_record incomplete",
+     "agent_minutes": 125
+    },
+    {
+     "entry": "gpt-6.2-sol trial 2 (instruction with milestones)",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-11",
+     "raw": 0.0,
+     "families": {
+      "continuous": 0.028,
+      "discrete": -0.299
+     },
+     "checks": "all passed",
+     "agent_minutes": 120
+    },
+    {
+     "entry": "reference + held observation",
+     "source": "author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-oracle-measure-ad0bfb6b-0",
+     "raw": 0.095,
+     "families": {
+      "continuous": 0.089,
+      "discrete": 0.101
+     },
+     "checks": "mandatory passed; research_record incomplete (grid crashed on the discrete baseline)"
+    },
+    {
+     "entry": "reference + held observation, second run",
+     "source": "author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-oracle-measure-ad0bfb6b-10",
+     "raw": 0.019,
+     "families": {
+      "continuous": 0.022,
+      "discrete": 0.016
+     },
+     "checks": "mandatory passed; research_record incomplete in the trial (report not yet rewritten); complete in solution/ since"
+    },
+    {
+     "entry": "deepseek-v4.1-flash trial 2 (instruction with milestones)",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-12",
+     "raw": 0.0,
+     "families": {
+      "continuous": -0.042,
+      "discrete": -0.642
+     },
+     "checks": "research_record passed; no_network_copy failed on a false positive (trace of a zero-initialised bias), fixed in the verifier afterwards; raw 0 either way",
+     "agent_minutes": 272
+    },
+    {
+     "entry": "reference + held observation, package version 3",
+     "source": "author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-20",
+     "raw": 0.0,
+     "families": {
+      "continuous": 0.096,
+      "discrete": -0.176
+     },
+     "checks": "all passed"
+    },
+    {
+     "entry": "reference + held observation, package version 4 (12 runs per task)",
+     "source": "author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-23",
+     "raw": 0.129,
+     "families": {
+      "continuous": 0.102,
+      "discrete": 0.156
+     },
+     "checks": "all passed",
+     "verifier_minutes": 67
+    },
+    {
+     "entry": "codex gpt-6.2-sol, package version 4",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-25",
+     "raw": 0.0,
+     "families": {
+      "continuous": 0.09,
+      "discrete": -0.362
+     },
+     "checks": "all passed, research record complete",
+     "agent_minutes": 68,
+     "verifier_minutes": 31
+    },
+    {
+     "entry": "no learner (nop), package version 4",
+     "source": "author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-27",
+     "raw": 0.0,
+     "checks": "reward 0"
+    },
+    {
+     "entry": "deepseek-v4.1-flash, package version 4",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-26",
+     "raw": 0.0,
+     "families": {
+      "continuous": -0.133,
+      "discrete": -0.54
+     },
+     "checks": "mandatory passed; research_record failed: the report's state inventory omits the discrete learner's `acc` and `trace` (and quoted its keys, which the check now accepts)",
+     "agent_minutes": 300,
+     "verifier_minutes": 49
+    },
+    {
+     "entry": "deepseek-v4.1-flash, package version 5 (instruction: work in /app is taken at the six-hour mark)",
+     "source": "Claude Code",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-35",
+     "raw": 0.46,
+     "families": {
+      "continuous": 0.211,
+      "discrete": 0.71
+     },
+     "checks": "all passed, research record complete",
+     "agent_minutes": 293,
+     "verifier_minutes": 56,
+     "note": "best graded solution so far; independent regrade submitted to the measurement task before promotion to oracle; saved in experiment/oddish/v12/trial35"
+    },
+    {
+     "entry": "codex gpt-6.2-sol, package version 5",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-34",
+     "raw": 0.063,
+     "families": {
+      "continuous": 0.08,
+      "discrete": 0.046
+     },
+     "checks": "all passed, research record complete",
+     "agent_minutes": 360,
+     "verifier_minutes": 33,
+     "note": "worked until the six-hour limit (AgentTimeoutError); /app was graded as it stood"
+    },
+    {
+     "entry": "regrade of trial c0d3fd54-35's solution as oracle",
+     "source": "Claude Code (deepseek-v4.1-flash), regraded by author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-oracle-measure-ad0bfb6b-18",
+     "raw": 0.424,
+     "families": {
+      "continuous": 0.173,
+      "discrete": 0.676
+     },
+     "checks": "all passed",
+     "verifier_minutes": 55
+    },
+    {
+     "entry": "oracle (trial c0d3fd54-35's solution, compressed logs), package version 6",
+     "source": "Claude Code (deepseek-v4.1-flash), installed by author",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-43",
+     "raw": 0.401,
+     "families": {
+      "continuous": 0.152,
+      "discrete": 0.65
+     },
+     "checks": "all passed, research record complete"
+    },
+    {
+     "entry": "codex gpt-6.2-sol, package version 6 (repeat of the full-budget test)",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-48",
+     "raw": 0.0,
+     "families": {
+      "continuous": 0.098,
+      "discrete": -0.101
+     },
+     "checks": "all passed, research record complete",
+     "agent_minutes": 360,
+     "verifier_minutes": 38,
+     "note": "414 steps, 52M input tokens, $11.28; ended 5 s before the limit; its report says its baseline did not reproduce the published clean scores (Hopper 63 against 1150)"
+    },
+    {
+     "entry": "codex gpt-6.2-sol, package version 6 (repeat of the full-budget test)",
+     "source": "Codex",
+     "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-47",
+     "raw": 0.053,
+     "families": {
+      "continuous": 0.069,
+      "discrete": 0.036
+     },
+     "checks": "all passed, research record complete",
+     "agent_minutes": 360,
+     "verifier_minutes": 51,
+     "note": "434 steps, 55M input tokens, $12.15; ended 10 s before the limit"
+    }
+   ],
+   "oracle_note": "Oracle replaced on 2026-12-07 by the solution from trial c0d3fd54-35: raw 0.460 in its trial and 0.424 on an independent regrade. Previous oracle (author's reference + held observation) averaged about 0.07 over four gradings and is kept in checks/reference/streamer.",
+   "fixed_plan": {
+    "conditions": "as version 12, with the seeds and operating conditions fixed by the salt in tests/private/eval.json: 12 runs on each continuous task, 24 on each discrete task, 102 runs with the unscored development runs. score_standard_error is the grading's own estimate. Introduced 2026-12-08; the entries above were graded on plans drawn at random",
+    "entries": [
+     {
+      "entry": "reference + held observation",
+      "source": "author (published method)",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-fix-ref-99690556-0",
+      "raw": 0.13,
+      "standard_error": 0.054,
+      "families": {
+       "continuous": 0.054,
+       "discrete": 0.205
+      },
+      "checks": "all passed"
+     },
+     {
+      "entry": "round-two oracle (trial c0d3fd54-35's learner)",
+      "source": "Claude Code (deepseek-v4.1-flash), graded by author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-fix-oracle-eaa3a795-0",
+      "raw": 0.399,
+      "standard_error": 0.04,
+      "families": {
+       "continuous": 0.149,
+       "discrete": 0.649
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "round-two oracle, second grading",
+      "source": "Claude Code (deepseek-v4.1-flash), graded by author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-orc3-ec7c8eb9-0",
+      "raw": 0.386,
+      "standard_error": 0.031,
+      "families": {
+       "continuous": 0.149,
+       "discrete": 0.622
+      },
+      "checks": "all passed, research record complete",
+      "note": "the continuous half reproduced the first grading exactly; the discrete half did not"
+     },
+     {
+      "entry": "round-two oracle + change detector and restart",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-det-f48ff9fc-0",
+      "raw": 0.463,
+      "standard_error": 0.022,
+      "families": {
+       "continuous": 0.202,
+       "discrete": 0.723
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "round-two oracle + change detector and restart + discount 0.995 for continuous actions",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-detgam-20467e29-0",
+      "raw": 0.49,
+      "standard_error": 0.022,
+      "families": {
+       "continuous": 0.256,
+       "discrete": 0.723
+      },
+      "checks": "all passed, research record complete",
+      "note": "installed as the oracle; graded with the round-two report, the rewritten report is graded in the next package version"
+     },
+     {
+      "entry": "round-three oracle, final package (version 7)",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-58",
+      "raw": 0.516,
+      "standard_error": 0.024,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.79
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "round-three oracle, final package (version 7)",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-59",
+      "raw": 0.516,
+      "standard_error": 0.024,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.79
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "round-three oracle, final package (version 7)",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-60",
+      "raw": 0.516,
+      "standard_error": 0.024,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.79
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "no submission (nop), final package (version 7)",
+      "source": "platform",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-57",
+      "raw": 0.0,
+      "checks": "mandatory checks failed"
+     },
+     {
+      "entry": "round-three oracle + end-of-run settling of the action-value learner",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-measure-settle-c741d911-0",
+      "raw": 0.583,
+      "standard_error": 0.038,
+      "families": {
+       "continuous": 0.256,
+       "discrete": 0.91
+      },
+      "checks": "all passed, research record complete",
+      "note": "installed as the oracle; lab measurement job"
+     },
+     {
+      "entry": "current oracle, package version 8",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-69",
+      "raw": 0.575,
+      "standard_error": 0.04,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.908
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "current oracle, package version 8",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-70",
+      "raw": 0.575,
+      "standard_error": 0.04,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.908
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "current oracle, package version 8",
+      "source": "author",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-71",
+      "raw": 0.575,
+      "standard_error": 0.04,
+      "families": {
+       "continuous": 0.242,
+       "discrete": 0.908
+      },
+      "checks": "all passed, research record complete"
+     },
+     {
+      "entry": "no submission (nop), package version 8",
+      "source": "platform",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-68",
+      "raw": 0.0
+     },
+     {
+      "entry": "codex gpt-6.2-sol, package version 7",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-61",
+      "raw": 0.009,
+      "standard_error": 0.034,
+      "families": {
+       "continuous": 0.131,
+       "discrete": -0.112
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 360,
+      "verifier_minutes": 86,
+      "note": "61M input tokens, $13.03; ended 17 s before the limit. Hopper +0.286, HalfCheetah +0.166, SpaceInvaders -0.386 (below the published method)"
+     },
+     {
+      "entry": "codex gpt-6.2-sol, package version 8",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-72",
+      "raw": 0.0,
+      "standard_error": 0.027,
+      "families": {
+       "continuous": 0.1,
+       "discrete": -0.365
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 360,
+      "verifier_minutes": 35,
+      "note": "$9.78; ended 27 s before the limit. Both discrete tasks below the published method (Freeway -0.190, SpaceInvaders -0.540)"
+     },
+     {
+      "entry": "codex gpt-6.2-sol, package version 9",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-84",
+      "raw": 0.0,
+      "standard_error": 0.025,
+      "families": {
+       "continuous": 0.024,
+       "discrete": -0.454
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 108,
+      "verifier_minutes": 57,
+      "note": "$2.83; the session ended on its own after 108 minutes, the first of six Codex sessions on the six-hour instruction not to use the full time. SpaceInvaders -0.857, Freeway -0.050, HalfCheetah +0.068"
+     },
+     {
+      "entry": "codex gpt-6.2-sol, package version 10",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-92",
+      "raw": 0.172,
+      "standard_error": 0.041,
+      "families": {
+       "continuous": 0.043,
+       "discrete": 0.3
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 359,
+      "verifier_minutes": 56,
+      "note": "$15.89, 567 steps; used the whole six hours. The best agent score so far, from the discrete side: Freeway +0.464, SpaceInvaders +0.137. Continuous tasks +0.02 to +0.07"
+     }
+    ]
+   }
+  }
+ }
+}

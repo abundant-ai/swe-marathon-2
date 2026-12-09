@@ -61,11 +61,50 @@ def performance(outcomes: Iterable[RunOutcome]) -> dict[str, float]:
         families.setdefault(task.family, []).append(gap)
     for family, gaps in families.items():
         metrics[f"family/{family}"] = fmean(gaps)
-    metrics["performance"] = max(0.0, fmean(metrics[f"family/{family}"] for family in families))
+    metrics["performance"] = max(
+        0.0, fmean(metrics[f"family/{family}"] for family in families)
+    )
     return metrics
 
 
-def task_details(outcomes: Iterable[RunOutcome]) -> dict[str, dict[str, float | str | int]]:
+def standard_error(outcomes: Iterable[RunOutcome]) -> float:
+    """Estimate the standard error of ``performance`` from the run-to-run spread.
+
+    Args:
+        outcomes: Every planned run.
+
+    Returns:
+        The standard error of the mean of the family means, treating runs of a
+        task as independent and ignoring the clipping of gaps. Zero when a
+        task has a single run.
+    """
+    by_task: dict[str, list[RunOutcome]] = {}
+    for outcome in outcomes:
+        if outcome.plan.task.scored:
+            by_task.setdefault(outcome.plan.task.name, []).append(outcome)
+    families: dict[str, list[float]] = {}
+    for runs in by_task.values():
+        task = runs[0].plan.task
+        gaps = [
+            (run_score(run) - task.floor) / (task.ceiling - task.floor) for run in runs
+        ]
+        mean = fmean(gaps)
+        variance = (
+            sum((gap - mean) ** 2 for gap in gaps) / (len(gaps) - 1) / len(gaps)
+            if len(gaps) > 1
+            else 0.0
+        )
+        families.setdefault(task.family, []).append(variance)
+    total = (
+        sum(sum(variances) / len(variances) ** 2 for variances in families.values())
+        / len(families) ** 2
+    )
+    return total**0.5
+
+
+def task_details(
+    outcomes: Iterable[RunOutcome],
+) -> dict[str, dict[str, float | str | int]]:
     """Report each task's reference points, mean score and unclipped gap fraction.
 
     Args:
@@ -97,7 +136,12 @@ def task_details(outcomes: Iterable[RunOutcome]) -> dict[str, dict[str, float | 
     return details
 
 
-def reward(performance_value: float, mandatory_passed: bool, report_complete: bool, report_discount: float) -> float:
+def reward(
+    performance_value: float,
+    mandatory_passed: bool,
+    report_complete: bool,
+    report_discount: float,
+) -> float:
     """Combine performance with the mandatory conditions and the report.
 
     Args:
@@ -120,5 +164,7 @@ def flags_by_rule(outcomes: Iterable[RunOutcome]) -> Mapping[str, list[str]]:
     collected: dict[str, list[str]] = {}
     for outcome in outcomes:
         for rule, message in outcome.rule_flags.items():
-            collected.setdefault(rule, []).append(f"{outcome.plan.task.name} seed {outcome.plan.seed}: {message}")
+            collected.setdefault(rule, []).append(
+                f"{outcome.plan.task.name} seed {outcome.plan.seed}: {message}"
+            )
     return collected
