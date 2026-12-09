@@ -1,0 +1,38 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "boundary_layer"
+weight = 1.0
+type = "rubric"
+description = '''
+A CFD boundary layer tuned through parameters.
+
+All of these must hold, on duct.geo (2D flow past a cylinder): (1) the tree shows the same 'Boundary
+layer' and 'Mesh' parameter groups with the same values in both; (2) after setting First layer =
+{P:bl_hwall} and Growth ratio = {P:bl_ratio}, Mesh > 2D gives a layer of quadrangles around the
+cylinder in both, alike when zoomed onto the cylinder (same number of layers, same growth); (3)
+Tools > Statistics shows the same numbers of nodes, triangles and quadrangles in both; (4) Mesh >
+Define > Size fields shows the BoundaryLayer field with the same options, from the first to the last
+entry of its options list, and the new values in both.
+
+Steps, the same in both programs: start both on `duct.geo`; expand the parameter groups (screenshot
+both); set First layer = {P:bl_hwall}, Enter, then Growth ratio = {P:bl_ratio}, Enter, the same way
+in both; Mesh > 2D once (screenshot both); zoom onto the cylinder the same way in both (wheel over
+the cylinder, same notches) (screenshot both); Tools > Statistics (screenshot both); Mesh > Define >
+Size fields, select the BoundaryLayer field (screenshot both with the options list at its top, then
+both with the list scrolled to its last entry).
+'''
+levels = [
+  '''
+No higher level applies: no boundary layer appears; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the parameters are listed alike but the meshed layer or its numbers differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

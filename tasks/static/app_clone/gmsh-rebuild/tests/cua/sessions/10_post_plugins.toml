@@ -1,0 +1,36 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "post_plugins"
+weight = 1.0
+type = "rubric"
+description = '''
+Plugins on results: isosurface, cut plane, saved view.
+
+All of these must hold, on beam.msh with beam_stress.msh merged: (1) Tools > Plugins lists the same
+plugins in the same order in both; (2) Isosurface on the stress view with Value = {P:isovalue} adds
+a new view drawn alike in both; (3) CutPlane on the stress view with A = 1, B = 0, C = 0, D =
+{P:cut_d} (the mid-span section) adds a new view drawn alike in both; (4) saving the isosurface view
+(its menu > Save As, as iso.pos, ASCII parsed format) writes files that `/cua/bin/inspect diff`
+shows identical or differing only in the last digits of numbers.
+
+Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
+Plugins (screenshot both lists); select Isosurface, View = the stress view's index, Value =
+{P:isovalue}, Run (screenshot both); select CutPlane, the stress view, A = 1, B = 0, C = 0, D =
+{P:cut_d}, Run (screenshot both); save the isosurface view as iso.pos in each; `/cua/bin/inspect
+diff /cua/sub/iso.pos /cua/ref/iso.pos`.
+'''
+levels = [
+  '''
+No higher level applies: the plugins list differs or fewer hold; or a condition fails in a way level
+1 does not describe; or the screenshots and command output do not show the submission meeting the
+conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: two of (2)-(4) hold.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

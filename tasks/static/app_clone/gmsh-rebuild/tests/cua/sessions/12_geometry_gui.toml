@@ -1,0 +1,38 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "geometry_gui"
+weight = 1.0
+type = "rubric"
+description = '''
+Building and extruding a part interactively.
+
+All of these must hold, starting on the empty new.geo: (1) Geometry > Elementary entities > Add >
+Point opens the same dialog in both; adding the points {P:points} draws them alike; (2) adding the
+four lines by clicking points ('e' to end each, 'q' to quit) and a plane surface from the curve loop
+works the same in both; (3) Geometry > Elementary entities > Extrude > Translate of the surface with
+DZ = 0.3 makes the same volume in both; (4) `/cua/bin/inspect diff /cua/sub/new.geo
+/cua/ref/new.geo` shows the same appended commands.
+
+Steps, the same in both programs: start both on `new.geo`; in each: Geometry > Elementary entities >
+Add > Point, enter the four points {P:points} (X, Y; Z = 0) (screenshot both after the last); Add >
+Line, click points 1-2, 2-3, 3-4, 4-1; Add > Plane surface, click a line, 'e' (screenshot both);
+Extrude > Translate: set DZ = 0.3, select the surface, 'e' (screenshot both); then Tools >
+Manipulator in each, type Rotation X = -60 and Z = 30 and press Enter, so both show the same 3D view
+of the volume without mouse dragging (screenshot both); `/cua/bin/inspect diff /cua/sub/new.geo
+/cua/ref/new.geo`.
+'''
+levels = [
+  '''
+No higher level applies: points cannot be added; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the points, lines and surface match but the extrusion or the file differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

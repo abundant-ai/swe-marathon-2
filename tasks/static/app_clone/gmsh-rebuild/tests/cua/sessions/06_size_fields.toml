@@ -1,0 +1,36 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "size_fields"
+weight = 1.0
+type = "rubric"
+description = '''
+Inspecting and extending a model's size fields.
+
+All of these must hold, on heatsink.geo: (1) Mesh > Define > Size fields lists the script's fields
+(1 Distance, 2 Threshold) with the same options and values in both; (2) a Box field (VIn =
+{P:box_vin}, VOut = 1, XMin = 0, XMax = {P:box_xmax}, YMin = 0, YMax = 0.04, ZMin = 0, ZMax = 0.05)
+and a Min field over fields 2 and 3, set as background field and applied, then Mesh > 2D, refine the
+same region in both; (3) Tools > Statistics then shows the same numbers of nodes and triangles in
+both.
+
+Steps, the same in both programs: start both on `heatsink.geo`; Mesh > Define > Size fields in each
+(screenshot both, field 1 and field 2 selected in turn); New > Box with the values given (Apply);
+New > Min, FieldsList = 2, 3, check Set as background field, Apply (screenshot both); Mesh > 2D
+(screenshot both); Tools > Statistics (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the window does not open or the script's fields are not listed; or a
+condition fails in a way level 1 does not describe; or the screenshots and command output do not
+show the submission meeting the conditions (a step was not done, or no screenshot follows the
+action).
+''',
+  '''
+Only this case: (1) holds but the new fields act differently.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

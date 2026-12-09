@@ -1,0 +1,66 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "main_window"
+weight = 0.75
+type = "rubric"
+description = '''
+Opens a CAD part with the same main window.
+
+All of these must hold: (1) opening bracket.step shows a main window with the menu bar (File, Tools,
+Window, Help), the module tree (Geometry, Mesh, Solver, Post-processing), the graphics area drawing
+the bracket (a plate with two bolt holes, an upright with one hole, the rounded inner corner) in the
+same place, orientation and colours as the reference, and the status bar with its buttons and
+message line; (2) File, Tools and Window list the same entries in the same order with the same
+shortcuts; (3) expanding Geometry and Mesh in the tree shows the same sub-entries.
+
+Steps, the same in both programs: start both on `bracket.step`; screenshot both; open File, Tools
+and Window in each (screenshot each open menu in both); expand Geometry and Mesh in each tree;
+screenshot both.
+'''
+levels = [
+  '''
+No higher level applies: no window opens, the part is not drawn, or more differs; or a condition
+fails in a way level 1 does not describe; or the screenshots and command output do not show the
+submission meeting the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the window and drawing match but one or two menu or tree entries differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "cad_import"
+weight = 1.0
+type = "rubric"
+description = '''
+STEP import: the same topology, labels and geometry statistics.
+
+All of these must hold, on bracket.step: (1) Tools > Statistics, Geometry part, shows the same
+numbers of points, curves, surfaces and volumes in both; (2) Tools > Visibility, Elementary
+entities, lists the same entities (type and tag, same first and last rows, same number of rows) in
+both; (3) Tools > Options > Geometry > Visibility: turning on surface labels (tags) puts the same
+tags on the same faces in both, and turning on curve labels does the same for curves.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Statistics (screenshot both,
+Geometry part); Tools > Visibility (screenshot both lists, scrolled to the end too); Tools > Options
+> Geometry > Visibility: check surface labels (screenshot both), then curve labels (screenshot
+both), uncheck them again.
+'''
+levels = [
+  '''
+No higher level applies: the import fails or the counts differ; or a condition fails in a way level
+1 does not describe; or the screenshots and command output do not show the submission meeting the
+conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: (1) and (2) hold but the labels differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

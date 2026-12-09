@@ -1,0 +1,39 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "cad_boolean"
+weight = 1.0
+type = "rubric"
+description = '''
+Interactive CAD editing: a boolean cut and a fillet.
+
+All of these must hold, on parts.geo (a plate and a cylinder): (1) Geometry > Elementary entities >
+Boolean > Difference, with the plate as object and the cylinder as tool ('Delete object' and 'Delete
+tool' checked, as by default), bores the plate the same way in both; (2) Geometry > Elementary
+entities > Fillet with Radius {P:fillet_r} on the bored plate, choosing the same top edge of the
+bore in both (the same curve tag, read from the curve labels), rounds that edge the same way in
+both; (3) Tools > Statistics then shows the same numbers of points, curves, surfaces and volumes in
+both; (4) `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo` shows the same appended
+BooleanDifference and Fillet commands.
+
+Steps, the same in both programs: start both on `parts.geo`; Boolean > Difference: click the plate,
+'e', click the cylinder, 'e' (screenshot both); Tools > Options > Geometry > Visibility: check curve
+labels; Geometry > Elementary entities > Fillet: in the window that opens set Radius = {P:fillet_r};
+click the plate, 'e', click the top circle of the bore (the same tag in both), 'e' (screenshot both,
+rotated the same way); Tools > Statistics (screenshot both); `/cua/bin/inspect diff
+/cua/sub/parts.geo /cua/ref/parts.geo` and `/cua/bin/inspect tail -4` of both.
+'''
+levels = [
+  '''
+No higher level applies: the boolean cannot be made; or a condition fails in a way level 1 does not
+describe; or the screenshots and command output do not show the submission meeting the conditions (a
+step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the bore matches but the fillet or the written file differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

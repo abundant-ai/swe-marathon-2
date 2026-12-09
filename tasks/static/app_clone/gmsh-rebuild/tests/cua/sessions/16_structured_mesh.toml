@@ -1,0 +1,37 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "structured_mesh"
+weight = 1.0
+type = "rubric"
+description = '''
+A structured quad block set up interactively.
+
+All of these must hold, on duct.geo: (1) Mesh > Define > Transfinite > Curve with Number of points =
+{P:nx} on curves 1 and 5 (the inlet block's bottom and top) and = {P:ny} on curves 6 and 7 (its left
+and right), then Transfinite > Surface on surface 1 and Mesh > Define > Recombine on surface 1,
+appends the same commands to duct.geo in both (`/cua/bin/inspect diff`); (2) Mesh > 2D then draws a
+regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet block in both; (3) Tools > Statistics
+shows the same numbers of nodes, triangles and quadrangles in both.
+
+Steps, the same in both programs: start both on `duct.geo`; Tools > Options > Geometry > Visibility:
+curve labels on; Mesh > Define > Transfinite > Curve: set Number of points = {P:nx}, click curves 1
+and 5, 'e'; again with {P:ny} for curves 6 and 7, 'e'; 'q'; Transfinite > Surface: click surface 1,
+'e'; Mesh > Define > Recombine: click surface 1, 'e' (screenshot both); Mesh > 2D (screenshot both,
+zoomed on the inlet block); Tools > Statistics (screenshot both); `/cua/bin/inspect tail -8` both
+duct.geo and `/cua/bin/inspect diff` them.
+'''
+levels = [
+  '''
+No higher level applies: the block is not meshed with a structured grid; or a condition fails in a
+way level 1 does not describe; or the screenshots and command output do not show the submission
+meeting the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the grid is drawn alike but the written file or the numbers differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

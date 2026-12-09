@@ -1,0 +1,75 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "export_files"
+weight = 1.0
+type = "rubric"
+description = '''
+Solver exports of the part's mesh.
+
+All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
+File > Export to `bracket.msh` (MSH 4.1 ASCII) opens the same options dialog and writes files
+`/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits); (2) File >
+Export to `bracket.inp` (Abaqus) writes the same file; (3) File > Export to `bracket.unv` (I-deas
+universal) writes the same file (for (2) and (3), a header line naming the file's own path,
+/cua/sub/... against /cua/ref/..., does not count as a difference); (4) File > Export to
+`bracket.png` writes a PNG of the same size: `/cua/bin/inspect compare -metric AE -fuzz 2%
+/cua/sub/bracket.png /cua/ref/bracket.png null:` reports at most 0.1% of the pixels different.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; File > Export in each, type
+bracket.msh, OK, accept the options dialog (screenshot both dialogs); same for bracket.inp,
+bracket.unv and bracket.png; compare with `/cua/bin/inspect cmp` then `/cua/bin/inspect diff`, and
+`/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/bracket.png /cua/ref/bracket.png null:`.
+'''
+levels = [
+  '''
+No higher level applies: fewer; or a condition fails in a way level 1 does not describe; or the
+screenshots and command output do not show the submission meeting the conditions (a step was not
+done, or no screenshot follows the action).
+''',
+  '''
+Only this case: three of the four match.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "clipping"
+weight = 0.75
+type = "rubric"
+description = '''
+Clipping a 3D mesh to look inside.
+
+All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
+Tools > Clipping opens the same window (Planes and Box tabs, Plane 0-5, what to clip, the options)
+in both; (2) clipping the Mesh with Plane 0: A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw, removes
+the same part in both; (3) Keep whole elements draws the elements that cross the plane whole in
+both: seen edge-on (status bar Z button, the plane is then a vertical line), the mesh now reaches
+PAST the straight edge of the plain cut in (2), with the same jagged outline in both; a mesh that
+stops short of the plain cut's edge (the crossing elements hidden too) is a difference; (4) Reset
+restores the full mesh in both.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); Tools >
+Clipping (screenshot both); select Mesh, Plane 0, A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw;
+status bar Z button in both (screenshot both: the straight cut edge); check Keep whole elements,
+Redraw (screenshot both, same view; say in the report, for each program, whether the mesh edge moved
+past or behind the plain cut's edge); Reset (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the window does not open or nothing is cut; or a condition fails in a way
+level 1 does not describe; or the screenshots and command output do not show the submission meeting
+the conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the window matches but a cut differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

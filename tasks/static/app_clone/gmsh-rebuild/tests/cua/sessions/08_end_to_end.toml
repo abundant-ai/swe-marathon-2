@@ -1,0 +1,38 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "end_to_end"
+weight = 1.0
+type = "rubric"
+description = '''
+A full job: parameters, 3D second-order mesh, solver files.
+
+All of these must hold, on heatsink.geo: (1) Fin count = {P:heatsink_nfin_new}, Mesh > 3D, Mesh >
+Set order 2 in both, with the same statistics; (2) File > Save Mesh writes heatsink.msh in both and
+`/cua/bin/inspect diff` shows them identical (or only last-digit differences), with the three
+physical groups in $PhysicalNames; (3) File > Save Model Options writes the same heatsink.geo.opt in
+both (lines of window positions and sizes, General.Graphics*/ *Position*/ *Width/Height, may differ:
+the submission runs on a nested display).
+
+Steps, the same in both programs: start both on `heatsink.geo`; set Fin count =
+{P:heatsink_nfin_new} (as in onelab_parameters); Mesh > 3D once (running 3D again re-optimises: if
+it happens in either program, restart both and start over); Mesh > Set order 2; Tools > Statistics
+(screenshot both); File > Save Mesh (if a program asks whether to replace an existing heatsink.msh,
+find that dialog, which may open behind the main window, and answer Replace/Yes in both); File >
+Save Model Options; `/cua/bin/inspect head -12` both heatsink.msh, `/cua/bin/inspect cmp` and
+`/cua/bin/inspect diff` them, and diff the .opt files.
+'''
+levels = [
+  '''
+No higher level applies: the mesh cannot be made or saved; or a condition fails in a way level 1
+does not describe; or the screenshots and command output do not show the submission meeting the
+conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the statistics match but a written file differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

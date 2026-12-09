@@ -1,9 +1,9 @@
 #!/bin/bash
 # Throwaway Harbor task that runs only the CUA stage, in the real verifier image, and keeps what it
-# produces (report, verdicts, params, trajectories) under /logs/verifier. For validating the CUA
+# produces (verdicts, params, the sessions' screenshots and evidence) under /logs/verifier. For validating the CUA
 # stage against negative controls. VARIANT picks the submission:
 #   ref     the reference build (positive control: expect 1.0)
-#   mutant  the reference with controls/mutate_gmsh.py's 18 bugs, one per criterion (expected
+#   mutant  the reference with controls/mutate_gmsh.py's bugs, one per criterion (expected
 #           verdicts in that file's docstring)
 #   stub    a gmsh that prints the banner and opens no window (expect 0)
 # The reference is compiled once when the verifier image is built (the layer is the same for every
@@ -21,16 +21,20 @@ printf 'FROM debian:trixie-slim\nWORKDIR /app\n' > "$out/environment/Dockerfile"
 printf '#!/bin/bash\ntrue\n' > "$out/solution/solve.sh"; chmod +x "$out/solution/solve.sh"
 rsync -a --exclude '__pycache__' "$task/tests/" "$out/tests/"
 if [ -n "$only" ]; then
-  python3 - "$out/tests/cua" "$only" <<'PY'
-import json, sys
-d, ids = sys.argv[1], sys.argv[2].split(",")
-r = json.load(open(f"{d}/rubric.json"))
-r["criteria"] = [c for c in r["criteria"] if c["id"] in ids]
-assert len(r["criteria"]) == len(ids), "unknown criterion"
-json.dump(r, open(f"{d}/rubric.json", "w"), indent=1)
-c = json.load(open(f"{d}/cua_config.json"))
-c["batches"] = [[i] for i in ids]
-json.dump(c, open(f"{d}/cua_config.json", "w"), indent=1)
+  python3 - "$out/tests/cua/sessions" "$only" <<'PY'
+import sys
+from pathlib import Path
+d, ids = Path(sys.argv[1]), set(sys.argv[2].split(","))
+kept = set()
+for f in sorted(d.glob("*.toml")):
+    head, *blocks = f.read_text().split("[[criterion]]\n")
+    keep = [b for b in blocks if b.split('"')[1] in ids]
+    kept |= {b.split('"')[1] for b in keep}
+    if keep:
+        f.write_text("[[criterion]]\n".join([head, *keep]))
+    else:
+        f.unlink()
+assert kept == ids, f"unknown criterion: {ids - kept}"
 PY
 fi
 # the reference source and its build, compiled into the verifier image (kept: the mutant rebuilds
@@ -72,11 +76,8 @@ fi
 chmod -R a+rX /app/rebuild
 bash /tests/cua/cua_stage.sh > /logs/verifier/cua_stage.log 2>&1
 echo "cua_stage exit $?" >> /logs/verifier/cua_stage.log
-cp /tmp/xephyr.log /tmp/xvfb-desktop.log /logs/verifier/ 2>/dev/null || true
+cp /tmp/xephyr.log /tmp/xvfb-desktop.log /tmp/xfce4-desktop.log /logs/verifier/ 2>/dev/null || true
 ls -la /logs/verifier/ux > /logs/verifier/ux_listing.txt 2>&1
-# keep the reports, pack the session folders (screenshots, prompts) into one archive: thousands of
-# small files made Oddish's collection of /logs/verifier fail
-( cd /logs/verifier/ux && tar -czf ../ux_sessions.tgz batch* 2>/dev/null && rm -rf batch* )
 echo 1 > /logs/verifier/reward.txt
 SH
 chmod +x "$out/tests/test.sh"

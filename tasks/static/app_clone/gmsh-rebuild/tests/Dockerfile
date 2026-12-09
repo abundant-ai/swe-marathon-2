@@ -1,7 +1,7 @@
 # Verifier image for gmsh-rebuild: the agent's environment (same packages, so compile.sh builds the
 # same way), the gold Gmsh 4.15.2 in /opt/gold (root only: the grader runs it live on every case),
 # the case bundle built from verifier/harvest and upstream's tutorials, examples and benchmarks in
-# /data (root only), and the Computer1 desktop for the computer-use stage. Build context: this folder.
+# /data (root only), and the desktop and CUA verifier for the computer-use stage. Build context: this folder.
 
 # ---------------------------------------------------------------- gold build
 FROM debian:trixie AS gold
@@ -68,11 +68,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xterm xserver-xephyr xrestop x11-xserver-utils xfce4 xfce4-terminal x11vnc chromium scrot \
       dbus-x11 wmctrl curl webp \
     && rm -rf /var/lib/apt/lists/*
-# Computer1 (Harbor's computer-use agent) and Pydantic AI for the CUA stage, in their own venv.
+# The shared CUA verifier (this repository's cua/ package, release cua-v0.1.1), in its own venv,
+# with its model libraries pinned to the versions in cua/uv.lock.
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "harbor[computer-1] @ git+https://github.com/harbor-framework/harbor@86d3bc0a367ae2785502de12f1aee5d2cd209597" \
-        "pydantic-ai-slim[anthropic,logfire]==2.68.0"
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
+        "pydantic-ai-slim[anthropic,openai,google]==2.79.0" "anthropic==2.17.0" \
+    && /opt/cua-venv/bin/cua-verify run --help > /dev/null
 COPY --from=gold /opt/deps/ /opt/deps/
 COPY --from=gold /opt/gmsh/bin/ /opt/gold/bin/
 COPY --from=gold /opt/gmsh/lib/ /opt/gold/lib/

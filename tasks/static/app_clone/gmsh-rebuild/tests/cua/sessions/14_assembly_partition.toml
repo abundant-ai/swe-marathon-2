@@ -1,0 +1,71 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "assembly_coherence"
+weight = 1.0
+type = "rubric"
+description = '''
+A STEP assembly made conformal and meshed.
+
+All of these must hold, on assembly.geo (it merges assembly.step: two blocks and a pin across their
+joint, three overlapping solids): (1) after opening, Tools > Statistics shows the same numbers of
+points, curves, surfaces and volumes in both; (2) Geometry > Elementary entities > Coherence changes
+those numbers the same way in both (the overlaps are split into separate volumes sharing their
+faces); (3) Mesh > 3D then gives the same numbers of nodes, triangles and tetrahedra in both, and
+Tools > Visibility lists the same volumes; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo
+/cua/ref/assembly.geo` shows the same appended Coherence command.
+
+Steps, the same in both programs: start both on `assembly.geo`; Tools > Statistics (screenshot
+both); Geometry > Elementary entities > Coherence once in each; Update the statistics (screenshot
+both); Mesh > 3D once (screenshot both); Tools > Statistics (screenshot both); Tools > Visibility
+(screenshot both lists); `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`.
+'''
+levels = [
+  '''
+No higher level applies: the assembly does not open or the counts differ from the start; or a
+condition fails in a way level 1 does not describe; or the screenshots and command output do not
+show the submission meeting the conditions (a step was not done, or no screenshot follows the
+action).
+''',
+  '''
+Only this case: (1) holds but Coherence or the mesh differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]
+
+[[criterion]]
+id = "mesh_partition"
+weight = 0.75
+type = "rubric"
+description = '''
+Partitioning a mesh for a parallel solver.
+
+All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
+Mesh > Partition opens the same dialog in both (Partitioner, Number of partitions, options); (2)
+partitioning into {P:nparts} parts colours the mesh by partition the same way in both (same regions,
+same colours); (3) File > Save Mesh writes bracket.msh files that `/cua/bin/inspect diff` shows
+identical (with the same $PartitionedEntities); (4) Mesh > Unpartition restores the unpartitioned
+drawing in both.
+
+Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both
+dialogs); Number of partitions = {P:nparts}, press Partition (screenshot both drawings); File > Save
+Mesh (answer an overwrite prompt the same way in both); `/cua/bin/inspect cmp` then
+`/cua/bin/inspect diff` of the two bracket.msh; Mesh > Unpartition (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: the mesh cannot be partitioned; or a condition fails in a way level 1 does
+not describe; or the screenshots and command output do not show the submission meeting the
+conditions (a step was not done, or no screenshot follows the action).
+''',
+  '''
+Only this case: the dialog and the colouring match but the saved file differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

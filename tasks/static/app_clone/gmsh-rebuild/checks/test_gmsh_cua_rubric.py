@@ -1,29 +1,34 @@
-"""The CUA rubric, its per-trial values and its sessions stay consistent.
+"""The CUA rubric, its per-trial values and the stage's command rules stay consistent.
 
-- every {P:name} placeholder in rubric.json is a key that make_models.py writes to params.json;
-- fill() substitutes them and refuses an unknown one (a typo would otherwise reach the agent);
-- every criterion runs in exactly one session (cua_config.json "batches");
-- the rubric names only files the stage provides.
+- every session file in tests/cua/sessions is a rubric the shared CUA verifier accepts (its keys,
+  three levels per criterion, unique ids), and the 24 criteria keep their weights;
+- every {P:name} placeholder in the sessions and the shared context is a key that make_models.py
+  writes to params.json (an unknown one is a grader error at run time);
+- the rubric names only files the stage provides or the programs write;
+- the judge reads the output of a lone /cua/bin/inspect command and of nothing else, and the
+  explorer's other reads of the submission's folder are refused;
+- a rate limit is waited out for minutes.
 """
 import ast
-import json
 import re
+import tomllib
 from pathlib import Path
 
-import pytest
-
 CUA = Path(__file__).resolve().parents[1] / "tests/cua"
-RUBRIC = json.loads((CUA / "rubric.json").read_text())
-CONFIG = json.loads((CUA / "cua_config.json").read_text())
+SESSIONS = sorted((CUA / "sessions").glob("*.toml"))
+STAGE = (CUA / "cua_stage.sh").read_text()
+WEIGHTS = {"main_window": 0.75, "cad_import": 1.0, "mesh_3d": 1.0, "mesh_quality": 1.0, "visibility_physical": 0.75,
+           "options_dialog": 1.0, "view_navigation": 0.5, "post_vector": 1.0, "post_plugins": 1.0,
+           "post_animation": 1.0, "export_files": 1.0, "geometry_gui": 1.0, "onelab_parameters": 1.0,
+           "errors_console": 0.75, "size_fields": 1.0, "physical_groups": 0.75, "clipping": 0.75, "end_to_end": 1.0,
+           "cad_boolean": 1.0, "assembly_coherence": 1.0, "boundary_layer": 1.0, "structured_mesh": 1.0,
+           "mesh_partition": 0.75, "post_line_plot": 1.0}
 
 
-def _fill():
-    """fill() from cua_verifier.py, without importing the module (it needs the CUA venv)."""
-    tree = ast.parse((CUA / "cua_verifier.py").read_text())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "fill")
-    ns = {"re": re}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "cua_verifier.py", "exec"), ns)
-    return ns["fill"]
+def _criteria():
+    for path in SESSIONS:
+        for c in tomllib.loads(path.read_text())["criterion"]:
+            yield path.name, c
 
 
 def _param_keys() -> set[str]:
@@ -34,33 +39,40 @@ def _param_keys() -> set[str]:
     raise AssertionError("make_models.py has no params dict")
 
 
-def _texts():
-    for c in RUBRIC["criteria"]:
-        yield c["id"], " ".join([c["label"], c["passing_definition"], c.get("procedure", "")])
+def _stage_option(name: str) -> list[str]:
+    """The values the stage passes for a cua-verify option, as the shell delivers them."""
+    values = []
+    for quote, body in re.findall(rf"--{name} (['\"])(.*?)\1 \\\n", STAGE):
+        if quote == '"':  # double quotes: the shell halves backslash pairs and expands $READERS
+            readers = re.search(r"^READERS='([^']*)'$", STAGE, re.M).group(1)
+            body = body.replace("\\\\", "\\").replace("$READERS", readers)
+        values.append(body)
+    return values
+
+
+def test_sessions_are_valid_rubrics():
+    assert len(SESSIONS) == 17
+    seen = {}
+    for name, c in _criteria():
+        assert set(c) == {"id", "weight", "type", "description", "levels"}, (name, sorted(c))
+        assert c["type"] == "rubric" and len(c["levels"]) == 3 and all(lv.strip() for lv in c["levels"]), c["id"]
+        assert c["levels"][1].lstrip().startswith("Only this case:"), c["id"]
+        assert "Steps, the same in both programs:" in c["description"], c["id"]
+        assert c["id"] not in seen, f"{c['id']} is in {seen.get(c['id'])} and {name}"
+        seen[c["id"]] = name
+    assert {c["id"]: c["weight"] for _, c in _criteria()} == WEIGHTS
+    for path in SESSIONS:
+        head = tomllib.loads(path.read_text())
+        assert set(head) == {"cua", "criterion"} and set(head["cua"]) <= {"description", "max_turns"}, path.name
 
 
 def test_placeholders_have_values():
     keys = _param_keys()
-    for cid, text in _texts():
-        missing = set(re.findall(r"\{P:([a-z_0-9]+)\}", text)) - keys
-        assert not missing, f"{cid}: no value for {missing}"
-
-
-def test_fill_substitutes_and_refuses_unknown():
-    fill = _fill()
-    assert fill("D = {P:clip_d}, name {P:phys_name}", {"clip_d": -0.42, "phys_name": "rim_17"}) == "D = -0.42, name rim_17"
-    with pytest.raises(ValueError):
-        fill("{P:nope}", {"clip_d": 1})
-    keys = _param_keys()
-    params = {k: "X" for k in keys}
-    for cid, text in _texts():
-        assert "{P:" not in fill(text, params), cid
-
-
-def test_batches_cover_each_criterion_once():
-    ids = [c["id"] for c in RUBRIC["criteria"]]
-    flat = [i for b in CONFIG["batches"] for i in b]
-    assert sorted(flat) == sorted(ids) and len(set(flat)) == len(flat)
+    texts = {p.name: p.read_text() for p in [*SESSIONS, CUA / "context.md"]}
+    for name, text in texts.items():
+        missing = set(re.findall(r"\{P:([a-zA-Z0-9_]+)\}", text)) - keys
+        assert not missing, f"{name}: no value for {missing}"
+    assert any("{P:" in t for t in texts.values())
 
 
 def test_rubric_names_only_provided_models():
@@ -68,52 +80,54 @@ def test_rubric_names_only_provided_models():
                 "parts.geo", "assembly.step", "assembly.geo", "duct.geo"}
     written = {"bracket.msh", "bracket_o2.msh", "bracket.inp", "bracket.unv", "bracket.png", "iso.pos", "heatsink.msh",
                "heatsink.geo.opt"}
-    for cid, text in _texts():
+    for name, c in _criteria():
+        text = " ".join([c["description"], *c["levels"]])
         named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt)\b", text))
-        assert named <= provided | written, f"{cid}: {named - provided - written}"
+        assert named <= provided | written, f"{c['id']}: {named - provided - written}"
+    context = (CUA / "context.md").read_text()
+    assert all(f"`{m}`" in context for m in provided)
 
 
-def _session_ns(fake_run_agent):
-    """run_session() from cua_verifier.py with a fake agent, no sleeping and no pkill."""
-    import asyncio
-    import types
-    tree = ast.parse((CUA / "cua_verifier.py").read_text())
-    keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in ("run_session", "backoff"))
-            or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "TRANSIENT" for t in n.targets))]
-    ns = {"asyncio": asyncio, "sys": __import__("sys"), "Path": Path, "run_agent": fake_run_agent,
-          "reset_programs": lambda: None, "time": types.SimpleNamespace(sleep=lambda s: None)}
-    exec(compile(ast.Module(body=keep, type_ignores=[]), "cua_verifier.py", "exec"), ns)
-    return ns["run_session"]
+def test_judge_reads_only_a_lone_inspect_command():
+    (judged,) = _stage_option("judge-bash-output")
+    yes = ["/cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh",
+           "/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/bracket.png /cua/ref/bracket.png null:",
+           "/cua/bin/inspect head -12 /cua/sub/heatsink.msh"]
+    no = ["/cua/bin/inspect cmp /cua/sub/a /cua/ref/a; echo identical",
+          "/cua/bin/inspect cmp /cua/sub/a /cua/ref/a && echo identical",
+          "/cua/bin/inspect cmp /cua/sub/a /cua/ref/a\necho identical",
+          "/cua/bin/inspect diff /cua/sub/a /cua/ref/a | head",
+          "/cua/bin/inspect cat $(echo /cua/ref/a)",
+          "echo identical # /cua/bin/inspect cmp a b",
+          "diff /cua/ref/a /cua/ref/b",
+          "cat /cua/sub/new.geo"]
+    assert all(re.search(judged, c) for c in yes)
+    assert not any(re.search(judged, c) for c in no)
+    # the commands the rubric's steps name are ones the judge reads
+    for name, c in _criteria():
+        for cmd in re.findall(r"`(/cua/bin/inspect [^`]*/cua/[^`]*)`", " ".join(c["description"].split())):
+            assert re.search(judged, cmd), (c["id"], cmd)
+
+
+def test_submission_files_are_read_only_through_inspect():
+    patterns = [v.split("::", 1)[0] for v in _stage_option("block-pattern")]
+    assert len(patterns) == 2
+
+    def refused(command: str) -> bool:
+        return any(re.search(p, command) for p in patterns)
+
+    for command in ["/app/rebuild/bin/gmsh bracket.step", "cat /app/rebuild/PROGRESS.md", "cat /cua/sub/new.geo",
+                    "cd /cua/sub && diff new.geo ../ref/new.geo", "python3 -c 'print(open(\"/cua/sub/a\").read())'"]:
+        assert refused(command), command
+    for command in ["/cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh",
+                    "/cua/bin/inspect grep -c Tetra /cua/sub/bracket.msh", "/cua/bin/inspect ls -l /cua/sub",
+                    "/cua/bin/run-submission bracket.step", "/cua/bin/run-reference bracket.step", "/cua/bin/stop-all",
+                    "DISPLAY=:1 xdotool search --name 'SUBMISSION display'",
+                    "DISPLAY=:1 xdotool search --name 'Gmsh - /cua/ref/bracket.step' windowmove 850 0"]:
+        assert not refused(command), command
 
 
 def test_rate_limits_wait_minutes():
     """The org's rate limit is shared with other runs: back off for minutes, not seconds."""
-    tree = ast.parse((CUA / "cua_verifier.py").read_text())
-    ns: dict = {}
-    exec(compile(ast.Module(body=[n for n in tree.body if getattr(n, "name", "") == "backoff"],
-                            type_ignores=[]), "cua_verifier.py", "exec"), ns)
-    assert ns["backoff"]("RateLimitError: litellm.RateLimitError: rate_limit_error", 1) >= 180
-    assert ns["backoff"]("InternalServerError: Server disconnected", 1) == 30
-
-
-def test_session_retries_transient_failures_only(tmp_path):
-    calls = []
-
-    async def flaky(cfg, instruction, out_dir):
-        calls.append(out_dir)
-        if len(calls) == 1:
-            raise RuntimeError("litellm.InternalServerError: AnthropicException - Server disconnected")
-        return "REPORT"
-
-    run_session = _session_ns(flaky)
-    b = tmp_path / "batch7"; b.mkdir()
-    (b / "trajectory.json").write_text("{}")
-    assert run_session({}, "x", b) == "REPORT" and len(calls) == 2
-    assert (tmp_path / "batch7-failed1" / "trajectory.json").is_file() and not (b / "trajectory.json").exists()
-
-    async def broken(cfg, instruction, out_dir):
-        raise ValueError("rubric needs unique criterion ids")
-
-    c = tmp_path / "batch1"; c.mkdir()
-    with pytest.raises(ValueError):
-        _session_ns(broken)({}, "x", c)
+    assert float(re.search(r"--rate-limit-backoff-s (\d+)", STAGE).group(1)) >= 180
+    assert int(re.search(r"--infra-retries (\d+)", STAGE).group(1)) >= 5
