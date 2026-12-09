@@ -22,8 +22,8 @@ def crit(id, label, weight, setup, checks):
 crit("main_window", "Main window, toolbars, menus and status bar", 0.75,
      "Open `enclosure.scad` in both programs.", [
          "The window title is `enclosure.scad — OpenSCAD` (em dash) in both, as `/cua/bin/show titles` reports it.",
-         "The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips.",
-         "The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program).",
+         "The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips (to hover: move the pointer onto the button, move it a few pixels within the button, wait two seconds; if no tooltip shows, move off the button and back on and wait again before concluding there is none).",
+         "The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program: move onto the button, move a few pixels within it, wait two seconds; retry once from off the button before concluding there is no tooltip).",
          "The menu bar names File, Edit, Design, View, Window, Help, in that order, in both.",
          "File and Edit, opened in both, list the same items in the same order with the same shortcuts, separators and submenus (name every item).",
          "Design and View list the same items in the same order with the same shortcuts and the same checked states (name every item).",
@@ -49,7 +49,7 @@ crit("view_controls", "Camera presets, display toggles, mouse and viewport copie
          "After the same left-button drag in both, the status bar's rotation values are the same as the reference's (within 1 degree).",
          "After the same number of scroll-wheel steps in both, the status bar's distance is the same as the reference's (within 2 %).",
          "After the same right-button (pan) drag in both, the status bar's translation is the same as the reference's (within 2 %).",
-         "View All and Reset View give the same status bar values as the reference's.",
+         "View All and Reset View (both in the View menu; Reset View has no shortcut) give the same status bar values as the reference's.",
          "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip` after each copy).",
      ])
 crit("editor", "Editing: highlighting, folding, find and replace, comments, nudging, undo", 1.0,
@@ -162,7 +162,7 @@ crit("measurement", "Measuring distances and angles", 0.5,
          "Escape leaves measuring mode in both, and the 3D view's controls work again.",
      ])
 crit("heavy_render", "A heavy render: progress, cancelling, responsiveness", 0.5,
-     "`heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.", [
+     "`heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.", [
          "F6 shows a progress indicator (a progress bar with a count and a cancel button) while rendering, like the reference's (the count itself may differ).",
          "During the render the window stays responsive, as in the reference: a menu opens and closes, and clicking in the editor moves its cursor.",
          "Cancelling a render early (as in the setup) stops it with the same console message as the reference's.",

@@ -23,7 +23,7 @@ weight = 0.093750
 [[criterion]]
 id = "main_window.2"
 description = """
-[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips.
+[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips (to hover: move the pointer onto the button, move it a few pixels within the button, wait two seconds; if no tooltip shows, move off the button and back on and wait again before concluding there is none).
 """
 type = "binary"
 weight = 0.093750
@@ -31,7 +31,7 @@ weight = 0.093750
 [[criterion]]
 id = "main_window.3"
 description = """
-[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program).
+[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program: move onto the button, move a few pixels within it, wait two seconds; retry once from off the button before concluding there is no tooltip).
 """
 type = "binary"
 weight = 0.093750
@@ -191,7 +191,7 @@ weight = 0.093750
 [[criterion]]
 id = "view_controls.7"
 description = """
-[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] View All and Reset View give the same status bar values as the reference's.
+[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] View All and Reset View (both in the View menu; Reset View has no shortcut) give the same status bar values as the reference's.
 """
 type = "binary"
 weight = 0.093750

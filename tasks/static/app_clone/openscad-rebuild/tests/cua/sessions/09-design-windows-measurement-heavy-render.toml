@@ -8,7 +8,7 @@ This session tests only the checks below; other sessions test the rest. Budget: 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `design_windows` (AST, CSG tree and CSG products windows, validity check): `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip`.
 - `measurement` (Measuring distances and angles): `enclosure.scad` after F6, View > Top in both, the same window size.
-- `heavy_render` (A heavy render: progress, cancelling, responsiveness): `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.
+- `heavy_render` (A heavy render: progress, cancelling, responsiveness): `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.
 """
 max_turns = 145
 
@@ -79,7 +79,7 @@ weight = 0.166667
 [[criterion]]
 id = "heavy_render.1"
 description = """
-[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.] F6 shows a progress indicator (a progress bar with a count and a cancel button) while rendering, like the reference's (the count itself may differ).
+[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.] F6 shows a progress indicator (a progress bar with a count and a cancel button) while rendering, like the reference's (the count itself may differ).
 """
 type = "binary"
 weight = 0.125000
@@ -87,7 +87,7 @@ weight = 0.125000
 [[criterion]]
 id = "heavy_render.2"
 description = """
-[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.] During the render the window stays responsive, as in the reference: a menu opens and closes, and clicking in the editor moves its cursor.
+[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.] During the render the window stays responsive, as in the reference: a menu opens and closes, and clicking in the editor moves its cursor.
 """
 type = "binary"
 weight = 0.125000
@@ -95,7 +95,7 @@ weight = 0.125000
 [[criterion]]
 id = "heavy_render.3"
 description = """
-[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.] Cancelling a render early (as in the setup) stops it with the same console message as the reference's.
+[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.] Cancelling a render early (as in the setup) stops it with the same console message as the reference's.
 """
 type = "binary"
 weight = 0.125000
@@ -103,7 +103,7 @@ weight = 0.125000
 [[criterion]]
 id = "heavy_render.4"
 description = """
-[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program.] Rendering again to the end shows the model like the reference's render, and the console prints the same summary lines (top-level object, volumes; counts may differ).
+[A heavy render: progress, cancelling, responsiveness. Setup: `heavy.scad` (about 25 s to render). The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then the cancel button within one or two seconds; if a render finishes anyway, repeat once in that program. For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest.] Rendering again to the end shows the model like the reference's render, and the console prints the same summary lines (top-level object, volumes; counts may differ).
 """
 type = "binary"
 weight = 0.125000
