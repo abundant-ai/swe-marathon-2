@@ -892,7 +892,8 @@ on v34's stage:
 | mutant (planted bugs) | 0.301 | 3 PASS, 9 PARTIAL, 10 FAIL; none excluded, no rerun |
 | visual (screen-only bugs) | 0.564 | 11 PASS, 4 PARTIAL, 7 FAIL; `enquire_nodes` measured on its second rerun |
 
-**v35** (release `cua-v0.1.1`): oracle and do-nothing running.
+**v35** (2026-12-09, release `cua-v0.1.1`, otherwise v34): oracle **1.0** (raw 1.0, computer-use
+stage 22/22, verifier 100 min), do-nothing **0.0**.
 
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
@@ -1090,5 +1091,5 @@ The CUA stage moved to the central runtime the same day ("CUA stage on the centr
 with two options added to `cua/` for it (`--bash-user`, `--evidence-reruns` with
 `--unmeasured exclude`). v30 and v31 are logged under "Oddish trials and QA": v31's oracle is 1.0.
 v32 (the three v31 must-fix items) and v34 (the judge reads `/cua/bin/inspect` alone) both have
-an oracle of 1.0; the controls on v34's stage score 0.000, 0.301 and 0.564. Running: v35, the same
-with release `cua-v0.1.1`.
+an oracle of 1.0; the controls on v34's stage score 0.000, 0.301 and 0.564. v35, the same with
+release `cua-v0.1.1`, has an oracle of 1.0 and a do-nothing score of 0.0.
