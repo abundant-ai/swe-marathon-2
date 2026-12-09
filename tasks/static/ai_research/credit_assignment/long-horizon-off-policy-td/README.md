@@ -3133,3 +3133,17 @@ never seen twice, and justify that step in the theory. `pytest checks/`: 116 pas
 after removing three checks of the deleted learner probe and updating the sandbox-user check.
 `scripts/oddish/agents-v20.yaml` lists the oracle, an empty submission, GPT-6.2 Sol and DeepSeek;
 submitting waits for the user's approval.
+
+### 2026-12-09 — version 20 submitted
+
+The user approved submitting version 20. The re-staged bundle matched the graded one (181 files).
+`oddish run … -c scripts/oddish/agents-v20.yaml --background` at 14:36 UTC created Oddish task
+version 20 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 162 | oracle | — |
+| 163 | nop | — |
+| 164 | codex | GPT-6.2 Sol, reasoning effort max |
+| 165 | mini-swe-agent | DeepSeek v4.1 Flash |
+| 161, 166 | Oddish's automatic QA audits (GLM; GPT-6.2 Sol) | not solves |
