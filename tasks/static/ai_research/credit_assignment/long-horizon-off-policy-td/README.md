@@ -3283,3 +3283,21 @@ formal 6/6, theory 0.605, report 0.938.
   proofs right, and the agent does not notice that it has not.
 
 DeepSeek (165) is still in its agent phase.
+
+### 2026-12-09 — version 20, DeepSeek (trial 165): 0.343, not passed, after 2.5 hours
+
+| Trial | Result | Reward | Agent / checking / total |
+| --- | --- | ---: | --- |
+| 165 DeepSeek v4.1 Flash | not passed: tabular, accuracy, control, theory | 0.343 | 151.8 / 57.8 / 213.6 min |
+
+Components: stability 16/16, tabular 0.321, accuracy 0.033 (9/32 improved), control 0.486, formal
+5/5, theory 0, report 0.688. It worked for 463 steps and submitted on its own after 2.5 hours. Its
+learner is windowed off-policy LSTD(λ) with Retrace traces, as in trial 143. That is stable on
+every counterexample but not close to the tuned references. Both judges rated all four theorems
+wrong.
+
+Version 20 in sum: oracle 0.662 (theory failed on the denoiser proofs, fixed in version 21, not yet
+submitted), empty submission 0, GPT-6.2 Sol 0.805 (theory failed on history identification, 44 min),
+DeepSeek 0.343 (2.5 h). Neither model passes, and DeepSeek's run is the longest. GPT, the model that
+could pass, still stops in under an hour, so the six-hour goal is not met. Its learner does better
+than the oracle on accuracy; only a proof stops it.
