@@ -3,7 +3,20 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 28 (v27 audit fixes)
+## Update 2026-12-09 (latest): version 29 (v28 audit fixes)
+
+Version 28 (513 hidden) passed nop 0 / oracle 1.0 (513/513). Its audit:
+
+* F3 (must fix): the version-28 wording of the solver-folder sentence told the solver how it is graded; the clause is gone
+  (the sentence keeps only the file filter).
+* F1: no FORCE job was a charged UHF triplet. `make_charged_uhf.py triplet` adds six (OH+, CH3+, CH3-, NO2+, NO2-, CH3O+;
+  CH3O- needs the fallback convergers and is dropped); trial 169 fails the methyl anion.
+* F4: `solution/NOTES.md` now opens with what it covers and where the rest is documented, without incremental wording.
+* F2 (the filter is a list of names and signatures, not a source audit): unchanged; `task.toml` states the boundary.
+
+Hidden cases: 54, 51, 7, 101, 57, 58, 63, 57, 10 and 61 (519).
+
+## Update 2026-12-09: version 28 (v27 audit fixes)
 
 Version 27 (501 hidden) passed nop 0 / oracle 1.0 (501/501). Its audit had four should-fix findings:
 

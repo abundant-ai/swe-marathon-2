@@ -1,6 +1,13 @@
 # Reference solver notes (PM7, FORCE, proteins, input formats, COSMO and its gradients, d-orbital elements, configuration interaction, protein optimization with a fixed number of cycles, periodic systems)
 
-COSMO notes (cavity, SCF, bit-level tie emulation) and the gradient part:
+The PM7 core of areas 1 to 4 (integrals, SCF, gradient, EF optimizer, FORCE, MOZYME scale-up, Z-matrix and PDB input) is
+documented in the docstrings of its modules (`pm7/overlap.py`, `pm7/twocenter.py`, `pm7/scf.py`, `pm7/gradient.py`, `pm7/optimize.py`, `pm7/force.py`, `pm7/formats.py`,
+`pm7/scale.py`). These notes cover the parts whose correspondence with the original is less direct: the COSMO model and its
+gradient (areas 5 and 6) and areas 7 to 10.
+
+# Areas 5 and 6 - COSMO solvation and its gradient
+
+Files of the COSMO model (cavity, SCF, bit-level tie emulation) and its gradient:
 
 | file | role |
 |---|---|
@@ -15,7 +22,7 @@ depend on whether the gradient is requested.
 
 `gradient = DCART + DIEGRD`, there is no response of the SCF/screening charges (no CPHF):
 1. **DCART** (forces/dcart.F90) is the usual MOPAC finite-difference of the *pair energies with the final density held
-   fixed* (`dhc`), forward difference 1e-4 A (central with PRECISE) - the existing `gradient.cartesian_gradient`.  It sets
+   fixed* (`dhc`), forward difference 1e-4 A (central with PRECISE), implemented by `pm7/gradient.py` `cartesian_gradient`.  It sets
    `useps=.false.` first, so no COSMO operator appears in it, but the density is the *solvated* one (second SCF).
    It works on a fresh `gmetry` geometry (without the 3e-9 A cavity asymmetry); the post-SCF corrections (dispersion, H-bond ...)
    are added by `deriv` exactly as in vacuum.  For the solvated gradient `cartesian_gradient(z, job.coords, el, scf2, precise)`.
@@ -34,7 +41,7 @@ depend on whether the gradient is requested.
      s-s element (`j==1`) and nothing else about d orbitals is differentiated.  `d(seg atom) += dx`, `d(atom i) -= dx`.
    The derivatives of the surface point positions with respect to the atoms (switching of grid points, segment re-assignment,
    the discrete part of the cavity) are neglected, which is why the gradient is smooth even though the energy is not.
-3. `deriv` then maps the Cartesian derivative to the free coordinates (identity for XYZ input with all flags 1); output order as in step 1.
+3. `deriv` then maps the Cartesian derivative to the free coordinates (identity for XYZ input with all flags 1); atoms in input order, x, y, z per atom.
 
 ## Limits of the reference
 * Single-atom jobs: the original writes no `GRADIENTS` entry; the solver writes `[0,0,0]`.

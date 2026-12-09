@@ -2,7 +2,7 @@
 combined a nonzero CHARGE with UHF. Run inside the mopac-linref image:
 
   docker run --rm -v <task>/scripts:/scripts:ro -v <task>/tests/private:/refs:ro -v <out>:/out mopac-linref \
-      python3 /scripts/make_charged_uhf.py /out
+      python3 /scripts/make_charged_uhf.py /out [triplet]
 
 Each candidate is a radical cation or anion (UHF DOUBLET) of a neutral closed-shell molecule of the area-1 hidden single
 points; the geometry is that molecule's input. Some inputs write the charge with an explicit sign (`CHARGE=+1`), which the
@@ -57,6 +57,22 @@ CANDS = [
 ]
 
 
+# second list (argument `triplet`, v28 audit: no charged UHF triplet among the FORCE jobs): even-electron ions of the
+# area-1 radicals, UHF TRIPLET
+TRIPLET_CANDS = [
+    ("hydroxyl_radical", 1, "+1", "force"),
+    ("methyl_radical", 1, "1", "force"),
+    ("methyl_radical", -1, "-1", "force"),
+    ("nitrogen_dioxide", -1, "-1", "force"),
+    ("nitrogen_dioxide", 1, "+1", "force"),
+    ("methoxy_radical", 1, "1", "force"),
+    ("methoxy_radical", -1, "-1", "force"),
+]
+TRIPLET = len(sys.argv) > 2 and sys.argv[2] == "triplet"
+if TRIPLET:
+    CANDS = TRIPLET_CANDS
+
+
 def geometry(mol):
     lines = open(f"{REFS}/{mol}/{mol}.mop").read().split("\n")
     rows = [ln.split() for ln in lines[3:] if ln.strip()]
@@ -103,10 +119,12 @@ def spread(a, b, tol, rotated):
 
 def process(cand):
     mol, charge, written, kind = cand
-    name = f"{mol}_{'cation' if charge > 0 else 'anion'}_radical" + ("_force" if kind == "force" else "")
+    ion = "cation" if charge > 0 else "anion"
+    name = f"{mol.replace('_radical', '')}_{ion}_triplet" if TRIPLET else f"{mol}_{ion}_radical"
+    name += "_force" if kind == "force" else ""
     log = {"name": name}
     el, x0 = geometry(mol)
-    head = f"PM7 CHARGE={written} UHF DOUBLET"
+    head = f"PM7 CHARGE={written} UHF {'TRIPLET' if TRIPLET else 'DOUBLET'}"
     rng = random.Random(2700 + sum(map(ord, name)))
     if kind == "sp":
         pre = m7.run_mopac(f"{head} EF GNORM=0.5 AUX(PRECISION=9) NOINTER XYZ T=1200", el, x0)
