@@ -249,6 +249,11 @@ Single-step root layout: `instruction.md`, `environment/`, `tests/`, `solution/`
 
 ## CUA judge calibration
 
+> The three sections below record the stage as it ran until v29: the task's own driver
+> (`cua_verifier.py` on Harbor's Computer1) and judge, and their calibration. Since 2026-12-08 the
+> stage runs on the repository's central runtime; see "CUA stage on the central runtime". The
+> calibration scripts for the old judge were removed with it.
+
 Golden set `scripts/cua/calibration/cases.json` (written by `make_cases.py`): six reports, ten
 criteria each, judged twice on Oddish (throwaway task `make_calib_task.sh`, platform key in
 `CALCULIX_CUA_API_KEY`, QA cancelled): all correct (PASS), the submission not starting (FAIL),
@@ -394,6 +399,48 @@ and for `view_navigate`: not PASS expected). Two repeats: **197/198**, one unsta
 `contour_plots` FAIL once, PARTIAL once). Judge `claude-opus-5-5`, prompt `b6289bc9`, rubric
 `f233f481`, schema `9933cfe3`; `experiment/calib-judge/round9-v6/`. The labels of the planted- and
 visual-bug runs are that run's verdicts after review against the shots and the planted bugs.
+
+### CUA stage on the central runtime (2026-12-08)
+
+The stage now runs `cua-verify` (the repository's `cua/` package, pinned by commit in
+`tests/Dockerfile`) instead of the task's own Computer1 driver and judge.
+
+- **Rubric.** `scripts/cua/make_sessions.py` writes `tests/cua/sessions/*.toml` from
+  `rubric.json` (the 22 criteria, unchanged apart from `dataset_sequence` below), `sessions.json`
+  (the 17 sessions and their turn budgets) and `explorer_context.md` (what the explorer and the
+  judge are told). Each criterion has three levels (FAIL 0, PARTIAL 0.5, PASS 1) and its old
+  weight, so the CUA reward is the same weighted mean.
+- **Judge.** Claim-free: it sees the saved shots and the output of the explorer's commands, not
+  the explorer's report. The task's rules (the reference defines correct behaviour; when a miss
+  is the submission's and when it is missing evidence) are in the session context.
+- **Kept from the old stage** (`cua_stage.sh`): the locked desktop, the submission's nested
+  display, the root broker, the display watchdog and the confinement check. The explorer's shell
+  runs as `cuaobs` through `--bash-user`; a bare `xfwm4` (no launcher, no menu) replaces the XFCE
+  session, so the desktop offers no way to start a program.
+- **Sessions.** `cua_reset.py` runs before every session and rerun: both programs stopped, fresh
+  folders. A criterion judged `insufficient_evidence` gets a new session, up to twice
+  (`--evidence-reruns 2`); still unmeasured, it is left out of the score
+  (`--unmeasured exclude`).
+- **Changed behaviour.** More than 15 % of the rubric weight unmeasured is a grader failure
+  (before: more than 3 criteria or 15 %). A submission that writes more than 1 GiB in one session
+  voids the stage (before: that session's criteria failed).
+- **`/cua/bin/at`** now gives its program's graphics window the keyboard focus before sending
+  input. Without it, keys went to whichever window held the focus (see the first reference run
+  below).
+
+Validation on Oddish (CUA stage only, `scripts/cua/make_cua_debug_task.sh`; all 22 criteria):
+
+| Submission | CUA reward | Old stage (v29) | Notes |
+|---|---|---|---|
+| stub (no window) | 0.000 | 0.000 | all 22 judged `app_defect`; none excluded as unmeasured |
+| mutant (planted bugs) | 0.301 | 0.301 | |
+| visual (screen-only bugs) | 0.615 | 0.603 | one criterion measured on a rerun |
+| reference | 0.949 | 1.000 | `element_types` FAIL: the explorer had resized the reference's terminal, the terminal held the focus, and the next typed commands never reached cgx. Fixed in `/cua/bin/at`; passes in v30 and v31. |
+
+The three controls were not rerun after the focus fix. A two-criterion smoke run came first
+(reference 1.0, stub 0.0). Locally, the stage was run in the verifier image without model calls
+(the gold as the submission): confinement ok, both programs side by side, typed input and a held
+menu in each, fresh folders after a reset.
 
 ## Oddish trials and QA
 
@@ -793,6 +840,31 @@ seals `/app/rebuild` as the verifier does: root-owned, no group or other write):
 | mutant (planted bugs, `controls/mutate_cgx.py`) | 0.301 | 0.46-0.50 |
 | visual (bugs that only show on screen) | 0.603 | about 0.61 |
 
+**v30** (2026-12-08, the central CUA runtime and the `/cua/bin/at` focus fix): do-nothing **0.0**;
+oracle raw **0.9943** (reward 0.943 under the ramp). Three checks the reference did not reproduce:
+
+- CUA `dataset_sequence` PARTIAL: its procedure stopped the sequence with Animate > Start, which
+  in cgx only starts an animation (`changeAnimation` case 1), so whether it "stopped" was chance.
+  The procedure now ends the sequence by typing one dataset (`ds <n> e 4`), which ends it in cgx:
+  checked in the verifier image, three shots 1.5 s apart byte-identical in both programs.
+- Scripted GUI `gui_animate_menu`: checkpoints 06 to 09 differed gold against gold by 16 to 1,664
+  px (animation timing). They are no longer graded; 264 checkpoints remain.
+- Batch `xg_mesh_block_multi` (cgx_gap): one stdout line printed in another order than recorded.
+  Dropped; 8,734 rows remain.
+
+**v31** (2026-12-08, those three fixed): oracle **1.0** (raw 1.0: 8,933/8,933 batch cases, 31/31
+GUI sessions, CUA 22/22 with no rerun and nothing excluded). QA: **3 must-fix, 8 should-fix**.
+Must-fix, addressed after v31:
+
+- A deleted staged input left no trace. Batch: a run that removes an input file fails the case
+  (`grade.py`, marker `DELETED`). GUI: the inventory lists entries cgx removed, and they must match
+  the gold's.
+- The message matcher took `ERRORS` or `WARNINGS` in a progress line for a message. The three
+  markers are now matched as words. On 700 bundle decks run through the gold, all 9,412 message
+  lines are still recognised and none is lost.
+- The window manager's log was written to `/tmp/xfwm4.log`, which `compile.sh` could pre-create
+  to stop the stage. It is now in the root-only `/run/cua-wm`.
+
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
 One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
@@ -984,3 +1056,8 @@ the 5 % `PROGRESS.md` penalty now applies to the raw score, before the ramp) and
 under "Oddish trials and QA": oracle raw 0.99998, do-nothing 0, CUA controls 0.000 / 0.301 /
 0.603, one Opus 5.5 trial at raw 0.213. Not yet run: the oracle on this exact revision (v29 plus
 the ramp and the dropped case), and the v29 QA audit has not been read.
+
+The CUA stage moved to the central runtime the same day ("CUA stage on the central runtime"),
+with two options added to `cua/` for it (`--bash-user`, `--evidence-reruns` with
+`--unmeasured exclude`). v30 and v31 are logged under "Oddish trials and QA": v31's oracle is 1.0.
+Not yet run: the oracle on the revision with the three v31 must-fix items addressed.

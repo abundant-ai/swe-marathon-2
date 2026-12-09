@@ -220,10 +220,15 @@ def judge(name, g: Path, c: Path, checkpoints):
     if not fails:   # what cgx created or changed in its work folder, at any depth, as the gold did
         gi = set((read(g / "inventory") or b"").decode(errors="replace").split("\n")) - {""}
         ci = set((read(c / "inventory") or b"").decode(errors="replace").split("\n")) - {""}
+        gone = "(deleted) "   # gui_sessions.safe_collect: an entry of the work folder cgx removed
         if ci - gi:
-            fails.append(f"wrote {sorted(ci - gi)[0]}, which the gold does not write")
+            f = sorted(ci - gi)[0]
+            fails.append(f"deleted {f[len(gone):]}, which the gold leaves in place" if f.startswith(gone)
+                         else f"wrote {f}, which the gold does not write")
         elif gi - ci:
-            fails.append(f"{sorted(gi - ci)[0]} not written")
+            f = sorted(gi - ci)[0]
+            fails.append(f"{f[len(gone):]} not deleted (the gold removes it)" if f.startswith(gone)
+                         else f"{f} not written")
     if not fails:
         collided = (read(c / "collided") or b"").decode(errors="replace").split()
         harness = lambda f: f.startswith("shot-") or f in ("status", "exit", "collided", "terminal.log", "inventory",

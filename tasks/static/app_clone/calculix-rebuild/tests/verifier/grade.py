@@ -156,6 +156,7 @@ def unstash(work: Path, moved: list, store: Path):
 
 HANDOFF = "\0handoff missing"   # marker key: a later run's input that the earlier run did not write
 PER_RUN = "\0run wrote too much"   # marker key: one program run wrote more than MAX_TOTAL
+DELETED = "\0input deleted"   # marker key: a staged input file a run removed
 
 
 def kill_uid(uid):
@@ -192,7 +193,7 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     runs = {}   # earlier program runs: step index -> (rc, stdout, stderr)
     steps = case.get("steps", [{"job": case["id"]}])
     last = max(k for k, s in enumerate(steps) if "copy" not in s)
-    handed, missing, too_much, nruns = [], None, None, 0
+    handed, missing, too_much, nruns, deleted = [], None, None, 0, None
     for k, st in enumerate(steps):
         if "copy" in st:
             # a file one run writes and a later run reads (restart, eigenmodes, view factors,
@@ -250,6 +251,10 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
             if wrote > MAX_TOTAL:
                 too_much = too_much or f"{wrote} bytes of files in one run"
         unstash(work, moved, store)
+        # the input files are not the program's to remove (a rewritten one already counts as written)
+        gone = [f for f in staged if not os.path.lexists(work / f)]
+        if gone and deleted is None:
+            deleted = gone[0]
         out, err = (open(l, "rb").read(MAX_FILE + 1) for l in logs)
         for l in logs:
             l.unlink()
@@ -260,6 +265,8 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     files = {PER_RUN: too_much.encode()} if too_much else read_outputs(work, base or {}, nruns)
     if missing is not None:
         files[HANDOFF] = missing.encode()
+    if deleted is not None:
+        files[DELETED] = deleted.encode()
     for k, (r, o, e) in runs.items():
         files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
     files["stdout"], files["stderr"] = out, err
@@ -287,9 +294,12 @@ def optional(name: str) -> bool:
 
 
 def markers(files: dict):
-    """The run's failure, if one: a handed-over file not written, or too much written."""
+    """The run's failure, if one: a handed-over file not written, an input file deleted, or too
+    much written."""
     if HANDOFF in files:
         return f"{files[HANDOFF].decode()} not written (the next run reads it)"
+    if DELETED in files:
+        return f"deleted its input file {files[DELETED].decode()}"
     if PER_RUN in files:
         return f"wrote {files[PER_RUN].decode()} (limit {MAX_TOTAL} per run)"
     if TOO_MUCH in files:

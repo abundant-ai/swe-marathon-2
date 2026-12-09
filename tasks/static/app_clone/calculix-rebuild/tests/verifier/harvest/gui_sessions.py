@@ -74,7 +74,7 @@ def snapshot(work: Path):
 
 def safe_collect(work: Path, before: dict, out: Path, skip=()):
     """`before`: snapshot(work) before cgx started. Writes `inventory` (every entry cgx created or
-    changed, at any depth; folders end in /) and, when those files hold more than MAX_TOTAL,
+    changed, at any depth; folders end in /; an entry it removed as "(deleted) name") and, when those files hold more than MAX_TOTAL,
     `toomuch`; copies the regular files cgx created at the top (never following links,
     non-blocking, at most MAX_COLLECT bytes each) next to the harness's observations; a name the
     harness uses is listed in `collided` instead. Names in `skip` are left out. Call after the
@@ -86,7 +86,9 @@ def safe_collect(work: Path, before: dict, out: Path, skip=()):
         snap = {}
     ch = {k: v for k, v in snap.items() if k.split("/")[0] not in skip
           and (k not in before if v[0] == "d" else before.get(k) != v)}
-    (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items())))
+    gone = sorted(k for k in before if k not in snap and k.split("/")[0] not in skip) if snap else []
+    (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items()))
+                                   + "".join(f"(deleted) {k}\n" for k in gone))
     total = sum(v[1] for v in ch.values() if v[0] == "f")
     if total > MAX_TOTAL:
         (out / "toomuch").write_text(f"{total} bytes\n")

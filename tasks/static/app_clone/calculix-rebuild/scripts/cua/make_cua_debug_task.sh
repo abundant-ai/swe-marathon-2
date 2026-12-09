@@ -48,7 +48,7 @@ fi
 chown -R root:root /app/rebuild && chmod -R go-w,a+rX /app/rebuild
 bash /tests/cua/cua_stage.sh > /logs/verifier/cua_stage.log 2>&1
 echo "cua_stage exit $?" >> /logs/verifier/cua_stage.log
-cp /tmp/xephyr.log /tmp/xvfb-desktop.log /tmp/xfwm4.log /logs/verifier/ 2>/dev/null || true
+cp /tmp/xephyr.log /tmp/xvfb-desktop.log /run/cua-wm/xfwm4.log /logs/verifier/ 2>/dev/null || true
 ls -la /logs/verifier/ux > /logs/verifier/ux_listing.txt 2>&1
 echo 1 > /logs/verifier/reward.txt
 SH

@@ -471,7 +471,8 @@ def compare_frd(gold: bytes, cand: bytes):
 
 # ------------------------------------------------------------------ ccx stdout
 
-MSG = re.compile(r"ERROR|WARNING|\*INFO")
+# the three markers as words: ERRORS or WARNINGS in a progress line is not a message
+MSG = re.compile(r"(?<![A-Za-z])(?:ERROR|WARNING)(?![A-Za-z])|\*INFO(?![A-Za-z])")
 MSG_LINES = 12   # a message and the lines that continue it, at most
 
 

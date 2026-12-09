@@ -176,9 +176,9 @@ rm -f "$UX/display_violation.log"
 watchdog=$!
 # A window manager on the desktop (titles, stacking, focus), as root, with its own home. It has no
 # launcher or menu of its own, so the desktop offers no way to start a program.
-mkdir -p /run/cua-wm && chmod 700 /run/cua-wm
+rm -rf /run/cua-wm && mkdir -m 700 /run/cua-wm || { echo "cannot create the window manager's folder" >&2; kill $watchdog; exit 1; }
 env -i PATH=/usr/bin:/bin HOME=/run/cua-wm DISPLAY=:1 setsid nohup dbus-run-session -- xfwm4 --compositor=off \
-  >> /tmp/xfwm4.log 2>&1 < /dev/null &
+  > /run/cua-wm/xfwm4.log 2>&1 < /dev/null &
 for i in $(seq 1 40); do DISPLAY=:1 wmctrl -m >/dev/null 2>&1 && break; sleep 0.25; done
 DISPLAY=:1 wmctrl -m >/dev/null 2>&1 || { echo "the window manager did not start" >&2; kill $watchdog; exit 1; }
 # The broker (root): starts the submission for the observer.
