@@ -19,8 +19,14 @@ def time_limit(test: Test) -> float:
     return max(SLOWDOWN * test.seconds, MIN_SECONDS)
 
 
-def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
-    """{check: (passed, message)} for the checks of one test that count."""
+def replay(
+    test: Test, dataset: str, app: str, uid: int, gid: int, work: str, deadline: float
+):
+    """{check: (passed, message)} for the checks of one test that count. A run does not start
+    after the deadline and is stopped at it."""
+    left = deadline - time.time()
+    if left <= 0:
+        return {n: (False, "not run in time") for n in test.checks}
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
@@ -33,7 +39,7 @@ def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
     }
     run = R.Run(
         rec,
-        R.Limits(env=env, timeout=time_limit(test), uid=uid, gid=gid),
+        R.Limits(env=env, timeout=min(time_limit(test), left), uid=uid, gid=gid),
         work_root=work,
         program=f"{app}/bin/kicad-cli",
     )
@@ -76,6 +82,7 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
                 context.uid,
                 context.gid,
                 str(context.work),
+                context.deadline,
             ): t
             for t in order
         }
@@ -85,8 +92,8 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
             ):
                 context.outcomes[futures[f].record] = f.result()
         except FuturesTimeout:
-            # Out of time: the runs not started are cancelled and those still going stopped
-            # (they fail); the runs that had finished are still compared.
+            # Out of time: the runs not started are cancelled or return at once, and those still
+            # going are stopped (they fail); the runs that had finished are still compared.
             for f in futures:
                 f.cancel()
             _kill_user(context.uid)

@@ -82,7 +82,7 @@ file's content.
   fixed. Outputs that still vary are left out (`tests/unstable_checks.json`, 103 tests on 15
   project and command pairs, among them EasyEDA imports, whose coordinates vary in the sixth
   decimal), and a run left with no output check is not graded.
-- **Size:** 26,544 graded tests in 34 families at dataset revision `8fb2dccb` (`dataset.tar.*`
+- **Size:** 26,540 graded tests in 34 families at dataset revision `8fb2dccb` (`dataset.tar.*`
   joined with `more.tar.*`, the 3D, render, import, `python-bom` and legacy runs).
 
 ## Reward formula
@@ -110,7 +110,9 @@ Before the build, compiled files, archives holding one, unreadable archives and 
 `/app/rebuild` are deleted. A copy of a KiCad 10.0.8 C/C++ file, also inside an archive, fails
 the build (`tests/verifier/source.py`, token fingerprints in `upstream.sha256`). A failed build
 passes nothing. Each run is replayed as UID 10001 in a new folder with new `HOME` and `TMPDIR`
-and a read-only `/app/rebuild`, with max(30 × KiCad's time, 10 s). Also reported: the share of
+and a read-only `/app/rebuild`, with max(30 × KiCad's time, 10 s). No run starts after the
+3 h 45 min deadline. The plot renderers run as UID 10002, so a process a submission leaves
+behind cannot reach their files. Also reported: the share of
 checks passed, `resolved` (every test passes) and `almost` (raw score ≥ 0.95). An evaluation error,
 including a recorded output that cannot be read, writes no reward. Implemented in
 `tests/verifier/runner.py` and `checks/`.
@@ -126,14 +128,25 @@ agent's environment, and the KiCad files it holds are unreadable there.
 
 ## Results
 
-- Reference solution 1.0 in three runs and do-nothing submission 0.0, on Oddish, on the final
-  version. The reference solution's KiCad copy runs in an AppImage layout (`APPDIR`), the only
-  way a relocated KiCad finds its 3D model plug-ins.
-- The trial below predates the 3D, render, import, `python-bom` and legacy scope. Its
+- Reference solution 1.0 in three runs (raw score 1.0, 26,540 of 26,540 tests) and do-nothing
+  submission 0.0, on Oddish, on version 25 (`main` at `7b81f50b`) and again on version 26 (this
+  README's version). The reference solution's KiCad copy runs in an AppImage layout (`APPDIR`),
+  the only way a relocated KiCad finds its 3D model plug-ins.
+- One 12-hour trial on the full scope, Claude Code with Opus 5.5 (Oddish trial 153, version 24):
+  raw score 0.623, 17,392 of 26,540 tests, so reward 0. It worked for 10 h 21 min and cost
+  $2,307. Highest families: `sym-upgrade` 1.00, `drill` 0.97, `ipcd356` 0.97, `pos` 0.96,
+  `fp-svg` 0.94, `bom` 0.92. Lowest: `3d-pdf` 0.00, `ipc2581` 0.14, `import` 0.22, `odb` 0.25,
+  `sch-dxf` 0.27, `render` 0.30, `jobset` 0.33, `pcb-dxf` 0.35. Version 24 has the grader and
+  instruction of version 25. Its reference runs failed only because the upload lacked
+  `kicad-bin.tar.xz`.
+- Three earlier full-scope trials gave no result and are not counted. Trials 143 and 146 ended
+  after about 24 minutes: Claude Code's print mode stops background subagents ten minutes after
+  the main agent's last turn (later trials set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`). Trial
+  149 was cancelled by the scheduler after 9 h 23 min, before grading.
+- The first trial predates the 3D, render, import, `python-bom` and legacy scope. Its
   submission scores 0.486 under the 34-family grader: 0.611 on the 27 earlier families and
-  0.003 on the 7 new ones, which it never attempted. This is a floor, not a measure of the new
-  families' difficulty; no model trial has run on the full scope yet.
-- One 12-hour trial, Claude Code with Opus 5.5, on the earlier scope: 0.624 under the grader of
+  0.003 on the 7 new ones, which it never attempted.
+- That trial, 12 hours of Claude Code with Opus 5.5 on the earlier scope, scored 0.624 under the grader of
   the time; its submission scores 0.610 under that scope's final grader (14,234 of 22,949 tests). It wrote about 65,000
   lines of Python. Under the final grader, families range from `fp-svg` 0.04 and `pcb-stats`
   0.28 to `sym-upgrade` and `fp-upgrade` 1.0. Under the earlier one, tests on hidden inputs
@@ -146,7 +159,9 @@ agent's environment, and the KiCad files it holds are unreadable there.
 From `harbor check` with `resources/task-implementation.toml` (sha256 `8bab3bf5…`), report in
 `review/check-result.json`, adopted unchanged; scores in `task.toml` under
 `[metadata.task_rating]`. The review ran on an earlier version, before the model trial, the
-final grader changes and the wider scope; the difficulty row adds the trial's result.
+final grader changes and the wider scope; the difficulty row adds the first trial's result. A
+new `harbor check` on the full scope has not been run, so these scores describe the earlier
+scope.
 
 | Dimension | Score | Confidence | Rationale | Gaps |
 | --- | --- | --- | --- | --- |
@@ -259,3 +274,24 @@ versions match exactly, `compile.sh` runs with its own interpreter, and a 3 h 45
 deadline fails only the runs still going. Left out the KiCad outputs that varied between
 reference runs (EasyEDA imports, three ERC reports on a truncated sheet). Final version:
 reference 1.0 in three runs, do-nothing 0.0.
+
+### 2026-12-09
+
+Uploaded `main` to Oddish as version 24 and ran the full-scope Opus 5.5 trial (raw 0.623,
+reward 0). That upload was assembled by hand without `scripts/package.sh`, so it lacked
+`kicad-bin.tar.xz` and its three reference runs failed. Version 25, the same files packaged
+with the script: reference 1.0 in three runs, do-nothing 0.0.
+
+Version 26 answers Oddish's audit of versions 24 and 25. `replay` takes the overall deadline: a
+run queued behind it no longer starts late, and a run's time limit ends at the deadline. The
+plot renderers run as their own user (UID 10002), not the submission's, so stopping the
+submission's processes at the deadline does not fail a finished run's plot comparison, and a
+process a submission leaves behind cannot read or replace the renderers' files. The
+instruction no longer says what is not graded. Not changed, by design: the reference solution
+is KiCad itself, a decimal may differ by one unit in its last printed digit, and a 3D PDF is
+compared byte for byte outside its dates and title.
+
+Version 26 on Oddish: reference 1.0 in three runs (26,540 of 26,540 tests), do-nothing 0.0.
+Its audit raised twelve findings, six of them blocking; each was answered as by design or not
+required, and the verdict is accept. The Opus trial was not rerun: versions 24 to 26 grade a
+submission the same way unless it runs past the deadline or leaves processes behind.

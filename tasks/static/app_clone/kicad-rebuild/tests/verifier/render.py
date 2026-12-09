@@ -23,9 +23,11 @@ BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
 MAX_IN_BLOCK = (
     6  # ... this many differing pixels is a local difference (a missing or wrong label)
 )
-# The renderers parse submitted files; when the verifier runs as root they run as the
-# submission's own unprivileged user (verify.UID) on a private copy of the file.
-RENDER_UID = 10001
+# The renderers parse submitted files; when the verifier runs as root they run as an
+# unprivileged user of their own on a private copy of the file. It is not the submission's user
+# (verify.UID): a process the submission left behind cannot read or change a renderer's files,
+# and stopping the submission's processes does not stop a renderer.
+RENDER_UID = 10002
 
 
 def _run(argv: list[str]) -> None:
