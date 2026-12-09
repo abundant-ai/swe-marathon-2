@@ -83,9 +83,26 @@ done
 chown -R 10001:10001 /cua/sub /cua/home-sub
 exit 0
 EOF
+cat > /cua/bin/activate <<'EOF'
+#!/bin/sh
+# Gives each program's largest visible window the input focus. No window manager runs on the
+# nested screens, so nothing returns the focus to the main window after a dialog closes, and a
+# Qt program shows tooltips only in its active window.
+export XAUTHORITY=/cua/x/root.xauth
+for d in 2 3; do
+  best= area=0
+  for w in $(DISPLAY=:$d xdotool search --onlyvisible --class openscad 2>/dev/null); do
+    eval "$(DISPLAY=:$d xdotool getwindowgeometry --shell "$w" 2>/dev/null | grep -E '^(WIDTH|HEIGHT)=[0-9]+$')"
+    a=$(( ${WIDTH:-0} * ${HEIGHT:-0} ))
+    [ "$a" -gt "$area" ] && { area=$a; best=$w; }
+  done
+  [ -n "$best" ] && DISPLAY=:$d xdotool windowfocus "$best" 2>/dev/null
+done
+exit 0
+EOF
 # The one command whose output the judge reads (show.py: both sides and whether they match).
 install -m 755 "$here/show.py" /cua/bin/show
-chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset
+chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset /cua/bin/activate
 mkdir -p /logs/verifier/ux
 [ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
 # The key goes to cua-verify only; it strips credentials from the commands its explorer runs.

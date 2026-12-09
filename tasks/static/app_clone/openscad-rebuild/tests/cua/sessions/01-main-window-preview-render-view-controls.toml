@@ -23,7 +23,7 @@ weight = 0.093750
 [[criterion]]
 id = "main_window.2"
 description = """
-[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips (to hover: move the pointer onto the button, move it a few pixels within the button, wait two seconds; if no tooltip shows, move off the button and back on and wait again before concluding there is none).
+[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips (a program shows tooltips only while its window has the input focus: run `/cua/bin/activate` first, then in each program move the pointer onto the button, move it a few pixels within the button and wait two seconds; if no tooltip shows, run `/cua/bin/activate` again and repeat before concluding there is none).
 """
 type = "binary"
 weight = 0.093750
@@ -31,7 +31,7 @@ weight = 0.093750
 [[criterion]]
 id = "main_window.3"
 description = """
-[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program: move onto the button, move a few pixels within it, wait two seconds; retry once from off the button before concluding there is no tooltip).
+[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (run `/cua/bin/activate` first, then in each program move onto the button, move a few pixels within it and wait two seconds; run it again and repeat once before concluding there is no tooltip).
 """
 type = "binary"
 weight = 0.093750

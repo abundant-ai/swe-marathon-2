@@ -24,7 +24,10 @@ The screens have no window manager, so after a program opens, fit its main windo
 with `xdotool` on that display, for example `DISPLAY=:2 xdotool search --onlyvisible --class
 openscad` and then `windowsize ID 796 836` and `windowmove ID 0 0` (the same with `DISPLAY=:3` for
 the reference); `/cua/bin/show titles` lists the window ids. Click or type in a screen as on
-the desktop: the input goes to the program under the pointer. Start new instances whenever a
+the desktop: the input goes to the program under the pointer. For the same reason nothing gives
+a window the input focus back after a dialog closes, and a program shows tooltips only in a
+window that has it: `/cua/bin/activate` gives each program's main window the focus. Run it
+before hovering for a tooltip, and whenever a program stops reacting to hovering or keys. Start new instances whenever a
 criterion needs a different model or a fresh state; stop the submission with `pkill -u 10001` and
 the reference with `pkill -f /opt/gold/bin/openscad`.
 
