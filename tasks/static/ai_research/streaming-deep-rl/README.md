@@ -1790,8 +1790,14 @@ Not done, and why:
 - `harbor check` and the task-rating follow-up: no model credentials in this
   environment. `task.toml` has no `[metadata.task_rating]` block, and none is
   invented.
-- A grading of the final package: the platform has failed every new verifier
-  image build since about 05:20 UTC (trials 103 to 111 and a probe package).
+- A grading of the final package: the platform has failed every new image
+  build for this task since about 05:20 UTC (trials 103 to 111, a probe
+  package, and the final package's trials 113 and 114 at 06:55 UTC, the last
+  two on the agent image because the runner was reformatted). The build logs
+  are on Modal (`modal image logs im-SsjLN6yD6Enz11aDNtHqpi`) and cannot be
+  read from the authoring environment. Both Dockerfiles are unchanged since
+  package 10, which built; the `uv` base image still resolves and the
+  dependency install completes locally.
   The oracle's standing score is the package 10 gradings. Packages 11 and 12
   and the final package differ from package 10 in the verifier's matcher
   (covered by the fixtures), the oracle's records, and formatting.
