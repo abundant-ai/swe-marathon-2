@@ -7,6 +7,7 @@ import json
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Self
 
@@ -311,17 +312,18 @@ class DesktopSession:
             )
             return png, shot_path
 
-    async def _with_modifiers(
-        self, modifiers: tuple[str, ...], coro: Awaitable[None]
-    ) -> None:
+    @staticmethod
+    def _wrap_modifiers(modifiers: tuple[str, ...], inner: list[str]) -> list[str]:
+        if not modifiers:
+            return inner
         keys = [_x11_key(m) for m in modifiers]
+        argv: list[str] = []
         for k in keys:
-            await self._xdo("keydown", k)
-        try:
-            await coro
-        finally:
-            for k in reversed(keys):
-                await self._xdo("keyup", k)
+            argv.extend(("keydown", k))
+        argv.extend(inner)
+        for k in reversed(keys):
+            argv.extend(("keyup", k))
+        return argv
 
     async def _run_single(
         self,
@@ -331,22 +333,17 @@ class DesktopSession:
     ) -> None:
         if isinstance(action, Click):
             btn = _MOUSE_BUTTON_NUM[action.button]
-
-            async def _do_click() -> None:
-                if action.x is not None and action.y is not None:
-                    self._cursor = (action.x, action.y)
-                    await self._move_pointer(action.x, action.y)
-                await self._xdo(
-                    "click",
-                    "--repeat",
-                    str(action.count),
-                    "--delay",
-                    "50",
-                    btn,
-                    extra_timeout_s=action.count * 0.1,
+            argv: list[str] = []
+            if action.x is not None and action.y is not None:
+                self._cursor = (action.x, action.y)
+                argv.extend(("mousemove", str(action.x), str(action.y)))
+            argv.extend(
+                self._wrap_modifiers(
+                    action.modifiers,
+                    ["click", "--repeat", str(action.count), "--delay", "50", btn],
                 )
-
-            await self._with_modifiers(action.modifiers, _do_click())
+            )
+            await self._xdo(*argv, extra_timeout_s=action.count * 0.1)
             notes.append(
                 f"click({self._cursor[0]}, {self._cursor[1]}, button={action.button}, count={action.count})"
             )
@@ -358,18 +355,18 @@ class DesktopSession:
 
         elif isinstance(action, Drag):
             start = action.path[0]
-
-            async def _do_drag() -> None:
-                await self._move_pointer(start.x, start.y)
-                await self._xdo("mousedown", "1")
-                try:
-                    for pt in action.path[1:]:
-                        await self._move_pointer(pt.x, pt.y)
-                        self._cursor = (pt.x, pt.y)
-                finally:
-                    await self._xdo("mouseup", "1")
-
-            await self._with_modifiers(action.modifiers, _do_drag())
+            inner: list[str] = ["mousedown", "1"]
+            for pt in action.path[1:]:
+                inner.extend(("mousemove", str(pt.x), str(pt.y)))
+            inner.extend(("mouseup", "1"))
+            argv = [
+                "mousemove",
+                str(start.x),
+                str(start.y),
+                *self._wrap_modifiers(action.modifiers, inner),
+            ]
+            await self._xdo(*argv)
+            self._cursor = (action.path[-1].x, action.path[-1].y)
             notes.append(f"drag({len(action.path)} points -> {self._cursor})")
 
         elif isinstance(action, MouseDown):
@@ -382,22 +379,17 @@ class DesktopSession:
 
         elif isinstance(action, Scroll):
             btn = _SCROLL_BUTTON_NUM[action.direction]
-
-            async def _do_scroll() -> None:
-                if action.x is not None and action.y is not None:
-                    self._cursor = (action.x, action.y)
-                    await self._move_pointer(action.x, action.y)
-                await self._xdo(
-                    "click",
-                    "--repeat",
-                    str(action.amount),
-                    "--delay",
-                    "40",
-                    btn,
-                    extra_timeout_s=action.amount * 0.08,
+            argv = []
+            if action.x is not None and action.y is not None:
+                self._cursor = (action.x, action.y)
+                argv.extend(("mousemove", str(action.x), str(action.y)))
+            argv.extend(
+                self._wrap_modifiers(
+                    action.modifiers,
+                    ["click", "--repeat", str(action.amount), "--delay", "40", btn],
                 )
-
-            await self._with_modifiers(action.modifiers, _do_scroll())
+            )
+            await self._xdo(*argv, extra_timeout_s=action.amount * 0.08)
             notes.append(f"scroll({action.direction}, amount={action.amount})")
 
         elif isinstance(action, TypeText):
@@ -416,6 +408,7 @@ class DesktopSession:
             combo = "+".join(_x11_key(k) for k in action.keys)
             await self._xdo(
                 "key",
+                "--clearmodifiers",
                 "--repeat",
                 str(action.repeat),
                 "--delay",
@@ -427,13 +420,16 @@ class DesktopSession:
 
         elif isinstance(action, HoldKeys):
             keys = [_x11_key(k) for k in action.keys]
-            for k in keys:
-                await self._xdo("keydown", k)
+            pressed: list[str] = []
             try:
+                for k in keys:
+                    await self._xdo("keydown", k)
+                    pressed.append(k)
                 await asyncio.sleep(min(action.seconds, 10.0))
             finally:
-                for k in reversed(keys):
-                    await self._xdo("keyup", k)
+                for k in reversed(pressed):
+                    with suppress(DesktopActionError):
+                        await self._xdo("keyup", k)
             notes.append(f"hold_keys({list(action.keys)}, {action.seconds}s)")
 
         elif isinstance(action, Wait):

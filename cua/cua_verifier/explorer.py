@@ -33,7 +33,14 @@ from pydantic_ai.native_tools import ComputerTool
 from cua_verifier.browser import BrowserSession, PlaywrightError
 from cua_verifier.desktop import DesktopSession
 from cua_verifier.schema import Criterion, SessionEvidence, StepRecord, TokenUsage
-from cua_verifier.session import BashPolicy, ComputerSession, run_guarded_bash
+from cua_verifier.session import (
+    BashPolicy,
+    ComputerSession,
+    fit_model_image_size,
+    run_guarded_bash,
+    scale_action_to_screen,
+    scale_png_for_model,
+)
 from cua_verifier.target import AppTarget
 from cua_verifier.trajectory import write_atif_trajectory
 
@@ -243,8 +250,18 @@ class PydanticAiExplorer:
         known_ids = {c.id for c in criteria}
 
         async with self._open_session(target, artifacts_dir) as session:
+            model_size = fit_model_image_size(session.size)
+            needs_scale = model_size != session.size
             extra_log_lines: list[str] = []
             timeline: list[StepRecord] = []
+
+            def _screen_img(png: bytes) -> BinaryImage:
+                data = scale_png_for_model(png, model_size) if needs_scale else png
+                return BinaryImage(data=data, media_type="image/png")
+
+            def _extra_img(png: bytes) -> BinaryImage:
+                data = scale_png_for_model(png) if needs_scale else png
+                return BinaryImage(data=data, media_type="image/png")
 
             def _rel_shot(path: Path | None) -> str | None:
                 if path is None:
@@ -277,7 +294,15 @@ class PydanticAiExplorer:
 
             async def computer(actions: list[ComputerToolAction]) -> ToolReturn:
                 """Perform mouse, keyboard, wait, screenshot, or zoom actions on the screen."""
-                outcome = await session.execute(actions)
+                screen_actions = (
+                    [
+                        scale_action_to_screen(a, model_size, session.size)
+                        for a in actions
+                    ]
+                    if needs_scale
+                    else actions
+                )
+                outcome = await session.execute(screen_actions)
                 step_events = list(outcome.events)
                 if outcome.error:
                     step_events.append(f"error: {outcome.error}")
@@ -290,10 +315,8 @@ class PydanticAiExplorer:
                 content: list[str | BinaryImage] = [outcome.summary]
                 for note, img_bytes in outcome.extra_images:
                     content.append(note)
-                    content.append(BinaryImage(data=img_bytes, media_type="image/png"))
-                content.append(
-                    BinaryImage(data=outcome.screenshot_png, media_type="image/png")
-                )
+                    content.append(_extra_img(img_bytes))
+                content.append(_screen_img(outcome.screenshot_png))
                 meta: ComputerResult = {"performed": outcome.performed}
                 if outcome.error is not None:
                     meta["error"] = outcome.error
@@ -322,7 +345,7 @@ class PydanticAiExplorer:
                 )
                 return ToolReturn(
                     return_value=f"Saved evidence shot {path.name} for criterion {cid}.",
-                    content=[BinaryImage(data=png, media_type="image/png")],
+                    content=[_screen_img(png)],
                 )
 
             tools: list[Tool[Any]] = [
@@ -368,7 +391,7 @@ class PydanticAiExplorer:
                         )
                     return ToolReturn(
                         return_value=note,
-                        content=[BinaryImage(data=png, media_type="image/png")],
+                        content=[_screen_img(png)],
                     )
 
                 async def reload() -> ToolReturn:
@@ -463,7 +486,7 @@ class PydanticAiExplorer:
                 system_prompt=self.system_prompt,
                 tools=tools,
                 capabilities=[
-                    NativeTool(ComputerTool(display_size=session.size, optional=True)),
+                    NativeTool(ComputerTool(display_size=model_size, optional=True)),
                     ProcessHistory(_prune),
                     RetryOnModelErrors(
                         max_attempts=self.model_retries,
@@ -497,7 +520,7 @@ class PydanticAiExplorer:
                 async with agent.iter(
                     [
                         prompt_text,
-                        BinaryImage(data=initial_png, media_type="image/png"),
+                        _screen_img(initial_png),
                     ],
                     usage_limits=UsageLimits(request_limit=max_turns),
                 ) as agent_run:

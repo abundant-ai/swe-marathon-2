@@ -44,12 +44,21 @@ from cua_verifier.cli import _parse_params
 from cua_verifier.cli import main as cli_main
 from cua_verifier.desktop import _x11_key
 from cua_verifier.judge import _BinaryJudgeOutput, _RubricJudgeOutput
+from cua_verifier.session import (
+    MODEL_IMAGE_MAX_LONG_EDGE,
+    MODEL_IMAGE_MAX_PIXELS,
+    fit_model_image_size,
+    scale_action_to_screen,
+    scale_png_for_model,
+)
 from PIL import Image
 from pydantic_ai import BinaryImage
 from pydantic_ai.computer_use import (
     Click,
     CursorPosition,
     Drag,
+    HoldKeys,
+    MouseMove,
     Point,
     PressKeys,
     Region,
@@ -333,15 +342,40 @@ def test_desktop_session_actions_zoom_and_error_stopping(tmp_path: Path) -> None
     assert [
         "xdotool",
         "key",
+        "--clearmodifiers",
         "--repeat",
         "1",
         "--delay",
         "50",
         "Control_L+Return",
     ] in calls
-    assert ["xdotool", "mousemove", "99", "99"] not in calls
+    assert [
+        "xdotool",
+        "mousemove",
+        "10",
+        "20",
+        "click",
+        "--repeat",
+        "2",
+        "--delay",
+        "50",
+        "3",
+    ] in calls
+    assert [
+        "xdotool",
+        "mousemove",
+        "1",
+        "2",
+        "mousedown",
+        "1",
+        "mousemove",
+        "50",
+        "60",
+        "mouseup",
+        "1",
+    ] in calls
+    assert not any("99" in call for call in calls)
     # `mousemove --sync` to the pointer's own position blocks for ~15 s; moves never use it.
-    assert ["xdotool", "mousemove", "10", "20"] in calls
     assert not any("--sync" in call for call in calls)
 
 
@@ -375,12 +409,12 @@ def test_desktop_stalled_input_command_is_an_action_error(tmp_path: Path) -> Non
             assert again.error is None and again.performed == 1
 
     asyncio.run(_run())
-    assert ["xdotool", "mousemove", "99", "99"] not in calls
+    assert not any("99" in call for call in calls)
 
 
 def test_desktop_input_limit_grows_with_its_size(tmp_path: Path) -> None:
     sample_png = _make_png(200, 120)
-    limits: dict[str, float] = {}
+    limits: list[tuple[list[str], float]] = []
 
     async def fake_runner(
         args: list[str], env: dict[str, str], timeout_s: float
@@ -388,7 +422,7 @@ def test_desktop_input_limit_grows_with_its_size(tmp_path: Path) -> None:
         if args[0] in ("import", "scrot"):
             Path(args[-1]).write_bytes(sample_png)
         elif args[0] == "xdotool":
-            limits[args[1]] = max(limits.get(args[1], 0.0), timeout_s)
+            limits.append((args, timeout_s))
         return 0, b"", b""
 
     async def _run() -> None:
@@ -401,15 +435,206 @@ def test_desktop_input_limit_grows_with_its_size(tmp_path: Path) -> None:
                     TypeText(text="x" * 1000),
                     PressKeys(keys=("down",), repeat=400),
                     Scroll(direction="down", amount=300, x=10, y=20),
+                    MouseMove(x=10, y=20),
                 ]
             )
-            assert res.error is None and res.performed == 3
+            assert res.error is None and res.performed == 4
 
     asyncio.run(_run())
-    assert limits["type"] >= 15.0 + 1000 * 0.02 * 2
-    assert limits["key"] >= 15.0 + 400 * 0.05 * 2
-    assert limits["click"] >= 15.0 + 300 * 0.04 * 2
-    assert limits["mousemove"] == 15.0
+    type_limit = next(t for a, t in limits if a[1] == "type")
+    key_limit = next(t for a, t in limits if a[1] == "key")
+    scroll_limit = next(t for a, t in limits if "click" in a)
+    move_limit = next(t for a, t in limits if a == ["xdotool", "mousemove", "10", "20"])
+    assert type_limit >= 15.0 + 1000 * 0.02 * 2
+    assert key_limit >= 15.0 + 400 * 0.05 * 2
+    assert scroll_limit >= 15.0 + 300 * 0.04 * 2
+    assert move_limit == 15.0
+
+
+def test_desktop_chained_modifiers_and_hold_keys_cleanup(tmp_path: Path) -> None:
+    sample_png = _make_png(200, 120)
+    calls: list[list[str]] = []
+
+    async def fake_runner(
+        args: list[str], env: dict[str, str], timeout_s: float
+    ) -> tuple[int, bytes, bytes]:
+        calls.append(args)
+        if args[0] in ("import", "scrot"):
+            Path(args[-1]).write_bytes(sample_png)
+            return 0, b"", b""
+        if args == ["xdotool", "keydown", "Shift_L"]:
+            return 1, b"", b"shift keydown failed"
+        return 0, b"", b""
+
+    async def _run() -> None:
+        async with DesktopSession(
+            ":99", tmp_path, width=200, height=120, runner=fake_runner
+        ) as desk:
+            ok = await desk.execute([Click(x=12, y=34, modifiers=("ctrl", "shift"))])
+            assert ok.error is None and ok.performed == 1
+
+            # If keydown fails partway through HoldKeys, already-pressed keys must still be released.
+            fail = await desk.execute([HoldKeys(keys=("ctrl", "shift"), seconds=0.01)])
+            assert fail.error is not None and "shift keydown failed" in fail.error
+            assert fail.performed == 0
+
+    asyncio.run(_run())
+    assert [
+        "xdotool",
+        "mousemove",
+        "12",
+        "34",
+        "keydown",
+        "Control_L",
+        "keydown",
+        "Shift_L",
+        "click",
+        "--repeat",
+        "1",
+        "--delay",
+        "50",
+        "1",
+        "keyup",
+        "Shift_L",
+        "keyup",
+        "Control_L",
+    ] in calls
+    assert ["xdotool", "keydown", "Control_L"] in calls
+    assert ["xdotool", "keyup", "Control_L"] in calls
+    assert ["xdotool", "keyup", "Shift_L"] not in calls
+
+
+def test_model_viewport_scaling_and_explorer_roundtrip(tmp_path: Path) -> None:
+    assert fit_model_image_size((1280, 800)) == (1280, 800)
+    for large in ((1600, 900), (1600, 1000), (2560, 100)):
+        mw, mh = fit_model_image_size(large)
+        assert max(mw, mh) <= MODEL_IMAGE_MAX_LONG_EDGE
+        assert mw * mh <= MODEL_IMAGE_MAX_PIXELS
+        assert (mw, mh) != large
+
+    model_size = fit_model_image_size((1600, 900))
+    scaled_click = scale_action_to_screen(
+        Click(x=model_size[0] // 2, y=model_size[1] // 2), model_size, (1600, 900)
+    )
+    assert isinstance(scaled_click, Click)
+    assert abs((scaled_click.x or 0) - 800) <= 1
+    assert abs((scaled_click.y or 0) - 450) <= 1
+    assert scale_action_to_screen(Click(), model_size, (1600, 900)) == Click()
+
+    scaled_zoom = scale_action_to_screen(
+        Zoom(region=Region(left=0, top=0, right=model_size[0], bottom=model_size[1])),
+        model_size,
+        (1600, 900),
+    )
+    assert isinstance(scaled_zoom, Zoom)
+    assert scaled_zoom.region == Region(left=0, top=0, right=1600, bottom=900)
+
+    # End-to-end explorer on a 1600x900 screen: model sees scaled PNGs and model-space coords,
+    # while on-disk artifacts stay 1600x900 and desktop receives scaled-up screen coordinates.
+    native_png = _make_png(1600, 900)
+    assert (
+        Image.open(io.BytesIO(scale_png_for_model(native_png, model_size))).size
+        == model_size
+    )
+    received_actions: list[Any] = []
+    model_image_sizes: list[tuple[int, int]] = []
+    turns = 0
+
+    class _LargeDesktopStub:
+        size = (1600, 900)
+        step_count = 1
+        screenshot_paths: list[Path]
+        named_shots: dict[str, list[Path]]
+
+        def __init__(self, out_dir: Path) -> None:
+            self._out = out_dir
+            self.screenshot_paths = []
+            self.named_shots = {}
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def screenshot(self, label: str = "screenshot") -> tuple[bytes, Path]:
+            p = self._out / f"{label}.png"
+            p.write_bytes(native_png)
+            self.screenshot_paths.append(p)
+            return native_png, p
+
+        async def save_named_shot(self, cid: str, label: str) -> tuple[bytes, Path]:
+            p = self._out / f"{cid}-{label}.png"
+            p.write_bytes(native_png)
+            self.named_shots.setdefault(cid, []).append(p)
+            return native_png, p
+
+        async def execute(self, actions: list[Any]) -> Any:
+            from cua_verifier.session import BatchActionResult
+
+            received_actions.extend(actions)
+            png, p = await self.screenshot("after_click")
+            return BatchActionResult(
+                summary="ok",
+                screenshot_png=png,
+                screenshot_path=p,
+                performed=len(actions),
+            )
+
+        def format_action_log(self, max_chars: int = 120_000) -> str:
+            return ""
+
+    def explorer_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal turns
+        turns += 1
+        for msg in messages:
+            if isinstance(msg, ModelRequest):
+                for part in msg.parts:
+                    content = getattr(part, "content", None)
+                    if isinstance(content, list):
+                        for item in content:
+                            if isinstance(item, BinaryImage):
+                                model_image_sizes.append(
+                                    Image.open(io.BytesIO(item.data)).size
+                                )
+        if turns == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "computer",
+                        {
+                            "actions": [
+                                {
+                                    "type": "click",
+                                    "x": model_size[0],
+                                    "y": model_size[1],
+                                }
+                            ]
+                        },
+                        tool_call_id="c1",
+                    )
+                ]
+            )
+        return ModelResponse(parts=[TextPart("done")])
+
+    explorer = PydanticAiExplorer(
+        FunctionModel(explorer_model),
+        session_factory=lambda _t, d: _LargeDesktopStub(d),
+    )
+    ev = asyncio.run(
+        explorer.explore_session(
+            AppTarget(kind="desktop", display=":99", width=1600, height=900),
+            "large",
+            [Criterion(id="c1", description="click bottom-right")],
+            max_turns=5,
+            artifacts_dir=tmp_path / "run",
+        )
+    )
+    assert model_image_sizes and all(sz == model_size for sz in model_image_sizes)
+    assert received_actions == [Click(x=1599, y=899)]
+    # Saved artifacts remain full native resolution for the judge.
+    assert Image.open(tmp_path / "run" / "initial.png").size == (1600, 900)
+    assert ev.steps == 1
 
 
 def test_explorer_judge_and_offline_rejudge_end_to_end(tmp_path: Path) -> None:
