@@ -9,7 +9,7 @@
    "weight": 0.75,
    "setup": "Open `enclosure.scad` in both programs.",
    "checks": [
-    "The window title is `enclosure.scad — OpenSCAD` (em dash) in both, as `xdotool getwindowname` reports it.",
+    "The window title is `enclosure.scad — OpenSCAD` (em dash) in both, as `/cua/bin/show titles` reports it.",
     "The editor toolbar has the same buttons in the same order as the reference's, its » overflow menu (when the window is too narrow for every button) lists the same entries, and hovering Save and Preview shows the same tooltips.",
     "The 3D view toolbar has the same buttons in the same order as the reference's, and hovering its Render button shows the same tooltip in both (hover it in each program).",
     "The menu bar names File, Edit, Design, View, Window, Help, in that order, in both.",
@@ -48,23 +48,23 @@
     "After the same number of scroll-wheel steps in both, the status bar's distance is the same as the reference's (within 2 %).",
     "After the same right-button (pan) drag in both, the status bar's translation is the same as the reference's (within 2 %).",
     "View All and Reset View give the same status bar values as the reference's.",
-    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (read each with `xclip -o -selection clipboard` on that program's display)."
+    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip` after each copy)."
    ]
   },
   {
    "id": "editor",
    "label": "Editing: highlighting, folding, find and replace, comments, nudging, undo",
    "weight": 1.0,
-   "setup": "`enclosure.scad`. Read editor text with Ctrl+A, Ctrl+C and `xclip -o` on each display, and compare with `diff`.",
+   "setup": "`enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.",
    "checks": [
     "Keywords, built-in modules, numbers, strings, comments and the customizer comments are coloured the same way as in the reference, with line numbers and folding markers like the reference's.",
     "Folding the `shell` module (its marker in the margin) hides its body like the reference's, and unfolding restores it.",
     "Changing `inner_width = 60` to NONCE (a whole number from 35 to 140 you choose now) and pressing F5 updates the model and the ECHO line shows the outer width NONCE + 4 in both.",
     "Find and Replace (Ctrl+Alt+F): replacing every `SteelBlue` with `Tomato` turns the box tomato-red after F5, and the find bar shows the same fields and buttons as the reference's.",
-    "Selecting the three lines starting at `module rounded_rect` and pressing Ctrl+D, then Ctrl+Shift+D, gives the same editor text as the reference after each step (diff).",
-    "Indent and Unindent (Edit menu) on the same selection give the same editor text as the reference (diff).",
+    "Selecting the three lines starting at `module rounded_rect` and pressing Ctrl+D, then Ctrl+Shift+D, gives the same editor text as the reference after each step (`show clip`).",
+    "Indent and Unindent (Edit menu) on the same selection give the same editor text as the reference (`show clip`).",
     "Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).",
-    "Undo back to the start and Redo once give the same editor text as the reference (diff)."
+    "Undo back to the start and Redo once give the same editor text as the reference (`show clip`)."
    ]
   },
   {
@@ -88,9 +88,9 @@
    "weight": 1.0,
    "setup": "Start each program without a file (File > New after the welcome screen if one shows). Type the same text in both with `xdotool type`, line by line with Return, letting the editor indent.",
    "checks": [
-    "Type a new model of about ten lines that you write now: a customizer-annotated parameter `size = NONCE; // [5:50]` (NONCE a whole number from 6 to 49), a module with a `for` loop and a `difference()`, and a call to it. The editor's text after typing (Ctrl+A, Ctrl+C, `xclip -o`) is the same in both, including the indentation the editor added (diff).",
+    "Type a new model of about ten lines that you write now: a customizer-annotated parameter `size = NONCE; // [5:50]` (NONCE a whole number from 6 to 49), a module with a `for` loop and a `difference()`, and a call to it. The editor's text after typing (Ctrl+A, Ctrl+C, then `/cua/bin/show clip`) is the same in both, including the indentation the editor added.",
     "F5 shows the same model in both, and the console shows the same lines.",
-    "Save As `scratch.scad` (in `/cua/sub` and `/cua/ref`) writes the file with the same content in both (`cmp`), and the window title changes to `scratch.scad — OpenSCAD`.",
+    "Save As `scratch.scad` (in `/cua/sub` and `/cua/ref`) writes the file with the same content in both (`/cua/bin/show file scratch.scad`), and the window title changes to `scratch.scad — OpenSCAD`.",
     "Window > Customizer shows the `size` parameter with the value NONCE as a slider from 5 to 50, like the reference's.",
     "Changing `size` in the customizer to another value you choose updates the preview the same way in both.",
     "F6 then File > Export > STL writes `scratch.stl` in both; importing it in a new tab with `import(\"scratch.stl\");` and F6 shows the same shape and the same volume summary line as the reference's."
@@ -108,7 +108,7 @@
     "Setting `inner_height` to NONCE2 (a value from 10 to 80 on its 0.5 grid that you choose now) with its spin box updates the preview and the ECHO line identically in both.",
     "Choosing `Flat` for `lid_style` removes the snap rim from the lid in both.",
     "With Automatic Preview off, changing `vent_count` does not update the view until F5, as in the reference.",
-    "Adding a parameter set named NONCE3 (a word you choose now) and saving writes `enclosure.json` next to the model in both, holding the set with the changed values (`cat`, compare the values).",
+    "Adding a parameter set named NONCE3 (a word you choose now) and saving writes `enclosure.json` next to the model in both, holding the set with the changed values (`/cua/bin/show file enclosure.json 60`).",
     "Switching back to the design default values and then to NONCE3 restores the values the same way as in the reference."
    ]
   },
@@ -116,16 +116,16 @@
    "id": "export",
    "label": "Exports, their options dialogs, the written files and a round trip",
    "weight": 1.0,
-   "setup": "`enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `ls -l`, `head`, `unzip -p`, `pdfinfo`.",
+   "setup": "`enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show zip` and `show pdf`.",
    "checks": [
     "File > Export lists the same formats in the same order as the reference's (name each).",
-    "After F6 on `enclosure.scad`, exporting STL, OFF and OBJ each opens a save dialog and writes the named file in both; each file is a valid mesh of that format (`head`).",
-    "The 3MF export options dialog shows the same fields, choices and defaults as the reference's; choosing the unit `inch` writes a 3MF whose model file declares `unit=\"inch\"` in both (`unzip -p FILE 3D/3dmodel.model | head`).",
-    "Export as Image writes a PNG of the view in both (`file` or `ls -l` on each).",
+    "After F6 on `enclosure.scad`, exporting STL, OFF and OBJ each opens a save dialog and writes the named file in both; each file is a valid mesh of that format (`show file` on each).",
+    "The 3MF export options dialog shows the same fields, choices and defaults as the reference's; choosing the unit `inch` writes a 3MF whose model file declares `unit=\"inch\"` in both (`/cua/bin/show zip FILE 3D/3dmodel.model`).",
+    "Export as Image writes a PNG of the view in both (`show file`).",
     "After F6 on `nameplate.scad`, exporting STL, OFF and 3MF (each one) refuses with the same message as the reference's.",
-    "Exporting SVG shows the same options dialog (fields and defaults) as the reference's and writes an SVG in both; `head` of each file shows an `<svg` element with the same width and height.",
-    "Exporting DXF writes a DXF in both; `head` of each file shows the same DXF section header lines.",
-    "Exporting PDF shows the same options dialog as the reference's; with paper size A4 and landscape chosen, `pdfinfo` reports the same page size for both files.",
+    "Exporting SVG shows the same options dialog (fields and defaults) as the reference's and writes an SVG in both; `show file` shows an `<svg` element with the same width and height in each.",
+    "Exporting DXF writes a DXF in both; `show file` shows the same DXF section header lines in each.",
+    "Exporting PDF shows the same options dialog as the reference's; with paper size A4 and landscape chosen, `/cua/bin/show pdf` reports the same page size for both files.",
     "F7 (export as STL) on a rendered 3D model writes the file through the same dialog flow as the reference's."
    ]
   },
@@ -200,11 +200,11 @@
    "id": "design_windows",
    "label": "AST, CSG tree and CSG products windows, validity check",
    "weight": 0.5,
-   "setup": "`gear.scad` after F5. Read each window's text with Ctrl+A, Ctrl+C and `xclip -o` on its display and compare with `diff`.",
+   "setup": "`gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip`.",
    "checks": [
-    "Design > Display AST opens a window titled like the reference's whose text is the same as the reference's (diff).",
-    "Design > Display CSG Tree shows the same text as the reference's (diff).",
-    "Design > Display CSG Products shows the same text as the reference's (diff).",
+    "Design > Display AST opens a window titled like the reference's whose text is the same as the reference's (`show clip`).",
+    "Design > Display CSG Tree shows the same text as the reference's (`show clip`).",
+    "Design > Display CSG Products shows the same text as the reference's (`show clip`).",
     "After F6, Design > Check Validity prints the same console line as the reference's.",
     "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from timings."
    ]

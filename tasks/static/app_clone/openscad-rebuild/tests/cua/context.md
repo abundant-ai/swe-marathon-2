@@ -23,7 +23,7 @@ opens its screen the first time:
 The screens have no window manager, so after a program opens, fit its main window to its screen
 with `xdotool` on that display, for example `DISPLAY=:2 xdotool search --onlyvisible --class
 openscad` and then `windowsize ID 796 836` and `windowmove ID 0 0` (the same with `DISPLAY=:3` for
-the reference). `xdotool getwindowname ID` gives a window's title. Click or type in a screen as on
+the reference); `/cua/bin/show titles` lists the window ids. Click or type in a screen as on
 the desktop: the input goes to the program under the pointer. Start new instances whenever a
 criterion needs a different model or a fresh state; stop the submission with `pkill -u 10001` and
 the reference with `pkill -f /opt/gold/bin/openscad`.
@@ -34,22 +34,35 @@ anti-aliasing and window decorations may differ, and neither screen has window f
 
 ## Evidence
 
-A separate judge grades each check from the screenshots and the output of your `bash` commands
-only; it does not read your notes. So:
+A separate judge grades each check from the screenshots and from the output of `/cua/bin/show`
+only. It does not read your notes or the output of any other command. So:
 
 - After each action a check depends on, take a screenshot that shows the state in both programs,
   and call `save_shot` with that check's id (for example `main_window.2`). Open menus, dialogs and
   tooltips must be visible in the shot. Use `zoom` when small text must be readable.
-- Show text through `bash` so its output is recorded: window titles (`xdotool getwindowname`),
-  clipboard text (`xclip -o -selection clipboard` with that program's `DISPLAY`), and the files a
-  program wrote (`ls -l`, `head`, `file`, `cmp`, `diff`). Print both programs' results in the same
-  command where you can, labelled, for example `echo SUB; head -3 /cua/sub/a.svg; echo REF; head
-  -3 /cua/ref/a.svg`.
-- Use `bash` only to start, place and stop the two programs and to inspect what they show or wrote
-  under `/cua`. Do not read anything under `/app/rebuild`. Do not create or edit the files or
-  settings a check is about; only the programs may write them.
-- If the submission does not start or shows no window, show that with the command's output and
-  move on.
+- Show text and files with `/cua/bin/show`, which prints the submission's side, the reference's
+  side and whether they are the same. Run it as a command of its own (nothing before or after it
+  on the line):
+
+      /cua/bin/show titles                 # titles and sizes of each program's windows
+      /cua/bin/show clip [LINES]           # clipboard text of each program, and the differences
+      /cua/bin/show file PATH [LINES]      # a written file: size, type, first lines, same or not
+      /cua/bin/show ls [PATH]              # the files in each working folder
+      /cua/bin/show pdf PATH               # pages and page size of a PDF
+      /cua/bin/show zip PATH MEMBER        # first lines of one member of a zip (a 3MF)
+      /cua/bin/show grep TEXT PATH         # the lines containing TEXT
+      /cua/bin/show conf [TEXT]            # each program's saved settings
+      /cua/bin/show procs                  # how many processes of each program run
+
+  PATH is relative to the working folders, so export and save files under the same name in
+  `/cua/sub` and `/cua/ref`. To compare text shown in a window (the editor, the console, the AST
+  or CSG windows), click in it in each program, press Ctrl+A then Ctrl+C, and run
+  `/cua/bin/show clip`.
+- Use other `bash` commands only to start, place and stop the two programs. Do not read anything
+  under `/app/rebuild`. Do not create or edit the files or settings a check is about; only the
+  programs may write them.
+- If the submission does not start or shows no window, show that with `/cua/bin/show titles`
+  and `/cua/bin/show procs`, and move on.
 - NONCE in a check is a value you choose yourself at that moment (not one written here or in the
   model files). Use the same value in both programs and show that it took effect in both.
 - Perform actions the same way in both programs: the same keys, and mouse drags and scrolls with
@@ -63,7 +76,7 @@ only; it does not read your notes. So:
 - Before reading values in a panel, make sure the part you need is visible in both (expand
   collapsed groups, scroll the same way).
 
-Every check listed must be tested, each with its own saved shots or command output. Plan your
+Every check listed must be tested, each with its own saved shots or `show` output. Plan your
 turns so that every check gets at least a quick test: a short test of each check is worth more
 than a thorough test of half of them.
 

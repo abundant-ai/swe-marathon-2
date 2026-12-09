@@ -79,28 +79,32 @@ done
 chown -R 10001:10001 /cua/sub /cua/home-sub
 exit 0
 EOF
+# The one command whose output the judge reads (show.py: both sides and whether they match).
+install -m 755 "$here/show.py" /cua/bin/show
 chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset
 mkdir -p /logs/verifier/ux
 [ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
 # The key goes to cua-verify only; it strips credentials from the commands its explorer runs.
 ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
-  --rubric "$here/sessions" \
+  --rubric "$here/sessions" --context-file "$here/context.md" \
   --out-dir /logs/verifier/ux \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
   --reset-cmd /cua/bin/reset \
-  --enable-bash --bash-output-chars 2000 \
+  --enable-bash \
+  --judge-bash-output '^/cua/bin/show( [A-Za-z0-9_.,:=/@%+-]+)*$' --judge-bash-output-chars 6000 \
+  --evidence-reruns 1 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 3600 --infra-retries 1 \
   --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
 pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'
-# Up to 1,300 turns leave a PNG each; past 300 MB the per-step frames go (all but each session's
-# last five), so the logs stay small enough to collect. The shots saved for the checks are kept.
+# Every turn leaves a PNG; past 600 MB the per-step frames go (all but each run's last five), so
+# the logs stay small enough to collect. The shots saved for the checks are kept.
 traces=/logs/verifier/ux/cua_traces
-if [ -d "$traces" ] && [ "$(du -sm "$traces" | cut -f1)" -gt 300 ]; then
-  for d in "$traces"/*/; do
-    ls "$d"step_*.png 2>/dev/null | sort -V | head -n -5 | xargs -r rm -f
+if [ -d "$traces" ] && [ "$(du -sm "$traces" | cut -f1)" -gt 600 ]; then
+  find "$traces" -mindepth 2 -maxdepth 2 -type d | while read -r d; do
+    ls "$d"/step_*.png 2>/dev/null | sort -V | head -n -5 | xargs -r rm -f
   done
 fi
 python3 - <<'PY' || true
@@ -108,7 +112,8 @@ import json
 try:
     d = json.load(open("/logs/verifier/ux/reward-details.json"))
     for v in d.get("verdicts", []):
-        print(f"[cua] {v.get('criterion_id')}: {v.get('status')} ({v.get('failure_source')}) {str(v.get('reason'))[:300]}")
+        print(f"[cua] {v.get('criterion_id')}: {v.get('status')} ({v.get('failure_source')}"
+              f"{', excluded' if v.get('excluded') else ''}) {str(v.get('reason'))[:300]}")
     print(f"[cua] reward {d.get('reward')}")
 except Exception as e:
     print(f"[cua] no details: {e}")

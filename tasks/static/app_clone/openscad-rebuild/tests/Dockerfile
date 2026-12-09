@@ -79,7 +79,7 @@ RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir
         numpy==2.2.6 trimesh==4.6.10 shapely==2.1.1 ezdxf==1.4.2 pillow==11.2.1 rtree==1.4.0 \
         scipy==1.15.3 networkx==3.5 lxml==5.4.0 charset-normalizer==3.4.2 \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "cua-verifier[logfire] @ git+https://github.com/abundant-ai/swe-marathon-2@805677b80dda8c778f34299685732a6157156b0b#subdirectory=cua"
+        "cua-verifier[logfire] @ git+https://github.com/abundant-ai/swe-marathon-2@248bc822cb0fd9f6478f6c7834c2aba7ea9d1f1d#subdirectory=cua"
 COPY --from=dataset /data/ /data/
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
