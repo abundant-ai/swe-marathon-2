@@ -437,12 +437,54 @@ def _zip_has_compiled(path: Path) -> bool:
         return False
 
 
+_PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")   # gzip, bzip2, xz
+MAX_TAR_BYTES = 4 * 2**30   # of an archive's unpacked length walked through; a longer one counts as compiled
+
+
+def _tar_has_compiled(path: Path) -> bool:
+    """A tar archive, plain or gzip/bzip2/xz-compressed, holding a compiled member: one named like
+    a compiled file (as in zip archives) or starting like machine code or a library. Read as a
+    stream: nothing is unpacked to disk."""
+    import tarfile
+    try:
+        with tarfile.open(path, "r|*") as t:
+            for m in t:
+                if m.offset_data + m.size > MAX_TAR_BYTES:
+                    return True
+                if not m.isreg():
+                    continue
+                if _ZIP_COMPILED.search(m.name.encode()):
+                    return True
+                if t.extractfile(m).read(8).startswith(_MACHINE + (b"!<arch>\n", b"!<thin>\n")):
+                    return True
+    except Exception:   # noqa: BLE001 - not a tar archive, or a damaged one: nothing to unpack with tar
+        return False
+    return False
+
+
+def _packed_machine(path: Path, head: bytes) -> bool:
+    """A single gzip/bzip2/xz-compressed file whose content starts like machine code or a library."""
+    import bz2, gzip, lzma
+    opener = gzip.open if head.startswith(_PACKED[0]) else bz2.open if head.startswith(_PACKED[1]) else lzma.open
+    try:
+        with opener(path, "rb") as z:
+            return z.read(8).startswith(_MACHINE + (b"!<arch>\n", b"!<thin>\n"))
+    except Exception:   # noqa: BLE001 - not what its first bytes say
+        return False
+
+
+def _is_tar(f) -> bool:
+    f.seek(257)
+    return f.read(5) == b"ustar"
+
+
 def compiled(path: Path, f, head: bytes) -> bool:
     """A build product or precompiled code (deleted before compile.sh runs): native objects,
     executables and libraries, LLVM bitcode, WebAssembly, ar archives holding objects (a source-only
     archive is kept and screened), bytecode recognised by its content (Python .pyc, Java classes,
-    Erlang BEAM, Lua) and zip archives (.jar, .whl, ...) holding compiled members. A text file is
-    never deleted for its name."""
+    Erlang BEAM, Lua), and zip archives (.jar, .whl, ...) and tar archives (plain or gzip/bzip2/xz-
+    compressed) holding compiled members, and compiled files compressed on their own. A text file
+    is never deleted for its name."""
     if _machine(f, head) or head.startswith(b"!<thin>\n"):
         return True
     if head.startswith(b"!<arch>\n"):
@@ -451,6 +493,10 @@ def compiled(path: Path, f, head: bytes) -> bool:
         return True
     if head.startswith(b"PK\x03\x04"):
         return _zip_has_compiled(path)
+    if head.startswith(_PACKED):
+        return _tar_has_compiled(path) or _packed_machine(path, head)
+    if _is_tar(f):
+        return _tar_has_compiled(path)
     return False
 
 

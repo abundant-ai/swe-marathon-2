@@ -428,8 +428,8 @@ from its wheel in `tests/Dockerfile`) instead of the task's own Computer1 driver
   (`--evidence-reruns 2`); still unmeasured, it is left out of the score
   (`--unmeasured exclude`).
 - **Changed behaviour.** More than 15 % of the rubric weight unmeasured is a grader failure
-  (before: more than 3 criteria or 15 %). A submission that writes more than 1 GiB in one session
-  voids the stage (before: that session's criteria failed).
+  (before: more than 3 criteria or 15 %). A submission whose files in one session exceed 1 GiB per
+  program start voids the stage (before: that session's criteria failed).
 - **`/cua/bin/at`** now gives its program's graphics window the keyboard focus before sending
   input. Without it, keys went to whichever window held the focus (see the first reference run
   below).
@@ -825,8 +825,8 @@ new. Addressed in v28:
   more than 1 GiB fails; a screenshot the harness fails to take, or an image tool timing out on
   well-formed images, reruns the session and then stops the grader.
 - CUA: every session and rerun starts from fresh folders holding only the models (no file of an
-  earlier session can stand in for this one's); more than 1 GiB written in a session fails its
-  criteria; `end_to_end` makes its own exports when its rerun runs alone.
+  earlier session can stand in for this one's); more than 1 GiB per program start written in a
+  session voids the stage; `end_to_end` makes its own exports when its rerun runs alone.
 - Prebuilt-file deletion checks the PE header behind `MZ` and the BEAM tag behind `FOR1` (a
   `compile.sh` starting `MZ=1` is kept); a library named like a forbidden package that the build
   made in the tree is the submission's own (the source screen still applies).
@@ -893,7 +893,52 @@ on v34's stage:
 | visual (screen-only bugs) | 0.564 | 11 PASS, 4 PARTIAL, 7 FAIL; `enquire_nodes` measured on its second rerun |
 
 **v35** (2026-12-09, release `cua-v0.1.1`, otherwise v34): oracle **1.0** (raw 1.0, computer-use
-stage 22/22, verifier 100 min), do-nothing **0.0**.
+stage 22/22, verifier 100 min), do-nothing **0.0**. QA: **0 must-fix, 10 should-fix**.
+
+| v35 should-fix | Outcome |
+|---|---|
+| Restart and `.eig` files can be left out where no later run reads them | fixed: both must be written, non-empty, whenever the gold writes them (`grade.py`, `REQUIRED_PRIVATE`); 668 bundle decks request `.eig` storage and 47 a restart file |
+| A gold timeout at an earlier step of a case is compared as an exit code | fixed: a timeout or failed start at any step reruns the gold with five times the limit, then is a grader error (`stalled`) |
+| Fresh decks the gold does not reproduce vanish without a count | fixed: `summary.json` lists generated and graded decks per procedure; fewer than half graded for any procedure is a grader error. Three seeds locally: 194 of 194 graded each time |
+| CUA: 1 GiB counted per session, the instruction says per program start | fixed: the broker counts the starts (`starts.txt`) and a session may hold 1 GiB per start |
+| CUA `errors`: "comparable to" leaves PASS and PARTIAL overlapping | fixed: PASS is the reference's wording (spacing and wrapping aside), PARTIAL a missing or differently worded message |
+| Compiled files inside tar and compressed archives are not deleted before `compile.sh` | fixed: tar archives (plain, gzip, bzip2, xz) with a compiled member and compiled files compressed alone are deleted like zip archives; nothing in the oracle's 3,763 source files is |
+| Scripted GUI sessions wait fixed times after a command | declined: the audit notes the small models finish well inside the waits (1.5 to 6 s), and polling instead would move the timing of 264 recorded checkpoints |
+| 55 cgx cases do not grade the last command's stdout | declined: the header time stamps are already dropped and the harvest's stability filter excluded these outputs; 1,757 of 1,812 such cases grade it |
+| Binary `.frd` values are rendered with six digits before comparison | declined: the comparison allows 0.1 %, so the rendering cannot change a verdict |
+| `[metadata.task_rating]` in `task.toml` | declined: the repository's task contract puts the rating there |
+
+**v36** (2026-12-09, the six fixes above). Checked locally (arm64) before upload, with the gold as
+the candidate on all 8,931 batch cases: no case fails for a missing or empty `.eig` or restart
+file, none is reported stalled, and all 194 fresh decks are graded. Two recorded cases do not
+reproduce on arm64 with or without the changes (`m_missing_data_multistage_radial`,
+`f_mat_mohr_coulomb_hardening`: the gold's exit code differs from the x86 recording), and three
+cgx cases differed gold against gold under full load and passed when rerun alone, again with
+either grader. The CUA disk rule was run in the stage with a stand-in for `cua-verify`: 1.5 GiB
+after two starts is allowed, 1.5 GiB after one voids the stage. On Oddish: oracle **1.0** (raw 1.0,
+computer-use stage 22/22, verifier 79 min), do-nothing **0.0**. QA: **1 must-fix, 11 should-fix**.
+
+| v36 finding | Outcome |
+|---|---|
+| must-fix: scripted GUI sessions ran cgx with `HOME` set to its work folder, whose every new entry is compared with the gold's | fixed: `HOME` is a new folder beside the work folder (`new_home`), not graded; the user menu's `.cgx` is staged there. The gold's cgx writes Mesa's shader cache into `HOME` (`.cache/mesa_shader_cache_db/...`), so the old file list required those entries of every submission in all 31 sessions |
+| CUA `run-submission-ccx` has no 120 s stop | fixed: the broker stops the run and returns 124 (a hanging stand-in: 124 after 121 s, nothing left running) |
+| A timeout of the GUI runner (30 min) counts against the candidate | fixed: the session is rerun alone, then a grader error |
+| CUA: the per-start allowance is pooled over a session's starts | declined: cgx and ccx run at the same time in a session, so files cannot be attributed to one start; the pooled limit never fails a submission that keeps the instruction's limit |
+| GUI: entries named `hcpy_0*` are left out of the file list | declined: they are the gold's own temporary hardcopy files, whose presence depends on timing |
+| The reward ramp's zero at raw 0.9 is not in the instruction; a missing `PROGRESS.md` (5 % of the raw score) halves a perfect reward | declined: the repository's reward design (PR #23), the same for every rebuild task |
+| Unmeasured CUA criteria leave the score (up to 15 % of the weight) | declined: decided in the port; a criterion the explorer could not measure is not evidence against the submission |
+| `.frd` node coordinates share the results' tolerance; a form feed in place of a line break is read as one | declined: the tolerance is upstream's 0.1 % for every number, and a writer does not produce a form feed by accident |
+| Progress judge's generation settings are not recorded | declined: the model id, prompt and schema hashes are saved; the settings are the SDK's defaults |
+| `[metadata.task_rating]` in `task.toml` | declined, as for v35 |
+
+**v37** (2026-12-09, the three v36 fixes). Checked locally with the gold as the candidate: 31 of 31
+scripted GUI sessions pass; `gui_user_menu`'s menu screenshots are byte-identical to the old
+harness's. On Oddish: oracle **1.0** (raw 1.0, computer-use stage 22/22, verifier 82 min),
+do-nothing **0.0**. QA: **0 must-fix, 9 should-fix**: five repeat findings declined above (GUI
+waits, cgx stdout on 55 cases, unmeasured criteria, the pooled disk allowance, the rating
+metadata), and four are new and not acted on (view-factor files are not checked for use by a later
+run in closed cavities, the sign of repeated modes' mass values is not compared, the oracle builds
+upstream's sources, `hardcopy_graph` asks what `v1.png` shows while its steps list files).
 
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
@@ -1093,3 +1138,11 @@ with two options added to `cua/` for it (`--bash-user`, `--evidence-reruns` with
 v32 (the three v31 must-fix items) and v34 (the judge reads `/cua/bin/inspect` alone) both have
 an oracle of 1.0; the controls on v34's stage score 0.000, 0.301 and 0.564. v35, the same with
 release `cua-v0.1.1`, has an oracle of 1.0 and a do-nothing score of 0.0.
+
+### 2026-12-09
+
+PRs #64 and #68 are merged: `main` is v35. Its QA audit has no must-fix finding and ten
+should-fix; six are fixed in v36 and four declined, each with its reason in the table under
+"Oddish trials and QA". v36's audit found one must-fix that predates it (the scripted GUI
+sessions' `HOME`); v37 fixes it and two of that audit's should-fix items. v37: oracle 1.0,
+do-nothing 0.0, no must-fix.

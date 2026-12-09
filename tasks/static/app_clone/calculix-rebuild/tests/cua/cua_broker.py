@@ -41,6 +41,7 @@ XEPHYR_SOCKET = "/tmp/.X11-unix/X2"
 XEPHYR_TITLE = "SUBMISSION display"
 XEPHYR_START_SEC = 20
 WINDOW_SEARCH_SEC = 15
+RUN_LIMIT_SEC = 120   # one ccx run (instruction)
 
 # The submission's environment: nothing of the grader's (no credentials). Unchanged from the
 # launchers this broker replaces.
@@ -166,10 +167,28 @@ class Broker:
         else:
             os.write(ferr, f"unknown operation {op!r}\n".encode())
             return 2
+        # One line per start of a submission program: cua_reset.py allows the session the
+        # instruction's 1 GiB of files for each of them.
+        fd = os.open(os.path.join(self.ux, "starts.txt"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, f"{time.strftime('%H:%M:%S')} {op}\n".encode())   # one write: whole lines
+        finally:
+            os.close(fd)
         proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
                                 env={"PATH": "/usr/bin:/bin"})
-        # Wait for the program; if the caller goes away first, its program goes with it.
+        # Wait for the program; if the caller goes away first, its program goes with it. A ccx run
+        # is stopped after the instruction's 120 s, as in the batch cases (exit 124); cgx is
+        # interactive and stays until the session ends.
+        deadline = time.monotonic() + RUN_LIMIT_SEC if op == "run-submission-ccx" else None
         while proc.poll() is None:
+            if deadline is not None and time.monotonic() > deadline:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+                os.write(ferr, f"ccx stopped after {RUN_LIMIT_SEC} s\n".encode())
+                return 124
             r, _, _ = select.select([conn], [], [], 0.5)
             if r:
                 try:

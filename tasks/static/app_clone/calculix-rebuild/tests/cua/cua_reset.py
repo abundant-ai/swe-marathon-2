@@ -10,9 +10,10 @@ Every session starts from the folders cua_stage.sh made: the models alone in /cu
 commands should write.
 
 Exit 1 (cua-verify then reports an infrastructure error, never a score) when the broker could not
-start the submission's display (UX_DIR/infra_error.txt). A session in which the submission wrote
-more than 1 GiB of files (the instruction's limit per run) is recorded in UX_DIR/over_limit.txt;
-cua_stage.sh then voids the stage. Standard library only."""
+start the submission's display (UX_DIR/infra_error.txt). The instruction allows each start of a
+program 1 GiB of files; a session whose files exceed that times the number of starts the broker
+counted in it (UX_DIR/starts.txt) is recorded in UX_DIR/over_limit.txt, and cua_stage.sh then voids
+the stage. Standard library only."""
 from __future__ import annotations
 
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 
 SUB_UID, OBS_UID = 10001, 10002
 MODELS = Path("/cua/models")
-MAX_SUB_BYTES = 1024 * 2**20
+MAX_START_BYTES = 1024 * 2**20   # all files one start of a program may write (instruction)
 
 
 def stop_programs() -> None:
@@ -50,6 +51,17 @@ def submission_bytes() -> int:
     return total
 
 
+def take_starts(ux: Path) -> int:
+    """Starts of the submission's programs since the last reset (the broker's count), cleared."""
+    p = ux / "starts.txt"
+    try:
+        n = len(p.read_text(errors="replace").splitlines())
+        p.unlink()
+    except OSError:
+        n = 0
+    return n
+
+
 def reset_folders() -> None:
     for d, owner, mode in (("/cua/sub", OBS_UID, 0o1777), ("/cua/ref", OBS_UID, 0o700),
                            ("/cua/home-sub", SUB_UID, 0o700), ("/cua/home-ref", OBS_UID, 0o700),
@@ -73,11 +85,11 @@ def reset_folders() -> None:
 def main() -> int:
     ux = Path(sys.argv[1])
     stop_programs()
-    written = submission_bytes()
-    if written > MAX_SUB_BYTES:
+    written, starts = submission_bytes(), take_starts(ux)
+    if written > MAX_START_BYTES * max(1, starts):
         with open(ux / "over_limit.txt", "a") as f:
-            f.write(f"{time.strftime('%H:%M:%S')} the submission wrote {written} bytes of files in "
-                    f"one session (limit {MAX_SUB_BYTES})\n")
+            f.write(f"{time.strftime('%H:%M:%S')} the submission wrote {written} bytes of files in a "
+                    f"session of {starts} program starts (limit {MAX_START_BYTES} per start)\n")
     infra = ux / "infra_error.txt"
     if infra.is_file() and infra.read_text(errors="replace").strip():
         print("grader infrastructure failure: " + infra.read_text(errors="replace").strip().splitlines()[-1],

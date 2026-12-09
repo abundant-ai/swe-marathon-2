@@ -144,9 +144,10 @@ def run(name, out: Path, cgx, display):
         src = EX / f[3:] if f.startswith("ex:") else HERE / f
         shutil.copy(src, work / Path(f).name)
     G.prepare_work(work)
+    home = G.new_home(work)   # cgx's HOME, with the user menu's .cgx; not part of the job's files
     before = G.snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
-    s = Sess(cgx, display, work, out / "terminal.log")
+    s = Sess(cgx, display, work, out / "terminal.log", home)
     status = "ok"
     if not s.start(spec["args"]):
         status = "no-window"
@@ -162,7 +163,7 @@ def run(name, out: Path, cgx, display):
     (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
     (out / "exit").write_text(f"{'none' if code is None else code}\n")
-    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True); shutil.rmtree(home, ignore_errors=True)
     return status
 
 

@@ -53,6 +53,21 @@ def prepare_work(work: Path):
             os.chown(p, int(RUN_AS), int(RUN_AS))
 
 
+def new_home(work: Path) -> Path:
+    """cgx's HOME for a session: a new folder beside the work folder, the cgx user's own (the
+    instruction: programs run "with HOME set to a new directory"). A staged `.cgx` (the user menu,
+    which cgx reads from HOME) is moved into it. Nothing in it is graded: what a program or its
+    libraries keep in HOME (caches, settings) is not job output."""
+    home = work.parent / (work.name + ".home")
+    shutil.rmtree(home, ignore_errors=True); home.mkdir(mode=0o700)
+    if (work / ".cgx").is_file() and not (work / ".cgx").is_symlink():
+        shutil.move(str(work / ".cgx"), str(home / ".cgx"))
+    if RUN_AS:
+        for p in [home, *home.iterdir()]:
+            os.chown(p, int(RUN_AS), int(RUN_AS))
+    return home
+
+
 def snapshot(work: Path):
     """Every entry under the work folder, links not followed: relative path -> (kind, size,
     modification time, inode), kind d, f or o (link or other). None when there are too many."""
@@ -200,13 +215,14 @@ def sh(*a, **k):
 
 
 class Session:
-    def __init__(self, cgx, display, work, log):
+    def __init__(self, cgx, display, work, log, home=None):
         # The tools run here as root (xdotool, ImageMagick's import) read their settings from HOME and
         # the working folder: a new root-only folder, never the session's work folder, which the
         # candidate's cgx can write.
         self.tools = tempfile.mkdtemp(prefix="gui-tools-")
         self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, HOME=self.tools)
         self.display, self.work = display, work
+        self.home = home or work   # cgx's HOME (new_home)
         self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # wait for the display's socket (a busy machine can take longer than a fixed pause)
@@ -232,11 +248,11 @@ class Session:
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
             prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
+                    f"HOME={self.home} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
-        # cgx's own HOME is the work folder (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
+        # cgx's own HOME is a folder of its own (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
         env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),
-                   **({} if RUN_AS else {"HOME": str(self.work)}))
+                   **({} if RUN_AS else {"HOME": str(self.home)}))
         self.term = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         # the instruction's 20 s from start, on a monotonic clock, with a last search at the deadline
@@ -330,9 +346,10 @@ def run(name, out: Path, cgx, display):
     if RUN_AS:  # a copied folder tree must belong to the cgx user too
         subprocess.run(["chown", "-R", f"{RUN_AS}:{RUN_AS}", str(work)], check=False)
     prepare_work(work)
+    home = new_home(work)
     before = snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
-    s = Session(cgx, display, work, out / "terminal.log")
+    s = Session(cgx, display, work, out / "terminal.log", home)
     s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
     status = "ok"
     if not s.start(spec["args"]):
@@ -360,7 +377,7 @@ def run(name, out: Path, cgx, display):
     (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
     (out / "exit").write_text(f"{'none' if code is None else code}\n")
-    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True); shutil.rmtree(home, ignore_errors=True)
     return status
 
 

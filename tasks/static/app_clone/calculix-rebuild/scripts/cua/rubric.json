@@ -76,7 +76,7 @@
       "id": "errors",
       "label": "Bad commands and files are reported like the reference",
       "weight": 0.5,
-      "passing_definition": "PASS requires: each of the four gives a message in the terminal comparable to the reference's and the program keeps running. PARTIAL if all four leave the program running but some messages differ. FAIL if the program exits or hangs on any of them.",
+      "passing_definition": "PASS requires: after each of the four, the submission's terminal shows the reference's message with the same wording (spacing and line wrapping may differ) and the program keeps running. PARTIAL if all four leave the program running but at least one message is missing or worded differently from the reference's. FAIL if the program exits or hangs on any of them.",
       "procedure": "type `foo`, `read nofile.frd`, `plus n empty` and `ds 99`; screenshot both terminals after each."
     },
     {
