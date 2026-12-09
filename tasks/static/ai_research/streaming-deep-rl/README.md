@@ -5,7 +5,7 @@ streaming deep reinforcement learning learner: one transition at a time, one
 update per step, no replay buffer, no batches, no target network. The
 candidate-facing request is [instruction.md](instruction.md).
 
-**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (ten gradings, two of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; seven Codex sessions scored 0 to 0.17, six of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
+**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; seven Codex sessions scored 0 to 0.17, six of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
 There is one task and no scale levels. On 2026-12-06 the author decided to
 drop the S/M/L ladder and keep a single task at the final difficulty: the
 published streaming method is raw score 0, the pool has continuous and discrete
@@ -1811,7 +1811,7 @@ turn).
 - Acted on: a stray `MUJOCO_LOG.TXT` at the task root showed up in the
   reviewed file tree and is removed.
 - The review's oracle note says "6 of 6" gradings while listing eight trials;
-  the count in this README (ten at 0.575, one at 0.583) is the right one.
+  the count in this README (eleven at 0.575, one at 0.583) is the right one.
 
 Task quality rating (stage: trial-backed; stored in `task.toml` under
 `[metadata.task_rating]`):
@@ -1843,17 +1843,19 @@ oracle grading took about 55 minutes.
 
 After that grading, two files changed: `task.toml` gained the
 `[metadata.task_rating]` block and `MUJOCO_LOG.TXT` was deleted (it was never
-in the uploaded package). Neither is read by the runner or the verifier. An
-upload of the package with the new `task.toml` was tried four times on
-2026-12-09 and Oddish answered "Internal Server Error" each time, also with a
-shortened `source_ref`, while preflight passed and status calls worked. A
-copy of the graded package with only a comment line added to `task.toml`
-failed the same way, and so did a changed probe package under another task
-name, so the rating block is not the cause. The archive reaches storage and
-the platform's `tasks/upload/complete` call then returns 500; this lasted
-from 08:50 to at least 10:45 UTC across sixteen attempts. Until an upload goes through, the
-platform's graded copy is version 14, which equals the committed task except
-for that block.
+in the uploaded package). Neither is read by the runner or the verifier. A plain
+upload of the package with the new `task.toml` failed twenty-odd times
+between 08:50 and 13:30 UTC: the archive reached storage and the platform's
+`tasks/upload/complete` call returned 500. The rating block was not the
+cause (a comment-only change failed too), and uploads to a probe task worked.
+`oddish run --force-new-version` went through at once and created platform
+version 15, so the likely cause is a half-created version left by one
+mis-packaged upload attempt at about 08:50.
+
+Version 15 is the committed task. In experiment `streaming-deep-rl-v12-final`,
+trial 121 (no submission) scored 0.0 and trial 122 (oracle) scored raw
+0.5751392623592405 with every mandatory check passed and the record complete,
+the same value again. The platform's describe trial (120) was cancelled.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
