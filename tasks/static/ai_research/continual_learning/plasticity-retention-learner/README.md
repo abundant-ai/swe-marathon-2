@@ -4875,3 +4875,16 @@ without waiting.
   image from NVIDIA's registry. Files in
   `experiment/v25/ngc-cf26b9b5/`.
 - Spread of the final reference over two measurements: 0.0000.
+
+### 2026-12-09 (hundred-and-thirty-ninth entry)
+
+- The agent-share criterion is the one still open (best agent 0.83 of the
+  reference; two of four 12-hour runs finished, both on version 25). The
+  two remaining 12-hour runs were submitted at 13:38 UTC on the final
+  version (platform version 29: version 27 content with the base image
+  from NVIDIA's registry): trial 132 (codex) and trial 133 (deepseek),
+  `experiment/oddish/agents-two.yaml`. Both started; trial 131 is the
+  model run the platform adds.
+- These runs measure the final task; no task content changes while they
+  run. Their end is expected near 02:00 UTC on 10 December, scoring
+  about 2.5 hours after that.
