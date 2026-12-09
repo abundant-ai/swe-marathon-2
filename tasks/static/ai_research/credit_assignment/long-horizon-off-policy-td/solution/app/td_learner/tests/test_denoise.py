@@ -5,7 +5,7 @@ import numpy as np
 from credit_lab import envs, runner
 from credit_lab.sampling import sample_episodes, sample_trajectories, sensor_noise
 from td_learner import make_learner
-from td_learner.denoise import Denoiser
+from td_learner.denoise import Cells, Denoiser
 
 
 def noisy_instance(sigma, states=240, actions=3, dim=32, seed=3):
@@ -56,6 +56,29 @@ def test_noise_law_and_clusters_recover_the_states():
         pure += np.bincount(states[ids == c]).max()
     assert pure / len(ids) > 0.98  # rows sharing a cluster come from one state
     assert len(np.unique(ids)) <= 1.25 * len(np.unique(states))
+
+
+def test_assignment_is_causal_and_openings_stop():
+    instance = noisy_instance(0.4)
+    exact, rows, states = labelled_rows(instance, 6)
+    denoiser = Denoiser()
+    assert denoiser.calibrate(exact[:4000], list(rows[:4000]))
+    first = Denoiser()
+    first.__dict__.update(denoiser.__dict__, clusters=Cells(rows.shape[1]))
+    whole = first.assign(exact, rows)
+    second = Denoiser()
+    second.__dict__.update(denoiser.__dict__, clusters=Cells(rows.shape[1]))
+    half = len(rows) // 2
+    # a row's cell depends only on that row and on earlier rows: appending rows changes no earlier cell
+    # (cell IDs are numbered across groups, so compare the partitions, labelled by first occurrence)
+    def canonical(ids):
+        first: dict[int, int] = {}
+        return np.array([first.setdefault(int(i), len(first)) for i in ids])
+    np.testing.assert_array_equal(canonical(second.assign(exact[:half], rows[:half])), canonical(whole[:half]))
+    # cells open while states are first seen, and (almost) never afterwards
+    opened_late = len(np.unique(whole[half:])) - len(np.intersect1d(whole[half:], whole[:half]))
+    new_states = len(np.setdiff1d(states[half:], states[:half]))
+    assert opened_late <= new_states + 2
 
 
 def test_noise_costs_little_error():

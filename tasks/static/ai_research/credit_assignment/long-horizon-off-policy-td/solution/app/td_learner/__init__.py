@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from .denoise import Denoiser
+from .denoise import CALIBRATION_SAMPLE, Denoiser
 from .exogenous import Detector
 from .memory import eligible, future_hashes, grow, leaves, outcomes, prefix_hashes, run_history, window_for
 from .model import EmpiricalModel
@@ -266,7 +266,10 @@ class Learner:
                 if self.evaluation:
                     exact += episode.target_probs[t].tobytes() + episode.behavior_probs[t].tobytes()
                 self.denoiser.pending.append((exact, episode.feature_value[t].reshape(-1).copy()))
-        if self.denoiser.calibrate([e for e, _ in self.denoiser.pending], [r for _, r in self.denoiser.pending]):
+        pending = self.denoiser.pending
+        if self.denoiser.calibrate([e for e, _ in pending], [r for _, r in pending]):
+            self.denoiser.pending = []
+        elif len(pending) >= CALIBRATION_SAMPLE:  # no pair to compare: start a new window
             self.denoiser.pending = []
 
     def ingest(self, episodes: Sequence[Episode]) -> bool:

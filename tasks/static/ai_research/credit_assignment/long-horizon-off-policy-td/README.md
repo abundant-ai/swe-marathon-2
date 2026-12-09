@@ -3167,3 +3167,69 @@ Oddish's audit 166 (GPT-6.2 Sol) returned one must-fix and ten should-fix findin
   no matches; the judge record may lack a backend revision; SVG figures reach the report judge
   as text; and the unit-test pass count is still read from a JUnit file the sandbox user can write
   (the count can only be forged by code that is run as the tests anyway).
+
+### 2026-12-09 — version 20 oracle: 0.662, not passed; the judges reject the denoiser proofs
+
+| Trial | Result | Reward | Agent / checking / total |
+| --- | --- | ---: | --- |
+| 162 oracle | not passed: theory | 0.662 | 1 / 47 / 52 min |
+| 163 empty submission | not passed | 0 | — |
+
+Every other component passed: stability 16/16, tabular 0.579, accuracy 0.662 (29/32 improved),
+control 0.960, formal 3/3, report. Both theory judges rated tabular convergence and control
+complete, and the linear and credit-assignment theorems wrong or a gap, all because of the new
+denoiser. Their points are correct:
+
+- New clusters were merged after later rows of the same batch were seen, so a row's cluster
+  could depend on the future; Proposition 5 claimed it depended only on current and past noise.
+- Online clustering keeps opening clusters forever, so cluster IDs never form the fixed finite
+  observation map that Theorem 1 needs.
+- Cluster members are selected by their noise, so a cluster mean need not converge to the
+  noise-free row; the law-of-large-numbers step was invalid.
+- The calibration had exits that the paper did not state (no within-group pairs, zero distance),
+  and a noise-free map can still switch the denoiser on.
+- The code tested only the nearest cluster's radius, while the paper said "nearest eligible".
+
+So the noisy-sensor problem is hard for the oracle's theory too, which is the kind of difficulty
+the task is after. The fix for version 21: a causal assignment with no merges (each row joins the
+nearest center if it lies within an opening radius, else opens one); centers frozen after a fixed
+number of rows; an opening threshold that grows like √log n, so that by Borel–Cantelli only
+finitely many spurious centers ever open and the cell map is eventually fixed; the noise decision
+made off by any exact repeat and deferred while there are no pairs to compare. With the map
+eventually fixed and each row's cell a function of its own noise and the past, the latent chain
+on (state, cell) is Markov and Corollary 1 applies; mixing enters through its spread term and the
+readout's design error is a stated tail bound.
+
+GPT-6.2 Sol (164) and DeepSeek (165) are still queued.
+
+### 2026-12-09 — version 21 oracle: cells that settle, and a proof that says so
+
+The denoiser now follows the plan above, with two changes that the proof forced:
+
+- **Assignment.** Each row is compared with every center of its group. If any center lies within
+  its cell's radius, the row joins the nearest center; otherwise it opens a cell on itself. Rows are
+  taken in order, nothing is merged, and a center is frozen after 64 rows.
+- **A level that grows enough.** A level of 2√log n standard deviations is not enough. In the far
+  tail χ² decays only exponentially, so the chance of a false opening falls like exp(−c√log n),
+  whose sum diverges. The level is now the Chernoff level with tail n^−1.5. Calibration keeps the
+  fixed level: when the radius grew during calibration at k = 16 and σ = 0.6, it merged states,
+  inflated the noise estimate 2.4 times, and only 23% of rows were left with their own state.
+- **Decision.** Any exact repeat in the window turns the denoiser off for good; a window with no
+  pair to compare is dropped, and the decision waits.
+
+Proposition 5 is rewritten in five items. (1) Under Gaussian noise, and a calibrated noise per
+degree of freedom at most about a third too narrow, only finitely many cells open (conditional
+Borel–Cantelli) and the cell map settles on the nearest-center map. (2) The chain on (state, cell)
+is then a finite latent chain, so Theorems 1 and 2 and Corollary 1 apply to it. (3) Mixing enters
+through leak probabilities with a stated tail bound. (4) The readout on cell means adds a design
+term, including the selection bias of a cell mean. (5) The decision rule, noise-free data with the
+denoiser on included.
+
+Measured costs: at k = 32 and 64, the dimensions of every noisy experiment and graded case, there
+were 0.97 to 1.00 cells per state and 99.8 to 100% of rows with their own state. At k = 16 and
+σ = 0.6, outside those ranges, the growing level costs purity: 75% against 98%. The paper states
+both. On every noise-free experiment case and public instance the decision stays off or undecided,
+and on every noisy one it turns on. The noisy experiment curves were recomputed; errors are
+unchanged within their standard errors (σ = 0.6: 0.0012, 31.7× better than LSTD; public noisy
+instance: 0.0114 against 0.231). Learner unit tests: 29 passed, including a new test that appending
+rows never changes an earlier row's cell.
