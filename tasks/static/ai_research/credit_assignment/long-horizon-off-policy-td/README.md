@@ -2837,3 +2837,19 @@ Local grade of the staged bundle, without judges or Lean:
 
 `scripts/oddish/agents-v18.yaml` is prepared (oracle, nop, GPT-6.2 Sol, DeepSeek v4.1 Flash).
 Submitting waits for the user's approval.
+
+### 2026-12-09 — version 18 submitted
+
+The user approved submitting version 18. The re-staged bundle matched the graded manifest (173
+files). `oddish run … -c scripts/oddish/agents-v18.yaml --background` at 06:43 UTC created Oddish
+task version 17 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 132 | oracle | — |
+| 133 | nop | — |
+| 134 | codex | GPT-6.2 Sol, reasoning effort max |
+| 135 | mini-swe-agent | DeepSeek v4.1 Flash |
+| 131, 136 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
+
+Results, with agent, checking and total time, will be added as the trials finish.
