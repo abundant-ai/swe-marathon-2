@@ -2933,3 +2933,23 @@ the earlier GPT trial on version 16 (116) set up normally, so this looks like an
 fault on the host. Rerunning it needs the user's approval. The candidate-visible task is the same
 in versions 18 and 19 (only the oracle changed), so a GPT rerun can go with the version 19 oracle.
 DeepSeek (143) is still running.
+
+### 2026-12-09 — review of the version 19 Proposition 4: two more fixes
+
+An independent review checked the revised Proposition 4 against `exogenous.py`. It confirmed that
+the scale fix works (the decisions were unchanged with all feature values multiplied by 10⁻¹² or
+10¹²), and found two remaining gaps:
+1. E* counted every pair with a positive limiting one-step association, but step 1a only tests
+   pairs it has seen together in consecutive steps. With signed feature values, a pair that never
+   occurs together can have a positive association, and the review built a three-slot instance on
+   which D_n settles on a different set from D*. E* now contains only pairs that occur together
+   with positive probability, which is what the code computes; the proof adds that the set of
+   tested pairs settles.
+2. Signed values that cancel to a rate of 0 in every episode leave a rate of pure rounding noise.
+   Measured against the largest rate, that noise counts as variation, and two such components get
+   rate-linked. The rule now measures spread against the episode size, the rate computed from
+   absolute values, and s_C in Proposition 4 uses the same scale. A new unit test fails under the
+   previous rule and passes under this one.
+
+The rest of Proposition 4 and of the scope paragraph was found correct. A comparison of the
+original rule with the new one on the five public chain cases is running.

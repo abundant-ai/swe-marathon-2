@@ -71,6 +71,7 @@ class Detector:
         self.clusters = 0
         self.episode_index: list[np.ndarray] = []  # per episode: indices with a nonzero rate
         self.episode_rate: list[np.ndarray] = []  # and their rates
+        self.episode_size: list[np.ndarray] = []  # and the rates of their absolute values
         self.live_steps = 0.0
         self.reward_total = 0.0
         # reward association, per feature: sums over clusters of a = sum x r, b = sum x, and products
@@ -154,7 +155,9 @@ class Detector:
             seen = np.concatenate(seen_index).astype(np.int64)
             unique, where = np.unique(seen, return_inverse=True)
             self.episode_index.append(unique.astype(np.int32))
-            self.episode_rate.append(np.bincount(where, weights=np.concatenate(seen_value)) / T)
+            values = np.concatenate(seen_value)
+            self.episode_rate.append(np.bincount(where, weights=values) / T)
+            self.episode_size.append(np.bincount(where, weights=np.abs(values)) / T)
         if len(self.buffer) >= CONSOLIDATE * max(1, self.actions):
             self._consolidate()
 
@@ -235,11 +238,14 @@ class Detector:
         position = np.searchsorted(components, label[member])
         select = sparse.csr_matrix((np.ones(member.size), (member, position)), shape=(self.dim, components.size))
         own = np.asarray((rates @ select).todense())  # (episodes, components)
-        scale = np.abs(own).max(axis=0)
+        sizes = sparse.csr_matrix((np.concatenate(self.episode_size), (rows, np.concatenate(self.episode_index))),
+                                  shape=(n, self.dim))
+        scale = np.asarray((sizes @ select).todense()).max(axis=0)
         own -= own.mean(axis=0)
         # a rate that is constant in exact arithmetic (a component on at every step, say) leaves only
-        # rounding noise here, whose z is meaningless; such a component has no rate link. The test is
-        # relative to the component's largest rate, so it does not change when every feature value is
+        # rounding noise here, whose z is meaningless; such a component has no rate link. The noise is
+        # relative to the rate of the absolute values summed (signed values can cancel to a rate of
+        # 0), so the test uses the largest such size; it does not change when every feature value is
         # multiplied by the same positive number.
         own[:, np.abs(own).max(axis=0) <= RATE_TOLERANCE * scale] = 0.0
         total = own.T @ own

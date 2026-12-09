@@ -68,6 +68,7 @@ def test_constant_episode_rates_make_no_rate_link():
         rate = np.full(length, value).sum() / length  # as an episode's rate is computed
         detector.episode_index.append(np.arange(2))
         detector.episode_rate.append(np.array([rate, rate]))
+        detector.episode_size.append(np.array([rate, rate]))
     label = np.array([0, 1])
     linked = np.ones(2, dtype=bool)
     kept = detector._episode_links(label, linked, np.array([0]))
@@ -83,7 +84,25 @@ def test_rate_links_do_not_depend_on_the_scale_of_the_features():
         for rate in shared:
             detector.episode_index.append(np.arange(2))
             detector.episode_rate.append(factor * np.array([rate, 1.0 - rate]))
+            detector.episode_size.append(factor * np.array([rate, 1.0 - rate]))
         label = np.array([0, 1])
         linked = np.ones(2, dtype=bool)
         kept = detector._episode_links(label, linked, np.array([0]))
         assert kept.tolist() == [0, 1]
+
+
+def test_signed_values_that_cancel_make_no_rate_link():
+    """A component whose signed values sum to zero in every episode is constant, despite rounding."""
+    detector = Detector(6, 1, 6)
+    rng = np.random.default_rng(7)
+    parts = (0.3, 0.1, -0.4)  # sums to zero in exact arithmetic, not in floating point
+    for _ in range(400):
+        length = int(rng.integers(50, 900))
+        rate = [np.full(length, v).sum() / length for v in parts]
+        detector.episode_index.append(np.arange(6))
+        detector.episode_rate.append(np.array(rate + rate))
+        detector.episode_size.append(np.abs(np.array(rate + rate)))
+    label = np.array([0, 0, 0, 1, 1, 1])
+    linked = np.ones(6, dtype=bool)
+    kept = detector._episode_links(label, linked, np.array([0]))
+    assert kept.tolist() == [0]
