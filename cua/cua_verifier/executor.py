@@ -93,6 +93,11 @@ class Policy:
     - `evidence_reruns`: extra explorer sessions for criteria judged `insufficient_evidence`
       (the explorer did not show the state; nothing is known about the app). Each rerun covers
       only those criteria and its verdicts replace the earlier ones.
+    - `defect_reruns`: extra explorer sessions for criteria judged a shown `app_defect`. Each
+      covers only those criteria, after a reset. A criterion keeps its failure unless a rerun
+      shows it working, in which case the rerun's verdict replaces it: one slip of the explorer
+      (a click that did not land, a tooltip that did not appear) cannot fail a criterion, and a
+      defect that reproduces still does. Negated criteria are never re-tested.
     - `unmeasured`: what a criterion still `insufficient_evidence` after the reruns does to the
       reward: `fail` scores it as judged; `exclude` leaves it out of the weighted mean, and more
       than `max_unmeasured_weight` of the rubric weight left out is an infrastructure error.
@@ -104,6 +109,7 @@ class Policy:
     on_turn_limit: Literal["error", "judge"] = "judge"
     retry: RetryPolicy = field(default_factory=RetryPolicy)
     evidence_reruns: int = 0
+    defect_reruns: int = 0
     unmeasured: Literal["fail", "exclude"] = "fail"
     max_unmeasured_weight: float = 0.15
 
@@ -114,6 +120,8 @@ class Policy:
             raise ValueError("Policy.judge_samples must be >= 1")
         if self.evidence_reruns < 0:
             raise ValueError("Policy.evidence_reruns must be >= 0")
+        if self.defect_reruns < 0:
+            raise ValueError("Policy.defect_reruns must be >= 0")
         if not 0.0 <= self.max_unmeasured_weight <= 1.0:
             raise ValueError("Policy.max_unmeasured_weight must be between 0 and 1")
 
@@ -243,8 +251,11 @@ async def _run_explorer_session(
     """One rollout of a session, then reruns for criteria the explorer left unmeasured.
 
     A rerun is a new explorer session (after a reset) over only the criteria whose verdict
-    is `insufficient_evidence`; its verdicts replace theirs. A verdict that shows an app
-    defect is never rerun.
+    is `insufficient_evidence`; its verdicts replace theirs.
+
+    With `policy.defect_reruns`, criteria whose verdict shows an app defect are then re-tested
+    the same way. Such a verdict is replaced only by a rerun verdict with a higher score; a
+    rerun that shows the defect again, or shows nothing, leaves the failure in place.
     """
     ev, verdicts, judge_resolved = await _run_explorer_session_once(
         target,
@@ -287,6 +298,53 @@ async def _run_explorer_session(
             for v in again
         }
         verdicts = [replaced.get(v.criterion_id, v) for v in verdicts]
+
+    retestable = {c.id for c in criteria if not c.negate}
+    for rerun in range(1, policy.defect_reruns + 1):
+        if any(v.status == "error" for v in verdicts):
+            break
+        redo_ids = {
+            v.criterion_id
+            for v in verdicts
+            if v.failure_source == "app_defect" and v.criterion_id in retestable
+        }
+        if not redo_ids:
+            break
+        ev, again, j_res = await _run_explorer_session_once(
+            target,
+            explorer,
+            judge,
+            session_id,
+            [c for c in criteria if c.id in redo_ids],
+            max_turns,
+            rubric_description,
+            session_dir.with_name(f"{session_dir.name}_defect{rerun}"),
+            policy,
+        )
+        if ev is not None:
+            evidences.append(ev)
+        judge_resolved = j_res or judge_resolved
+        second = {v.criterion_id: v for v in again}
+        merged: list[CriterionVerdict] = []
+        for v in verdicts:
+            new = second.get(v.criterion_id)
+            if new is None:
+                merged.append(v)
+            elif new.status == "error":
+                merged.append(new)
+            elif (new.score or 0.0) > (v.score or 0.0):
+                merged.append(
+                    new.model_copy(
+                        update={
+                            "defect_reruns": rerun,
+                            "evidence_reruns": v.evidence_reruns,
+                            "first_failure": v.reason,
+                        }
+                    )
+                )
+            else:
+                merged.append(v.model_copy(update={"defect_reruns": rerun}))
+        verdicts = merged
     return evidences, verdicts, judge_resolved
 
 
@@ -404,6 +462,7 @@ async def run_cua(
                 "samples": str(cfg.samples),
                 "judge_samples": str(cfg.judge_samples),
                 "evidence_reruns": str(cfg.evidence_reruns),
+                "defect_reruns": str(cfg.defect_reruns),
                 "unmeasured": cfg.unmeasured,
                 "max_unmeasured_weight": str(cfg.max_unmeasured_weight),
             },
