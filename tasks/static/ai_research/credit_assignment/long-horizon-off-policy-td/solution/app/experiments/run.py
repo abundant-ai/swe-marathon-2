@@ -15,7 +15,7 @@ import numpy as np
 
 from credit_lab import exact, runner
 from credit_lab.references import REFERENCES, reference
-from credit_lab.sampling import sample_episodes, sample_trajectories
+from credit_lab.sampling import sample_episodes, sample_trajectories, sensor_noise
 from credit_lab.types import Episode
 from td_learner import Learner, make_learner
 from td_learner.projection import fit
@@ -104,11 +104,14 @@ class Protocol:
             while steps < budget:
                 new = sample_trajectories(self.instance, self.behavior, runner.BATCH_EPISODES, rng)
                 steps += sum(len(actions) for _, actions, _, _ in new)
-                trajectories.append(new)
-        for batch in self.cache[stream_key]:
-            yield [Episode(self.features.index[state], self.features.value[state], self.behavior[state],
-                           self.instance.target[state], actions, rewards, discount)
-                   for state, actions, rewards, discount in batch]
+                # sensor noise is drawn once per stream, so every learner sees the same observations
+                noise = [sensor_noise(self.instance, state, rng) for state, _, _, _ in new]
+                trajectories.append((new, noise))
+        for batch, noise in self.cache[stream_key]:
+            yield [Episode(self.features.index[state],
+                           self.features.value[state] + (0.0 if e is None else e[:, None, :]),
+                           self.behavior[state], self.instance.target[state], actions, rewards, discount)
+                   for (state, actions, rewards, discount), e in zip(batch, noise)]
 
     def run(self, factory: Callable, seed: int, budget: int) -> dict:
         learner = factory(runner.env_spec(self.instance, seed), self.case.mode)

@@ -109,6 +109,16 @@ umbrella-L80-D2-tile-s8+exogenous24,emphatic,inf,inf,diverged
 umbrella-L80-D2-tile-s8+exogenous24,lstd,,,inapplicable
 umbrella-L80-D2-tile-s8+exogenous24,target_network,inf,inf,diverged
 umbrella-L80-D2-tile-s8+exogenous24,resolvent,0.528612,0.423341,ok
+sparse_random-S400-A4-random-s10+noise0.3,q_lambda,0.503779,0.503779,ok
+sparse_random-S400-A4-random-s10+noise0.3,tree_backup,0.445168,0.445168,ok
+sparse_random-S400-A4-random-s10+noise0.3,retrace,0.393242,0.393242,ok
+sparse_random-S400-A4-random-s10+noise0.3,truncated_is,0.356828,0.356828,ok
+sparse_random-S400-A4-random-s10+noise0.3,rbis,0.34275,0.34275,ok
+sparse_random-S400-A4-random-s10+noise0.3,gq,0.482046,0.482046,ok
+sparse_random-S400-A4-random-s10+noise0.3,emphatic,inf,inf,diverged
+sparse_random-S400-A4-random-s10+noise0.3,lstd,0.426169,0.426169,ok
+sparse_random-S400-A4-random-s10+noise0.3,target_network,0.488658,0.488658,ok
+sparse_random-S400-A4-random-s10+noise0.3,resolvent,0.0600129,0.0600129,ok
 baird-6-g0.99,q_lambda,inf,inf,diverged
 baird-6-g0.99,tree_backup,inf,inf,diverged
 baird-6-g0.99,retrace,inf,inf,diverged

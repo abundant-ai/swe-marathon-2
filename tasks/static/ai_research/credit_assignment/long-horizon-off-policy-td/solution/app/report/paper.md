@@ -218,7 +218,7 @@ It follows directly by weighting the two bootstrap targets \(2\gamma\theta,2\gam
 
 ### Evaluation speed and ablations
 
-The [held-out tables](../experiments/results/summary.md) give mean excess error over 20 checkpoints and the worst of the three seeds over their final five. OMR is faster than the independently selected reference on **28 of 29 task-family instances**, with an eightfold reduction or numerical zero on 12. The one loss is the public one-hot sparse MDP (0.0298 against 0.0208 for LSTD). These are observed comparisons with a finite tuning grid, not a theorem of speed dominance. See all four feature types by family: [key-door](figures/key_door.svg), [umbrella](figures/umbrella.svg), [discount chain](figures/discount_chain.svg), and [sparse random](figures/sparse_random.svg).
+The [held-out tables](../experiments/results/summary.md) give mean excess error over 20 checkpoints and the worst of the three seeds over their final five. OMR is faster than the independently selected reference on **33 of 34 task-family instances**, with an eightfold reduction or numerical zero on 17. The one loss is the public one-hot sparse MDP (0.0298 against 0.0208 for LSTD). These are observed comparisons with a finite tuning grid, not a theorem of speed dominance. See all four feature types by family: [key-door](figures/key_door.svg), [umbrella](figures/umbrella.svg), [discount chain](figures/discount_chain.svg), and [sparse random](figures/sparse_random.svg).
 
 ![Evaluation curves on key-door](figures/key_door.svg)
 
@@ -252,6 +252,19 @@ What this shows and what it does not:
 - Step 1a matters on three of the five instances. On the two public ones it halves the error (0.147 to 0.066 on the key-door, 0.325 to 0.162 on the umbrella), and on the discount chain it cuts a quarter (0.162 to 0.122). On the held-out key-door sweep it changes nothing, because there the error is the aliasing and the readout over full rows already absorbs the chain: the model over full packets still has enough data per row at this budget. Step 1a pays off when the chain multiplies rows that are already rare. These runs do not separate which property of the two public instances makes their rows rarer.
 - The discount chain with a chain of 32 is still three times worse than without it (0.122 against 0.040). At the end of the run on seed 11, step 1a had set aside 200 of the chain's 240 used indices and no state index; its final excess there is 0.017. The 40 indices it missed have no edge at this budget, so the case is Proposition 3(ii): the remaining indices still cut runs, memory reaches fewer steps back on the aliased stretches, and with memory that proposition gives no bound. The mean also includes the early part of the run, before the drop set settles. This is the main open cost of the chain for OMR.
 - These are five instances at one budget each. The finite-sample cost of identification, before the drop set settles, is not separated from the rest.
+
+### Sensor noise
+
+A sparse random MDP with 600 states, four actions, 32-dimensional embeddings and a target policy of four shared rows, run for 64,000 steps with the sensor off and at σ = 0.1, 0.3 and 0.6 (three held-out seeds; mean excess error, standard error in brackets):
+
+| σ | OMR | Selected reference | Ratio |
+| --- | ---: | ---: | ---: |
+| 0 | 0.0012 (0.0001) | 0.0201 (0.0001, RBIS) | 16.5× |
+| 0.1 | 0.0012 (0.0001) | 0.0212 (0.0019, RBIS) | 17.3× |
+| 0.3 | 0.0013 (0.0001) | 0.0290 (0.0027, LSTD) | 22.8× |
+| 0.6 | 0.0012 (0.0002) | 0.0383 (0.0018, LSTD) | 31.3× |
+
+The references degrade with σ, as the noise enters their feature rows directly; OMR's error does not move, because the clusters recover the states (Proposition 5, item 1) and the readout is fitted to cluster means. On the public noisy instance (400 states, σ = 0.3) the ratio is 20.5× (0.0112 against 0.231 for RBIS). With exact packets, as before this step was added, the same 150- to 300-state instances gave errors of 0.12 to 0.50 at 100,000 steps, worse than LSTD(λ = 0.9), because no packet repeated. The noise does not help corridor instances much: on key-door and umbrella the time step already identifies the position, so even an exact-packet model does well there.
 
 ### Control and the greedy wait trap
 
