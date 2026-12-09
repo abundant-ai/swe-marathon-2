@@ -4805,3 +4805,24 @@ without waiting.
   `solution/`, so the tests that load the reference may have read either
   version; the ported files were checked separately (save, load, identical
   predictions).
+
+### 2026-12-09 (hundred-and-thirty-fifth entry)
+
+- 08:20 UTC resubmission (trial 130): failed at once on the cached failed
+  image.
+- Second control (`…-ctl2-03e68230`): the `v26s` bundle with one comment
+  line added to `environment/Dockerfile` and its verifier untouched. The
+  learner-side image failed to build too, after 2 min 17 s, at
+  environment setup. That image has no review-client install, so the
+  break is in what the two images share (base image, the `uv` copy from
+  its registry, apt, the locked packages) or in the platform's builder.
+  The model run the platform adds to each upload does start, on another
+  backend (`unikraft`); only the Modal builds fail.
+- Checked here on Ubuntu 24.04: `apt-get update` and a download of the
+  same packages succeed. Together with entry 134, every step of both
+  Dockerfiles that can be exercised from here works. The cause is not
+  established; the platform's build log
+  (`modal image logs im-5WY1fEBqPCfUPmgOH9ezCd`) would show it.
+- `experiment/v25/probe.sh` resubmits the final bundle under a probe name
+  with a fresh image every 50 minutes, twice, and stops at the first one
+  whose images build; that run then serves as the confirming measurement.
