@@ -402,16 +402,17 @@ visual-bug runs are that run's verdicts after review against the shots and the p
 
 ### CUA stage on the central runtime (2026-12-08)
 
-The stage now runs `cua-verify` (the repository's `cua/` package, pinned by commit in
-`tests/Dockerfile`) instead of the task's own Computer1 driver and judge.
+The stage now runs `cua-verify` (the repository's `cua/` package, release `cua-v0.1.0`, installed
+from its wheel in `tests/Dockerfile`) instead of the task's own Computer1 driver and judge.
 
-- **Rubric.** `scripts/cua/make_sessions.py` writes `tests/cua/sessions/*.toml` from
+- **Rubric.** `scripts/cua/make_sessions.py` writes `tests/cua/sessions/*.toml` and the shared
+  `tests/cua/context.md` (`--context-file`) from
   `rubric.json` (the 22 criteria, unchanged apart from `dataset_sequence` below), `sessions.json`
   (the 17 sessions and their turn budgets) and `explorer_context.md` (what the explorer and the
   judge are told). Each criterion has three levels (FAIL 0, PARTIAL 0.5, PASS 1) and its old
   weight, so the CUA reward is the same weighted mean.
-- **Judge.** Claim-free: it sees the saved shots and the output of the explorer's commands, not
-  the explorer's report. The task's rules (the reference defines correct behaviour; when a miss
+- **Judge.** Claim-free: it sees the saved shots and every command the explorer ran with what it
+  printed (`--judge-bash-output .`), not the explorer's report. The task's rules (the reference defines correct behaviour; when a miss
   is the submission's and when it is missing evidence) are in the session context.
 - **Kept from the old stage** (`cua_stage.sh`): the locked desktop, the submission's nested
   display, the root broker, the display watchdog and the confinement check. The explorer's shell
@@ -441,6 +442,11 @@ The three controls were not rerun after the focus fix. A two-criterion smoke run
 (reference 1.0, stub 0.0). Locally, the stage was run in the verifier image without model calls
 (the gold as the submission): confinement ok, both programs side by side, typed input and a held
 menu in each, fresh folders after a reset.
+
+The runs above used `cua/` at the commit of its pull request #66, before judge-visible command
+output became opt-in (#65). The task now installs release `cua-v0.1.0`; with a wrong API key the
+stage loads the rubric, resets, reaches the model call and stops as a grader failure (exit 2, no
+reward).
 
 ## Oddish trials and QA
 

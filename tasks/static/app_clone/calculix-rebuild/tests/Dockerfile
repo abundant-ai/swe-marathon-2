@@ -80,7 +80,7 @@ RUN mkdir -p /pub/docs/ccx /pub/docs/cgx /pub/tests/ccx /pub/tests/cgx /pub/test
 FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 # Same packages as the agent's environment, plus the CUA stage's desktop (a window manager, Xephyr)
-# and the central CUA runtime (cua-verify, the repository's cua/ package, pinned by commit).
+# and the central CUA runtime (cua-verify, the repository's cua/ package, release cua-v0.1.0).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
       python3 python3-venv rustc cargo \
@@ -92,7 +92,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "cua-verifier[logfire] @ git+https://github.com/abundant-ai/swe-marathon-2@dc7c3219b590ddc73dcd52416ae4ace2291018cf#subdirectory=cua"
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.0/cua_verifier-0.1.0-py3-none-any.whl"
 COPY --from=gold /opt/calculix/bin/ /opt/gold/bin/
 COPY --from=gold /data/ /data/
 COPY --from=gold /pub/docs /app/docs

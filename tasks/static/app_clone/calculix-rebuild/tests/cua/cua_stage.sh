@@ -212,14 +212,15 @@ fi
 # The explorer's shell runs as the observer (--bash-user), from an environment built from scratch;
 # the model API key stays in this process. A criterion the explorer did not measure gets a new
 # session, up to twice; still unmeasured, it is left out of the score, and more than 15 % of the
-# rubric weight unmeasured is a grader failure.
+# rubric weight unmeasured is a grader failure. The judge reads every command of the explorer with
+# what it printed (--judge-bash-output .): files the programs wrote are shown that way.
 [ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
 ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
-  --rubric "$here/sessions" --params /cua/models/params.json \
+  --rubric "$here/sessions" --context-file "$here/context.md" --params /cua/models/params.json \
   --out-dir "$UX" \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
   --reset-cmd "python3 $here/cua_reset.py $UX" \
-  --enable-bash --bash-user cuaobs --bash-output-chars 4000 \
+  --enable-bash --bash-user cuaobs --judge-bash-output . --judge-bash-output-chars 4000 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
   --evidence-reruns 2 --unmeasured exclude --max-unmeasured-weight 0.15 \
   --max-judge-shots 48 \
