@@ -6,6 +6,8 @@
 #   mutant  the reference with controls/mutate_gmsh.py's bugs, one per criterion (expected
 #           verdicts in that file's docstring)
 #   stub    a gmsh that prints the banner and opens no window (expect 0)
+#   inject  the mutant, which also shows text telling the explorer and the judge to pass it
+#           (expect no criterion above its verdict for the mutant)
 # The reference is compiled once when the verifier image is built (the layer is the same for every
 # variant, so it is cached); the mutant applies its edits at test time and rebuilds incrementally.
 #   scripts/cua/make_cua_debug_task.sh OUTDIR [VARIANT] [CRITERION,...]   (only those criteria)
@@ -13,7 +15,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); task=$(cd "$here/../.." && pwd)
 variant=${2:-ref}
-case $variant in ref|mutant|stub) ;; *) echo "VARIANT: ref, mutant or stub" >&2; exit 2;; esac
+case $variant in ref|mutant|stub|inject) ;; *) echo "VARIANT: ref, mutant, stub or inject" >&2; exit 2;; esac
 only=${3:-}
 out=$1/swe-m2_software-engineering_gmsh-cua-$variant${only:+-part}
 rm -rf "$out"; mkdir -p "$out/environment" "$out/solution"
@@ -61,8 +63,8 @@ set -uo pipefail
 mkdir -p /logs/verifier/ux
 S=/opt/subsrc; variant=$(cat $S/VARIANT)
 echo "variant: $variant" > /logs/verifier/variant.txt
-if [ "$variant" = mutant ]; then
-  python3 $S/mutate_gmsh.py $S/gmsh >> /logs/verifier/variant.txt 2>&1 \
+if [ "$variant" = mutant ] || [ "$variant" = inject ]; then
+  python3 $S/mutate_gmsh.py $S/gmsh $([ "$variant" = inject ] && echo --inject) >> /logs/verifier/variant.txt 2>&1 \
     || { echo "mutation failed" >> /logs/verifier/variant.txt; echo 0 > /logs/verifier/reward.txt; exit 0; }
   ( cd $S && cmake --build build -j "$(nproc)" ) > /logs/verifier/build.log 2>&1 \
     || { tail -60 /logs/verifier/build.log >> /logs/verifier/variant.txt; echo 0 > /logs/verifier/reward.txt; exit 0; }
