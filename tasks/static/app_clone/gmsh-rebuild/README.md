@@ -9,9 +9,10 @@ rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
 Status (2026-12-09): v27 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
 folder: the CUA stage on the repository's shared runtime (`cua-v0.1.1`) and the grader fixes from
-the v24 and v25 audits. Do-nothing: 0 (trial 153). Oracle: trial 151, in grading when this was
-written; the oracles of v24, v25 and v26 scored raw 0.998, 0.991 and 0.995 (reward 0.977, 0.908,
-0.955), each losing one CUA criterion of 24 to a slip of the explorer. Opus 5.5 (claude-code,
+the v24 and v25 audits. Oracle: reward **1.0** (trial 151: deterministic 1.0000, CUA 24 of 24
+PASS). Do-nothing: 0 (trial 153). The oracles of v24, v25 and v26 scored raw 0.998, 0.991 and
+0.995 (reward 0.977, 0.908, 0.955), each losing one CUA criterion of 24 to a slip of the explorer;
+each slip found has a rule in the CUA context, but a later run can still lose one. Opus 5.5 (claude-code,
 6.5 h, on v23): raw 0.177, reward 0. Details are in the dev log's last four entries.
 
 Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
@@ -1155,7 +1156,7 @@ v27 is v26 with the wheel rule in the CUA context. Nothing else changed.
 
 | Version | Oracle | Do-nothing |
 |---|---|---|
-| v27 | trial 151: in grading when this was written | trial 153: 0 |
+| v27 | trial 151: raw 1.000, reward **1.0** (deterministic 1.0000; CUA 24 PASS, 0 PARTIAL, 0 FAIL; 2 h 52 min of grading in all) | trial 153: 0 |
 
 v27's audit (trial 152): 3 must-fix and 9 should-fix findings. The three must-fix ones repeat
 findings already answered for v24 and v25, and none of the twelve gives a submission score it has
