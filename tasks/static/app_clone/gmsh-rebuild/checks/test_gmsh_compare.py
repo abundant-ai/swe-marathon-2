@@ -62,9 +62,18 @@ def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/libexec/gmsh-core t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
     assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -3 -o out.msh' [Gmsh 4.15.2]\n")
-    opt = b'General.ExecutableFileName = "/opt/gold/bin/gmsh";\n'
-    assert same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/app/rebuild/libexec/gmsh-core";\n')
-    assert not same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/usr/bin/gmsh";\n')
+    # the executable's own path may be anything, in an option file or printed by a script
+    opt = b'General.ExecutableFileName = "/opt/gold/bin/gmsh";\nGeneral.FileName = "a.geo";\n'
+    assert same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/app/rebuild/libexec/gmsh-core";\nGeneral.FileName = "a.geo";\n')
+    assert not same(tmp_path, "o.opt", opt, b'General.ExecutableFileName = "/opt/gold/bin/gmsh";\nGeneral.FileName = "b.geo";\n')
+    api = b"General.ExecutableFileName = '/usr/bin/python3.13'\nGeneral.FileName = ''\n"
+    assert same(tmp_path, "<log>", api, b"General.ExecutableFileName = '/app/rebuild/bin/gmsh'\nGeneral.FileName = ''\n")
+    assert not same(tmp_path, "<log>", api, b"General.ExecutableFileName = '/usr/bin/python3.13'\nGeneral.FileName = 'x'\n")
+    # a file of the working folder, named in full or relative to it
+    rd = b"Info    : Reading 't1.geo'...\n"
+    assert same(tmp_path, "<log>", rd, b"Info    : Reading '/work/cli__2_t1/t1.geo'...\n")
+    assert not same(tmp_path, "<log>", rd, b"Info    : Reading '/work/cli__2_t1/t2.geo'...\n")
+    assert not same(tmp_path, "<log>", rd, b"Info    : Reading '/srv/t1.geo'...\n")
     # the name is free only there: any other path under the submission is compared as written
     assert not same(tmp_path, "<log>", b"Info : Reading '/opt/gold/bin/gmsh'\n", b"Info : Reading '/app/rebuild/bin/gmsh-real'\n")
     assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh t2.geo -2 -o out.msh' [Gmsh 4.15.2]\n")

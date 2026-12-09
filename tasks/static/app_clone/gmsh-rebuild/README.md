@@ -1233,3 +1233,15 @@ v28's own oracle and do-nothing runs were cancelled at their start for v29, whic
 sentence to the CUA context from v28's audit: paths, dates and run times printed in messages may
 differ, as the instruction says. The judge had already treated them so in every oracle run; the
 context now says it.
+
+v29's audit (trial 170) found one more path the instruction allows and the comparison did not:
+`api__api_misc` prints `General.ExecutableFileName`, which is the Python interpreter when the
+gold library runs inside the verifier, the API server's program in the agent's image, and
+anything reasonable in a rebuild. v30 masks that option's value wherever it is printed. It also
+drops the case's working folder from a path (`/work/<case>/t1.geo` is `t1.geo`), so a file named
+in full instead of relative to the folder is not a difference.
+
+No run of v28 or v29 completed: from about 17:20 on 2026-12-09 every image build failed at the
+download of the Gmsh source archive, because `gitlab.onelab.info` (and `gmsh.info`) stopped
+answering. Attempts on `archil` failed there and Oddish retried them on Modal, where the same
+build fails. The image build needs that host whenever its layers are not cached.

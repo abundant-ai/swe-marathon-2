@@ -47,10 +47,15 @@ MASKS = [
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
+    # General.ExecutableFileName is the path of whatever runs the code (the program, or the Python
+    # that loaded the library): any value, in an option file or printed by a script
+    (re.compile(rb"(ExecutableFileName = )(['\"])[^'\"\n]*\2"), rb"\1\2GMSH_EXE\2"),
+    # a file of the case's working folder may be named in full or relative to that folder
+    (re.compile(rb"/work/[\w.+-]+/"), b""),
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, under the name gmsh elsewhere
-    (re.compile(rb"((?:Running '|ExecutableFileName = \"))/app/rebuild/[^\s'\";]+"), rb"\1GMSH_PREFIX/gmsh"),
+    (re.compile(rb"(Running ')/app/rebuild/[^\s']+"), rb"\1GMSH_PREFIX/gmsh"),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]
