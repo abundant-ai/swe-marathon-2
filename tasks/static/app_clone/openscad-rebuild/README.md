@@ -824,12 +824,13 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   settings and process counts, each printed for both programs with a SAME / DIFFERENT line the
   tool computes. It reads the submission's files without following links and only inside its
   folders. The rubric's wording names it where it named `head`, `cmp` or `xclip`.
-- **Runtime fixes this port needed** (merged through `cua-v0.1.2`; `tests/Dockerfile` pins the
-  commit of PR #72, to become `cua-v0.1.3`): the judge can read marked commands' output (#65,
-  after a first attempt, #63); a stalled `xdotool` command is an action error instead of the end of the session, and pointer moves no
-  longer use `--sync`, which blocks for about 18 s when the pointer is already there (#69; here
-  it killed the first session twice a few steps in and stalled 7 moves in 2,400 steps); limits
-  for typed text and repeats grow with their size (#67).
+- **Runtime fixes this port needed** (all merged; `tests/Dockerfile` pins the release
+  `cua-v0.1.3`): the judge can read marked commands' output (#65, after a first attempt, #63); a
+  stalled `xdotool` command is an action error instead of the end of the session, and pointer moves
+  no longer use `--sync`, which blocks for about 18 s when the pointer is already there (#69; here
+  it killed the first session twice a few steps in and stalled 7 moves in 2,400 steps); limits for
+  typed text and repeats grow with their size (#67); a failed check is re-tested before it counts,
+  and a shot's file name is bounded (#72).
 - **Oracle, CUA only** (a throwaway copy of the task that skips the deterministic stages; one
   CUA stage is about an hour, each session 4 to 8 minutes): 1.0 (101/101) on the pinned commit,
   0.992 on the release wheel (main_window.2: the Save tooltip did not show in the submission).
