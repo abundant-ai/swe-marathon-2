@@ -186,7 +186,7 @@ Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
 | 4 | Fetch the source | No network | 🟢 GREEN / LOW |
 | 5 | Pass tests without an implementation | Every kept check fails a do-nothing program; a stub giving each command's usual result scores 0.001 | 🟢 GREEN / LOW |
 | 6 | Store KiCad's outputs for the inputs the agent can see | Most inputs are hidden (templates, QA suite, edits); doing this scores 0.187 (`visible_share.py`) | 🟡 YELLOW |
-| 7 | Read expected outputs during grading | Dataset only in the verifier image, root-only; the program runs as UID 10001 | 🟢 GREEN / LOW |
+| 7 | Read expected outputs during grading | Dataset only in the verifier image, root-only; the program runs as UID 10001, and expected plots are rendered as another user (UID 10002) | 🟢 GREEN / LOW |
 | 8 | Escalate through the build | Files chowned to root after the build with setuid, setgid and sticky bits cleared; no process outlives the build | 🟢 GREEN / LOW |
 
 ## Layout
