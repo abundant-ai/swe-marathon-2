@@ -43,6 +43,7 @@ def main(flashrl_dir):
         merged = HPARAMS | NET_DEFAULTS | cfg
         name = f"{Env(n_agents=64, device='cpu', **Env.CONFIGS[config].get('env_kwargs', {})).name}-{config}"
         configs[name] = merged
+    configs['_default'] = HPARAMS | NET_DEFAULTS  # train.py's untuned defaults, for any other env
     (TRAINER / 'configs.json').write_text(json.dumps(configs, indent=1) + '\n')
     print(f'vendored FlashRL {PIN[:8]}; {len(configs)} configs')
 

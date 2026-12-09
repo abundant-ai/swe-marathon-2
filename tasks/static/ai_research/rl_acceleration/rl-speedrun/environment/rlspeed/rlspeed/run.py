@@ -64,6 +64,7 @@ def run(trainer, env_dir, run_dir, time_limit=None, quiet=False):
     seen, policies, net_t, ended = set(), [], None, 'time limit'
     while True:
         now = time.monotonic() - t0
+        exited = proc.poll() is not None  # checked before the scan, so a last save is still collected
         if net_t is None and (out / 'net.json').exists():
             try:
                 shutil.copy(out / 'net.json', kept / 'net.json')
@@ -84,7 +85,7 @@ def run(trainer, env_dir, run_dir, time_limit=None, quiet=False):
                              'net_json_before': net_t is not None})
             if not quiet:
                 print(f'{now:9.3f} s  {f}', flush=True)
-        if proc.poll() is not None:
+        if exited:
             ended = f'exit {proc.returncode}'
             break
         if now >= limit:

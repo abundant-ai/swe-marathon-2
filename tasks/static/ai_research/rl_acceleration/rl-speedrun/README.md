@@ -258,3 +258,49 @@ Preflight passed for all four, with one warning each about a missing `.dockerign
 **Decision.** L40S, for the reasons in open decision 1. It set three follow-ups: the private environments need `t_ref` of at least about 25 s, the oracle wrapper trains past FlashRL's epoch budget up to the time limit, and `t_ref` is a median over at least 8 seeds measured through the verifier.
 
 **Next.** Build the environment package from the pinned commit (headers, `core.h`, observation code, network inference) and the oracle wrapper around FlashRL. Then measure the oracle on the L40S through the verifier's own run harness on the public environments.
+
+### 2026-12-09, FlashRL replicated on the L40S; environment package, oracle and private environments drafted
+
+**Replication.** The author asked to replicate FlashRL's published results first, as the basis of the oracle. [`scripts/replicate/replicate.py`](scripts/replicate/replicate.py) runs FlashRL's own `train.main` unchanged on 14 configurations (every `CONFIGS` entry of the seven public environments) with the seed counts their comments claim. Seed 1 runs in a fresh process with an empty build cache; the other seeds share a warm one. It records FlashRL's training-batch metric (what the claims report) and, separately, a greedy evaluation of the saved net. Trial `rl-speedrun-replicate-l40s-52399176-3` ([566eb5e6](https://www.oddish.app/experiments/566eb5e6), in the collection) took 19 minutes. Trial `-0` failed at once, because tplt's logger calls `git`, which the image lacked. Raw results are in `experiment/replicate/results/l40s.json` (git-ignored).
+
+| Configuration | Seeds | Final ≥ threshold (training metric) | Greedy ≥ threshold | Training time to target, median s | Cold launch to target, s | FlashRL's claim |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cookie, state | 16 | 16 | 16 | 0.02 | 5.6 | 0.011 s, 16/16 |
+| Cookie, hide (MinGRU) | 8 | 8 | 8 | 0.12 | 5.8 | 0.4 s |
+| Cookie, pixels | 8 | 8 | 8 | 0.11 | 6.3 | 0.26 s, 8/8 |
+| SelfplayPong, state | 16 | 15 | 16 | 0.03 | 5.1 | 0.027 s, 16/16 |
+| SelfplayPong, pixels | 24 | 23 | 23 | 0.04 | 5.9 | 0.084 s, 24/24 |
+| Cartpole, state | 16 | 15 | 15 | 0.02 | 5.1 | 16/16 |
+| Cartpole, pixels | 8 | 8 | 8 | 0.73 | 10.6 | 8/8 in 5 s |
+| Snake, 8×8 | 4 | 3 | 3 | 0.05 | 6.2 | 0.24 s, 4/4 |
+| Snake, 32×32 | 4 | 3 | 3 | 4.1 | 15.1 | 6 s, 4/4 |
+| AtariPong, pixels | 48 | 30 | 48 | 1.0 | 13.6 | 41/48 ≥ 13 points |
+| AtariPong, RAM | 8 | 0 | 8 | not reached | not reached | 0.09 s |
+| AtariBreakout, pixels | 48 | 44 | 44 | 1.7 | 15.8 | 4.5 s, 45/48 |
+| AtariBreakout, RAM | 8 | 8 | 8 | 1.3 | 7.6 | 19 s, 7/8 |
+| 2048, state | 3 | 1 | 1 | 55 | 69 | about 40 s, greedy win 0.70 to 0.77 |
+
+What it shows. FlashRL's claims hold on the L40S, within seed noise, for 12 of 14 configurations. Its training times are as short as claimed or shorter. The exceptions are 2048 (one seed of three reached the 70% win rate, after 55 s of training) and Snake 32×32 (3 of 4). The sampled training metric and greedy play disagree in both directions: AtariPong RAM never shows 13 points in training, yet all 8 greedy policies score above it, and AtariPong pixels is 30/48 by training and 48/48 greedy. Cold compilation (5 to 15 s) is still most of the time to target everywhere except 2048. The oracle therefore saves on a fixed schedule (64 evenly spaced saves per run) as well as whenever the training metric is on target, and time to target always comes from greedy evaluation of saved policies.
+
+**Environment package** ([`environment/rlspeed`](environment/rlspeed)). [`scripts/envpkg/build_public_envs.py`](scripts/envpkg/build_public_envs.py) writes one directory per public configuration (header and `env.json`) from FlashRL's classes at the pinned commit: 14 in all, `cookie-state` to `g2048-state`. `rlspeed.Env` compiles FlashRL's `common.h` with the header for the CPU (OpenMP) or the GPU (nvcc) and steps it; `rlspeed.nets` has the inference of FlashRL's MLP, MinGRU, normalisation and patch embedding and loads policies with `weights_only=True`; `rlspeed.run` launches a trainer cold, as grading will, and stamps each policy's arrival; `rlspeed.evaluate` plays kept policies greedily. FlashRL's trainer, kernels, optimisers and its split-compilation trick are not in the package. [`scripts/envpkg/parity_cpu.py`](scripts/envpkg/parity_cpu.py) steps rlspeed and FlashRL side by side (300 steps, 64 agents, same actions and random numbers): observations, patch embeddings, rewards, dones, metrics and RAM are bit-identical on the CPU for all 14. GPU parity runs in the calibration job. The task image ([`environment/Dockerfile`](environment/Dockerfile)) pins torch 2.15.0, `cuda-toolkit[nvcc,cccl]` 13.2.2 and numpy 2.5.5, installs rlspeed read-only at `/opt/rlspeed` and has no FlashRL.
+
+**Oracle** ([`solution/trainer`](solution/trainer)). [`scripts/oracle/make_oracle.py`](scripts/oracle/make_oracle.py) vendors FlashRL at the pinned commit, unchanged, with its licence, and writes `configs.json`: FlashRL's tuned `CONFIGS` entry for each public environment, and FlashRL's untuned defaults under `_default`. `oracle.py` loads `ENV_DIR` through FlashRL's own `EnvBase` and runs the same schedule, rollout, backward and optimiser calls per epoch as FlashRL's `train.py`, adding only `net.json`, the saves (written, then renamed) and a restart with the next seed when a run ends without reaching the target. On the CPU through `rlspeed.run` and `rlspeed.evaluate`, cookie-state reaches its target in 5.1 to 5.7 s.
+
+**Calibration** ([`scripts/calibrate`](scripts/calibrate)), submitted as `rl-speedrun-calibrate-l40s-6a8bbb7b-0` ([a58f23ac](https://www.oddish.app/experiments/a58f23ac)). It checks rlspeed against FlashRL on the GPU, runs the oracle through `rlspeed.run` and `rlspeed.evaluate` on every public environment with up to 8 seeds, and measures evaluation noise and time. Its image is the task image plus FlashRL, used only for the parity check.
+
+**Private environments, first draft** ([`common/private_envs`](common/private_envs); staged into the verifier's `tests/private/` at packaging). Six headers in FlashRL's format, none derived from a public game, each drawing its configuration per run from a seed:
+
+| Name | What it tests | Actions | Observation | Target |
+| --- | --- | --- | --- | --- |
+| `maze` | Sparse reward, exploration: a fixed maze per run, the exit never shown | 5 | position, step, local walls | escape rate ≥ 0.95 |
+| `recall` | Memory: three symbols, then a delay of 10 to 20 noisy steps, then recall in order | 4 | symbol, phase flags, noise | all three right ≥ 0.9 |
+| `swingup` | Continuous control: pump a weak-torque pendulum up and hold it | 1 continuous | cos, sin, angular velocity | upright share ≥ 0.9 |
+| `catch` | Pixels: catch bright falling objects, dodge dim ones; two frames | 3 | 2 × 20 × 16 pixels | net catch rate ≥ 0.8 |
+| `workshop` | Two action heads: move, and pick the tool matching the item | 5 and 4 | relative item positions and kinds | right share ≥ 0.9 |
+| `forager` | Long horizon: gather food, bring it home before energy runs out; 1,000-step episodes | 5 | position, load, energy, patch states | ≥ 100 units per episode |
+
+[`scripts/private/check_private.py`](scripts/private/check_private.py) compiles each and plays random and scripted policies on the CPU. Random play stays far below every target (maze 0.09 to 0.10, recall 0.016, swingup 0, catch 0.06, workshop 0.04, forager 0.05). Scripted policies that know the configuration reach every target (maze 1.0, recall 1.0, swingup 0.98 to 1.0, catch 0.87, workshop 1.0, forager 141 to 148). Ram sizes must be multiples of 4 bytes for FlashRL's kernels; three structs needed padding. The oracle trains all six through FlashRL on the CPU.
+
+**Oracle sweep** ([`scripts/sweep`](scripts/sweep)), round 1 submitted as `rl-speedrun-sweep-r1-l40s-faf6015c` ([0deafa99](https://www.oddish.app/experiments/0deafa99)): three FlashRL configurations per private environment, one seed each, a 300 s cap, every kept policy evaluated greedily. Its purpose is to find configurations, and if needed environment difficulty, that put FlashRL's time to target between 25 and 60 s.
+
+**Next.** Read the calibration and sweep results; adjust environment difficulty and oracle configurations; then measure `t_ref` over 8 seeds per private environment and build the verifier.

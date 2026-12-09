@@ -287,5 +287,25 @@
   "n_layers": 4,
   "n_agents": 8192,
   "embed": null
+ },
+ "_default": {
+  "n_epochs": 200,
+  "n_steps": 128,
+  "lr": 0.005,
+  "gamma": 0.99,
+  "lambda_": 0.95,
+  "optim": "anvil2",
+  "cooldown": 0.9,
+  "sched_end": 1.0,
+  "entropy_coef": 0.01,
+  "value_coef": 0.5,
+  "b1": 0.9,
+  "b2": 0.999,
+  "eps": 1e-05,
+  "net": "mlp",
+  "n_hidden": 64,
+  "n_layers": 1,
+  "n_agents": 4096,
+  "embed": null
  }
 }

@@ -42,12 +42,13 @@ def _ptr(t):
 
 @cache
 def nvcc():
+    """nvcc on PATH, else the one pip's cuda-toolkit put next to torch (with its lib dir for cudart)."""
     if path := shutil.which('nvcc'):
         return path
     found = sorted((Path(torch.__file__).parent.parent / 'nvidia').glob('cu*/bin/nvcc'))
     if not found:
         raise RuntimeError('nvcc not found: install the CUDA toolkit matching torch')
-    return str(found[-1])
+    return f'{found[-1]} -L{found[-1].resolve().parent.parent / "lib"}'
 
 
 def build(env_h, macros, device):

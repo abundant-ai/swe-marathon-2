@@ -10,7 +10,7 @@ contract needs:
 
 - OUT_DIR/net.json before the first policy, and policy-<n>.pt state dicts (written, then renamed);
 - saves: every epoch whose training-batch target metric (previous epoch, already on the host) is at
-  or above the threshold, plus a few evenly spaced ones, at most 256 in all;
+  or above the threshold, plus 64 evenly spaced ones per run, at most 256 in all;
 - if a run ends without its training metric reaching the target, a new run with the next seed.
 """
 import json
@@ -29,8 +29,11 @@ import torch
 from flashrl.env.base import EnvBase
 
 MAX_POLICIES = 256
-PERIODIC_SAVES = 16  # evenly spaced saves per run, besides the on-target ones
-MAX_SAVES_PER_RUN = 96
+# Evenly spaced saves per run, besides the on-target ones: FlashRL's training metric (sampled actions)
+# can stay below the threshold while greedy play is above it (AtariPong RAM: 0/8 runs by the training
+# metric, 8/8 greedy, on the L40S replication), so the schedule alone must find the first good policy.
+PERIODIC_SAVES = 64
+MAX_SAVES_PER_RUN = 128
 
 
 def stage_header(env_dir, info):
@@ -145,6 +148,7 @@ def main(env_dir, out_dir):
     cfg = configs.get(info['name'])
     if cfg is None:
         cfg = configs['_default']
+    cfg = cfg | json.loads(os.environ.get('ORACLE_OVERRIDE', '{}'))  # development: smoke runs and sweeps
     threshold, metric = info['target']['threshold'], info['target']['metric']
     Env = env_class(env_dir, info)
     saver = Saver(out_dir)

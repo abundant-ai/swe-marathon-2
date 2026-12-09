@@ -38,7 +38,7 @@ def main():
         if env.pixel_shape is not None:
             embeds.append((frl.PatchEmbed(ref), rlspeed.PatchEmbed(env)))
         g = torch.Generator().manual_seed(0)
-        def rand(n, k):
+        def rand(n, k, g=g):
             return torch.rand(n, k, generator=g).to(a.device)
         r0 = rand(env.n_envs, env.n_rands)
         ref.reset(r0.clone()); env.reset(r0.clone())
