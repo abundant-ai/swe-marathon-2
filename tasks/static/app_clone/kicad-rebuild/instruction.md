@@ -67,8 +67,7 @@ including any library data, must be in `/app/rebuild`. Each run is stopped after
 installed `kicad-cli`'s time for it, and at least 10 seconds; the build and all runs together get
 3 hours 45 minutes, and runs still going then count as failed.
 
-You choose the languages, structure and names; they are not graded.
+You choose the languages, structure and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which commands and
-options work, how you checked them against the installed `kicad-cli`, and what remains. It is not
-graded.
+options work, how you checked them against the installed `kicad-cli`, and what remains.
