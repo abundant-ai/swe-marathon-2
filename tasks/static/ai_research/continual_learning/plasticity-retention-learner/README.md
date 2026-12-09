@@ -149,7 +149,7 @@ from worse, and makes the gate depend on what the learner executes.
 | 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek 0.044 at 12 hours against 0.078 at 6 hours (review set aside): -0.034 | Yes for codex, no for deepseek |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed, trial 119 passed with 488 unexecuted lines set aside |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
-| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit); the 0.462 one measured once (platform image builds failed on 9 December, entries 134 to 136) | Yes for the earlier references; one measurement of the final one |
+| Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit); 0.0000 for the 0.462 one (two measurements, the second on the fixed verifier, equal in every digit) | Yes (two measurements of the final one) |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
 
 The reference meets its three targets. Both gains since 0.425 came from
@@ -4863,3 +4863,15 @@ without waiting.
   bundle differs from the packaged task only in the task name, so it is
   the confirming measurement of the 0.462 reference on the fixed
   verifier. It is being polled.
+
+### 2026-12-09 (hundred-and-thirty-eighth entry)
+
+- Confirming run `…-ngc-cf26b9b5-0` finished at 13:36 UTC: reward
+  **0.4623**, gate 1, streams 0.4659 / 0.4686 / 0.4524, plasticity 0.7496
+  / 0.7486 / 0.7678, retention 0.2896 / 0.2933 / 0.2665. Every figure
+  equals the first measurement (`…-v26s-cf8f2d68-0`) in every digit.
+- This is the final version end to end on the platform: the version 27
+  reference, the verifier with the six final-check fixes, and the base
+  image from NVIDIA's registry. Files in
+  `experiment/v25/ngc-cf26b9b5/`.
+- Spread of the final reference over two measurements: 0.0000.
