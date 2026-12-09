@@ -1787,9 +1787,18 @@ Executed:
 
 Not done, and why:
 
-- `harbor check` and the task-rating follow-up: no model credentials in this
-  environment. `task.toml` has no `[metadata.task_rating]` block, and none is
-  invented.
+- `harbor check` and the task-rating follow-up. Tried three times on
+  2026-12-09 with `resources/task-implementation.toml`. The check starts a
+  `python:3.13-slim` container, installs Node and Claude Code in it, and runs
+  a model review there. The first attempt found no Docker daemon (started by
+  hand afterwards), the second was rate-limited by Docker Hub (the image was
+  then pulled from `mirror.gcr.io`), and the third failed at `apt-get update`
+  because containers in the authoring environment have no route to the
+  network: the outbound proxy listens on the host's loopback address. The
+  review would also need a model API key inside the container, and the
+  environment has none. No rubric finding was produced, so `task.toml` has no
+  `[metadata.task_rating]` block, and none is invented. It has to be run from
+  a machine with Docker networking and a key.
 
 Final package, graded 2026-12-09 after the image fix. Two no-submission
 trials (116, 118) scored 0.0. Two oracle gradings (117, 119) both gave raw
