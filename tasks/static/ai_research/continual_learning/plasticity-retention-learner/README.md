@@ -4845,3 +4845,21 @@ without waiting.
   (`modal image logs im-5WY1fEBqPCfUPmgOH9ezCd`), then submit the bundle
   once with `experiment/oddish/oracle-only.yaml` to confirm 0.462 on the
   fixed verifier.
+
+### 2026-12-09 (hundred-and-thirty-seventh entry)
+
+- Cause of the failed builds found. `oddish pull <trial>` returns the
+  platform's captured build output at the top of `logs.txt`: step 0,
+  `FROM nvidia/cuda:12.8.1-base-ubuntu24.04`, is refused by Docker Hub
+  with `toomanyrequests: You have reached your pull rate limit`. Every
+  fresh build of either image hit it; runs before today used cached
+  images. Entries 134 to 136 looked at every later step and not at this
+  one.
+- Fix: both Dockerfiles now take the same image from NVIDIA's own
+  registry, `nvcr.io/nvidia/cuda:12.8.1-base-ubuntu24.04`. Nothing else
+  changes. `scripts/prepare.py` and `scripts/package.py` pass.
+- Probe `…-ngc-cf26b9b5-0`, submitted 10:38 UTC with exactly this change:
+  both images built and the run reached verification by 10:43 UTC. Its
+  bundle differs from the packaged task only in the task name, so it is
+  the confirming measurement of the 0.462 reference on the fixed
+  verifier. It is being polled.

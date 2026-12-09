@@ -1,5 +1,5 @@
 # Same base and packages as the development image, so learners behave the same.
-FROM nvidia/cuda:12.8.1-base-ubuntu24.04
+FROM nvcr.io/nvidia/cuda:12.8.1-base-ubuntu24.04
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
 RUN find /etc/apt -type f \( -name '*.sources' -o -name '*.list' \) \
     -exec sed -i -e 's|http://archive.ubuntu.com/|https://archive.ubuntu.com/|g' \
