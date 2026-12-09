@@ -7,7 +7,14 @@ png/jpeg, Mmg 5.8, Eigen, BLAS/LAPACK). Everything in Gmsh's own source tree, in
 bundled `contrib/` code (Netgen, METIS, HXT, Bamg, Blossom, ALGLIB, Voro++, ANN, ...), has to be
 rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
-Status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
+Status (2026-12-09): v27 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
+folder: the CUA stage on the repository's shared runtime (`cua-v0.1.1`) and the grader fixes from
+the v24 and v25 audits. Do-nothing: 0 (trial 153). Oracle: trial 151, in grading when this was
+written; the oracles of v24, v25 and v26 scored raw 0.998, 0.991 and 0.995 (reward 0.977, 0.908,
+0.955), each losing one CUA criterion of 24 to a slip of the explorer. Opus 5.5 (claude-code,
+6.5 h, on v23): raw 0.177, reward 0. Details are in the dev log's last four entries.
+
+Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
 fixes): oracle 0.999 (deterministic 0.9990, CUA 1.0), do-nothing 0.0. v8 (15 GUI criteria): do-nothing 0.0, oracle lost to a sandbox disconnect. v9: oracle 0.977 (deterministic 1.0000; CUA agent slips). v10 (CUA procedure fixes): oracle **1.0**, do-nothing 0.0. v11 (log gate): oracle 1.0. v12 (network namespace, fd-safe grader): oracle 1.0, do-nothing 0.0. v13 (fail-closed network, build-environment wording): oracle 1.0 (rerun; first run 0.994, logs lost), do-nothing 0.0. v14 (CUA on per-trial realistic models, 18 criteria): do-nothing 0.0; oracle cancelled after an API disconnect killed its CUA stage. v15 (per-session retry, stop-all): oracle 0.975 (deterministic 1.0, CUA 0.877: agent slips), do-nothing 0.0. v16 (CUA procedure fixes, 11 sessions): running. v17 (second wave: 24 criteria, 16 sessions): running. `harbor check`
 run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (claude-code,
@@ -1089,7 +1096,7 @@ and the instruction as they were before it.
 | v25 (port + the QA fixes above) | trial 139: raw 0.991, reward 0.908 (deterministic 0.9998; CUA 23 PASS, 1 FAIL) | trial 143: 0 | `algo__3d_o3_boolean`, `post_line_plot` |
 | v26 (v25 + the drag helper, `post_line_plot`, whole numbers by value, the `qqs_with_field` exclusion) | trial 147: raw 0.995, reward 0.955 (deterministic 1.0000; CUA 23 PASS, 1 PARTIAL; 99 min of sessions, no rerun) | trial 149: 0 | `post_plugins` |
 
-Each loss was the grader's, and each is fixed for v26:
+Each loss was the grader's, and each is fixed (the last one for v27):
 
 - `view_navigation` (v24): the explorer's fast drags lost part of their movement, and not the same
   part in the two programs (the reference did not act on the first drag, the submission panned 108
@@ -1107,6 +1114,10 @@ Each loss was the grader's, and each is fixed for v26:
   0.9997; trials 0 and 6: 1.0000): the quasi-structured quad mesher with a size field gave a
   different mesh on the third run of the same gold after gold A and B had agreed. Its `out.msh` is
   on the exclusion list (`make_excluded.py` keeps it there).
+- `post_plugins` (v26): wheel scrolling meant for the plugin list reached the submission's
+  graphics area and zoomed its drawing; the explorer noted it and saved the shots anyway. The
+  context now says that the wheel zooms a drawing, where to scroll, and to start again when one
+  drawing changed and the other did not.
 
 v25's audit returned 12 findings (4 must-fix), most of them new readings of the same areas. Those
 that change what a submission can score are fixed; the others are recorded here and not changed.
@@ -1128,10 +1139,6 @@ that change what a submission can score are fixed; the others are recorded here 
 
 Each upload is audited afresh and returns a different list, so this is where the audit-driven
 changes stop: later findings of the same kind (no score to gain) are recorded, not acted on.
-- `post_plugins` (v26): wheel scrolling meant for the plugin list reached the submission's
-  graphics area and zoomed its drawing; the explorer noted it and saved the shots anyway. The
-  context now says that the wheel zooms a drawing, where to scroll, and to start again when one
-  drawing changed and the other did not.
 
 Four runs with the reference as the submission (the reference control and the v24, v25 and v26
 oracles) each lost exactly one criterion out of 24 to a slip of the explorer, a different one
@@ -1141,3 +1148,30 @@ same (v23 oracle: 23 of 24). Under the ramp one lost criterion costs 0.045 to 0.
 `cua-verify --samples 3` would settle each criterion by majority over repeated sessions (about
 one run in eight would then lose a criterion, by the same estimate) for about twice the stage's
 time and cost; it is not turned on.
+
+### 2026-12-09: v27 (the version in this folder)
+
+v27 is v26 with the wheel rule in the CUA context. Nothing else changed.
+
+| Version | Oracle | Do-nothing |
+|---|---|---|
+| v27 | trial 151: in grading when this was written | trial 153: 0 |
+
+v27's audit (trial 152): 3 must-fix and 9 should-fix findings. The three must-fix ones repeat
+findings already answered for v24 and v25, and none of the twelve gives a submission score it has
+not earned, so nothing was changed, as decided after v25.
+
+| v27 finding | Tier | Disposition |
+|---|---|---|
+| A launcher that starts an executable not named `gmsh` prints a path the mask does not cover | must | not changed (see v25): Gmsh prints the path it was started by, `/app/rebuild/bin/gmsh` |
+| A whole number against a real of another value within the tolerance passes (`1` against `1.0000001`) | must | not changed: Gmsh prints coordinates with `%.16g`, so a whole number next to a nearby real is what round-off looks like. Telling a tag from a coordinate needs a parser for each format, and writing a tag as a fraction gains nothing |
+| The GUI driver and its plan belong to the submission's user, and its cases share the case displays | must | not changed (see v24 and v25) |
+| The instruction gives the per-run time limit but not the 5.5 h limit of the whole stage or the size limits on a case's outputs | should | not changed: a submission at the per-run limit on every case needs about 4 h, and reaching the stage limit is a grader error, not a score. The size limits only stop runaway output |
+| The API digest reduces a vector of more than 12 items to its counts and sums, so a wrong order passes | should | not changed: a known limit of those cases |
+| `cli__convert` ends with `ls`, so Gmsh's exit status is not compared there | should | not changed (see v24) |
+| Every output of `f_mesh__adapt_levelset_3d_mmg` is excluded, so the case is not scored | should | not changed: its outputs do not reproduce in the gold |
+| Upstream's `select_elements.py` exits before `selectElements` under `-nopopup` | should | not changed: the example is run as shipped |
+| The submission's launcher in the CUA stage only checks that the nested display's socket exists | should | not changed: the nested display has not died in any run. If it did, the later sessions would show no submission window |
+| Exported symbols are not checked against `gmshc.h` | should | not changed (see v24) |
+| A comparator tool that times out counts as a mismatch | should | not changed (see v24) |
+| `task.toml` names the rating's check report | should | not changed (see v24) |
