@@ -42,6 +42,8 @@ def public_instances() -> list[Instance]:
         sparse_random(1000, 4, feature="tile", seed=5, horizon=1000),
         with_exogenous(key_door(100, 3, 0.2, 0.99, 0.3, "aliased", seed=6), num_states=32, seed=7),
         with_exogenous(umbrella(80, 2, 1.0, 0.99, 0.3, "tile", seed=8), num_states=24, active=3, seed=9),
+        with_sensor_noise(sparse_random(400, 4, feature="random", random_dim=32, policy_classes=4, seed=10,
+                                        horizon=500), 0.3),
         baird(6, 0.99),
         two_state(0.99),
         kolter(0.99),

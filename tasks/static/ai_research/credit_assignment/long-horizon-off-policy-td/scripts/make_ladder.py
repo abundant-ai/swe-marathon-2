@@ -148,6 +148,8 @@ def full_ladder(rng: np.random.Generator) -> list[Case]:
     cases = [c for c in cases if c.id not in RETIRED]
     cases += version17_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
     cases = [c for c in cases if c.id not in RETIRED_V17]
+    cases += version20_cases(np.random.default_rng(int(rng.integers(0, 2**31 - 1))))
+    cases = [c for c in cases if c.id not in RETIRED_V20]
     return cases
 
 
@@ -164,6 +166,48 @@ RETIRED_V17 = frozenset({"accuracy-t1-01-discount_chain-tile", "accuracy-t1-02-s
                          "accuracy-t2-a1-key_door-aliased", "accuracy-t2-p0-key_door-aliased",
                          "accuracy-t2-p4-discount_chain-aliased", "accuracy-t3-04-sparse_random-random",
                          "accuracy-t3-p5-discount_chain-aliased"})
+# Version 20 retires the accuracy cases on which both the version 19 oracle (Oddish trial 149) and GPT-6.2 Sol
+# (trial 151) earned at least 0.95 of the credit.
+RETIRED_V20 = frozenset({"accuracy-t2-05-sparse_random-tile", "accuracy-t2-p6-sparse_random-aliased",
+                         "accuracy-t3-p7-sparse_random-aliased", "accuracy-t2-x04-key_door-tile"})
+SENSOR_NOISE = (0.1, 0.6)  # published range of the sensor noise level
+POLICY_CLASSES = (2, 8)  # published range of shared target rows on noisy sparse random instances
+
+
+def version20_cases(rng: np.random.Generator) -> list[Case]:
+    """Added in version 20: observations that never repeat exactly.
+
+    Eight accuracy cases with random-projection features seen through a noisy sensor
+    (``credit_lab.envs.with_sensor_noise``): each step adds fresh Gaussian noise of total standard
+    deviation 0.15 to 0.6 to the state's unit-length embedding. A learner that keys a model on exact
+    feature rows sees every step as a new state; plain linear methods fit noisy regressors and are
+    biased toward zero. Six are sparse random MDPs whose target policy draws from 2 to 6 shared rows, so
+    the policy does not name the state either; two are long corridors.
+    """
+    seeds2 = lambda: (_seed(rng), _seed(rng))  # noqa: E731
+    plan = [(1, "sparse_random"), (1, "sparse_random"), (2, "sparse_random"), (2, "sparse_random"),
+            (2, "sparse_random"), (3, "sparse_random"), (2, "key_door"), (3, "umbrella")]
+    out = []
+    for j, (tier, family) in enumerate(plan):
+        while True:
+            params = evaluation_params(rng, family, tier, "random")
+            params["random_dim"] = int(rng.choice([32, 64]))
+            if family == "sparse_random":
+                params["num_states"] = int(min(params["num_states"], NOISY_STATES_CAP))
+                params["num_actions"] = int(rng.integers(3, 6))
+                params["horizon"] = 500
+                params["policy_classes"] = int(rng.integers(2, 7))
+            params["sensor_noise"] = round(float(rng.uniform(0.15, 0.6)), 3)
+            case = Case(f"accuracy-t{tier}-n{j:02d}-{family}-random", "accuracy", family, params, "evaluation",
+                        TIERS[tier]["budget"], seeds2(), tier)
+            build(case)
+            if not outside_published(case):
+                break
+        out.append(case)
+    return out
+
+
+NOISY_STATES_CAP = 1200  # keeps the clustering affordable for the oracle within the CPU limits
 EXOGENOUS_STATES_CAP = 120_000  # product states of one case, to keep exact evaluation affordable
 
 
@@ -335,6 +379,12 @@ def outside_published(case: Case) -> list[str]:
         if not (8 <= exogenous["num_states"] <= 64 and 1 <= exogenous.get("active", 2) <= 4
                 and 0.5 <= exogenous.get("stay", 0.9) <= 0.95 and case.params.get("feature") != "random"):
             problems.append(f"{case.id}: exogenous chain outside the published ranges")
+    sigma = case.params.get("sensor_noise")
+    if sigma is not None and not (SENSOR_NOISE[0] <= sigma <= SENSOR_NOISE[1] and case.params.get("feature") == "random"):
+        problems.append(f"{case.id}: sensor noise outside the published range or on non-random features")
+    classes = case.params.get("policy_classes")
+    if classes is not None and not POLICY_CLASSES[0] <= classes <= POLICY_CLASSES[1]:
+        problems.append(f"{case.id}: policy_classes={classes} outside {POLICY_CLASSES[0]}-{POLICY_CLASSES[1]}")
     gamma, epsilon = case.params.get("gamma", 0.99), case.params.get("epsilon", 0.3)
     if not 0.95 <= gamma <= 0.999:
         problems.append(f"{case.id}: gamma={gamma} outside 0.95-0.999")

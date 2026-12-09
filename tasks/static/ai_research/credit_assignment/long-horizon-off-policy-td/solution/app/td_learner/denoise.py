@@ -4,8 +4,10 @@ When a state's features reach the learner through a noisy sensor, the same state
 same row twice, so rows cannot serve as model states. ``Denoiser`` groups rows whose exact parts
 agree (feature indices and, in evaluation, the policy rows). Within a group it assigns each row to
 the nearest cluster mean when the row lies inside that cluster's radius, and opens a new cluster
-otherwise. A cluster's first row (its leader) gives it a stable key; its running mean is the
-denoised feature row that the readout regresses on.
+otherwise; later rows of the same call are tested against the new clusters' running means, and new
+clusters whose means are closer than the noise allows are merged before their ids are handed out.
+A cluster's first row (its leader) gives it a stable key; its running mean is the denoised feature
+row that the readout regresses on.
 
 The noise model behind the radius: an observation is x = m + e, with m the state's mean row and e
 zero-mean noise with E‖e‖² = s² whose squared norm behaves like s²·χ²_ν/ν. Then the squared distance
@@ -33,8 +35,9 @@ CALIBRATION_ROWS = 256
 CALIBRATION_SAMPLE = 4096
 # Noise is assumed absent when at least this fraction of the calibration rows repeats exactly.
 REPEAT_FRACTION = 0.5
-# Standard deviations of the same-state distance law inside a cluster's radius.
-Z = 3.0
+# Standard deviations of the same-state distance law inside a cluster's radius. Every row is tested, so
+# a small Z splits states: at Z = 3 about one row in 300 falls outside and opens a cluster of its own.
+Z = 4.5
 # Calibration rounds: initial radius from nearest-neighbour distances, then re-estimates.
 ROUNDS = 3
 # Rows compared at once against a group's cluster means.
@@ -85,29 +88,79 @@ class Clusters:
                     ok = dist[np.arange(len(part)), best] <= limit[best]
                     local[start:start + CHUNK] = np.where(ok, best, -1)
             # rows outside every existing cluster open clusters one at a time, in order; a later such
-            # row joins a new cluster if it lies within the radius of a one-row cluster of its leader
-            fresh: list[int] = []
-            alone = float(radius2(np.ones(1))[0])
+            # row joins the nearest new cluster whose running mean lies within that cluster's radius
+            fresh: list[int] = []  # local indices of the clusters opened here
+            fresh_sums: list[np.ndarray] = []
+            fresh_counts: list[int] = []
             for j in np.flatnonzero(local < 0).tolist():
                 if fresh:
-                    lead = np.stack([self.leaders[self.group_clusters[g][f]] for f in fresh])
-                    d = ((lead - x[j]) ** 2).sum(axis=1)
-                    f = int(d.argmin())
-                    if d[f] <= alone:
+                    n = np.asarray(fresh_counts, dtype=np.float64)
+                    d = ((np.stack(fresh_sums) / n[:, None] - x[j]) ** 2).sum(axis=1)
+                    inside = d <= radius2(n)
+                    if inside.any():
+                        f = int(np.where(inside, d, np.inf).argmin())
                         local[j] = fresh[f]
+                        fresh_sums[f] = fresh_sums[f] + x[j]
+                        fresh_counts[f] += 1
                         continue
                 self.counts.append(0)
                 self.sums.append(np.zeros(self.width))
                 self.leaders.append(x[j].copy())
                 local[j] = len(self.group_clusters[g])
                 fresh.append(int(local[j]))
+                fresh_sums.append(x[j].copy())
+                fresh_counts.append(1)
                 self.group_clusters[g].append(len(self.counts) - 1)
+            if len(fresh) > 1:
+                local = self._merge_fresh(local, fresh, fresh_sums, fresh_counts, radius2)
             ids = np.asarray(self.group_clusters[g], dtype=np.int64)[local]
+            if len(fresh) > 1:  # drop the clusters merged away
+                used = set(local.tolist())
+                dead = {self.group_clusters[g][f] for f in fresh if f not in used}
+                self.group_clusters[g] = [c for c in self.group_clusters[g] if c not in dead]
             for c, row in zip(ids.tolist(), x):
                 self.sums[c] += row
                 self.counts[c] += 1
             out[members] = ids
         return out
+
+
+    @staticmethod
+    def _merge_fresh(local, fresh, sums, counts, radius2):
+        """Merge clusters opened in one call whose means are closer than their noise allows.
+
+        Two clusters of n₁ and n₂ rows of one state have means about s²(1/n₁ + 1/n₂)·χ²_ν/ν apart.
+        ``radius2(n) - radius2(∞)`` is s²/n times the same factor, so the merge test is
+        d² ≤ (radius2(n₁) − radius2(∞)) + (radius2(n₂) − radius2(∞)). The ids are not handed out yet,
+        so a merged cluster simply disappears from its group; its slots stay empty.
+        """
+        base = float(radius2(np.array([np.inf]))[0])
+        alive = list(range(len(fresh)))
+        sums = [s.copy() for s in sums]
+        counts = list(counts)
+        target = {f: f for f in fresh}
+        while len(alive) > 1:
+            n = np.asarray([counts[a] for a in alive], dtype=np.float64)
+            m = np.stack([sums[a] for a in alive]) / n[:, None]
+            sq = (m * m).sum(axis=1)
+            d = sq[:, None] + sq[None, :] - 2.0 * (m @ m.T)
+            extra = radius2(n) - base
+            ratio = d / (extra[:, None] + extra[None, :])
+            np.fill_diagonal(ratio, np.inf)
+            i, j = np.unravel_index(int(ratio.argmin()), ratio.shape)
+            if ratio[i, j] > 1.0:
+                break
+            a, b = sorted((alive[i], alive[j]))
+            sums[a] = sums[a] + sums[b]
+            counts[a] += counts[b]
+            target[fresh[b]] = fresh[a]
+            alive.remove(b)
+        for f in fresh:  # follow merge chains
+            t = target[f]
+            while target[t] != t:
+                t = target[t]
+            target[f] = t
+        return np.array([target.get(int(v), int(v)) for v in local], dtype=np.int64)
 
 
 def noise_law(clusters: Clusters, rows: np.ndarray, ids: np.ndarray) -> tuple[float, float] | None:

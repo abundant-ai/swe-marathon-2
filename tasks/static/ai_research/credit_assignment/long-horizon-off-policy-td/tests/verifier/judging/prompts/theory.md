@@ -25,8 +25,10 @@ analyzed algorithm is the one in the supplied code.
    Tree-backup, GQ, emphatic TD, LSTD), such as an effective-horizon bound, a
    variance bound, or a convergence rate that is compared with theirs.
    If the learner uses more than the current step's features (such as an
-   episode's history) or sets some features aside (such as features it
-   attributes to an exogenous process), the result must say what the learner
+   episode's history), sets some features aside (such as features it
+   attributes to an exogenous process), or groups noisy observations it takes
+   for one state or estimates noise-free features from them, the result must
+   say what the learner
    recovers or identifies, under which conditions it does so correctly, and
    how a mistake there enters the bounds. A proof that silently assumes this
    step is exact is a gap.

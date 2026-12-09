@@ -62,14 +62,15 @@ def censored() -> Instance:
 def cases() -> list[Case]:
     public = envs.public_instances()
     keys = ["key_tab", "key_tile", "key_alias", "umb_tab", "umb_rand", "chain_tab",
-            "chain_tile", "sparse_tab", "sparse_tile", "key_alias_exo", "umb_tile_exo", "baird",
-            "two_state", "kolter", "rnd0"]
+            "chain_tile", "sparse_tab", "sparse_tile", "key_alias_exo", "umb_tile_exo", "sparse_rand_noise",
+            "baird", "two_state", "kolter", "rnd0"]
     budgets = [200_000, 64_000, 64_000, 200_000, 64_000, 200_000, 64_000, 200_000,
-               64_000, 64_000, 64_000, 60_000, 60_000, 60_000, 60_000]
+               64_000, 64_000, 64_000, 64_000, 60_000, 60_000, 60_000, 60_000]
     result = [Case(key, instance, budget, random_counterexample=key == "rnd0")
               for key, instance, budget in zip(keys, public, budgets, strict=True)]
     # keys follow public_instances() by position: check the pairing by family and features
     expected = {"key_alias_exo": ("key_door", "exogenous"), "umb_tile_exo": ("umbrella", "exogenous"),
+                "sparse_rand_noise": ("sparse_random", "noise"),
                 "baird": ("counterexample", "baird"), "two_state": ("counterexample", "two_state"),
                 "kolter": ("counterexample", "kolter"), "rnd0": ("counterexample", "random")}
     for case in result:
@@ -102,6 +103,12 @@ def cases() -> list[Case]:
         Case("hidden_mix", hidden_mixture(), 60_000),
         Case("censored", censored(), 60_000),
     ]
+    # sensor noise: the same sparse random instance without noise and at three noise levels
+    quiet = envs.sparse_random(600, 4, gamma=0.99, epsilon=0.4, feature="random", random_dim=32, policy_classes=4,
+                               seed=48, horizon=500)
+    result.append(Case("sparse_rand_quiet", quiet, 64_000))
+    for sigma in (0.1, 0.3, 0.6):
+        result.append(Case(f"sparse_rand_noise{round(sigma * 10)}", envs.with_sensor_noise(quiet, sigma), 64_000))
     # the size of an exogenous process, around the public key_door aliased instance with a chain
     key_alias = next(case.instance for case in result if case.key == "key_alias")
     for states in (8, 64):

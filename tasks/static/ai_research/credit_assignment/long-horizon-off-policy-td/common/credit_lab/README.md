@@ -56,13 +56,15 @@ The counterexample family builds its own dense features.
 | `key_door(length, n_distractors, noise, gamma, epsilon, feature, seed, ...)` | A key is taken at a cost at the start and pays off at a door after a corridor. Distractor actions behave like moving forward, but the target policy rarely uses them. |
 | `umbrella(length, n_distractors, noise, gamma, epsilon, feature, seed, ...)` | The first action decides the final ±1 reward; every reward in between is noise. |
 | `discount_chain(n_chains, max_delay, noise, gamma, epsilon, feature, seed, ...)` | Chains with different delays and rewards; which one is best depends on γ. |
-| `sparse_random(num_states, num_actions, ..., horizon)` | A random MDP on a ring with local transitions and sparse rewards. It has no terminal states; episodes are truncated. |
+| `sparse_random(num_states, num_actions, ..., horizon, policy_classes)` | A random MDP on a ring with local transitions and sparse rewards. It has no terminal states; episodes are truncated. |
 | `baird(spokes, gamma, scale, horizon, reward)` | Baird's star as action values. |
 | `two_state(gamma, leave, behavior_target, horizon, reward)` | The Tsitsiklis–Van Roy "θ → 2θ" example as action values. |
 | `kolter(gamma, ratio, start_weight, horizon)` | Two nearly aliased states whose off-policy TD fixed point depends on the data weighting. |
 | `random_counterexample(seed, gamma)` | A small random instance on which off-policy semi-gradient TD(0) diverges. |
 
 `with_exogenous(instance, num_states, active, stay, fanout, pool, seed)` extends any instance with an exogenous process: the product of the instance with an independent sticky Markov chain that ignores the actions and never affects rewards or policies, started at its stationary distribution. Each chain state switches on `active` features of its own in every action's row, with the instance's most common feature magnitude as their value, and one random permutation mixes all feature indices. Each row lists its entries in order of index, unused slots last. State `(s, e)` has index `s * num_states + e`, so Q^π of the product depends on `s` only.
+
+`with_sensor_noise(instance, sigma)` makes an instance with random-projection features report its states through a noisy sensor. `sample_episodes` draws, at every time step, one vector ξ ~ N(0, σ²/k I_k) for the k slots of the state's unit-length embedding and adds it to every action's row, so the same state never shows the same features twice; terminal rows stay zero. The MDP, the policies and the feature map do not change, and everything in `credit_lab.exact` uses the noise-free features. On sparse random instances, `policy_classes=m` gives the target policy only m distinct rows, shared among the states.
 
 Each builder's docstring describes its layout, the target policy, and the exploration policy. In evaluation mode the behavior policy is `(1 - epsilon) * target + epsilon * explore`. In control mode it is the same mixture with the learner's greedy policy in place of the target. `envs.semi_gradient_unstable(instance)` tells you whether expected off-policy semi-gradient TD(0) diverges on an instance.
 
