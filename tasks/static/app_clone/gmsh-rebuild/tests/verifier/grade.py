@@ -81,7 +81,25 @@ def start_displays(n: int) -> list[subprocess.Popen]:
         Path(f"/tmp/.X{d}-lock").unlink(missing_ok=True)
         procs.append(subprocess.Popen(["Xvfb", f":{d}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-ac"],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    time.sleep(3)
+    # a display is handed to cases only once its server answers; one that does not come up is the
+    # grader's failure, never a case's
+    deadline = time.monotonic() + 60
+    try:
+        for i, p in enumerate(procs):
+            d = DISPLAYS + i
+            while True:
+                if p.poll() is not None:
+                    raise GradingError(f"Xvfb :{d} exited with {p.returncode}")
+                if Path(f"/tmp/.X11-unix/X{d}").exists() and subprocess.run(
+                        ["xdpyinfo", "-display", f":{d}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=20, check=False).returncode == 0:
+                    break
+                if time.monotonic() > deadline:
+                    raise GradingError(f"Xvfb :{d} did not answer within 60 s")
+                time.sleep(0.25)
+    except (GradingError, subprocess.TimeoutExpired) as e:
+        stop_displays(procs)
+        raise GradingError(str(e)) from e
     return procs
 
 
@@ -255,6 +273,12 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             same_file(name, fa[name], fs[name]) or same_file(name, fb[name], fs[name]))
         if not ok:
             failed.append(name)
+    # "The same files": a file only the submission wrote is a difference too. Each counts as one
+    # failed component against the case's fixed number of components (those of the gold). Only
+    # where both gold runs wrote the same set of files, so the set itself is stable.
+    extra = []
+    if set(fa) == set(fb) and not (s / "TRUNCATED").exists():
+        extra = [f"extra:{name}" for name in sorted(set(fs) - set(fa) - skip)]
     files = [n for n in fa if n != "<log>"]
     if not comps or (files and comps == ["<log>"]):
         # nothing left to compare, or only the terminal output of a case made to check files or
@@ -262,12 +286,13 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
         return res | {"status": "no-output", "unstable": unstable}
     graded_files = [n for n in comps if n != "<log>"]
     no_file = bool(graded_files) and all(n in failed for n in graded_files)
+    failed += extra
     if rs != ra:
         failed = ["rc", *failed]
     # The exit code and the files are gates: a case made to write files earns nothing from its
     # terminal output alone (a silent program that writes nothing matches an empty log).
     return res | {"status": "graded", "components": len(comps), "unstable": unstable, "failed": failed,
-                  "score": 0.0 if rs != ra or no_file else 1 - len(failed) / len(comps)}
+                  "score": 0.0 if rs != ra or no_file else max(0.0, 1 - len(failed) / len(comps))}
 
 
 def write_diffs(results: list[dict], out: Path, dst: Path, per_family: int = 4, lines: int = 30) -> None:
@@ -284,6 +309,8 @@ def write_diffs(results: list[dict], out: Path, dst: Path, per_family: int = 4, 
                 fo.write(f"=== {r['case']} :: {name} (rc gold {r['rc'][0]}, submission {r['rc'][2]})\n")
                 if name == "rc":
                     continue
+                if name.startswith("extra:"):
+                    fo.write("(written only by the submission)\n"); continue
                 pa = out / "goldA" / r["case"] / ("log" if name == "<log>" else f"files/{name}")
                 ps = out / "cand" / r["case"] / ("log" if name == "<log>" else f"files/{name}")
                 if not ps.is_file():

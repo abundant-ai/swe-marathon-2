@@ -44,7 +44,10 @@ MASKS = [
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
-    (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),  # paths of the program under test
+    # paths of the program under test; the submission may keep its executable anywhere in its tree
+    # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own
+    (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
+    (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga", ".yuv"}
 TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".opt", ".vtk", ".stl", ".unv",
@@ -52,6 +55,7 @@ TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".op
             ".svg", ".tex", ".stp", ".step", ".igs", ".iges", ".log", ".json", ".py", ".m", ".su2", ".key",
             ".neu", ".diff", ".ir3", ".brep", ".xao", ".rad", ".celum", ".tochnog", ".ply", ".off"}
 NUM = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+WHOLE = re.compile(rb"[-+]?\d+")
 REL_TOL, ABS_TOL = 1e-6, 1e-12
 PIXEL_SHARE, FUZZ = 0.001, "2%"
 NUMERIC_MAX = 64 * 2**20       # larger text files must match after masking (no number-by-number pass)
@@ -250,12 +254,16 @@ def is_text(name: str, data: bytes) -> bool:
 
 
 def numbers_close(a: bytes, b: bytes) -> bool:
-    """Same text once numbers are taken out, and every pair of numbers within tolerance."""
+    """Same text once numbers are taken out, and every pair of numbers within tolerance. Two
+    whole numbers (tags, counts, indices) must be equal: the tolerance is for reals, and at
+    1e-6 relative it would take node 1000001 for node 1000000."""
     if NUM.split(a) != NUM.split(b):
         return False
     for x, y in zip(NUM.findall(a), NUM.findall(b)):
         if x == y:
             continue
+        if WHOLE.fullmatch(x) and WHOLE.fullmatch(y):
+            return False
         try:
             fx, fy = float(x), float(y)
         except ValueError:

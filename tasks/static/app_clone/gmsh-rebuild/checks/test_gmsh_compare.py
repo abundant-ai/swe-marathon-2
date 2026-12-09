@@ -26,6 +26,22 @@ def test_text_numbers(tmp_path):
     assert not same(tmp_path, "o.msh", b"1 1e999 0.25\n", b"1 -1e999 0.25\n")
 
 
+def test_whole_numbers_are_exact(tmp_path):
+    """Tags, counts and indices get no tolerance: at 1e-6 relative, node 1000001 would pass for 1000000."""
+    assert not same(tmp_path, "o.msh", b"1000000 0.5 0.25\n", b"1000001 0.5 0.25\n")
+    assert not same(tmp_path, "<log>", b"Info : 4000000 nodes 8000000 elements\n", b"Info : 4000001 nodes 8000000 elements\n")
+    assert same(tmp_path, "o.msh", b"1000000 2500000.5\n", b"1000000 2500000.6\n")          # a real: within 1e-6
+    assert same(tmp_path, "o.msh", b"7 3\n", b"7 2.9999999999999996\n")                    # a real printed as 3
+
+
+def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
+    gold = b"Info : Running '/opt/gold/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/libexec/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh t2.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold, b"Info : Running '/usr/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+
+
 def msh2(tags, coords, elements=b"\x01\x00\x00\x00"):
     nodes = b"".join(struct.pack("<i3d", t, *c) for t, c in zip(tags, coords))
     return (b"$MeshFormat\n2.2 1 8\n" + struct.pack("<i", 1) + b"\n$EndMeshFormat\n$Nodes\n"

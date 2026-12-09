@@ -1054,3 +1054,29 @@ any rerun, so the stage's limit goes from 2.5 to 3.5 h (`CUA_TIMEOUT`) and the v
 12 h (`task.toml`): 2 + 5.5 + 3.5 h of stage limits inside it.
 
 Not yet done on this runtime: a submission that shows text addressed to the grader.
+
+### 2026-12-09: v24 QA (new 134-check audit) and the fixes for v25
+
+v24 (the port above) is the first version audited with Oddish's 134-check pre-trial list: 9
+must-fix and 6 should-fix findings, one about the port, the others about the deterministic grader
+and the instruction as they were before it.
+
+| Finding | Tier | Disposition |
+|---|---|---|
+| The CUA desktop's log was appended at a fixed name in `/tmp`, which the submission's user can write | must | fixed in the port: the desktop's logs are in the root-only `ux/desktop/`, and entries the submission's user left at the top of `/tmp` are removed before the desktop starts |
+| A submission whose executable is outside `bin/` and prints its resolved path loses the startup line of `-log` | must | fixed: any `/app/rebuild/.../gmsh` is masked like `/opt/gold/bin/gmsh` |
+| The 1 GiB per-file limit of the built-tree screen is not in the instruction | must | fixed: the instruction states it |
+| The build gate accepted a build with only one of `bin/gmsh` and `lib/libgmsh.so.4.15` | must | fixed: both are required. Exported symbols are still not checked against `gmshc.h` at the gate: a missing function fails the API cases that call it, which is the graded behaviour |
+| Files only the submission wrote were ignored | must | fixed: each is one failed component against the case's fixed number of components (only where gold A and B wrote the same set of files) |
+| The numeric tolerance also applied to whole numbers (node 1000001 passed for 1000000) | must | fixed for two whole numbers (tags, counts, indices): they must be equal. A whole number against a real keeps the tolerance (`3` against `2.9999999999999996` is last-digit drift), so `2` against `2.0` still passes, and a version string is still read as numbers |
+| GUI cases got their Xvfb display after a fixed 3 s sleep | must | fixed: each display must answer `xdpyinfo` within 60 s, or the grader stops with an error |
+| The instruction said "the grader supplies", "the work does not count", "is assessed" | must | fixed: reworded without them |
+| Concurrent cases of the submission share its uid and the open (`-ac`) case displays | must | not changed. One case of a submission can reach another case of the same submission, never the gold's outputs (root-only, written before the submission runs) or the grader; there is nothing to gain. Per-case users would need a pool of accounts and per-case display authorisation |
+| A script with several Gmsh calls is graded on the last exit status | should | not changed (the case's outputs and messages are compared) |
+| Two high-order CGNS readback cases lose their files to the layout exclusions | should | not changed |
+| The source screen compares whole files only | should | known limit (hackability table) |
+| A symbol named like a METIS or Netgen entry point fails the build | should | not changed: no clean-room program needs those names |
+| A comparator tool that times out counts as a mismatch | should | not changed |
+| `task.toml` names the rating's check report | should | not changed: the rating records its source |
+
+`checks/`: 42 tests (new: whole numbers exact, the program-path mask, extra files).

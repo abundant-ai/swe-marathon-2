@@ -88,3 +88,18 @@ def test_matching_files_keep_partial_credit_with_a_wrong_log(tmp_path):
     s = ("0", "Info : other\n", GOLD[2])
     r = case(tmp_path, GOLD, GOLD, s)
     assert r["failed"] == ["<log>"] and abs(r["score"] - 2 / 3) < 1e-12
+
+
+def test_a_file_only_the_submission_wrote_is_a_failed_component(tmp_path):
+    s = ("0", GOLD[1], GOLD[2] | {"out.msh.bak": "1 2 3\n"})
+    r = case(tmp_path, GOLD, GOLD, s)
+    assert r["components"] == 3 and r["failed"] == ["extra:out.msh.bak"] and abs(r["score"] - 2 / 3) < 1e-12
+    many = ("0", GOLD[1], GOLD[2] | {f"tmp{k}": "x" for k in range(9)})
+    assert case(tmp_path / "many", GOLD, GOLD, many)["score"] == 0.0
+
+
+def test_extra_files_are_not_counted_where_the_gold_file_set_is_unstable(tmp_path):
+    b = (GOLD[0], GOLD[1], GOLD[2] | {"sometimes.tmp": "x"})
+    s = ("0", GOLD[1], GOLD[2] | {"sometimes.tmp": "x"})
+    r = case(tmp_path, GOLD, b, s)
+    assert r["failed"] == [] and r["score"] == 1.0
