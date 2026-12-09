@@ -339,7 +339,43 @@ def test_desktop_session_actions_zoom_and_error_stopping(tmp_path: Path) -> None
         "50",
         "Control_L+Return",
     ] in calls
-    assert ["xdotool", "mousemove", "--sync", "99", "99"] not in calls
+    assert ["xdotool", "mousemove", "99", "99"] not in calls
+    # `mousemove --sync` to the pointer's own position blocks for ~15 s; moves never use it.
+    assert ["xdotool", "mousemove", "10", "20"] in calls
+    assert not any("--sync" in call for call in calls)
+
+
+def test_desktop_stalled_input_command_is_an_action_error(tmp_path: Path) -> None:
+    sample_png = _make_png(200, 120)
+    calls: list[list[str]] = []
+
+    async def fake_runner(
+        args: list[str], env: dict[str, str], timeout_s: float
+    ) -> tuple[int, bytes, bytes]:
+        calls.append(args)
+        if args[0] in ("import", "scrot"):
+            Path(args[-1]).write_bytes(sample_png)
+            return 0, b"", b""
+        if args[:2] == ["xdotool", "type"]:
+            raise TimeoutError
+        return 0, b"", b""
+
+    async def _run() -> None:
+        async with DesktopSession(
+            ":99", tmp_path, width=200, height=120, runner=fake_runner
+        ) as desk:
+            res = await desk.execute(
+                [Click(x=5, y=5), TypeText(text="hello"), Click(x=99, y=99)]
+            )
+            # The stall is reported to the model with a screenshot; the session goes on.
+            assert res.error is not None and "timed out after 15s" in res.error
+            assert res.performed == 1
+            assert res.screenshot_path.exists()
+            again = await desk.execute([Click(x=7, y=7)])
+            assert again.error is None and again.performed == 1
+
+    asyncio.run(_run())
+    assert ["xdotool", "mousemove", "99", "99"] not in calls
 
 
 def test_explorer_judge_and_offline_rejudge_end_to_end(tmp_path: Path) -> None:
