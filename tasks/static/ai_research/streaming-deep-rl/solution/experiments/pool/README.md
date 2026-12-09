@@ -27,6 +27,7 @@ only runs on the development tasks made with `python -m runner run --out`.
 | `sweep_q.jsonl` | 384 runs on the four continuous tasks under all three regimes, seeds 100 to 107: the delivered learner (`q_base`) and the actor-critic step size decayed between 50% and 90% of the run to 0.3 (`q_r30`), to 0.1 (`q_r10`), and to 0.3 with half the exploration width (`q_r30s50`) |
 | `sweep_r.jsonl` | 384 runs under dropouts on the four continuous tasks, seeds 110 to 133: the delivered learner (`r_base`), a state-dependent exploration width (`r_sd`), the same with a floor of 0.1 and an entropy bonus (`r_sd_e01f10`), and trace decay 0.95 with value step size 0.02 and a learned width (`r_all`) |
 | `sweep_s.jsonl` | 128 runs of the delivered learner (`r_base`) on the four continuous tasks, seeds 140 to 147, with no operating conditions (`regime` null) and under each of the three |
+| `sweep_u.jsonl` | 384 runs on the four continuous tasks under all three regimes, seeds 150 to 157: the delivered learner (`u_base`) and exploration noise correlated from step to step at 0.5 (`u_c50`), 0.8 (`u_c80`), and 0.8 with 0.7 of the width (`u_c80s70`) |
 | `trace_driver.py` | records the detector statistics of a learner that never responds, in windows of 200 steps |
 | `detector_margins.json` | for each of 108 such runs: the largest value of the two delivered statistics while nothing had changed, the largest in the 10,000 steps after a change, and how soon the delivered thresholds were crossed |
 

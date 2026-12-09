@@ -1598,6 +1598,11 @@ continuous is therefore above what the oracle reaches on the clean task, and
 no condition-specific fix can meet it; only a better base learner can. With
 perfect condition handling the oracle's raw score would rise by about 0.03.
 
+**Correlated exploration noise.** Noise drawn as a first-order autoregression
+scored −0.061 ± 0.022 gaps at correlation 0.5, −0.125 ± 0.019 at 0.8 and
+−0.105 ± 0.018 at 0.8 with a narrower width (384 runs, seeds 150 to 157, all
+three conditions). Not adopted. This was the last sweep before the freeze.
+
 **Audit findings on package 7 and what was done.**
 
 | Finding | Disposition |

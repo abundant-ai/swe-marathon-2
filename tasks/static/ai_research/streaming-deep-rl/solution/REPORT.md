@@ -884,6 +884,15 @@ means the previous configuration. The items after it are from the second round.
   actor-critic in 200,000 steps, not the handling of the conditions. The
   dropout, late-reward and change variants above could have recovered at most
   those few hundredths between them.
+* **Exploration noise correlated from step to step.** The good `Hopper` runs
+  settle on standing still and `Humanoid` sits on a plateau, which suggested
+  that independent noise at each step never produces a sustained push. The
+  variants draw the noise as a first-order autoregression
+  (`experiments/pool/sweep_u.jsonl`, four continuous pool tasks, three
+  conditions, seeds 150 to 157). Correlation 0.5: −0.061 ± 0.022 gaps, better
+  in 22 of 96. Correlation 0.8: −0.125 ± 0.019. Correlation 0.8 with 0.7 of
+  the width: −0.105 ± 0.018. Not adopted. The score-function gradient treats
+  each step's noise as independent, and correlated noise breaks that.
 
 ---
 

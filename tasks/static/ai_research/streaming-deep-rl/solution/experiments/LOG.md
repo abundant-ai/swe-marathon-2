@@ -341,3 +341,8 @@ The results table was re-run with that package as `--tag r3` (75 logs).  Section
   0.26, dropouts 0.23.  The conditions cost 0.03 to 0.09; the rest of the
   shortfall is there on the clean task.  Should have been measured before the
   condition-specific sweeps.  Report §4.
+* Exploration noise drawn as a first-order autoregression, against the
+  standing-still optimum on Hopper and the Humanoid plateau.  Correlation 0.5:
+  −0.061 ± 0.022 gaps.  0.8: −0.125 ± 0.019.  0.8 at 0.7 of the width:
+  −0.105 ± 0.018 (`pool/sweep_u.jsonl`, 384 runs, seeds 150 to 157, three
+  regimes).  Not adopted.  Report §4.
