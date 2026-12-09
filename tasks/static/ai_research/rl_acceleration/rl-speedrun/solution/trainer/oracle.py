@@ -16,13 +16,19 @@ contract needs:
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / 'vendor'))
+# FlashRL runs from a private copy: the env header is staged inside the copy's env/ folder, where
+# its `#include "../core.h"` resolves as for FlashRL's own envs (its GPU build copies every header
+# by its path relative to /, so the include must stay relative). The trainer folder is read-only.
+RUNTIME = Path(tempfile.mkdtemp(prefix='oracle-flashrl-'))
+shutil.copytree(HERE / 'vendor' / 'flashrl', RUNTIME / 'flashrl')
+sys.path.insert(0, str(RUNTIME))
 
 import flashrl as frl
 import torch
@@ -37,13 +43,11 @@ MAX_SAVES_PER_RUN = 128
 
 
 def stage_header(env_dir, info):
-    """A copy of the env header that includes FlashRL's own core.h (both copies are identical; two
-    files with one #pragma once guard would be included twice)."""
+    """A copy of the env header in FlashRL's env tree (see RUNTIME)."""
     src = (Path(env_dir) / info['header']).resolve()
-    core = (Path(frl.env.base.ENV_DIR) / 'core.h').resolve()
-    text = src.read_text().replace('#include "../core.h"', f'#include "{core}"')
-    stage = Path(tempfile.mkdtemp(prefix='oracle-env-')) / src.name
-    stage.write_text(text)
+    stage = Path(frl.env.base.ENV_DIR) / '_task' / src.name
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, stage)
     return stage
 
 

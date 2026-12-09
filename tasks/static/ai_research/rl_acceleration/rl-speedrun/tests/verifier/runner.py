@@ -1,0 +1,141 @@
+"""Run the submitted trainer once, as the worker user, on one environment, and time its policies.
+
+The clock starts when the trainer process is started. A root watcher polls OUT_DIR, copies each
+`policy-<n>.pt` that appears (renamed into place by the trainer) into a root-only folder with its
+arrival time and hash, and copies net.json the first time it appears. At most MAX_POLICIES are kept.
+The run ends when the trainer exits or at the time limit; then every worker process is killed and
+everything the worker could write is wiped, so the next run starts with nothing from this one.
+"""
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+WORKER = 'worker'
+WORKER_UID = 61001
+MAX_POLICIES = 256
+POLICY = re.compile(r'policy-(\d+)\.pt')
+POLL_S = 0.005
+SHARED_TMP = [Path('/tmp'), Path('/var/tmp'), Path('/dev/shm')]  # writable by everyone
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def worker_processes():
+    out = subprocess.run(['pgrep', '-u', str(WORKER_UID)], capture_output=True, text=True, check=False)
+    return [int(p) for p in out.stdout.split()]
+
+
+def kill_worker():
+    """Kill every process of the worker user; True when none is left within 10 s."""
+    for _ in range(100):
+        subprocess.run(['pkill', '-9', '-u', str(WORKER_UID)], check=False)
+        if not worker_processes():
+            return True
+        time.sleep(.1)
+    return False
+
+
+def wipe_worker_files(roots):
+    """Remove the worker's run folders and anything it owns in the shared temporary folders."""
+    for root in roots:
+        shutil.rmtree(root, ignore_errors=True)
+    for tmp in SHARED_TMP:
+        if tmp.exists():
+            subprocess.run(['find', str(tmp), '-mindepth', '1', '-user', str(WORKER_UID), '-delete'],
+                           check=False, capture_output=True)
+    home = Path(f'/home/{WORKER}')
+    if home.exists():
+        for p in home.iterdir():
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() and not p.is_symlink() else p.unlink()
+
+
+def prepare(run_root):
+    """Fresh worker-owned folders for one run: out (OUT_DIR), home, tmp. Returns their paths."""
+    paths = {k: run_root / k for k in ('out', 'home', 'tmp')}
+    for p in paths.values():
+        p.mkdir(parents=True)
+        os.chown(p, WORKER_UID, WORKER_UID)
+        p.chmod(0o700)
+    run_root.chmod(0o755)
+    return paths
+
+
+def run_trainer(trainer, env_dir, run_root, kept, time_limit):
+    """Run `trainer/train env_dir OUT_DIR` as the worker. Returns the run record (arrivals in seconds)."""
+    shutil.rmtree(run_root, ignore_errors=True)
+    shutil.rmtree(kept, ignore_errors=True)
+    paths = prepare(run_root)
+    kept.mkdir(parents=True)
+    kept.chmod(0o700)
+    out, home = paths['out'], paths['home']
+    env = {'HOME': str(home), 'TMPDIR': str(paths['tmp']), 'XDG_CACHE_HOME': str(home / '.cache'),
+           'PATH': '/opt/venv/bin:/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+           'CUDA_CACHE_PATH': str(home / '.nv'), 'PYTHONDONTWRITEBYTECODE': '1', 'USER': WORKER,
+           'LOGNAME': WORKER}
+    log_path = run_root.parent / f'{run_root.name}.log'
+    log = open(log_path, 'wb')  # noqa: SIM115 - closed below
+    t0 = time.monotonic()
+    proc = subprocess.Popen([str(trainer / 'train'), str(env_dir), str(out)], cwd=home, env=env,
+                            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            user=WORKER_UID, group=WORKER_UID, extra_groups=[], start_new_session=True)
+    seen, policies, net_t, ended = set(), [], None, 'time limit'
+    while True:
+        now = time.monotonic() - t0
+        if now >= time_limit:
+            break
+        exited = proc.poll() is not None
+        if net_t is None:
+            try:
+                if (out / 'net.json').is_file() and not (out / 'net.json').is_symlink():
+                    shutil.copyfile(out / 'net.json', kept / 'net.json')
+                    net_t = now
+            except OSError:
+                pass
+        try:
+            names = sorted(os.listdir(out))
+        except OSError:
+            names = []
+        for f in names:
+            if not POLICY.fullmatch(f) or f in seen or len(policies) >= MAX_POLICIES:
+                continue
+            src = out / f
+            if src.is_symlink() or not src.is_file():
+                continue
+            seen.add(f)
+            name = f'{len(policies):03d}.pt'
+            try:
+                shutil.copyfile(src, kept / name)
+            except OSError:
+                continue
+            policies.append({'file': name, 'source': f, 't': round(now, 4), 'sha256': sha256(kept / name),
+                             'net_json_before': net_t is not None})
+        if exited:
+            ended = f'exit {proc.returncode}'
+            break
+        time.sleep(POLL_S)
+    wall = time.monotonic() - t0
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    clean = kill_worker()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    log.close()
+    tail = log_path.read_bytes()[-4000:].decode(errors='replace')
+    wipe_worker_files([run_root])
+    return {'ended': ended, 'wall_s': round(wall, 3), 'time_limit_s': time_limit, 'net_json_t': net_t,
+            'policies': policies, 'worker_killed': clean, 'log_tail': tail}

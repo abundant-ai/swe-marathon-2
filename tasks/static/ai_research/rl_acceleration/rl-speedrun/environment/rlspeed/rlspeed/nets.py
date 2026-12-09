@@ -13,6 +13,10 @@ action vector passed to env.step is [continuous actions..., discrete choices as 
 The module definitions follow FlashRL's models.py (MIT, see LICENSE-flashrl); only inference and
 plain-autograd forward passes are kept. How the normalisation buffers are updated during
 training is up to the trainer.
+
+Size limits (LIMITS): n_hidden <= 512, n_layers <= 4; a patch embedding's patch_size <= 16,
+embed_dim and embed_diff_dim <= 64; a policy file at most 64 MB. A net.json or policy outside
+them does not load.
 """
 import json
 from pathlib import Path
@@ -143,6 +147,26 @@ class PatchEmbed(torch.nn.Module):
 
 
 NETS = {'mlp': MLP, 'mingru': MinGRU}
+LIMITS = {'n_hidden': 512, 'n_layers': 4, 'patch_size': 16, 'embed_dim': 64, 'embed_diff_dim': 64,
+          'policy_bytes': 64 << 20}
+
+
+def check_limits(doc):
+    """Raise ValueError unless the net.json document is within LIMITS."""
+    def whole(v, lo, hi, name):
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            raise ValueError(f'net.json: {name} must be an integer in [{lo}, {hi}], got {v!r}')
+    whole(doc.get('n_hidden'), 1, LIMITS['n_hidden'], 'n_hidden')
+    whole(doc.get('n_layers'), 1, LIMITS['n_layers'], 'n_layers')
+    if not isinstance(doc.get('use_norm', True), bool):
+        raise ValueError('net.json: use_norm must be true or false')  # noqa: TRY004 - one error type for callers
+    embed = doc.get('embed')
+    if embed is not None:
+        if not isinstance(embed, dict) or set(embed) - {'patch_size', 'embed_dim', 'embed_diff_dim'}:
+            raise ValueError(f'net.json: bad embed {embed!r}')
+        for k, lo in (('patch_size', 1), ('embed_dim', 0), ('embed_diff_dim', 0)):
+            if k in embed:
+                whole(embed[k], lo, LIMITS[k], f'embed.{k}')
 
 
 def describe(net):
@@ -165,6 +189,7 @@ def build_from_json(env, doc):
     unknown = set(doc) - {'net', 'n_hidden', 'n_layers', 'use_norm', 'embed'}
     if unknown or doc.get('net') not in NETS:
         raise ValueError(f'bad net.json: {doc}')
+    check_limits(doc)
     embed = None
     if doc.get('embed') is not None:
         if env.pixel_shape is None:
@@ -177,6 +202,8 @@ def build_from_json(env, doc):
 def load_policy(env, net_json, policy_pt):
     doc = json.loads(Path(net_json).read_text()) if not isinstance(net_json, dict) else net_json
     net = build_from_json(env, doc)
+    if Path(policy_pt).stat().st_size > LIMITS['policy_bytes']:
+        raise ValueError(f'{policy_pt}: larger than {LIMITS["policy_bytes"]} bytes')
     state = torch.load(policy_pt, map_location=env.device, weights_only=True)
     net.load_state_dict(state, strict=True)
     return net.eval()
