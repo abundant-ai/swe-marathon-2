@@ -32,8 +32,10 @@ def sha256(path):
 
 
 def worker_processes():
-    out = subprocess.run(['pgrep', '-u', str(WORKER_UID)], capture_output=True, text=True, check=False)
-    return [int(p) for p in out.stdout.split()]
+    """Live processes of the worker user. Zombies hold nothing and wait to be reaped, so they do not count."""
+    out = subprocess.run(['ps', '-u', str(WORKER_UID), '-o', 'pid=,stat='], capture_output=True, text=True,
+                         check=False)
+    return [int(line.split()[0]) for line in out.stdout.splitlines() if line.split() and 'Z' not in line.split()[1]]
 
 
 def kill_worker():
@@ -136,11 +138,11 @@ def run_trainer(trainer, env_dir, run_root, kept, time_limit):
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    clean = kill_worker()
     try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=10)  # reap the trainer itself before looking for survivors
     except subprocess.TimeoutExpired:
         pass
+    clean = kill_worker()
     log.close()
     tail = log_path.read_bytes()[-4000:].decode(errors='replace')
     wipe_worker_files([run_root])

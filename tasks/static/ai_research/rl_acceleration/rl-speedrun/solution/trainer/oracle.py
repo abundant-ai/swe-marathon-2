@@ -27,7 +27,9 @@ HERE = Path(__file__).resolve().parent
 # its `#include "../core.h"` resolves as for FlashRL's own envs (its GPU build copies every header
 # by its path relative to /, so the include must stay relative). The trainer folder is read-only.
 RUNTIME = Path(tempfile.mkdtemp(prefix='oracle-flashrl-'))
-shutil.copytree(HERE / 'vendor' / 'flashrl', RUNTIME / 'flashrl')
+shutil.copytree(HERE / 'vendor' / 'flashrl', RUNTIME / 'flashrl', copy_function=shutil.copyfile)
+for _p in [RUNTIME / 'flashrl', *(RUNTIME / 'flashrl').rglob('*')]:  # copytree keeps the 555 folder modes
+    _p.chmod(0o755 if _p.is_dir() else 0o644)
 sys.path.insert(0, str(RUNTIME))
 
 import flashrl as frl
