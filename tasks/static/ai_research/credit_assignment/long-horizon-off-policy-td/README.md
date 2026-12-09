@@ -2762,3 +2762,34 @@ Results, with agent, checking and total time, will be added as the trials finish
   `omr-memory-7`).
 - Resubmitting needs the user's approval. The earlier attempt to rerun the nop alone was
   blocked by the session's permission check.
+
+### 2026-12-09 — third local measurement: a Fable agent on version 17 stops after 1 h 49 min and does not pass
+
+A Fable agent worked on the version 17 task alone, in an isolated copy of the workspace with no
+access to the repository, the oracle or the web. It ran from 23:08 to 00:57 UTC (1 h 49 min, 76
+tool calls) and stopped on its own. Its approach was close to the oracle's:
+- a model over hashed packets, split by history when futures differ;
+- a structural test that sets aside features of an independent process;
+- an exact solve, then a behaviour-weighted least-squares readout.
+
+Its learner was graded with the version 17 verifier, without judges or Lean:
+
+| Component | Fable agent | Oracle (final v17 bundle) |
+| --- | --- | --- |
+| stability | 8/8 | 8/8 |
+| tabular | 0.574 | 0.579 |
+| accuracy | **0.458**, failed (24/28 better than the reference) | 0.682 (27/28) |
+| accuracy on the 12 chain cases | 0.606 | 0.688 |
+| accuracy on the 16 other cases | 0.347 | 0.678 |
+| control | **0.834**, failed | 0.960 |
+| local reward | 0.450, not passed | 0.530, passed |
+
+- The chain itself did not stop it: it found the process on every public chain instance and
+  scored 0.606 on the chain cases. It lost on the sparse random MDPs and the aliased umbrellas.
+  Four cases scored 0 because it was slower than the reference: three sparse random cases with
+  tile, aliased or one-hot features, and one aliased sparse random case at tier 2. In control,
+  one tile key-door got 0 and one discount chain 0.6.
+- Its own notes list what it knew was weak: aggregation on tile-coded random MDPs, a
+  model-choice margin set on public instances, and no convergence result for control.
+- It stopped well short of six hours with deliverables it judged complete. So in this run the
+  difficulty showed up as a failed pass, not as a longer run.
