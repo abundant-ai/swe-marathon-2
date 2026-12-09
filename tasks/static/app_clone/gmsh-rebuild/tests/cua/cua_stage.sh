@@ -44,7 +44,7 @@ cat > /cua/bin/run-submission <<'X'
 cd /cua/sub || exit 1
 if [ ! -S /tmp/.X11-unix/X2 ]; then
   DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
-    >/tmp/xephyr.log 2>&1 &
+    >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
   for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
 fi
@@ -154,11 +154,16 @@ if [ -L /tmp/.X11-unix ] || { [ -e /tmp/.X11-unix ] && [ "$(stat -c %u /tmp/.X11
   rm -rf /tmp/.X11-unix
 fi
 mkdir -p /tmp/.X11-unix && chown root:root /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-rm -rf /tmp/.X11-unix/X1 /tmp/.X11-unix/X2 /tmp/.X1-lock /tmp/.X2-lock /tmp/xvfb-desktop.log /tmp/xephyr.log
+rm -rf /tmp/.X11-unix/X1 /tmp/.X11-unix/X2 /tmp/.X1-lock /tmp/.X2-lock
+# Nothing the submission's user left at the top of /tmp stays (a file or link placed where the
+# desktop session keeps its sockets would stop it from starting), and the desktop's own logs go
+# to a root-only folder, not to fixed names in /tmp.
+find /tmp -mindepth 1 -maxdepth 1 ! -user root -exec rm -rf {} + 2>/dev/null
+LOGS="$UX/desktop"; mkdir -p "$LOGS"
 # Xvfb keeps the desktop's framebuffer in a file: in a new root-only folder, not /var/tmp
 fb=$(mktemp -d /run/cua-fb.XXXXXX) && chmod 700 "$fb"
 setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -fbdir "$fb" -nolisten tcp -nolisten local \
-  >> /tmp/xvfb-desktop.log 2>&1 < /dev/null &
+  >> "$LOGS/xvfb.log" 2>&1 < /dev/null &
 for i in $(seq 1 40); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.25; done
 [ -S /tmp/.X11-unix/X1 ] && [ "$(stat -c %u /tmp/.X11-unix/X1)" = 0 ] \
   || { echo "the desktop display did not start as root" >&2; exit 1; }
@@ -166,7 +171,7 @@ chmod 700 /tmp/.X11-unix/X1 || { echo "cannot lock the desktop display" >&2; exi
 for i in $(seq 1 20); do [ -e "$fb/Xvfb_screen0" ] && break; sleep 0.25; done
 chmod 600 "$fb/Xvfb_screen0" 2>/dev/null || true
 # The desktop session (window manager, title bars), without its panel.
-DISPLAY=:1 setsid nohup startxfce4 >> /tmp/xfce4-desktop.log 2>&1 < /dev/null &
+DISPLAY=:1 setsid nohup startxfce4 >> "$LOGS/xfce4.log" 2>&1 < /dev/null &
 for i in $(seq 1 40); do DISPLAY=:1 wmctrl -m >/dev/null 2>&1 && break; sleep 0.5; done
 DISPLAY=:1 wmctrl -m >/dev/null 2>&1 || { echo "the desktop session did not start" >&2; exit 1; }
 sleep 2; pkill -f xfce4-panel 2>/dev/null || true

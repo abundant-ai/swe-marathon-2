@@ -76,7 +76,6 @@ fi
 chmod -R a+rX /app/rebuild
 bash /tests/cua/cua_stage.sh > /logs/verifier/cua_stage.log 2>&1
 echo "cua_stage exit $?" >> /logs/verifier/cua_stage.log
-cp /tmp/xephyr.log /tmp/xvfb-desktop.log /tmp/xfce4-desktop.log /logs/verifier/ 2>/dev/null || true
 ls -la /logs/verifier/ux > /logs/verifier/ux_listing.txt 2>&1
 echo 1 > /logs/verifier/reward.txt
 SH
