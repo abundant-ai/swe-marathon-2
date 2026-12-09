@@ -880,6 +880,20 @@ Must-fix, addressed after v31:
 - The window manager's log was written to `/tmp/xfwm4.log`, which `compile.sh` could pre-create
   to stop the stage. It is now in the root-only `/run/cua-wm`.
 
+**v32** (2026-12-09, the three v31 must-fix items): oracle **1.0**, do-nothing **0.0**.
+
+**v34** (2026-12-09, release `cua-v0.1.0`, the judge reads `/cua/bin/inspect` alone; v33, which
+showed the judge every command's output, was cancelled): oracle **1.0** (CUA 22/22). CUA controls
+on v34's stage:
+
+| Control | CUA reward | Verdicts |
+|---|---|---|
+| stub (no window) | 0.000 | 22 FAIL, all `app_defect`, none excluded |
+| mutant (planted bugs) | 0.301 | 3 PASS, 9 PARTIAL, 10 FAIL; none excluded, no rerun |
+| visual (screen-only bugs) | 0.564 | 11 PASS, 4 PARTIAL, 7 FAIL; `enquire_nodes` measured on its second rerun |
+
+**v35** (release `cua-v0.1.1`): oracle and do-nothing running.
+
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
 One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
@@ -1075,4 +1089,6 @@ the ramp and the dropped case), and the v29 QA audit has not been read.
 The CUA stage moved to the central runtime the same day ("CUA stage on the central runtime"),
 with two options added to `cua/` for it (`--bash-user`, `--evidence-reruns` with
 `--unmeasured exclude`). v30 and v31 are logged under "Oddish trials and QA": v31's oracle is 1.0.
-Not yet run: the oracle on the revision with the three v31 must-fix items addressed.
+v32 (the three v31 must-fix items) and v34 (the judge reads `/cua/bin/inspect` alone) both have
+an oracle of 1.0; the controls on v34's stage score 0.000, 0.301 and 0.564. Running: v35, the same
+with release `cua-v0.1.1`.
