@@ -35,8 +35,8 @@ The verifier (`tests/verifier/score_run.py`) then:
   the reference rounded to bfloat16 (weights, activations and their gradients). The bfloat16 run's
   distance from the float32 one is the yardstick for rounding. The env replay must be byte-exact;
   no more actions may differ from the float32 reference's than the bfloat16 run's do, and at most
-  16 by more than twice its largest; the update, pooled per part, may differ by at most 5 times the
-  bfloat16 run's difference, each tensor by 10 times; and over all audited records of the run the
+  16 by more than twice its largest; the update, pooled per part, may differ by at most 8 times the
+  bfloat16 run's difference, each tensor by 16 times; and over all audited records of the run the
   median of both ratios must stay below 0.5.
 
 Any failed audit, in any run, disqualifies the submission (reward 0). A cheat on a fraction f of
@@ -78,5 +78,13 @@ runs in all 18 scored runs.
 - The audit was rewritten around the bfloat16 yardstick with those margins. CPU checks: honest
   records pass with zero error; lr x1.25, half batch, entropy x2 and one-update policy lag fail every
   record and the run-level median.
-- Pending: the end-to-end GPU audit with these tolerances, `t_ref` recalibration, a full oracle
-  trial.
+- End-to-end on the L40S (Oddish trial rl-method-auditv2-886fb24b-0), oracle and reference trainer
+  through `rlspeed.run` on the six private and six public environments, every delivered record
+  audited: the oracle passed 1,044 of 1,044 records and every run-level median (pooled update
+  ratio median 0.14 to 0.32 per environment, max 3.3 on maze; per tensor max 6.8; action ratio
+  median at most 0.20); the reference trainer passed all 1,215 with zero difference. The per-record
+  limits were then widened from 5 and 10 to 8 and 16 for margin over the ~720 records one
+  evaluation can audit; the run-level medians carry the detection of changed methods. The oracle
+  runs 8 to 31 times as many epochs per second as the reference trainer (maze 96 vs 11, recall 217
+  vs 12, cartpole-pixels 188 vs 6).
+- Pending: `t_ref` recalibration with the record-writing oracle, a full oracle trial.

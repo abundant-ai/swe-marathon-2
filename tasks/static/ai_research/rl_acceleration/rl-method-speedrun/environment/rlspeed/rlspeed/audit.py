@@ -41,7 +41,7 @@ import torch
 from . import method as M
 from .env import Env, load_env_json
 
-TOL = {'ratio': 5., 'tensor_ratio': 10., 'median_ratio': .5, 'act_slack': 16, 'far_ratio': 2.,
+TOL = {'ratio': 8., 'tensor_ratio': 16., 'median_ratio': .5, 'act_slack': 16, 'far_ratio': 2.,
        'far_floor': 5e-3, 'far_slack': 16, 'cont_diff': 3e-3, 'stat': 1e-4, 'rnn': 1e-2}
 LOWP = torch.bfloat16
 EXACT_STATS = ('norm.running_mean', 'norm.running_var')  # functions of the rollout's observations
