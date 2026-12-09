@@ -2853,3 +2853,25 @@ task version 17 with these trials:
 | 131, 136 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
 
 Results, with agent, checking and total time, will be added as the trials finish.
+
+### 2026-12-09 — version 18 oracle failed at image build; Dockerfiles now retry
+
+The oracle trial (132) failed after 6 minutes while building the image. `lake update` had fetched
+two Lean dependencies from github.com and then could not resolve the host for a third (`Could
+not resolve host: github.com`). The fault matches the failed nop builds of trials 108 and 127.
+Three of the last six oracle or nop trials failed this way, so it is a recurring fault on the
+build hosts, not a single outage. The nop trial (133) built its image and was still running when
+this was written; Oddish will skip the model trials (134, 135) because the oracle did not pass.
+
+Both Dockerfiles now retry their network steps:
+- apt retries each download five times;
+- the elan archive downloads with `curl --retry 6 --retry-all-errors` to a file before
+  extracting;
+- the Lean toolchain install, `lake update` and `lake exe cache get` run in a loop of up to six
+  attempts, with waits of 20 to 100 seconds, and the partial package directory is removed after a
+  failed attempt.
+
+The commands are otherwise unchanged, so a build that succeeds produces the same image. The
+local checks pass (18 passed, 2 skipped) and the bundle was re-staged (173 files). Docker is not
+available in this session, so the build itself was not run here; the download step was run on its
+own and works. Resubmitting waits for the user's approval.
