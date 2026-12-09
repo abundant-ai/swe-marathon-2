@@ -2710,3 +2710,55 @@ Results, with agent, checking and total time, will be added as the trials finish
   - The model trials 128 and 129 are queued.
   - Oddish's QA audits 125 and 130 finished with status success.
   - Recreating 127 needs a resubmission of the identical bundle, which waits for the user.
+
+### 2026-12-09 — version 17 oracle result: the theory judges found real gaps, and the model trials were skipped
+
+| Trial | Agent | Result | Reward | Agent time | Checking time | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 126 | oracle | not passed: theory incomplete | 0.686 | 1.7 min | 57.0 min | 63.6 min |
+| 127 | nop | image build failed (network) | — | — | — | 6.0 min |
+| 128 | codex, GPT-6.2 Sol | skipped by Oddish | — | — | — | — |
+| 129 | mini-swe-agent, DeepSeek v4.1 Flash | skipped by Oddish | — | — | — | — |
+
+- Oddish skips the model trials when the oracle or nop check fails. Here the nop build failed on
+  the build host (no DNS for github.com during `lake update`), so 128 and 129 never ran.
+- Oracle components:
+  - stability 1.0 (16/16);
+  - tabular 0.579;
+  - accuracy 0.682 (27/28);
+  - control 0.960;
+  - formal 3/3 Lean claims verified;
+  - report 0.81;
+  - theory 0.30.
+- Both theory judges rated `tabular_convergence`, `linear_convergence` and `credit_assignment` as
+  gaps, and the code agreement as partial. Their points are correct:
+  - Theorems 1 and 2 were stated for the default learner, but the exogenous detector changes the
+    packets the model is built from. That includes one-hot features, where dropping a state index
+    would break "one-hot packets distinguish states". Theorem 2's inclusion
+    im F ⊆ im Π_O fails for reduced packets.
+  - Proposition 4's condition (b) asked for a chain of pairwise episode-rate links. The code
+    tested each component against the sum of all kept components, so two links can cancel.
+  - The code capped that search at 16 rounds, which the paper did not mention.
+  - The paper said the threshold's m was d plus the pairs. The code used 2d plus the pairs.
+- Fixes, prepared as version 18 of the oracle (the task itself is unchanged):
+  - The detector is off for one-slot rows. A chain needs an index of its own in every row, so
+    one-hot rows cannot carry one, and Theorem 1's one-hot conclusion now holds for the default
+    learner under Section 2 alone.
+  - Episode-rate links are tested for each pair of components, and the kept set is everything
+    reachable from a kept component, with no round cap.
+  - A paragraph before Theorem 1 states which learner the theorems cover. Full packets are
+    covered, and so is the default learner with one slot or more than 24 slots. With 2 to 24
+    slots, Theorem 2 holds once the drop set settles on the empty set, Proposition 3 replaces it
+    when the drop set settles on a nonempty set, and nothing is claimed if the drop set does
+    not settle.
+  - The paper states m as 2d plus the pairs.
+  - Checks on four instances, one seed:
+    - the tile umbrella without a chain drops nothing (mean excess 0.138);
+    - the public key-door with a chain drops 260 indices (0.064);
+    - the public umbrella with a chain drops 168 (0.181);
+    - the discount chain drops 200 (0.142);
+    - the detector's decisions cost at most 0.5 s of CPU per run.
+- All learner curves are being recomputed with the changed detector (implementation tag
+  `omr-memory-7`).
+- Resubmitting needs the user's approval. The earlier attempt to rerun the nop alone was
+  blocked by the session's permission check.

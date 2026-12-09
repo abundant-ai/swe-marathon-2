@@ -25,7 +25,8 @@ sums are nearly independent once both processes mix within a block. Each sum's z
 its total over its cluster-sum standard deviation.
 
 Significance: |z| above max(6, sqrt(2 log(tests * clusters))), where tests counts the statistics
-compared and clusters the variance clusters seen so far. The threshold grows like sqrt(log n), so
+compared (2 dim reward and return tests plus the pairs seen) and clusters the variance
+clusters seen so far. The threshold grows like sqrt(log n), so
 on a fixed problem a statistic whose population value is zero (size O(sqrt(log log n))) is
 eventually below it, and one whose value is not zero (size of order sqrt(n)) eventually above it.
 
@@ -37,9 +38,11 @@ choice made at the start, have strongly dependent rates.
 
 Decision (``decide``): the significant one-step associations form an undirected graph on feature
 indices. Each connected component that contains a reward-associated feature is relevant; if no
-feature is reward-associated yet, the largest component is. Then, in rounds, a remaining component whose episode rate is associated with the kept
-components' episode rate (z across episodes, which are independent) joins them. Every other
-component is dropped.
+feature is reward-associated yet, the largest component is. Two components are *rate-linked* if
+their episode rates are associated (z across episodes, which are independent, for each pair of
+linked components, with threshold max(6, sqrt(2 log(pairs * episodes)))). Every component
+reachable from a relevant one through rate links is relevant too. Every other linked component
+is dropped.
 Indices with no significant association are kept: too little evidence to drop them.
 """
 
@@ -60,7 +63,9 @@ class Detector:
 
     def __init__(self, dim: int, actions: int, slots: int):
         self.dim, self.actions = dim, actions
-        self.enabled = slots <= MAX_SLOTS
+        # off for one-slot rows: a chain needs an index of its own in every row, so one-hot
+        # rows cannot carry one, and there the packets stay exactly the states
+        self.enabled = 1 < slots <= MAX_SLOTS
         self.steps = 0
         self.clusters = 0
         self.episode_index: list[np.ndarray] = []  # per episode: indices with a nonzero rate
@@ -212,32 +217,32 @@ class Detector:
         return np.flatnonzero(linked & ~np.isin(label, relevant)).astype(np.int64)
 
     def _episode_links(self, label: np.ndarray, linked: np.ndarray, relevant: np.ndarray) -> np.ndarray:
-        """Add to ``relevant`` every component whose episode rate is associated with theirs."""
+        """Add to ``relevant`` every component joined to it by a chain of episode-rate links.
+
+        Two components are linked if their per-episode rates are associated (a z across
+        episodes, which are independent, for each pair of components); the kept set is every
+        component reachable from ``relevant`` in that graph.
+        """
         n = len(self.episode_index)
-        if n < 2:
+        components = np.unique(label[linked])
+        if n < 2 or components.size < 2:
             return relevant
         rows = np.repeat(np.arange(n), [len(i) for i in self.episode_index])
         rates = sparse.csr_matrix((np.concatenate(self.episode_rate), (rows, np.concatenate(self.episode_index))),
                                   shape=(n, self.dim))
-        components = np.unique(label[linked])
-        relevant = set(int(c) for c in relevant)
-        for _ in range(16):
-            candidates = np.array([c for c in components if c not in relevant])
-            if not candidates.size:
-                break
-            kept = (linked & np.isin(label, list(relevant))).astype(np.float64)
-            base = rates @ kept
-            position = {int(c): i for i, c in enumerate(candidates)}
-            member = np.flatnonzero(linked & np.isin(label, candidates))
-            select = sparse.csr_matrix((np.ones(member.size), (member, [position[int(label[m])] for m in member])),
-                                       shape=(self.dim, candidates.size))
-            own = np.asarray((rates @ select).todense())
-            centred = (own - own.mean(axis=0)) * (base - base.mean())[:, None]
-            variance = (centred**2).sum(axis=0)
-            z = np.divide(centred.sum(axis=0), np.sqrt(variance), out=np.zeros(candidates.size), where=variance > 0)
-            threshold = max(Z_FLOOR, float(np.sqrt(2.0 * np.log(max(2.0, candidates.size * n)))))
-            joined = candidates[np.abs(z) > threshold]
-            if not joined.size:
-                break
-            relevant.update(int(c) for c in joined)
-        return np.array(sorted(relevant), dtype=np.int64)
+        member = np.flatnonzero(linked)
+        position = np.searchsorted(components, label[member])
+        select = sparse.csr_matrix((np.ones(member.size), (member, position)), shape=(self.dim, components.size))
+        own = np.asarray((rates @ select).todense())  # (episodes, components)
+        own -= own.mean(axis=0)
+        total = own.T @ own
+        variance = (own**2).T @ (own**2)
+        z = np.divide(total, np.sqrt(variance), out=np.zeros_like(total), where=variance > 0.0)
+        k = components.size
+        threshold = max(Z_FLOOR, float(np.sqrt(2.0 * np.log(max(2.0, k * (k - 1) / 2.0 * n)))))
+        edges = np.abs(z) > threshold
+        np.fill_diagonal(edges, False)
+        _, group = connected_components(sparse.csr_matrix(edges), directed=False)
+        start = np.searchsorted(components, relevant)
+        reached = np.isin(group, group[start])
+        return np.union1d(relevant, components[reached]).astype(np.int64)
