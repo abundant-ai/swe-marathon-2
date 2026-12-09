@@ -22,7 +22,7 @@ run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (c
 | `tests/verify.py` | Entry point: builds the `VerificationContext`, runs `verifier/runner.verify`, writes `report.json`, `metrics.json` and the reward (through a reserved file; no reward on a grader failure). |
 | `tests/verifier/runner.py`, `contracts.py`, `checks/` | Typed verification (`verify(context) -> VerificationResult`, registered `test_*(context) -> CheckResult` checks with prerequisites): `test_build` (source screen, `compile.sh` as uid 10001 without network in 2 h, built-tree and binary screens; `bin/gmsh` and `lib/libgmsh.so.4.15` may be links resolving inside the submission), `test_cases` (`grade.py`; metrics: deterministic score and family shares), `test_gui_rubric` (the CUA stage; metric: rubric score). |
 | `tests/cua/` | The computer-use stage. `cua_stage.sh` builds the trial's models (`make_models.py`), the locked desktop, the submission's nested display, the launchers and `/cua/bin/inspect`, then runs the repository's shared CUA verifier (`cua-verify`, release `cua-v0.1.1`) on `sessions/` (17 sessions, 24 criteria, three levels each: FAIL, the named PARTIAL case, PASS) with `context.md` as the text shared by every session. An explorer operates both programs; a judge grades each criterion from the saved screenshots, the action timeline and the output of `/cua/bin/inspect` commands, and never reads the explorer's notes. |
-| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules, the comparison and the CUA rubric and command rules (`uv run --with pytest python -m pytest checks`: 38 tests). |
+| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules, the comparison and the CUA rubric and command rules (`uv run --with pytest python -m pytest checks`: 44 tests). |
 | `tests/verifier/grade.py` | Runs every case with the gold twice (A, B) and then with the submission, and grades (below). |
 | `tests/verifier/compare.py` | Masking and match rules. |
 | `tests/verifier/source.py` | Copy screen (token fingerprints of Gmsh's `src/` and `contrib/`, Eigen excepted) and library screen (METIS, Scotch, Netgen, TetGen, Triangle, CGAL, Voro++, ANN, ALGLIB, PETSc, VTK, a system Gmsh, ... by linked name and distinctive symbols). |
@@ -1079,7 +1079,7 @@ and the instruction as they were before it.
 | A comparator tool that times out counts as a mismatch | should | not changed |
 | `task.toml` names the rating's check report | should | not changed: the rating records its source |
 
-`checks/`: 42 tests (new: whole numbers exact, the program-path mask, extra files).
+`checks/`: 44 tests (new: whole numbers exact, the program-path mask, extra files, memory lines, truncated gzip).
 
 ### 2026-12-09: v24 and v25 results; fixes for v26
 
@@ -1106,3 +1106,24 @@ Each loss was the grader's, and each is fixed for v26:
   0.9997; trials 0 and 6: 1.0000): the quasi-structured quad mesher with a size field gave a
   different mesh on the third run of the same gold after gold A and B had agreed. Its `out.msh` is
   on the exclusion list (`make_excluded.py` keeps it there).
+
+v25's audit returned 12 findings (4 must-fix), most of them new readings of the same areas. Those
+that change what a submission can score are fixed; the others are recorded here and not changed.
+
+| v25 finding | Tier | Disposition |
+|---|---|---|
+| A whole number written as `2.0` or `1e0` still passed | must | fixed: against a whole number, a real passes only as round-off (a different value within tolerance), never as another spelling of the same value |
+| The program-path mask needs the executable to be named `gmsh` | must | not changed: Gmsh prints the path it was started by, which is `/app/rebuild/bin/gmsh`; a launcher that reports another name prints something Gmsh does not |
+| The GUI driver and its step plan are in the case folder, owned by the submission's user | must | not changed: the plan lists the keys and clicks to perform, not the expected pictures, which stay root-only; a submission that alters its own screenshots cannot make them match |
+| Case displays are open to the submission's other cases | must | not changed (as for v24: only the same submission's cases) |
+| The memory mask hid the rest of the line (`total memory > 0: True`) | should | fixed: the numbers after "memory" are masked, the words kept |
+| A gzip file without its trailer passed | should | fixed |
+| The GUI check ignored an unreadable `reward-details.json` | should | fixed: it is an evaluation error |
+| Standard output and error are compared as one stream | should | not changed |
+| Exported symbols are not checked against `gmshc.h` | should | not changed (see v24) |
+| Fixed waits in GUI cases | should | not changed: the gold runs under the same waits, and a case's time limit is ten times the gold's |
+| A symbol named like a METIS or Netgen entry point fails the build | should | not changed (see v24) |
+| The Dockerfiles say when the archives were checked | should | not changed |
+
+Each upload is audited afresh and returns a different list, so this is where the audit-driven
+changes stop: later findings of the same kind (no score to gain) are recorded, not acted on.

@@ -34,7 +34,10 @@ MASKS = [
     (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
     (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
     (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
-    (re.compile(rb"[Mm]emory[^\n]*"), b"MEMORY"),
+    # memory figures change from run to run: the numbers after the word are masked, the words kept
+    # (an API script's "total memory > 0: True" keeps its answer)
+    (re.compile(rb"([Mm]emory)([^\n]*)"),
+     lambda m: m.group(1) + re.sub(rb"0x[0-9a-fA-F]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", b"N", m.group(2))),
     (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
     (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
     (re.compile(rb"FILE_NAME\(.*?\);", re.S), b"FILE_NAME(MASKED);"),   # STEP header time stamp
@@ -256,19 +259,25 @@ def is_text(name: str, data: bytes) -> bool:
 def numbers_close(a: bytes, b: bytes) -> bool:
     """Same text once numbers are taken out, and every pair of numbers within tolerance. Two
     whole numbers (tags, counts, indices) must be equal: the tolerance is for reals, and at
-    1e-6 relative it would take node 1000001 for node 1000000."""
+    1e-6 relative it would take node 1000001 for node 1000000. A whole number against a real
+    passes only as round-off (the values differ, within tolerance), never as another spelling."""
     if NUM.split(a) != NUM.split(b):
         return False
     for x, y in zip(NUM.findall(a), NUM.findall(b)):
         if x == y:
             continue
-        if WHOLE.fullmatch(x) and WHOLE.fullmatch(y):
+        wx, wy = WHOLE.fullmatch(x), WHOLE.fullmatch(y)
+        if wx and wy:
             if int(x) != int(y):   # "-0" and "0" are the same number (a zero that drifted in sign)
                 return False
             continue
         try:
             fx, fy = float(x), float(y)
         except ValueError:
+            return False
+        if (wx or wy) and fx == fy:
+            # the same value, written as a whole number on one side only ("2" against "2.0" or "2e0"):
+            # a different format, not round-off, which always changes the value
             return False
         # fail closed: an overflow (1e999 -> inf) or nan never matches a different number
         if not (math.isfinite(fx) and math.isfinite(fy)
@@ -363,7 +372,7 @@ def _gunzip(data: bytes) -> bytes | None:
     try:
         d = zlib.decompressobj(16 + zlib.MAX_WBITS)
         out = d.decompress(data, MAX_EXPANDED)
-        return None if d.unconsumed_tail else out
+        return None if d.unconsumed_tail or not d.eof else out   # cut short (no trailer) is not a gzip file
     except zlib.error:
         return None
 

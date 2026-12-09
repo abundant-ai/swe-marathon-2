@@ -33,6 +33,25 @@ def test_whole_numbers_are_exact(tmp_path):
     assert same(tmp_path, "o.msh", b"1000000 2500000.5\n", b"1000000 2500000.6\n")          # a real: within 1e-6
     assert same(tmp_path, "o.msh", b"7 3\n", b"7 2.9999999999999996\n")                    # a real printed as 3
     assert same(tmp_path, "o.msh", b"-1.4 0 0.5\n", b"-1.4 -0 0.5000000000001\n")           # a zero that drifted in sign
+    # a whole number spelt as a real is another format, not round-off
+    assert not same(tmp_path, "o.msh", b"2 6 \"My surface\"\n", b"2.0 6 \"My surface\"\n")
+    assert not same(tmp_path, "o.msh", b"1 0.5 0.25\n", b"1e0 0.5 0.25\n")
+    assert not same(tmp_path, "o.msh", b"0.5 1e+06\n", b"0.5 1000000\n")
+
+
+def test_memory_lines_keep_their_words(tmp_path):
+    assert same(tmp_path, "<log>", b"Info : Peak memory 177.508Mb at 0x7f00a1\n", b"Info : Peak memory 12.1Mb at 0x55d2ee\n")
+    assert same(tmp_path, "<log>", b"total memory > 0: True\n", b"total memory > 0: True\n")
+    assert not same(tmp_path, "<log>", b"total memory > 0: True\n", b"total memory > 0: False\n")
+    assert not same(tmp_path, "<log>", b"memory>0 True\n", b"memory>0 ERROR not implemented\n")
+
+
+def test_truncated_gzip_is_not_the_same_file(tmp_path):
+    import gzip
+    whole = gzip.compress(b"<svg/>\n", mtime=0)
+    other = gzip.compress(b"<svg/>\n", mtime=5)          # same content, another header: compared unpacked
+    assert same(tmp_path, "o.svgz", whole, other)
+    assert not same(tmp_path, "o.svgz", whole, other[:-8])
 
 
 def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
