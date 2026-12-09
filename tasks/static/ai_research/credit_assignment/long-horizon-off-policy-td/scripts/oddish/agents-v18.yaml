@@ -1,0 +1,20 @@
+# Version 18: the version 17 task (instruction, environment and tests unchanged) with the oracle
+# fixed after the theory judges of trial 126 found gaps (detector scope, Proposition 4).
+# Prepared on 2026-12-09; submitting it waits for the user's approval.
+# Only GPT and DeepSeek are evaluated, per the user's instruction of 2026-12-07.
+agents:
+  - name: oracle
+    n_trials: 1
+  - name: nop
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 1
+    kwargs:
+      reasoning_effort: max
+  - name: mini-swe-agent
+    model_name: relace/deepseek-v4.1-flash
+    n_trials: 1
+# Do not link these trials to the shared swe-marathon-2 collection (6d33bbbd).
+experiment_id: swe-m2-q1-long-horizon-off-policy-td  # the one Q1 experiment
+max_trial_attempts: 1

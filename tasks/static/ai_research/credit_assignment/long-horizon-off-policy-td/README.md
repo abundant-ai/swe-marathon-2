@@ -2793,3 +2793,47 @@ Its learner was graded with the version 17 verifier, without judges or Lean:
   model-choice margin set on public instances, and no convergence result for control.
 - It stopped well short of six hours with deliverables it judged complete. So in this run the
   difficulty showed up as a failed pass, not as a longer run.
+
+### 2026-12-09 — version 18 oracle ready: two reviews, three code fixes, local grade passed
+
+After the trial 126 judges, two independent reviews checked the oracle's paper against its code
+and the judges' rubric. The task itself (instruction, environment, tests) is unchanged from
+version 17.
+
+Code changes to the oracle (all learner curves recomputed, tag `omr-memory-10`):
+- The exogenous detector is off for one-slot rows and in control. A chain needs an index of its
+  own in every row. In control a greedy policy reads the features, so the chain would no
+  longer be independent of the actions.
+- Episode-rate links are tested per pair of components with full reachability.
+- A component whose episode rate is constant up to rounding (relative 10⁻⁹) gets no rate link.
+  Without this, a one-hot key-door with a one-index chain linked its components through
+  rounding noise (z up to 15). The chain was then kept, the model grew to 80,000 states, and
+  one seed ran out of CPU in the local grade. A unit test now covers this.
+- After a change of the drop set, warm-start values are carried through the stored steps.
+  Restarting from zero had raised the aliased discount chain's error from 0.122 to 0.143.
+
+Paper changes:
+- A section saying which learner each theorem covers.
+- Proposition 4 split so that drop-set settling holds on any instance with non-degenerate
+  nulls.
+- Proposition 3 stated for any instance.
+- Theorem 3 scoped, with "identifiable" defined and GQ and emphatic-TD coefficients added.
+- Theorem 4 limited to the model with one state per packet. Tree settling in control is stated
+  as unproved, with a measurement: 147 memory states over 142 packets on a one-hot instance.
+- Six descriptions aligned with the code.
+
+The second review expected no theorem to be rated wrong.
+
+Local grade of the staged bundle, without judges or Lean:
+
+| Component | v18 oracle | v17 oracle (126, local) |
+| --- | --- | --- |
+| stability | 8/8 | 8/8 |
+| tabular | 0.579 | 0.579 |
+| accuracy | 0.684 (27/28) | 0.682 (27/28) |
+| accuracy on the 12 chain cases | 0.690 | 0.688 |
+| control | 0.960 | 0.960 |
+| local reward | 0.530, passed | 0.530, passed |
+
+`scripts/oddish/agents-v18.yaml` is prepared (oracle, nop, GPT-6.2 Sol, DeepSeek v4.1 Flash).
+Submitting waits for the user's approval.
