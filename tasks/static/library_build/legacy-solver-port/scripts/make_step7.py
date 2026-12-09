@@ -131,6 +131,16 @@ def methylmetal(center, n_me, other, r_m, r_x, rest=None):
     return m
 
 
+def ammines(center, dirs, r_mn, r_nh=1.02):
+    """NH3 ligands bound through N along `dirs`."""
+    m = M(center)
+    for k, d in enumerate(dirs):
+        n = m.add("N", r_mn * unit(d))
+        for e, p in cone(m.xyz[n], -unit(d), 3, r_nh, "H", 30.0 * k):
+            m.add(e, p)
+    return m
+
+
 def disiloxane():
     m = M("O")
     for s in (-1, 1):
@@ -635,6 +645,57 @@ CASES = {
         "opt",
     ),
     "cobalt_tetracarbonyl_hydride_opt": (_hcoco4, 0, S1, "opt"),
+    # cation optimizations (added 2026-12-08, subset mode)
+    "silver_diammine_opt": (lambda: ammines("Ag", LIN, 2.15), 1, S1, "opt"),
+    "copper_diammine_opt": (lambda: ammines("Cu", LIN, 1.95), 1, S1, "opt"),
+    "copper_dicarbonyl_opt": (lambda: carbonyl("Cu", LIN, 1.90), 1, S1, "opt"),
+    "silver_dicarbonyl_opt": (lambda: carbonyl("Ag", LIN, 2.10), 1, S1, "opt"),
+    "titanium_trichloride_cation_opt": (
+        lambda: ax("Ti", "Cl", TRI, 2.12),
+        1,
+        S1,
+        "opt",
+    ),
+    "zirconium_trichloride_cation_opt": (
+        lambda: ax("Zr", "Cl", TRI, 2.30),
+        1,
+        S1,
+        "opt",
+    ),
+    "iron_dichloride_cation_opt": (
+        lambda: ax("Fe", "Cl", LIN, 2.08),
+        1,
+        "UHF SEXTET",
+        "opt",
+    ),
+    "nickel_chloride_cation_opt": (
+        lambda: linear(("Ni", 0.0), ("Cl", 2.05)),
+        1,
+        "UHF TRIPLET",
+        "opt",
+    ),
+    "molybdenum_oxotrichloride_cation_opt": (
+        lambda: mixed("Mo", ["O", "Cl", "Cl", "Cl"], TD, [1.66, 2.22, 2.22, 2.22]),
+        1,
+        S1,
+        "opt",
+    ),
+    "trimethylsilylium_opt": (
+        lambda: (
+            lambda m: (
+                [m.methyl(0, d, 1.85, phase=15 * k) for k, d in enumerate(TRI)] and m
+            )
+        )(M("Si")),
+        1,
+        S1,
+        "opt",
+    ),
+    "dichloroiodonium_opt": (
+        lambda: mixed("I", ["Cl", "Cl"], [[1, 0, 0], [-0.3, 0.95, 0]], [2.30, 2.30]),
+        1,
+        S1,
+        "opt",
+    ),
     "molybdenum_oxotetrachloride_opt": (_moocl4, 0, S1, "opt"),
     "molybdenum_dioxodifluoride_opt": (
         lambda: mixed("Mo", ["O", "O", "F", "F"], TD, [1.70, 1.70, 1.85, 1.85]),
@@ -744,7 +805,7 @@ VISIBLE = {
     "titanium_dichloride",
 }
 
-# Hidden set: 45 of the cases that pass every check (37, plus 8 optimizations added 2026-12-06; the others are kept out so
+# Hidden set: 48 of the cases that pass every check (37, plus 8 optimizations added 2026-12-06; the others are kept out so
 # that no molecule appears both as a single point and as an optimization, and to keep the area at a size comparable to the
 # others).
 HIDDEN = {
@@ -800,6 +861,11 @@ HIDDEN = {
     "molybdenum_oxotrifluoride_opt",
     "dichlorobisphosphinepalladium_opt",
     "arsenic_pentafluoride_opt",
+    # cation optimizations added 2026-12-08 (subset mode; 5 of 11 candidates pass every check, the three transition-metal
+    # ones are selected)
+    "silver_diammine_opt",
+    "copper_dicarbonyl_opt",
+    "titanium_trichloride_cation_opt",
 }
 
 NAMES = {k: "d_" + k for k in CASES}

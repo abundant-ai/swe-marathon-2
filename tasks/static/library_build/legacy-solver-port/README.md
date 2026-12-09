@@ -3,6 +3,20 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
+## Update 2026-12-09 (latest): version 24
+
+Version 23 passed nop 0.0 and oracle 1.0 (trials 174 and 175). Its audit (trial 176) reported 2 findings, both fixed:
+(1) the brief named the `state_energies` of C.I. jobs as the only quantity whose reference is a main-output number; it now
+lists every such quantity next to the `AUX(PRECISION=9)` rule: the heat (six decimals) and geometry (eight decimals) kept by
+a protein optimization with a fixed number of cycles, the `internal_coordinates` of Z-matrix jobs and the `state_energies`
+of C.I. jobs (`verification_explanation` says the same); (2) no d-element optimization was a cation: three cation
+optimizations are added to area 7 (`d_silver_diammine_opt`, `d_copper_dicarbonyl_opt`, `d_titanium_trichloride_cation_opt`;
+`scripts/make_step7.py` subset mode, 5 of 11 candidates pass every check of the area, the three transition-metal ones are
+selected). The reference solution passes the three. Hidden cases: 47, 33, 7, 85, 47, 47, 53, 43, 10 and 50 (422).
+
+The Opus trial on version 22 (trial 169) ended in a platform error (HTTP 503 at verifier setup) after the agent stopped on
+its own at 3.6 h with all examples passing; its solver was graded locally with the version-23 verifier (see below).
+
 ## Update 2026-12-09 (later): version 23
 
 Version 22 passed nop 0.0 and oracle 1.0 (415/415 hidden, 47/47 examples; trials 160 and 161); an Opus trial on version
