@@ -153,7 +153,7 @@ crit("design_windows", "AST, CSG tree and CSG products windows, validity check",
          "Design > Display CSG Tree shows the same text as the reference's (`show clip`).",
          "Design > Display CSG Products shows the same text as the reference's (`show clip`).",
          "After F6, Design > Check Validity prints the same console line as the reference's.",
-         "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from timings.",
+         "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines.",
      ])
 crit("measurement", "Measuring distances and angles", 0.5,
      "`enclosure.scad` after F6, View > Top in both, the same window size.", [

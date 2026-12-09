@@ -59,7 +59,11 @@ only. It does not read your notes or the output of any other command. So:
   PATH is relative to the working folders, so export and save files under the same name in
   `/cua/sub` and `/cua/ref`. To compare text shown in a window (the editor, the console, the AST
   or CSG windows), click in it in each program, press Ctrl+A then Ctrl+C, and run
-  `/cua/bin/show clip`.
+  `/cua/bin/show clip`. It leaves out the console lines that report timings, cache contents and
+  sizes, and backup files (`Total rendering time`, `Rendering finished`, `Geometries in cache`,
+  `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Saved backup file`):
+  those depend on the implementation and are not a difference between the programs, in the
+  tool's output or in a screenshot.
 - Use other `bash` commands only to start, place and stop the two programs. Do not read anything
   under `/app/rebuild`. Do not create or edit the files or settings a check is about; only the
   programs may write them.

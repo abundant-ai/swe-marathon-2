@@ -6,7 +6,8 @@ shell, so a comparison's result comes from this code and not from text the explo
 subcommand prints the submission's side, the reference's side and a RESULT line.
 
   show titles                 titles and sizes of each program's visible windows
-  show clip [LINES]           clipboard text of each program, and their differences
+  show clip [LINES]           clipboard text of each program, and their differences (timing,
+                              cache and backup lines left out; folders as {WORK}, {HOME})
   show file PATH [LINES]      a file each program wrote: size, type, first lines, same or not
   show ls [PATH]              the files in each program's working folder (or a subfolder)
   show pdf PATH               page count and page size of a PDF from each program
@@ -25,6 +26,7 @@ import difflib
 import hashlib
 import io
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -35,6 +37,21 @@ XAUTH = "/cua/x/root.xauth"
 MAX_READ = 4 << 20
 MAX_HASH = 1 << 30
 CONF = ".config/OpenSCAD/OpenSCAD.conf"
+# Console lines that report an implementation's timings, caches and backup files. The scripted GUI
+# sessions leave them out of console text (gui_grade.py, CONSOLE_NOISE); `clip` does the same.
+NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
+                   r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
+PLACES = (("/cua/home-sub", "{HOME}"), ("/cua/home-ref", "{HOME}"), ("/cua/sub", "{WORK}"), ("/cua/ref", "{WORK}"))
+
+
+def as_compared(text: str) -> tuple[str, int]:
+    """Clipboard text as `clip` compares it: without timing, cache and backup lines, and with each
+    program's own folders written as {WORK} and {HOME}. Also the number of lines left out."""
+    for path, name in PLACES:
+        text = text.replace(path, name)
+    rows = text.splitlines()
+    kept = [r for r in rows if not NOISE.match(r)]
+    return "\n".join(kept), len(rows) - len(kept)
 
 
 def read_inside(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | None, str, str | None]:
@@ -136,7 +153,16 @@ def cmd_titles(_: list[str]) -> None:
 
 def cmd_clip(args: list[str]) -> None:
     lines = int(args[0]) if args else 25
-    texts: list[str | None] = [run(["xclip", "-o", "-selection", "clipboard"], disp, timeout=5) for *_x, disp in SIDES]
+    raw = [run(["xclip", "-o", "-selection", "clipboard"], disp, timeout=5) for *_x, disp in SIDES]
+    texts: list[str | None] = []
+    dropped = []
+    for t in raw:
+        kept, n = as_compared(t)
+        texts.append(kept)
+        dropped.append(n)
+    if any(dropped):
+        print(f"(not compared: {dropped[0]} and {dropped[1]} lines about timings, caches and backup files, "
+              "which depend on the implementation)")
     compare_texts(texts, lines)
 
 

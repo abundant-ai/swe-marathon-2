@@ -47,7 +47,7 @@ weight = 0.100000
 [[criterion]]
 id = "design_windows.5"
 description = """
-[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip`.] Design > Flush Caches then F6 prints the same console lines as the reference's, apart from timings.
+[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip`.] Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines.
 """
 type = "binary"
 weight = 0.100000
