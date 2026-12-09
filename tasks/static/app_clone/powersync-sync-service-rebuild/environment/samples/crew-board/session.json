@@ -1,0 +1,64 @@
+{
+ "identities": {
+  "ana": {
+   "sub": "ana",
+   "claims": {}
+  },
+  "raj": {
+   "sub": "raj",
+   "claims": {}
+  }
+ },
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "ana-phone",
+   "identity": "ana",
+   "client_id": "ana-phone",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": [
+     {
+      "stream": "job_notes",
+      "parameters": {
+       "job_id": "j2"
+      },
+      "override_priority": null
+     }
+    ]
+   }
+  },
+  {
+   "op": "connect",
+   "conn": "raj-laptop",
+   "identity": "raj",
+   "client_id": "raj-laptop",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE jobs SET status = 'in_progress' WHERE id = 'j2'",
+    "INSERT INTO job_notes VALUES ('n2', 'j2', 'ana', 'Parts ordered', '2026-11-20 11:00:00+00')"
+   ]
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "DELETE FROM crew_members WHERE crew_id = 'c2' AND technician_id = 'ana'"
+   ]
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}

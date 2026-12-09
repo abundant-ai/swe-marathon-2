@@ -1,0 +1,10 @@
+config:
+  edition: 3
+
+streams:
+  crew_jobs:
+    auto_subscribe: true
+    query: |
+      SELECT j.* FROM jobs AS j
+      JOIN crew_members AS cm ON cm.crew_id = j.crew_id
+      WHERE cm.technician_id = auth.user_id
