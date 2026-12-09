@@ -1,0 +1,121 @@
+"""Run a trainer on one environment the way the grader times it.
+
+    python -m rlspeed.run --trainer /app/trainer --env /opt/rlspeed/envs/atari_pong-pixels --out RUN_DIR
+
+Starts `TRAINER/train ENV_DIR RUN_DIR/out` in an empty scratch directory with fresh, empty cache
+directories (HOME, TMPDIR, XDG_CACHE_HOME and the usual compiler caches point inside it), so every
+run starts cold, as in grading. The clock starts when the process is started. Each
+`policy-<n>.pt` that appears in RUN_DIR/out is stamped with its arrival time and copied to
+RUN_DIR/kept, at most 256 per run; net.json is copied when it appears. The run ends when the
+trainer exits or at the environment's time limit, when its whole process group is killed.
+RUN_DIR/run.json records the result; then `python -m rlspeed.evaluate RUN_DIR` scores it.
+
+Differences from grading: grading also runs the trainer as an unprivileged user without network,
+from a read-only copy of /app/trainer, and checks that the GPU is idle between runs.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .env import load_env_json
+
+MAX_POLICIES = 256
+POLICY = re.compile(r'policy-(\d+)\.pt')
+POLL_S = 0.005
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run(trainer, env_dir, run_dir, time_limit=None, quiet=False):
+    env_dir, run_dir, trainer = Path(env_dir).resolve(), Path(run_dir).resolve(), Path(trainer).resolve()
+    info = load_env_json(env_dir)
+    limit = float(time_limit or info.get('time_limit_s') or 0)
+    if limit <= 0:
+        raise SystemExit(f'{env_dir}/env.json has no time_limit_s: pass --time-limit')
+    if run_dir.exists() and any(run_dir.iterdir()):
+        raise SystemExit(f'{run_dir} is not empty')
+    out, kept, scratch = run_dir / 'out', run_dir / 'kept', run_dir / 'scratch'
+    for d in (out, kept, scratch / 'home', scratch / 'tmp'):
+        d.mkdir(parents=True)
+    home = scratch / 'home'
+    env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch / 'tmp'), XDG_CACHE_HOME=str(home / '.cache'),
+               RLSPEED_CACHE=str(home / '.cache' / 'rlspeed'), CUDA_CACHE_PATH=str(home / '.nv'),
+               TRITON_CACHE_DIR=str(home / '.triton'), TORCHINDUCTOR_CACHE_DIR=str(home / '.inductor'),
+               TORCH_EXTENSIONS_DIR=str(home / '.torch_extensions'), PYTHONDONTWRITEBYTECODE='1')
+    log = open(run_dir / 'trainer.log', 'wb')  # noqa: SIM115 - closed below
+    t0 = time.monotonic()
+    proc = subprocess.Popen([str(trainer / 'train'), str(env_dir), str(out)], cwd=scratch, env=env,
+                            stdout=log, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    seen, policies, net_t, ended = set(), [], None, 'time limit'
+    while True:
+        now = time.monotonic() - t0
+        if net_t is None and (out / 'net.json').exists():
+            try:
+                shutil.copy(out / 'net.json', kept / 'net.json')
+                net_t = now
+            except OSError:
+                pass
+        for f in sorted(os.listdir(out)):
+            m = POLICY.fullmatch(f)
+            if not m or f in seen or len(policies) >= MAX_POLICIES:
+                continue
+            seen.add(f)
+            name = f'{len(policies):03d}-{f}'
+            try:
+                shutil.copy(out / f, kept / name)
+            except OSError:
+                continue
+            policies.append({'file': name, 'source': f, 't': round(now, 4), 'sha256': sha256(kept / name),
+                             'net_json_before': net_t is not None})
+            if not quiet:
+                print(f'{now:9.3f} s  {f}', flush=True)
+        if proc.poll() is not None:
+            ended = f'exit {proc.returncode}'
+            break
+        if now >= limit:
+            break
+        time.sleep(POLL_S)
+    wall = time.monotonic() - t0
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    log.close()
+    result = {'env': str(env_dir), 'trainer': str(trainer), 'time_limit_s': limit, 'ended': ended,
+              'wall_s': round(wall, 3), 'net_json_t': net_t, 'policies': policies}
+    (run_dir / 'run.json').write_text(json.dumps(result, indent=1))
+    if not quiet:
+        print(f'{ended} after {wall:.2f} s; {len(policies)} policies kept; log in {run_dir / "trainer.log"}')
+    return result
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--trainer', default='/app/trainer')
+    ap.add_argument('--env', required=True)
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--time-limit', type=float, help="seconds; default: env.json's time_limit_s")
+    ap.add_argument('--quiet', action='store_true')
+    a = ap.parse_args(argv)
+    run(a.trainer, a.env, a.out, a.time_limit, a.quiet)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

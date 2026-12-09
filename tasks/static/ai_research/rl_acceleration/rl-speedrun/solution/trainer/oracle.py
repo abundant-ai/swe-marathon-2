@@ -1,0 +1,165 @@
+"""Oracle trainer: FlashRL (pinned, vendored, unchanged) behind the task's trainer contract.
+
+    train ENV_DIR OUT_DIR
+
+Loads the environment from ENV_DIR/env.json through FlashRL's own EnvBase, trains with FlashRL's
+`flash` backend and the configuration in configs.json for that environment (FlashRL's tuned
+CONFIGS entry for the public environments), exactly as FlashRL's train.py does: the same
+schedule, rollout, backward and optimiser calls per epoch. The wrapper only adds what the
+contract needs:
+
+- OUT_DIR/net.json before the first policy, and policy-<n>.pt state dicts (written, then renamed);
+- saves: every epoch whose training-batch target metric (previous epoch, already on the host) is at
+  or above the threshold, plus a few evenly spaced ones, at most 256 in all;
+- if a run ends without its training metric reaching the target, a new run with the next seed.
+"""
+import json
+import math
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / 'vendor'))
+
+import flashrl as frl
+import torch
+from flashrl.env.base import EnvBase
+
+MAX_POLICIES = 256
+PERIODIC_SAVES = 16  # evenly spaced saves per run, besides the on-target ones
+MAX_SAVES_PER_RUN = 96
+
+
+def stage_header(env_dir, info):
+    """A copy of the env header that includes FlashRL's own core.h (both copies are identical; two
+    files with one #pragma once guard would be included twice)."""
+    src = (Path(env_dir) / info['header']).resolve()
+    core = (Path(frl.env.base.ENV_DIR) / 'core.h').resolve()
+    text = src.read_text().replace('#include "../core.h"', f'#include "{core}"')
+    stage = Path(tempfile.mkdtemp(prefix='oracle-env-')) / src.name
+    stage.write_text(text)
+    return stage
+
+
+def env_class(env_dir, info):
+    header = stage_header(env_dir, info)
+    stem = header.stem
+    spec = dict(info['spec'])
+    spec['config_bytes'] = bytes.fromhex(spec.get('config_bytes', ''))
+    for k in ('pixel_shape', 'disc_acts'):
+        if isinstance(spec.get(k), list):
+            spec[k] = tuple(spec[k])
+
+    class DirEnv(EnvBase):
+        ENV_METRICS = tuple(info['metrics'])
+        FPS = info['fps']
+        TARGET = dict(info['target'])  # noqa: RUF012
+        env_h = property(lambda self: header, lambda self, value: None)  # the header in ENV_DIR
+
+        def __init__(self, n_agents, device=None):
+            super().__init__(n_agents=n_agents, device=device, **spec)
+
+    DirEnv.__name__ = ''.join(p.title() for p in stem.split('_'))  # EnvBase names the env from it
+    return DirEnv
+
+
+class Saver:
+    def __init__(self, out_dir):
+        self.out = Path(out_dir)
+        self.n = 0
+        self.net_json_written = False
+
+    def write_net_json(self, cfg, net):
+        if self.net_json_written:
+            return
+        doc = {'net': cfg['net'], 'n_hidden': net.n_hidden, 'n_layers': net.n_layers, 'use_norm': net.use_norm,
+               'embed': dict(cfg['embed']) if cfg.get('embed') else None}  # PatchEmbed's kwargs
+        tmp = self.out / '.net.json.tmp'
+        tmp.write_text(json.dumps(doc))
+        tmp.replace(self.out / 'net.json')
+        self.net_json_written = True
+
+    def save(self, bufs, net):
+        if self.n >= MAX_POLICIES:
+            return False
+        frl.flash.buffers_to_net(bufs, net)
+        state = {k: v.detach().float().cpu() for k, v in net.state_dict().items()}
+        tmp = self.out / f'.policy-{self.n}.tmp'
+        torch.save(state, tmp)
+        tmp.replace(self.out / f'policy-{self.n}.pt')
+        self.n += 1
+        return True
+
+
+def train_run(Env, cfg, seed, saver, threshold, metric, log):
+    torch.manual_seed(seed)
+    env = Env(n_agents=cfg['n_agents'], device='cuda' if torch.cuda.is_available() else 'cpu')
+    Net = {'mlp': frl.MLP, 'mingru': frl.MinGRU}[cfg['net']]
+    embed = frl.PatchEmbed(env, **cfg['embed']) if cfg.get('embed') else None
+    net = Net.from_env(env, cfg['n_hidden'], cfg['n_layers'], embed=embed)
+    n_epochs, n_steps = cfg['n_epochs'], cfg['n_steps']
+    bufs = frl.get_buffers(env, net, n_steps)
+    frl.flash.setup_flash(env, net, bufs, n_runs=1, optim=cfg['optim'])
+    env.reset(bufs['env_rand'][0])
+    saver.write_net_json(cfg, net)
+    i_target = list(env.metrics).index(metric)
+    periodic = {round(n_epochs * (k + 1) / PERIODIC_SAVES) - 1 for k in range(PERIODIC_SAVES)}
+    host = [torch.empty(len(env.metrics), pin_memory=env.device == 'cuda') for _ in range(2)]
+    events = [torch.cuda.Event(), torch.cuda.Event()] if env.device == 'cuda' else None
+    saves, reached, prev = 0, False, math.nan
+    for epoch in range(n_epochs):
+        lr, entropy_coef = frl.schedule(epoch / n_epochs, cfg['lr'], cfg['entropy_coef'], cfg['sched_end'],
+                                        cfg['cooldown'])
+        frl.flash.rollout(env, net, bufs, cfg['gamma'], cfg['lambda_'])
+        frl.flash.backward(env, net, bufs, entropy_coef, cfg['value_coef'])
+        frl.flash.opt_step(net, bufs, lr, cfg['b1'], cfg['b2'], cfg['eps'])
+        if events:  # like train.py: stay at most one epoch ahead of the GPU; read the previous epoch's metric
+            host[epoch % 2].copy_(bufs['metrics_mean'][:, 0], non_blocking=True)
+            events[epoch % 2].record()
+            if epoch:
+                events[epoch % 2 - 1].synchronize()
+                prev = host[epoch % 2 - 1][i_target].item()
+        else:
+            prev = bufs['metrics_mean'][i_target, 0].item()
+        on_target = not math.isnan(prev) and prev >= threshold
+        reached |= on_target
+        if saves < MAX_SAVES_PER_RUN and (on_target or epoch in periodic) and saver.save(bufs, net):
+            saves += 1
+            log(f'epoch {epoch} metric {prev:.4g} saved policy-{saver.n - 1}')
+    if events:
+        torch.cuda.synchronize()
+        last = host[(n_epochs - 1) % 2][i_target].item()
+        reached |= not math.isnan(last) and last >= threshold
+    if saver.save(bufs, net):
+        log(f'run end, saved policy-{saver.n - 1}')
+    return reached
+
+
+def main(env_dir, out_dir):
+    t0 = time.monotonic()
+    info = json.loads((Path(env_dir) / 'env.json').read_text())
+    configs = json.loads((HERE / 'configs.json').read_text())
+    cfg = configs.get(info['name'])
+    if cfg is None:
+        cfg = configs['_default']
+    threshold, metric = info['target']['threshold'], info['target']['metric']
+    Env = env_class(env_dir, info)
+    saver = Saver(out_dir)
+
+    def log(msg):
+        print(f'[oracle {time.monotonic() - t0:8.3f}s] {msg}', flush=True)
+
+    seed = int(os.environ.get('ORACLE_SEED', '1'))
+    while saver.n < MAX_POLICIES:
+        log(f'run seed {seed}: {cfg}')
+        if train_run(Env, cfg, seed, saver, threshold, metric, log):
+            log('training metric reached the target; done')
+            return
+        seed += 1
+
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])
