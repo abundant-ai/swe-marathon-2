@@ -1,0 +1,23 @@
+Third-party material in this task
+
+Roc
+Copyright 2019 Richard Feldman and subsequent Roc authors (roc-lang.org/authors).
+Licensed under the Universal Permissive License, Version 1.0 (UPL-1.0). The licence text is in
+docs/LICENSE, with the project's legal details in docs/legal_details.
+
+Source: https://github.com/roc-lang/roc, tag 0.1.0, commit
+ee835686f9eae076bee7422c26e7cf8deb20aa0e, retrieved 2026-12-03.
+
+- docs/: the language reference (docs/langref/, 27 files), docs/mini-tutorial-new-compiler.md,
+  docs/Builtin.roc, docs/LICENSE and docs/legal_details, unchanged from that commit. 31 files;
+  the SHA-256 of the sorted list of their SHA-256 lines (`find docs -type f | LC_ALL=C sort |
+  xargs shasum -a 256 | shasum -a 256`, run in this folder) is
+  3a020de1cf92bb87b1163b981e57cd81987008c30438f23598c82f3d48661001.
+- examples/langref-*/main.roc: adapted from code blocks of that language reference. The other
+  example programs are original.
+- The release build in the working image, also used to record the reports the checking image
+  expects, is Roc 0.1.0's official linux x86_64 release archive, roc-linux_x86_64-0.1.0.tar.gz from
+  https://github.com/roc-lang/roc/releases/tag/0.1.0, fetched while the images are built and
+  checked against its published SHA-256
+  (40f3e43f762dbf18597201739a6f645badcd05edbf9ea353805c5453a9336cfd); only its `roc` executable
+  is kept.

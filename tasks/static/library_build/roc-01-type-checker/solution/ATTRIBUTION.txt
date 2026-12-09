@@ -1,0 +1,39 @@
+Third-party material in the reference solution
+
+The reference builds Roc 0.1.0's own checker from source with the Zig toolchain that source
+requires. Nothing here is prebuilt except that toolchain.
+
+Roc
+Copyright 2019 Richard Feldman and subsequent Roc authors (roc-lang.org/authors).
+Licensed under the Universal Permissive License, Version 1.0 (UPL-1.0): roc-src/LICENSE, with the
+project's legal details in roc-src/legal_details.
+Source: https://github.com/roc-lang/roc, tag 0.1.0, commit
+ee835686f9eae076bee7422c26e7cf8deb20aa0e, retrieved 2026-12-04.
+- roc-src/: build.zig, build.zig.zon, src/, vendor/, LICENSE and legal_details (the paths the
+  package's build.zig.zon lists), unchanged from that commit: 1,360 files, 59,878,205 bytes. The
+  SHA-256 of their sorted "path<TAB>bytes<TAB>git blob SHA-1" lines is
+  fc6d29e4bd410b475daeee4db756a3e54a6ebec58bff5004bac0a6cd6aafbe5a.
+- check-only.py adds one build step to roc-src/build.zig at build time (the file itself stays as
+  released); its docstring says what the step builds and why.
+
+Zig 0.17.1 (the version roc-src/build.zig.zon requires)
+Copyright (c) Zig contributors. MIT licence (LICENSE inside the archive).
+- zig/zig-x86_64-linux-0.17.1.tar.xz: https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz,
+  57,411,036 bytes, SHA-256 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a (the
+  published value; solve.sh checks it).
+
+Zig packages pinned by roc-src/build.zig.zon, as Zig stores them (file name = the package hash
+that build.zig.zon names; each archive carries its licence)
+- zig-packages/bytebox-0.0.1-SXc2sdymDwDisdVtvnk6RwklNLD8_0tN9QeOk-beQvJB.tar.gz: bytebox,
+  https://github.com/lukewilliamboswell/bytebox/archive/a47174a91c2b03fe9f7982ca914633a15123b017.tar.gz,
+  MIT; SHA-256 d2d3ffc3918b43af4a4c8f83216381dcbc0243cc358b5e001a98eba9d83d27f6.
+- zig-packages/stable_array-0.1.0-3ihgvVtnAADGV_7qnu3FIy1wTYraU_qBy17aAAOAREAx.tar.gz:
+  zig-stable-array (a bytebox dependency),
+  https://github.com/lukewilliamboswell/zig-stable-array commit 62d68d6c5a4c412e2aa82fad1f90eaed061ea39b,
+  public domain (Unlicense); SHA-256 4a7c6c57607adf94bc3f1a65e9972cafaacd2e9cb4a0bc68b8ed54c27f7e6369.
+- zig-packages/zstd-1.5.7-1-KEItkAMwAAD6OKY3m0OOmXG7aL-aLUfrDqbP5J5oYapU.tar.gz: the Zig build of
+  zstd, https://github.com/allyourcodebase/zstd/archive/e1a501be57f42c541e8a5597e4b59a074dfd09a3.tar.gz,
+  MIT, with zstd's own licence beside it; SHA-256 65aee2f1da100e5cf08d2726f061aac7068eeea055cf6dfe2aa8579321c1b62f.
+- zig-packages/N-V-__8AAGxifwAAGwXwvsnl_aOXFGLZTeYCu0WBhuEXr96u.tar.gz: zstd 1.5.7,
+  https://github.com/facebook/zstd tag v1.5.7, commit f8745da6ff1ad1e7bab384bd1f9d742439278e99,
+  BSD-3-Clause or GPL-2.0; SHA-256 877e6ef8aa8fb1cf71650ef126ed793387ad3e7048337dcd5151b834accc647c.
