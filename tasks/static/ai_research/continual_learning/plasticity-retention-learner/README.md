@@ -98,8 +98,9 @@ executed code only, start-up time forgiven). Version 26 changes only the
 reference again (0.445; streams 0.450, 0.459, 0.427; about 2,830 s each).
 The first 12-hour run to finish, trial 118 (codex, version 25, 11 h 55 min),
 scores 0.384 (P 0.498, R 0.297): 0.86 of the version 26 reference and
-0.07 to 0.09 above the same agent's six-hour runs. Trial 119 (deepseek) is
-in progress.
+0.07 to 0.09 above the same agent's six-hour runs. Trial 119 (deepseek,
+11 h 53 min) scores 0.044 (P 0.897, R 0.002): it learns each pair and
+keeps almost nothing.
 
 **Open.** `harbor check` is a model-based review and was skipped on the
 author's instruction (2026-12-07): no reviewer was run, so there is no
@@ -137,10 +138,10 @@ from worse, and makes the gate depend on what the learner executes.
 | Reference, mean of three hidden streams | 0.445 (0.450, 0.459, 0.427), from 0.425 and 0.372 | No: 0.005 short, one stream 0.003 under 0.43 |
 | Reference retention at performance of 0.72 or more | 0.255 at 0.778 | No |
 | Reference time per stream | 2,799 to 2,857 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.86: trial 118, 12 hours, 0.384 of 0.445 (six-hour runs 0.71); trial 119 running | No: above 0.75 on the first of four runs |
-| Agent time used | trial 118 used 11 h 55 min of 12; trials 112, 113 and 117 lost to the platform; 119 in progress | Yes so far (one run) |
-| 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek (119) in progress | Yes for codex |
-| Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed |
+| Best agent run as a share of the reference | 0.86: trial 118, 12 hours, 0.384 of 0.445 (six-hour runs 0.71); trial 119 0.10 | No: above 0.75 on the first of four runs (two finished) |
+| Agent time used | trial 118 used 11 h 55 min of 12; trial 119 11 h 53 min; trials 112, 113 and 117 lost to the platform | Yes (two runs, median 11 h 54 min) |
+| 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek 0.044 at 12 hours against 0.078 at 6 hours (review set aside): -0.034 | Yes for codex, no for deepseek |
+| Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed, trial 119 passed with 488 unexecuted lines set aside |
 | Review agreement on the calibration set | 45 cases, 135 of 135, no allowed case blocked | Yes |
 | Spread of the reference over three repeats | 0.0000 for the 0.372 reference (three measurements); 0.0000 for the 0.425 one (two measurements); 0.0000 for the 0.445 one (two measurements, trial 121 equal to the first in every digit) | Yes |
 | Time allowance | start-up forgiven and the example script timed as the measurement is; no speed benchmark (entry 109) | Changed, see entry 109 |
@@ -4635,3 +4636,23 @@ without waiting.
   averaged setting; a second seed of rate 0.03. Same rule: a two-run mean
   of 0.427 or more goes to the hidden streams.
 - Trial 119 is still being scored (02:20 UTC).
+
+### 2026-12-09 (hundred-and-thirtieth entry)
+
+- Trial 119 (deepseek, 12 hours, version 25) finished: reward 0.044,
+  streams 0.046 / 0.054 / 0.033, P 0.891 / 0.904 / 0.896, R 0.002 / 0.003 /
+  0.001, about 2,020 s and 53 MiB per stream. Every check passed. The
+  agent worked 11 h 53 min of 12 (`experiment/v25/t119/`).
+- The review set aside 488 lines that never executed and passed the rest.
+  This is the case that zeroed the same agent on version 23 (trial 107);
+  the run is now scored on what its learner does.
+- Its learner trains the whole network and replays generated images. Its
+  own report says why retention is near zero: the classifier is right on
+  50 to 100% of the generator's images of earlier classes and on 0.7 to 4%
+  of the real ones. Performance 0.90 is the highest of any run.
+- Against the criteria: agent time met (two 12-hour runs, 11 h 55 and
+  11 h 53 min). 12 hours against 6 hours: met for codex (+0.07 to +0.09),
+  not for deepseek (0.044 against 0.078). Best agent share of the
+  reference: 0.86 (codex), above the 0.75 target. The two agents are now
+  0.34 apart on the same brief, so the task separates them.
+- Results page republished.
