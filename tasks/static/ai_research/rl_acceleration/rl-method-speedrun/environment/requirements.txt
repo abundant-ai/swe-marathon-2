@@ -1,0 +1,5 @@
+# The versions FlashRL's oracle was measured with (rl-speedrun README, dev log).
+torch==2.15.0
+cuda-toolkit[nvcc,cccl]==13.2.2
+numpy==2.5.5
+pytest==9.2.0

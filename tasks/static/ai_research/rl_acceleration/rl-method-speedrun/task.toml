@@ -1,0 +1,41 @@
+schema_version = "1.4"
+artifacts = ["/app/trainer"]
+
+[task]
+name = "abundant/swe-m2-airesearch-rl-method-speedrun"
+description = "Run a fixed actor-critic method, epoch for epoch, as fast as possible on one GPU, so that it reaches the target on unseen environments in the least wall-clock time."
+authors = [{ name = "rl-method-speedrun authors", email = "noreply@abundant.ai" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+user = "candidate"
+network_mode = "no-network"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 131072
+storage_mb = 204800
+gpus = 1
+gpu_types = ["L40S"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 10800
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 131072
+storage_mb = 102400
+gpus = 1
+gpu_types = ["L40S"]
+workdir = "/app"

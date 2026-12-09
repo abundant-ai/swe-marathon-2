@@ -29,6 +29,7 @@ FLASHRL = Path(os.environ.get('FLASHRL_DIR', '/opt/flashrl'))
 OUT = Path(os.environ.get('REPLICATE_OUT', '/app/replicate'))
 RESULTS = OUT / 'results.json'
 CACHE = Path.home() / '.cache' / 'flashrl'
+BACKEND = os.environ.get('REPLICATE_BACKEND')  # flash (FlashRL's default) or torch; headroom runs set it
 
 # (env, config, seeds, published claim). Seeds follow the author's counts where the comment gives
 # one; otherwise 8. The claim is the CONFIGS comment at commit 64a404b7, verbatim.
@@ -125,6 +126,8 @@ def worker(env_name, config, seeds, launch_t):
     for seed in seeds:
         argv = ['--env', env_name, '-c', config, '--seed', str(seed), '--plots', 'none',
                 '--play_time', 'none', '--log', str(logdir)]
+        if BACKEND:
+            argv += ['-b', BACKEND]
         args = train_mod.parse_args(argv)
         Env = frl.env.ENVS[env_name]
         metric = Env.TARGET.get('metric', 'return')
@@ -227,8 +230,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', nargs='*', help='Env/config entries to run')
     ap.add_argument('--seeds-scale', type=float, default=1.0)
+    ap.add_argument('--n-seeds', type=int, help='seeds per configuration, overriding CASES and --seeds-scale')
     a = ap.parse_args()
     results = {'flashrl_commit': os.environ.get('FLASHRL_COMMIT'), 'gpu_label': os.environ.get('PROBE_GPU'),
+               'backend': BACKEND or 'flash',
                'started_unix': time.time(),
                'machine': {'nvidia_smi': sh(['nvidia-smi', SMI_QUERY, '--format=csv,noheader']),
                            'torch': sh([sys.executable, '-c', TORCH_INFO]),
@@ -238,7 +243,7 @@ def main():
     for env_name, config, n_seeds, claim in CASES:
         if a.only and f'{env_name}/{config}' not in a.only:
             continue
-        n = max(1, round(n_seeds * a.seeds_scale))
+        n = a.n_seeds or max(1, round(n_seeds * a.seeds_scale))
         shutil.rmtree(CACHE, ignore_errors=True)
         recs, info_cold = run_worker(env_name, config, [1], timeout=1200)
         for r in recs:
