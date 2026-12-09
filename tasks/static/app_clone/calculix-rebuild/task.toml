@@ -18,7 +18,7 @@ rated_at = "2026-12-01T22:30:06Z"
 source_ref = "snapshot-bf7e480039e192f1"
 harbor_report = "experiment/check/calculix-check-1/check-result.json"
 # rubric_sha256 is the digest of the harbor check rubric applied (resources/task-implementation.toml
-# of the benchmark repository at rating time), not of tests/cua/rubric.json.
+# of the benchmark repository at rating time), not of scripts/cua/rubric.json.
 rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
 
 [metadata.task_rating.scores]

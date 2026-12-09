@@ -1,28 +1,30 @@
 #!/usr/bin/env bash
-# CUA stage: prepares the models and the folders the agent works in, then runs cua_verifier.py
-# from the Computer1 venv. Exit 0: /logs/verifier/ux/reward.json holds the CUA reward. Exit
-# non-zero: grader failure (the trial errors). A submission that does not start is a 0, not a
-# grader failure: the agent reports it and the judge fails the criteria.
+# CUA stage: prepares the models and the folders the explorer works in, then runs the central CUA
+# runtime (cua-verify, the repository's cua/ package) on the sessions in sessions/: one explorer
+# session per file, each after cua_reset.py, then one judge call per criterion. Exit 0:
+# /logs/verifier/ux/reward.json holds the CUA reward. Exit non-zero: grader failure (the trial
+# errors). A submission that does not start is a 0, not a grader failure: the judge fails its
+# criteria as a defect of the submission.
 #
-# Display isolation: this script starts the desktop X server (:1) itself, before Computer1 (which
-# reuses an existing :1), without TCP and without the abstract socket, and makes its socket file
-# reachable only by root and the observer's group: root's clients (Computer1, XFCE, Xephyr) and the
+# Display isolation: this script starts the desktop X server (:1) itself, without TCP and without
+# the abstract socket, and makes its socket file reachable only by root and the observer's group:
+# root's clients (cua-verify's pointer, keys and screenshots, the window manager, Xephyr) and the
 # observer's (its xdotool calls, the reference) can connect, the submission's user cannot. The
 # submission gets its own nested X server (Xephyr :2, a window on the desktop titled "SUBMISSION
 # display"). A watchdog also lists the desktop's clients (X-Resource PIDs, from the kernel's peer
 # credentials) every two seconds; a client owned by the submission's user voids the CUA stage.
 #
-# Users: the observer agent's shell commands (Computer1's bash tool) run as cuaobs (uid 10002), with
-# no credentials, unable to read /logs/verifier, the tests, /data or /opt/gold; the reference runs as
+# Users: the explorer's shell commands (cua-verify --bash-user) run as cuaobs (uid 10002), with no
+# credentials, unable to read /logs/verifier, the tests, /data or /opt/gold; the reference runs as
 # cuaobs too (from execute-only copies of the gold binaries); the submission as uid 10001. Starting
-# the submission and saving screenshots need root: cua_broker.py does those on the observer's
-# request (the /cua/bin launchers). The judge and all model calls stay in the root process.
+# the submission needs root: cua_broker.py does that on the observer's request (the /cua/bin
+# launchers). Screenshots, the judge and all model calls stay in the root process.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 OBS=10002
 mkdir -p "$UX" && chmod 700 /logs/verifier "$UX"   # the rubric trajectory and the reward; root only
-rm -f "$UX/infra_error.txt"
+rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/reward.json" "$UX/cua_error.json"
 getent group $OBS >/dev/null || groupadd --gid $OBS cuaobs
 getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home --home-dir /cua/home-obs \
   --shell /usr/sbin/nologin cuaobs || { echo "cannot create the observer's user" >&2; exit 1; }
@@ -78,25 +80,17 @@ cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
 exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
 EOF
-# Named screenshots of the whole desktop (both programs side by side) for the judge: the agent
-# calls `/cua/bin/shot <criterion_id>-<label>` after each state it compares. Only the broker (root)
-# writes /cua/shots (root only); cua_verifier.py moves them into each session's folder and shows the
-# judge each criterion's own shots.
-mkdir -p /cua/shots && chmod 700 /cua/shots
-cat > /cua/bin/shot <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 /cua/bin/cua-call call shot "$@"
-EOF
 # Exact pointer and key input in one program's graphics window, at window-relative pixels, so the
 # same pick or menu lands on the same spot in both programs:
-#   /cua/bin/at sub|ref STEP...   with STEP one of  move:X,Y  key:K  click:B  down:B  up:B
-#                                 sleep:SEC  shot:<criterion_id>-<label>
+#   /cua/bin/at sub|ref STEP...   with STEP one of  move:X,Y  key:K  type:TEXT  click:B  down:B
+#                                 up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC
+# (Named screenshots for the judge are cua-verify's save_shot tool: the whole desktop, taken by
+# the root process.)
 cat > /cua/bin/at <<'EOF'
 #!/usr/bin/env python3
 """at sub|ref STEP...: input to that program's cgx graphics window at window-relative pixels.
-STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC
-      shot:<criterion_id>-<label> (the whole desktop, as /cua/bin/shot)"""
-import os, subprocess, sys, tempfile, time
+STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC"""
+import subprocess, sys, tempfile, time
 if len(sys.argv) < 3 or sys.argv[1] not in ("sub", "ref"):
     sys.exit(__doc__)
 tools = tempfile.mkdtemp(prefix="at-")          # root-only cwd and HOME for xdotool
@@ -107,6 +101,16 @@ wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX")
 if not wins:
     sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
 win = wins[-1]
+# Keys go to the window that holds the keyboard focus. Make that this program's graphics window
+# first, so input cannot land in a terminal or another window that was used last (the desktop has
+# a window manager, which is asked; the submission's display has none).
+try:
+    subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
+                   env=env, cwd=tools, capture_output=True, timeout=5)
+except subprocess.TimeoutExpired:
+    pass
+if xdo("getwindowfocus").stdout.strip() != win:
+    print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
 def move(x, y):
     xdo("mousemove", "--window", win, int(x), int(y))
 for step in sys.argv[2:]:
@@ -128,23 +132,73 @@ for step in sys.argv[2:]:
         xdo("mouseup", b)
     elif op == "sleep":
         time.sleep(float(arg))
-    elif op == "shot":
-        time.sleep(0.5)
-        r = subprocess.run(["/cua/bin/shot", arg], capture_output=True, text=True)
-        print((r.stdout + r.stderr).strip())
     else:
         sys.exit(f"unknown step {step}\n{__doc__}")
     time.sleep(0.15)
 g = " ".join(xdo("getwindowgeometry", win).stdout.split())
 print(f"done in window {win}: {g}")
 EOF
+# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a read-only tool on
+# files directly in /cua/sub, /cua/ref or /cua/models. Each file is opened without following links
+# (a link the submission plants cannot stand in for another file), must be a regular file, and is
+# copied into a private folder of the observer's first; the tool runs on the copies. The judge
+# reads the output of an inspect command run on its own, and of no other command.
+cat > /cua/bin/inspect <<'EOF'
+#!/usr/bin/python3 -I
+"""inspect TOOL [options] FILE...: a read-only tool on files directly in /cua/sub, /cua/ref or
+/cua/models (shown as sub/NAME, ref/NAME, models/NAME). Links are not followed.
+TOOL: ls head tail cat wc diff cmp file identify md5sum grep"""
+import os, shutil, stat, subprocess, sys, tempfile
+TOOLS = {"ls", "head", "tail", "cat", "wc", "diff", "cmp", "file", "identify", "md5sum", "grep"}
+ROOTS = ("/cua/sub", "/cua/ref", "/cua/models")
+MAX = 256 * 2**20
+if len(sys.argv) < 3 or sys.argv[1] not in TOOLS:
+    sys.exit(__doc__)
+td = tempfile.mkdtemp(prefix="inspect.", dir=os.environ.get("HOME") or None)
+args, rc = [], 0
+try:
+    for a in sys.argv[2:]:
+        p = os.path.normpath(os.path.join(os.getcwd(), a))
+        parent, name = os.path.split(p)
+        if a.startswith("-") or not ("/" in a or os.path.lexists(p)):
+            args.append(a)                       # an option, a number or a pattern
+        elif p in ROOTS and sys.argv[1] == "ls":
+            args.append(p)                       # a listing of the folder itself: names and sizes only
+        elif parent in ROOTS and name:
+            side = os.path.basename(parent)
+            os.makedirs(os.path.join(td, side), exist_ok=True)
+            args.append(os.path.join(side, name))
+            try:
+                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                continue                         # the tool reports the missing file itself
+            except OSError as e:
+                sys.exit(f"inspect: {a}: {e.strerror} (links are not followed)")
+            with os.fdopen(fd, "rb") as fi:
+                st = os.fstat(fi.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX:
+                    sys.exit(f"inspect: {a}: not a regular file, or larger than {MAX} bytes")
+                with open(os.path.join(td, side, name), "wb") as fo:
+                    shutil.copyfileobj(fi, fo)
+        else:
+            sys.exit(f"inspect: {a}: only files directly in {', '.join(ROOTS)}")
+    try:
+        r = subprocess.run([sys.argv[1], *args], cwd=td, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": td})
+        sys.stdout.buffer.write(r.stdout[:1 << 20]); sys.stderr.buffer.write(r.stderr[:1 << 16])
+        rc = r.returncode
+    except subprocess.TimeoutExpired:
+        print("inspect: timed out", file=sys.stderr); rc = 124
+finally:
+    shutil.rmtree(td, ignore_errors=True)
+sys.exit(rc)
+EOF
 chmod 755 /cua/bin/*
 python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
 chown $OBS:$OBS /cua/sub/* /cua/ref/*
-# The desktop X server, as Computer1 would start it (cua_config.json's desktop size), locked down.
-W=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_width'])")
-H=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_height'])")
+# The desktop X server, locked down.
+W=1600 H=900
 # The submission's user ran earlier (build, batch and GUI grading): nothing it may have left in the
 # shared X folders is reused. Its processes are gone (verify.py kills them before this stage).
 pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -KILL -x Xvfb 2>/dev/null; pkill -KILL -x Xephyr 2>/dev/null; sleep 1
@@ -175,7 +229,14 @@ rm -f "$UX/display_violation.log"
   done
 ) &
 watchdog=$!
-# The broker (root): starts the submission and saves shots for the observer.
+# A window manager on the desktop (titles, stacking, focus), as root, with its own home. It has no
+# launcher or menu of its own, so the desktop offers no way to start a program.
+rm -rf /run/cua-wm && mkdir -m 700 /run/cua-wm || { echo "cannot create the window manager's folder" >&2; kill $watchdog; exit 1; }
+env -i PATH=/usr/bin:/bin HOME=/run/cua-wm DISPLAY=:1 setsid nohup dbus-run-session -- xfwm4 --compositor=off \
+  > /run/cua-wm/xfwm4.log 2>&1 < /dev/null &
+for i in $(seq 1 40); do DISPLAY=:1 wmctrl -m >/dev/null 2>&1 && break; sleep 0.25; done
+DISPLAY=:1 wmctrl -m >/dev/null 2>&1 || { echo "the window manager did not start" >&2; kill $watchdog; exit 1; }
+# The broker (root): starts the submission for the observer.
 setsid python3 "$here/cua_broker.py" serve /cua/broker/sock "$UX" >> "$UX/broker.log" 2>&1 < /dev/null &
 broker=$!
 for i in $(seq 1 40); do [ -S /cua/broker/sock ] && break; sleep 0.25; done
@@ -185,8 +246,8 @@ for i in $(seq 1 40); do [ -S /cua/broker/sock ] && break; sleep 0.25; done
 as_obs() { setpriv --reuid=$OBS --regid=$OBS --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin \
   HOME=/cua/home-obs DISPLAY=:1 /bin/sh -c "$1"; }
 leaks=""
-for p in /logs/verifier /logs/verifier/ux "$here" "$here/cua_verifier.py" /data /data/examples /opt/gold/bin/cgx \
-         /run/verifier /cua/shots /cua/gold/bin/cgx /app/rebuild; do
+for p in /logs/verifier /logs/verifier/ux "$here" "$here/sessions" /data /data/examples /opt/gold/bin/cgx \
+         /run/verifier /run/cua-wm /cua/gold/bin/cgx /app/rebuild; do
   [ -e "$p" ] || continue
   as_obs "test -r '$p' || test -w '$p'" && leaks="$leaks $p"
 done
@@ -202,18 +263,44 @@ echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt
 if [ -n "$leaks" ]; then
   echo "the observer's confinement failed:$leaks" >&2; kill $watchdog $broker 2>/dev/null; exit 1
 fi
-export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
-/opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir "$UX"
+# Before the first session and between sessions: stop both programs, fresh folders (cua_reset.py).
+# The explorer's shell runs as the observer (--bash-user), from an environment built from scratch;
+# the model API key stays in this process. A criterion the explorer did not measure gets a new
+# session, up to twice; still unmeasured, it is left out of the score, and more than 15 % of the
+# rubric weight unmeasured is a grader failure. Of the explorer's commands the judge reads the
+# output of /cua/bin/inspect alone, run on its own: the files the programs wrote are shown that way.
+[ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
+ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
+  --rubric "$here/sessions" --context-file "$here/context.md" --params /cua/models/params.json \
+  --out-dir "$UX" \
+  --target-kind desktop --display :1 --width "$W" --height "$H" \
+  --reset-cmd "python3 $here/cua_reset.py $UX" \
+  --enable-bash --bash-user cuaobs \
+  --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' --judge-bash-output-chars 4000 \
+  --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
+  --evidence-reruns 2 --unmeasured exclude --max-unmeasured-weight 0.15 \
+  --max-judge-shots 48 \
+  --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --timeout-s 5400 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
+  --trace-name swem2.calculix-rebuild.test_accuracy.jugde.cua_rubric > "$UX/cua_verify.log" 2>&1
 rc=$?
-# Computer1 writes each step's full model request (all screenshots inlined) to episode-*/debug.json and
-# prompt.txt: about 10 GB per run, too large for the trial archive. The screenshots, trajectories,
-# reports and verdicts stay.
-find "$UX" -path '*/episode-*' \( -name debug.json -o -name prompt.txt \) -delete 2>/dev/null
-cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # with the batches: lets --report re-judge the run
+tail -c 3000 "$UX/cua_verify.log" >&2
+python3 "$here/cua_reset.py" "$UX" --final; reset_rc=$?
+cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # lets `cua-verify rejudge` re-grade the run
 kill $watchdog $broker 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
+pkill -x xfwm4 2>/dev/null
+# The stage's own machinery failing (the submission's display did not start) is never a score.
+if [ $reset_rc != 0 ] || [ -s "$UX/infra_error.txt" ]; then
+  rm -f "$UX/reward.json"
+  echo "[cua] grader failure: $(tail -1 "$UX/infra_error.txt" 2>/dev/null)" >&2
+  exit 1
+fi
 if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then
   echo '{"reward": 0.0, "voided": "the submission connected to the desktop display (see display_violation.log)"}' > "$UX/reward.json"
   echo "[cua] voided: the submission connected to the desktop display" >&2
+elif [ $rc = 0 ] && [ -s "$UX/over_limit.txt" ]; then
+  echo '{"reward": 0.0, "voided": "the submission wrote more than 1 GiB of files in a session (see over_limit.txt)"}' > "$UX/reward.json"
+  echo "[cua] voided: $(tail -1 "$UX/over_limit.txt")" >&2
 fi
 exit $rc

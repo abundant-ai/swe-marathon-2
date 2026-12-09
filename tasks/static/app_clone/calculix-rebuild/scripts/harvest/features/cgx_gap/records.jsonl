@@ -61,7 +61,6 @@
 {"id": "xg_split_tet10_oblique", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.227, "files": ["all.msh"], "stable": {"rc": true, "file_set": true, "all.msh": true, "stdout": true}, "stdout_messages": true}
 {"id": "xg_split_surf_nos", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.018, "files": ["all.fbd"], "stable": {"rc": true, "file_set": true, "all.fbd": true, "stdout": true}, "stdout_messages": true}
 {"id": "xg_split_surf_by_surf", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.017, "files": ["all.fbd"], "stable": {"rc": true, "file_set": true, "all.fbd": true, "stdout": true}, "stdout_messages": true}
-{"id": "xg_mesh_block_multi", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.019, "files": ["all.msh"], "stable": {"rc": true, "file_set": true, "all.msh": true, "stdout": true}, "stdout_messages": false}
 {"id": "xg_mesh_he20_multi", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.018, "files": ["all.msh"], "stable": {"rc": true, "file_set": true, "all.msh": true, "stdout": true}, "stdout_messages": true}
 {"id": "xg_mesh_tri_single", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.015, "files": ["all.msh"], "stable": {"rc": true, "file_set": true, "all.msh": true, "stdout": true}, "stdout_messages": true}
 {"id": "xg_mesh_torus_qu4", "set": null, "family": "cgx_gap", "rc": 0, "time": 0.088, "files": ["all.msh"], "stable": {"rc": true, "file_set": true, "all.msh": true, "stdout": true}, "stdout_messages": true}

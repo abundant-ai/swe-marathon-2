@@ -259,18 +259,20 @@ def cua() -> float:
 
 
 def cua_criteria() -> dict[str, float]:
-    """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided."""
+    """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided.
+    A criterion the stage could not measure (left out of the CUA reward) is not listed."""
     try:
-        verdicts = json.loads((OUTPUT / "ux/cua_judge_report.json").read_text())[
-            "verdicts"
-        ]
+        verdicts = json.loads((OUTPUT / "ux/reward-details.json").read_text())["verdicts"]
     except (OSError, ValueError, KeyError):
         return {}
-    score = {"PASS": 1.0, "PARTIAL": 0.5, "FAIL": 0.0}
     out = {}
-    for k, v in verdicts.items():
-        out[f"cua/{k}"] = score.get(v.get("verdict"), 0.0)
-        print(f"[cua] {k}: {v.get('verdict')}: {v.get('reason', '')[:300]}")
+    for v in verdicts:
+        k, reason = v.get("criterion_id"), str(v.get("reason", ""))[:300]
+        if v.get("excluded"):
+            print(f"[cua] {k}: unmeasured, left out of the score: {reason}")
+            continue
+        out[f"cua/{k}"] = float(v.get("score") or 0.0)
+        print(f"[cua] {k}: {v.get('status')} ({v.get('failure_source')}): {reason}")
     return out
 
 

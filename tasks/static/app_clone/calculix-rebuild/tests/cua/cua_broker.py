@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Launcher broker for the CUA stage: the few privileged things the observer agent may ask for.
 
-The observer agent's shell runs as an unprivileged user (cuaobs, uid 10002). Starting the
-submission as its own user (uid 10001) and saving screenshots into the root-only shot folder need
-root, so cua_stage.sh runs this broker as root:
+The explorer's shell runs as an unprivileged user (cuaobs, uid 10002). Starting the submission as
+its own user (uid 10001) needs root, so cua_stage.sh runs this broker as root:
 
     cua_broker.py serve SOCKET UX_DIR
 
@@ -12,21 +11,21 @@ and the /cua/bin launchers call it as the observer:
     cua_broker.py call OP [ARG...]
 
 OPs: run-submission (cgx in an xterm on the submission's nested display), run-submission-ccx,
-shot NAME, stop-submission. The caller hands over its stdin/stdout/stderr (SCM_RIGHTS), so the
+stop-submission. The caller hands over its stdin/stdout/stderr (SCM_RIGHTS), so the
 program writes to the caller's terminal as if the caller had started it, and the call returns the
 program's exit status. When the caller dies (e.g. `pkill -f run-submission`), the broker kills the
 program it started for it.
 
 The submission's display (Xephyr :2) is started here, as root, the first time it is needed. If it
 does not come up, that is a grader failure, not the submission's: the broker writes
-UX_DIR/infra_error.txt (cua_verifier.py then stops with a grader failure) and refuses the launch.
+UX_DIR/infra_error.txt (cua_reset.py and cua_stage.sh then stop with a grader failure) and refuses
+the launch.
 Only root and the observer's uid may connect (SO_PEERCRED). Standard library only."""
 from __future__ import annotations
 
 import array
 import json
 import os
-import re
 import select
 import signal
 import socket
@@ -38,8 +37,6 @@ import time
 
 SUB_UID = 10001
 OBS_UID = 10002
-SHOTS = "/cua/shots"
-SHOT_NAME = re.compile(r"^[a-z0-9_-]+$")
 XEPHYR_SOCKET = "/tmp/.X11-unix/X2"
 XEPHYR_TITLE = "SUBMISSION display"
 XEPHYR_START_SEC = 20
@@ -67,14 +64,6 @@ def submission_cgx_argv(cwd: str, args: list[str]) -> list[str]:
 
 def submission_ccx_argv(cwd: str, args: list[str]) -> list[str]:
     return as_submission(cwd, SUB_ENV, ["/app/rebuild/bin/ccx", *args])
-
-
-def shot_path(name: str, folder: str = SHOTS) -> str:
-    """Free file name for a shot: a repeated name gets -2, -3, ..."""
-    f, n = f"{folder}/{name}.png", 2
-    while os.path.lexists(f):
-        f, n = f"{folder}/{name}-{n}.png", n + 1
-    return f
 
 
 # ---------------------------------------------------------------- server
@@ -162,19 +151,6 @@ class Broker:
 
     def run(self, req: dict, conn: socket.socket, fin: int, fout: int, ferr: int) -> int:
         op, args, cwd = req.get("op"), [str(a) for a in req.get("args", [])], str(req.get("cwd") or "/cua/sub")
-        if op == "shot":
-            name = args[0] if args else ""
-            if not SHOT_NAME.match(name):
-                os.write(ferr, b"usage: shot <criterion_id>-<label> (lower-case letters, digits, _ and -)\n")
-                return 2
-            f = shot_path(name)
-            r = subprocess.run(["import", "-window", "root", f], env={"PATH": "/usr/bin:/bin", "DISPLAY": ":1"},
-                               capture_output=True, timeout=60)
-            if r.returncode != 0 or not os.path.isfile(f):
-                os.write(ferr, b"screenshot failed\n")
-                return 1
-            os.write(fout, f"saved {f}\n".encode())
-            return 0
         if op == "stop-submission":
             subprocess.run(["pkill", "-KILL", "-u", str(SUB_UID)], capture_output=True)
             os.write(fout, b"stopped the submission's programs\n")
