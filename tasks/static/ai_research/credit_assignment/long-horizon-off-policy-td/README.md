@@ -2923,3 +2923,13 @@ Fix for version 19:
 
 An independent review of the revised proposition is running. GPT-6.2 Sol (142) and DeepSeek v4.1
 Flash (143) started at 07:50 UTC on the version 18 bundle, whose task files are unchanged.
+
+### 2026-12-09 — GPT trial 142 failed in agent setup
+
+GPT-6.2 Sol (142) never started work. The image built in 3.2 minutes; then the codex agent's own
+setup, which runs `apt-get update && apt-get install -y nodejs npm` inside the task image, hit
+Oddish's 360-second agent-setup limit at 08:00 UTC. Nothing in the task's files was involved, and
+the earlier GPT trial on version 16 (116) set up normally, so this looks like another slow-network
+fault on the host. Rerunning it needs the user's approval. The candidate-visible task is the same
+in versions 18 and 19 (only the oracle changed), so a GPT rerun can go with the version 19 oracle.
+DeepSeek (143) is still running.
