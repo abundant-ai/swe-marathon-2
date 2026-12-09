@@ -2875,3 +2875,20 @@ The commands are otherwise unchanged, so a build that succeeds produces the same
 local checks pass (18 passed, 2 skipped) and the bundle was re-staged (173 files). Docker is not
 available in this session, so the build itself was not run here; the download step was run on its
 own and works. Resubmitting waits for the user's approval.
+
+### 2026-12-09 — version 18 resubmitted with the retrying Dockerfiles
+
+The user approved resubmitting all four trials. Model trials 134 and 135 were cancelled by ID
+while still queued; the nop trial (133) was left to finish. The re-staged bundle matched the
+committed Dockerfiles (173 files). `oddish run … -c scripts/oddish/agents-v18b.yaml --background`
+at 06:51 UTC created Oddish task version 18 with these trials:
+
+| Trial | Agent | Model |
+| --- | --- | --- |
+| 140 | oracle | — |
+| 141 | nop | — |
+| 142 | codex | GPT-6.2 Sol, reasoning effort max |
+| 143 | mini-swe-agent | DeepSeek v4.1 Flash |
+| 139, 144 | Oddish's automatic QA audits (GLM-5.3 Flash; GPT-6.2 Sol) | not solves |
+
+Results, with agent, checking and total time, will be added as the trials finish.
