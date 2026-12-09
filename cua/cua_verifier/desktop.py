@@ -211,13 +211,26 @@ class DesktopSession:
 
     async def _xdo(self, *args: str) -> str:
         self._ensure_display_alive()
-        rc, stdout, stderr = await self._runner(
-            ["xdotool", *args], self._env, self.action_timeout_s
-        )
+        try:
+            rc, stdout, stderr = await self._runner(
+                ["xdotool", *args], self._env, self.action_timeout_s
+            )
+        except TimeoutError as exc:
+            # One stalled input command is the model's to see and work around, like any other
+            # failed action; it must not end the session.
+            raise DesktopActionError(
+                f"xdotool {' '.join(args)} timed out after {self.action_timeout_s:.0f}s"
+            ) from exc
         if rc != 0:
             err = (stderr or stdout).decode("utf-8", errors="replace").strip()
             raise DesktopActionError(f"xdotool {' '.join(args)} exited {rc}: {err}")
         return stdout.decode("utf-8", errors="replace").strip()
+
+    async def _move_pointer(self, x: int, y: int) -> None:
+        # No `--sync`: it waits for the pointer to leave its old position, so a move to where the
+        # pointer already is blocks for about 15 s (xdotool polls 500 times). Each xdotool call
+        # closes its connection before returning, so the next command still arrives after the move.
+        await self._xdo("mousemove", str(x), str(y))
 
     async def _grab_screen_png(self) -> bytes:
         self._ensure_display_alive()
@@ -319,7 +332,7 @@ class DesktopSession:
             async def _do_click() -> None:
                 if action.x is not None and action.y is not None:
                     self._cursor = (action.x, action.y)
-                    await self._xdo("mousemove", "--sync", str(action.x), str(action.y))
+                    await self._move_pointer(action.x, action.y)
                 await self._xdo(
                     "click", "--repeat", str(action.count), "--delay", "50", btn
                 )
@@ -331,18 +344,18 @@ class DesktopSession:
 
         elif isinstance(action, MouseMove):
             self._cursor = (action.x, action.y)
-            await self._xdo("mousemove", "--sync", str(action.x), str(action.y))
+            await self._move_pointer(action.x, action.y)
             notes.append(f"mouse_move({action.x}, {action.y})")
 
         elif isinstance(action, Drag):
             start = action.path[0]
 
             async def _do_drag() -> None:
-                await self._xdo("mousemove", "--sync", str(start.x), str(start.y))
+                await self._move_pointer(start.x, start.y)
                 await self._xdo("mousedown", "1")
                 try:
                     for pt in action.path[1:]:
-                        await self._xdo("mousemove", "--sync", str(pt.x), str(pt.y))
+                        await self._move_pointer(pt.x, pt.y)
                         self._cursor = (pt.x, pt.y)
                 finally:
                     await self._xdo("mouseup", "1")
@@ -364,7 +377,7 @@ class DesktopSession:
             async def _do_scroll() -> None:
                 if action.x is not None and action.y is not None:
                     self._cursor = (action.x, action.y)
-                    await self._xdo("mousemove", "--sync", str(action.x), str(action.y))
+                    await self._move_pointer(action.x, action.y)
                 await self._xdo(
                     "click", "--repeat", str(action.amount), "--delay", "40", btn
                 )
