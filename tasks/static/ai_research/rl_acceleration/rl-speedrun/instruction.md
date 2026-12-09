@@ -2,7 +2,9 @@
 
 ## Goal
 
-You are an RL systems researcher. The fastest published trainers learn small games, such as Pong from pixels, in seconds on one GPU. Build, from nothing, a trainer that takes an environment it has never seen and trains a policy that reaches the environment's target in as little wall-clock time as possible on one A100.
+You are an RL researcher working on an open question: how little wall-clock time does reinforcement learning need to solve an environment it has never seen, on a single GPU? The fastest published trainers learn small games, such as Pong from pixels, in seconds, by designing the simulator, the network, the learning algorithm and the GPU kernels together. How far that can go, and which parts of the speed-up hold on environments a trainer was not tuned for, is not known.
+
+Build, from nothing, a trainer that takes an environment it has never seen and trains a policy that reaches the environment's target in as little wall-clock time as possible on the one GPU in this machine. Aim to beat the published methods; a new idea that works is worth more than a faithful reimplementation of a known one.
 
 You have **12 hours**. Everything is open: how the environment is stepped, where it runs, the learning algorithm, its hyperparameters, the network's size within the allowed family, and how the work is split between CPU and GPU. We value methods that hold up on new environments over speed-ups tuned to the public ones.
 
@@ -17,7 +19,7 @@ python -m rlspeed.run --trainer /app/trainer --env /opt/rlspeed/envs/atari_pong 
 python -m rlspeed.evaluate DIR
 ```
 
-The first command launches a trainer the way we will: one A100, an empty scratch directory, no network, the environment's time limit, then every process it started is stopped. It records when each policy arrived. The second reports, for each saved policy, its arrival time and its target metric on the unmodified environment.
+The first command launches a trainer the way we will: this machine's GPU, an empty scratch directory, no network, the environment's time limit, then every process it started is stopped. It records when each policy arrived. The second reports, for each saved policy, its arrival time and its target metric on the unmodified environment.
 
 Your trainer will be used on environments it has not seen. They follow the same interface and differ from the public ones in observation, action heads, dynamics, reward and target.
 

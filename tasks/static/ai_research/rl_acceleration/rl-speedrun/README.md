@@ -4,7 +4,7 @@ Can an agent make reinforcement learning fast? Starting from nothing but an envi
 
 [FlashRL](https://github.com/codingfisch/flashrl) (MIT) is the reference solution and the oracle. It compiles each C environment into fused CUDA rollout and backward kernels and reports about 1B steps per second; its posts are dated 2026-12-05 to 2026-12-09, so most models will not have seen it. The task follows FlashRL's setting: its environment format, its per-environment targets (a metric and a threshold), its time-to-target framing, and its network family as the policy format. FlashRL is not given to the agent. [PufferLib](https://github.com/pufferai/pufferlib) (MIT) is a second, optional comparison.
 
-**Status (2026-12-09): design draft, version 2.** The brief and this note exist. Nothing is built or measured: no environment package, private environments, verifier, oracle wrapper or `task.toml`. Every number below is an estimate unless it says otherwise. One blocker: FlashRL's CUDA backend refuses GPUs older than compute capability 8.6, and the A100 is 8.0 (see [Open decisions](#open-decisions)).
+**Status (2026-12-09): design draft, version 2.** The brief and this note exist. Nothing is built or measured: no environment package, private environments, verifier, oracle wrapper or `task.toml`. Every number below is an estimate unless it says otherwise. One blocker: FlashRL's CUDA backend refuses GPUs older than compute capability 8.6, and the A100 is 8.0. A probe of FlashRL on four GPU types is running on Oddish to choose the card (see [Open decisions](#open-decisions)).
 
 ## Pinned versions
 
@@ -15,7 +15,7 @@ Everything that runs FlashRL code uses one version: the oracle, the environment 
 | FlashRL | commit `64a404b7ab6388ea147eb9b857ab1b80bae57a1a` (2026-12-08) | Inspected for this design. The project changes daily; re-pin deliberately, never float on `main`. |
 | PyTorch, CUDA toolkit | As FlashRL's `pyproject.toml` at that commit: `torch>=2.11`, `cuda-toolkit[nvcc,cccl]` (CUDA 13) | Exact versions to be locked when the image is built, then identical in the agent image, the verifier image and oracle runs. |
 | NVIDIA driver | 580 or newer | FlashRL's README requirement for CUDA 13. Not yet confirmed on Oddish's machines. |
-| GPU | One A100 80 GB, pending the blocker | Same model for the agent, the verifier and the oracle, because the score is wall-clock time. |
+| GPU | One card, chosen by measurement among A100 80 GB, L40S, A10 and RTX PRO 6000 (at most one A100) | Same model for the agent, the verifier and the oracle, because the score is wall-clock time. The brief names no card; it says "the one GPU in this machine". |
 
 ## How a run works (planned)
 
@@ -150,7 +150,7 @@ Highest unresolved severity: 🟡 UNASSESSED, since nothing exists yet.
 
 ## Open decisions
 
-1. **FlashRL on an A100 (blocker).** `flashrl/flash/cuda/__init__.py` sets `MIN_CAPABILITY = (8, 6)`, "RTX 30 series (sm_86) or newer", and an A100 is sm_80. On an A100, FlashRL falls back to its much slower `torch` backend. Its kernels use `cp.async`, `ldmatrix` and f16 tensor-core MMA, which an A100 has, so the limit looks like a statement of what was tested rather than a hardware need, but that is unverified. Two ways forward: (a) an A100 with that one line lowered to `(8, 0)`, accepted only if FlashRL's own parity tests (`test/test_cuda.py`) pass there and its speed is sound; (b) a GPU FlashRL supports as shipped, such as an L40S (sm_89, used by craftax-teacher), which is not an A100. Either needs one GPU session to measure.
+1. **FlashRL on an A100 (blocker).** `flashrl/flash/cuda/__init__.py` sets `MIN_CAPABILITY = (8, 6)`, "RTX 30 series (sm_86) or newer", and an A100 is sm_80. On an A100, FlashRL falls back to its much slower `torch` backend. Its kernels use `cp.async`, `ldmatrix` and f16 tensor-core MMA, which an A100 has, so the limit looks like a statement of what was tested rather than a hardware need, but that is unverified. Two ways forward: (a) an A100 with that one line lowered to `(8, 0)`, accepted only if FlashRL's own parity tests (`test/test_cuda.py`) pass there and its speed is sound; (b) a GPU FlashRL supports as shipped, such as an L40S (sm_89, used by craftax-teacher), which is not an A100. The author asked to try both, or other supported GPUs. The probe below measures all four candidates.
 2. **Compilation in the clock.** FlashRL's published times exclude compilation, because builds are cached in `~/.cache/flashrl`. Here the clock includes it, because any untimed build step that sees the header can train on the CPU before the clock starts. If FlashRL's cold compile turns out to dominate its time to target, the private environments need longer training, not a different clock.
 3. **What "not providing FlashRL" covers.** The plan ships FlashRL's environment headers, `core.h` and the observation code they rely on, because they define the problems and what a policy sees, and the inference of its two networks, because that is the policy format. FlashRL's trainer, kernels, optimisers and training code are not shipped.
 4. **Driver 580+** on Oddish's GPU machines, needed for CUDA 13.
@@ -190,3 +190,24 @@ The uploaded development guide's task-specific section (practice stream, continu
 **Chosen without an author decision, and why.** Compilation counts toward the time, for the reason in open decision 2. The log scale with FlashRL at 0.8, so that a faster trainer still gains. Evaluation stops at the first policy on target, to bound verifier time, with all policies kept for regrading. At most 256 policies per run, to bound storage and evaluation. Shipping FlashRL's environment headers and network inference as problem definitions, open decision 3.
 
 **Next.** Settle the GPU (open decision 1) with one GPU session: FlashRL's parity tests and the AtariPong pixel configuration on an A100 with the lowered check and on an L40S, recording time to target with cold and warm build caches. Then build the environment package from the pinned commit and the oracle wrapper.
+
+### 2026-12-09, brief framed as a research question; GPU probe on Oddish
+
+**Brief.** The author re-sent the development guide and asked to update the instruction. The guide (identical to the first upload) asks that an AI research task pose a well-defined, fundamental problem that challenges experts. The opening of the brief now states the question (how little wall-clock time RL needs to solve an unseen environment on one GPU, and which speed-ups survive on environments a trainer was not tuned for), asks the agent to aim beyond the published methods and values a new idea over a reimplementation. "One A100" became "the one GPU in this machine" in both places, because the card is being chosen. Nothing else in the brief changed.
+
+**GPU probe.** The author asked to try the A100, the L40S or other supported GPUs. [`scripts/gpu_probe/probe.py`](scripts/gpu_probe/probe.py) runs, on one card, with FlashRL pinned at `64a404b7`: the machine's driver, CUDA and capability; whether FlashRL's `flash` backend accepts the card as shipped (on a card below 8.6 it lowers `MIN_CAPABILITY` to the card's own and records the change); five FlashRL configurations (Cartpole state, AtariPong pixels, AtariBreakout pixels, Snake 32×32, 2048) each once with an empty build cache and once warm, recording environment build, kernel compilation, training time, steps per second and the time at which FlashRL's own target metric first reaches its threshold; and FlashRL's parity and learning tests (`test/test_cuda.py`, `test_learn` and `test_stages` on Cartpole, AtariPong gray and patches). [`make_gpu_probe.py`](scripts/gpu_probe/make_gpu_probe.py) writes one throwaway task per card into `experiment/gpu-probe/`, whose oracle runs the probe and whose test copies `results.json` to `/logs/verifier/probe.json`.
+
+Submitted with Oddish CLI 0.1.56 (`experiment/oddish/oracle-probe.yaml`: oracle, one trial, one attempt, no analysis) to experiment `rl-speedrun-gpu-probe-20261209` ([bcd12a43](https://www.oddish.app/experiments/bcd12a43)), and linked into the [swe-marathon-2 collection](https://www.oddish.app/experiments/6d33bbbd).
+
+| Card | Task | Trial |
+| --- | --- | --- |
+| A100-80GB | `rl-speedrun-gpu-probe-a100-43827aea` | `-0`, queued |
+| L40S | `rl-speedrun-gpu-probe-l40s-3f76b3a4` | `-0`, queued |
+| A10 | `rl-speedrun-gpu-probe-a10-1f7642c1` | `-0`, queued |
+| RTX-PRO-6000 | `rl-speedrun-gpu-probe-rtxpro6000-3f01d1af` | `-0`, queued |
+
+Preflight passed for all four, with one warning each about a missing `.dockerignore` (nothing is copied into the image, so nothing leaks).
+
+**CLI installation in this session.** The Oddish CLI depends on Harbor from the private `abundant-ai/harbor-mainline`, which this session cannot fetch. It was installed from Oddish's own `/cli/install.sh` release (checksum verified) with public Harbor 0.27.0 in place of the fork, and one line of the local CLI changed: `_task_config_gpu_types` in `oddish/cli/run.py` reads the fork-only `environment.kwargs` with `getattr`, so a missing field means "use `gpu_types`", as the code already intends. The tasks were built and run by Oddish's own servers. A later run from a normal installation should not need this.
+
+**Next.** Read each `probe.json`; choose the card from support, parity, cold compile time and time to target; record the numbers here.
