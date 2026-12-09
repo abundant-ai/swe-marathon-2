@@ -11,16 +11,19 @@ A result plotted along a line, with range and colour map.
 All of these must hold, on beam.msh with beam_stress.msh merged: (1) Tools > Plugins > CutParametric
 on the stress view with X = 'u', Y = '0.05', Z = '0.2', MinU = 0, MaxU = {P:beam_length}, NumPointsU
 = {P:npts} (other fields left as they are) adds the same new view in both; (2) setting that view's
-Plot type (General tab) to '2D space' draws the same X-Y curve with the same axes and tick labels in
-both; (3) Range mode Custom with Min = 0 and Max = {P:range_max} changes the curve's axis the same
-way in both; (4) choosing another colour map (the same entry in the Color tab's colormap list)
-recolours the view the same way in both.
+Plot type (General tab) to '2D space' draws the same curve in the same place in both (the real Gmsh
+draws it as a coloured line, without an axes frame); (3) Range mode Custom with Min = 0 and Max =
+{P:range_max} changes the curve the same way in both; (4) choosing another predefined colour map in
+the view's Map tab recolours the curve the same way in both, and both colour-map editors then show
+the same colour strip and curves.
 
 Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
 Plugins, select CutParametric, choose the stress view, set the fields as given, Run (screenshot
 both); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode =
-Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Color tab: pick the same different
-colormap in both (screenshot both).
+Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Map tab: click the tab's label, move
+the pointer over the colour-map editor without clicking in it, and press one digit key other than 2
+(the digit keys choose the predefined colour maps; 2 is the default), the same key in both
+(screenshot both, with the editors and the recoloured curves).
 '''
 levels = [
   '''
