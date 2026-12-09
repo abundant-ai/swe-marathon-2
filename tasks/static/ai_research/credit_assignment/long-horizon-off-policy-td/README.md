@@ -3257,3 +3257,29 @@ Local grade of the version 21 oracle, against the staged version 20 tests (no ju
 code fixes from the review touch neither noisy case here): passed, reward 0.533. Stability 8/8,
 tabular 0.579, accuracy 0.693 (30/32 improved, against 0.662 and 29/32 for version 20), control
 0.960. The theory judges have not seen the new Proposition 5 yet.
+
+### 2026-12-09 — version 20, GPT-6.2 Sol (trial 164): 0.805, not passed, in 44 minutes
+
+| Trial | Result | Reward | Agent / checking / total |
+| --- | --- | ---: | --- |
+| 164 GPT-6.2 Sol, max reasoning | not passed: theory | 0.805 | 43.9 / 29.8 / 80.2 min |
+
+Components: stability 16/16, tabular 0.580, accuracy 0.781 (31/32 improved), control 0.961,
+formal 6/6, theory 0.605, report 0.938.
+
+- **The sensor noise did not stop it.** From an empty workspace, in one 44-minute session (73
+  commands, 156,000 output tokens), it wrote a 1,047-line learner. That learner has a "sensor
+  codebook": prototypes within policy strata, and a regression on cell means. Its accuracy credit
+  is higher than the oracle's (0.781 against 0.662 on Oddish). Only one judge raised a point about
+  the noise: in control, the sensor design (ongoing cell means) need not converge under adaptive
+  sampling, a gap.
+- **It failed on history identification, the version 15 lever.** Both judges rated its
+  credit-assignment result wrong. Each built a counterexample: the learner tries plain time before
+  a stall-skipping clock, so pilot episodes with the same length but stalls in different places can
+  merge two route positions, and the stated recovery conditions still hold.
+- **Effort.** On version 19, the same model passed (trial 151, 0.831) in 55 minutes. Version 20
+  turns that pass into a fail, but the agent still stops in under an hour, with most of the six
+  hours unused. It ends when it believes it is done. The difficulty that holds is in getting the
+  proofs right, and the agent does not notice that it has not.
+
+DeepSeek (165) is still in its agent phase.
