@@ -3019,3 +3019,15 @@ or Lean (the task files are the same as in version 18):
 
 Off-policy LSTD with Retrace traces is stable but barely faster than the tuned references, and it
 does nothing about aliasing, memory or the exogenous chain.
+
+### 2026-12-09 — version 19 oracle passed
+
+| Trial | Result | Reward | Agent | Checking | Total |
+| --- | --- | --- | --- | --- | --- |
+| 150 (nop) | passed (scores 0) | 0 | | | |
+| 149 (oracle) | passed | 0.799 | 0.8 min | 48.5 min | 55.6 min |
+
+Oracle components: stability 16/16, tabular 0.579, accuracy 0.684, control 0.960, theory 0.75,
+report 0.81. Both theory judges rated all four theorems (tabular, linear, credit assignment,
+control) complete. The scale-free constant-rate rule and the corrected Proposition 4 closed the gap
+found in trial 140. GPT-6.2 Sol (151) started after the oracle and is running.
