@@ -13,10 +13,11 @@ from .counterexamples import (
 )
 from .exogenous import with_exogenous
 from .random_mdps import sparse_random
+from .sensor_noise import with_sensor_noise
 
 __all__ = ["baird", "discount_chain", "key_door", "kolter", "public_instances",
            "random_counterexample", "semi_gradient_unstable", "sparse_random", "two_state", "umbrella",
-           "with_exogenous"]
+           "with_exogenous", "with_sensor_noise"]
 
 
 def public_instances() -> list[Instance]:

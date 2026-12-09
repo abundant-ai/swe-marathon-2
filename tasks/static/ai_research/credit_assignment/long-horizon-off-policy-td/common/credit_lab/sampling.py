@@ -58,6 +58,23 @@ def sample_trajectories(instance: Instance, behavior: np.ndarray, count: int,
     return out
 
 
+def sensor_noise(instance: Instance, states: np.ndarray, rng: np.random.Generator) -> np.ndarray | None:
+    """The sensor noise of one episode's observations, or ``None`` for a noise-free instance.
+
+    Draws ``(len(states), k)`` Gaussian values with standard deviation σ/√k
+    (σ = ``instance.observation_noise``) and zeroes the rows of terminal states. Slot j of every
+    action's row at step t gets entry ``[t, j]``. ``sample_episodes`` calls this once per episode,
+    in order, after drawing the batch's trajectories.
+    """
+    sigma = instance.observation_noise
+    if sigma <= 0.0:
+        return None
+    k = instance.features.max_active
+    noise = (sigma / np.sqrt(k)) * rng.standard_normal((len(states), k))
+    noise[instance.mdp.terminal[states]] = 0.0
+    return noise
+
+
 def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray | None,
                     count: int, rng: np.random.Generator) -> list[Episode]:
     """Generate ``count`` episodes in parallel.
@@ -66,6 +83,11 @@ def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray
     and end at a terminal state or after ``instance.horizon`` transitions. A
     truncated episode keeps discount gamma on its last step so learners
     bootstrap from the final state.
+
+    With ``instance.observation_noise`` = σ > 0, each observed nonterminal state's feature slots
+    get fresh noise after the trajectories are drawn: one vector ξ ~ N(0, σ²/k I_k) per time step,
+    added to slot j of every action's row (the same ξ for all actions of that step), so the
+    embedding ψ(s) is observed as ψ(s) + ξ. Terminal rows stay zero.
 
     Args:
         instance: Instance providing the MDP, features, gamma, and horizon.
@@ -80,9 +102,13 @@ def sample_episodes(instance: Instance, behavior: np.ndarray, target: np.ndarray
     """
     episodes = []
     for st, actions, rewards, discounts in sample_trajectories(instance, behavior, count, rng):
+        values = instance.features.value[st]
+        noise = sensor_noise(instance, st, rng)
+        if noise is not None:
+            values = values + noise[:, None, :]
         episodes.append(Episode(
             feature_index=instance.features.index[st],
-            feature_value=instance.features.value[st],
+            feature_value=values,
             behavior_probs=behavior[st],
             target_probs=None if target is None else target[st],
             actions=actions,

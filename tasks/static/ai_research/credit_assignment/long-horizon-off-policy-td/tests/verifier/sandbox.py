@@ -47,14 +47,17 @@ def encode(meta: dict, arrays: dict[str, np.ndarray]) -> bytes:
 
 def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
                       behavior: np.ndarray, target: np.ndarray | None,
-                      index: np.ndarray, value: np.ndarray) -> dict[str, np.ndarray]:
+                      index: np.ndarray, value: np.ndarray,
+                      noise: Sequence[np.ndarray] | None = None) -> dict[str, np.ndarray]:
     """Concatenate one batch's trajectories as observation packets, never as state ids.
 
     A packet is what an ``Episode`` shows at one time step: the feature rows of
     every action, the behavior row, and the target row. States with the same
     packet get the same id, and ids are numbered in order of first appearance
     in the batch, so the learner's process receives exactly what the episodes
-    show and nothing that tells aliased states apart.
+    show and nothing that tells aliased states apart. With sensor noise, ``noise`` holds each
+    trajectory's ``(T+1, k)`` draws from ``credit_lab.sampling.sensor_noise``; the worker adds
+    them to every action's row after expanding the packets.
     """
     states = np.concatenate([t[0] for t in trajectories]).astype(np.int64)
     visited, first = np.unique(states, return_index=True)
@@ -84,6 +87,8 @@ def pack_trajectories(trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.nd
     }
     if target is not None:
         arrays["packet_target"] = np.ascontiguousarray(target[rep], dtype=np.float64)
+    if noise is not None:
+        arrays["noise"] = np.ascontiguousarray(np.concatenate(list(noise)), dtype=np.float64)
     return arrays
 
 
@@ -294,13 +299,14 @@ class RemoteLearner:
                    seconds)
 
     def update(self, trajectories: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
-               behavior: np.ndarray, target: np.ndarray | None, seconds: float) -> float:
+               behavior: np.ndarray, target: np.ndarray | None, seconds: float,
+               noise: Sequence[np.ndarray] | None = None) -> float:
         """Forward one ``update`` batch; return the learner process group's CPU seconds in ``update``.
 
         Measured by the verifier from ``/proc``. The worker first builds the batch's ``Episode``
         objects in a separate request, so the returned time covers only ``learner.update``.
         """
-        self._call({"op": "episodes"}, pack_trajectories(trajectories, behavior, target, self._index, self._value),
+        self._call({"op": "episodes"}, pack_trajectories(trajectories, behavior, target, self._index, self._value, noise),
                    seconds)
         self._call({"op": "update"}, {}, seconds)
         return self.last_seconds

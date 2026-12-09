@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from .denoise import Denoiser
 from .exogenous import Detector
 from .memory import eligible, future_hashes, grow, leaves, outcomes, prefix_hashes, run_history, window_for
 from .model import EmpiricalModel
@@ -51,6 +52,9 @@ class Learner:
         # exogenous process, and nothing would make its features irrelevant
         self.detector.enabled &= mode == "evaluation"
         self.drop = np.empty(0, dtype=np.int64)
+        # rows that never repeat exactly (sensor noise) are clustered; a cluster stands for a row
+        self.denoiser = Denoiser()
+        self.raw_cluster: list[int] = []  # the cluster of each raw row, -1 for an exact row
         self.dropped = np.zeros(spec.feature_dim, dtype=bool)  # membership mask of ``drop``
         self.raw_ids: dict[bytes, int] = {}
         self.raw_index: list[np.ndarray] = []
@@ -118,19 +122,27 @@ class Learner:
                                            episode.behavior_probs)
         raw = np.full(index.shape[0], -1, dtype=np.int64)
         end = len(raw) - int(episode.discounts[-1] == 0)
+        exact = [index[t].tobytes() + (policy[t].tobytes() + behavior[t].tobytes() if self.evaluation else b"")
+                 for t in range(end)]
+        clusters = None
+        if self.denoiser.enabled and end:
+            clusters = self.denoiser.assign(exact, values[:end].reshape(end, -1))
         for tick in range(end):
-            key = index[tick].tobytes() + values[tick].tobytes()
-            if self.evaluation:
-                key += policy[tick].tobytes() + behavior[tick].tobytes()
+            if clusters is None:
+                key, row, cluster = exact[tick] + values[tick].tobytes(), values[tick], -1
+            else:
+                cluster = int(clusters[tick])
+                key = exact[tick] + b"cluster" + cluster.to_bytes(8, "little")
+                row = self.denoiser.leaders[cluster].reshape(values[tick].shape)
             known = self.raw_ids.get(key)
             if known is None:
                 known = self.raw_ids[key] = len(self.raw_index)
                 self.raw_index.append(index[tick])
-                self.raw_features.append(values[tick])
+                self.raw_features.append(row)
                 self.raw_target.append(policy[tick] if self.evaluation else None)
                 self.raw_behavior.append(behavior[tick])
-                self.raw_packet.append(self._packet_of(index[tick], values[tick], self.raw_target[-1],
-                                                       behavior[tick]))
+                self.raw_cluster.append(cluster)
+                self.raw_packet.append(self._packet_of(index[tick], row, self.raw_target[-1], behavior[tick]))
             raw[tick] = known
         packet_of = np.asarray(self.raw_packet, dtype=np.int64)
         return raw, np.where(raw >= 0, packet_of[np.maximum(raw, 0)], -1)
@@ -221,6 +233,7 @@ class Learner:
 
     def update(self, episodes: Sequence[Episode]) -> None:
         self.detector.add(episodes)
+        self._calibrate(episodes)
         if not self.ingest(episodes):
             return
         reward, continuation = self.model.estimate(self.reward_regularization)
@@ -235,8 +248,26 @@ class Learner:
         if known < len(self.raw_index):
             self.raw_rows_index = np.concatenate([self.raw_rows_index, np.stack(self.raw_index[known:])])
             self.raw_rows_value = np.concatenate([self.raw_rows_value, np.stack(self.raw_features[known:])])
+        if self.denoiser.enabled:  # the readout regresses on each cluster's mean row
+            clustered = np.flatnonzero(np.asarray(self.raw_cluster) >= 0)
+            for r in clustered.tolist():
+                self.raw_rows_value[r] = self.denoiser.mean(self.raw_cluster[r]).reshape(self.raw_rows_value.shape[1:])
         index, value = self.raw_rows_index[raw, action], self.raw_rows_value[raw, action]
         self.theta = fit(index, value, weights, labels[state, action], self.theta)
+
+    def _calibrate(self, episodes: Sequence[Episode]) -> None:
+        """Let the denoiser decide, from the live rows seen so far, whether rows carry noise."""
+        if self.denoiser.decided:
+            return
+        for episode in episodes:
+            end = len(episode.feature_index) - int(bool(episode.actions.size) and episode.discounts[-1] == 0)
+            for t in range(end if episode.actions.size else 0):
+                exact = episode.feature_index[t].tobytes()
+                if self.evaluation:
+                    exact += episode.target_probs[t].tobytes() + episode.behavior_probs[t].tobytes()
+                self.denoiser.pending.append((exact, episode.feature_value[t].reshape(-1).copy()))
+        if self.denoiser.calibrate([e for e, _ in self.denoiser.pending], [r for _, r in self.denoiser.pending]):
+            self.denoiser.pending = []
 
     def ingest(self, episodes: Sequence[Episode]) -> bool:
         """Store the episodes and update the memory tree and model counts; False if nothing was new."""

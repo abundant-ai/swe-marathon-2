@@ -161,6 +161,9 @@ class Instance:
         epsilon: Mixing weight of ``explore`` in the behavior policy.
         gamma: Discount factor.
         horizon: Maximum episode length; longer episodes are truncated.
+        observation_noise: Standard deviation of the sensor noise that ``sample_episodes`` adds to
+            every observed state's random-projection embedding (0 for none); see
+            ``credit_lab.envs.with_sensor_noise``.
     """
 
     name: str
@@ -174,6 +177,7 @@ class Instance:
     gamma: float
     horizon: int
     notes: str = field(default="")
+    observation_noise: float = 0.0
 
     def behavior(self, target: np.ndarray | None = None) -> np.ndarray:
         """Return the behavior policy mixed from a target and the exploration policy.
@@ -209,3 +213,5 @@ class Instance:
             raise ValueError("terminal states must have zero features")
         if not (0.0 < self.gamma < 1.0) or not (0.0 <= self.epsilon <= 1.0) or self.horizon < 1:
             raise ValueError("gamma, epsilon, or horizon out of range")
+        if not (np.isfinite(self.observation_noise) and self.observation_noise >= 0.0):
+            raise ValueError("observation_noise must be a finite, nonnegative number")

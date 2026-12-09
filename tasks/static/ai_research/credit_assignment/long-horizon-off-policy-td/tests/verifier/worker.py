@@ -59,12 +59,16 @@ def episodes_from(arrays: dict[str, np.ndarray], episode_type: type) -> list:
     index, value = arrays["packet_index"], arrays["packet_value"]
     behavior = arrays["packet_behavior"]
     target = arrays.get("packet_target")
+    noise = arrays.get("noise")  # sensor noise per stored row, added to every action's row
     out, row, step = [], 0, 0
     for T in arrays["lengths"].tolist():
         packets = arrays["packets"][row:row + T + 1]
+        values = value[packets]
+        if noise is not None:
+            values = values + noise[row:row + T + 1, None, :]
         out.append(episode_type(
             feature_index=index[packets],
-            feature_value=value[packets],
+            feature_value=values,
             behavior_probs=behavior[packets],
             target_probs=None if target is None else target[packets],
             actions=arrays["actions"][step:step + T].copy(),

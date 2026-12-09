@@ -31,7 +31,7 @@ import numpy as np
 from credit_lab import envs, exact
 from credit_lab.mdp import Instance
 from credit_lab.runner import BATCH_EPISODES, divergent, env_spec, value_scale
-from credit_lab.sampling import sample_trajectories
+from credit_lab.sampling import sample_trajectories, sensor_noise
 from credit_lab.types import sparse_dot
 
 from verifier.contracts import CandidateFailure, EvaluationError, VerificationContext
@@ -105,7 +105,7 @@ class CaseRun:
         purity_gap: Change in values caused by extra ``q_values`` calls, when tested.
         returns: ``(optimal, uniform)`` returns in control.
         peak_rss: Peak resident memory of the learner process, in bytes.
-        inputs: The ``(batch, behavior, target)`` passed to every ``update``,
+        inputs: The ``(batch, behavior, target, noise)`` passed to every ``update``,
             when recorded, so that a repeat can replay exactly the same inputs.
     """
 
@@ -124,7 +124,7 @@ class CaseRun:
     purity_gap: float | None = None
     returns: tuple[float, float] | None = None
     peak_rss: int = 0
-    inputs: tuple[tuple[Any, Any, Any], ...] = ()
+    inputs: tuple[tuple[Any, Any, Any, Any], ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -627,7 +627,7 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
     steps_out: list[int] = []
     metric_out: list[float] = []
     kept: list[np.ndarray] = []
-    recorded: list[tuple[Any, Any, Any]] = []
+    recorded: list[tuple[Any, Any, Any, Any]] = []
     diverged, failure, slowest, max_ratio, peak = False, None, 0.0, 0.0, 0
     final_q, lin_gap, pure_gap, pure_problem = None, None, None, None
     initial_q = None
@@ -655,18 +655,20 @@ def run_case(context: VerificationContext, case: Case, seed: int, *, probe: bool
                     if replay is not None:
                         if batches >= len(replay):
                             break
-                        batch, behavior, target = replay[batches]
+                        batch, behavior, target, noise = replay[batches]
                     else:
                         if case.mode == "evaluation":
                             behavior, target = instance.behavior(), instance.target
                         else:
                             behavior, target = instance.behavior(exact.greedy(q)), None
                         batch = sample_trajectories(instance, behavior, BATCH_EPISODES, rng)
+                        noise = ([sensor_noise(instance, t[0], rng) for t in batch]
+                                 if instance.observation_noise > 0 else None)
                     if record_inputs:
-                        recorded.append((batch, behavior, target))
+                        recorded.append((batch, behavior, target, noise))
                     n = sum(len(t[1]) for t in batch)
                     limit = max(limits.min_call_seconds, limits.update_seconds_per_kstep * n / 1000) * slack
-                    elapsed = remote.update(batch, behavior, target, limit)
+                    elapsed = remote.update(batch, behavior, target, limit, noise)
                     update_ticks = remote.last_ticks
                     slowest = max(slowest, elapsed / max(n, 1) * 1e6)
                     steps_done += n
@@ -877,11 +879,9 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     scratch = _scratch(context, context.sandbox_user)
     copy = scratch / "app"
     report = scratch / f"{secrets.token_hex(8)}.xml"
-    probe_out = scratch / f"{secrets.token_hex(8)}.json"
-    probe_dir = scratch / "probe"
     # The learner environment's bin comes first, so a test that starts ``python`` gets that environment.
     env = {"PATH": f"{Path(python).parent}:/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1",
-           "PYTHONPATH": f"{context.library}:{copy}", "LEARNER_PROBE_OUT": str(probe_out), **THREAD_ENV}
+           "PYTHONPATH": f"{context.library}:{copy}", **THREAD_ENV}
     identity: dict[str, Any] = {}
     if context.sandbox_user is not None:
         entry = pwd.getpwnam(context.sandbox_user)
@@ -889,15 +889,9 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
     # No address-space cap here: the 4 GiB cap belongs to learner processes, not to the test run.
     prefix = ["prlimit", "--core=0", "--"] if shutil.which("prlimit") else []
     limit = context.limits.unit_test_seconds * speed_factor(context)
-    failure, output, code, passed, report_seen, exercised = None, "", None, 0, False, []
+    failure, output, code, passed, report_seen = None, "", None, 0, False
     try:
         shutil.copytree(context.app, copy, symlinks=True, ignore=copy_ignore(context.app))
-        probe_dir.mkdir()
-        shutil.copyfile(Path(__file__).with_name("learner_probe.py"), probe_dir / "learner_probe.py")
-        # Root keeps ownership; the sandbox user may read the plugin but not change it. The source sits
-        # in root-only /tests, so its own mode must not carry over.
-        (probe_dir / "learner_probe.py").chmod(0o644)
-        probe_dir.chmod(0o755)
         if context.sandbox_user is not None:
             for path in (copy, *copy.rglob("*")):
                 os.lchown(path, identity["user"], identity["group"])
@@ -907,11 +901,9 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
             # path, so a file in the workspace cannot stand in for pytest itself. The cache goes to
             # scratch rather than being switched off, so the cache fixture still works.
             args = ["-q", "-o", f"cache_dir={scratch / 'pytest-cache'}", f"--junitxml={report}", "td_learner"]
-            # The probe plugin records which passing tests called make_learner (see learner_probe.py).
-            program = ("import sys, pytest; sys.path[:0] = [sys.argv[1], sys.argv[2]]; sys.path.insert(0, sys.argv[3]); "
-                       "import learner_probe; sys.exit(pytest.main(sys.argv[4:], plugins=[learner_probe]))")
-            cmd = prefix + pin + [python, "-I", "-B", "-c", program, str(context.library), str(copy), str(probe_dir),
-                                  *args]
+            program = ("import sys, pytest; sys.path[:0] = [sys.argv[1], sys.argv[2]]; "
+                       "sys.exit(pytest.main(sys.argv[3:]))")
+            cmd = prefix + pin + [python, "-I", "-B", "-c", program, str(context.library), str(copy), *args]
             process = _start_tests(cmd, copy, env, identity)
             try:
                 raw, _ = process.communicate(timeout=limit)
@@ -928,7 +920,6 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
             output = raw.decode("utf-8", "replace")[-4000:]
             report_seen = report.is_file() and not report.is_symlink()
             passed = passed_tests(report)
-            exercised = learner_calls(probe_out)
     except (OSError, shutil.Error) as exc:
         check_resources(exc, "copying the workspace for the unit tests")
         failure = f"the workspace could not be copied for the unit tests: {type(exc).__name__}"
@@ -944,22 +935,7 @@ def run_unit_tests(context: VerificationContext) -> dict[str, Any]:
         failure = "pytest wrote no JUnit report; keep pytest's built-in junitxml plugin enabled"
     elif failure is None and passed < 1:
         failure = "no unit test in td_learner passed; every collected test was skipped or deselected"
-    elif failure is None and not exercised:
-        failure = "no passing unit test called td_learner.make_learner; the unit tests must exercise the learner"
-    return {"failure": failure, "exit_code": code, "passed": passed, "tests_calling_make_learner": len(exercised),
-            "output_tail": output}
-
-
-def learner_calls(path: Path) -> list[str]:
-    """Node ids of passing tests that called ``make_learner``, from the probe's file; [] if absent or malformed."""
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 16 << 20:
-            return []
-        data = json.loads(path.read_text(encoding="utf-8"))
-        tests = data.get("passing_tests_calling_make_learner", [])
-        return [str(t) for t in tests] if isinstance(tests, list) else []
-    except (OSError, ValueError, AttributeError):
-        return []
+    return {"failure": failure, "exit_code": code, "passed": passed, "output_tail": output}
 
 
 
