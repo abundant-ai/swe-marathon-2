@@ -1,0 +1,8 @@
+Ticket CS-2238
+From: platform operations
+Subject: everything has slowed down since the prospect import
+
+Since the marketing team's prospect lists were loaded into the CRM in the summer, building the
+index from the nightly export has gone from seconds to several minutes, every console request
+waits minutes for an answer, and the night the CRM team ran their big duplicate clean-up the
+update never finished at all.
