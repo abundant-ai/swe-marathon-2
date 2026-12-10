@@ -25,16 +25,21 @@ _REFERENCE = Path(__file__).with_name("reference.sha256")
 _KERNELS = Path(__file__).with_name("kernels.sha256")
 # Third-party geometry the submission may not use, by unambiguous names only (a false match
 # rejects the whole build): the libraries' own include paths and GLU's tessellator.
-_BANNED = [
-    (re.compile(rb'#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
-                rb'manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|'
-                rb'clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)'),
-     "includes a third-party geometry library"),
+_BANNED_INCLUDE = (
+    re.compile(rb'#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
+               rb'manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|'
+               rb'clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)'),
+    "includes a third-party geometry library",
+)
+_BANNED_CODE = [
     (re.compile(rb'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'), "uses GLU's tessellator"),
 ]
 _CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
+_HASH_COMMENT = {".py", ".cmake"}
 _SCAN = _CPP | {".rs", ".py", ".cmake", ".go", ".zig", ".d", ".java", ".js", ".ts"}
 _TOKENS = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
+_C_COMMENTS = re.compile(rb'(?P<str>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_HASH_COMMENTS = re.compile(rb'(?P<str>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|#[^\n]*')
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 
 
@@ -55,10 +60,24 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
+def _strip_comments(path: Path, source: bytes, *, strip_strings: bool) -> bytes:
+    """Remove comments (and optionally string/char literals) so prose mentions never trigger a ban."""
+    pat = _HASH_COMMENTS if path.suffix.lower() in _HASH_COMMENT else _C_COMMENTS
+    def repl(m: re.Match[bytes]) -> bytes:
+        if m.group("str") is not None:
+            return b'""' if strip_strings else m.group("str")
+        return b" "
+    return pat.sub(repl, source)
+
+
 def banned_use(path: Path, source: bytes) -> str | None:
     """Why the file uses third-party geometry, or None."""
-    for pattern, why in _BANNED:
-        if pattern.search(source):
+    no_comments = _strip_comments(path, source, strip_strings=False)
+    if _BANNED_INCLUDE[0].search(no_comments):
+        return _BANNED_INCLUDE[1]
+    code_only = _strip_comments(path, source, strip_strings=True)
+    for pattern, why in _BANNED_CODE:
+        if pattern.search(code_only):
             return why
     return None
 

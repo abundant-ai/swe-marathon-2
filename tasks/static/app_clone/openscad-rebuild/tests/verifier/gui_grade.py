@@ -4,8 +4,8 @@
 gui_grade.py GOLD_RUN_DIR CANDIDATE_BIN OUT_DIR --gen GENDIR [--sessions a,b,...] [--jobs N]
 
 GOLD_RUN_DIR holds one folder per session as gui_driver.py leaves it (state/, files/,
-OpenSCAD.conf, status) and checkpoints.json, the checkpoints the harvest kept (the same in both
-gold plays and not the outcome of a program that does nothing). Checkpoints:
+OpenSCAD.conf, status) and checkpoints.json, the list of checkpoints graded for the session.
+Checkpoints:
 
   state:<name>  a capture taken during the session: the clipboard after the program's own Copy
                 actions (viewport values and image, editor, console and dialog text) or the
@@ -107,7 +107,7 @@ def preset_of(session):
 
 
 def checkpoints_of(gold_dir):
-    """The checkpoints the harvest kept, or every one the gold session has (authoring runs)."""
+    """The session's graded checkpoints from checkpoints.json, or all recorded outputs."""
     p = os.path.join(gold_dir, "checkpoints.json")
     if os.path.exists(p):
         return json.load(open(p))
