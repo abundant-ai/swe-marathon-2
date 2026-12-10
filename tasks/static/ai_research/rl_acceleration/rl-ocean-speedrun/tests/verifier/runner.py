@@ -94,7 +94,10 @@ def run_trainer(trainer, env_dir, run_root, kept, time_limit, audit_rate):
     env = {'HOME': str(home), 'TMPDIR': str(paths['tmp']), 'XDG_CACHE_HOME': str(home / '.cache'),
            'PATH': '/opt/venv/bin:/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
            'CUDA_CACHE_PATH': str(home / '.nv'), 'PYTHONDONTWRITEBYTECODE': '1', 'USER': WORKER,
-           'LOGNAME': WORKER}
+           'LOGNAME': WORKER, 'RLSPEED_CACHE': str(home / '.cache' / 'rlspeed'),
+           'RLSPEED_RAYLIB': '/opt/raylib', 'RLSPEED_DIGEST_LIB': '/opt/rlspeed/lib/libdigest.so',
+           'TRITON_CACHE_DIR': str(home / '.triton'), 'TORCHINDUCTOR_CACHE_DIR': str(home / '.inductor'),
+           'TORCH_EXTENSIONS_DIR': str(home / '.torch_extensions')}
     log_path = run_root.parent / f'{run_root.name}.log'
     log = open(log_path, 'wb')  # noqa: SIM115 - closed below
     t0 = time.monotonic()
