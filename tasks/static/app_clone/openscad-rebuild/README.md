@@ -12,8 +12,11 @@ in 6.4 of its 12 hours, so the version 18 changes barely moved it from version 1
 the 2026-12-04 reward ramp (`max(0, 10 * raw - 9)`) that is a reward of 0. Since version 28 the
 CUA stage runs on the repository's central runtime (`cua/`). Version 30 baselines: oracle raw
 **1.0, 1.0, 1.0**, no-op 0, the four planted GUI bugs caught with no other check failing; the
-final rubric (version 31): oracle raw **1.0**, no-op 0. CUA 1.0 in twelve oracle runs of twelve;
-a program that does not start gets CUA 0; Opus 5.5's version 26 submission gets CUA 0.789.
+final rubric (version 31): oracle raw **1.0**, no-op 0; merged version 32: oracle raw **1.0**,
+no-op 0; QA-hardened version 33: oracle raw **1.0** (deterministic 1.0, CUA 101/101, 0 re-tests),
+no-op 0, Oddish QA verdict **`accept`**. CUA 1.0 in fourteen oracle runs of fourteen;
+a program that does not start gets CUA 0; Opus 5.5's version 26 submission gets CUA 0.789
+(12-token shingle overlap audit clean: 1.18% vs OpenSCAD, 1.34% incl. submodules, 2.12% vs CGAL).
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -908,3 +911,45 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
   hover clauses were removed or after the cache-line change (the axes bug is caught through the
   overflow menus, which the toolbar checks keep). The judge calibration on written reports does
   not apply to the new judge.
+- **Record run on merged PR #74 (version 32)** (Archil): full-task oracle (trial 211) raw **1.0**
+  / reward **1.0** (deterministic 1.0 across all 13 families, CUA 101/101, 0 re-tests, 5767 s);
+  no-op (trial 212) **0.0**.
+- **Clean-room overlap audit of Opus 5.5's version 26 submission** (39k lines of C++ in 145 files;
+  12-token shingles with comments and spacing stripped): **1.18%** vs OpenSCAD's own source,
+  **1.34%** including bundled submodules (Manifold, Clipper2, etc.), and **2.12%** for Opus's
+  `geometry/` against CGAL 6.0.1. Top matches are CLI help text (`cli/main.cc`, 6%) and header
+  boilerplate. Clean-room holds.
+- **Version 33 QA fixes and Oddish green (`verdict: accept`)** (experiment `openscad-v33-qa-green`,
+  `3280c09e`): v32's audit trial (`-213`) had been cancelled and member API keys cannot re-trigger
+  QA on an existing version (`403`). Before uploading v33, the real bugs from the v26 pre-trial
+  audit were fixed:
+  - `tests/verifier/source.py`: strip comments (and string literals for API calls) before checking
+    banned geometry libraries so prose comments never reject valid source.
+  - `tests/verifier/compare.py`: guard non-finite floats (`1e309` no longer passes against finite
+    numbers), parse 3MF with `ElementTree` and check per-colour triangle area/centroid bindings,
+    reject inverted mesh winding on non-trivial signed volumes, and retry/propagate gold-side
+    rasterization timeouts as `GraderError`.
+  - `tests/verify.py`, `tests/verifier/replay.py`, `tests/verifier/perf.py`,
+    `tests/verifier/gui_driver.py`: authenticate all `Xvfb` displays with fresh `xauth` cookies and
+    isolate root gold perf runs on `:8`; assert all 13 expected deterministic families and matching
+    step/record counts; raise GUI window readiness wait to 120 s.
+  - `task.toml`, `instruction.md`, `tests/verifier/gui_grade.py`, `tests/verifier/gui_sessions.py`:
+    align verifier memory to 65536 MB, document the 0.5 s perf slack and half-screen GUI width,
+    remove the two "not graded" phrases, and remove harvest-history comments.
+  - **Version 33 baselines (Archil):** oracle (trial 215) raw **1.0** / reward **1.0**
+    (deterministic 1.0 across all 13 families, CUA 101/101, 0 re-tests, 6446 s); no-op (trial 216)
+    **0.0**; describe (trial 214) `success`; audit (trial 217) `success`.
+  - **Version 33 audit dispositions:** must-fix count dropped from 22 (v26) to **3 must-fix + 12
+    should-fix**. None affect honest submissions; all 15 were disputed with `--agent` notes:
+    - *Must-fix (3):* `T4-01` reference uses upstream OpenSCAD (standard oracle setup across all
+      rebuild tasks); `T6-13` CUA `export.4` PNG check (GUI Export as Image pixel fidelity is
+      already strictly graded deterministically by `f-export-image` via `cmp_png`, and `export.4`
+      passed on both oracle and Opus); `T8-15` `show.py` TOCTOU (`/cua` is root-owned `0755`,
+      CUA export files live directly under `/cua/sub` with `O_NOFOLLOW`, and `OpenSCAD.conf` is
+      independently graded deterministically after stopping the submission via `safeio.py`).
+    - *Should-fix (12):* `cmp_png` container header, modular structure advice, `PROGRESS.md`
+      handoff notes, mild perf phrasing, `gui_grade.py` session listing (13 families pinned in
+      `verify.py`), `task.toml` `[metadata.task_rating]` pointers (required by repo schema), DXF
+      non-polyline entities, 3 h replay stage cap, Dockerfile `memory.max` fallback `awk`,
+      `perf.py` gold rc check, CUA session TOML generator header, and `_trace` line normalization.
+  - **Final Oddish status (v33):** `verdict_status: "success"`, `verdict: "accept"`, `is_good: true`.
