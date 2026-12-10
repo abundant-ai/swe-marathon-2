@@ -116,3 +116,9 @@ runs in all 18 scored runs.
 - t_ref is therefore the lower median (table). The earlier values (maze 35.2, recall 10.3, workshop
   14.3, forager 11.8) came from the oracle before it wrote records and from a different miss
   pattern.
+- Full oracle trial with these values (default bundle; Oddish trial
+  swe-m2-airesearch-rl-method-speedrun-59d339ce-0): reward 0.572, gate passed. 13 of 18 scored
+  runs hit the target (maze 1/3, recall 3/3, swingup 3/3, catch 2/3, workshop 1/3, forager 2/3),
+  with q from 0.80 to 0.98 on hits. Every wanted record was delivered and the 342 audited records
+  all passed (no run-level failure). One swingup run (7302) hit its non-finite cutoff at epoch 1417,
+  after its scored policy at epoch 328.
