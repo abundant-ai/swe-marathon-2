@@ -5193,3 +5193,29 @@ without waiting.
 - Hidden-stream run submitted at 20:01 UTC (`…-v27q-c273c4e9`). Promotion rule as
   in entry 142: at least 0.467, no stream more than 0.005 below the
   reference's, under 3,600 s, every check passing.
+
+### 2026-12-10 (hundred-and-fifty-second entry)
+
+- Hidden-stream run of hold 50 with `newest_bonus` 0.03
+  (`…-v27q-c273c4e9-0`) finished: every check passed, 2,710 to 2,810 s
+  per stream, 92 MiB.
+
+  | stream | plasticity | retention | score | reference |
+  | --- | ---: | ---: | ---: | ---: |
+  | 1 | 0.839 | 0.244 | 0.453 | 0.466 |
+  | 2 | 0.840 | 0.251 | 0.459 | 0.469 |
+  | 3 | 0.853 | 0.213 | 0.426 | 0.452 |
+  | mean | 0.844 | 0.236 | 0.446 | 0.462 |
+
+- Below the reference on every stream, so by the rule in entry 142 it is
+  not adopted. `solution/` was never changed and stays at version 27
+  (0.4623).
+- Plasticity moved as the practice stream said (+0.09). Retention fell
+  by 0.05, against about 0.01 on the practice stream. The practice read
+  of earlier tasks still does not track the hidden one closely enough
+  to pick between settings whose difference is a trade between the two
+  terms; two candidates chosen that way have now lost on the hidden
+  streams.
+- Search for a stronger reference stops here. Final state: version 27,
+  reference 0.462, best 12-hour agent 0.3545, share 0.77 against the
+  0.75 target; that criterion stays unmet and is recorded as such.
