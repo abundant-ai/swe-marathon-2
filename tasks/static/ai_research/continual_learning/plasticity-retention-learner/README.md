@@ -4995,3 +4995,23 @@ without waiting.
   and no direction is separable from the seed spread, so this family of
   settings is exhausted. The agent-share criterion stays unmet: 0.77 on
   the final version against at most 0.75.
+
+### 2026-12-10 (hundred-and-forty-fifth entry)
+
+- The last entry's "exhausted" applies to the settings varied there, not
+  to the reference. A different kind of change is tried: prediction from
+  a running average of the classifier's weights (encoder and readout
+  rows), updated after every step. Training is untouched, so each run has
+  the same trained weights as the base run of its seed and the comparison
+  is paired. Step-to-step noise at batch size 32 is large, and an average
+  over the last 10 to 500 steps removes it at the cost of a short lag on
+  arriving classes.
+- New option `predict_average` in the experiment package (`cand_c`); the
+  average is saved and restored. CPU check: an interrupted and restored
+  run predicts identically to an uninterrupted one, and the trained
+  weights are bit-identical with and without the option.
+- diag19 submitted at 09:12 UTC (`…-diag19-08f1b287`, eight runs on the
+  practice stream): rates 0.002, 0.005, 0.01, 0.02, 0.05, 0.1 on seed 0
+  (base 0.424) and 0.005, 0.02 on seed 1 (base 0.425).
+- Rule: unchanged from entry 142 (two-seed mean 0.430 for a hidden-stream
+  run; 0.467 there to replace the reference).
