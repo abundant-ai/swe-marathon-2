@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,36 @@ RESERVE = OUTPUT / ".reward.reserve"
 GRADE = Path("/var/lib/openscad-grade")
 # Folders under /tmp the stages share with the submission, made afresh by root before each stage.
 SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui", "/tmp/perf", "/tmp/perf-in")
+EXPECTED_FAMILIES = frozenset({
+    "command-line",
+    "customizer",
+    "export-2d",
+    "export-3d",
+    "import",
+    "language",
+    "render",
+    "gui-design",
+    "gui-editor",
+    "gui-files",
+    "gui-panels",
+    "gui-view",
+    "performance",
+})
+
+
+def start_xvfb(display: str, auth_file: Path) -> subprocess.Popen:
+    """Start an authenticated Xvfb server with a fresh MIT-MAGIC-COOKIE-1."""
+    auth_file.unlink(missing_ok=True)
+    subprocess.run(
+        ["xauth", "-q", "-f", str(auth_file), "add", display, ".", secrets.token_hex(16)],
+        check=True,
+    )
+    os.chmod(auth_file, 0o600)
+    return subprocess.Popen(
+        ["Xvfb", display, "-screen", "0", "1280x1024x24", "-auth", str(auth_file), "-nolisten", "tcp"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 class EvaluationError(Exception):
@@ -192,9 +223,10 @@ def fresh_stage() -> None:
         os.mkdir(d, 0o755)
 
 
-def deterministic(jobs: int) -> dict:
+def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
     """Recorded command-line runs and GUI sessions: share passed per family."""
     tree = DATA / "tree"
+    x_env = {"OPENSCAD_SUB_XAUTH": str(sub_xauth)}
     fresh_stage()
     run(
         [
@@ -214,6 +246,7 @@ def deterministic(jobs: int) -> dict:
         ],
         "replay.log",
         4 * 3600,
+        env_extra=x_env,
     )
     fresh_stage()
     run(
@@ -242,6 +275,11 @@ def deterministic(jobs: int) -> dict:
         ],
         "perf.log",
         PERF_TIMEOUT,
+        env_extra={
+            **x_env,
+            "OPENSCAD_GOLD_DISPLAY": ":8",
+            "OPENSCAD_GOLD_XAUTH": str(gold_xauth),
+        },
     )
     kill_submission()
     cli = json.loads((GRADE / "replay/summary.json").read_text())
@@ -250,15 +288,20 @@ def deterministic(jobs: int) -> dict:
     shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
     shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
     shutil.copy(GRADE / "perf/perf.json", OUTPUT / "perf-results.json")
-    families = {f: v["share"] for f, v in cli["families"].items()}
-    families |= {f: v["share"] for f, v in gui["families"].items()}
-    families["performance"] = perf["share"]
+    detail = (
+        {f: v for f, v in cli["families"].items()}
+        | gui["families"]
+        | {"performance": {k: perf[k] for k in ("passed", "total", "share")}}
+    )
+    missing = EXPECTED_FAMILIES - set(detail)
+    empty = [f for f in EXPECTED_FAMILIES if f in detail and detail[f].get("total", 0) <= 0]
+    if missing or empty:
+        raise EvaluationError(f"incomplete deterministic suite: missing={sorted(missing)} empty={sorted(empty)}")
+    families = {f: detail[f]["share"] for f in sorted(EXPECTED_FAMILIES)}
     return {
         "families": families,
-        "score": sum(families.values()) / len(families),
-        "detail": {f: v for f, v in cli["families"].items()}
-        | gui["families"]
-        | {"performance": {k: perf[k] for k in ("passed", "total", "share")}},
+        "score": sum(families.values()) / len(EXPECTED_FAMILIES),
+        "detail": detail,
     }
 
 
@@ -300,24 +343,26 @@ def main() -> int:
             raise EvaluationError(f"{DATA} missing")
         if not APP.is_dir():
             raise EvaluationError(f"{APP} was not delivered")
-        xvfb = subprocess.Popen(
-            ["Xvfb", ":7", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        sub_xauth = GRADE / "x7.auth"
+        gold_xauth = GRADE / "x8.auth"
+        xvfb_sub = start_xvfb(":7", sub_xauth)
+        xvfb_gold = start_xvfb(":8", gold_xauth)
         time.sleep(2)
-        built, why = build()
-        kill_submission()
-        report["build"] = {"ok": built, "detail": why}
-        if built:
-            det = deterministic(processors())
+        try:
+            built, why = build()
             kill_submission()
-            ux = cua()
-            kill_submission()
-        else:
-            det = {"families": {}, "score": 0.0, "detail": {}}
-            ux = 0.0
-        xvfb.terminate()
+            report["build"] = {"ok": built, "detail": why}
+            if built:
+                det = deterministic(processors(), sub_xauth, gold_xauth)
+                kill_submission()
+                ux = cua()
+                kill_submission()
+            else:
+                det = {"families": {}, "score": 0.0, "detail": {}}
+                ux = 0.0
+        finally:
+            xvfb_sub.terminate()
+            xvfb_gold.terminate()
         report["deterministic"] = det
         report["cua"] = ux
         raw_score = (

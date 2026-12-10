@@ -106,9 +106,10 @@ the caller; resources from `/usr/local/share/openscad` that you ship belong in
 is stopped after 120 seconds. Large models (many objects, fine `$fn`, deep CSG trees, Minkowski
 sums and hulls, long extrusions, big imports and long computations in the language) are also
 timed against the installed OpenSCAD on the same machine, and count only when the result is
-right and comes within three times its time.
+right and comes within three times its time (plus a 0.5-second startup allowance).
 
-The GUI is used the way OpenSCAD's is, on a 1280x800 screen: through its keyboard shortcuts,
+The GUI is used the way OpenSCAD's is, on a 1280x800 screen as well as at narrower half-screen
+widths (around 800x836, where toolbar overflow menus appear as in OpenSCAD): through its keyboard shortcuts,
 its menus and the order of their items, its dialogs' buttons and default keys, and clicks at the
 places of OpenSCAD's widgets in its default layout. Its main window has the X class `openscad`
 and the title `<file> — OpenSCAD` (with an em dash). Ctrl+Q quits; in the unsaved-changes
@@ -124,9 +125,8 @@ tooltip, value and whether it is checked or disabled, as on OpenSCAD's screen. `
 
 Write highly modular code: the language, the geometry, the importers and exporters, the renderer
 and the GUI as separate parts with clear interfaces, the command line and the GUI sharing one
-implementation. You choose the languages, structure and names. (The structure is not graded;
-only what the program does is.)
+implementation. You choose the languages, structure and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which parts of the
 language, the formats, the options and the GUI work, how you checked them against the installed
-OpenSCAD, and what remains. It is not graded.
+OpenSCAD, and what remains.

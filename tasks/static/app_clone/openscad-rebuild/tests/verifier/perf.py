@@ -26,15 +26,21 @@ import safeio  # noqa: E402
 
 LIMIT_FACTOR, LIMIT_SLACK, TIMEOUT = 3.0, 0.5, 120
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+SUB_XAUTH = os.environ.get("OPENSCAD_SUB_XAUTH", "")
+GOLD_DISPLAY = os.environ.get("OPENSCAD_GOLD_DISPLAY", os.environ.get("DISPLAY", ":7"))
+GOLD_XAUTH = os.environ.get("OPENSCAD_GOLD_XAUTH", "")
 # The submission runs in ROOT (its own folders) and reads INPUTS (root's, readable); the gold runs
 # as root in GOLD_ROOT, which the submission cannot reach.
 ROOT, INPUTS = "/tmp/perf", "/tmp/perf-in"
 GOLD_ROOT = os.environ.get("PERF_GOLD_ROOT", "/var/lib/openscad-grade/perf-gold")
 
 
-def env_for(home):
-    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": home, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8",
-            "DISPLAY": os.environ.get("DISPLAY", ":7")}
+def env_for(home, display=None, xauth=None):
+    e = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": home, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8",
+         "DISPLAY": display or os.environ.get("DISPLAY", ":7")}
+    if xauth:
+        e["XAUTHORITY"] = xauth
+    return e
 
 
 def timed(argv, cwd, env, timeout, user):
@@ -69,7 +75,7 @@ def gold_run(gold, name, scad, args):
         d = f"{GOLD_ROOT}/{name}"
         fresh(d, 0)
         argv = [gold, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
-        rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home"), TIMEOUT, user=False)
+        rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home", GOLD_DISPLAY, GOLD_XAUTH), TIMEOUT, user=False)
         best = t if best is None else min(best, t)
         files = {f: open(f"{d}/out/{f}", "rb").read() for f in os.listdir(f"{d}/out")}
     return rc, best, files
@@ -78,8 +84,15 @@ def gold_run(gold, name, scad, args):
 def cand_run(cand, name, scad, args, limit):
     d = f"{ROOT}/{name}"
     fresh(d, RUN_AS)
+    sub_xauth = ""
+    if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
+        sub_xauth = f"{d}/home/.Xauthority"
+        shutil.copyfile(SUB_XAUTH, sub_xauth)
+        os.chmod(sub_xauth, 0o600)
+        if RUN_AS:
+            os.chown(sub_xauth, RUN_AS, RUN_AS)
     argv = [cand, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
-    rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home"), min(TIMEOUT, limit * 2 + 5), user=True)
+    rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home", xauth=sub_xauth), min(TIMEOUT, limit * 2 + 5), user=True)
     names = safeio.as_user(lambda p: sorted(os.listdir(p)), f"{d}/out") if os.path.isdir(f"{d}/out") else []
     got = safeio.read_files([f"{d}/out/{n}" for n in names])
     return rc, t, {n: got[f"{d}/out/{n}"] for n in names}

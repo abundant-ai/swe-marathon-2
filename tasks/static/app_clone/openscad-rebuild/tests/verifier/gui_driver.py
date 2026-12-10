@@ -16,6 +16,7 @@ that user, reads the widget tree for ("tree", ...) captures.
 """
 import argparse
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -56,10 +57,13 @@ def start_buses(root, run_as, env):
     return procs, addr
 
 
-def x_ready(display, timeout=30):
+def x_ready(display, xauth=None, timeout=30):
+    env = {"DISPLAY": display, "PATH": "/usr/bin:/bin"}
+    if xauth:
+        env["XAUTHORITY"] = xauth
     t = time.time()
     while time.time() - t < timeout:
-        if subprocess.run(["xdpyinfo"], env={"DISPLAY": display, "PATH": "/usr/bin:/bin"},
+        if subprocess.run(["xdpyinfo"], env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             return True
         time.sleep(0.2)
@@ -67,9 +71,11 @@ def x_ready(display, timeout=30):
 
 
 class Driver:
-    def __init__(self, args, out):
+    def __init__(self, args, out, xauth=None):
         self.args, self.out = args, out
         self.env = dict(os.environ, DISPLAY=args.display)
+        if xauth:
+            self.env["XAUTHORITY"] = xauth
         self.n = 0
         self.log = []
         self.base = set()
@@ -81,7 +87,7 @@ class Driver:
         return subprocess.run(["xdotool", *a], env=self.env, capture_output=True, text=True,
                               check=check).stdout.strip()
 
-    def main_window(self, timeout=30):
+    def main_window(self, timeout=120):
         """The editor window ("<file> — OpenSCAD"); the welcome screen is titled "OpenSCAD"."""
         t = time.time()
         while time.time() - t < timeout:
@@ -91,7 +97,7 @@ class Driver:
             time.sleep(0.5)
         raise RuntimeError("no OpenSCAD main window")
 
-    def any_window(self, timeout=30):
+    def any_window(self, timeout=120):
         t = time.time()
         while time.time() - t < timeout:
             for w in self.x("search", "--onlyvisible", "--class", "openscad").split():
@@ -351,10 +357,19 @@ def main():
     if s.get("conf"):  # preset settings (INI text)
         os.makedirs(f"{home}/.config/OpenSCAD", exist_ok=True)
         open(f"{home}/.config/OpenSCAD/OpenSCAD.conf", "w").write(s["conf"])
-    for _ in range(3):  # the session's own X server, up and answering before the program starts
-        xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", f"{W}x{H}x24", "-nolisten", "tcp"],
+    server_xauth = f"{out}/server.xauth"
+    if os.path.exists(server_xauth):
+        os.unlink(server_xauth)
+    subprocess.run(["xauth", "-q", "-f", server_xauth, "add", args.display, ".", secrets.token_hex(16)], check=True)
+    os.chmod(server_xauth, 0o600)
+    sub_xauth = f"{home}/.Xauthority"
+    shutil.copyfile(server_xauth, sub_xauth)
+    os.chmod(sub_xauth, 0o600)
+    for _ in range(3):  # the session's own authenticated X server, up and answering before the program starts
+        xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", f"{W}x{H}x24",
+                                 "-auth", server_xauth, "-nolisten", "tcp"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if x_ready(args.display):
+        if x_ready(args.display, server_xauth):
             break
         xvfb.kill()
         xvfb.wait()
@@ -362,7 +377,8 @@ def main():
         open(f"{out}/status", "w").write(f"grader-error: X server {args.display} did not start\n")
         sys.exit(3)
     # Only what the program needs: nothing of the grader's environment (no credentials) reaches it.
-    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", DISPLAY=args.display, HOME=home, LC_ALL="C.UTF-8", LANG="C.UTF-8",
+    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", DISPLAY=args.display, XAUTHORITY=sub_xauth,
+               HOME=home, LC_ALL="C.UTF-8", LANG="C.UTF-8",
                OPENSCAD_FONT_PATH="", XDG_CONFIG_HOME=f"{home}/.config",
                XDG_DATA_HOME=f"{home}/.local/share", XDG_CACHE_HOME=f"{home}/.cache",
                XDG_RUNTIME_DIR=f"{home}/.cache")
@@ -389,10 +405,10 @@ def main():
         open(f"{out}/status", "w").write(f"error: cannot start {argv[0]}: {e} rc=None\n")
         print(args.session, "error: cannot start", e)
         return
-    d = Driver(args, out)
+    d = Driver(args, out, xauth=server_xauth)
     d.run_as = run_as
-    d.a11y_env = {k: env[k] for k in ("PATH", "DISPLAY", "HOME", "LC_ALL", "LANG", "XDG_RUNTIME_DIR",
-                                      "DBUS_SESSION_BUS_ADDRESS")}
+    d.a11y_env = {k: env[k] for k in ("PATH", "DISPLAY", "XAUTHORITY", "HOME", "LC_ALL", "LANG",
+                                      "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")}
     status = "ok"
     try:
         for op in s.get("before_main", []):  # e.g. the welcome screen
@@ -440,6 +456,10 @@ def main():
     for b in buses:
         b.kill()
     xvfb.terminate()
+    try:
+        os.unlink(server_xauth)
+    except OSError:
+        pass
     if status == "ok" and p.returncode != 0:
         status = f"exit {p.returncode}"
     # files the session wrote, read as the program's user (its folders may hold links it planted)

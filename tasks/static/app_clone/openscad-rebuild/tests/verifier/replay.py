@@ -55,6 +55,7 @@ def family(case):
 # When the harness runs as root, the submission runs as this user (it cannot read the
 # recorded answers, which stay root-only).
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+SUB_XAUTH = os.environ.get("OPENSCAD_SUB_XAUTH", "")
 
 
 # Steps that would start after this much replay time fail without running, so a submission that
@@ -114,6 +115,12 @@ def run_case(case, rec_dir, args, master):
         return s
 
     gold_files = f"{rec_dir}/files/{case['group']}/1"
+    if len(case["steps"]) != len(case["record"]):
+        raise RuntimeError(f"{case['group']}: {len(case['steps'])} steps != {len(case['record'])} records")
+    sub_xauth = f"{home}/.Xauthority"
+    if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
+        shutil.copyfile(SUB_XAUTH, sub_xauth)
+        os.chmod(sub_xauth, 0o600)
     results = []
     for si, (st, gold) in enumerate(zip(case["steps"], case["record"])):
         # Inputs go in as the submission's user: the folders are the submission's, and may hold
@@ -134,6 +141,8 @@ def run_case(case, rec_dir, args, master):
         argv = [fill(a) for a in st["argv"]]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": home, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8",
                "DISPLAY": os.environ.get("DISPLAY", ":7")}
+        if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
+            env["XAUTHORITY"] = sub_xauth
         env.update({k: fill(v) for k, v in st.get("env", {}).items()})
         before = safeio.snapshot(work)
         for attempt in range(3):
@@ -160,7 +169,10 @@ def run_case(case, rec_dir, args, master):
         else:
             # The message is the submission's to print; only the grader's own probe of the display
             # decides whether the X server is down (a grader failure) or the step simply failed.
-            probe = subprocess.run(["xdpyinfo"], env={"DISPLAY": env["DISPLAY"], "PATH": "/usr/bin:/bin"},
+            probe_env = {"DISPLAY": env["DISPLAY"], "PATH": "/usr/bin:/bin"}
+            if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
+                probe_env["XAUTHORITY"] = SUB_XAUTH
+            probe = subprocess.run(["xdpyinfo"], env=probe_env,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
             if probe.returncode != 0:
                 raise RuntimeError(f"X server unavailable for {case['group']} step {si}")
@@ -228,6 +240,8 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
     cases = [json.loads(l) for l in open(f"{args.rec_dir}/records.jsonl", encoding="utf-8")]
+    if not cases:
+        raise RuntimeError("records.jsonl is empty")
     if args.limit:
         cases = cases[:args.limit]
     os.makedirs(args.out_dir, exist_ok=True)

@@ -610,6 +610,5 @@ for page in ("3d", "editor", "advanced", "dialogs"):
              "enableLineNumbers=false\n[advanced]\nconsoleMaxLines=10\nconsoleAutoClear=false\nenableHardwarnings=true\n"
              "polysetCacheSizeMB=50\n[export-pdf]\nalways-show-dialog=false\n[launcher]\nshowOnStartup=false\n")
 
-# Not graded: the outcome of a session that only opens a file and quits (the harvest compares
-# every session's settings with it, so settings a do-nothing program leaves are not graded).
+# Baseline session (family=None): opens a file and quits to capture default startup settings.
 add("_baseline", None, ["solid.scad"], [("wait", 2)])
