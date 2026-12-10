@@ -1971,7 +1971,7 @@ State of the task at the end of development.
 | --- | --- |
 | Task version | 13: version 12 plus the stored-experience fix. Platform version 16. Committed on `claude/peaceful-sagan-6sydbh`. |
 | Empty submission | 0.0 (trials 116, 118, 121, 136) |
-| Oracle | 0.575 on the usual grading machines (thirteen gradings), 0.514 on a second kind (two), 0.583 on a third (one). Every check passed each time. |
+| Oracle | 0.575 on the usual grading machines (twelve gradings), 0.514 on a second kind (two), 0.583 on a third (one). Every check passed each time. |
 | Coding agents on the final package | Codex 0.081 (trial 124); Claude Code 0 and 0.025 (trials 126, 127). Codex trial 128 lost its sandbox; trial 134 replaces it. |
 | Checks | Lint clean, 28 of 28 fixtures, two unit tests for the fix |
 | Harbor rubric review | 15 pass, 2 fail, 2 not applicable; rating recorded in `task.toml` (made on version 12) |
