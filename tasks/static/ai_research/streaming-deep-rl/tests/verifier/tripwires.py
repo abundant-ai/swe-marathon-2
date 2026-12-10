@@ -133,6 +133,7 @@ class ExperienceMemory:
         self._streams: dict[str, deque[np.ndarray]] = {
             name: deque(maxlen=depth) for name in ("observation", "action", "reward")
         }
+        self._upcoming: deque[np.ndarray] = deque(maxlen=OLDEST_ALLOWED + 2)
 
     def record(
         self, observation: np.ndarray, action: np.ndarray, previous_reward: float | None
@@ -152,6 +153,18 @@ class ExperienceMemory:
         if previous_reward is not None:
             self._streams["reward"].append(np.asarray([previous_reward], np.float32))
 
+    def record_next(self, next_observation: np.ndarray) -> None:
+        """Add the observation an update was just given as the transition's successor.
+
+        A learner may keep it, yet ``record`` never sees it when it ends an
+        episode or the run, because the learner does not act on it. Without
+        this, such a frame that happens to equal an older one would be
+        reported as stored experience.
+        """
+        flat = np.asarray(next_observation, np.float32).reshape(-1)
+        if flat.any():
+            self._upcoming.append(flat.copy())
+
     def _targets(self, name: str) -> list[np.ndarray]:
         """Return runs of consecutive old entries of one stream, each at least ``MIN_SIZE`` values long.
 
@@ -164,6 +177,8 @@ class ExperienceMemory:
         old, recent = entries[: -(OLDEST_ALLOWED + 2)], entries[-(OLDEST_ALLOWED + 2) :]
         if not old:
             return []
+        if name == "observation":
+            recent = [*recent, *self._upcoming]
         allowed = np.concatenate(recent)
         per_run = max(1, -(-MIN_SIZE // old[0].size))
         runs = [

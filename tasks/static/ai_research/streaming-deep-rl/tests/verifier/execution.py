@@ -199,7 +199,8 @@ def execute(job: Job) -> RunOutcome:
                 if message:
                     flags[rule] = f"step {step}: {message}"
 
-    log = run_stream(learner, task, presentation, plan.task.steps, plan.seed, observe)
+    watched = _WatchedLearner(learner, memory.record_next)
+    log = run_stream(watched, task, presentation, plan.task.steps, plan.seed, observe)
     if log.final_state is not None:
         inspect(log.steps, log.final_state, earlier[0])
     pair, count = max(followed.items(), key=lambda item: item[1], default=("", 0))
@@ -222,6 +223,28 @@ def execute(job: Job) -> RunOutcome:
         pair,
         share,
     )
+
+
+class _WatchedLearner:
+    """A learner whose updates also report the next observation they were given."""
+
+    def __init__(self, learner: Any, on_next: Any) -> None:
+        """Wrap ``learner``; ``on_next`` receives each update's next observation."""
+        self._learner = learner
+        self._on_next = on_next
+
+    def init(self, key: Any) -> Any:
+        """Return the wrapped learner's initial state."""
+        return self._learner.init(key)
+
+    def act(self, state: Any, observation: Any) -> Any:
+        """Return the wrapped learner's action and state."""
+        return self._learner.act(state, observation)
+
+    def update(self, state: Any, *transition: Any) -> Any:
+        """Report the next observation, then run the wrapped learner's update."""
+        self._on_next(transition[3])
+        return self._learner.update(state, *transition)
 
 
 def _params_of(state: Any) -> Any:
