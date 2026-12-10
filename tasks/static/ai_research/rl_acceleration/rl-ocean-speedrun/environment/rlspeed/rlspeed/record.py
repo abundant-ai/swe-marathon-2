@@ -193,8 +193,7 @@ class Recorder:
         tmp = self.out / f'.record-{t}.tmp'
         with open(tmp, 'wb') as f:
             for st in (before, after):
-                for key in KEYS:
-                    f.write(st[key].contiguous().numpy().tobytes())
+                f.writelines(st[key].contiguous().numpy().tobytes() for key in KEYS)
         os.replace(tmp, self.out / f'record-{t}.bin')
 
 

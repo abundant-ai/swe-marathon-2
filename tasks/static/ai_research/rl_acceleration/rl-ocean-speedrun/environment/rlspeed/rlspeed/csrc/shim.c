@@ -20,6 +20,9 @@ typedef struct {
     float* rewards;
     float* terminals;
     unsigned char* mask;
+    Log* first;                 // each instance's log when its first episode finished
+    unsigned char* first_done;
+    int n_first;
 } Vec;
 
 int shim_obs_size(void) { return OBS_SIZE; }
@@ -73,6 +76,8 @@ void* shim_create(int total_agents, const char* kwargs, uint64_t seed, int threa
 #endif
     v->num_envs = n;
     v->total_agents = made;
+    v->first = (Log*)calloc(n, sizeof(Log));
+    v->first_done = (unsigned char*)calloc(n, 1);
     v->threads = threads;
     v->obs = (obs_t*)calloc((size_t)made * OBS_SIZE, sizeof(obs_t));
     v->actions = (float*)calloc((size_t)made * NUM_ATNS, sizeof(float));
@@ -118,20 +123,9 @@ void shim_step(Vec* v) {
     for (int i = 0; i < v->num_envs; i++) puf_step(&v->envs[i]);
 }
 
-// Sum of the instances' logs, as puf_log reports it; fills keys (64 bytes each) and values
-// (at most n), returns the count; clears the logs if clear.
-int shim_log(Vec* v, char* keys, float* vals, int n, int clear) {
-    Log total;
-    memset(&total, 0, sizeof(Log));
-    int nf = sizeof(Log) / sizeof(float);
-    for (int i = 0; i < v->num_envs; i++) {
-        float* src = (float*)&v->envs[i].log;
-        float* dst = (float*)&total;
-        for (int j = 0; j < nf; j++) dst[j] += src[j];
-        if (clear) memset(&v->envs[i].log, 0, sizeof(Log));
-    }
+static int shim_report(Log* total, char* keys, float* vals, int n) {
     Dict* out = (Dict*)calloc(1, sizeof(Dict));
-    puf_log(&total, out);
+    puf_log(total, out);
     int k = 0;
     for (; k < out->size && k < n; k++) {
         strncpy(keys + 64 * k, out->items[k].key, 63);
@@ -139,4 +133,44 @@ int shim_log(Vec* v, char* keys, float* vals, int n, int clear) {
     }
     free(out);
     return k;
+}
+
+static void shim_add_log(Log* total, Log* src) {
+    float* s = (float*)src;
+    float* d = (float*)total;
+    for (int j = 0; j < (int)(sizeof(Log) / sizeof(float)); j++) d[j] += s[j];
+}
+
+// Sum of the instances' logs, as puf_log reports it; fills keys (64 bytes each) and values
+// (at most n), returns the count; clears the logs if clear.
+int shim_log(Vec* v, char* keys, float* vals, int n, int clear) {
+    Log total;
+    memset(&total, 0, sizeof(Log));
+    for (int i = 0; i < v->num_envs; i++) {
+        shim_add_log(&total, &v->envs[i].log);
+        if (clear) memset(&v->envs[i].log, 0, sizeof(Log));
+    }
+    return shim_report(&total, keys, vals, n);
+}
+
+// For evaluation, after each step: keeps each instance's log as it stands when its first
+// episode has finished (log.n > 0; the logs are cleared before the first step). Returns how
+// many instances have finished one.
+int shim_track_first(Vec* v) {
+    for (int i = 0; i < v->num_envs; i++) {
+        if (!v->first_done[i] && v->envs[i].log.n > 0) {
+            v->first[i] = v->envs[i].log;
+            v->first_done[i] = 1;
+            v->n_first++;
+        }
+    }
+    return v->n_first;
+}
+
+// The sum of the kept first-episode logs, reported as shim_log does.
+int shim_log_first(Vec* v, char* keys, float* vals, int n) {
+    Log total;
+    memset(&total, 0, sizeof(Log));
+    for (int i = 0; i < v->num_envs; i++) if (v->first_done[i]) shim_add_log(&total, &v->first[i]);
+    return shim_report(&total, keys, vals, n);
 }

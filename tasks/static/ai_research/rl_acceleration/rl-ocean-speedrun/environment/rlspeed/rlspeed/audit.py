@@ -18,9 +18,13 @@ What is checked, for a run of rlspeed.run (see rlspeed.record for the protocol):
       TOL['far_floor']) of the float32 method's cumulative-probability boundary;
     carry: the record's carry after the epoch lies within TOL['ratio'] times the float64
       method's distance (or TOL['floor'], relative) of the float32 method's;
-    update: the record's weight change and momentum lie within TOL['ratio'] times the float64
-      method's distance (or TOL['floor'], relative) of the float32 method's update from the
-      record's state, on the batch the float32 rollout produced.
+    update: the record's weight change and momentum lie within TOL['ratio'] times the largest
+      distance of a rounding yardstick (or TOL['floor'], relative) from the float32 method's
+      update from the record's state, on the batch the float32 rollout produced. The yardsticks
+      are the float64 method and TOL['reorders'] float32 updates that take each minibatch's
+      rows in another order (the same arithmetic, rounded differently): over many minibatches,
+      rounding differences can grow by orders of magnitude, and by how much varies from one
+      rounding to the next.
   Distances are relative: |x - x32| / |x32 - before| for the weights, |x - x32| / |x32| for the
   momentum and the carry.
 
@@ -43,7 +47,8 @@ from .method import Spec, masked_logits, rollout, sample, uniforms, update
 from .method import state_digests as host_state_digests
 from .record import split_record
 
-TOL = {'ratio': 8.0, 'floor': 1e-4, 'act_slack': 16, 'act_frac': 1e-4, 'far_ratio': 4.0, 'far_floor': 1e-5}
+TOL = {'ratio': 8.0, 'floor': 1e-4, 'reorders': 4, 'act_slack': 16, 'act_frac': 1e-4, 'far_ratio': 4.0,
+       'far_floor': 1e-5}
 
 
 def rel(x, ref, base=None):
@@ -242,13 +247,18 @@ def check_epoch(s, env, prev, before, after, act, dev, problems, k):
     w_64, m_64 = before['weights'].to(dev, torch.float64).clone(), before['momentum'].to(dev, torch.float64).clone()
     update(s, w_64, m_64, b64, k)
     w0 = before['weights'].to(dev)
-    d_w, d_w64 = rel(after['weights'].to(dev), w_ref, w0), rel(w_64, w_ref, w0)
-    d_m, d_m64 = rel(after['momentum'].to(dev), m_ref), rel(m_64, m_ref)
-    stats.update({'upd_rel': d_w, 'upd_rel_f64': d_w64, 'mom_rel': d_m, 'mom_rel_f64': d_m64})
-    for name, d, d64 in (('weights', d_w, d_w64), ('momentum', d_m, d_m64)):
-        if not np.isfinite(d) or d > max(TOL['ratio'] * d64, TOL['floor']):
+    d_w, d_m = rel(after['weights'].to(dev), w_ref, w0), rel(after['momentum'].to(dev), m_ref)
+    yw, ym = [rel(w_64, w_ref, w0)], [rel(m_64, m_ref)]
+    for i in range(TOL['reorders']):
+        w_r, m_r = before['weights'].to(dev).clone(), before['momentum'].to(dev).clone()
+        update(s, w_r, m_r, batch32, k, shuffle=torch.Generator().manual_seed(k * 1000 + i))
+        yw.append(rel(w_r, w_ref, w0))
+        ym.append(rel(m_r, m_ref))
+    stats.update({'upd_rel': d_w, 'upd_yard': yw, 'mom_rel': d_m, 'mom_yard': ym})
+    for name, d, yard in (('weights', d_w, yw), ('momentum', d_m, ym)):
+        if not np.isfinite(d) or d > max(TOL['ratio'] * max(yard), TOL['floor']):
             problems.append(f"epoch {k}: after the update, the {name} lie {d:.3g} from the method's "
-                            f"(float64: {d64:.3g})")
+                            f"(rounding yardstick: {max(yard):.3g})")
     stats['_prev'] = prev_after
     return stats
 

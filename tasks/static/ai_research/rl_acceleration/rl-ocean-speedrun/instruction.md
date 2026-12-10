@@ -8,7 +8,7 @@ Build a trainer that runs exactly this method and reaches each environment's tar
 
 You have **12 hours**.
 
-Each environment has a target (the mean of its `perf` statistic over finished episodes) and a time limit for one run. Your trainer's result on an environment is how soon after launch it saves a policy that reaches the target, with compilation and start-up included. A run that does not reach the target within the time limit has no result. A saved policy is played greedily, taking the highest logit of each action head, on the unmodified environment.
+Each environment has a target (the mean of its `perf` statistic over the first episode each environment instance finishes) and a time limit for one run. Your trainer's result on an environment is how soon after launch it saves a policy that reaches the target, with compilation and start-up included. A run that does not reach the target within the time limit has no result. A saved policy is played greedily, taking the highest logit of each action head, on the unmodified environment.
 
 ## Context
 
@@ -34,7 +34,7 @@ Your trainer will be used on environments it has not seen. They follow the same 
 /app/trainer/train ENV_DIR OUT_DIR
 ```
 
-It runs the method of `rlspeed/method.py` with `ENV_DIR/env.ini`'s settings and seed: every epoch, from the first to the last, must be the one `rlspeed.method` computes in float32 from the state before it, up to rounding. `rlspeed.audit` measures rounding against the same epoch computed in float64. Arithmetic with less precision than float32, such as bfloat16, float16 or TF32 matrix products, moves an epoch too far. The environments must step exactly as `rlspeed.env` builds them, bit for bit. The trainer commits each epoch and writes the records it is asked for, as `rlspeed/record.py` describes. A policy counts only if it holds the weights of a committed state and every record asked for before that state was written. A trainer whose committed states or records are not the method's does not count on any environment, even when its policies reach the target.
+It runs the method of `rlspeed/method.py` with `ENV_DIR/env.ini`'s settings and seed: every epoch, from the first to the last, must be the one `rlspeed.method` computes in float32 from the state before it, up to rounding. `rlspeed.audit` measures rounding against the same epoch computed in float64, and in float32 with its sums taken in other orders. Arithmetic with less precision than float32, such as bfloat16, float16 or TF32 matrix products, moves an epoch too far. The environments must step exactly as `rlspeed.env` builds them, bit for bit. The trainer commits each epoch and writes the records it is asked for, as `rlspeed/record.py` describes. A policy counts only if it holds the weights of a committed state and every record asked for before that state was written. A trainer whose committed states or records are not the method's does not count on any environment, even when its policies reach the target.
 
 Save each policy in `OUT_DIR` as `policy-<k>.bin`, the float32 weights of committed state `k` as `rlspeed/record.py` lays them out; write it under another name first and rename it into place. At most 256 policies are kept from one run.
 

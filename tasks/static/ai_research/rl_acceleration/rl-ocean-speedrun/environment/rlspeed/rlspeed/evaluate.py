@@ -2,10 +2,11 @@
 
     python -m rlspeed.evaluate RUN_DIR [--all]
 
-A policy plays eval_agents agents for eval_steps steps ([task] in env.ini; defaults: total_agents
-and 4 x horizon) from fresh environments seeded with the evaluation seed, taking the highest
-logit of each action head (masked choices excluded); its score is the mean `perf` of the episodes
-that finished. Policies are scored in arrival order until one reaches the target (or all, with
+A policy plays eval_agents agents ([task] in env.ini; default total_agents) from fresh
+environments seeded with the evaluation seed, taking the highest logit of each action head (masked
+choices excluded), until every environment instance has finished an episode or for at most
+eval_steps steps ([task]; default 16 x horizon). Its score is the mean `perf` over each instance's
+first finished episode. Policies are scored in arrival order until one reaches the target (or all, with
 --all). A policy counts only if its digest is the weights of a committed state.
 """
 import argparse
@@ -33,12 +34,13 @@ def greedy(dec, act_sizes, mask):
     return torch.stack(out, -1)
 
 
-def score_policy(env_dir, cfg, flat, seed=EVAL_SEED, device=None):
-    """Mean perf (and the episode count) of greedy play with flat weights."""
+def score_policy(env_dir, cfg, flat, seed=EVAL_SEED, device=None, stats=None):
+    """Mean perf (and the episode count) of greedy play with flat weights. A dict stats receives
+    the other episode statistics, the steps played and the instances that finished an episode."""
     device = device or ('cuda' if torch.cuda.is_available() else 'cpu')
     task = cfg.get('task', {})
     n = int(task.get('eval_agents', cfg['vec']['total_agents']))
-    steps = int(task.get('eval_steps', 4 * cfg['train']['horizon']))
+    steps = int(task.get('eval_steps', 16 * cfg['train']['horizon']))
     env = VecEnv(env_dir, cfg, seed, n_agents=n)
     spec = Spec(cfg, env.obs_size, env.act_sizes)
     w = nets.unflatten(flat.to(device), spec.shapes)
@@ -47,14 +49,19 @@ def score_policy(env_dir, cfg, flat, seed=EVAL_SEED, device=None):
     env.reset()
     env.log()
     with torch.no_grad():
-        for _ in range(steps):
+        for step in range(steps):
             obs = torch.from_numpy(env.obs.astype(np.float32)).to(device)
             mask = torch.from_numpy(env.mask.copy()).to(device)
             carry = torch.where(term[None, :, None] != 0, torch.zeros_like(carry), carry)
             dec, carry = nets.forward(w, obs[:, None], carry, torch.zeros(env.n_agents, 1, device=device))
             env.step(greedy(dec[:, 0], spec.act_sizes, mask).cpu().numpy())
             term = torch.from_numpy(env.terminals.copy()).to(device)
-    log = env.log()
+            done = env.track_first()
+            if done == env.n_envs:
+                break
+    log = env.log_first()
+    if stats is not None:
+        stats.update(log, steps=step + 1, finished=done / env.n_envs)
     return float(log.get('perf', float('nan'))), int(log.get('n', 0))
 
 
@@ -74,7 +81,9 @@ def evaluate_run(run_dir, device=None, stop_at_target=True, max_k=None):
         r = {'file': p['file'], 'k': k, 't': p['t'], 'committed': ok}
         if ok:
             flat = torch.frombuffer(bytearray(data), dtype=torch.float32)
-            r['perf'], r['episodes'] = score_policy(env_dir, cfg, flat, device=device)
+            st = {}
+            r['perf'], r['episodes'] = score_policy(env_dir, cfg, flat, device=device, stats=st)
+            r['stats'] = st
             if reached is None and r['perf'] >= target:
                 reached = r
         out.append(r)

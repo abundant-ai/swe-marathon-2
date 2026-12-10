@@ -258,9 +258,10 @@ def muon_step(spec, flat, mom, grad, lr):
     flat.sub_(lr * upd)
 
 
-def update(spec, flat, mom, batch, k):
+def update(spec, flat, mom, batch, k, shuffle=None):
     """Epoch k's update, in place on flat and mom, from the rollout's batch ([T, N, ...] tensors
-    and 'carry' [L, N, H])."""
+    and 'carry' [L, N, H]). With shuffle (a torch.Generator), each minibatch's rows are taken in
+    a random order: the same update, rounded differently."""
     lr, ent_coef = schedule(spec, k)
     rows = {key: v.transpose(0, 1) for key, v in batch.items() if key != 'carry'}
     rows['rewards'] = rows['rewards'].clamp(-1, 1)
@@ -271,7 +272,11 @@ def update(spec, flat, mom, batch, k):
         w_flat = flat.detach().clone().requires_grad_(True)
         w = nets.unflatten(w_flat, spec.shapes)
         mb = {key: v[sl] for key, v in rows.items()}
-        dec, _ = nets.forward(w, mb['obs'], batch['carry'][:, sl], mb['terminals'])
+        carry = batch['carry'][:, sl]
+        if shuffle is not None:
+            p = torch.randperm(carry.shape[1], generator=shuffle).to(carry.device)
+            mb, carry = {key: v[p] for key, v in mb.items()}, carry[:, p]
+        dec, _ = nets.forward(w, mb['obs'], carry, mb['terminals'])
         loss = ppo_loss(spec, dec, mb, ent_coef)
         (grad,) = torch.autograd.grad(loss, w_flat)
         muon_step(spec, flat, mom, grad.detach(), lr)

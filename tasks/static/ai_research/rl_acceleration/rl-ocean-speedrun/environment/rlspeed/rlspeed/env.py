@@ -87,6 +87,8 @@ class VecEnv:
         for f in ('shim_total_agents', 'shim_reset', 'shim_step', 'shim_num_envs'):
             getattr(L, f).argtypes = [C.c_void_p]
         L.shim_log.argtypes = [C.c_void_p, C.c_char_p, C.POINTER(C.c_float), C.c_int, C.c_int]
+        L.shim_log_first.argtypes = [C.c_void_p, C.c_char_p, C.POINTER(C.c_float), C.c_int]
+        L.shim_track_first.argtypes = [C.c_void_p]
         L.shim_mix32.restype = C.c_uint32
         L.shim_mix32.argtypes = [C.c_uint64]
         n = n_agents or int(cfg['vec']['total_agents'])
@@ -117,9 +119,21 @@ class VecEnv:
     def log(self, clear=True):
         """Mean of each episode statistic over the episodes finished since the last clear
         (`n` is their count); {} when none finished."""
+        return self._report(lambda keys, vals: self.lib.shim_log(self.h, keys, vals, 64, int(clear)))
+
+    def track_first(self):
+        """After a step: keeps the log of each instance whose first episode (since the logs were
+        last cleared) has just finished; returns how many instances have finished one."""
+        return self.lib.shim_track_first(self.h)
+
+    def log_first(self):
+        """As log(), over the kept first episodes of the instances."""
+        return self._report(lambda keys, vals: self.lib.shim_log_first(self.h, keys, vals, 64))
+
+    def _report(self, fill):
         keys = C.create_string_buffer(64 * 64)
         vals = (C.c_float * 64)()
-        k = self.lib.shim_log(self.h, keys, vals, 64, int(clear))
+        k = fill(keys, vals)
         out = {keys.raw[64 * i:64 * (i + 1)].split(b'\0')[0].decode(): vals[i] for i in range(k)}
         n = out.pop('n', 0)
         return {kk: v / n for kk, v in out.items()} | {'n': n} if n else {}
