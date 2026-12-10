@@ -4948,7 +4948,7 @@ without waiting.
 
 ### 2026-12-10 (hundred-and-forty-third entry)
 
-- diag17 finished at about 07:30 UTC (`experiment/v25/diag17-7125fa38/`).
+- diag17 finished at about 07:10 UTC (`experiment/v25/diag17-7125fa38/`).
   Base 0.424 and 0.425:
 
   | Run | Current | Earlier | Mean |
@@ -4965,6 +4965,6 @@ without waiting.
 - Nothing has a two-seed mean of 0.430 yet. Hold 50 averages 0.428;
   three replayed vectors and rate 0.1 are at 0.430 and 0.429 on one seed
   each. All three are within the seed spread of the base (about 0.006).
-- diag18 submitted (`…-diag18`, eight runs): second seeds of three
+- diag18 submitted at 07:16 UTC (`…-diag18-b1cc650d`, eight runs): second seeds of three
   replayed vectors and of rate 0.1; the two combined (two seeds); three
   vectors with hold 50 (two seeds); four vectors (two seeds). Same rule.
