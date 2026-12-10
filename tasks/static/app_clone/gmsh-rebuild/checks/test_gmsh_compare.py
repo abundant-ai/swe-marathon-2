@@ -61,6 +61,9 @@ def test_program_path_is_masked_wherever_the_executable_is(tmp_path):
     # a launcher may start an executable of any name
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/libexec/gmsh-core t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
     assert same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    usage = b"Usage: /opt/gold/bin/gmsh [options] [files]\n"
+    assert same(tmp_path, "<log>", usage, b"Usage: /app/rebuild/libexec/gmsh-core [options] [files]\n")
+    assert not same(tmp_path, "<log>", usage, b"Usage: /app/rebuild/libexec/gmsh-core [wrong]\n")
     assert not same(tmp_path, "<log>", gold, b"Info : Running '/app/rebuild/bin/gmsh-real t1.geo -3 -o out.msh' [Gmsh 4.15.2]\n")
     # the executable's own path may be anything, in an option file or printed by a script
     opt = b'General.ExecutableFileName = "/opt/gold/bin/gmsh";\nGeneral.FileName = "a.geo";\n'

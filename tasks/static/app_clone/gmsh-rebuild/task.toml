@@ -39,7 +39,7 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 32768
 storage_mb = 102400
@@ -51,13 +51,13 @@ environment_mode = "separate"
 # The computer-use rubric stage calls the model API; nothing else is reachable.
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-timeout_sec = 43200
+timeout_sec = 36000
 user = "root"
 
 [verifier.environment]
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536
 storage_mb = 204800

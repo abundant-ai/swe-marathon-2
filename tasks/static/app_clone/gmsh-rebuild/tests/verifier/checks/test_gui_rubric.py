@@ -23,7 +23,8 @@ def test_gui_rubric(context: VerificationContext) -> CheckResult:
     ux = context.output / "ux"
     verdicts = {}
     try:
-        for v in json.load(open(ux / "reward-details.json"))["verdicts"]:
+        details = json.load(open(ux / "reward-details.json"))
+        for v in details["verdicts"]:
             verdicts[v["criterion_id"]] = v["status"].upper()
             print(f"[cua] {v['criterion_id']}: {v['status'].upper()} ({v['failure_source']}) - {v['reason']}", flush=True)
         reward = json.load(open(ux / "reward.json"))
@@ -32,7 +33,15 @@ def test_gui_rubric(context: VerificationContext) -> CheckResult:
     score = float(reward["reward"])
     if not 0.0 <= score <= 1.0:
         raise EvaluationError(f"CUA reward out of range: {score}")
-    context.report["cua"] = {"score": score, "voided": reward.get("voided"), "verdicts": verdicts}
+    context.report["cua"] = {
+        "score": score,
+        "voided": reward.get("voided"),
+        "verdicts": verdicts,
+        "explorer_model": details.get("explorer_model_resolved") or details.get("explorer_model"),
+        "judge_model": details.get("judge_model_resolved") or details.get("judge_model"),
+        "provenance": details.get("provenance"),
+        "params": details.get("params"),
+    }
     counts = {s: sum(v == s for v in verdicts.values()) for s in ("PASS", "PARTIAL", "FAIL")}
     text = (f"rubric score {score:.4f} ({counts['PASS']} PASS, {counts['PARTIAL']} PARTIAL, {counts['FAIL']} FAIL)"
             + (f"; voided: {reward['voided']}" if reward.get("voided") else ""))

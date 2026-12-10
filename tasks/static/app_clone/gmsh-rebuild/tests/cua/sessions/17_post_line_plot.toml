@@ -20,10 +20,12 @@ the same colour strip and curves.
 Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
 Plugins, select CutParametric, choose the stress view, set the fields as given, Run (screenshot
 both); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode =
-Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Map tab: click the tab's label, move
-the pointer over the colour-map editor without clicking in it, and press one digit key other than 2
-(the digit keys choose the predefined colour maps; 2 is the default), the same key in both
-(screenshot both, with the editors and the recoloured curves).
+Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Map tab (do one program at a time so
+its dialog has keyboard focus): click the tab's label (focusing the dialog without clicking inside
+the editor), move the pointer over the colour-map editor without clicking in it, and press one digit
+key other than 2 (the digit keys choose the predefined colour maps; 2 is the default); then do the
+same in the other program with the same key (screenshot both, with the editors and the recoloured
+curves).
 '''
 levels = [
   '''
