@@ -144,7 +144,7 @@ from worse, and makes the gate depend on what the learner executes.
 | Reference, mean of three hidden streams | 0.462 (0.466, 0.469, 0.452), from 0.445, 0.425 and 0.372 | Yes |
 | Reference retention at performance of 0.72 or more | 0.283 at 0.755 | Yes |
 | Reference time per stream | 2,457 to 2,569 s, every check passed | Yes |
-| Best agent run as a share of the reference | 0.83: trial 118, 12 hours, 0.384 of 0.462 (six-hour runs 0.68); trial 119 0.10 | No: above 0.75 on the first of four runs (two finished) |
+| Best agent run as a share of the reference | 0.83: trial 118 (version 25), 0.384 of 0.462. On the final version: trial 132 (codex) 0.354, 0.77; trial 133 (deepseek) 0.103, 0.22. Four 12-hour runs finished (118, 119, 132, 133) | No: 0.83 across versions, 0.77 on the final version, against at most 0.75 |
 | Agent time used | trial 118 used 11 h 55 min of 12; trial 119 11 h 53 min; trials 112, 113 and 117 lost to the platform | Yes (two runs, median 11 h 54 min) |
 | 12-hour against 6-hour runs | codex 0.384 at 12 hours against 0.298 and 0.314 at 6 hours: +0.070 to +0.086; deepseek 0.044 at 12 hours against 0.078 at 6 hours (review set aside): -0.034 | Yes for codex, no for deepseek |
 | Runs zeroed for code never executed | the review now reads executed code only; trial 107's package passes as traced | Yes by construction; trial 118 passed with no line removed, trial 119 passed with 488 unexecuted lines set aside |
@@ -156,8 +156,9 @@ The reference meets its three targets. Both gains since 0.425 came from
 settings the practice stream showed as small (0.013 and 0.003); they were
 found by repeating settings over seeds and measuring on the hidden streams
 the one whose effect repeated (entries 114 to 121, 128 to 133). The one
-criterion not met is the best agent's share of the reference (0.83 against
-at most 0.75, two of four runs finished).
+criterion not met is the best agent's share of the reference: 0.83 for the
+best of the four finished 12-hour runs (on version 25) and 0.77 for the best
+on the final version, against at most 0.75.
 
 **Research challenges.**
 
@@ -4901,3 +4902,25 @@ without waiting.
   task: trial 131 is of kind `describe` and trial 134 of kind
   `verifier_explain`. Their rewards do not enter any criterion.
 - The container restarted near 00:50 UTC; only a poll was lost.
+
+### 2026-12-10 (hundred-and-forty-first entry)
+
+- Trial 132 (codex, 12 hours, final version) finished: reward **0.354**,
+  every check passed, streams 0.362 / 0.349 / 0.353 (plasticity 0.814 /
+  0.803 / 0.800, retention 0.161 / 0.151 / 0.155). 0.77 of the 0.462
+  reference. Files in `experiment/v25/t132/`.
+- All four planned 12-hour runs are now finished: 118 (codex, version 25)
+  0.384, 119 (deepseek, version 25) 0.044, 132 (codex, final) 0.354, 133
+  (deepseek, final) 0.103.
+- Agent-share criterion, final reading: not met. The best run is 0.83 of
+  the reference (trial 118, measured on version 25, whose rules and
+  measurement the final version keeps); the best on the final version is
+  0.77. The target is at most 0.75. The gap on the final version is 0.008
+  of score: 0.354 against 0.347.
+- The two codex runs took different roads: trial 118 kept retention
+  (0.297) at low plasticity (0.498); trial 132 has high plasticity
+  (0.806) and low retention (0.156). Neither reaches the reference's
+  0.755 with 0.283.
+- No further run is planned. The task stays frozen at the final version;
+  closing the remaining gap would need either a stronger reference or a
+  changed target, and both are decisions for the task's author.
