@@ -27,7 +27,9 @@ Hidden cases: 63, 51, 9, 116, 57, 58, 63, 57, 10 and 61 (545).
 Version 30 passed nop 0 / oracle 1.0 (545/545). A free probe (version 31: version 30 with the trial-197 solver in place of the
 reference solution, run as the oracle; not a task version) measured trial 197 on version 30 at reward 0.3: areas 3, 8 and 9
 pass (the strained proteins too: 490 s and 776 s on the platform; the local non-convergence was an ARM-only effect), area 4
-now fails.
+now fails. A second probe (version 32, the trial-169 solver) scored 0.2 on version 30 (areas 9 and 10 pass; area 3: 3/9).
+Extending area 9 to the 3,300 to 4,500-atom proteins is not viable: the reference solver needs 1,211 s locally for CYCLES=3 on
+bR_1ap9, too close to the 30-minute limit.
 
 ## Update 2026-12-09: version 29 (v28 audit fixes)
 
