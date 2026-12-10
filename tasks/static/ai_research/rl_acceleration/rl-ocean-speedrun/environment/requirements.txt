@@ -1,0 +1,6 @@
+# The versions PufferLib's reference runs were measured with (dev log).
+torch==2.15.0
+cuda-toolkit[nvcc,cccl,cublas,cusolver,curand,nvml,profiler,nvtx]==13.2.2
+nvidia-nccl-cu13
+numpy==2.5.5
+pytest==9.2.0

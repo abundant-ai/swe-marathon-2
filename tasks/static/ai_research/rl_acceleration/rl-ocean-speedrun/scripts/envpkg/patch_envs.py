@@ -1,6 +1,6 @@
 """Make Ocean env headers draw all randomness from the per-env generator (env->rng).
 
-Usage: python patch_envs.py OCEAN_DIR
+Usage: python patch_envs.py OCEAN_DIR [ENV ...]   (default: every env listed below)
 Patches, in place, the headers of the envs listed below that call the global rand():
   snake: spawn_snake and spawn_food use rand(); they now use rand_r(&env->rng).
 """
@@ -15,7 +15,10 @@ PATCHES = {
 
 def main():
     ocean = Path(sys.argv[1])
+    names = sys.argv[2:] or list(PATCHES)
     for env, subs in PATCHES.items():
+        if env not in names:
+            continue
         p = ocean / env / f'{env}.h'
         if not p.exists():
             continue

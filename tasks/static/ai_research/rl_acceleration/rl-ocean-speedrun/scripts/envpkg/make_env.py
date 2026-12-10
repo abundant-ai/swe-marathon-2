@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KEEP = {
-    'vec': {'total_agents', 'num_threads'},
+    'vec': {'total_agents', 'num_buffers', 'num_threads'},
     'policy': {'hidden_size', 'num_layers'},
     'train': {'total_timesteps', 'learning_rate', 'anneal_lr', 'min_lr_ratio', 'gamma', 'gae_lambda',
               'replay_ratio', 'clip_coef', 'vf_coef', 'vf_clip_coef', 'max_grad_norm', 'ent_coef',
@@ -42,7 +42,7 @@ def main():
             dst = out / p.relative_to(src)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(p, dst)
-    subprocess.run([sys.executable, str(HERE / 'patch_envs.py'), str(out.parent)], check=True)
+    subprocess.run([sys.executable, str(HERE / 'patch_envs.py'), str(out.parent), out.name], check=True)
     cp = configparser.ConfigParser(strict=False, interpolation=None)
     cp.optionxform = str
     cp.read(Path(a.puf) / 'config' / f'{a.env}.ini')

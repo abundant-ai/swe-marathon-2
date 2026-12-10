@@ -43,9 +43,11 @@ def lib():
                 CACHE.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(f'.{os.getpid()}.so')
                 cu = Path(nvcc()).resolve().parent.parent
+                # the pip CUDA toolkit has libcudart.so.<major> without the unversioned link
+                cudart = sorted(cu.glob('lib*/libcudart.so*'))
+                link = [str(cudart[0])] if cudart else ['-lcudart']
                 subprocess.run([nvcc(), '-O3', '-shared', '-Xcompiler', '-fPIC', f'-I{PKG / "csrc"}', f'-I{cu / "include"}',
-                                str(PKG / 'csrc' / 'digest.cu'), '-o', str(tmp), f'-L{cu / "lib"}', '-lcudart'],
-                               check=True)
+                                str(PKG / 'csrc' / 'digest.cu'), '-o', str(tmp), *link], check=True)
                 os.replace(tmp, path)
         _lib = C.CDLL(str(path))
         _lib.rl_digest_device.argtypes = [C.c_void_p, C.c_size_t, C.c_char_p, C.c_void_p]
