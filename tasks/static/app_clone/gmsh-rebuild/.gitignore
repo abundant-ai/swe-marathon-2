@@ -1,3 +1,6 @@
 # Throwaway Oddish tasks, pulls and packaged bundles
 experiment/
 **/__pycache__/
+# the Gmsh source archive, staged by scripts/package.sh
+environment/src/*.tar.gz
+tests/src/*.tar.gz

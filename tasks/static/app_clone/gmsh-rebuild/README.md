@@ -1266,3 +1266,17 @@ an open finding is rejected).
 | A family missing from the image would drop out of the average | should | all 17 are generated in the build and reported by every run |
 | `gmshMalloc` is the one function of `gmshc.h` no case calls | should | a helper with no behaviour to compare |
 | A comparator tool error counts as a mismatch | should | hypothetical; the stability limits bound it (see v24) |
+
+### 2026-12-09: v31 (the image builds without gitlab.onelab.info)
+
+The outage lasted the evening: `gitlab.onelab.info`, `gmsh.info` and `onelab.info` did not answer
+from 17:20 to at least 21:40, so no run of v28, v29 or v30 could start, and Oddish's verdict on
+v30, with every finding disputed, was "reject: the do-nothing check stopped before scoring".
+
+v31 changes only how the two images get the Gmsh source. `scripts/package.sh` copies a local copy
+of the pinned archive (`experiment/cache/gmsh-gmsh_4_15_2.tar.gz`, or `GMSH_ARCHIVE`) into
+`environment/src/` and `tests/src/` of the staged package, and both Dockerfiles use that file
+when it is there and download it otherwise. The sha256 check is the same either way, and the
+archive is not in git (33 MB; the package grows from 39 to 105 MB). In the agent's image the
+archive stays in the gold stage, as the downloaded one did; in the verifier's image `/tests` is
+root-only, like `/data`, which already holds upstream's tutorials, examples and benchmarks.
