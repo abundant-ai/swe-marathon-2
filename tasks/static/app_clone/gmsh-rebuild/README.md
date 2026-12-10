@@ -13,8 +13,9 @@ runtime (`cua-v0.1.1`), path-mask and QA fixes from v24–v31, staged Gmsh sourc
 96 DPI / Xft parity on `Xephyr :2`, CUA keyboard-focus guidance, and a 23 h attempt timeout budget.
 Oracle: reward **1.0** (trial 188: deterministic 1.0000 across all 17 families, CUA 24 of 24 PASS,
 0 differing pixels on `export_files` PNG). Do-nothing: 0 (trial 190). Audit (trial 189): 0 must-fix,
-8 low-tier findings (all 8 disputed with reasons). Opus 5.5 (claude-code, 6.5 h, on v23): raw 0.177,
-reward 0. Details are in the dev log below.
+8 low-tier findings (all 8 disputed with reasons). Opus 5.5 (claude-code, 10.5 h, trial 158, regraded on v32 `archil`): raw **0.266** (deterministic
+0.252, CUA 0.324: 4 PASS, 8 PARTIAL, 12 FAIL), reward 0; earlier 6.5 h run on v23 (trial 130):
+raw 0.177, reward 0. Details are in the dev log below.
 
 Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
@@ -1344,3 +1345,24 @@ v32 on Oddish (`experiment 693b9e56`, `archil`):
 | Missing evaluator evidence in CUA level 0 | handled by `cua-verify` (`--evidence-reruns 1`, `--infra-retries 5`) |
 | `f_gui__file_delete` does not record a filesystem manifest | accepted limit; graded via deletion log messages, cleared model state, and post-delete screenshot |
 | `numbers_close()` allows whole vs nearby float within `1e-6` | needed for exact-integer coordinates (`1` vs `0.9999999999999999`); binary MSH and round-trip enforce strict integers |
+
+**Opus 5.5 (trial 158) regraded on v32.** Trial 158 (`claude-code` / `anthropic/claude-opus-5-5`,
+launched on v27) ran the full 10.5 h agent session (`37,739` s, 11,789 steps, $1,674) and saved 187
+source files under `/app/rebuild` (`bin/gmsh` and `lib/libgmsh.so.4.15` compile cleanly under v32),
+but its original verifier failed during v27's Modal image build. A `--retry --verifier-only --version 32`
+attempt (trial 197) kept Modal and hit the `setarch -R` EPERM failure there (`gold A` exited early in
+52 s vs `gold B` in 1,281 s, aborting before CUA and triggering a Modal QA finding on `grade.py`).
+Regrading trial 158's saved `/app/rebuild` tree on v32 under `archil`
+(`swe-m2_software-engineering_gmsh-regrade158-8438d03f-0`, 3 h 35 min verifier):
+
+- Raw score **0.2664**, reward **0.0** under the ramp (up from 0.177 on trial 130).
+- Deterministic **0.2521** across all 17 families (`5,789` cases, `18,487` components, 118 unstable):
+  highest `post` 0.635, `api` 0.513, `guix` 0.382, `f_geo` 0.375, `f_post` 0.337, `f_io` 0.315,
+  `fmt` 0.295, `cli` 0.267, `f_occ` 0.264, `gui` 0.248; lowest `opt` 0.167, `f_gui` 0.145, `suite`
+  0.119, `mutate` 0.092, `algo` 0.057, `f_mesh` 0.057, `f_numeric` 0.017.
+- CUA **0.3239** (**4 PASS, 8 PARTIAL, 12 FAIL**; 0 infra errors): PASS on `main_window`,
+  `view_navigation`, `post_vector`, `post_plugins`; PARTIAL on `cad_import`, `mesh_3d`, `clipping`,
+  `options_dialog`, `size_fields`, `assembly_coherence`, `boundary_layer`, `post_line_plot`; FAIL on
+  `mesh_quality`, `export_files`, `visibility_physical`, `errors_console`, `onelab_parameters`,
+  `end_to_end`, `post_animation`, `physical_groups`, `geometry_gui`, `cad_boolean`, `mesh_partition`,
+  `structured_mesh`.
