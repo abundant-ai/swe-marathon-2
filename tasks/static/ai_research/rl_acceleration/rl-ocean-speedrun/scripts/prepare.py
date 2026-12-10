@@ -36,7 +36,7 @@ REFERENCE = {
         'go': {'runs': 2, 'eval_seed': 840000, 't_ref_s': None},
     },
 }
-CALIBRATION_RUNS = 6  # oracle runs per environment that set t_ref; never scored
+CALIBRATION_RUNS = 8  # oracle runs per environment that set t_ref; never scored
 
 # Words that must not appear in anything the candidate can read.
 FORBIDDEN = ('verifier', 'oracle', 't_ref', 'raw_score', 'reward.json', 'private_envs', 'reference.json',
