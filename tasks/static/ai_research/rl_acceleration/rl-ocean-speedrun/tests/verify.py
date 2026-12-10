@@ -26,9 +26,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, '/tests')
-from verifier.reward_rule import AUDIT_RATE, FORMULA_VERSION, q, speed, time_limit
-
 from verifier import gate, runner
+from verifier.reward_rule import AUDIT_RATE, FORMULA_VERSION, q, speed, time_limit
 
 SUBMITTED = Path('/app/trainer')
 SRV = Path('/srv')

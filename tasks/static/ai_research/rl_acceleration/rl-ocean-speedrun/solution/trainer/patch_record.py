@@ -12,9 +12,10 @@ RL_RING states stay on the GPU until the harness has decided on the epochs that 
 epoch's record is written from there. The trainer exits after the last epoch.
 """
 import sys
+from pathlib import Path
 
 p = sys.argv[1]
-s = open(p).read()
+s = Path(p).read_text()
 
 
 def sub(old, new, count=1):
@@ -270,5 +271,5 @@ sub('''        dict_clear(&new_log);
 
     // TrainResult curve: bin-mean over log_history (same as artifact metrics).''')
 
-open(p, 'w').write(s)
+Path(p).write_text(s)
 print('patched', p)

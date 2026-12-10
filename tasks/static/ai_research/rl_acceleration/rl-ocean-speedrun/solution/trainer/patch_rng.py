@@ -14,9 +14,10 @@ Discrete action heads only; continuous heads keep curand_normal. Envs with their
 (MY_VEC_INIT) are not covered.
 """
 import sys
+from pathlib import Path
 
 p = sys.argv[1]
-s = open(p).read()
+s = Path(p).read_text()
 
 
 def sub(old, new, count=1):
@@ -106,5 +107,5 @@ sub('''    PuffeRL* pufferl = create_pufferl(ini, ctx);
     }
     Selfplay selfplay = {0};''')
 
-open(p, 'w').write(s)
+Path(p).write_text(s)
 print('patched', p)
