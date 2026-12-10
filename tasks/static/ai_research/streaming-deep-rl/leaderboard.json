@@ -543,6 +543,45 @@
       "agent_minutes": 360,
       "verifier_minutes": 55,
       "note": "$11.12, 423 steps; stopped 4 seconds before the limit. Gain from the continuous side: HalfCheetah +0.205, Hopper +0.255, Walker2d +0.133, Humanoid +0.103. Freeway +0.456, SpaceInvaders -0.479"
+     },
+     {
+      "entry": "claude-code deepseek-v4.1-flash, final package (platform version 15)",
+      "source": "Claude Code",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-126",
+      "raw": 0.0,
+      "standard_error": 0.019,
+      "families": {
+       "continuous": -0.24,
+       "discrete": -0.596
+      },
+      "checks": "no_stored_experience failed on 1 of 102 runs (a verifier false positive, see README); research record complete",
+      "agent_minutes": 226,
+      "verifier_minutes": 72,
+      "note": "$1.13, 394 steps; stopped on its own. Below the published method in both families, so raw is 0 on performance alone. SpaceInvaders -1.0"
+     },
+     {
+      "entry": "claude-code deepseek-v4.1-flash, final package (platform version 15)",
+      "source": "Claude Code",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-127",
+      "raw": 0.025,
+      "standard_error": 0.03,
+      "families": {
+       "continuous": 0.077,
+       "discrete": -0.026
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 279,
+      "verifier_minutes": 75,
+      "note": "$0.91, 343 steps; stopped on its own. HalfCheetah +0.126, Hopper +0.216, Walker2d -0.042, Humanoid +0.007, Freeway -0.146, SpaceInvaders +0.093"
+     },
+     {
+      "entry": "codex gpt-6.2-sol, final package (platform version 15), sandbox lost",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-128",
+      "raw": null,
+      "checks": "not a result: nothing was delivered",
+      "agent_minutes": 206,
+      "note": "The sandbox shut down during the session (exit 137, likely out of memory at 64 GB); no agent log survived. Replaced by trial 134"
      }
     ]
    }

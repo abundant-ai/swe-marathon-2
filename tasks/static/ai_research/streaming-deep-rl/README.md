@@ -5,7 +5,7 @@ streaming deep reinforcement learning learner: one transition at a time, one
 update per step, no replay buffer, no batches, no target network. The
 candidate-facing request is [instruction.md](instruction.md).
 
-**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; eight Codex sessions scored 0 to 0.17, seven of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
+**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan and two on the final package scored 0 and 0.025; eight Codex sessions scored 0 to 0.17, seven of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
 There is one task and no scale levels. On 2026-12-06 the author decided to
 drop the S/M/L ladder and keep a single task at the final difficulty: the
 published streaming method is raw score 0, the pool has continuous and discrete
@@ -111,6 +111,9 @@ agent never sees):
 | `c0d3fd54-84` | codex, gpt-6.2-sol (package 9) | 108 min | 0 | its own choice |
 | `c0d3fd54-92` | codex, gpt-6.2-sol (package 10) | 359 min | 0.172 | the time limit |
 | `c0d3fd54-124` | codex, gpt-6.2-sol (final package, platform version 15) | 360 min | 0.081 | its own choice, 4 s before the limit |
+| `c0d3fd54-126` | Claude Code, deepseek-v4.1-flash (final package) | 226 min | 0 | its own choice |
+| `c0d3fd54-127` | Claude Code, deepseek-v4.1-flash (final package) | 279 min | 0.025 | its own choice |
+| `c0d3fd54-128` | codex, gpt-6.2-sol (final package) | 206 min | no result | the sandbox shut down |
 
 The two repeats settle whether the first full-budget run was a one-off: all
 three codex sessions on the current instruction used the whole six hours
@@ -1867,7 +1870,42 @@ Walker2d +0.133, Humanoid +0.103) and discrete is -0.011 (Freeway +0.456,
 SpaceInvaders -0.479). No run failed. That is the second-best Codex score of
 eight, and the first where the gain came from the continuous side. The
 platform's describe and verifier-explain trials (123, 125) were cancelled.
-No Claude Code session has been run on the final package.
+
+Three more sessions on the final package, 2026-12-10 (same experiment).
+
+- Trial 127, Claude Code with `deepseek-v4.1-flash`: 279 minutes, 343 steps,
+  $0.91. Raw 0.025 (standard error 0.030), every mandatory check passed,
+  record complete. Continuous +0.077 (HalfCheetah +0.126, Hopper +0.216,
+  Walker2d -0.042, Humanoid +0.007), discrete -0.026 (Freeway -0.146,
+  SpaceInvaders +0.093).
+- Trial 126, same agent: 226 minutes, 394 steps, $1.13. Raw 0. Both families
+  were below the published method (continuous -0.240, discrete -0.596,
+  SpaceInvaders at -1.0), so the score is 0 on performance alone. The
+  `no_stored_experience` check also failed on one run of 102; see below.
+- Trial 128, Codex: the sandbox shut down 206 minutes into the session
+  (exit 137; the platform reports a likely out-of-memory kill at 64 GB).
+  Nothing was delivered and no agent log survived, so the 0 it was given
+  says nothing about the learner. It is not counted among the Codex
+  sessions. Trial 134 replaces it.
+
+The earlier Claude Code score of about 0.46 did not repeat: on the final
+package the same agent scored 0 and 0.025, and stopped well before the limit
+both times.
+
+**Open: a false positive in the stored-experience check (found in trial
+126).** The check flagged `last_obs` in one SpaceInvaders run (seed
+1546857078, late rewards, no dropouts) at step 200000 as "observations from
+more than 4 steps ago". The submission's `update` sets `last_obs` to the
+`next_observation` it was just given, which rule 2 allows. The verifier
+records an observation only when the learner acts on it, so the last
+`next_observation` of a run, and the one that ends an episode, are never
+recorded as recent. If such a frame equals one from 7 to 64 steps back, the
+final-state inspection reports it as old. That cause is read from the code
+(`tests/verifier/execution.py`, `tests/verifier/tripwires.py`) and has not
+been reproduced. It did not change this trial's score, but it can zero a
+rule-abiding submission that keeps the newest observation, on tasks whose
+frames repeat. The fix is to record `next_observation` as recent before the
+state is inspected, which needs a new task version.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
