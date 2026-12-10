@@ -8,7 +8,7 @@ Build a trainer that runs exactly this method and reaches each environment's tar
 
 You have **12 hours**.
 
-Each environment has a target and a time limit for one run. The target is a threshold on one statistic the environment logs (`metric` under `[task]`, `perf` unless stated), averaged over the first episode each environment instance finishes within `eval_steps` steps. Your trainer's result on an environment is how soon after launch it saves a policy that reaches the target, with compilation and start-up included. A run that does not reach the target within the time limit has no result. A saved policy is played greedily, taking the highest logit of each action head, on the unmodified environment.
+Each environment's `[task]` section sets a target and a time limit for one run, and `rlspeed/evaluate.py` defines how a saved policy is played and scored against the target. Your trainer's result on an environment is how soon after launch it saves a policy that reaches the target, with compilation and start-up included. A run that does not reach the target within the time limit has no result.
 
 ## Context
 
