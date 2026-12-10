@@ -24,6 +24,11 @@ and trial-169 solvers (the reference solver passes all of them):
 
 Hidden cases: 63, 51, 9, 116, 57, 58, 63, 57, 10 and 61 (545).
 
+Version 30 passed nop 0 / oracle 1.0 (545/545). A free probe (version 31: version 30 with the trial-197 solver in place of the
+reference solution, run as the oracle; not a task version) measured trial 197 on version 30 at reward 0.3: areas 3, 8 and 9
+pass (the strained proteins too: 490 s and 776 s on the platform; the local non-convergence was an ARM-only effect), area 4
+now fails.
+
 ## Update 2026-12-09: version 29 (v28 audit fixes)
 
 Version 28 (513 hidden) passed nop 0 / oracle 1.0 (513/513). Its audit:
