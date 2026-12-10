@@ -6,7 +6,10 @@ Author notes. Status: in development (version A of the fixed-method reformulatio
 The candidate gets a correct, slow implementation of one actor-critic method (`rlspeed.method`, a
 port of FlashRL's torch backend) and must run the same method, epoch for epoch, as fast as possible.
 Score: wall-clock time to target on private environments relative to FlashRL's fused `flash` backend
-(the hidden fast implementation, pinned 64a404b7), with rl-speedrun's reward rule.
+(the hidden fast implementation, pinned 64a404b7), with rl-speedrun's reward rule. Here t_ref is
+the oracle's lower median time to target, the 4th fastest of 8 calibration seeds with a miss counted
+slower than every hit: the fixed method misses its target on up to half the seeds of some
+environments, which leaves the plain median undefined.
 
 Shared with rl-speedrun: the environment package, the public and private environments, the
 replication of FlashRL on the L40S, the reward rule and the verifier's harness. Their history is in
@@ -87,4 +90,29 @@ runs in all 18 scored runs.
   evaluation can audit; the run-level medians carry the detection of changed methods. The oracle
   runs 8 to 31 times as many epochs per second as the reference trainer (maze 96 vs 11, recall 217
   vs 12, cartpole-pixels 188 vs 6).
-- Pending: `t_ref` recalibration with the record-writing oracle, a full oracle trial.
+
+### 2026-12-10, t_ref from the record-writing oracle
+
+- Calibration (`prepare.py --calibration 180`; Oddish trial
+  swe-m2-airesearch-rl-method-speedrun-tref-177d0f73-3): the oracle on seeds 9001 to 9008 of each
+  private environment, 48 runs, every delivered record audited, no failure. One swingup run ended
+  at its non-finite cutoff (epoch 2299) after reaching the target.
+- Times to target in seconds, sorted; a dash is a miss:
+
+  | Environment | Hits | Times | t_ref |
+  | --- | --- | --- | --- |
+  | maze | 4/8 | 9.4, 10.3, 10.8, 13.2, -, -, -, - | 13.2 |
+  | recall | 5/8 | 9.4, 9.4, 11.7, 13.9, 14.0, -, -, - | 13.9 |
+  | swingup | 8/8 | 12.1, 12.7, 12.8, 12.8, 12.9, 13.2, 13.4, 40.0 | 12.8 |
+  | catch | 6/8 | 12.8, 14.3, 14.4, 15.9, 16.1, 16.5, -, - | 15.9 |
+  | workshop | 5/8 | 9.5, 10.0, 10.8, 11.3, 13.4, -, -, - | 11.3 |
+  | forager | 5/8 | 6.6, 7.2, 7.8, 12.8, 13.6, -, -, - | 12.8 |
+
+- Every miss is the method's own: the run finished all its epochs (maze 5,000 in 55 s) and the
+  training-batch metric never crossed the threshold, so only the periodic policies were saved. A
+  candidate running the same method on such a seed misses too, up to rounding. Per-seed outcomes
+  are chaotic (rounding alone can flip a hit), so the scored seeds were not filtered; the reward a
+  perfect candidate can reach is below 1 by the miss rate.
+- t_ref is therefore the lower median (table). The earlier values (maze 35.2, recall 10.3, workshop
+  14.3, forager 11.8) came from the oracle before it wrote records and from a different miss
+  pattern.
