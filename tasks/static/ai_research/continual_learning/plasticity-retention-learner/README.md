@@ -5076,3 +5076,24 @@ without waiting.
   version 29, which differs only in the base-image registry). Agent-share
   criterion unmet: 0.77 on the final version against at most 0.75.
   Results page updated with these two findings.
+
+### 2026-12-10 (hundred-and-forty-eighth entry)
+
+- Follow-up on the finding of the last entry. The practice reading of
+  arriving classes is taken once per audited task, at its end; the hidden
+  streams read them about twenty times across every task. The two
+  disagreed in sign for averaged-weight prediction, so earlier choices
+  that move the balance between arriving and earlier classes may have
+  been judged on a biased figure.
+- `experiment/v25/diagnose.py` now also reads the task being taught every
+  78 batches (a twentieth of a mean task) and writes the mean over tasks
+  as `current_within`. CPU check on a three-task toy stream passed.
+- diag20 submitted at 14:12 UTC (`…-diag20-53c227b3`, eight runs on the
+  practice stream, read with `current_within`): the base on two seeds,
+  hold 50 and 300, training balance 0.5, real share of the replay loss
+  0.35, a constant 0.03 subtracted from the newest two classes at
+  prediction, and averaged-weight prediction at rate 0.3.
+- Rule: a setting that beats the base of its seed by 0.006 or more on
+  sqrt(current_within × earlier) gets a second seed; with both seeds
+  ahead by that much it goes to the hidden streams once, and the
+  promotion rule of entry 142 applies there.
