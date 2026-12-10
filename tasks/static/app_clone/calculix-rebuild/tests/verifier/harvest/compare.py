@@ -26,7 +26,7 @@ TOL is upstream's 0.1 %; FLOOR is 1e-4.
 
     compare.py <gold_file> <cand_file> [--kind frd|text|ccx-stdout]   (prints ok / the first difference)
 """
-import argparse, re, sys
+import argparse, math, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -220,12 +220,23 @@ def _modal_table(g, c, s, e, kind, clusters):
                 flip = kind == "partf" and all(_close(a, -b, scale[k]) for k, (a, b) in enumerate(zip(vg, vc)))
                 if not (same or flip):
                     return False, f"line {i + 1}: modal table row differs"
-        else:
-            p = 2 if kind == "partf" else 1
+        elif kind == "effm":
             for k in range(ncol):
-                sg = sum(abs(vg[k]) ** p for _, vg, _ in items)
-                sc = sum(abs(vc[k]) ** p for _, _, vc in items)
-                if not _close(sg, sc, scale[k] ** p * len(items)):
+                for i, vg, vc in items:
+                    if vg[k] != vg[k]:
+                        if vc[k] == vc[k]:
+                            return False, f"line {i + 1}: modal table row differs"
+                    elif not math.isfinite(vc[k]) or (vg[k] >= -ZERO and vc[k] < -ZERO):
+                        return False, f"line {i + 1}: negative or non-finite effective modal mass in column {k + 1}"
+                sg = sum(vg[k] for _, vg, _ in items)
+                sc = sum(vc[k] for _, _, vc in items)
+                if not _close(sg, sc, scale[k] * len(items)):
+                    return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
+        else:
+            for k in range(ncol):
+                sg = sum(vg[k] ** 2 for _, vg, _ in items)
+                sc = sum(vc[k] ** 2 for _, _, vc in items)
+                if not _close(sg, sc, scale[k] ** 2 * len(items)):
                     return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
     return True, "ok"
 

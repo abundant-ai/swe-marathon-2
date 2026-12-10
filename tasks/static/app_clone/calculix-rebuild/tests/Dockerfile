@@ -41,6 +41,7 @@ RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
   > SHA256SUMS && sha256sum -c SHA256SUMS
 WORKDIR /src
 RUN tar xjf /dl/ccx_2.24.src.tar.bz2 && tar xjf /dl/ccx_2.24.test.tar.bz2 \
+ && tar xjf /dl/ccx_2.24.fluidtest.tar.bz2 \
  && tar xjf /dl/cgx_2.24.all.tar.bz2 && tar xjf /dl/cgx_2.24.exa.tar.bz2 \
  && mkdir SPOOLES.2.2 && tar xzf /dl/spooles.2.2.tgz -C SPOOLES.2.2 \
  && tar xjf /dl/ccx_2.24.SPOOLEScorrection.tar.bz2 && cp -r CalculiX/ccx_2.24/SPOOLES.2.2/. SPOOLES.2.2/ \
@@ -70,6 +71,7 @@ RUN set -e; cd CalculiX/cgx_2.24/src; make -j ${JOBS} > /dev/null 2>&1; strip cg
 COPY verifier/harvest /h
 RUN python3 /h/build_bundle.py /h /data/bundle --test /src/CalculiX/ccx_2.24/test \
       --examples /src/CalculiX/cgx_2.24/examples \
+      --fluidtest /src/CalculiX/ccx_2.24/fluidtest \
  && mkdir -p /data/examples && cp -a /src/CalculiX/cgx_2.24/examples/. /data/examples/
 # What the agent's image has under /app/docs and /app/tests (compile.sh may read them), identically.
 RUN mkdir -p /pub/docs/ccx /pub/docs/cgx /pub/tests/ccx /pub/tests/cgx /pub/tests/ccx-fluid \

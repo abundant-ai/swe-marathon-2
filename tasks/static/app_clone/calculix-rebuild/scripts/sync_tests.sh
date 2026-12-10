@@ -12,6 +12,8 @@ python3 - "$src" "$dst" <<'PY'
 import json, shutil, sys
 from pathlib import Path
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(src))
+from build_bundle import UPSTREAM_INPUTS
 keep = {"build_bundle.py", "gen_cases.py", "mutate_cases.py", "option_cases.py", "cgx_cases.py",
         "compare.py", "normalize.py", "gui_sessions.py", "data/suite.jsonl", "data/cli.jsonl",
         "features/gui/sessions_extra.py", "features/gui/plate.fbd",
@@ -24,7 +26,8 @@ for g in groups:
     for line in cases.read_text().splitlines():
         if line.strip():
             for f in json.loads(line).get("inputs", []):
-                keep.add(f"features/{g}/{f}")
+                if (g, f) not in UPSTREAM_INPUTS:
+                    keep.add(f"features/{g}/{f}")
 for rel in sorted(keep):
     s, d = src / rel, dst / rel
     if not s.is_file():

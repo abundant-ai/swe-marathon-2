@@ -20,7 +20,7 @@ Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
 y = 31 + 13 (k + j) (measured on the reference cgx).
 """
-import argparse, json, os, re, shutil, subprocess, tempfile, time
+import argparse, hashlib, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 
 EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
@@ -223,8 +223,9 @@ class Session:
         self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, HOME=self.tools)
         self.display, self.work = display, work
         self.home = home or work   # cgx's HOME (new_home)
-        self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24"],
+        self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24", "-fbdir", self.tools],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.fb = Path(self.tools) / "Xvfb_screen0"
         # wait for the display's socket (a busy machine can take longer than a fixed pause)
         sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
         for _ in range(150):
@@ -273,17 +274,45 @@ class Session:
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
         time.sleep(wait)
 
+    def _frame_hash(self):
+        try:
+            data = self.fb.read_bytes()
+            if data:
+                return hashlib.sha256(data).digest()
+        except OSError:
+            pass
+        return None
+
+    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None):
+        """Wait at least `settle` s, then until two consecutive root-window captures `poll` s
+        apart match (and differ from `before` when given, bounded at `max_wait` s total), so
+        slower or double-buffered GUI repaints settle before a checkpoint screenshot."""
+        t0 = time.monotonic()
+        time.sleep(settle)
+        prev = self._frame_hash()
+        while time.monotonic() - t0 < max_wait:
+            rem = max_wait - (time.monotonic() - t0)
+            time.sleep(min(poll, max(0.0, rem)))
+            cur = self._frame_hash()
+            if prev is not None and cur == prev and (before is None or cur != before):
+                return
+            prev = cur
+
     def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
-        self.xdo("mousemove", 60, 29 + 13 * k); time.sleep(0.5)
+        b = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
+        b = self._frame_hash()
+        self.xdo("mousemove", 60, 29 + 13 * k); self.wait_quiescent(0.5, before=b)
         if sub is not None:
             j = VIEWING.index(sub) if isinstance(sub, str) else sub
-            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); time.sleep(0.5)
+            b = self._frame_hash()
+            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); self.wait_quiescent(0.5, before=b)
         if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
             self.shot(shot)
-        self.xdo("mouseup", 1); time.sleep(1.2)
+        b = self._frame_hash()
+        self.xdo("mouseup", 1); self.wait_quiescent(1.2, before=b)
 
     def drag(self, button, x1, y1, x2, y2):
         self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)

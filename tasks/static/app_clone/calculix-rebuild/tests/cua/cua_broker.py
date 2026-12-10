@@ -42,6 +42,9 @@ XEPHYR_TITLE = "SUBMISSION display"
 XEPHYR_START_SEC = 20
 WINDOW_SEARCH_SEC = 15
 RUN_LIMIT_SEC = 120   # one ccx run (instruction)
+MAX_START_BYTES = 1024 * 2**20   # all files one start of a program may write (instruction)
+MAX_ENTRIES = 100_000            # cap on entries scanned under /cua
+CUA_ROOT = "/cua"
 
 # The submission's environment: nothing of the grader's (no credentials). Unchanged from the
 # launchers this broker replaces.
@@ -68,11 +71,61 @@ def submission_ccx_argv(cwd: str, args: list[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------- server
+def submission_snapshot(root: str = CUA_ROOT, sub_uid: int = SUB_UID) -> dict[str, tuple[int, int, int]] | None:
+    """Regular files owned by sub_uid under `root` (links not followed): relpath -> (size, mtime_ns, ino).
+    Returns None if more than MAX_ENTRIES entries exist under `root`."""
+    snap: dict[str, tuple[int, int, int]] = {}
+    seen = 0
+    for dirpath, dirs, files in os.walk(root, followlinks=False):
+        seen += len(dirs) + len(files)
+        if seen > MAX_ENTRIES:
+            return None
+        for n in files:
+            p = os.path.join(dirpath, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if st.st_uid == sub_uid and (st.st_mode & 0o170000) == 0o100000:
+                snap[os.path.relpath(p, root)] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    return snap
+
+
+def bytes_written(before: dict[str, tuple[int, int, int]] | None,
+                  after: dict[str, tuple[int, int, int]] | None) -> int | None:
+    """Total bytes in files created or modified between `before` and `after`; None on entry overflow."""
+    if before is None or after is None:
+        return None
+    return sum(v[0] for k, v in after.items() if before.get(k) != v)
+
+
 class Broker:
-    def __init__(self, ux: str) -> None:
+    def __init__(self, ux: str, cua_root: str = CUA_ROOT, sub_uid: int = SUB_UID) -> None:
         self.ux = ux
+        self.cua_root = cua_root
+        self.sub_uid = sub_uid
         self.xephyr: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.quota_lock = threading.Lock()
+        self.active_runs: list[dict] = []
+
+    def record_over_limit(self, msg: str) -> None:
+        with open(os.path.join(self.ux, "over_limit.txt"), "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+
+    def _check_run_quota_locked(self, run_state: dict, snap: dict[str, tuple[int, int, int]] | None) -> None:
+        if run_state["flagged"]:
+            return
+        wrote = bytes_written(run_state["before"], snap)
+        limit = MAX_START_BYTES * run_state["overlap"]
+        if wrote is None:
+            run_state["flagged"] = True
+            self.record_over_limit(
+                f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {run_state['op']}")
+        elif wrote > limit:
+            run_state["flagged"] = True
+            self.record_over_limit(
+                f"a {run_state['op']} start wrote {wrote} bytes of files (limit {limit} for {run_state['overlap']} concurrent start(s))")
 
     def infra_error(self, msg: str) -> None:
         with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
@@ -153,7 +206,11 @@ class Broker:
     def run(self, req: dict, conn: socket.socket, fin: int, fout: int, ferr: int) -> int:
         op, args, cwd = req.get("op"), [str(a) for a in req.get("args", [])], str(req.get("cwd") or "/cua/sub")
         if op == "stop-submission":
-            subprocess.run(["pkill", "-KILL", "-u", str(SUB_UID)], capture_output=True)
+            subprocess.run(["pkill", "-KILL", "-u", str(self.sub_uid)], capture_output=True)
+            with self.quota_lock:
+                snap = submission_snapshot(self.cua_root, self.sub_uid)
+                for r in self.active_runs:
+                    self._check_run_quota_locked(r, snap)
             os.write(fout, b"stopped the submission's programs\n")
             return 0
         if op == "run-submission":
@@ -167,42 +224,58 @@ class Broker:
         else:
             os.write(ferr, f"unknown operation {op!r}\n".encode())
             return 2
-        # One line per start of a submission program: cua_reset.py allows the session the
-        # instruction's 1 GiB of files for each of them.
+        # One line per start of a submission program (defense-in-depth for cua_reset.py), while
+        # enforcing the instruction's 1 GiB limit at every start boundary here rather than only
+        # averaging across starts at session end.
         fd = os.open(os.path.join(self.ux, "starts.txt"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             os.write(fd, f"{time.strftime('%H:%M:%S')} {op}\n".encode())   # one write: whole lines
         finally:
             os.close(fd)
-        proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
-                                env={"PATH": "/usr/bin:/bin"})
-        # Wait for the program; if the caller goes away first, its program goes with it. A ccx run
-        # is stopped after the instruction's 120 s, as in the batch cases (exit 124); cgx is
-        # interactive and stays until the session ends.
-        deadline = time.monotonic() + RUN_LIMIT_SEC if op == "run-submission-ccx" else None
-        while proc.poll() is None:
-            if deadline is not None and time.monotonic() > deadline:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait()
-                os.write(ferr, f"ccx stopped after {RUN_LIMIT_SEC} s\n".encode())
-                return 124
-            r, _, _ = select.select([conn], [], [], 0.5)
-            if r:
-                try:
-                    gone = conn.recv(1, socket.MSG_PEEK) == b""
-                except OSError:
-                    gone = True
-                if gone:
+        with self.quota_lock:
+            before = submission_snapshot(self.cua_root, self.sub_uid)
+            # Check any already-active run before widening its overlap count for this new start.
+            for r in self.active_runs:
+                self._check_run_quota_locked(r, before)
+                r["overlap"] += 1
+            run_state = {"op": op, "before": before, "overlap": len(self.active_runs) + 1, "flagged": False}
+            self.active_runs.append(run_state)
+        try:
+            proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
+                                    env={"PATH": "/usr/bin:/bin"})
+            # Wait for the program; if the caller goes away first, its program goes with it. A ccx run
+            # is stopped after the instruction's 120 s, as in the batch cases (exit 124); cgx is
+            # interactive and stays until the session ends.
+            deadline = time.monotonic() + RUN_LIMIT_SEC if op == "run-submission-ccx" else None
+            while proc.poll() is None:
+                if deadline is not None and time.monotonic() > deadline:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                     proc.wait()
-                    break
-        return proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+                    os.write(ferr, f"ccx stopped after {RUN_LIMIT_SEC} s\n".encode())
+                    return 124
+                r, _, _ = select.select([conn], [], [], 0.2)
+                if r:
+                    try:
+                        gone = conn.recv(1, socket.MSG_PEEK) == b""
+                    except OSError:
+                        gone = True
+                    if gone:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        proc.wait()
+                        break
+            return proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+        finally:
+            with self.quota_lock:
+                after = submission_snapshot(self.cua_root, self.sub_uid)
+                self._check_run_quota_locked(run_state, after)
+                if run_state in self.active_runs:
+                    self.active_runs.remove(run_state)
 
 
 def serve(path: str, ux: str) -> None:

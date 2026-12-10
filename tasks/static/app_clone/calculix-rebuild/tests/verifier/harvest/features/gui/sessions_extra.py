@@ -86,12 +86,15 @@ def pk(key, mx, my):
 
 class Sess(G.Session):
     def menupath(self, pts, shot=None):
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
+        b = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
         for x, y in pts:
-            self.xdo("mousemove", x, y); time.sleep(0.5)
+            b = self._frame_hash()
+            self.xdo("mousemove", x, y); self.wait_quiescent(0.5, before=b)
         if shot:   # the open menus, the entry about to be chosen highlighted
             self.shot(shot)
-        self.xdo("mouseup", 1); time.sleep(1.5)
+        b = self._frame_hash()
+        self.xdo("mouseup", 1); self.wait_quiescent(1.5, before=b)
     # close(): gui_sessions.Session.close (types `quit`, waits for cgx's exit, returns its status)
 
 

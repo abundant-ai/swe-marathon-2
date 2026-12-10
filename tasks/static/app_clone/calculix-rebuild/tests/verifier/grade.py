@@ -287,7 +287,7 @@ NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
 OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES + (".rout", ".rin", ".eig")
 # Of those, the files the instruction requires all the same, in the candidate's own format: written
 # and not empty whenever the gold writes them (their content is never compared).
-REQUIRED_PRIVATE = (".rout", ".eig")
+REQUIRED_PRIVATE = (".rout", ".eig", ".vwf")
 
 
 def gradable(name: str) -> bool:

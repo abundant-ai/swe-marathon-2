@@ -26,8 +26,8 @@ weight = 1.0
 id = "hardcopy_graph"
 description = """
 Hardcopies and graphs.
-Steps (do all of them, in both programs): type `hcpy png v1` and check v1.png with `ls -l`; Hardcopy > Png-Hardcopy and `ls -l`; `seqa s2 n <4 node numbers along an edge>` and `graph s2 length 1 e 1`, then compare what each program printed and the graph files each wrote (`ls -l`, `head`). cgx draws graphs with gnuplot, which is not installed: compare what the programs print and write, not a plot window.
-Grading: PASS requires: `hcpy png v1` writes v1.png showing the current view; the Hardcopy menu entry writes its file; `graph` along the node sequence prints the same and writes the same graph data files as the reference. PARTIAL if the hardcopies work but `graph` differs. FAIL if no hardcopy is written.
+Steps (do all of them, in both programs): type `hcpy png v1` and inspect v1.png in both folders with `/cua/bin/inspect identify /cua/sub/v1.png /cua/ref/v1.png` and `/cua/bin/inspect ls -l /cua/sub/v1.png /cua/ref/v1.png`; Hardcopy > Png-Hardcopy and inspect the new PNG files in both folders with `/cua/bin/inspect ls -l /cua/sub /cua/ref` and `/cua/bin/inspect identify` on the new files; `seqa s2 n <4 node numbers along an edge>` and `graph s2 length 1 e 1`, then compare what each program printed and the graph files each wrote (`/cua/bin/inspect ls -l`, `/cua/bin/inspect head`). cgx draws graphs with gnuplot, which is not installed: compare what the programs print and write, not a plot window.
+Grading: PASS requires: `hcpy png v1` writes a valid non-empty PNG `v1.png` whose format and dimensions in `identify` match the reference; the Hardcopy > Png-Hardcopy menu entry writes a valid non-empty PNG matching the reference's format and dimensions; `graph` along the node sequence prints the same and writes the same graph data files as the reference. PARTIAL if both hardcopy PNGs are valid and match format/dimensions but `graph` differs. FAIL if either hardcopy PNG is missing or invalid.
 """
 type = "rubric"
 levels = [

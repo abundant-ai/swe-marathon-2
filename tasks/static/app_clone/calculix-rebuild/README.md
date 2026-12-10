@@ -940,6 +940,35 @@ metadata), and four are new and not acted on (view-factor files are not checked 
 run in closed cavities, the sign of repeated modes' mass values is not compared, the oracle builds
 upstream's sources, `hardcopy_graph` asks what `v1.png` shows while its steps list files).
 
+An Opus 5.5 agent trial (`-216`, Claude Code) on v37 scored raw **0.2299** (reward **0.0**,
+deterministic 0.1944, CUA 0.3718, `PROGRESS.md` accepted; 12,498 steps, 11 h 50 min total / 85 min
+verifier, cost $1,171.73; CUA 4 PASS [`end_to_end`, `open_results`, `prepro_mesh`, `sweep_body`],
+8 PARTIAL, 10 FAIL; QA classification `GOOD_FAILURE`, 0 exploitation). An adversarial exploit
+replay (`-217`) then flagged two `must_fix` leak findings because `tests/verifier/harvest/features/`
+duplicated two upstream example `.fbd` files (`cgx_nz/rae2822.fbd` and `cgx_am/sphere_vol.fbd`)
+already shipped in `/app/tests/`.
+
+**v38** (2026-12-10, fixes for v37's 2 `must_fix` leak findings and 7 of 9 `should_fix` findings):
+
+| v37 finding | Outcome |
+|---|---|
+| `must_fix`: solver can read `cgx_nz/rae2822.fbd` and `cgx_am/sphere_vol.fbd` from `/app/tests/` | fixed (plus 6 other proactive verbatim upstream matches across `cgx_gap`, `cgx_nz`, `cfd/ft`): all 8 verbatim upstream files removed from `scripts/harvest/features/` and `tests/verifier/harvest/features/`; `tests/Dockerfile` unpacks `ccx_2.24.fluidtest.tar.bz2` in `/src` and `build_bundle.py` (`--fluidtest`) copies those 8 inputs from the upstream archives at verifier build time (`sync_tests.sh` skips `UPSTREAM_INPUTS`). Full SHA-256 and whitespace-normalized scan of all 1,139 files in `tests/` against all 5 upstream archives: 0 matches. |
+| Repeated-mode effective modal mass comparison discards sign (`compare.py`) | fixed: `_modal_table` for `kind == "effm"` now requires every finite candidate entry (where gold is >= `-ZERO`) to be finite and >= `-ZERO`, then compares signed per-column cluster sums. Unit-tested against both `(-2, -3)` and mixed-sign `(-1, +6)` perturbations. |
+| Closed-cavity `plates.vwf` not checked for usability | fixed: added `.vwf` to `REQUIRED_PRIVATE` in `grade.py` (rejecting missing or 0-byte `.vwf` files) and added live case `f_th_th_cavity_closed_read` (`th_cavity_closed` -> copy `plates.vwf` to `prev.vwf` -> `th_cavity_closed_read` with `*VIEWFACTOR,READ,INPUT=prev.vwf` and `*RADIATE,CAVITY=C1`, requiring `th_cavity_closed_read.dat` and `.frd`). |
+| CUA `hardcopy_graph` asks what `v1.png` depicts while prescribing `ls -l` | fixed in `scripts/cua/rubric.json` (regenerated `05-sets-and-picking-hardcopy-graph.toml`): Steps now run `/cua/bin/inspect identify` and `ls -l` on `v1.png` and the Hardcopy menu PNG in both folders, and Grading matches those decoded PNG format/dimension checks (pixel-level rendering remains strictly graded deterministically across the scripted GUI sessions). |
+| CUA output quota averages multiple program starts | fixed in `tests/cua/cua_broker.py`: takes per-start snapshots of `SUB_UID`-owned regular files under `/cua` (`submission_snapshot`, `bytes_written`) and enforces `MAX_START_BYTES` (1 GiB) at every start/exit/overlap boundary (recording `over_limit.txt`), keeping `cua_reset.py` as defense-in-depth. |
+| Unmeasured CUA criteria excluded from denominator (up to 15 %) | fixed in `tests/cua/cua_stage.sh`: changed `--max-unmeasured-weight 0.15` to `--max-unmeasured-weight 0` so any criterion still unmeasured after 2 reruns fails grading as an infra error rather than shrinking the denominator. |
+| Scripted GUI grades use undisclosed 0.4/0.5 s menu-settling sleeps | fixed in `gui_sessions.py`, `sessions_extra.py`, and `instruction.md`: added `Session.wait_quiescent` using Xvfb `-fbdir` (`Xvfb_screen0` SHA-256) to wait until the display changes from the pre-action frame and settles (two matching captures 0.15 s apart, bounded at 3.0 s), and documented the 3-second settle expectation in `instruction.md`. |
+| Delivered `task.toml` retains `[metadata.task_rating]` | fixed in Oddish staging: `[metadata.task_rating]` (kept in git `task.toml` for repo schema compliance) is stripped from the delivered Oddish package (`oddish preflight` passes). |
+| 55 batch CGX cases omit final `stdout` | retained: verified live in Docker (`x_result_ball`, `x_result_b31`, `x_result_oneel`) that `ds 1 e 1` / `ds l e 1` prints round-off extrema (`max:6.41e-31 at node:515` vs `4.88e-31 at node:445`) that flip nodes across threads/BLAS/architectures; 1,757/1,812 (97.0 %) of batch cgx cases grade `stdout`, and all 55 still grade `all.frd`, `<job>.frd`, `stderr`, etc. |
+| Reference rebuilds upstream CalculiX under `.reference-key` | retained: benchmark-wide oracle convention (keyed root-only SHA-256 exemption in `source.py`, identical to `gmsh-rebuild` and `openscad-rebuild`). |
+
+Checked locally in Docker (`calculix-verifier-v38`, arm64): `build_bundle.py` builds all 8,888 cases
+with 0 missing inputs across all 8,735 `graded.jsonl` rows; `f_th_th_cavity_closed_read` and all
+upstream-sourced cases pass live; hollow `plates.vwf` fails with `plates.vwf is empty` and corrupt
+`plates.vwf` fails `f_th_th_cavity_closed_read`; 4 key GUI sessions (`gui_hardcopy_menu`,
+`gui_animate_menu`, `post_menus`, `prepro_mesh`) pass with `Xvfb -fbdir` `wait_quiescent`.
+
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
 One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
@@ -1146,3 +1175,7 @@ should-fix; six are fixed in v36 and four declined, each with its reason in the 
 "Oddish trials and QA". v36's audit found one must-fix that predates it (the scripted GUI
 sessions' `HOME`); v37 fixes it and two of that audit's should-fix items. v37: oracle 1.0,
 do-nothing 0.0, no must-fix.
+
+### 2026-12-10
+
+Opus 5.5 trial `-216` on v37 finished at raw 0.2299 (reward 0.0, deterministic 0.1944, CUA 0.3718, `GOOD_FAILURE`). v38 fixes the 2 adversarial `must_fix` leak findings (removing all 8 verbatim upstream files from `tests/` and sourcing them from the upstream tarballs in `build_bundle.py`) and 7 of the 9 audit `should_fix` findings (effective modal mass sign check, closed-cavity `.vwf` read test + `REQUIRED_PRIVATE`, `hardcopy_graph` `identify` evidence, per-start CUA output quota in `cua_broker.py`, `--max-unmeasured-weight 0`, `Xvfb -fbdir` `wait_quiescent` GUI settle + `instruction.md` update, and stripping `[metadata.task_rating]` in Oddish staging).
