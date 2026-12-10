@@ -4968,3 +4968,30 @@ without waiting.
 - diag18 submitted at 07:16 UTC (`…-diag18-b1cc650d`, eight runs): second seeds of three
   replayed vectors and of rate 0.1; the two combined (two seeds); three
   vectors with hold 50 (two seeds); four vectors (two seeds). Same rule.
+
+### 2026-12-10 (hundred-and-forty-fourth entry)
+
+- diag18 finished at 09:06 UTC (`experiment/v25/diag18-b1cc650d/`).
+  Practice stream, same reading as before:
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | three replayed vectors, seed 1 | 0.623 | 0.289 | 0.424 |
+  | averaging rate 0.1, seed 1 | 0.628 | 0.283 | 0.422 |
+  | three vectors, rate 0.1 | 0.624 | 0.289 | 0.425 |
+  | three vectors, rate 0.1, seed 1 | 0.624 | 0.282 | 0.420 |
+  | three vectors, hold 50 | 0.626 | 0.287 | 0.424 |
+  | three vectors, hold 50, seed 1 | 0.627 | 0.292 | 0.428 |
+  | four replayed vectors | 0.627 | 0.294 | 0.429 |
+  | four replayed vectors, seed 1 | 0.617 | 0.288 | 0.421 |
+
+- Two-seed means: three vectors 0.427, rate 0.1 0.425, both combined
+  0.422, three vectors with hold 50 0.426, four vectors 0.425, hold 50
+  0.428 (from diag17). The base is 0.4245. No setting reaches 0.430, so
+  by the rule of entry 142 none goes to the hidden streams. The single
+  runs at 0.430 in diag17 were seed variation.
+- Decision: the reference stays as shipped in version 27 (0.4623 on the
+  hidden streams). Sixteen runs around it landed between 0.403 and 0.431
+  and no direction is separable from the seed spread, so this family of
+  settings is exhausted. The agent-share criterion stays unmet: 0.77 on
+  the final version against at most 0.75.
