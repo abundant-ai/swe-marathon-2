@@ -221,3 +221,22 @@ tight. With these values the time limits are 111, 120, 300 and 589 s. A submissi
 time limit and the whole evaluation budget costs about 2 h of the verifier's 4 h (8 runs of limit +
 600 s), before audits, which were not timed separately; the calibration averaged about 6 minutes
 per run in total, the 240 s go runs included.
+
+### 2026-12-10, final oracle trial
+
+The 12-hour bundle with the reference times above, oracle agent. The first attempt failed after 52
+minutes of verification when Harbor could not download the verifier directory from Modal (an
+infrastructure error, marked retryable; the directory holds only `reward.json` and
+`raw_score.json`). The resubmission scored **0.773**; the verifier took 54 minutes.
+
+| env | run | time to target (s) | q |
+| --- | --- | --- | --- |
+| enduro | 0, 1 | 13.4, 13.4 | 0.81, 0.81 |
+| whisker_racer | 0, 1 | 15.1, 13.6 | 0.80, 0.83 |
+| dino | 0, 1 | 69.0, 22.6 | 0.62, 0.95 |
+| go | 0, 1 | 152.4, 79.1 | 0.59, 0.78 |
+
+The gate passed on its first valid pong policy and every run passed its audit (largest update ratio
+1.08). go run 0 took twice as long as any calibration run, and dino's two runs span a factor of
+three: the oracle alone scores between about 0.7 and 0.85 depending on seeds, which is the noise a
+submission's score carries too.
