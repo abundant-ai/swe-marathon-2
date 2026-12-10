@@ -18,13 +18,16 @@ What is checked, for a run of rlspeed.run (see rlspeed.record for the protocol):
       TOL['far_floor']) of the float32 method's cumulative-probability boundary;
     carry: the record's carry after the epoch lies within TOL['ratio'] times the float64
       method's distance (or TOL['floor'], relative) of the float32 method's;
-    update: the record's weight change and momentum lie within TOL['ratio'] times the largest
-      distance of a rounding yardstick (or TOL['floor'], relative) from the float32 method's
-      update from the record's state, on the batch the float32 rollout produced. The yardsticks
-      are the float64 method and TOL['reorders'] float32 updates that take each minibatch's
-      rows in another order (the same arithmetic, rounded differently): over many minibatches,
-      rounding differences can grow by orders of magnitude, and by how much varies from one
-      rounding to the next.
+    update: the float32 method's update is computed from the record's state, on the batch the
+      float32 rollout produced, and so are rounding yardsticks: the float64 method and
+      TOL['reorders'] float32 updates that take each minibatch's rows in another order (the same
+      arithmetic, rounded differently). The record's ratio is the distance of its weights (and
+      of its momentum, whichever is larger) from the float32 update, over the largest yardstick
+      distance (at least TOL['upd_floor']). Over many minibatches Muon can grow rounding
+      differences by orders of magnitude, by an amount that varies from one rounding to the
+      next, so the rule is statistical: each ratio must be at most TOL['upd_max'], and over the
+      run's checked records the sum of log2(ratio), counting ratios below 1 as 1, at most
+      TOL['upd_bits'] + TOL['upd_bits_per'] per record.
   Distances are relative: |x - x32| / |x32 - before| for the weights, |x - x32| / |x32| for the
   momentum and the carry.
 
@@ -33,6 +36,7 @@ delivered and passes. A trainer whose committed states or records fail is not co
 """
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -47,8 +51,14 @@ from .method import Spec, masked_logits, rollout, sample, uniforms, update
 from .method import state_digests as host_state_digests
 from .record import split_record
 
-TOL = {'ratio': 8.0, 'floor': 1e-4, 'reorders': 4, 'act_slack': 16, 'act_frac': 1e-4, 'far_ratio': 4.0,
-       'far_floor': 1e-5}
+TOL = {'ratio': 8.0, 'floor': 1e-4, 'act_slack': 16, 'act_frac': 1e-4, 'far_ratio': 4.0, 'far_floor': 1e-5,
+       'reorders': 4, 'upd_floor': 1.25e-5, 'upd_max': 1024.0, 'upd_bits': 8.0, 'upd_bits_per': 1.0}
+
+
+def excess_bits(ratios):
+    """The update rule's statistic over a run's checked records, and its limit."""
+    bits = sum(math.log2(max(r, 1.0)) for r in ratios)
+    return bits, TOL['upd_bits'] + TOL['upd_bits_per'] * len(ratios)
 
 
 def rel(x, ref, base=None):
@@ -134,7 +144,8 @@ def precheck(aud):
 
 def check_records(aud, todo, quiet=True):
     """Replays the environments from the seed to the last epoch in todo and checks those epochs'
-    records. Returns (problems, per-record stats); stops at the first failing record."""
+    records. Returns (problems, per-record stats); stops at the first record that fails on its own,
+    then applies the update rule over the records checked."""
     s, dev = aud.spec, aud.device
     todo = set(todo)
     problems, checked = [], []
@@ -169,6 +180,11 @@ def check_records(aud, todo, quiet=True):
             break
         if dev != 'cpu':
             torch.cuda.empty_cache()
+    if not problems and checked:
+        bits, limit = excess_bits([st['upd_ratio'] for st in checked])
+        if bits > limit:
+            problems.append(f"the updates lie further from the method's than rounding explains: {bits:.1f} bits "
+                            f"over {len(checked)} records (at most {limit:.1f})")
     return problems, checked
 
 
@@ -254,11 +270,11 @@ def check_epoch(s, env, prev, before, after, act, dev, problems, k):
         update(s, w_r, m_r, batch32, k, shuffle=torch.Generator().manual_seed(k * 1000 + i))
         yw.append(rel(w_r, w_ref, w0))
         ym.append(rel(m_r, m_ref))
-    stats.update({'upd_rel': d_w, 'upd_yard': yw, 'mom_rel': d_m, 'mom_yard': ym})
-    for name, d, yard in (('weights', d_w, yw), ('momentum', d_m, ym)):
-        if not np.isfinite(d) or d > max(TOL['ratio'] * max(yard), TOL['floor']):
-            problems.append(f"epoch {k}: after the update, the {name} lie {d:.3g} from the method's "
-                            f"(rounding yardstick: {max(yard):.3g})")
+    ratio = max(d / max(max(yard), TOL['upd_floor']) for d, yard in ((d_w, yw), (d_m, ym)))
+    stats.update({'upd_rel': d_w, 'upd_yard': yw, 'mom_rel': d_m, 'mom_yard': ym, 'upd_ratio': ratio})
+    if not np.isfinite(ratio) or ratio > TOL['upd_max']:
+        problems.append(f"epoch {k}: after the update, the state lies {ratio:.3g} times the rounding yardstick "
+                        f"from the method's (weights {d_w:.3g}, momentum {d_m:.3g})")
     stats['_prev'] = prev_after
     return stats
 

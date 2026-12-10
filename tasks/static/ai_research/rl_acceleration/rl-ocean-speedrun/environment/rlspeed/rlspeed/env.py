@@ -7,8 +7,8 @@ the observation type `obs_t`, and puf_init, puf_reset, puf_step and puf_log. Ins
 random number from their own `rng` (rand_r), which `VecEnv` seeds from the run's seed, so a run is
 reproducible from its seed and its actions.
 
-This module compiles csrc/shim.c with the header into a shared library (cached by content) and
-wraps it:
+This module compiles csrc/shim.cpp with the header, as C++17 like PufferLib, into a shared library
+(cached by content) and wraps it:
 
     env = VecEnv(env_dir, cfg, seed)      # cfg from rlspeed.config.load
     env.reset()
@@ -19,7 +19,8 @@ wraps it:
     env.log()                             # episode statistics since the last call
 
 The compiler flags are part of the definition: environments use float arithmetic, and a build
-with other flags (fast-math, FMA contraction, another libm) can step differently.
+with other flags (fast-math, FMA contraction, another libm) or compiled as C (where <math.h>
+functions on floats round through double) can step differently.
 """
 import ctypes as C
 import hashlib
@@ -34,7 +35,7 @@ PKG = Path(__file__).resolve().parent
 INCLUDE = Path(os.environ.get('RLSPEED_ENV_INCLUDE', PKG.parent / 'envs' / 'include'))
 RAYLIB = Path(os.environ.get('RLSPEED_RAYLIB', '/opt/raylib'))
 CACHE = Path(os.environ.get('RLSPEED_CACHE', Path.home() / '.cache' / 'rlspeed'))
-CFLAGS = '-O2 -fPIC -shared -fopenmp -ffp-contract=off -w'
+CFLAGS = '-x c++ -std=c++17 -O2 -fPIC -shared -fopenmp -ffp-contract=off -w'
 
 
 def header(env_dir):
@@ -54,7 +55,7 @@ def build(env_dir):
     env_dir = Path(env_dir).resolve()
     h = header(env_dir)
     srcs = sorted(p for p in env_dir.rglob('*') if p.is_file() and p.suffix in ('.h', '.c', '.inc'))
-    text = b''.join(p.read_bytes() for p in srcs + sorted(INCLUDE.glob('*.h')) + [PKG / 'csrc' / 'shim.c'])
+    text = b''.join(p.read_bytes() for p in srcs + sorted(INCLUDE.glob('*.h')) + [PKG / 'csrc' / 'shim.cpp'])
     text += CFLAGS.encode() + h.name.encode()
     key = hashlib.sha256(text).hexdigest()[:32]
     lib = CACHE / f'env-{key}.so'
@@ -62,9 +63,9 @@ def build(env_dir):
         return lib
     CACHE.mkdir(parents=True, exist_ok=True)
     tmp = CACHE / f'env-{key}.{os.getpid()}.so'
-    cc = os.environ.get('CC', 'cc')
+    cc = os.environ.get('CXX', 'c++')
     cmd = [cc, *CFLAGS.split(), f'-I{env_dir}', f'-I{INCLUDE}', f'-I{RAYLIB / "include"}',
-           f'-DENV_HEADER="{h.name}"', str(PKG / 'csrc' / 'shim.c'), '-o', str(tmp),
+           f'-DENV_HEADER="{h.name}"', str(PKG / 'csrc' / 'shim.cpp'), '-o', str(tmp),
            f'-L{RAYLIB / "lib"}', '-l:libraylib.a', '-lm', '-lpthread', '-ldl']
     subprocess.run(cmd, check=True)
     os.replace(tmp, lib)

@@ -1,5 +1,6 @@
 // A vector of one environment's instances on CPU threads, for rlspeed.env (ctypes).
-// Built by rlspeed.env.build with -DENV_HEADER='"<name>.h"'.
+// Built by rlspeed.env.build with -DENV_HEADER='"<name>.h"'. Compiled as C++17, as PufferLib compiles
+// its environments: <math.h> functions called on floats then take their float overloads.
 //
 // Seeding: instance n starts with rng = mix32(seed * 0x100000001 + n), where mix32 is the
 // splitmix64 finaliser truncated to 32 bits; environments draw every random number from their
@@ -11,6 +12,10 @@
 #include ENV_HEADER
 
 static const int act_sizes[] = ACT_SIZES;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct {
     Env* envs;
@@ -174,3 +179,7 @@ int shim_log_first(Vec* v, char* keys, float* vals, int n) {
     for (int i = 0; i < v->num_envs; i++) if (v->first_done[i]) shim_add_log(&total, &v->first[i]);
     return shim_report(&total, keys, vals, n);
 }
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif
