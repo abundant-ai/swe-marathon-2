@@ -1277,6 +1277,22 @@ v31 changes only how the two images get the Gmsh source. `scripts/package.sh` co
 of the pinned archive (`experiment/cache/gmsh-gmsh_4_15_2.tar.gz`, or `GMSH_ARCHIVE`) into
 `environment/src/` and `tests/src/` of the staged package, and both Dockerfiles use that file
 when it is there and download it otherwise. The sha256 check is the same either way, and the
-archive is not in git (33 MB; the package grows from 39 to 105 MB). In the agent's image the
+archive is not in git (33 MB; the package grows from 39 to 102 MB). In the agent's image the
 archive stays in the gold stage, as the downloaded one did; in the verifier's image `/tests` is
 root-only, like `/data`, which already holds upstream's tutorials, examples and benchmarks.
+
+v31 on Oddish: both images built, do-nothing 0 (trial 186). Its audit (trial 185) has no must-fix
+finding and 10 should-fix ones, each disputed with its reason:
+
+| v31 finding | Reason recorded |
+|---|---|
+| A launcher that starts a differently named executable prints that name in "Usage:" | a small known gap, about 3 logs of 18,489 components; the startup line of every log is masked under any name. To close with the next grader change: mask every path under `/app/rebuild` outside `lib/` as the program's path |
+| The periodic-key queries' log is excluded | the printed keys do not reproduce in the gold; periodic meshes are graded |
+| The file saved from the Message Console is skipped | it holds the run's timings and paths; the messages are compared in the logs |
+| Archives in the source are not searched for prebuilt objects | whatever `compile.sh` unpacks is screened after the build; only build time is saved |
+| Chained commands are graded on the last exit status | accepted limit (see v24) |
+| METIS and Netgen entry-point names fail the build | no program written from scratch needs them (see v24) |
+| The Python reference cannot answer interactive `.geo` prompts | not graded; interactive input is specified through the command line |
+| The task report does not carry the judge's provenance | `ux/reward-details.json` does, and is kept with the run |
+| The status-bar row is blanked in screenshots | it holds timing text; its controls are graded elsewhere |
+| A failed screenshot capture is not detected by the driver | hypothetical; bounded by the stability limits |
