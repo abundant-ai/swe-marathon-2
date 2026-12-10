@@ -5163,7 +5163,7 @@ without waiting.
 
 ### 2026-12-10 (hundred-and-fifty-first entry)
 
-- diag22 finished at about 20:00 UTC (`experiment/v25/diag22-e0d7143e/`).
+- diag22 finished at about 19:55 UTC (`experiment/v25/diag22-e0d7143e/`).
   Base 0.4663 (seed 0) and 0.4665 (seed 1):
 
   | Run | Within | Earlier | Mean | Against base |
@@ -5190,6 +5190,6 @@ without waiting.
   identically, and the bonus lands on the two newest columns only.
   The brief does not rule this out: `predict` uses nothing about an
   image's task, only which classes arrived last.
-- Hidden-stream run submitted at 20:05 UTC (`…-v27q`). Promotion rule as
+- Hidden-stream run submitted at 20:01 UTC (`…-v27q-c273c4e9`). Promotion rule as
   in entry 142: at least 0.467, no stream more than 0.005 below the
   reference's, under 3,600 s, every check passing.
