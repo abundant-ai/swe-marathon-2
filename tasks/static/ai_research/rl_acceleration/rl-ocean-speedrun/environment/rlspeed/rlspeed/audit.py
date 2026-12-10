@@ -29,6 +29,7 @@ delivered and passes. A trainer whose committed states or records fail is not co
 """
 import argparse
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -107,26 +108,31 @@ def boundary_distance(dec, act_sizes, mask, u, a_ref, a):
     return out
 
 
-def audit(run_dir, device=None, quiet=False):
-    """Returns {'ok': bool, 'problems': [...], 'checked': [per-record stats], 'valid_until': k}:
-    policies at states up to valid_until count (records wanted before them delivered and passing)."""
-    aud = Auditor(run_dir, device)
-    s, dev = aud.spec, aud.device
-    problems, checked = [], []
+def precheck(aud):
+    """The checks that need no replay: the commit log, the initial state and actions.bin. Returns
+    (problems, valid_until): policies at states up to valid_until may count; past it, a wanted record
+    was not delivered or the log is unusable."""
+    problems = []
     if aud.info.get('commit_error'):
         problems.append(aud.info['commit_error'])
     if not aud.initial_ok():
         problems.append("commit 0 is not the method's initial state")
     last = aud.check_actions_log(problems) if not problems else 0
-    wanted = sorted(int(t) for t in aud.info['wanted'])
-    delivered = {int(t) for t in aud.info['records']}
-    # The first wanted record that is missing or after the last usable commit bounds the valid states.
     valid_until = last
-    for t in wanted:
+    delivered = {int(t) for t in aud.info['records']}
+    for t in sorted(int(t) for t in aud.info['wanted']):
         if t not in delivered or t + 1 > last:
             valid_until = min(valid_until, t)
             break
-    todo = [t for t in wanted if t in delivered and t + 1 <= valid_until]
+    return problems, valid_until
+
+
+def check_records(aud, todo, quiet=True):
+    """Replays the environments from the seed to the last epoch in todo and checks those epochs'
+    records. Returns (problems, per-record stats); stops at the first failing record."""
+    s, dev = aud.spec, aud.device
+    todo = set(todo)
+    problems, checked = [], []
     env = aud.env
     env.reset()
     prev = (torch.zeros(s.n_agents), torch.zeros(s.n_agents))
@@ -137,30 +143,45 @@ def audit(run_dir, device=None, quiet=False):
                 env.step(act[t].numpy())
             prev = (torch.from_numpy(env.rewards.copy()), torch.from_numpy(env.terminals.copy()))
             continue
-        data = (aud.run_dir / 'kept' / f'record-{k}.bin').read_bytes()
         try:
-            before, after = split_record(data, s)
-        except ValueError as e:
+            before, after = split_record((aud.run_dir / 'kept' / f'record-{k}.bin').read_bytes(), s)
+        except (OSError, ValueError) as e:
             problems.append(f'record {k}: {e}')
             break
-        st = {'epoch': k}
         for name, want, have in (('before', aud.commits[k][:3], before), ('after', aud.commits[k + 1][:3], after)):
             if host_state_digests(have) != want:
                 problems.append(f'record {k}: the {name} state does not match its commit')
-        if not all(torch.isfinite(before[key]).all() for key in before):
+        if not all(torch.isfinite(v).all() for v in before.values()):
             problems.append(f'record {k}: the state before is not finite')
         if problems:
             break
-        st.update(check_epoch(s, env, prev, before, after, act, dev, problems, k))
+        st = {'epoch': k, **check_epoch(s, env, prev, before, after, act, dev, problems, k)}
         prev = st.pop('_prev')
         checked.append(st)
         if not quiet:
             print(json.dumps(st), flush=True)
         if problems:
             break
-    ok = not problems
-    return {'ok': ok, 'problems': problems, 'checked': checked, 'valid_until': valid_until if ok else 0,
-            'n_wanted': len(wanted), 'n_delivered': len(delivered)}
+        if dev != 'cpu':
+            torch.cuda.empty_cache()
+    return problems, checked
+
+
+def audit(run_dir, device=None, quiet=False, upto=None, max_records=None):
+    """Checks a run: precheck, then the delivered records of epochs before state `upto` (default:
+    valid_until), at most max_records of them drawn at random. Returns {'ok', 'problems', 'checked',
+    'valid_until', 'n_wanted', 'n_delivered'}."""
+    aud = Auditor(run_dir, device)
+    problems, valid_until = precheck(aud)
+    upto = valid_until if upto is None else min(upto, valid_until)
+    todo = sorted(int(t) for t in aud.info['records'] if int(t) + 1 <= upto)
+    if max_records is not None and len(todo) > max_records:
+        todo = sorted(random.SystemRandom().sample(todo, max_records))
+    checked = []
+    if not problems:
+        problems, checked = check_records(aud, todo, quiet)
+    return {'ok': not problems, 'problems': problems, 'checked': checked, 'valid_until': valid_until,
+            'n_wanted': len(aud.info['wanted']), 'n_delivered': len(aud.info['records'])}
 
 
 def check_epoch(s, env, prev, before, after, act, dev, problems, k):
@@ -244,10 +265,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run_dir')
     ap.add_argument('--device')
+    ap.add_argument('--max-records', type=int, help='check at most this many records, drawn at random')
     a = ap.parse_args(argv)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    r = audit(a.run_dir, a.device)
+    r = audit(a.run_dir, a.device, max_records=a.max_records)
     (Path(a.run_dir) / 'audit.json').write_text(json.dumps(r, indent=1))
     print('ok' if r['ok'] else 'FAILED', *r['problems'], sep='\n')
     print(f"{len(r['checked'])} records checked of {r['n_wanted']} wanted; policies count up to state {r['valid_until']}")

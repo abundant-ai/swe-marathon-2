@@ -58,7 +58,8 @@ def score_policy(env_dir, cfg, flat, seed=EVAL_SEED, device=None):
     return float(log.get('perf', float('nan'))), int(log.get('n', 0))
 
 
-def evaluate_run(run_dir, device=None, stop_at_target=True):
+def evaluate_run(run_dir, device=None, stop_at_target=True, max_k=None):
+    """Scores the policies in arrival order; with max_k, those of later states count as invalid."""
     run_dir = Path(run_dir)
     info = json.loads((run_dir / 'run.json').read_text())
     env_dir = run_dir / 'env'
@@ -69,7 +70,7 @@ def evaluate_run(run_dir, device=None, stop_at_target=True):
     for p in info['policies']:
         data = (run_dir / 'kept' / p['file']).read_bytes()
         k = p['k']
-        ok = k < len(commits) and digest_bytes(data) == commits[k][0]
+        ok = k < len(commits) and digest_bytes(data) == commits[k][0] and (max_k is None or k <= max_k)
         r = {'file': p['file'], 'k': k, 't': p['t'], 'committed': ok}
         if ok:
             flat = torch.frombuffer(bytearray(data), dtype=torch.float32)
