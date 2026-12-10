@@ -15,6 +15,12 @@ version 33.
 
 Hidden cases: 63, 51, 9, 116, 57, 58, 80, 57, 10 and 61 (562).
 
+Version 33 passed nop 0 (0/562) / oracle 1.0 (562/562). The approved Opus trial on version 30 (trial 231, $139.54) ran 4.07 h
+and scored reward 0.3 (score_raw 0.83; areas 3, 8 and 9 pass; area means 1: 0.95, 2: 0.80, 4: 0.91, 5: 0.46, 6: 0.43,
+7: 0.97, 10: 0.79). With the two probes, three Opus solvers score 0.3, 0.3 and 0.2 on version 30; areas 3, 8 and 9 are passed
+by every one of them. The version-33 audit has two should-fix findings (no-AUX periodic jobs only for layers; reference
+source comments that cite missing NOTES.md sections).
+
 ## Update 2026-12-09: version 30 (trial 197 results, harder hidden cases)
 
 The approved Opus trial on version 26 (trial 197, 3.61 h, $206.83) scored reward 0.4: areas 3, 4, 8 and 9 passed fully
