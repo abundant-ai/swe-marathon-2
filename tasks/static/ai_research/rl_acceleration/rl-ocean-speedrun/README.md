@@ -90,7 +90,7 @@ evenly over it (`prep.py`).
 ## Files
 
 - `instruction.md`, `environment/` (the image: `rlspeed`, the public environments pong, breakout,
-  cartpole, maze and snake, raylib, the CUDA toolchain wrapper), `task.toml`.
+  cartpole and maze, raylib, the CUDA toolchain wrapper), `task.toml`.
 - `solution/`: the oracle trainer and `solve.sh`.
 - `tests/`: `verify.py` (gate, runs, reward), `verifier/` (runner, scoring, reward rule) and the
   verifier's image. The private environments and `reference.json` are staged into
@@ -182,8 +182,21 @@ Raw results are under the uncommitted `../rl-speedrun/experiment/fixed-method/pu
 - Targets (`[task]`): go `perf` 0.95; dino `perf` 20; whisker_racer `perf` 30; enduro `score`
   26,000 (`metric`, new); eval_steps a few times the episode length at the target. Public: pong
   0.9 (only the gate's first valid policy is played), breakout 0.3, cartpole 0.95, maze 0.95 and
-  snake 0.55 from exp7's curves.
+  snake 0.55 from exp7's curves (maze and snake changed in exp13).
 - Evaluation cost: a policy that never finishes episodes plays the full `eval_steps` (about 1 ms per
   step), and a run may keep 256 policies, so evaluation is capped at 600 s of play per run. The
   oracle now saves 128 policies (go every 5 s, dino every 1.25 s) instead of 64, which halves its
   time-to-target granularity and keeps evaluation before the target near 100 s per run.
+
+### 2026-12-10, public targets (exp13)
+
+The public environments as shipped, through `rlspeed.train`, the audit and `rlspeed.evaluate`. All
+seven runs passed their audit (largest update ratio 1.24).
+
+- maze levels off near 0.62 by the end of PufferLib's budget (193 s): 0.05 to 0.10 at 37 s, 0.40 to
+  0.43 at 95 s, 0.49 to 0.51 at 110 s, 0.55 to 0.56 at 125 s. Its target is now 0.5; at 4.5 s per
+  evaluation the oracle spends about 250 s of evaluation reaching it.
+- snake is gone. Each instance holds 256 snakes that respawn, so an instance's first finished
+  episode is its first snake death: 4 to 6 episodes per evaluation, perf near 0.01 throughout.
+- pong-101 again stops finishing games at 8.6 s. Only the gate plays pong, and it stops at the first
+  valid policy. breakout reaches 0.3 at 9.1 s, cartpole 0.95 at 7.5 s.
