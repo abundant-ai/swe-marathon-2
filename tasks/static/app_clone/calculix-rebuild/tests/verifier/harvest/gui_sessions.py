@@ -253,15 +253,27 @@ class Session:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self.fb = Path(self.tools) / "Xvfb_screen0"
-        # wait for the display's socket (a busy machine can take longer than a fixed pause)
+        # wait for the display's socket AND verify Xvfb actually accepts authenticated X11 clients
+        # before launching cgx (under 4-way load, the socket can appear before Xvfb enters accept)
         sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
-        for _ in range(150):
-            if sock.is_socket() or self.xvfb.poll() is not None:
+        deadline = time.monotonic() + 15.0
+        ready = False
+        while time.monotonic() < deadline:
+            if self.xvfb.poll() is not None:
+                break
+            if sock.is_socket() and self.xdo("getdisplaygeometry").returncode == 0:
+                ready = True
                 break
             time.sleep(0.1)
-        if not sock.is_socket():
+        if not ready:
+            if self.xvfb.poll() is None:
+                self.xvfb.terminate()
+                try:
+                    self.xvfb.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.xvfb.kill()
             raise RuntimeError(f"Xvfb {display} did not start")
-        time.sleep(0.3)
+        time.sleep(0.2)
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
         self.capture_errors = []
@@ -298,6 +310,16 @@ class Session:
             ids = [w for w in r.stdout.split() if w]
             if ids:
                 self.wid = ids[0]; break
+            if self.term.poll() is not None:
+                try:
+                    tlog = Path(self.log).read_text(errors="replace").lower()
+                except OSError:
+                    tlog = ""
+                if any(m in tlog for m in ("could not open display", "failed to open display",
+                                           "can't open display", "cannot open display",
+                                           "authorization required", "no protocol specified")):
+                    self.display_failed = True
+                return False
             if last:
                 return False
             time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
@@ -355,10 +377,11 @@ class Session:
         self.xdo("mouseup", 1); self.wait_quiescent(1.2, before=b)
 
     def drag(self, button, x1, y1, x2, y2):
+        b = self._frame_hash()
         self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)
         for t in range(1, 11):
             self.xdo("mousemove", x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.0)
+        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.0, before=b)
 
     def shot(self, path):
         """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or

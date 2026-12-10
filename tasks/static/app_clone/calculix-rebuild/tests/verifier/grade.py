@@ -340,7 +340,7 @@ def _grade_case(case, a, uid):
     graded = case.get("graded")
     if graded is None:  # fresh and live decks: the gold run twice decides what is graded
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
-        if rg2 != rg or rg in (124,) or rg < 0 or markers(fg2) or stalled(fg) or stalled(fg2):
+        if rg2 != rg or rg in (124, 127) or rg < 0 or markers(fg2) or stalled(fg) or stalled(fg2):
             return gold_error(f"gold exits {rg} then {rg2}"
                               + (f", {stalled(fg) or stalled(fg2)} is a timeout" if stalled(fg) or stalled(fg2) else "")) \
                 if fixed else None

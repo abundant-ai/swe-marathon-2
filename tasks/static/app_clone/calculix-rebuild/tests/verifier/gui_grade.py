@@ -37,7 +37,7 @@ that misses a graded checkpoint, is a grader failure (exit 2). --all-shots compa
 checkpoint the gold wrote.
 Writes <out_dir>/results.json (per session) and summary.json (passed, total, share).
 """
-import argparse, json, os, queue, re, shutil, signal, stat, subprocess, sys, tempfile
+import argparse, json, os, queue, re, shutil, signal, stat, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -94,6 +94,10 @@ def free_display(display: str):
     """Remove a previous X server's lock and socket for this display."""
     n = display.lstrip(":")
     subprocess.run(["pkill", "-KILL", "-f", f"Xvfb {display} "], capture_output=True)
+    for _ in range(20):
+        if subprocess.run(["pgrep", "-f", f"Xvfb {display} "], capture_output=True).returncode != 0:
+            break
+        time.sleep(0.05)
     for p in (Path(f"/tmp/.X{n}-lock"), Path(f"/tmp/.X11-unix/X{n}")):
         try:
             p.unlink()
@@ -404,6 +408,14 @@ def grade(a):
                 or st == b"display-error"
                 or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
     for k, n in [it for it in items if infra(it[1])]:
+        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
+        if infra(n):
+            raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
+                              "or the session's runner timed out")
+    # also give any session that missed START_WAIT/QUIT_WAIT under 4-way load one clean solo retry
+    # on :40 (still enforcing the exact public time limits; if it fails alone, it fails normally)
+    for k, n in [it for it in items if not infra(it[1])
+                 and (read(cand[it] / "status") or b"").strip() in (b"no-window", b"killed")]:
         cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
         if infra(n):
             raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
