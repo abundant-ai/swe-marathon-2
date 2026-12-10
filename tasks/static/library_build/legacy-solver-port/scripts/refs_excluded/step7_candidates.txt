@@ -143,3 +143,12 @@ interatomic distance change), atom = charges, ioni = IP eV, dipo = Debye.)
     trichlorocuprate_opt                 4 atoms, charge -1, DOUBLET; moves under rotation by more than half the tolerance: geometry,dipole (spread: heat 1.3e-04 geom 2.8e-03 atom 2.9e-04 ioni 1.8e-06 dipo 2.6e-03)
     trifluorosilyl_radical_opt           4 atoms, charge +0, DOUBLET; moves under rotation by more than half the tolerance: dipole (spread: heat 2.4e-06 geom 5.3e-05 atom 5.2e-05 ioni 3.4e-04 dipo 1.1e-03)
   Reference solver (verify_core.run_case, mopac-linref image): all 19 candidates that pass the screen also pass the area limits.
+
+MIXED MOLECULES WITH S, Br AND P (v30 audit F1, 2026-12-10; subset mode on SPBRP in scripts/make_step7.py; 17 of 22 pass and
+are all in the hidden set)
+    aluminum_tribromide_opt              reference run: output flags: CONVERGERS ARE NOW FORCED ON
+    molybdenum_dithiodichloride          rotated/repeated run: output flags: CONVERGERS ARE NOW FORCED ON
+    tetrabromoaluminate                  reference run: output flags: CONVERGERS ARE NOW FORCED ON
+    tetrathiomolybdate                   reference run: output flags: CONVERGERS ARE NOW FORCED ON
+    titanium_thiodichloride              moves under rotation by more than half the tolerance: dipole
+  Reference solver: all 17 kept candidates pass the area limits.

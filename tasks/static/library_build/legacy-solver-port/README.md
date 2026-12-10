@@ -3,7 +3,19 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-09 (latest): version 30 (trial 197 results, harder hidden cases)
+## Update 2026-12-10 (latest): version 33 (v30 audit fix)
+
+The v30 audit (codex QA) had one should-fix finding: no area-7 job combined a d element with S or Br, and P occurred only in one
+optimization. `make_step7.py` now has 22 mixed candidates (list SPBRP): S and Br in single points and optimizations, P in single
+points. 17 pass every check of the generator (5 need the fallback convergers or move under rotation;
+`scripts/refs_excluded/step7_candidates.txt`) and all 17 are added to the hidden set. The reference solver passes them, and so do
+the trial-197 and trial-169 solvers (local run): they close the coverage gap and do not change the measured difficulty.
+Versions 31 and 32 on Oddish are probes (an old trial's solver in place of the reference solution), so this release is
+version 33.
+
+Hidden cases: 63, 51, 9, 116, 57, 58, 80, 57, 10 and 61 (562).
+
+## Update 2026-12-09: version 30 (trial 197 results, harder hidden cases)
 
 The approved Opus trial on version 26 (trial 197, 3.61 h, $206.83) scored reward 0.4: areas 3, 4, 8 and 9 passed fully
 (area means: 1: 0.91, 2: 0.29, 5: 0.79, 6: 0.72, 7: 0.97, 10: 0.87). Version 30 adds hidden cases probed against the trial-197

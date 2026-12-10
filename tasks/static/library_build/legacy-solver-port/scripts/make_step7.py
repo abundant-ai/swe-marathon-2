@@ -809,6 +809,94 @@ CASES = {
 }
 
 
+# ---- v30 audit (F1): no scored job combined a d element with S or Br, and P only in one optimization. Mixed molecules
+# with S, Br and P, single points and optimizations (no molecule is used both ways).
+def _on(m, at, back, el, r, angle, n=1, phase=0.0):
+    """n atoms of element el bound to atom `at` at distance r, at `angle` degrees from the bond back along `back`."""
+    for e, p in cone(np.array(m.xyz[at]), -unit(back), n, r, el, phase, angle):
+        m.add(e, p)
+    return m
+
+
+def _xsh(metal, r_ms, angle=96.0):
+    m = M(metal)
+    m.add("S", [0.0, 0.0, r_ms])
+    return _on(m, 1, Z, "H", 1.34, angle)
+
+
+def _silyl(donor, r_sid, tail):
+    m = mixed("Si", [donor, "H", "H", "H"], TD, [r_sid, 1.48, 1.48, 1.48])
+    return tail(m) if tail else m
+
+
+def _silyl_methyl_sulfide():
+    m = mixed("Si", ["S", "H", "H", "H"], TD, [2.14, 1.48, 1.48, 1.48])
+    (_, c), = cone(np.array(m.xyz[1]), -unit(TD[0]), 1, 1.0, "C", 0.0, 100.0)
+    m.methyl(1, c - np.array(m.xyz[1]), 1.81)
+    return m
+
+
+def _ni_co3_ph3():
+    m = carbonyl("Ni", TD[:3], 1.82)
+    m.add("P", 2.22 * unit(TD[3]))
+    return _on(m, len(m.el) - 1, TD[3], "H", 1.42, 118.0, n=3)
+
+
+def _cucl_ph3():
+    m = M("Cu")
+    m.add("Cl", [0.0, 0.0, -2.10])
+    m.add("P", [0.0, 0.0, 2.20])
+    return _on(m, 2, Z, "H", 1.42, 118.0, n=3)
+
+
+CASES.update({
+    # sulfur: single points
+    "silanethiol": (lambda: _silyl("S", 2.14, lambda m: _on(m, 1, TD[0], "H", 1.34, 96.0)), 0, S1, "sp"),
+    "copper_hydrosulfide": (lambda: _xsh("Cu", 2.10, 95.0), 0, S1, "sp"),
+    "titanium_thiodichloride": (lambda: mixed("Ti", ["S", "Cl", "Cl"], TRI, [2.10, 2.20, 2.20]), 0, S1, "sp"),
+    "molybdenum_dithiodichloride": (
+        lambda: mixed("Mo", ["S", "S", "Cl", "Cl"], TD, [2.10, 2.10, 2.28, 2.28]),
+        0,
+        S1,
+        "sp",
+    ),
+    "tetrathiomolybdate": (lambda: ax("Mo", "S", TD, 2.18), -2, S1, "sp"),
+    # sulfur: optimizations
+    "silver_hydrosulfide_opt": (lambda: _xsh("Ag", 2.35, 95.0), 0, S1, "opt"),
+    "trichlorotitanium_hydrosulfide_opt": (
+        lambda: _on(mixed("Ti", ["S", "Cl", "Cl", "Cl"], TD, [2.25, 2.19, 2.19, 2.19]), 1, TD[0], "H", 1.34, 100.0),
+        0,
+        S1,
+        "opt",
+    ),
+    "silyl_methyl_sulfide_opt": (_silyl_methyl_sulfide, 0, S1, "opt"),
+    # bromine: single points (iodine_monobromide above)
+    "silyl_bromide": (lambda: _silyl("Br", 2.21, None), 0, S1, "sp"),
+    "silver_bromide": (lambda: linear(("Ag", 0.0), ("Br", 2.39)), 0, S1, "sp"),
+    "dibromocuprate": (lambda: ax("Cu", "Br", LIN, 2.24), -1, S1, "sp"),
+    "tetrabromoaluminate": (lambda: ax("Al", "Br", TD, 2.30), -1, S1, "sp"),
+    # bromine: optimizations
+    "titanium_tetrabromide_opt": (lambda: ax("Ti", "Br", TD, 2.34), 0, S1, "opt"),
+    "aluminum_tribromide_opt": (lambda: ax("Al", "Br", TRI, 2.22), 0, S1, "opt"),
+    "copper_bromide_opt": (lambda: linear(("Cu", 0.0), ("Br", 2.17)), 0, S1, "opt"),
+    "silicon_tetrabromide_opt": (lambda: ax("Si", "Br", TD, 2.18), 0, S1, "opt"),
+    "arsenic_tribromide_opt": (lambda: ax("As", "Br", TD[:3], 2.33), 0, S1, "opt"),
+    # phosphorus: single points
+    "silyl_phosphine": (lambda: _silyl("P", 2.25, lambda m: _on(m, 1, TD[0], "H", 1.42, 96.0, n=2)), 0, S1, "sp"),
+    "phosphorus_triiodide": (lambda: ax("P", "I", TD[:3], 2.46), 0, S1, "sp"),
+    "nickel_tricarbonyl_phosphine": (_ni_co3_ph3, 0, S1, "sp"),
+    "chloro_phosphine_copper": (_cucl_ph3, 0, S1, "sp"),
+})
+
+SPBRP = [
+    "silanethiol", "copper_hydrosulfide", "titanium_thiodichloride", "molybdenum_dithiodichloride", "tetrathiomolybdate",
+    "silver_hydrosulfide_opt", "trichlorotitanium_hydrosulfide_opt", "silyl_methyl_sulfide_opt", "iodine_monobromide",
+    "silyl_bromide", "silver_bromide", "dibromocuprate", "tetrabromoaluminate", "titanium_tetrabromide_opt",
+    "aluminum_tribromide_opt", "copper_bromide_opt", "silicon_tetrabromide_opt", "arsenic_tribromide_opt",
+    "silyl_phosphine", "phosphorus_triiodide", "nickel_tricarbonyl_phosphine", "chloro_phosphine_copper",
+]
+
+
 VISIBLE = {
     "sih4",
     "iodomethane",
@@ -885,6 +973,24 @@ HIDDEN = {
     "silicon_tetraiodide_opt",
     "titanium_tetraiodide_opt",
     "arsenic_triiodide_opt",
+    # mixed molecules with S, Br and P (v30 audit F1; subset mode on SPBRP: 17 of 22 candidates pass every check, all kept)
+    "arsenic_tribromide_opt",
+    "chloro_phosphine_copper",
+    "copper_bromide_opt",
+    "copper_hydrosulfide",
+    "dibromocuprate",
+    "iodine_monobromide",
+    "nickel_tricarbonyl_phosphine",
+    "phosphorus_triiodide",
+    "silanethiol",
+    "silicon_tetrabromide_opt",
+    "silver_bromide",
+    "silver_hydrosulfide_opt",
+    "silyl_bromide",
+    "silyl_methyl_sulfide_opt",
+    "silyl_phosphine",
+    "titanium_tetrabromide_opt",
+    "trichlorotitanium_hydrosulfide_opt",
 }
 
 NAMES = {k: "d_" + k for k in CASES}
