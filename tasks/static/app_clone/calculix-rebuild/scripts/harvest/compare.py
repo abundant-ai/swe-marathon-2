@@ -200,10 +200,13 @@ def _modal_table(g, c, s, e, kind, clusters):
     rg, rc = _rows(g, s, e), _rows(c, s, e)
     if [(m, len(v)) for _, m, v in rg] != [(m, len(v)) for _, m, v in rc]:
         return False, f"line {s + 1}: table rows differ"
-    if kind == "complex":   # rows: mode, frequency, then (real, imaginary) pairs -> moduli
+    if kind == "complex":   # rows: mode, freq (nherm=1, 3 cols) or freq_re+freq_im (nherm=0, 4 cols), then (re, im) pairs -> moduli
         def mod(v):
-            pairs = [(v[k] ** 2 + v[k + 1] ** 2) ** 0.5 for k in range(1, len(v) - 1, 2)]
-            return [v[0], *pairs, *(v[len(v) - 1:] if len(v) % 2 == 0 else [])]
+            if len(v) < 3:
+                return list(v)
+            lead = 2 if len(v) >= 4 and len(v) % 2 == 0 else 1
+            pairs = [(v[k] ** 2 + v[k + 1] ** 2) ** 0.5 for k in range(lead, len(v) - 1, 2)]
+            return [*v[:lead], *pairs]
         rg = [(i, m, mod(v)) for i, m, v in rg]
         rc = [(i, m, mod(v)) for i, m, v in rc]
     ncol = len(rg[0][2]) if rg else 0
@@ -360,27 +363,27 @@ def _subspace_ok(G, C, scale):
             if max((abs(x) for x in r), default=0.0) > TOL * max(scale, 1e-30):
                 return False
         return True
-    if not (inside(C, basis(G)) and inside(G, basis(C))):
+    U = basis(G)
+    if not (inside(C, U) and inside(G, basis(C))):
         return False
-    # Same span is not enough: the vectors' sizes must match too. A rotation within the degenerate
-    # subspace (the only freedom a correct solver has) keeps the singular values of the set of vectors,
-    # so compare those through the traces of the powers of the Gram matrix V V^T (k x k).
-    def gram(V):
-        return [[sum(x * y for x, y in zip(u, v)) for v in V] for u in V]
-
-    def power_traces(A):
-        k, P, out = len(A), A, []
-        for _ in range(k):
-            out.append(sum(P[i][i] for i in range(k)))
-            P = [[sum(P[i][m] * A[m][j] for m in range(k)) for j in range(k)] for i in range(k)]
-        return out
-    for p, (tg, tc) in enumerate(zip(power_traces(gram(G)), power_traces(gram(C))), start=1):
-        if tg <= 0 or tc <= 0:
-            if max(abs(tg), abs(tc)) > (TOL * max(scale, 1e-30)) ** (2 * p):
+    # Same span is not enough: an orthogonal rotation within the degenerate cluster (C = Q G, Q^T Q = I)
+    # preserves physical-coordinate covariance G^T G == C^T C. Expressed in the orthonormal basis U of
+    # span(G) (r x N, r <= k), G = A U and C = B U so G^T G == C^T C iff the r x r matrices A^T A and
+    # B^T B match entrywise (strictly stronger than singular-value traces alone).
+    if not U:
+        return True
+    A = [[sum(g * u for g, u in zip(v, q)) for q in U] for v in G]
+    B = [[sum(c * u for c, u in zip(v, q)) for q in U] for v in C]
+    r = len(U)
+    Mg = [[sum(A[m][i] * A[m][j] for m in range(len(A))) for j in range(r)] for i in range(r)]
+    Mc = [[sum(B[m][i] * B[m][j] for m in range(len(B))) for j in range(r)] for i in range(r)]
+    top = max((abs(Mg[i][j]) for i in range(r) for j in range(r)), default=0.0)
+    n = len(G[0]) if G else 1
+    lim = max(20 * TOL * top, n * (TOL * max(scale, 1e-30)) ** 2)
+    for i in range(r):
+        for j in range(r):
+            if abs(Mc[i][j] - Mg[i][j]) > lim:
                 return False
-            continue
-        if abs((tc / tg) ** (1 / (2 * p)) - 1) > 10 * TOL:
-            return False
     return True
 
 

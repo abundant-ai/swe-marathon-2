@@ -111,17 +111,17 @@ def do(s, act, out, i):
         s.cmd(f"hcpy png {act[1]}", 2.5)
     elif kind == "hcpyw0":
         s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, f"hcpy png {act[1]}"); s.xdo("key", "Return")
-        time.sleep(2.5)
+        s.wait_quiescent(2.5, max_wait=3.0)
     elif kind == "menu":
         s.menupath(act[1], shot=out / f"shot-{i:02d}-open.png")
     elif kind == "keyat":  # a key pressed with the pointer at (x, y)
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); time.sleep(0.8)
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
     elif kind == "key":  # keys at the current pointer position
         for k in act[1].split():
             s.xdo("key", k); time.sleep(0.4)
-        time.sleep(0.6)
+        s.wait_quiescent(0.6, max_wait=3.0)
     elif kind == "type":  # text without Return at the current pointer position
-        s.xdo("type", "--delay", 30, act[1]); time.sleep(0.6)
+        s.xdo("type", "--delay", 30, act[1]); s.wait_quiescent(0.6, max_wait=3.0)
     elif kind == "move":
         s.xdo("mousemove", act[1], act[2]); time.sleep(0.5)
     elif kind == "click":  # button, x, y
@@ -162,6 +162,7 @@ def run(name, out: Path, cgx, display):
         s.shot(out / "shot-final.png")
     code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
+    shutil.rmtree(s.auth_dir, ignore_errors=True)
     if status == "ok" and code is None:
         status = "killed"
     G.safe_collect(work, before, out)

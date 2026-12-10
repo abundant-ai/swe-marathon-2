@@ -20,7 +20,7 @@ Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
 y = 31 + 13 (k + j) (measured on the reference cgx).
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, tempfile, time
+import argparse, hashlib, json, os, re, secrets, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 
 EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
@@ -214,17 +214,44 @@ def sh(*a, **k):
     return subprocess.run(list(a), capture_output=True, text=True, **k)
 
 
+def _write_xauth(path: Path, display: str, cookie: bytes):
+    """Write a binary Xauthority file (MIT-MAGIC-COOKIE-1) for one Xvfb display."""
+    def rec(family: int, addr: bytes, disp: bytes, name: bytes, data: bytes) -> bytes:
+        out = bytearray(struct.pack("!H", family))
+        for field in (addr, disp, name, data):
+            out += struct.pack("!H", len(field)) + field
+        return bytes(out)
+    disp = display.lstrip(":").encode()
+    name = b"MIT-MAGIC-COOKIE-1"
+    raw = rec(65535, b"", disp, name, cookie) + rec(256, socket.gethostname().encode(), disp, name, cookie)
+    path.write_bytes(raw)
+
+
 class Session:
     def __init__(self, cgx, display, work, log, home=None):
         # The tools run here as root (xdotool, ImageMagick's import) read their settings from HOME and
         # the working folder: a new root-only folder, never the session's work folder, which the
         # candidate's cgx can write.
         self.tools = tempfile.mkdtemp(prefix="gui-tools-")
-        self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, HOME=self.tools)
+        # Per-session Xauthority cookie readable only by root and this slot's RUN_AS uid, so concurrent
+        # candidate GUI sessions on sibling displays cannot connect to each other's Xvfb server.
+        self.auth_dir = tempfile.mkdtemp(prefix="gui-auth-")
+        self.xauth = Path(self.auth_dir) / "Xauthority"
+        _write_xauth(self.xauth, display, secrets.token_bytes(16))
+        if RUN_AS and os.geteuid() == 0:
+            uid = int(RUN_AS)
+            os.chown(self.auth_dir, 0, uid); os.chmod(self.auth_dir, 0o710)
+            os.chown(self.xauth, 0, uid); os.chmod(self.xauth, 0o440)
+        else:
+            os.chmod(self.auth_dir, 0o700); os.chmod(self.xauth, 0o600)
+        self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, XAUTHORITY=str(self.xauth), HOME=self.tools)
         self.display, self.work = display, work
         self.home = home or work   # cgx's HOME (new_home)
-        self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24", "-fbdir", self.tools],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.xvfb = subprocess.Popen(
+            ["Xvfb", display, "-screen", "0", "1600x900x24", "-nolisten", "tcp",
+             "-auth", str(self.xauth), "-fbdir", self.tools],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
         self.fb = Path(self.tools) / "Xvfb_screen0"
         # wait for the display's socket (a busy machine can take longer than a fixed pause)
         sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
@@ -250,7 +277,7 @@ class Session:
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
             prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.home} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
+                    f"HOME={self.home} DISPLAY={self.display} XAUTHORITY={self.xauth} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is a folder of its own (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
         env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),
@@ -354,14 +381,20 @@ class Session:
         code = None
         if self.term:
             self.cmd("quit", 0)
-            deadline = time.monotonic() + QUIT_WAIT
+            t0 = time.monotonic()
+            deadline = t0 + QUIT_WAIT
+            retried = False
             while True:
-                last = time.monotonic() >= deadline
+                now = time.monotonic()
+                last = now >= deadline
                 if self.term.poll() is not None:
                     code = self.term.returncode; break
+                if not retried and now - t0 >= QUIT_WAIT / 2:
+                    self.cmd("quit", 0)
+                    retried = True
                 if last:
                     break
-                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+                time.sleep(min(0.25, max(0.0, deadline - now)))
         for p in (self.term, self.xvfb):
             if p and p.poll() is None:
                 p.terminate()
@@ -406,13 +439,14 @@ def run(name, out: Path, cgx, display):
             elif kind == "drag":
                 s.drag(*act[1:])
             elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
-                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); time.sleep(0.8)
+                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
             elif kind == "hcpy":
                 s.cmd(f"hcpy png {act[1]}", 2)
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         s.shot(out / "shot-final.png")
     code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
+    shutil.rmtree(s.auth_dir, ignore_errors=True)
     if status == "ok" and code is None:
         status = "killed"
     safe_collect(work, before, out)

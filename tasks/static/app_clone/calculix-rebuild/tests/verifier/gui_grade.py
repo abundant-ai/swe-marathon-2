@@ -37,7 +37,7 @@ that misses a graded checkpoint, is a grader failure (exit 2). --all-shots compa
 checkpoint the gold wrote.
 Writes <out_dir>/results.json (per session) and summary.json (passed, total, share).
 """
-import argparse, json, os, queue, shutil, signal, stat, subprocess, sys, tempfile
+import argparse, json, os, queue, re, shutil, signal, stat, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -153,11 +153,11 @@ IMAGE_UID = None   # set by main(): the candidate's user, who runs the image too
 
 def _tool(args, cwd, host=True):
     """Run an image tool on the candidate's files as the candidate's user, with a time limit: its
-    images and PostScript are untrusted input for ImageMagick and Ghostscript. A tool reading
-    images already known to be well-formed (host=True) that times out twice is the grader's
-    failure (GraderError); otherwise a time-out returns None (the candidate's file is at fault)."""
+    images and PostScript are untrusted input for ImageMagick and Ghostscript. Transient timeouts are
+    retried once (2 attempts); a host-known input (host=True) that times out twice raises GraderError,
+    while an untrusted candidate input (host=False) returns None so crafted images cannot DoS grading."""
     who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
-    for attempt in range(2 if host else 1):
+    for attempt in range(2):
         try:
             return subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
                                   env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
@@ -166,6 +166,15 @@ def _tool(args, cwd, host=True):
     if host:
         raise GraderError(f"{args[0]} timed out twice comparing images")
     return None
+
+
+def _gif_loops(path: Path, cwd: str, host: bool) -> int | None:
+    """Return effective GIF loop count (0 = infinite, 1 = play once / no NETSCAPE2.0 block, N >= 2)."""
+    r = _tool(["identify", "-verbose", f"gif:{path}"], cwd, host=host)
+    if r is None or r.returncode != 0:
+        return None
+    m = re.search(r"^\s*Iterations:\s*(\d+)\s*$", r.stdout, re.M)
+    return int(m.group(1)) if m else 1
 
 
 def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None):
@@ -187,27 +196,45 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
             a, b = Path(f"{a}.png"), Path(f"{b}.png")
             if not b.exists():
                 return False, "PostScript does not render"
-        ra = _tool(["identify", "-format", "%w %h\n", f"{coder}:{a}"], d)
-        rb = _tool(["identify", "-format", "%w %h\n", f"{coder}:{b}"], d, host=False)   # the candidate's file
+        fmt = "%w %h %T\n" if suffix == ".gif" else "%w %h\n"
+        ra = _tool(["identify", "-format", fmt, f"{coder}:{a}"], d)
         fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
-        fb = [l.strip() for l in (rb.stdout if rb else "").splitlines() if l.strip()]
         if not fa:
             raise RuntimeError(f"gold image unreadable ({a.name})")
+        if gold == cand:
+            return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
+        rb = _tool(["identify", "-format", fmt, f"{coder}:{b}"], d, host=False)   # the candidate's file
+        fb = [l.strip() for l in (rb.stdout if rb else "").splitlines() if l.strip()]
         if not fb:
             return False, "image unreadable"
         if len(fa) != len(fb):
             return False, f"{len(fb)} frames != gold {len(fa)}"
-        if fa != fb:
-            return False, f"image size {fb[0]} != gold {fa[0]}"
+        dims_a = [" ".join(x.split()[:2]) for x in fa]
+        dims_b = [" ".join(x.split()[:2]) for x in fb]
+        if dims_a != dims_b:
+            return False, f"image size {dims_b[0]} != gold {dims_a[0]}"
+        if suffix == ".gif" and len(fa) > 1:
+            delays_a = [x.split()[2] if len(x.split()) > 2 else "0" for x in fa]
+            delays_b = [x.split()[2] if len(x.split()) > 2 else "0" for x in fb]
+            if delays_a != delays_b:
+                return False, f"GIF frame delays {delays_b} != gold {delays_a}"
+            la = _gif_loops(a, d, host=True)
+            lb = _gif_loops(b, d, host=False)
+            if la is None:
+                raise RuntimeError(f"gold GIF metadata unreadable ({a.name})")
+            if lb is None:
+                return False, "GIF metadata unreadable"
+            if la != lb:
+                return False, f"GIF loop count {lb} != gold {la}"
         tol = IMG_TOL if max_frac is None else max_frac
         worst_n, worst_frac, worst_idx = 0.0, 0.0, 0
-        for idx, dims in enumerate(fa):
-            sel = f"[{idx}]" if len(fa) > 1 else ""
+        for idx, dims in enumerate(dims_a):
+            sel = f"[{idx}]" if len(dims_a) > 1 else ""
             r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"], d)
             try:
                 n = float(r.stderr.split()[0])
             except (AttributeError, ValueError, IndexError):
-                return False, f"frame {idx} unreadable" if len(fa) > 1 else "image unreadable"
+                return False, f"frame {idx} unreadable" if len(dims_a) > 1 else "image unreadable"
             w, h = map(int, dims.split())
             frac = n / (w * h)
             if (max_px is not None and n > worst_n) or (max_px is None and frac > worst_frac):
@@ -343,14 +370,26 @@ def grade(a):
             return fn(item, f":{40 + k}", uids[k])
         finally:
             displays.put(k)
-    # phase 1: the gold, alone
+    # phase 1: the gold, alone (retry any session that hit a transient Xvfb/capture/quit flake once alone on :40)
     with ThreadPoolExecutor(a.jobs) as ex:
         gold = dict(zip(items, ex.map(lambda it: with_display(
             lambda i, d, u: run_session(i[0], i[1], gold_dir, a.gold_bin / "cgx", d, None), it), items)))
-    failed = [n for (k, n), g in gold.items() if (read(g / "status") or b"").strip() != b"ok"
-              or (read(g / "capture_errors") or b"").strip()]
+    def gold_bad(g: Path) -> bool:
+        return (read(g / "status") or b"").strip() != b"ok" or bool((read(g / "capture_errors") or b"").strip())
+    for k, n in [it for it in items if gold_bad(gold[it])]:
+        gold[(k, n)] = run_session(k, n, gold_dir, a.gold_bin / "cgx", ":40", None)
+    failed = [n for (k, n), g in gold.items() if gold_bad(g)]
     if failed:
-        raise GraderError(f"gold sessions did not run, end normally or get their screenshots: {failed}")
+        diag = {
+            n: {
+                "status": (read(gold[(k, n)] / "status") or b"").decode(errors="replace").strip(),
+                "exit": (read(gold[(k, n)] / "exit") or b"").decode(errors="replace").strip(),
+                "capture_errors": (read(gold[(k, n)] / "capture_errors") or b"").decode(errors="replace").strip(),
+                "runner_tail": (read(gold_dir / f"{n}.runner.log") or b"").decode(errors="replace")[-300:].strip(),
+            }
+            for k, n in items if n in failed
+        }
+        raise GraderError(f"gold sessions did not run, end normally or get their screenshots: {failed} ({diag})")
     # phase 2: the candidate
     with ThreadPoolExecutor(a.jobs) as ex:
         cand = dict(zip(items, ex.map(lambda it: with_display(
