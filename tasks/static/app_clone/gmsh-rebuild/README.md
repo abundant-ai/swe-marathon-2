@@ -7,13 +7,14 @@ png/jpeg, Mmg 5.8, Eigen, BLAS/LAPACK). Everything in Gmsh's own source tree, in
 bundled `contrib/` code (Netgen, METIS, HXT, Bamg, Blossom, ALGLIB, Voro++, ANN, ...), has to be
 rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
-Status (2026-12-09): v27 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
-folder: the CUA stage on the repository's shared runtime (`cua-v0.1.1`) and the grader fixes from
-the v24 and v25 audits. Oracle: reward **1.0** (trial 151: deterministic 1.0000, CUA 24 of 24
-PASS). Do-nothing: 0 (trial 153). The oracles of v24, v25 and v26 scored raw 0.998, 0.991 and
-0.995 (reward 0.977, 0.908, 0.955), each losing one CUA criterion of 24 to a slip of the explorer;
-each slip found has a rule in the CUA context, but a later run can still lose one. Opus 5.5 (claude-code,
-6.5 h, on v23): raw 0.177, reward 0. Details are in the dev log's last four entries.
+Status (2026-12-10): v32 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
+folder, with Oddish verdict **accept** (`is_good: true`): the CUA stage on the repository's shared
+runtime (`cua-v0.1.1`), path-mask and QA fixes from v24–v31, staged Gmsh source archive support,
+96 DPI / Xft parity on `Xephyr :2`, CUA keyboard-focus guidance, and a 23 h attempt timeout budget.
+Oracle: reward **1.0** (trial 188: deterministic 1.0000 across all 17 families, CUA 24 of 24 PASS,
+0 differing pixels on `export_files` PNG). Do-nothing: 0 (trial 190). Audit (trial 189): 0 must-fix,
+8 low-tier findings (all 8 disputed with reasons). Opus 5.5 (claude-code, 6.5 h, on v23): raw 0.177,
+reward 0. Details are in the dev log below.
 
 Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
@@ -1296,3 +1297,50 @@ finding and 10 should-fix ones, each disputed with its reason:
 | The task report does not carry the judge's provenance | `ux/reward-details.json` does, and is kept with the run |
 | The status-bar row is blanked in screenshots | it holds timing text; its controls are graded elsewhere |
 | A failed screenshot capture is not detected by the driver | hypothetical; bounded by the stability limits |
+
+v31 oracle (trial 184): deterministic 1.0000 across all 17 families, CUA 0.9659 (22 PASS, 2 PARTIAL,
+0 FAIL; raw 0.9932, reward 0.9318). Both PARTIALs were harness display/focus issues rather than
+oracle defects:
+- `view_navigation`: `Xvfb :1` under XFCE ran at `96x96 dpi` (`Xft.dpi: 96`), while bare `Xephyr :2`
+  defaulted to `75x75 dpi`, making OpenGL `gl_font` tick labels noticeably smaller on the submission
+  display.
+- `post_line_plot`: after moving both Options dialogs, XFCE click-to-focus remained on the reference
+  window on `:1`, so pressing `'5'` while hovering over the submission's colour-map editor never
+  delivered the key to `Xephyr :2`.
+
+### 2026-12-10: v32 (Oddish verdict accept; oracle 1.0, do-nothing 0)
+
+v32 fixes both v31 CUA issues, closes two v31 audit findings, and fits Oddish's 23 h attempt timeout
+budget:
+- `tests/cua/cua_stage.sh`: pass `-dpi 96` to both `Xvfb :1` and `Xephyr :2`, and merge matching
+  `Xft` resources (`Xft.dpi: 96`, `Xft.hintstyle: hintnone`, `Xft.rgba: none`) onto `:2`.
+- `tests/cua/sessions/17_post_line_plot.toml` and `tests/cua/context.md`: focus and recolour one
+  program's Map tab at a time, and add a desktop keyboard-focus rule when switching between `:1` and
+  `Xephyr :2`.
+- `tests/verifier/compare.py` (tested in `checks/test_gmsh_compare.py`): mask `Usage: /app/rebuild/...`
+  alongside `Running '/app/rebuild/...` for non-standard launcher basenames.
+- `tests/verifier/checks/test_gui_rubric.py`: record `explorer_model`, `judge_model`, `provenance`,
+  and `params` from `ux/reward-details.json` in `report.json`.
+- `task.toml` and `tests/verify.py`: keep the 12 h agent budget unchanged (`43200` s), lower image
+  build timeouts to 1 h (`3600` s) and verifier timeout to 10 h (`36000` s; internal stage budgets
+  2 h + 4.5 h + 3.25 h = 9.75 h) so `build + agent + verifier = 23.00 h`.
+
+v32 on Oddish (`experiment 693b9e56`, `archil`):
+- Oracle (trial 188): raw **1.000**, reward **1.0** (deterministic 1.0000 across all 17 families;
+  CUA **24 PASS, 0 PARTIAL, 0 FAIL**; `view_navigation` and `cad_import` labels identical;
+  `export_files` PNG diff dropped to **0 pixels**; 2 h 52 min total).
+- Do-nothing (trial 190): **0**.
+- Audit (trial 189): **0 must-fix**, 8 low-tier findings (both the `Usage:` path-mask and CUA
+  provenance findings cleared, with no new findings from v32's edits). All 8 disputed on Oddish
+  with reasons, giving task verdict **`accept`** (`is_good: true`):
+
+| v32 finding | Reason recorded |
+|---|---|
+| Internal trial-rating metadata in `task.toml` | reviewer-only metadata the solver never sees; kept per repo convention |
+| Reference compiles upstream Gmsh under `.reference-key` exemption | intentional benchmark oracle design (`solution/SOURCES.md`, `tests/verifier/source.py`) |
+| `f_mesh__opt_cmd_2d_on_3d` excluded in `excluded.json` | gold Gmsh itself lacks a reproducible baseline on that case; other optimization cases remain graded |
+| `dig()` summarizes long sequences in `api_mesh_queries.py` | known limit; 14 upstream API scripts and `api_view.py` consume positional ordering verbatim |
+| `gmshFltkSelectViews` not called in headless API scripts | 382 of 383 `gmshc.h` functions exercised; modal GUI selection requires live interactive input |
+| Missing evaluator evidence in CUA level 0 | handled by `cua-verify` (`--evidence-reruns 1`, `--infra-retries 5`) |
+| `f_gui__file_delete` does not record a filesystem manifest | accepted limit; graded via deletion log messages, cleared model state, and post-delete screenshot |
+| `numbers_close()` allows whole vs nearby float within `1e-6` | needed for exact-integer coordinates (`1` vs `0.9999999999999999`); binary MSH and round-trip enforce strict integers |
