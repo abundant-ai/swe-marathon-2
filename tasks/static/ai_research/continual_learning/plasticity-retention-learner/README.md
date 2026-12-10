@@ -5015,3 +5015,35 @@ without waiting.
   (base 0.424) and 0.005, 0.02 on seed 1 (base 0.425).
 - Rule: unchanged from entry 142 (two-seed mean 0.430 for a hidden-stream
   run; 0.467 there to replace the reference).
+
+### 2026-12-10 (hundred-and-forty-sixth entry)
+
+- diag19 finished at about 10:57 UTC (`experiment/v25/diag19-08f1b287/`).
+  Practice stream; base 0.424 (seed 0) and 0.425 (seed 1), each with
+  current 0.62 and earlier 0.29:
+
+  | Averaging rate | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | 0.005 | 0.744 | 0.274 | 0.452 |
+  | 0.01 | 0.743 | 0.275 | 0.452 |
+  | 0.02 | 0.737 | 0.277 | 0.451 |
+  | 0.05 | 0.736 | 0.278 | 0.452 |
+  | 0.1 | 0.727 | 0.279 | 0.451 |
+  | 0.005, seed 1 | 0.734 | 0.270 | 0.445 |
+  | 0.02, seed 1 | 0.736 | 0.270 | 0.446 |
+
+  The run at 0.002 stopped at task 30 when the shared GPU ran out of
+  memory in the probe; it is not counted.
+- Predicting from averaged weights raises accuracy on arriving classes by
+  about eleven points and lowers earlier classes by about one and a half.
+  The two-seed means are 0.448 (rates 0.005 and 0.02) against a base of
+  0.4245, four times the seed spread, and flat from 0.005 to 0.1. The
+  last iterate at batch size 32 was costing the arriving classes far more
+  than expected.
+- The rule is met. Rate 0.02 goes to the hidden streams once
+  (`…-v27p-89960d33`, submitted 11:04 UTC): the final bundle with the
+  change ported into a copy of the reference package by
+  `experiment/v25/port_average.py`; `solution/` is untouched until the
+  result is in. CPU check on the copy: restored and uninterrupted runs
+  predict identically; the saved file is 102 MiB at this size on CPU
+  settings (limit 256 MiB).
