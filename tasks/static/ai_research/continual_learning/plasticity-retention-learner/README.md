@@ -5128,3 +5128,35 @@ without waiting.
   0.1, real share 0.55, a constant 0.02 or 0.04 added to the newest two
   classes at prediction, hold 70, hold 50 on seed 1, and hold 50 with
   balance 0.2. Same rule as entry 148.
+
+### 2026-12-10 (hundred-and-fiftieth entry)
+
+- diag21 finished at about 18:00 UTC (`experiment/v25/diag21-11c07c58/`;
+  `experiment/v25/within.py` prints the table). Base 0.4663 (seed 0) and
+  0.4665 (seed 1):
+
+  | Run | Within | Earlier | Mean | Against base |
+  | --- | --- | --- | --- | --- |
+  | balance 0.2 | 0.786 | 0.278 | 0.467 | +0.001 |
+  | balance 0.1 | 0.814 | 0.264 | 0.463 | -0.003 |
+  | real share 0.55 | 0.784 | 0.284 | 0.472 | +0.006 |
+  | newest two classes +0.02 at prediction | 0.796 | 0.283 | 0.475 | +0.008 |
+  | newest two classes +0.04 at prediction | 0.835 | 0.270 | 0.475 | +0.009 |
+  | hold 70 | 0.753 | 0.289 | 0.467 | +0.001 |
+  | hold 50, seed 1 | 0.770 | 0.292 | 0.474 | +0.008 |
+  | hold 50, balance 0.2 | 0.805 | 0.273 | 0.469 | +0.003 |
+
+- Three settings reach the 0.006 bar on one seed: a small constant added
+  to the scores of the two newest classes at prediction (training
+  unchanged, so the comparison with the base is exact), a real share of
+  0.55 in the replay loss, and hold 50 on seed 1 (+0.003 on seed 0, so
+  +0.005 on average, just under).
+- The score rewards this direction because the two terms are multiplied:
+  at 0.75 and 0.29, a point of arriving-class accuracy is worth less than
+  a point on earlier classes, but each of these buys four to nine points
+  of the first for one or two of the second.
+- diag22 submitted at 18:04 UTC (`…-diag22-e0d7143e`, eight runs): seed 1
+  of the +0.03 constant and of real share 0.55; hold 50 with the +0.03
+  constant, hold 50 with real share 0.55, and all three together, each on
+  both seeds. The setting with the best two-seed mean that is at least
+  0.006 over the base on both seeds goes to the hidden streams.
