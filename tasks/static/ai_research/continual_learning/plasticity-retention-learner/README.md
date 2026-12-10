@@ -4945,3 +4945,26 @@ without waiting.
   or more goes to the hidden streams once; it replaces the reference only
   if the hidden mean is at least 0.467, no stream falls by more than
   0.005, it stays under 3,600 s and every check passes.
+
+### 2026-12-10 (hundred-and-forty-third entry)
+
+- diag17 finished at about 07:30 UTC (`experiment/v25/diag17-7125fa38/`).
+  Base 0.424 and 0.425:
+
+  | Run | Current | Earlier | Mean |
+  | --- | --- | --- | --- |
+  | hold 50 | 0.629 | 0.288 | 0.425 |
+  | hold 50, seed 1 | 0.637 | 0.292 | 0.431 |
+  | hold 200 | 0.606 | 0.282 | 0.414 |
+  | hold 30 | 0.597 | 0.272 | 0.403 |
+  | averaging rate 0.1 | 0.631 | 0.292 | 0.429 |
+  | hold 50, rate 0.1 | 0.630 | 0.284 | 0.423 |
+  | three replayed vectors | 0.629 | 0.294 | 0.430 |
+  | contrastive weight 0.5 | 0.602 | 0.281 | 0.411 |
+
+- Nothing has a two-seed mean of 0.430 yet. Hold 50 averages 0.428;
+  three replayed vectors and rate 0.1 are at 0.430 and 0.429 on one seed
+  each. All three are within the seed spread of the base (about 0.006).
+- diag18 submitted (`…-diag18`, eight runs): second seeds of three
+  replayed vectors and of rate 0.1; the two combined (two seeds); three
+  vectors with hold 50 (two seeds); four vectors (two seeds). Same rule.
