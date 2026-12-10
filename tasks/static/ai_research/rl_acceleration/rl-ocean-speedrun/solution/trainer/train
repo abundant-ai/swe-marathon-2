@@ -8,6 +8,8 @@ HERE=$(dirname "$(readlink -f "$0")")
 ENV_DIR=$(readlink -f "$1"); OUT=$(readlink -f "$2")
 mkdir -p "$OUT"
 . "$HERE/paths.sh"
+lib() { echo "-Xlinker $(ls "$1"/$2.so.* | head -1)"; }  # versioned names only in the pip packages
+LIBS="$(lib "$C/lib" libcudart) $(lib "$NV/nccl/lib" libnccl) $(lib "$C/lib" libcublas) $(lib "$C/lib" libcusolver) $(lib "$C/lib" libcurand)"
 W=$PWD/puf; mkdir -p "$W/config" "$W/ocean"
 H=$(cd "$ENV_DIR" && ls *.h | head -1); [ -f "$ENV_DIR/$(basename "$ENV_DIR").h" ] && H=$(basename "$ENV_DIR").h
 NAME=${H%.h}
@@ -17,13 +19,13 @@ mkdir -p "$W/ocean/$NAME"; cp "$ENV_DIR"/*.h "$W/ocean/$NAME/"
     -DENV_HEADER="\"$W/ocean/$NAME/$H\"" -DENV_NAME="$NAME" -DPUFFER_ENV_NAME="\"$NAME\"" -DPUFFERLIB_BUILD_MAIN \
     -Xcompiler=-DPLATFORM_DESKTOP -Xcompiler=-fopenmp -Xcompiler=-Wno-narrowing -Xcompiler=-Wno-unreachable-code \
     --diag-suppress=2361 --diag-suppress=111 --diag-suppress=128 -DPRECISION_FLOAT \
-    "$HERE/puf/src/pufferl.cu" /opt/raylib/lib/libraylib.a -L"$HERE/culib" \
-    -lcudart -lnccl -lnvidia-ml -lcublas -lcusolver -lcurand -lm -Xlinker=-lpthread -lgomp -o "$W/puffer" > "$W/build.log" 2>&1 ) &
+    "$HERE/puf/src/pufferl.cu" /opt/raylib/lib/libraylib.a $LIBS "$HERE/stub/libnvidia-ml.so" \
+    -lm -Xlinker=-lpthread -lgomp -o "$W/puffer" > "$W/build.log" 2>&1 ) &
 BUILD=$!
 EVERY=$(python3 "$HERE/prep.py" "$ENV_DIR" "$W" "$NAME")
 wait $BUILD || { cat "$W/build.log"; exit 1; }
 ln -sf "$HERE/puf/config/default.ini" "$W/config/default.ini"
 cd "$W"
 mapfile -t ARGS < run.args
-export LD_LIBRARY_PATH="$HERE/culib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$C/lib:$NV/nccl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 RL_OUT="$OUT" RL_REQUESTS="$ENV_DIR/requests.log" RL_POLICY_EVERY="$EVERY" exec ./puffer train --headless "${ARGS[@]}"
