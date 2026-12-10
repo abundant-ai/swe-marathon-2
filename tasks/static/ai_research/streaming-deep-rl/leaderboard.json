@@ -528,6 +528,21 @@
       "agent_minutes": 359,
       "verifier_minutes": 56,
       "note": "$15.89, 567 steps; used the whole six hours. The best agent score so far, from the discrete side: Freeway +0.464, SpaceInvaders +0.137. Continuous tasks +0.02 to +0.07"
+     },
+     {
+      "entry": "codex gpt-6.2-sol, final package (platform version 15)",
+      "source": "Codex",
+      "trial": "swe-m2_ai-research_streaming-deep-rl-c0d3fd54-124",
+      "raw": 0.081,
+      "standard_error": 0.036,
+      "families": {
+       "continuous": 0.174,
+       "discrete": -0.011
+      },
+      "checks": "all passed, research record complete",
+      "agent_minutes": 360,
+      "verifier_minutes": 55,
+      "note": "$11.12, 423 steps; stopped 4 seconds before the limit. Gain from the continuous side: HalfCheetah +0.205, Hopper +0.255, Walker2d +0.133, Humanoid +0.103. Freeway +0.456, SpaceInvaders -0.479"
      }
     ]
    }

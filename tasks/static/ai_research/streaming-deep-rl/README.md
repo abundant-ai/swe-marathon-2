@@ -5,7 +5,7 @@ streaming deep reinforcement learning learner: one transition at a time, one
 update per step, no replay buffer, no batches, no target network. The
 candidate-facing request is [instruction.md](instruction.md).
 
-**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; seven Codex sessions scored 0 to 0.17, six of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
+**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan; eight Codex sessions scored 0 to 0.17, seven of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
 There is one task and no scale levels. On 2026-12-06 the author decided to
 drop the S/M/L ladder and keep a single task at the final difficulty: the
 published streaming method is raw score 0, the pool has continuous and discrete
@@ -110,6 +110,7 @@ agent never sees):
 | `c0d3fd54-72` | codex, gpt-6.2-sol (version 8) | 360 min | 0 | its own choice, 27 s before the limit |
 | `c0d3fd54-84` | codex, gpt-6.2-sol (package 9) | 108 min | 0 | its own choice |
 | `c0d3fd54-92` | codex, gpt-6.2-sol (package 10) | 359 min | 0.172 | the time limit |
+| `c0d3fd54-124` | codex, gpt-6.2-sol (final package, platform version 15) | 360 min | 0.081 | its own choice, 4 s before the limit |
 
 The two repeats settle whether the first full-budget run was a one-off: all
 three codex sessions on the current instruction used the whole six hours
@@ -1856,6 +1857,17 @@ Version 15 is the committed task. In experiment `streaming-deep-rl-v12-final`,
 trial 121 (no submission) scored 0.0 and trial 122 (oracle) scored raw
 0.5751392623592405 with every mandatory check passed and the record complete,
 the same value again. The platform's describe trial (120) was cancelled.
+
+Coding agent on the final package, 2026-12-09 to 12-10. One Codex session
+(`gpt-6.2-sol`, trial 124, same experiment) worked 360 minutes in 423 steps
+at a cost of $11.12 and stopped 4 seconds before the limit. It scored raw
+0.081 (standard error 0.036) with every mandatory check passed and the
+record complete. Continuous is +0.174 (HalfCheetah +0.205, Hopper +0.255,
+Walker2d +0.133, Humanoid +0.103) and discrete is -0.011 (Freeway +0.456,
+SpaceInvaders -0.479). No run failed. That is the second-best Codex score of
+eight, and the first where the gain came from the continuous side. The
+platform's describe and verifier-explain trials (123, 125) were cancelled.
+No Claude Code session has been run on the final package.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
