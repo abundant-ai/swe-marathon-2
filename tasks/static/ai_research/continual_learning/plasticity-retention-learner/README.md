@@ -4924,3 +4924,24 @@ without waiting.
 - No further run is planned. The task stays frozen at the final version;
   closing the remaining gap would need either a stronger reference or a
   changed target, and both are decisions for the task's author.
+
+### 2026-12-10 (hundred-and-forty-second entry)
+
+- The agent-share criterion is 0.008 of score short on the final version,
+  so the reference is taken up again. This touches `solution/` only; the
+  brief, the rules and the measurement stay frozen. The reference would
+  need about 0.473 on the hidden streams for trial 132 to fall to 0.75.
+- Read trial 132's own report (`experiment/v25/t132/REPORT.md`): image
+  descriptors replayed by a conditional flow whose density also votes at
+  prediction. Nothing there transfers in one step.
+- diag17 submitted at 05:21 UTC (`…-diag17-7125fa38`, eight runs on the
+  practice stream, all with the averaged generator at 0.03). The hold on
+  the encoder was tuned before the average existed, and the average moved
+  the learner toward retention, so the hold is re-tuned: 30, 50 (two
+  seeds), 200; averaging rate 0.1, alone and with hold 50; three replayed
+  vectors per example; contrastive weight 0.5. The base is 0.424 and
+  0.425 (two seeds).
+- Rule, stated before the result: a setting whose two-seed mean is 0.430
+  or more goes to the hidden streams once; it replaces the reference only
+  if the hidden mean is at least 0.467, no stream falls by more than
+  0.005, it stays under 3,600 s and every check passes.
