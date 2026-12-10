@@ -5097,3 +5097,34 @@ without waiting.
   sqrt(current_within × earlier) gets a second seed; with both seeds
   ahead by that much it goes to the hidden streams once, and the
   promotion rule of entry 142 applies there.
+
+### 2026-12-10 (hundred-and-forty-ninth entry)
+
+- diag20 finished at about 16:10 UTC (`experiment/v25/diag20-53c227b3/`).
+  "Within" is the new reading of arriving classes across each task;
+  "end" is the old one; the mean uses "within".
+
+  | Run | End | Within | Earlier | Mean |
+  | --- | --- | --- | --- | --- |
+  | base | 0.616 | 0.744 | 0.292 | 0.466 |
+  | base, seed 1 | 0.621 | 0.748 | 0.291 | 0.467 |
+  | hold 50 | 0.629 | 0.766 | 0.288 | 0.469 |
+  | hold 300 | 0.606 | 0.707 | 0.274 | 0.440 |
+  | balance 0.5 | 0.511 | 0.656 | 0.308 | 0.449 |
+  | real share 0.35 | 0.578 | 0.688 | 0.301 | 0.455 |
+  | newest offset 0.03 | 0.588 | 0.635 | 0.303 | 0.439 |
+  | averaged prediction, rate 0.3 | 0.704 | 0.744 | 0.284 | 0.460 |
+
+- The corrected reading agrees with the hidden streams: the base reads
+  0.466 to 0.467 (hidden 0.462) with seeds 0.0002 apart, and averaged
+  prediction reads below the base, as it did there. The old "end" figure
+  understated arriving classes by 13 points and reversed that comparison.
+  The base runs reproduce their old-metric values exactly (0.4244,
+  0.4250), so training is deterministic on the shared GPU too.
+- Every setting that moves weight towards earlier classes loses 0.011 to
+  0.027. Hold 50 gains 0.003, under the 0.006 bar. None qualifies.
+- The opposite direction has not been tried under the corrected reading.
+  diag21 submitted at 16:15 UTC (`…-diag21`, eight runs): balance 0.2 and
+  0.1, real share 0.55, a constant 0.02 or 0.04 added to the newest two
+  classes at prediction, hold 70, hold 50 on seed 1, and hold 50 with
+  balance 0.2. Same rule as entry 148.
