@@ -1931,7 +1931,10 @@ oracle grading of version 16, scored raw 0.514 (standard error 0.042;
 continuous +0.282, discrete +0.747) with every check passed. None of its 96
 scored runs equals the usual ones, and 6 of 24 Freeway runs scored 0, where
 the usual grading has none. Trial 139 graded the same package and returned
-the usual value, so the cause is where the grading ran and not the fix. With
+the usual value, so the cause is where the grading ran and not the fix.
+Trial 138, a third grading, repeated trial 137 to every digit (all 96 scored
+runs equal), so 0.514 is what a second kind of grading machine produces
+every time, and two of the three gradings of version 16 landed on it. With
 trial 91 (0.583) that makes three values for the same learner on the same
 plan: 0.514, 0.575 and 0.583. The spread is about 1.5 standard errors. The
 plan fixes the seeds, but floating-point differences between machines send
