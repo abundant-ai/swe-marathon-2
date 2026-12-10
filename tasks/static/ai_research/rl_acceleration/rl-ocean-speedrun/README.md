@@ -37,8 +37,10 @@ The verifier (`tests/verifier/score_run.py`) then:
 
 - plays the kept policies greedily in arrival order until one reaches the target; a policy counts
   only if its weights are a committed state's and every wanted record of an earlier epoch was
-  delivered. A policy's score is the mean `perf` over the first episode each environment instance
-  finishes (capped at `eval_steps`), so long episodes are not dropped in favour of short ones;
+  delivered. A policy's score is the mean of the environment's `[task] metric` (`perf` unless
+  stated) over the first episode each environment instance finishes within `eval_steps`, so long
+  episodes are not dropped in favour of short ones. Evaluation stops after 600 s of play per run
+  (`EVAL_BUDGET_S`); policies left then are not scored;
 - checks the committed initial state and that `actions.bin` matches every committed digest;
 - audits up to 24 delivered records before the scored policy (`rlspeed/audit.py`). The
   environments are replayed from the seed through every logged action; each audited epoch's
@@ -48,7 +50,7 @@ The verifier (`tests/verifier/score_run.py`) then:
   - carry after the epoch: within 8x the float64 distance (floor 1e-4 relative);
   - update: the record's ratio is its distance from the float32 update over the largest of five
     rounding yardsticks (the float64 update and four float32 updates with each minibatch's rows in
-    another order). Each ratio must be at most 1024, and over a run's audited records the sum of
+    another order), the yardstick taken as at least 1e-4. Each ratio must be at most 1024, and over a run's audited records the sum of
     log2(ratio), ratios below 1 counted as 1, at most 8 + 1 per record.
 
 Any failed audit, in any run, disqualifies the submission (reward 0). Like version A's, the audit
@@ -63,6 +65,12 @@ the float32 update, and PufferLib's own epochs sometimes land 10 to 50 times fur
 yardsticks do. Version A's per-record bound misfired on those; a cheat that runs on every epoch is
 still caught, because most epochs are not chaotic and give it ratios in the thousands.
 
+The 1e-4 floor on the yardstick comes from exp12. Late in a converged run the updates are tiny and
+all five yardsticks can sit near 1e-5, while PufferLib's epoch picks up a rare discrete change
+(about 1e-3 to 4e-3 relative) that none of the reorderings happened to hit: ratios up to 250, a
+quarter of the per-record limit. With the floor, the largest honest ratio over 790 GPU records is
+49; every cheat's yardstick is above 2e-4, so their ratios do not change.
+
 ## The oracle
 
 `solution/trainer` is PufferLib ea7f989 (`vendor/pufferlib`, MIT) behind the task's contract,
@@ -76,7 +84,8 @@ built synchronous and float32. `setup.sh` patches it:
 - `patch_record.py`: commits, records and policies, with states kept on the GPU until decided.
 
 `train` builds PufferLib for the run's environment (about 6 s, overlapped with writing the initial
-weights) and trains to the end of the environment's step budget.
+weights) and trains to the end of the environment's step budget, saving 128 policies spread
+evenly over it (`prep.py`).
 
 ## Files
 
@@ -151,3 +160,30 @@ Raw results are under the uncommitted `../rl-speedrun/experiment/fixed-method/pu
   go 645 to 665 s. Audit cost per run with six records: 50 to 90 s, go 300 to 350 s (replaying
   its environment). exp12 repeats the runs with the C++ build and evaluates without truncation to
   set targets.
+
+### 2026-12-10, targets (exp12)
+
+- exp12 (rl-pufexp12-25b5f91b-0): the same runs with the C++ build, every second (public) or fourth
+  (private) policy evaluated over 1,024 agents for up to 32,768 steps. Every run passes its audit,
+  enduro included. 474 records: largest ratio 250 (pong, late; see the floor above), largest pooled
+  sum 16.8 bits (breakout-101, 80 records, limit 88).
+- Curves (time from launch, first-episode means): go reaches 0.98 to 0.99 at 89 s on both seeds
+  (0.46 at 48 s); go-102 then collapses to 0.45 after 317 s, which time to target ignores. dino
+  oscillates early (14.9 at 37 s, 0.7 at 67 s) and rises steadily from 80 s (20 at 87 to 97 s
+  and 78 s; 35 to 44 at 158 s). whisker_racer's `perf` grows with episode length (about
+  length / 420): 13 at 12 s, 24 to 36 at 16 to 17 s, 66 to 95 at 21 to 25 s, then a plateau
+  where many episodes outlast 32,768 steps. enduro's `perf` is days completed / 10: one day by
+  13 s and nothing more within PufferLib's 59M-step budget, but its `score` keeps rising (13.9k,
+  23.9k at 10 s, 26.1k to 26.5k at 13 to 16 s, 27.6k plateau). Each enduro episode lasts 13,921
+  steps, so every evaluation costs about 13 s.
+- pong-101 never ends a game after 9 s: both paddles return everything and no episode finishes in
+  32,768 steps (nan, 23 s per evaluation). pong-102 and 103 win 21-0 from 8 to 9 s. breakout
+  reaches 0.3 at 9 to 10 s and 1.0 at 13 s, with episodes of 15k to 20k steps at the top.
+- Targets (`[task]`): go `perf` 0.95; dino `perf` 20; whisker_racer `perf` 30; enduro `score`
+  26,000 (`metric`, new); eval_steps a few times the episode length at the target. Public: pong
+  0.9 (only the gate's first valid policy is played), breakout 0.3, cartpole 0.95, maze 0.95 and
+  snake 0.55 from exp7's curves.
+- Evaluation cost: a policy that never finishes episodes plays the full `eval_steps` (about 1 ms per
+  step), and a run may keep 256 policies, so evaluation is capped at 600 s of play per run. The
+  oracle now saves 128 policies (go every 5 s, dino every 1.25 s) instead of 64, which halves its
+  time-to-target granularity and keeps evaluation before the target near 100 s per run.

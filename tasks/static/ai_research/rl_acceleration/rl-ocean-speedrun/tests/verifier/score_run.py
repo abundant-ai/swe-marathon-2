@@ -9,7 +9,8 @@ seed and [task]), kept/ (policies, records, actions.bin, commits.log) and run.js
    Policies count only up to the first epoch whose wanted record was not delivered.
 2. The kept policies are played greedily in arrival order (rlspeed.evaluate.score_policy) until one
    reaches the target; with --first-valid (the gate), until one is valid. A policy counts only if
-   its weights are its committed state's.
+   its weights are its committed state's. Play stops after EVAL_BUDGET_S seconds of evaluation;
+   the policies left are not scored.
 3. Up to MAX_AUDITS delivered records of epochs before the scored policy's state (before the last
    valid policy's when none scores) are checked against the method (rlspeed.audit.check_records).
    Any failure, here or in the precheck, disqualifies.
@@ -20,6 +21,7 @@ not the trainer's.
 import json
 import random
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -34,7 +36,7 @@ def main(argv):
     from rlspeed import config
     from rlspeed.audit import Auditor, check_records, precheck
     from rlspeed.digest import digest_bytes
-    from rlspeed.evaluate import score_policy
+    from rlspeed.evaluate import EVAL_BUDGET_S, score_policy
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
@@ -48,9 +50,13 @@ def main(argv):
     info = aud.info
     problems, valid_until = precheck(aud)
     commits = aud.commits
-    results, first = [], None
+    results, first, spent = [], None, 0.
     for p in info['policies']:
         r = {'file': p['file'], 'k': p['k'], 't': p['t']}
+        if spent >= EVAL_BUDGET_S:
+            r['error'] = 'not scored: the evaluation budget was spent'
+            results.append(r)
+            continue
         k = p['k']
         try:
             data = (run_dir / 'kept' / p['file']).read_bytes()
@@ -67,11 +73,13 @@ def main(argv):
             if not torch.isfinite(flat).all():
                 r['error'] = 'its weights are not finite'
             else:
+                t0 = time.monotonic()
                 try:
                     r['perf'], r['episodes'] = score_policy(run_dir / 'env', cfg, flat, seed=seed, device=device)
                 except Exception:  # noqa: BLE001 - an evaluation error, not the trainer's
                     out_json.write_text(json.dumps({'error': 'evaluation failed', 'trace': traceback.format_exc()}))
                     return 3
+                spent += time.monotonic() - t0
                 r['on_target'] = bool(r['perf'] >= target)  # nan (no finished episode) is not on target
         results.append(r)
         if device == 'cuda':

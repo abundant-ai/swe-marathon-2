@@ -52,7 +52,7 @@ from .method import state_digests as host_state_digests
 from .record import split_record
 
 TOL = {'ratio': 8.0, 'floor': 1e-4, 'act_slack': 16, 'act_frac': 1e-4, 'far_ratio': 4.0, 'far_floor': 1e-5,
-       'reorders': 4, 'upd_floor': 1.25e-5, 'upd_max': 1024.0, 'upd_bits': 8.0, 'upd_bits_per': 1.0}
+       'reorders': 4, 'upd_floor': 1e-4, 'upd_max': 1024.0, 'upd_bits': 8.0, 'upd_bits_per': 1.0}
 
 
 def excess_bits(ratios):

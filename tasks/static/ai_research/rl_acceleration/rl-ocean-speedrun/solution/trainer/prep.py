@@ -15,7 +15,7 @@ from rlspeed import config, nets
 from rlspeed.env import VecEnv
 from rlspeed.method import Spec
 
-POLICIES = 64  # saved policies per full run
+POLICIES = 128  # saved policies per full run
 
 
 def main():

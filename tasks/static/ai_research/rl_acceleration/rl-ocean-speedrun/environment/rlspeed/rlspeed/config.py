@@ -2,8 +2,9 @@
 
 Sections: [base] seed; [vec] total_agents (agents stepped together) and num_threads (a hint for
 CPU stepping); [env] the environment's own keyword arguments; [policy] hidden_size, num_layers;
-[train] the method's hyperparameters (see rlspeed.method); [task] target (a `perf` threshold),
-time_limit (seconds for one run).
+[train] the method's hyperparameters (see rlspeed.method); [task] target (a threshold on metric),
+metric (the episode statistic scored, default perf), time_limit (seconds for one run), eval_agents
+and eval_steps (rlspeed.evaluate).
 
 Values are numbers (underscores allowed, `#` starts a comment) or bare strings. Integer settings
 given with a fraction (num_layers = 2.46) are truncated toward zero.
