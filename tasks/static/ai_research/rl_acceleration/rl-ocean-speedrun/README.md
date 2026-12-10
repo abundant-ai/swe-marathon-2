@@ -139,8 +139,10 @@ Raw results are under the uncommitted `../rl-speedrun/experiment/fixed-method/pu
 - exp11 (rl-pufexp11-c6c525b9-0) added the reordered-minibatch yardsticks and the private
   environments. 316 honest records on six runs: median ratio 0.2 to 0.9 per run, 1.3% above 8,
   largest 49, mean log2 excess 0.11 bits. A bootstrap of the rule above over those records fails no
-  run at 1 to 300 records. Local CPU runs that skip a minibatch or scale the learning rate by 1.1
-  sit at 41x and 125x.
+  run at 1 to 300 records. Local CPU runs under the rule: the honest run passes; skipping a
+  minibatch (3,380x) and a changed learning rate (1,050x) fail on one record; four Newton-Schulz
+  steps instead of five stay under the per-record limit and fail the pooled sum (18.6 bits over 3
+  records, limit 11); another action generator fails on actions (42,396 of 65,536 differ).
 - exp11 also found enduro's replay diverging (81 to 90 of 16,384 actions per epoch): PufferLib
   compiles environment headers as C++, where `<math.h>` functions on floats take their float
   overloads, and `rlspeed.env` compiled them as C. `rlspeed` now builds C++ too; across 3,000
