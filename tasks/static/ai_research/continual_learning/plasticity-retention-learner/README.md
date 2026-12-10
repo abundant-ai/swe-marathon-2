@@ -5160,3 +5160,36 @@ without waiting.
   constant, hold 50 with real share 0.55, and all three together, each on
   both seeds. The setting with the best two-seed mean that is at least
   0.006 over the base on both seeds goes to the hidden streams.
+
+### 2026-12-10 (hundred-and-fifty-first entry)
+
+- diag22 finished at about 20:00 UTC (`experiment/v25/diag22-e0d7143e/`).
+  Base 0.4663 (seed 0) and 0.4665 (seed 1):
+
+  | Run | Within | Earlier | Mean | Against base |
+  | --- | --- | --- | --- | --- |
+  | newest +0.03, seed 1 | 0.826 | 0.272 | 0.474 | +0.008 |
+  | real share 0.55, seed 1 | 0.789 | 0.275 | 0.466 | -0.001 |
+  | hold 50, newest +0.03 | 0.835 | 0.272 | 0.476 | +0.010 |
+  | hold 50, newest +0.03, seed 1 | 0.840 | 0.276 | 0.482 | +0.015 |
+  | hold 50, real share 0.55 | 0.800 | 0.273 | 0.468 | +0.001 |
+  | hold 50, real share 0.55, seed 1 | 0.807 | 0.281 | 0.476 | +0.009 |
+  | all three | 0.858 | 0.253 | 0.466 | 0.000 |
+  | all three, seed 1 | 0.863 | 0.260 | 0.473 | +0.007 |
+
+- The real share of 0.55 does not repeat on seed 1 and is dropped. The
+  constant for the newest classes repeats (+0.008 on both seeds), and
+  with hold 50 it is +0.010 and +0.015, a two-seed mean of 0.479 against
+  0.4664. That setting meets the rule.
+- Ported into a copy of the final bundle by
+  `experiment/v25/port_bonus.py`: hold 50 and `newest_bonus` 0.03. The
+  mask of the classes that arrived last is kept as a learner buffer and
+  saved, because the measurement predicts from restored files; the
+  experiment package kept it as an unsaved attribute, which was enough
+  for the practice runs only. CPU check: a restored learner predicts
+  identically, and the bonus lands on the two newest columns only.
+  The brief does not rule this out: `predict` uses nothing about an
+  image's task, only which classes arrived last.
+- Hidden-stream run submitted at 20:05 UTC (`…-v27q`). Promotion rule as
+  in entry 142: at least 0.467, no stream more than 0.005 below the
+  reference's, under 3,600 s, every check passing.
