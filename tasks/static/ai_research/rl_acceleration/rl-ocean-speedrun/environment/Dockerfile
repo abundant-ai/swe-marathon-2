@@ -14,10 +14,10 @@ ENV PATH=/opt/venv/bin:$PATH RLSPEED_RAYLIB=/opt/raylib RLSPEED_DIGEST_LIB=/opt/
 COPY rlspeed/ /opt/rlspeed/
 RUN echo /opt/rlspeed > /opt/venv/lib/python3.12/site-packages/rlspeed.pth \
  && C=$(dirname $(dirname $(readlink -f $(ls /opt/venv/lib/python3.12/site-packages/nvidia/cu*/bin/nvcc | tail -1)))) \
- && ln -sf $C/bin/nvcc /opt/venv/bin/nvcc \
+ && printf '#!/bin/sh\nexec %s/bin/nvcc "$@"\n' "$C" > /opt/venv/bin/nvcc && chmod 755 /opt/venv/bin/nvcc \
  && mkdir -p /opt/rlspeed/lib \
  && nvcc -O3 -shared -Xcompiler -fPIC -I/opt/rlspeed/rlspeed/csrc -I$C/include /opt/rlspeed/rlspeed/csrc/digest.cu \
-      -o /opt/rlspeed/lib/libdigest.so $(ls $C/lib*/libcudart.so* | head -1) \
+      -o /opt/rlspeed/lib/libdigest.so -Xlinker $(ls $C/lib*/libcudart.so* | head -1) \
  && useradd -m -u 10001 candidate \
  && mkdir -p /app/trainer /work \
  && chown -R candidate:candidate /app /work \

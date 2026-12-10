@@ -45,7 +45,7 @@ def lib():
                 cu = Path(nvcc()).resolve().parent.parent
                 # the pip CUDA toolkit has libcudart.so.<major> without the unversioned link
                 cudart = sorted(cu.glob('lib*/libcudart.so*'))
-                link = [str(cudart[0])] if cudart else ['-lcudart']
+                link = ['-Xlinker', str(cudart[0])] if cudart else ['-lcudart']
                 subprocess.run([nvcc(), '-O3', '-shared', '-Xcompiler', '-fPIC', f'-I{PKG / "csrc"}', f'-I{cu / "include"}',
                                 str(PKG / 'csrc' / 'digest.cu'), '-o', str(tmp), *link], check=True)
                 os.replace(tmp, path)

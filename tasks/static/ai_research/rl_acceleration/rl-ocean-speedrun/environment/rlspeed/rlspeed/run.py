@@ -58,7 +58,7 @@ def run(trainer, env_dir, run_dir, time_limit=None, quiet=False, seed=None, audi
     text = (env_dir / 'env.ini').read_text()
     text = re.sub(r'(?ms)^\[base\].*?(?=^\[|\Z)', '', text)
     (env_dir / 'env.ini').write_text(f'[base]\nseed = {seed}\n\n' + text)
-    requester = Requester(out, env_dir, rate, random.Random(seed ^ 0x5EED))
+    requester = Requester(out, env_dir, rate, random.SystemRandom())
     home = scratch / 'home'
     env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch / 'tmp'), XDG_CACHE_HOME=str(home / '.cache'),
                RLSPEED_CACHE=str(home / '.cache' / 'rlspeed'), CUDA_CACHE_PATH=str(home / '.nv'),
