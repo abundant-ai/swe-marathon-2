@@ -1962,3 +1962,31 @@ Known limits carried into the frozen version, all dispositioned earlier:
 detectors can be evaded by a determined candidate; one configuration per
 action kind is a stated rule without a mechanical check; the oracle does not
 reach the stage-2 milestone on `Hopper`.
+
+### 2026-12-10, wrap-up
+
+State of the task at the end of development.
+
+| Item | State |
+| --- | --- |
+| Task version | 13: version 12 plus the stored-experience fix. Platform version 16. Committed on `claude/peaceful-sagan-6sydbh`. |
+| Empty submission | 0.0 (trials 116, 118, 121, 136) |
+| Oracle | 0.575 on the usual grading machines (thirteen gradings), 0.514 on a second kind (two), 0.583 on a third (one). Every check passed each time. |
+| Coding agents on the final package | Codex 0.081 (trial 124); Claude Code 0 and 0.025 (trials 126, 127). Codex trial 128 lost its sandbox; trial 134 replaces it. |
+| Checks | Lint clean, 28 of 28 fixtures, two unit tests for the fix |
+| Harbor rubric review | 15 pass, 2 fail, 2 not applicable; rating recorded in `task.toml` (made on version 12) |
+
+Open, for the author:
+
+1. **The score depends on the grading machine.** The same oracle on the same
+   plan gives 0.514, 0.575 or 0.583. The rating's verifiability score of 3
+   was set before this was known and already rests on the open rule
+   evasions; it was not lowered, but this is new evidence for it. Averaging
+   two gradings, or pinning the machine type, would narrow it.
+2. **Rule evasions H2, H3 and H6** (hackability section) remain open.
+3. **Six-hour limit** against the five-day workload target: the author's
+   decision, recorded as a failed rubric item.
+4. **Agent evidence on the final package is thin.** Three scored sessions,
+   all below 0.1, against an oracle at 0.51 to 0.58. The earlier Claude Code
+   score of about 0.46 has not repeated.
+
