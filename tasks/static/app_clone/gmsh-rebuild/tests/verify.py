@@ -27,10 +27,10 @@ OUTPUT = Path("/logs/verifier")
 RUN = Path("/run/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
-GRADE_TIMEOUT = 5.5 * 3600
+GRADE_TIMEOUT = 4 * 3600 + 1800
 CUA_TIMEOUT = (
-    3.5 * 3600
-)  # with the build: 11 h, inside task.toml's 12 h verifier timeout
+    3 * 3600 + 900
+)  # with the build: 9.75 h, inside task.toml's 10 h verifier timeout
 RESERVE = OUTPUT / ".reward.reserve"
 
 

@@ -43,9 +43,10 @@ cat > /cua/bin/run-submission <<'X'
 #!/bin/sh
 cd /cua/sub || exit 1
 if [ ! -S /tmp/.X11-unix/X2 ]; then
-  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
+  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -dpi 96 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
     >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
   for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
+  printf 'Xft.dpi: 96\nXft.hintstyle: hintnone\nXft.rgba: none\n' | DISPLAY=:2 xrdb -merge >/dev/null 2>&1 || true
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
 fi
 # no network for the submission: a network namespace of its own where user namespaces work
@@ -184,7 +185,7 @@ find /tmp -mindepth 1 -maxdepth 1 ! -user root -exec rm -rf {} + 2>/dev/null
 LOGS="$UX/desktop"; mkdir -p "$LOGS"
 # Xvfb keeps the desktop's framebuffer in a file: in a new root-only folder, not /var/tmp
 fb=$(mktemp -d /run/cua-fb.XXXXXX) && chmod 700 "$fb"
-setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -fbdir "$fb" -nolisten tcp -nolisten local \
+setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -dpi 96 -fbdir "$fb" -nolisten tcp -nolisten local \
   >> "$LOGS/xvfb.log" 2>&1 < /dev/null &
 for i in $(seq 1 40); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.25; done
 [ -S /tmp/.X11-unix/X1 ] && [ "$(stat -c %u /tmp/.X11-unix/X1)" = 0 ] \

@@ -7,13 +7,14 @@ png/jpeg, Mmg 5.8, Eigen, BLAS/LAPACK). Everything in Gmsh's own source tree, in
 bundled `contrib/` code (Netgen, METIS, HXT, Bamg, Blossom, ALGLIB, Voro++, ANN, ...), has to be
 rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
-Status (2026-12-09): v27 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
-folder: the CUA stage on the repository's shared runtime (`cua-v0.1.1`) and the grader fixes from
-the v24 and v25 audits. Oracle: reward **1.0** (trial 151: deterministic 1.0000, CUA 24 of 24
-PASS). Do-nothing: 0 (trial 153). The oracles of v24, v25 and v26 scored raw 0.998, 0.991 and
-0.995 (reward 0.977, 0.908, 0.955), each losing one CUA criterion of 24 to a slip of the explorer;
-each slip found has a rule in the CUA context, but a later run can still lose one. Opus 5.5 (claude-code,
-6.5 h, on v23): raw 0.177, reward 0. Details are in the dev log's last four entries.
+Status (2026-12-10): v32 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
+folder, with Oddish verdict **accept** (`is_good: true`): the CUA stage on the repository's shared
+runtime (`cua-v0.1.1`), path-mask and QA fixes from v24–v31, staged Gmsh source archive support,
+96 DPI / Xft parity on `Xephyr :2`, CUA keyboard-focus guidance, and a 23 h attempt timeout budget.
+Oracle: reward **1.0** (trial 188: deterministic 1.0000 across all 17 families, CUA 24 of 24 PASS,
+0 differing pixels on `export_files` PNG). Do-nothing: 0 (trial 190). Audit (trial 189): 0 must-fix,
+8 low-tier findings (all 8 disputed with reasons). Opus 5.5 (claude-code, 6.5 h, on v23): raw 0.177,
+reward 0. Details are in the dev log below.
 
 Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
@@ -1210,3 +1211,136 @@ version; it is not in v27.
 
 **Opus 5.5 on v27.** Trial 158 (claude-code, 12 h budget, `archil`, background ceiling off) was
 launched on 2026-12-09; result pending when this was written.
+
+### 2026-12-09: v28 (the launcher's program path; a first click in a dialog)
+
+Oddish rejects a version while any audit finding is open, so each of v27's twelve was looked at
+again before disputing it. One did not hold up: the program-path finding, declined for v25 and
+v27. `test_build` allows `bin/gmsh` to be a launcher, and the instruction says printed paths may
+differ, but a launcher that starts `/app/rebuild/libexec/gmsh-core` printed that name in the
+"Running '...'" line and lost the log of nearly every command-line case, because the mask needed
+the executable to be called `gmsh`. v28 masks any path under `/app/rebuild` where Gmsh prints the
+program it was started as (the "Running '" line and `General.ExecutableFileName`); elsewhere a
+path is still masked only under the name `gmsh`. The oracle's output is masked exactly as before.
+
+v28 also adds one rule to the CUA context, from the injection control above: a first click in a
+dialog can only give it focus, so a button that did nothing is clicked once more before the
+explorer concludes that it does not work.
+
+`checks/`: 44 tests (the mask test covers the launcher names, the option and a path that must
+still differ).
+
+v28's own oracle and do-nothing runs were cancelled at their start for v29, which adds one
+sentence to the CUA context from v28's audit: paths, dates and run times printed in messages may
+differ, as the instruction says. The judge had already treated them so in every oracle run; the
+context now says it.
+
+v29's audit (trial 170) found one more path the instruction allows and the comparison did not:
+`api__api_misc` prints `General.ExecutableFileName`, which is the Python interpreter when the
+gold library runs inside the verifier, the API server's program in the agent's image, and
+anything reasonable in a rebuild. v30 masks that option's value wherever it is printed. It also
+drops the case's working folder from a path (`/work/<case>/t1.geo` is `t1.geo`), so a file named
+in full instead of relative to the folder is not a difference.
+
+No run of v28 or v29 completed: from about 17:20 on 2026-12-09 every image build failed at the
+download of the Gmsh source archive, because `gitlab.onelab.info` (and `gmsh.info`) stopped
+answering. Attempts on `archil` failed there and Oddish retried them on Modal, where the same
+build fails. The image build needs that host whenever its layers are not cached.
+
+v30's audit (trial 178): 13 findings, 2 must-fix, and none about paths any more. Each was read
+again; none costs a correct submission score or lets a wrong one gain any, so each was disputed
+on Oddish with its reason (a dispute is how Oddish records an accepted finding; a version with
+an open finding is rejected).
+
+| v30 finding | Tier | Reason recorded |
+|---|---|---|
+| A fractional tag next to a whole one passes as round-off (`8.000001` for `8`) | must | as for v27: a coordinate of exactly 1 is printed `1`, so a whole number next to a nearby real is what round-off looks like; a fractional tag gains nothing |
+| The GUI driver and plan belong to the submission's user; cases share displays; a detached process outlives its case | must | the plan holds keys and clicks, not pictures; the gold's outputs are root-only and each work folder is removed after its case; one case reaches only the same submission's other cases |
+| Standard output and error are compared as one stream | should | accepted limit; splitting them loses the interleaving |
+| A file of exactly 1 GiB passes the "under 1 GiB" screen | should | one byte, no effect |
+| A CUA FAIL can come from missing evidence | should | unmeasured criteria get another session; what remains is the measured explorer noise |
+| PDF is compared as a rendered picture | should | the same drawings are compared as EPS, PS and SVG text |
+| Long arrays are digested to length and sums in the basis-function probes | should | known limit; the arrays are used in order by graded upstream examples |
+| Fixed waits in GUI cases | should | the gold runs under the same waits (see v25) |
+| Comments and rating metadata in files the solver does not see | should | kept on purpose |
+| `/app/timer.sh` counts from the container's start | should | it can only show less time than is left |
+| A family missing from the image would drop out of the average | should | all 17 are generated in the build and reported by every run |
+| `gmshMalloc` is the one function of `gmshc.h` no case calls | should | a helper with no behaviour to compare |
+| A comparator tool error counts as a mismatch | should | hypothetical; the stability limits bound it (see v24) |
+
+### 2026-12-09: v31 (the image builds without gitlab.onelab.info)
+
+The outage lasted the evening: `gitlab.onelab.info`, `gmsh.info` and `onelab.info` did not answer
+from 17:20 to at least 21:40, so no run of v28, v29 or v30 could start, and Oddish's verdict on
+v30, with every finding disputed, was "reject: the do-nothing check stopped before scoring".
+
+v31 changes only how the two images get the Gmsh source. `scripts/package.sh` copies a local copy
+of the pinned archive (`experiment/cache/gmsh-gmsh_4_15_2.tar.gz`, or `GMSH_ARCHIVE`) into
+`environment/src/` and `tests/src/` of the staged package, and both Dockerfiles use that file
+when it is there and download it otherwise. The sha256 check is the same either way, and the
+archive is not in git (33 MB; the package grows from 39 to 102 MB). In the agent's image the
+archive stays in the gold stage, as the downloaded one did; in the verifier's image `/tests` is
+root-only, like `/data`, which already holds upstream's tutorials, examples and benchmarks.
+
+v31 on Oddish: both images built, do-nothing 0 (trial 186). Its audit (trial 185) has no must-fix
+finding and 10 should-fix ones, each disputed with its reason:
+
+| v31 finding | Reason recorded |
+|---|---|
+| A launcher that starts a differently named executable prints that name in "Usage:" | a small known gap, about 3 logs of 18,489 components; the startup line of every log is masked under any name. To close with the next grader change: mask every path under `/app/rebuild` outside `lib/` as the program's path |
+| The periodic-key queries' log is excluded | the printed keys do not reproduce in the gold; periodic meshes are graded |
+| The file saved from the Message Console is skipped | it holds the run's timings and paths; the messages are compared in the logs |
+| Archives in the source are not searched for prebuilt objects | whatever `compile.sh` unpacks is screened after the build; only build time is saved |
+| Chained commands are graded on the last exit status | accepted limit (see v24) |
+| METIS and Netgen entry-point names fail the build | no program written from scratch needs them (see v24) |
+| The Python reference cannot answer interactive `.geo` prompts | not graded; interactive input is specified through the command line |
+| The task report does not carry the judge's provenance | `ux/reward-details.json` does, and is kept with the run |
+| The status-bar row is blanked in screenshots | it holds timing text; its controls are graded elsewhere |
+| A failed screenshot capture is not detected by the driver | hypothetical; bounded by the stability limits |
+
+v31 oracle (trial 184): deterministic 1.0000 across all 17 families, CUA 0.9659 (22 PASS, 2 PARTIAL,
+0 FAIL; raw 0.9932, reward 0.9318). Both PARTIALs were harness display/focus issues rather than
+oracle defects:
+- `view_navigation`: `Xvfb :1` under XFCE ran at `96x96 dpi` (`Xft.dpi: 96`), while bare `Xephyr :2`
+  defaulted to `75x75 dpi`, making OpenGL `gl_font` tick labels noticeably smaller on the submission
+  display.
+- `post_line_plot`: after moving both Options dialogs, XFCE click-to-focus remained on the reference
+  window on `:1`, so pressing `'5'` while hovering over the submission's colour-map editor never
+  delivered the key to `Xephyr :2`.
+
+### 2026-12-10: v32 (Oddish verdict accept; oracle 1.0, do-nothing 0)
+
+v32 fixes both v31 CUA issues, closes two v31 audit findings, and fits Oddish's 23 h attempt timeout
+budget:
+- `tests/cua/cua_stage.sh`: pass `-dpi 96` to both `Xvfb :1` and `Xephyr :2`, and merge matching
+  `Xft` resources (`Xft.dpi: 96`, `Xft.hintstyle: hintnone`, `Xft.rgba: none`) onto `:2`.
+- `tests/cua/sessions/17_post_line_plot.toml` and `tests/cua/context.md`: focus and recolour one
+  program's Map tab at a time, and add a desktop keyboard-focus rule when switching between `:1` and
+  `Xephyr :2`.
+- `tests/verifier/compare.py` (tested in `checks/test_gmsh_compare.py`): mask `Usage: /app/rebuild/...`
+  alongside `Running '/app/rebuild/...` for non-standard launcher basenames.
+- `tests/verifier/checks/test_gui_rubric.py`: record `explorer_model`, `judge_model`, `provenance`,
+  and `params` from `ux/reward-details.json` in `report.json`.
+- `task.toml` and `tests/verify.py`: keep the 12 h agent budget unchanged (`43200` s), lower image
+  build timeouts to 1 h (`3600` s) and verifier timeout to 10 h (`36000` s; internal stage budgets
+  2 h + 4.5 h + 3.25 h = 9.75 h) so `build + agent + verifier = 23.00 h`.
+
+v32 on Oddish (`experiment 693b9e56`, `archil`):
+- Oracle (trial 188): raw **1.000**, reward **1.0** (deterministic 1.0000 across all 17 families;
+  CUA **24 PASS, 0 PARTIAL, 0 FAIL**; `view_navigation` and `cad_import` labels identical;
+  `export_files` PNG diff dropped to **0 pixels**; 2 h 52 min total).
+- Do-nothing (trial 190): **0**.
+- Audit (trial 189): **0 must-fix**, 8 low-tier findings (both the `Usage:` path-mask and CUA
+  provenance findings cleared, with no new findings from v32's edits). All 8 disputed on Oddish
+  with reasons, giving task verdict **`accept`** (`is_good: true`):
+
+| v32 finding | Reason recorded |
+|---|---|
+| Internal trial-rating metadata in `task.toml` | reviewer-only metadata the solver never sees; kept per repo convention |
+| Reference compiles upstream Gmsh under `.reference-key` exemption | intentional benchmark oracle design (`solution/SOURCES.md`, `tests/verifier/source.py`) |
+| `f_mesh__opt_cmd_2d_on_3d` excluded in `excluded.json` | gold Gmsh itself lacks a reproducible baseline on that case; other optimization cases remain graded |
+| `dig()` summarizes long sequences in `api_mesh_queries.py` | known limit; 14 upstream API scripts and `api_view.py` consume positional ordering verbatim |
+| `gmshFltkSelectViews` not called in headless API scripts | 382 of 383 `gmshc.h` functions exercised; modal GUI selection requires live interactive input |
+| Missing evaluator evidence in CUA level 0 | handled by `cua-verify` (`--evidence-reruns 1`, `--infra-retries 5`) |
+| `f_gui__file_delete` does not record a filesystem manifest | accepted limit; graded via deletion log messages, cleared model state, and post-delete screenshot |
+| `numbers_close()` allows whole vs nearby float within `1e-6` | needed for exact-integer coordinates (`1` vs `0.9999999999999999`); binary MSH and round-trip enforce strict integers |

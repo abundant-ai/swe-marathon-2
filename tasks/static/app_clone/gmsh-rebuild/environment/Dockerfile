@@ -20,10 +20,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
 # Gmsh 4.15.2: the GitLab tag archive (the release tarball has no benchmarks/); Mmg 5.8.0: the
-# GitHub release archive. Both sha256-pinned (downloaded and checked 2026-11-30).
-RUN curl -fsSL -o gmsh-gmsh_4_15_2.tar.gz \
+# GitHub release archive. Both sha256-pinned (downloaded and checked 2026-11-30). A copy of the
+# Gmsh archive in src/ (scripts/package.sh puts it there) is used in place of the download, so
+# the build does not depend on gitlab.onelab.info answering; the checksum is checked either way.
+COPY src/ /dl/
+RUN { [ -s gmsh-gmsh_4_15_2.tar.gz ] || curl -fsSL -o gmsh-gmsh_4_15_2.tar.gz \
  # provenance-okay
-      https://gitlab.onelab.info/gmsh/gmsh/-/archive/gmsh_4_15_2/gmsh-gmsh_4_15_2.tar.gz \
+      https://gitlab.onelab.info/gmsh/gmsh/-/archive/gmsh_4_15_2/gmsh-gmsh_4_15_2.tar.gz ; } \
  # provenance-okay
  && curl -fsSL -o mmg-5.8.0.tar.gz https://github.com/MmgTools/mmg/archive/refs/tags/v5.8.0.tar.gz \
  && printf '%s\n' \
