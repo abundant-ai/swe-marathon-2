@@ -5047,3 +5047,32 @@ without waiting.
   result is in. CPU check on the copy: restored and uninterrupted runs
   predict identically; the saved file is 102 MiB at this size on CPU
   settings (limit 256 MiB).
+
+### 2026-12-10 (hundred-and-forty-seventh entry)
+
+- The hidden-stream run of averaged-weight prediction finished at about
+  14:00 UTC (`…-v27p-89960d33-0`, `experiment/v25/v27p-89960d33/`): gate
+  1.0, every check passed, reward **0.4569**.
+
+  | Stream | Plasticity | Retention | Score | Reference score |
+  | --- | --- | --- | --- | --- |
+  | 1 | 0.722 | 0.294 | 0.461 | 0.466 |
+  | 2 | 0.721 | 0.301 | 0.466 | 0.469 |
+  | 3 | 0.739 | 0.267 | 0.444 | 0.452 |
+
+- Below the reference (0.4623) on every stream, so by the rule it is not
+  adopted. `solution/` is unchanged. Plasticity fell by 2.8 points and
+  retention rose by 0.4, the opposite of the practice reading.
+- Why the practice stream misled: its "current" figure is read once, at
+  the end of a task, where a batch can already hold the next task's
+  classes, and the last weights are hit by that step while the average is
+  not. The hidden streams read arriving classes at about twenty saves
+  spread over each task, where the last weights do better than the
+  average. The practice reading is still valid for settings that predict
+  from the last weights, as all earlier batches did; it is not valid for
+  comparing prediction rules.
+- Final state, as asked by the user ("give me the final version when the
+  batch finishes"): version 27 with the reference at 0.4623 (platform
+  version 29, which differs only in the base-image registry). Agent-share
+  criterion unmet: 0.77 on the final version against at most 0.75.
+  Results page updated with these two findings.
