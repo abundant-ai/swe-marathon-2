@@ -5,6 +5,7 @@
   "gui_datasets_menu",
   "gui_frame_zoom_center_enquire",
   "gui_graph_menu",
+  "gui_gif_movie",
   "gui_hardcopy_menu",
   "gui_help_menu",
   "gui_qdiv_qbia_qmsh",
@@ -46,7 +47,6 @@
    "shot-04-open.png",
    "shot-04.png",
    "shot-05-open.png",
-   "shot-05.png",
    "shot-final.png"
   ],
   "gui_commandline": [
@@ -360,6 +360,9 @@
    "shot-05.png",
    "shot-07-open.png",
    "shot-07.png",
+   "shot-final.png"
+  ],
+  "gui_gif_movie": [
    "shot-final.png"
   ]
  }

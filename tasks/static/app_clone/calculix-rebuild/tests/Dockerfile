@@ -94,7 +94,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl"
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
+        "pydantic-ai-slim==2.80.0" "anthropic==2.19.0" "pydantic==2.14.4" "httpx==0.29.0" \
+    && /opt/cua-venv/bin/pip freeze > /opt/cua-venv/requirements-freeze.txt
 COPY --from=gold /opt/calculix/bin/ /opt/gold/bin/
 COPY --from=gold /data/ /data/
 COPY --from=gold /pub/docs /app/docs

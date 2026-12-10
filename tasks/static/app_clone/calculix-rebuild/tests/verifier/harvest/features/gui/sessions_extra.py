@@ -104,7 +104,9 @@ def do(s, act, out, i):
         s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
     elif kind == "cmdw0":  # type a command with the pointer outside the drawing area
         s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, act[1]); s.xdo("key", "Return")
-        time.sleep(act[2] if len(act) > 2 else 1.5)
+        w = act[2] if len(act) > 2 else 1.5
+        if w > 0:
+            s.wait_quiescent(w, max_wait=max(3.0, w))
     elif kind == "hcpy":
         s.cmd(f"hcpy png {act[1]}", 2.5)
     elif kind == "hcpyw0":
@@ -123,12 +125,12 @@ def do(s, act, out, i):
     elif kind == "move":
         s.xdo("mousemove", act[1], act[2]); time.sleep(0.5)
     elif kind == "click":  # button, x, y
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1]); time.sleep(1.0)
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1]); s.wait_quiescent(1.0, max_wait=3.0)
     elif kind == "wheel":  # button 4/5, x, y, n
         s.xdo("mousemove", act[2], act[3]); time.sleep(0.3)
         for _ in range(act[4]):
             s.xdo("click", act[1]); time.sleep(0.15)
-        time.sleep(0.8)
+        s.wait_quiescent(0.8, max_wait=3.0)
     elif kind == "drag":
         s.drag(*act[1:])
     elif kind == "sleep":
@@ -153,7 +155,7 @@ def run(name, out: Path, cgx, display):
     s = Sess(cgx, display, work, out / "terminal.log", home)
     status = "ok"
     if not s.start(spec["args"]):
-        status = "no-window"
+        status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
             do(s, act, out, i)
@@ -162,7 +164,7 @@ def run(name, out: Path, cgx, display):
     shutil.rmtree(s.tools, ignore_errors=True)
     if status == "ok" and code is None:
         status = "killed"
-    G.safe_collect(work, before, out, skip={f for f in os.listdir(work) if f.startswith("hcpy_0")})
+    G.safe_collect(work, before, out)
     (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
     (out / "exit").write_text(f"{'none' if code is None else code}\n")
@@ -242,6 +244,12 @@ SESSIONS["gui_graph_menu"] = dict(BLK, actions=[
     menu("Animate", "Toggle Dataset Sequence"), cmd("ds 2 e 7"), cmd("prnt sq"), ("hcpy", "g1")])
 
 # Hardcopy menu: tga, ps, gif, png window dumps
+# Multi-frame GIF movie recording via `movi`: records 4 distinct frames into movie.gif and cleans up
+SESSIONS["gui_gif_movie"] = {
+    "inputs": ["src/block.frd", "src/movie_steps.fbd"], "args": ["block.frd"],
+    "actions": [cmd("read movie_steps.fbd", 3.0), ("sleep", 2.0)],
+}
+
 SESSIONS["gui_hardcopy_menu"] = dict(BLK, actions=[
     cmd("ds 2 e 7"), menu("Hardcopy", "Tga-Hardcopy"), ("sleep", 1), menu("Hardcopy", "Png-Hardcopy"), ("sleep", 2),
     menu("Hardcopy", "Gif-Hardcopy"), ("sleep", 2), menu("Hardcopy", "Ps-Hardcopy"), ("sleep", 3),

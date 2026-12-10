@@ -150,8 +150,8 @@ def progress_check() -> dict:
     snap = OUTPUT / "PROGRESS.delivered.md"
     with open(t, "rb") as f:
         data = f.read((1 << 20) + 1)
-    if len(data) > 1 << 20:
-        return {"ok": False, "detail": "PROGRESS.md is over 1 MiB"}
+    if len(data) >= 1 << 20:
+        return {"ok": False, "detail": "PROGRESS.md is 1 MiB or larger"}
     snap.write_bytes(data)
     if not snap.read_bytes().strip():
         return {"ok": False, "detail": "PROGRESS.md is empty"}

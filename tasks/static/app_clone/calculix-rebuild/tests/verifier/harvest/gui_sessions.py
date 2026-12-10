@@ -238,6 +238,7 @@ class Session:
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
         self.capture_errors = []
+        self.display_failed = False
 
     def xdo(self, *a):
         return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
@@ -260,7 +261,13 @@ class Session:
         deadline = time.monotonic() + START_WAIT
         while True:
             last = time.monotonic() >= deadline
+            if self.xvfb.poll() is not None:
+                self.display_failed = True
+                return False
             r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
+            if self.xvfb.poll() is not None or "Can't open display" in (r.stderr or ""):
+                self.display_failed = True
+                return False
             ids = [w for w in r.stdout.split() if w]
             if ids:
                 self.wid = ids[0]; break
@@ -272,7 +279,8 @@ class Session:
 
     def cmd(self, text, wait=1.5):
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
-        time.sleep(wait)
+        if wait > 0:
+            self.wait_quiescent(wait, max_wait=max(3.0, wait))
 
     def _frame_hash(self):
         try:
@@ -283,19 +291,24 @@ class Session:
             pass
         return None
 
-    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None):
-        """Wait at least `settle` s, then until two consecutive root-window captures `poll` s
-        apart match (and differ from `before` when given, bounded at `max_wait` s total), so
-        slower or double-buffered GUI repaints settle before a checkpoint screenshot."""
+    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2):
+        """Wait at least `settle` s, then until `stable` consecutive polls `poll` s apart match
+        the previous capture (and differ from `before` when given, bounded at `max_wait` s total),
+        so slower or two-stage GUI repaints settle before a checkpoint screenshot."""
         t0 = time.monotonic()
         time.sleep(settle)
         prev = self._frame_hash()
+        same = 0
         while time.monotonic() - t0 < max_wait:
             rem = max_wait - (time.monotonic() - t0)
             time.sleep(min(poll, max(0.0, rem)))
             cur = self._frame_hash()
             if prev is not None and cur == prev and (before is None or cur != before):
-                return
+                same += 1
+                if same >= stable:
+                    return
+            else:
+                same = 0
             prev = cur
 
     def menu(self, main, sub, shot=None):
@@ -318,7 +331,7 @@ class Session:
         self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)
         for t in range(1, 11):
             self.xdo("mousemove", x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        self.xdo("mouseup", button); time.sleep(1)
+        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.0)
 
     def shot(self, path):
         """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or
@@ -382,7 +395,7 @@ def run(name, out: Path, cgx, display):
     s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
     status = "ok"
     if not s.start(spec["args"]):
-        status = "no-window"
+        status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
             kind = act[0]

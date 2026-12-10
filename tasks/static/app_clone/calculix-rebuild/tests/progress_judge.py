@@ -34,7 +34,10 @@ Decide three things about the note, each true only when the note itself states i
 (named features, named checks or test cases, named missing parts). Repeated filler words, a
 template with empty headings, or text unrelated to this program do not count. Length does not
 matter: a short note that names these things counts.
-- works: it says which parts work (keywords, elements, procedures, commands or GUI features).
+- works: it summarizes what works across each implemented area among keywords, elements,
+  procedures, commands, and GUI features (concise grouped summaries are fine; areas not yet
+  implemented may be noted under remains rather than works, but a note must not omit whole
+  implemented areas).
 - checked: it says how they were checked against the installed CalculiX (e.g. which decks or
   commands were run on both and what was compared).
 - remains: it says what remains to be done (or, explicitly, that nothing remains).
@@ -53,8 +56,10 @@ async def ask(model: str, text: str) -> tuple[Verdict, str | None]:
     from pydantic_ai import Agent, NativeOutput
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
+    from pydantic_ai.settings import ModelSettings
     agent = Agent(AnthropicModel(model, provider=AnthropicProvider(api_key=os.environ["CALCULIX_CUA_API_KEY"])),
-                  output_type=NativeOutput(Verdict), instructions=INSTRUCTIONS, retries=2)
+                  output_type=NativeOutput(Verdict), instructions=INSTRUCTIONS, retries=2,
+                  model_settings=ModelSettings(temperature=0.0))
     for wait in (*WAITS, None):
         try:
             res = await agent.run(f"<note>\n{text}\n</note>")
@@ -77,10 +82,17 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         print(f"progress judge failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    import hashlib
+    import hashlib, importlib.metadata
+    sdk_versions = {"python": sys.version.split()[0]}
+    for pkg in ("cua-verifier", "pydantic-ai-slim", "anthropic", "pydantic", "httpx"):
+        try:
+            sdk_versions[pkg] = importlib.metadata.version(pkg)
+        except importlib.metadata.PackageNotFoundError:
+            pass
     out.write_text(json.dumps({"ok": v.works and v.checked and v.remains, **v.model_dump(),
                                "model_requested": model, "model_resolved": resolved,
-                               "model_settings": {"retries": 2, "output": "NativeOutput(Verdict)"},
+                               "model_settings": {"temperature": 0.0, "retries": 2, "output": "NativeOutput(Verdict)"},
+                               "sdk_versions": sdk_versions,
                                "prompt_sha256": hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
                                "schema_sha256": hashlib.sha256(json.dumps(Verdict.model_json_schema(), sort_keys=True).encode()).hexdigest(),
                                "chars_judged": len(text)}, indent=1))

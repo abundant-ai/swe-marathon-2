@@ -585,7 +585,7 @@ def frd_binary_to_text(data: bytes) -> bytes:
                 r = take(f)
                 out.append(vals(r[0], r[1:]))
             out.append(" -3")
-        elif head == "    3C" and flag(l) == 2:
+        elif head == "    3C" and flag(l) >= 2:
             for _ in range(count(l)):
                 nr, typ, grp, mat = take("<4i")
                 if typ not in _NPE:
@@ -611,7 +611,7 @@ def frd_binary_to_text(data: bytes) -> bytes:
                     raise FrdError(f"unexpected record '{r.strip()}' in a binary result header")
                 if ncomp is not None and len(exist) == ncomp:
                     break
-            k = sum(1 for e in exist if e != "1") if fl == 2 else ncomp
+            k = sum(1 for e in exist if e != "1")
             f = f"<i{k}f" if fl == 2 else f"<i{k}d"
             for _ in range(nodes):
                 r = take(f)

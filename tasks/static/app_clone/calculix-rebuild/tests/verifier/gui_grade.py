@@ -187,23 +187,35 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
             a, b = Path(f"{a}.png"), Path(f"{b}.png")
             if not b.exists():
                 return False, "PostScript does not render"
-        ra = _tool(["identify", "-format", "%w %h", f"{coder}:{a}"], d)
-        rb = _tool(["identify", "-format", "%w %h", f"{coder}:{b}"], d, host=False)   # the candidate's file
-        ia, ib = (ra.stdout if ra else ""), (rb.stdout if rb else "")
-        if not ia:
+        ra = _tool(["identify", "-format", "%w %h\n", f"{coder}:{a}"], d)
+        rb = _tool(["identify", "-format", "%w %h\n", f"{coder}:{b}"], d, host=False)   # the candidate's file
+        fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
+        fb = [l.strip() for l in (rb.stdout if rb else "").splitlines() if l.strip()]
+        if not fa:
             raise RuntimeError(f"gold image unreadable ({a.name})")
-        if not ib or ia != ib:
-            return False, f"image size {ib or '?'} != gold {ia}"
-        r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}", f"{coder}:{b}", "null:"], d)
-        try:
-            n = float(r.stderr.split()[0])
-        except (AttributeError, ValueError, IndexError):
+        if not fb:
             return False, "image unreadable"
+        if len(fa) != len(fb):
+            return False, f"{len(fb)} frames != gold {len(fa)}"
+        if fa != fb:
+            return False, f"image size {fb[0]} != gold {fa[0]}"
+        tol = IMG_TOL if max_frac is None else max_frac
+        worst_n, worst_frac, worst_idx = 0.0, 0.0, 0
+        for idx, dims in enumerate(fa):
+            sel = f"[{idx}]" if len(fa) > 1 else ""
+            r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"], d)
+            try:
+                n = float(r.stderr.split()[0])
+            except (AttributeError, ValueError, IndexError):
+                return False, f"frame {idx} unreadable" if len(fa) > 1 else "image unreadable"
+            w, h = map(int, dims.split())
+            frac = n / (w * h)
+            if (max_px is not None and n > worst_n) or (max_px is None and frac > worst_frac):
+                worst_n, worst_frac, worst_idx = n, frac, idx
         if max_px is not None:
-            return n <= max_px, f"{int(n)} px differ"
-        w, h = map(int, ia.split())
-        frac = n / (w * h)
-        return frac <= (IMG_TOL if max_frac is None else max_frac), f"{frac:.2%} of pixels differ"
+            return worst_n <= max_px, f"{int(worst_n)} px differ"
+        tag = f" (frame {worst_idx}/{len(fa)})" if len(fa) > 1 else ""
+        return worst_frac <= tol, f"{worst_frac:.2%} of pixels differ{tag}"
 
 
 def judge(name, g: Path, c: Path, checkpoints):
@@ -348,7 +360,9 @@ def grade(a):
     # if that happens again
     def infra(n):
         log = read(cand_dir / f"{n}.runner.log") or b""
+        st = (read(cand_dir / n / "r1" / "status") or b"").strip()
         return (b"did not start" in log or log.strip() == b"runner timed out"
+                or st == b"display-error"
                 or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
     for k, n in [it for it in items if infra(it[1])]:
         cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
