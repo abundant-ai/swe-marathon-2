@@ -5100,7 +5100,7 @@ without waiting.
 
 ### 2026-12-10 (hundred-and-forty-ninth entry)
 
-- diag20 finished at about 16:10 UTC (`experiment/v25/diag20-53c227b3/`).
+- diag20 finished at about 16:05 UTC (`experiment/v25/diag20-53c227b3/`).
   "Within" is the new reading of arriving classes across each task;
   "end" is the old one; the mean uses "within".
 
@@ -5124,7 +5124,7 @@ without waiting.
 - Every setting that moves weight towards earlier classes loses 0.011 to
   0.027. Hold 50 gains 0.003, under the 0.006 bar. None qualifies.
 - The opposite direction has not been tried under the corrected reading.
-  diag21 submitted at 16:15 UTC (`…-diag21`, eight runs): balance 0.2 and
+  diag21 submitted at 16:10 UTC (`…-diag21-11c07c58`, eight runs): balance 0.2 and
   0.1, real share 0.55, a constant 0.02 or 0.04 added to the newest two
   classes at prediction, hold 70, hold 50 on seed 1, and hold 50 with
   balance 0.2. Same rule as entry 148.
