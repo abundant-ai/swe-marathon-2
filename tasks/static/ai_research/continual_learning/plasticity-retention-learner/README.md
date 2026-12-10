@@ -4888,3 +4888,16 @@ without waiting.
 - These runs measure the final task; no task content changes while they
   run. Their end is expected near 02:00 UTC on 10 December, scoring
   about 2.5 hours after that.
+
+### 2026-12-10 (hundred-and-fortieth entry)
+
+- Trial 133 (deepseek, 12 hours, final version) finished: reward
+  **0.103**, every check passed, streams 0.110 / 0.093 / 0.105
+  (plasticity 0.161 on each, retention 0.054 to 0.076). 0.22 of the
+  reference. Files in `experiment/v25/t133/`.
+- Trial 132 (codex, 12 hours, final version) left the agent phase and is
+  being scored (seen 02:50 UTC).
+- The extra trials the platform adds per upload are not attempts at the
+  task: trial 131 is of kind `describe` and trial 134 of kind
+  `verifier_explain`. Their rewards do not enter any criterion.
+- The container restarted near 00:50 UTC; only a poll was lost.
