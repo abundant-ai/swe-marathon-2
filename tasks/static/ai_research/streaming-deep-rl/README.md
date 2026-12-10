@@ -5,7 +5,7 @@ streaming deep reinforcement learning learner: one transition at a time, one
 update per step, no replay buffer, no batches, no target network. The
 candidate-facing request is [instruction.md](instruction.md).
 
-**Status: version 12, frozen on 2026-12-09 after three development rounds (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (eleven gradings, three of them of the final package; 0.583 once on faster hardware). One Claude Code session scored about 0.46 on an earlier plan and two on the final package scored 0 and 0.025; eight Codex sessions scored 0 to 0.17, seven of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
+**Status: version 13 (version 12 frozen on 2026-12-09 after three development rounds, plus one verifier fix on 2026-12-10) (Oddish task `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`). The oracle scores raw 0.575 on a fixed 102-run plan (twelve gradings; on other grading machines it has scored 0.583 and 0.514). One Claude Code session scored about 0.46 on an earlier plan and two on the final package scored 0 and 0.025; eight Codex sessions scored 0 to 0.17, seven of them using the whole six hours. See [Freeze and final checks](#2026-12-09-freeze-and-final-checks).**
 There is one task and no scale levels. On 2026-12-06 the author decided to
 drop the S/M/L ladder and keep a single task at the final difficulty: the
 published streaming method is raw score 0, the pool has continuous and discrete
@@ -1892,7 +1892,7 @@ The earlier Claude Code score of about 0.46 did not repeat: on the final
 package the same agent scored 0 and 0.025, and stopped well before the limit
 both times.
 
-**Open: a false positive in the stored-experience check (found in trial
+**Fixed in version 13: a false positive in the stored-experience check (found in trial
 126).** The check flagged `last_obs` in one SpaceInvaders run (seed
 1546857078, late rewards, no dropouts) at step 200000 as "observations from
 more than 4 steps ago". The submission's `update` sets `last_obs` to the
@@ -1904,8 +1904,40 @@ final-state inspection reports it as old. That cause is read from the code
 (`tests/verifier/execution.py`, `tests/verifier/tripwires.py`) and has not
 been reproduced. It did not change this trial's score, but it can zero a
 rule-abiding submission that keeps the newest observation, on tasks whose
-frames repeat. The fix is to record `next_observation` as recent before the
-state is inspected, which needs a new task version.
+frames repeat.
+
+### 2026-12-10, version 13: stored-experience fix
+
+The verifier now counts the `next_observation` each update receives as
+recent (`ExperienceMemory.record_next`, fed by a wrapper around the learner
+in `tests/verifier/execution.py`). Nothing else changed: the instruction,
+the agent's environment and the oracle are those of version 12.
+
+- Unit tests (`checks/test_tripwires.py`): a learner holding a newest
+  observation that equals an old frame passes; a learner holding an old
+  observation is still reported.
+- Fixtures: 28 of 28 as expected on the fixed code
+  (`experiment/runs/fixtures_v13.txt`, local).
+- The wrapper does not touch the learner. The oracle run for 20,000 steps on
+  Freeway with and without it, under the change and late-reward conditions,
+  ended in bit-identical states.
+- Platform version 16, experiment `streaming-deep-rl-v12-final`: trial 136
+  (no submission) scored 0.0. Trial 139 (oracle) scored raw
+  0.5751392623592405 with every check passed, and all 96 scored runs equal
+  those of version 15 (trial 122).
+
+**The oracle's score depends on the grading machine.** Trial 137, the first
+oracle grading of version 16, scored raw 0.514 (standard error 0.042;
+continuous +0.282, discrete +0.747) with every check passed. None of its 96
+scored runs equals the usual ones, and 6 of 24 Freeway runs scored 0, where
+the usual grading has none. Trial 139 graded the same package and returned
+the usual value, so the cause is where the grading ran and not the fix. With
+trial 91 (0.583) that makes three values for the same learner on the same
+plan: 0.514, 0.575 and 0.583. The spread is about 1.5 standard errors. The
+plan fixes the seeds, but floating-point differences between machines send
+the runs down different paths, so a single grading is one draw. The Freeway
+collapses also show the oracle is less stable on that task than the eleven
+identical gradings suggested.
 
 Before the fix, the platform failed every new image build for this task from
 about 05:20 UTC (trials 103 to 111, a probe package, and trials 113 and 114
