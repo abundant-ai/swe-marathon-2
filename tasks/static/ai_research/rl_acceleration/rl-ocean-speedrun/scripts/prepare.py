@@ -26,14 +26,14 @@ TIME_LIMIT_FACTOR = 8  # tests/verifier/reward_rule.py
 
 # The private run plan. Each run draws a fresh [base] seed; eval_seed (+ the run index) seeds the
 # greedy evaluation. t_ref_s: PufferLib's (the oracle's) lower median time to target on the L40S,
-# measured through this verifier's harness (README, development log).
+# measured through this verifier's harness: the 4th fastest of 8 runs (README, 2026-12-10).
 REFERENCE = {
     'gate': {'env': 'pong', 'time_limit_s': 180, 'eval_seed': 515151},
     'envs': {
-        'enduro': {'runs': 2, 'eval_seed': 810000, 't_ref_s': None},
-        'whisker_racer': {'runs': 2, 'eval_seed': 820000, 't_ref_s': None},
-        'dino': {'runs': 2, 'eval_seed': 830000, 't_ref_s': None},
-        'go': {'runs': 2, 'eval_seed': 840000, 't_ref_s': None},
+        'enduro': {'runs': 2, 'eval_seed': 810000, 't_ref_s': 13.9},
+        'whisker_racer': {'runs': 2, 'eval_seed': 820000, 't_ref_s': 15.0},
+        'dino': {'runs': 2, 'eval_seed': 830000, 't_ref_s': 37.5},
+        'go': {'runs': 2, 'eval_seed': 840000, 't_ref_s': 73.6},
     },
 }
 CALIBRATION_RUNS = 8  # oracle runs per environment that set t_ref; never scored

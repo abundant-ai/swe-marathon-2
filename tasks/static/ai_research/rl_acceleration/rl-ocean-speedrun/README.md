@@ -200,3 +200,24 @@ seven runs passed their audit (largest update ratio 1.24).
   episode is its first snake death: 4 to 6 episodes per evaluation, perf near 0.01 throughout.
 - pong-101 again stops finishing games at 8.6 s. Only the gate plays pong, and it stops at the first
   valid policy. breakout reaches 0.3 at 9.1 s, cartpole 0.95 at 7.5 s.
+
+### 2026-12-10, reference times (calibration)
+
+The oracle through the real verifier (`prepare.py --calibration 240 --hours 1`): 8 runs per private
+environment, each capped at 240 s, then scored, evaluated and audited as a submission would be. It
+is also the first end-to-end run of this verifier: the gate passed on its first valid pong policy,
+and all 32 runs passed their audits (up to 24 records checked per run, largest update ratio 2.0).
+
+| env | times to target (s), sorted | t_ref_s (4th) |
+| --- | --- | --- |
+| enduro | 13.1, 13.5, 13.6, 13.9, 14.3, 14.4, 15.0, 15.1 | 13.9 |
+| whisker_racer | 9.5, 10.2, 12.4, 15.0, 16.9, 17.5, 17.8, 17.8 | 15.0 |
+| dino | 25.5, 33.1, 35.0, 37.5, 42.9, 52.6, 63.3, 74.7 | 37.5 |
+| go | 68.9, 69.2, 72.5, 73.6, 75.2, 78.1, 82.1, 89.8 | 73.6 |
+
+About 8 s of each time is start-up before the first policy. whisker_racer and dino spread widely
+from seed to seed, so their two scored runs each carry noise of about ±0.15 in q; enduro and go are
+tight. With these values the time limits are 111, 120, 300 and 589 s. A submission that uses every
+time limit and the whole evaluation budget costs about 2 h of the verifier's 4 h (8 runs of limit +
+600 s), before audits, which were not timed separately; the calibration averaged about 6 minutes
+per run in total, the 240 s go runs included.
