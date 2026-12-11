@@ -269,8 +269,8 @@ class Electrons:
         if ci is not None:
             uhf = False
         elif not uhf and (odd or (msdel not in (None, 0))):
-            # MOPAC would use RHF + half-electron/C.I. for a triplet without UHF; not ported,
-            # an unrestricted determinant is used instead (documented in NOTES.md)
+            # MOPAC would use RHF + half-electron/C.I. for an open shell without UHF; not ported, an unrestricted
+            # determinant is used instead (the open-shell jobs of the brief carry UHF or a C.I. keyword)
             uhf = True
         self.uhf = uhf
         if msdel is None:

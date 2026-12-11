@@ -904,7 +904,9 @@ class BigCalc:
             P, Po, F, E, err = run(P, None, tol, maxit, "B")
             self.P, self.heat = Po, E
             return E
-        # (alternative: frozen-correction scheme, see NOTES.md)
+        # Alternative, only with PM7_DELTA=1 (run.py never sets it): a frozen-correction scheme. Each round builds the
+        # density of the same Fock matrix with the small and the large buffer, keeps their difference as a fixed
+        # correction, and runs the cheap small-buffer SCF with it; it stops when the large-buffer density moves less than tol.
         delta = None
         for k in range(max_big):
             F = self.fock(P)

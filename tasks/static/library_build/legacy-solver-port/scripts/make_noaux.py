@@ -51,6 +51,9 @@ SOURCES = [
     (4, "zmat_bromomethane"),
     (3, "crambin_1ejg", {"extra": "MOZYME", "heat_tol": 0.5}),
     (9, "bR1ap9_a54_98_c3", {"heat_tol": 0.25}),
+    # added for version 34 (v33 audit: the only periodic job without AUX was a layer): a polymer and a crystal
+    (10, "pbc_hf_chain"),
+    (10, "pbc_ammonia_crystal"),
 ]
 ONLY = set(sys.argv[2:])
 SKIP = re.compile(

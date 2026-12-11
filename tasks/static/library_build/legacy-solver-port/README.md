@@ -3,7 +3,17 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-10 (latest): version 33 (v30 audit fix)
+## Update 2026-12-10 (latest): version 34 (v33 audit fixes)
+
+* F2 (should fix): the only periodic job without AUX was a layer. `make_noaux.py` adds a polymer and a crystal
+  (pbc_hf_chain_noaux, pbc_ammonia_crystal_noaux): the original's run without AUX matches its run with AUX line for line, the
+  reference is that of the source case, and the reference solver passes both.
+* F3 (should fix): two comments of the reference solver pointed to NOTES.md sections that do not exist (the PM7_DELTA branch of
+  `pm7/scale.py`, the open-shell fallback of `pm7/system.py`); the comments now explain the branches themselves.
+
+Hidden cases: 63, 51, 9, 116, 57, 58, 80, 57, 10 and 63 (564).
+
+## Update 2026-12-10: version 33 (v30 audit fix)
 
 The v30 audit (codex QA) had one should-fix finding: no area-7 job combined a d element with S or Br, and P occurred only in one
 optimization. `make_step7.py` now has 22 mixed candidates (list SPBRP): S and Br in single points and optimizations, P in single
