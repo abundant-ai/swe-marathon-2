@@ -108,9 +108,10 @@ Your programs will run where CalculiX is not installed, with one thread (`OMP_NU
 a user that cannot write to `/app/rebuild`, with `HOME` set to a new directory and, for the GUI,
 `DISPLAY` set to an X server. Everything they need at run time must be in `/app/rebuild`. They
 should run about as fast as the installed programs; each run is stopped after 120 seconds, and no
-file a run writes may exceed 256 MiB (nor all files one start of a program writes, together,
-1 GiB). When `cgx` is driven as a GUI, its window should appear within 20 seconds of starting and
-it should exit within 10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
+file a run writes may exceed 256 MiB (nor all retained files one start of a program writes in its working
+area, together, 1 GiB). When `cgx` is driven as a GUI, its window should appear within 20 seconds of starting, menus
+and redraws after an interactive action should settle within 3 seconds, and it should exit within
+10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
 `compile.sh` has run. You choose the languages, structure and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which keywords,

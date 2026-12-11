@@ -69,3 +69,4 @@
 {"id": "f_th_x_em_deltmx", "family": "thermal", "inputs": ["x_em_deltmx.inp"], "steps": [{"job": "x_em_deltmx"}]}
 {"id": "f_th_x_em_noheat", "family": "thermal", "inputs": ["x_em_noheat.inp"], "steps": [{"job": "x_em_noheat"}]}
 {"id": "f_th_th_cavity_vfwriteonly_read", "family": "thermal", "inputs": ["th_cavity_vfwriteonly.inp", "th_cavity_vfread.inp"], "steps": [{"job": "th_cavity_vfwriteonly"}, {"copy": ["only.vwf", "prev.vwf"]}, {"job": "th_cavity_vfread"}]}
+{"id": "f_th_th_cavity_closed_read", "family": "thermal", "inputs": ["th_cavity_closed.inp", "th_cavity_closed_read.inp"], "steps": [{"job": "th_cavity_closed"}, {"copy": ["plates.vwf", "prev.vwf"]}, {"job": "th_cavity_closed_read"}]}

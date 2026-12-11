@@ -266,8 +266,8 @@ fi
 # Before the first session and between sessions: stop both programs, fresh folders (cua_reset.py).
 # The explorer's shell runs as the observer (--bash-user), from an environment built from scratch;
 # the model API key stays in this process. A criterion the explorer did not measure gets a new
-# session, up to twice; still unmeasured, it is left out of the score, and more than 15 % of the
-# rubric weight unmeasured is a grader failure. Of the explorer's commands the judge reads the
+# session, up to twice; if any criterion is still unmeasured after two reruns, cua-verify exits
+# with an infrastructure error rather than publishing a score with excluded criteria. Of the explorer's commands the judge reads the
 # output of /cua/bin/inspect alone, run on its own: the files the programs wrote are shown that way.
 [ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
 ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
@@ -278,7 +278,7 @@ ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verif
   --enable-bash --bash-user cuaobs \
   --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' --judge-bash-output-chars 4000 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
-  --evidence-reruns 2 --unmeasured exclude --max-unmeasured-weight 0.15 \
+  --evidence-reruns 2 --unmeasured exclude --max-unmeasured-weight 0 \
   --max-judge-shots 48 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 5400 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \

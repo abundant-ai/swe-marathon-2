@@ -41,7 +41,7 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 32768
 storage_mb = 102400
@@ -59,7 +59,7 @@ user = "root"
 [verifier.environment]
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536
 storage_mb = 204800

@@ -26,7 +26,7 @@ TOL is upstream's 0.1 %; FLOOR is 1e-4.
 
     compare.py <gold_file> <cand_file> [--kind frd|text|ccx-stdout]   (prints ok / the first difference)
 """
-import argparse, re, sys
+import argparse, math, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -200,10 +200,13 @@ def _modal_table(g, c, s, e, kind, clusters):
     rg, rc = _rows(g, s, e), _rows(c, s, e)
     if [(m, len(v)) for _, m, v in rg] != [(m, len(v)) for _, m, v in rc]:
         return False, f"line {s + 1}: table rows differ"
-    if kind == "complex":   # rows: mode, frequency, then (real, imaginary) pairs -> moduli
+    if kind == "complex":   # rows: mode, freq (nherm=1, 3 cols) or freq_re+freq_im (nherm=0, 4 cols), then (re, im) pairs -> moduli
         def mod(v):
-            pairs = [(v[k] ** 2 + v[k + 1] ** 2) ** 0.5 for k in range(1, len(v) - 1, 2)]
-            return [v[0], *pairs, *(v[len(v) - 1:] if len(v) % 2 == 0 else [])]
+            if len(v) < 3:
+                return list(v)
+            lead = 2 if len(v) >= 4 and len(v) % 2 == 0 else 1
+            pairs = [(v[k] ** 2 + v[k + 1] ** 2) ** 0.5 for k in range(lead, len(v) - 1, 2)]
+            return [*v[:lead], *pairs]
         rg = [(i, m, mod(v)) for i, m, v in rg]
         rc = [(i, m, mod(v)) for i, m, v in rc]
     ncol = len(rg[0][2]) if rg else 0
@@ -220,12 +223,23 @@ def _modal_table(g, c, s, e, kind, clusters):
                 flip = kind == "partf" and all(_close(a, -b, scale[k]) for k, (a, b) in enumerate(zip(vg, vc)))
                 if not (same or flip):
                     return False, f"line {i + 1}: modal table row differs"
-        else:
-            p = 2 if kind == "partf" else 1
+        elif kind == "effm":
             for k in range(ncol):
-                sg = sum(abs(vg[k]) ** p for _, vg, _ in items)
-                sc = sum(abs(vc[k]) ** p for _, _, vc in items)
-                if not _close(sg, sc, scale[k] ** p * len(items)):
+                for i, vg, vc in items:
+                    if vg[k] != vg[k]:
+                        if vc[k] == vc[k]:
+                            return False, f"line {i + 1}: modal table row differs"
+                    elif not math.isfinite(vc[k]) or (vg[k] >= -ZERO and vc[k] < -ZERO):
+                        return False, f"line {i + 1}: negative or non-finite effective modal mass in column {k + 1}"
+                sg = sum(vg[k] for _, vg, _ in items)
+                sc = sum(vc[k] for _, _, vc in items)
+                if not _close(sg, sc, scale[k] * len(items)):
+                    return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
+        else:
+            for k in range(ncol):
+                sg = sum(vg[k] ** 2 for _, vg, _ in items)
+                sc = sum(vc[k] ** 2 for _, _, vc in items)
+                if not _close(sg, sc, scale[k] ** 2 * len(items)):
                     return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
     return True, "ok"
 
@@ -349,27 +363,27 @@ def _subspace_ok(G, C, scale):
             if max((abs(x) for x in r), default=0.0) > TOL * max(scale, 1e-30):
                 return False
         return True
-    if not (inside(C, basis(G)) and inside(G, basis(C))):
+    U = basis(G)
+    if not (inside(C, U) and inside(G, basis(C))):
         return False
-    # Same span is not enough: the vectors' sizes must match too. A rotation within the degenerate
-    # subspace (the only freedom a correct solver has) keeps the singular values of the set of vectors,
-    # so compare those through the traces of the powers of the Gram matrix V V^T (k x k).
-    def gram(V):
-        return [[sum(x * y for x, y in zip(u, v)) for v in V] for u in V]
-
-    def power_traces(A):
-        k, P, out = len(A), A, []
-        for _ in range(k):
-            out.append(sum(P[i][i] for i in range(k)))
-            P = [[sum(P[i][m] * A[m][j] for m in range(k)) for j in range(k)] for i in range(k)]
-        return out
-    for p, (tg, tc) in enumerate(zip(power_traces(gram(G)), power_traces(gram(C))), start=1):
-        if tg <= 0 or tc <= 0:
-            if max(abs(tg), abs(tc)) > (TOL * max(scale, 1e-30)) ** (2 * p):
+    # Same span is not enough: an orthogonal rotation within the degenerate cluster (C = Q G, Q^T Q = I)
+    # preserves physical-coordinate covariance G^T G == C^T C. Expressed in the orthonormal basis U of
+    # span(G) (r x N, r <= k), G = A U and C = B U so G^T G == C^T C iff the r x r matrices A^T A and
+    # B^T B match entrywise (strictly stronger than singular-value traces alone).
+    if not U:
+        return True
+    A = [[sum(g * u for g, u in zip(v, q)) for q in U] for v in G]
+    B = [[sum(c * u for c, u in zip(v, q)) for q in U] for v in C]
+    r = len(U)
+    Mg = [[sum(A[m][i] * A[m][j] for m in range(len(A))) for j in range(r)] for i in range(r)]
+    Mc = [[sum(B[m][i] * B[m][j] for m in range(len(B))) for j in range(r)] for i in range(r)]
+    top = max((abs(Mg[i][j]) for i in range(r) for j in range(r)), default=0.0)
+    n = len(G[0]) if G else 1
+    lim = max(20 * TOL * top, n * (TOL * max(scale, 1e-30)) ** 2)
+    for i in range(r):
+        for j in range(r):
+            if abs(Mc[i][j] - Mg[i][j]) > lim:
                 return False
-            continue
-        if abs((tc / tg) ** (1 / (2 * p)) - 1) > 10 * TOL:
-            return False
     return True
 
 
@@ -574,7 +588,7 @@ def frd_binary_to_text(data: bytes) -> bytes:
                 r = take(f)
                 out.append(vals(r[0], r[1:]))
             out.append(" -3")
-        elif head == "    3C" and flag(l) == 2:
+        elif head == "    3C" and flag(l) >= 2:
             for _ in range(count(l)):
                 nr, typ, grp, mat = take("<4i")
                 if typ not in _NPE:
@@ -600,7 +614,7 @@ def frd_binary_to_text(data: bytes) -> bytes:
                     raise FrdError(f"unexpected record '{r.strip()}' in a binary result header")
                 if ncomp is not None and len(exist) == ncomp:
                     break
-            k = sum(1 for e in exist if e != "1") if fl == 2 else ncomp
+            k = sum(1 for e in exist if e != "1")
             f = f"<i{k}f" if fl == 2 else f"<i{k}d"
             for _ in range(nodes):
                 r = take(f)

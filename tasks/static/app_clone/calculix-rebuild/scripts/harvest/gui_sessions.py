@@ -20,7 +20,7 @@ Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
 y = 31 + 13 (k + j) (measured on the reference cgx).
 """
-import argparse, json, os, re, shutil, subprocess, tempfile, time
+import argparse, hashlib, json, os, re, secrets, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 
 EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
@@ -214,29 +214,70 @@ def sh(*a, **k):
     return subprocess.run(list(a), capture_output=True, text=True, **k)
 
 
+def _write_xauth(path: Path, display: str, cookie: bytes):
+    """Write a binary Xauthority file (MIT-MAGIC-COOKIE-1) for one Xvfb display."""
+    def rec(family: int, addr: bytes, disp: bytes, name: bytes, data: bytes) -> bytes:
+        out = bytearray(struct.pack("!H", family))
+        for field in (addr, disp, name, data):
+            out += struct.pack("!H", len(field)) + field
+        return bytes(out)
+    disp = display.lstrip(":").encode()
+    name = b"MIT-MAGIC-COOKIE-1"
+    raw = rec(65535, b"", disp, name, cookie) + rec(256, socket.gethostname().encode(), disp, name, cookie)
+    path.write_bytes(raw)
+
+
 class Session:
     def __init__(self, cgx, display, work, log, home=None):
         # The tools run here as root (xdotool, ImageMagick's import) read their settings from HOME and
         # the working folder: a new root-only folder, never the session's work folder, which the
         # candidate's cgx can write.
         self.tools = tempfile.mkdtemp(prefix="gui-tools-")
-        self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, HOME=self.tools)
+        # Per-session Xauthority cookie readable only by root and this slot's RUN_AS uid, so concurrent
+        # candidate GUI sessions on sibling displays cannot connect to each other's Xvfb server.
+        self.auth_dir = tempfile.mkdtemp(prefix="gui-auth-")
+        self.xauth = Path(self.auth_dir) / "Xauthority"
+        _write_xauth(self.xauth, display, secrets.token_bytes(16))
+        if RUN_AS and os.geteuid() == 0:
+            uid = int(RUN_AS)
+            os.chown(self.auth_dir, 0, uid); os.chmod(self.auth_dir, 0o710)
+            os.chown(self.xauth, 0, uid); os.chmod(self.xauth, 0o440)
+        else:
+            os.chmod(self.auth_dir, 0o700); os.chmod(self.xauth, 0o600)
+        self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, XAUTHORITY=str(self.xauth), HOME=self.tools)
         self.display, self.work = display, work
         self.home = home or work   # cgx's HOME (new_home)
-        self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24"],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # wait for the display's socket (a busy machine can take longer than a fixed pause)
+        self.xvfb = subprocess.Popen(
+            ["Xvfb", display, "-screen", "0", "1600x900x24", "-nolisten", "tcp",
+             "-auth", str(self.xauth), "-fbdir", self.tools],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.fb = Path(self.tools) / "Xvfb_screen0"
+        # wait for the display's socket AND verify Xvfb actually accepts authenticated X11 clients
+        # before launching cgx (under 4-way load, the socket can appear before Xvfb enters accept)
         sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
-        for _ in range(150):
-            if sock.is_socket() or self.xvfb.poll() is not None:
+        deadline = time.monotonic() + 15.0
+        ready = False
+        while time.monotonic() < deadline:
+            if self.xvfb.poll() is not None:
+                break
+            if sock.is_socket() and self.xdo("getdisplaygeometry").returncode == 0:
+                ready = True
                 break
             time.sleep(0.1)
-        if not sock.is_socket():
+        if not ready:
+            if self.xvfb.poll() is None:
+                self.xvfb.terminate()
+                try:
+                    self.xvfb.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.xvfb.kill()
             raise RuntimeError(f"Xvfb {display} did not start")
-        time.sleep(0.3)
+        time.sleep(0.2)
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
         self.capture_errors = []
+        self.display_failed = False
 
     def xdo(self, *a):
         return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
@@ -248,7 +289,7 @@ class Session:
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
             prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.home} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
+                    f"HOME={self.home} DISPLAY={self.display} XAUTHORITY={self.xauth} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is a folder of its own (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
         env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),
@@ -259,10 +300,26 @@ class Session:
         deadline = time.monotonic() + START_WAIT
         while True:
             last = time.monotonic() >= deadline
+            if self.xvfb.poll() is not None:
+                self.display_failed = True
+                return False
             r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
+            if self.xvfb.poll() is not None or "Can't open display" in (r.stderr or ""):
+                self.display_failed = True
+                return False
             ids = [w for w in r.stdout.split() if w]
             if ids:
                 self.wid = ids[0]; break
+            if self.term.poll() is not None:
+                try:
+                    tlog = Path(self.log).read_text(errors="replace").lower()
+                except OSError:
+                    tlog = ""
+                if any(m in tlog for m in ("could not open display", "failed to open display",
+                                           "can't open display", "cannot open display",
+                                           "authorization required", "no protocol specified")):
+                    self.display_failed = True
+                return False
             if last:
                 return False
             time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
@@ -271,25 +328,60 @@ class Session:
 
     def cmd(self, text, wait=1.5):
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
-        time.sleep(wait)
+        if wait > 0:
+            self.wait_quiescent(wait, max_wait=max(3.0, wait))
+
+    def _frame_hash(self):
+        try:
+            data = self.fb.read_bytes()
+            if data:
+                return hashlib.sha256(data).digest()
+        except OSError:
+            pass
+        return None
+
+    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2):
+        """Wait at least `settle` s, then until `stable` consecutive polls `poll` s apart match
+        the previous capture (and differ from `before` when given, bounded at `max_wait` s total),
+        so slower or two-stage GUI repaints settle before a checkpoint screenshot."""
+        t0 = time.monotonic()
+        time.sleep(settle)
+        prev = self._frame_hash()
+        same = 0
+        while time.monotonic() - t0 < max_wait:
+            rem = max_wait - (time.monotonic() - t0)
+            time.sleep(min(poll, max(0.0, rem)))
+            cur = self._frame_hash()
+            if prev is not None and cur == prev and (before is None or cur != before):
+                same += 1
+                if same >= stable:
+                    return
+            else:
+                same = 0
+            prev = cur
 
     def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
-        self.xdo("mousemove", 60, 29 + 13 * k); time.sleep(0.5)
+        b = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
+        b = self._frame_hash()
+        self.xdo("mousemove", 60, 29 + 13 * k); self.wait_quiescent(0.5, before=b)
         if sub is not None:
             j = VIEWING.index(sub) if isinstance(sub, str) else sub
-            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); time.sleep(0.5)
+            b = self._frame_hash()
+            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); self.wait_quiescent(0.5, before=b)
         if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
             self.shot(shot)
-        self.xdo("mouseup", 1); time.sleep(1.2)
+        b = self._frame_hash()
+        self.xdo("mouseup", 1); self.wait_quiescent(1.2, before=b)
 
     def drag(self, button, x1, y1, x2, y2):
+        b = self._frame_hash()
         self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)
         for t in range(1, 11):
             self.xdo("mousemove", x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        self.xdo("mouseup", button); time.sleep(1)
+        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.0, before=b)
 
     def shot(self, path):
         """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or
@@ -312,14 +404,20 @@ class Session:
         code = None
         if self.term:
             self.cmd("quit", 0)
-            deadline = time.monotonic() + QUIT_WAIT
+            t0 = time.monotonic()
+            deadline = t0 + QUIT_WAIT
+            retried = False
             while True:
-                last = time.monotonic() >= deadline
+                now = time.monotonic()
+                last = now >= deadline
                 if self.term.poll() is not None:
                     code = self.term.returncode; break
+                if not retried and now - t0 >= QUIT_WAIT / 2:
+                    self.cmd("quit", 0)
+                    retried = True
                 if last:
                     break
-                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+                time.sleep(min(0.25, max(0.0, deadline - now)))
         for p in (self.term, self.xvfb):
             if p and p.poll() is None:
                 p.terminate()
@@ -353,7 +451,7 @@ def run(name, out: Path, cgx, display):
     s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
     status = "ok"
     if not s.start(spec["args"]):
-        status = "no-window"
+        status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
             kind = act[0]
@@ -364,13 +462,14 @@ def run(name, out: Path, cgx, display):
             elif kind == "drag":
                 s.drag(*act[1:])
             elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
-                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); time.sleep(0.8)
+                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
             elif kind == "hcpy":
                 s.cmd(f"hcpy png {act[1]}", 2)
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         s.shot(out / "shot-final.png")
     code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
+    shutil.rmtree(s.auth_dir, ignore_errors=True)
     if status == "ok" and code is None:
         status = "killed"
     safe_collect(work, before, out)

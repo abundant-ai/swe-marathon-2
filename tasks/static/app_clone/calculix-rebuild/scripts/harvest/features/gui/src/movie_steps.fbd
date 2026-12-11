@@ -1,0 +1,8 @@
+ds 1 e 4
+movi delay 0.2
+movi loops 1
+movi frames 4
+rot x 30
+rot y 30
+rot z 30
+rot x 30
