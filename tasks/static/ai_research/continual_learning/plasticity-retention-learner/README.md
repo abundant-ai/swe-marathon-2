@@ -5219,3 +5219,24 @@ without waiting.
 - Search for a stronger reference stops here. Final state: version 27,
   reference 0.462, best 12-hour agent 0.3545, share 0.77 against the
   0.75 target; that criterion stays unmet and is recorded as such.
+
+### 2026-12-11 (hundred-and-fifty-third entry)
+
+- At the author's request the brief was cut to the essentials, in the
+  layout of the `streaming-deep-rl` brief on `qingyuan/streaming-rl`:
+  goal, context, frozen contract with eight numbered rules,
+  deliverables. 2,403 words became 1,071.
+- Kept: every rule that a check enforces (prediction, checkpoint and
+  resume, no examples, no class statistics, shared weights, whole
+  network learning, nothing known in advance, time allowance), the two
+  time phrases that `scripts/package.py` rewrites, and the four
+  deliverables.
+- Removed: the essay on the two failures, the "How to use the time"
+  section (one closing note remains), and details the supplied
+  `README.md` already gives (batch and checkpoint formats, starter
+  network, measurement description). Also dropped as not needed: that a
+  `predict` call holds up to 256 images under `torch.no_grad()`.
+- The rules, the measurement and `solution/` are unchanged, so the
+  reference score stands. The shorter brief has not been run with an
+  agent; the agent-share figure (0.77) was measured with the long one.
+- `scripts/prepare.py` and `checks/test_package.py` pass.
