@@ -9,8 +9,9 @@ case's working folder with `gmsh` and python3's `gmsh` module from the program u
 TREE copied into the working folder first). Each run gets the same working folder path
 (/work/<id>), a new empty HOME and TMPDIR and one thread.
 
-Phases: gold A (root, `setarch -R`), gold B (root, address randomization on, so outputs that
-depend on memory layout show up as unstable), then the submission (UID, `setarch -R`). Gold B and
+Phases: gold A (root, `setarch -R` where the sandbox allows `personality(2)`), gold B (root,
+address randomization on, so outputs that depend on memory layout show up as unstable), then the
+submission (UID, `setarch -R` when enabled). Gold B and
 the submission skip cases gold A already rules out (listed, crashing or timing out). A phase's outputs are kept under OUT,
 which only root can enter; working folders are removed after each case. Grading (per case):
   - not graded: cases the harvest found unreproducible or crashing (FILE), cases where the gold
@@ -56,6 +57,7 @@ FAMILY_ALIAS = {}              # family name in CASES -> reported family
 CAND_FSIZE = 4 * 2**30         # largest file the submission may write
 NETNS = ["unshare", "--user", "--map-current-user", "--net", "--"]   # as harness.NETNS
 NETNS_ON = False                # set by --netns
+SETARCH_ON = True               # probed in main(): disabled when the sandbox refuses setarch -R
 CAND_CASE_BYTES = 6 * 2**30    # outputs kept per submission case
 DISPLAYS = 110
 
@@ -155,6 +157,29 @@ def stage_api(tag: str, prog: Path, stock_py: Path) -> Path:
     return d
 
 
+def case_cmd(script: str, uid: int | None, aslr: bool, netns: bool | None = None,
+             setarch: bool | None = None) -> list[str]:
+    cmd = ["/bin/bash", "-c", script]
+    if not aslr and (SETARCH_ON if setarch is None else setarch):
+        cmd = ["/usr/bin/setarch", platform.machine(), "-R", *cmd]
+    if uid is not None and (NETNS_ON if netns is None else netns):   # no network: a namespace of its own (harness.NETNS)
+        cmd = [*NETNS, *cmd]
+    if uid is not None:   # file size and core limits (prlimit: no preexec_fn in a threaded grader)
+        cmd = ["/usr/bin/prlimit", f"--fsize={CAND_FSIZE}", "--core=0", "--", *cmd]
+    return cmd
+
+
+def setarch_works(uid: int | None = None, netns: bool = False) -> bool:
+    """Whether `setarch -R` succeeds under the phase's wrappers (some sandboxes block personality(2))."""
+    cmd = case_cmd("true", uid, aslr=False, netns=netns, setarch=True)
+    kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=15, **kw)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeout: float,
              displays: queue.Queue, aslr: bool = False, pydir: Path | None = None) -> None:
     i = cid(c)
@@ -178,13 +203,7 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
     disp = displays.get() if kind == "gui" else None
     if disp is not None:
         env["DISPLAY"] = f":{disp}"
-    cmd = ["/bin/bash", "-c", (c / "cmd").read_text()]
-    if not aslr:
-        cmd = ["/usr/bin/setarch", platform.machine(), "-R", *cmd]
-    if uid is not None and NETNS_ON:   # no network: a namespace of its own (harness.NETNS)
-        cmd = [*NETNS, *cmd]
-    if uid is not None:   # file size and core limits (prlimit: no preexec_fn in a threaded grader)
-        cmd = ["/usr/bin/prlimit", f"--fsize={CAND_FSIZE}", "--core=0", "--", *cmd]
+    cmd = case_cmd((c / "cmd").read_text(), uid, aslr)
     since = time.time() - 1
     t0 = time.time()
     try:
@@ -343,8 +362,11 @@ def main() -> int:
     ap.add_argument("--netns", action="store_true", help="run the submission's cases in a network namespace")
     ap.add_argument("--families", nargs="*", help="authoring: grade only these families")
     a = ap.parse_args()
-    global NETNS_ON
+    global NETNS_ON, SETARCH_ON
     NETNS_ON = a.netns
+    SETARCH_ON = setarch_works(None, False) and setarch_works(a.uid, NETNS_ON)
+    if not SETARCH_ON:
+        print("setarch -R unavailable in this sandbox; running gold A and submission with ASLR", flush=True)
     a.out.mkdir(parents=True, exist_ok=True); os.chmod(a.out, 0o700)
     excluded = json.loads(a.excluded.read_text())
     excluded["cases"] = set(excluded["cases"])
@@ -386,7 +408,7 @@ def main() -> int:
             raise GradingError(f"family {name} has no gradable case")
         f["share"] = f.pop("sum") / f["graded"]
     summary = {"families": fams, "score": sum(f["share"] for f in fams.values()) / len(fams),
-               "components": n_comp, "unstable_components": n_unst}
+               "components": n_comp, "unstable_components": n_unst, "setarch_no_aslr": SETARCH_ON}
     write_diffs(results, a.out, a.out / "diffs.txt")
     with open(a.out / "results.jsonl", "w") as fo:
         for r in results:

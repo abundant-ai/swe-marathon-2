@@ -7,15 +7,17 @@ png/jpeg, Mmg 5.8, Eigen, BLAS/LAPACK). Everything in Gmsh's own source tree, in
 bundled `contrib/` code (Netgen, METIS, HXT, Bamg, Blossom, ALGLIB, Voro++, ANN, ...), has to be
 rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
-Status (2026-12-10): v32 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
-folder, with Oddish verdict **accept** (`is_good: true`): the CUA stage on the repository's shared
-runtime (`cua-v0.1.1`), path-mask and QA fixes from v24–v31, staged Gmsh source archive support,
-96 DPI / Xft parity on `Xephyr :2`, CUA keyboard-focus guidance, and a 23 h attempt timeout budget.
-Oracle: reward **1.0** (trial 188: deterministic 1.0000 across all 17 families, CUA 24 of 24 PASS,
-0 differing pixels on `export_files` PNG). Do-nothing: 0 (trial 190). Audit (trial 189): 0 must-fix,
-8 low-tier findings (all 8 disputed with reasons). Opus 5.5 (claude-code, 10.5 h, trial 158, regraded on v32 `archil`): raw **0.266** (deterministic
-0.252, CUA 0.324: 4 PASS, 8 PARTIAL, 12 FAIL), reward 0; earlier 6.5 h run on v23 (trial 130):
-raw 0.177, reward 0. Details are in the dev log below.
+Status (2026-12-11): v33 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`) is this
+folder, with Oddish verdict **accept** (`is_good: true`): adds a `setarch -R` sandbox probe in
+`tests/verifier/grade.py` (falling back to ASLR when `personality(2)` is disallowed, fixing Modal
+sandboxes) on top of v32's shared CUA runtime (`cua-v0.1.1`), path-mask and QA fixes, staged Gmsh
+source archive, 96 DPI / Xft parity on `Xephyr :2`, CUA focus guidance, and 23 h attempt budget.
+Oracle: reward **0.999** on v33 (trial 203: deterministic 0.9998, 5,788/5,789 cases, CUA 24/24 PASS)
+and **1.0** on v32 (trial 188: deterministic 1.0000, CUA 24/24 PASS). Do-nothing: 0 (trial 205).
+Audit (trial 204): 0 must-fix, 10 low-tier findings (all 10 disputed with reasons). Opus 5.5
+(claude-code, 10.5 h, trial 158, regraded on v32 `archil`): raw **0.266** (deterministic 0.252,
+CUA 0.324: 4 PASS, 8 PARTIAL, 12 FAIL), reward 0; earlier 6.5 h run on v23 (trial 130): raw 0.177,
+reward 0. Details are in the dev log below.
 
 Earlier status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
@@ -32,7 +34,7 @@ run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (c
 | `tests/verify.py` | Entry point: builds the `VerificationContext`, runs `verifier/runner.verify`, writes `report.json`, `metrics.json` and the reward (through a reserved file; no reward on a grader failure). |
 | `tests/verifier/runner.py`, `contracts.py`, `checks/` | Typed verification (`verify(context) -> VerificationResult`, registered `test_*(context) -> CheckResult` checks with prerequisites): `test_build` (source screen, `compile.sh` as uid 10001 without network in 2 h, built-tree and binary screens; `bin/gmsh` and `lib/libgmsh.so.4.15` may be links resolving inside the submission), `test_cases` (`grade.py`; metrics: deterministic score and family shares), `test_gui_rubric` (the CUA stage; metric: rubric score). |
 | `tests/cua/` | The computer-use stage. `cua_stage.sh` builds the trial's models (`make_models.py`), the locked desktop, the submission's nested display, the launchers and `/cua/bin/inspect`, then runs the repository's shared CUA verifier (`cua-verify`, release `cua-v0.1.1`) on `sessions/` (17 sessions, 24 criteria, three levels each: FAIL, the named PARTIAL case, PASS) with `context.md` as the text shared by every session. An explorer operates both programs; a judge grades each criterion from the saved screenshots, the action timeline and the output of `/cua/bin/inspect` commands, and never reads the explorer's notes. |
-| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules, the comparison and the CUA rubric and command rules (`uv run --with pytest python -m pytest checks`: 44 tests). |
+| `checks/` (task root, authoring only) | pytest boundary tests of the reward formula, the per-case rules, the comparison and the CUA rubric and command rules (`uv run --with pytest python -m pytest checks`: 46 tests). |
 | `tests/verifier/grade.py` | Runs every case with the gold twice (A, B) and then with the submission, and grades (below). |
 | `tests/verifier/compare.py` | Masking and match rules. |
 | `tests/verifier/source.py` | Copy screen (token fingerprints of Gmsh's `src/` and `contrib/`, Eigen excepted) and library screen (METIS, Scotch, Netgen, TetGen, Triangle, CGAL, Voro++, ANN, ALGLIB, PETSc, VTK, a system Gmsh, ... by linked name and distinctive symbols). |
@@ -1366,3 +1368,25 @@ Regrading trial 158's saved `/app/rebuild` tree on v32 under `archil`
   `mesh_quality`, `export_files`, `visibility_physical`, `errors_console`, `onelab_parameters`,
   `end_to_end`, `post_animation`, `physical_groups`, `geometry_gui`, `cad_boolean`, `mesh_partition`,
   `structured_mesh`.
+
+### 2026-12-11: v33 (`setarch -R` sandbox probe; Oddish verdict accept)
+
+Oddish QA on trial 197 (Modal verifier-only retry of trial 158) diagnosed why `gmsh-rebuild` failed
+under Modal: `tests/verifier/grade.py` unconditionally wrapped gold A and the submission in
+`setarch <arch> -R`, which exits immediately with `EPERM` when the sandbox disallows
+`personality(ADDR_NO_RANDOMIZE)` (while gold B runs with ASLR and succeeds).
+
+- `tests/verifier/grade.py` (tested in `checks/test_gmsh_grade_case.py`, 46 tests passing):
+  factored wrapper construction into `case_cmd()` and added `setarch_works()`, probing the exact
+  gold-A and submission wrapper chains before any phase runs. When `setarch -R` is refused, the
+  grader logs the fallback, omits `setarch -R` (so gold A, gold B, and submission all run with ASLR
+  enabled), and records `"setarch_no_aslr"` in `summary.json`.
+
+v33 on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`, `archil`):
+- Oracle (trial 203): raw **0.9999**, reward **0.9985** (deterministic 0.9998: 16/17 families 1.0000,
+  `algo` 0.9969 with 317/318 full due to a single `1.1e-6` coordinate wobble on `algo__2d_a11_t11`;
+  CUA **24 PASS, 0 PARTIAL, 0 FAIL**; 2 h 44 min).
+- Do-nothing (trial 205): **0.0**.
+- Audit (trial 204): **0 must-fix**, 10 low-tier pre-trial findings (0 on v33's `setarch` fix; all
+  10 disputed with reasons), giving task verdict **`accept`** (`is_good: true`,
+  `_manually_verified: true`).

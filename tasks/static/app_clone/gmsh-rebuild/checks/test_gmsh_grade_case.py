@@ -103,3 +103,31 @@ def test_extra_files_are_not_counted_where_the_gold_file_set_is_unstable(tmp_pat
     s = ("0", GOLD[1], GOLD[2] | {"sometimes.tmp": "x"})
     r = case(tmp_path, GOLD, b, s)
     assert r["failed"] == [] and r["score"] == 1.0
+
+
+def test_case_cmd_omits_setarch_when_disabled():
+    cmd_on = grade.case_cmd("echo hi", uid=None, aslr=False, setarch=True)
+    cmd_off = grade.case_cmd("echo hi", uid=None, aslr=False, setarch=False)
+    assert cmd_on[0] == "/usr/bin/setarch" and "-R" in cmd_on
+    assert cmd_off == ["/bin/bash", "-c", "echo hi"]
+    cand_off = grade.case_cmd("echo hi", uid=10001, aslr=False, netns=True, setarch=False)
+    assert cand_off[0] == "/usr/bin/prlimit" and "/usr/bin/setarch" not in cand_off
+    assert "unshare" in cand_off
+
+
+def test_setarch_works_handles_eperm_and_missing_binary(monkeypatch):
+    class R:
+        def __init__(self, rc):
+            self.returncode = rc
+
+    monkeypatch.setattr(grade.subprocess, "run", lambda *a, **kw: R(1))
+    assert grade.setarch_works(None, False) is False
+
+    def boom(*a, **kw):
+        raise FileNotFoundError("no setarch")
+
+    monkeypatch.setattr(grade.subprocess, "run", boom)
+    assert grade.setarch_works(None, False) is False
+
+    monkeypatch.setattr(grade.subprocess, "run", lambda *a, **kw: R(0))
+    assert grade.setarch_works(None, False) is True
