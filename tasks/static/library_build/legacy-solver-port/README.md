@@ -13,6 +13,10 @@ Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see 
 
 Hidden cases: 63, 51, 9, 116, 57, 58, 80, 57, 10 and 63 (564).
 
+Version 34 passed nop 0 (0/564) / oracle 1.0 (564/564) (trials 239 and 240). The version-34 audit (codex QA, trial 241) has
+one should-fix finding: no area-7 job is a charged triplet, a charged quartet single point or a charged sextet optimization
+(ions and each multiplicity are covered separately).
+
 ## Update 2026-12-10: version 33 (v30 audit fix)
 
 The v30 audit (codex QA) had one should-fix finding: no area-7 job combined a d element with S or Br, and P occurred only in one
