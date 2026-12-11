@@ -210,3 +210,25 @@ def test_internal_errors_propagate(
     monkeypatch.setattr(runs.R, "check", broken)
     with pytest.raises(RuntimeError, match="internal regression"):
         replay(dataset, GOOD)
+
+
+def test_case_root_symlink_is_not_followed(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "p").write_text("secret\n")
+    link_root = tmp_path / "case_link"
+    link_root.symlink_to(target)
+    assert not R._regular(str(link_root), "p")
+
+
+def test_host_launch_oserror_raises_evaluation_error(dataset, monkeypatch):
+    import errno
+
+    from openfoam_verifier.contracts import EvaluationError
+
+    def boom(*args, **kwargs):
+        raise OSError(errno.ENOMEM, "Cannot allocate memory")
+
+    monkeypatch.setattr(R.subprocess, "Popen", boom)
+    with pytest.raises(EvaluationError):
+        replay(dataset, GOOD)

@@ -212,3 +212,17 @@ def test_malformed_output_fails_its_check_without_stopping_the_evaluation(tmp_pa
         res = C.compare_file(good, bad)
         assert not res.ok
         assert "not a valid OpenFOAM file" in res.mismatches[0]
+
+
+def test_truncated_gzip_trailer_fails(tmp_path):
+    import gzip
+
+    text = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").encode()
+    packed = tmp_path / "p.gz"
+    raw = gzip.compress(text)
+    packed.write_bytes(raw)
+    truncated = tmp_path / "trunc.gz"
+    truncated.write_bytes(raw[:-4])
+    res = C.compare_file(packed, truncated)
+    assert not res.ok
+    assert "not a valid OpenFOAM file" in res.mismatches[0]

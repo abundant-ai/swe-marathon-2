@@ -460,14 +460,16 @@ def unit(t: str, float_field: bool = False) -> float:
         Absolute rounding unit, or NaN for an exact integer token.
     """
     value = abs(float(t))
-    if value == 0 and (float_field or not re.fullmatch(r"[-+]?\d+", t)):
-        return FLOAT_ZERO
-    if re.fullmatch(r"[-+]?\d+", t) or not math.isfinite(value):
+    if re.fullmatch(r"[-+]?\d+", t):
+        return FLOAT_ZERO if (value == 0 and float_field) else math.nan
+    if not math.isfinite(value):
         return math.nan
     exponent = -_decimals(t)
-    if "e" in t.lower():
+    if "e" in t.lower() and value > 0:
         exponent = min(exponent, math.floor(math.log10(value)) - 5)
-    return 10.0**exponent
+    if exponent > 308:
+        return math.nan
+    return max(10.0**exponent, FLOAT_ZERO) if value == 0 else 10.0**exponent
 
 
 def _as_array(kind: str, items: list) -> Arr | Seq:
@@ -519,11 +521,16 @@ def _gunzip(data: bytes) -> bytes:
     z = zlib.decompressobj(zlib.MAX_WBITS | 16)
     try:
         out = z.decompress(data, MAX_GUNZIPPED)
+        if z.unconsumed_tail:
+            raise ParseError("compressed content too large")
+        tail = z.flush()
     except zlib.error as exc:
         raise ParseError("invalid gzip data") from exc
-    if z.unconsumed_tail:
+    if len(out) + len(tail) > MAX_GUNZIPPED:
         raise ParseError("compressed content too large")
-    return out
+    if not z.eof:
+        raise ParseError("truncated gzip data")
+    return out + tail
 
 
 def parse(data: bytes, context: dict | None = None) -> Dict:
