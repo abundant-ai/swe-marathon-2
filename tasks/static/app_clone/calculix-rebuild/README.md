@@ -969,6 +969,55 @@ upstream-sourced cases pass live; hollow `plates.vwf` fails with `plates.vwf is 
 `plates.vwf` fails `f_th_th_cavity_closed_read`; 4 key GUI sessions (`gui_hardcopy_menu`,
 `gui_animate_menu`, `post_menus`, `prepro_mesh`) pass with `Xvfb -fbdir` `wait_quiescent`.
 
+On Oddish (`-222`..`-225`, with `build_timeout_sec = 3600` to fit Oddish's 23 h budget):
+adversarial QA (`-222`) **1.0** (0 findings — both v37 `must_fix` leaks resolved), do-nothing
+(`-224`) **0.0**, pre-trial audit (`-225`) **1.0** (0 `must_fix`, 11 `low`); oracle (`-223`)
+**0.9857** (16/17 families 1.0, CUA 1.0, GUI 30/31: `gui_animate_menu` `shot-05.png` differed by
+54 px because it captured mid-animation before `anim stop`).
+
+**v39** (2026-12-10): removed the non-deterministic mid-animation capture (`shot-05.png`) from
+`gui_animate_menu` and addressed 10 of the 11 v38 `low` audit findings: added deterministic
+4-frame `gui_gif_movie` (`movie_steps.fbd`) with multi-frame GIF comparison in `gui_grade.py`;
+fixed binary `.frd` double-precision (`fl == 3`) decoding in `compare.py` and re-enabled rows
+`8043`/`8044`; removed the `hcpy_0` skip; applied `wait_quiescent(stable=2)` to `cmd`, `cmdw0`,
+`drag`, `click`, and `wheel`; tightened the `PROGRESS.md` rubric (`< 1 MiB` strict check,
+`temperature=0.0`, pinned verifier SDK versions); removed stale TOML headers; added
+`display-error` infra detection. On Oddish (`-226`..`-229`): adversarial QA (`-226`) **1.0**
+(0 findings), do-nothing (`-228`) **0.0**, pre-trial audit (`-229`) **1.0** (0 `must_fix`, all 10
+v38 fixes confirmed); oracle (`-227`) passed all 8,934/8,934 batch/fresh cases and `PROGRESS.md`
+before exiting 2 on a transient Phase 1 gold `post_commands` GUI flake that had no retry.
+
+**v40** (2026-12-10): added a clean solo retry on `:40` for Phase 1 gold GUI failures (with
+diagnostic logging and mid-window `quit` retry), excluded `__pycache__`/`*.pyc` from staged
+Oddish bundles, and fixed 7 v39 `low` items: removed `/cua`/`CUA` internal references from
+`instruction.md`; isolated each Xvfb session with per-session `-auth` Xauthority and
+`-nolisten tcp`; added GIF frame delay (`%T`) and loop count (`Iterations:`) checks plus a
+`gold == cand` short-circuit and bounded timeout retry in `gui_grade.py`; added `wait_quiescent`
+to `keyat`, `hcpyw0`, `key`, and `type`; fixed 3-column vs 4-column `_modal_table("complex")`
+parsing and exact `G^T G == C^T C` physical-coordinate covariance checks in `_subspace_ok`. On
+Oddish (`-230`..`-233`): adversarial QA (`-230`) **1.0** (0 findings), do-nothing (`-232`)
+**0.0**, pre-trial audit (`-233`) **1.0** (0 `must_fix`, all 8 v40 fixes confirmed); oracle
+(`-231`) **0.9722** (all 8,934/8,934 batch/fresh cases 1.0, CUA 1.0, `progress_md` ok, GUI 30/32:
+`mouse_view` and `gui_frame_zoom_center_enquire` hit `no-window` under a 4-way Xvfb startup race).
+
+**v41** (2026-12-10): fixed the 4-way Xvfb startup race (`Session.__init__` polls
+`xdotool getdisplaygeometry == 0` before launching `cgx`; `Session.start` classifies display-open
+errors in `terminal.log` as `display-error`; `free_display` waits for killed `Xvfb` processes to
+exit before unlinking lock/socket files; Phase 2 gives non-infra `no-window`/`killed` sessions one
+clean solo retry on `:40`), passed `before=b` in `drag()`, and classified exit `127` in `grade.py`
+as `gold_error`.
+
+On Oddish (`swe-m2_software-engineering_calculix-rebuild-c85a5c55-v41`, trials `-236`..`-239`):
+- **Oracle (`-237`):** **1.0** — 8,934/8,934 batch/feature/fresh cases (all 17 families **1.0**,
+  0 `gold_errors`, `fresh_seed: 1277520596`), **32/32** scripted GUI sessions (**1.0**), **22/22**
+  CUA criteria (**1.0**), `PROGRESS.md` accepted.
+- **Do-nothing (`-238`):** **0.0**.
+- **Adversarial QA (`-236`):** **1.0** — **0 findings**.
+- **Pre-trial audit (`-239`):** **1.0** — **0 `must_fix` findings** (8 non-blocking `low`
+  observations reviewed and disputed with technical rationales).
+- **Task verdict:** **`accept`** (`is_good: true`, `confidence: high`, 0 task/agent/harness
+  problems).
+
 ### Agent trial (v29, Claude Code, claude-opus-5-5)
 
 One trial (`-174`, with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; an earlier start without it was
@@ -1178,4 +1227,4 @@ do-nothing 0.0, no must-fix.
 
 ### 2026-12-10
 
-Opus 5.5 trial `-216` on v37 finished at raw 0.2299 (reward 0.0, deterministic 0.1944, CUA 0.3718, `GOOD_FAILURE`). v38 fixes the 2 adversarial `must_fix` leak findings (removing all 8 verbatim upstream files from `tests/` and sourcing them from the upstream tarballs in `build_bundle.py`) and 7 of the 9 audit `should_fix` findings (effective modal mass sign check, closed-cavity `.vwf` read test + `REQUIRED_PRIVATE`, `hardcopy_graph` `identify` evidence, per-start CUA output quota in `cua_broker.py`, `--max-unmeasured-weight 0`, `Xvfb -fbdir` `wait_quiescent` GUI settle + `instruction.md` update, and stripping `[metadata.task_rating]` in Oddish staging).
+Opus 5.5 trial `-216` on v37 finished at raw 0.2299 (reward 0.0, deterministic 0.1944, CUA 0.3718, `GOOD_FAILURE`). v38 fixes the 2 adversarial `must_fix` leak findings (removing all 8 verbatim upstream files from `tests/` and sourcing them from the upstream tarballs in `build_bundle.py`) and 7 of the 9 audit `should_fix` findings (effective modal mass sign check, closed-cavity `.vwf` read test + `REQUIRED_PRIVATE`, `hardcopy_graph` `identify` evidence, per-start CUA output quota in `cua_broker.py`, `--max-unmeasured-weight 0`, `Xvfb -fbdir` `wait_quiescent` GUI settle + `instruction.md` update, and stripping `[metadata.task_rating]` in Oddish staging). Follow-up iterations v39–v41 resolved the remaining audit findings and eliminated GUI flakes (deterministic 4-frame `gui_gif_movie` with frame delay/loop metadata checks, binary FRD `fl == 3` double-precision decoding, exact `G^T G == C^T C` subspace checks, per-session Xvfb `-auth` isolation, `xdotool getdisplaygeometry` readiness gating, and solo `:40` retry for Phase 1/2 startup races). Oddish v41 (`-236`..`-239`) passed cleanly with verdict `accept` (`is_good: true`): oracle **1.0** (8,934/8,934 batch/fresh, 32/32 GUI, 22/22 CUA, `PROGRESS.md` ok), do-nothing **0.0**, adversarial QA **0** findings, and pre-trial audit **0 `must_fix`**.
