@@ -17,6 +17,8 @@ Protein single points (area 3): the references are the original's MOZYME results
 run with AUX must reproduce the stored heat within half of the area's limit (the stored input was written from the
 geometry of the reference run). The protein optimization with a fixed number of cycles (area 9) likewise only within half
 of its limit (0.25 kcal/mol): the original's own result moves by up to 0.23 kcal/mol between runs. A PDB job keeps its PDB file under the new case's name (GEO_DAT names it).
+A source marked bare instead gets a bare AUX keyword in place of AUX(PRECISION=9) (case name with _aux): the AUX file
+is then written with the default precision, and the same main-output comparison applies.
 Names given after the output folder restrict the run to those source cases.
 Output: /out/step<N>/hidden/<case>/<case>.{mop,json[,pdb]}; a log of the comparison is printed.
 """
@@ -54,6 +56,18 @@ SOURCES = [
     # added for version 34 (v33 audit: the only periodic job without AUX was a layer): a polymer and a crystal
     (10, "pbc_hf_chain"),
     (10, "pbc_ammonia_crystal"),
+    # added for version 38 (v35 probe audits): AUX-free optimizations of ordinary, non-standard, linear-group and
+    # dummy-atom Z-matrices (before, only the fixed-coordinate optimization was run without AUX)
+    (4, "zmat_methanol_opt"),
+    (4, "zmat_odd_ethanol_wide_opt"),
+    (4, "zmat_linear_chloroacetonitrile_opt"),
+    (4, "dummy_pyridine_opt"),
+    # and jobs with a bare AUX keyword (default precision) instead of AUX(PRECISION=9); the new case keeps AUX
+    (1, "acetate", {"bare": True}),
+    (2, "methanethiol", {"bare": True}),
+    (4, "zmat_urea_opt", {"bare": True}),
+    (6, "cosmo_grad_acetate", {"bare": True}),
+    (7, "d_iron_trichloride_opt", {"bare": True}),
 ]
 ONLY = set(sys.argv[2:])
 SKIP = re.compile(
@@ -63,8 +77,9 @@ SKIP = re.compile(
 )
 
 
-def name_of(source):
-    return source[:-4] + "_noaux_opt" if source.endswith("_opt") else source + "_noaux"
+def name_of(source, bare=False):
+    tag = "_aux" if bare else "_noaux"
+    return source[:-4] + tag + "_opt" if source.endswith("_opt") else source + tag
 
 
 def run(text, files=None):
@@ -104,9 +119,10 @@ def main():
         base = f"{REFS}/step{step}/hidden/{src}"
         ref = json.load(open(f"{base}/{src}.json"))
         lines = open(f"{base}/{src}.mop").read().splitlines()
-        case = name_of(src)
-        kw = re.sub(r"\s*\bAUX(\([^)]*\))?", "", lines[0]).strip()
-        assert "AUX" not in kw.upper()
+        bare = opt.get("bare", False)
+        case = name_of(src, bare)
+        kw = re.sub(r"\s*\bAUX(\([^)]*\))?", " AUX" if bare else "", lines[0]).strip()
+        assert ("AUX" in kw.split()) if bare else ("AUX" not in kw.upper())
         pdb_a, pdb_b = {}, {}
         if os.path.exists(f"{base}/{src}.pdb"):
             content = open(f"{base}/{src}.pdb").read()
@@ -146,7 +162,7 @@ def main():
             if tag in ("replace", "insert")
         ]
         only_aux = sum(i2 - i1 for tag, i1, i2, j1, j2 in ops if tag == "delete")
-        ok = same_heat and not aux_b and not diff and len(b) > 20
+        ok = same_heat and (bool(aux_b) if bare else not aux_b) and not diff and len(b) > 20
         print(
             f"step{step} {case:36s} heat {'reproduced' if same_heat else 'NOT REPRODUCED'} (diff {heat - float(ref['heat_of_formation']) if heat is not None else None}); "
             f".out lines {len(a)}/{len(b)}, only with AUX {only_aux}, differing blocks {len(diff)}; aux without AUX: {bool(aux_b)} -> "

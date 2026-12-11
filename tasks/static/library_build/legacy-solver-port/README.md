@@ -3,7 +3,28 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-11 (latest): version 35 (more examples, v34 audit fix)
+## Update 2026-12-11 (latest): version 38 (coverage gaps found by the v35 probe audits)
+
+Versions 36 and 37 are probes of version 35. Their audits found two should-fix coverage gaps that also apply to version 35;
+`scripts/make_noaux.py` (same checks as before: the original's run on the new input must reproduce the stored heat exactly
+and print the same main output line for line) adds 9 hidden cases, all kept:
+
+* No AUX-free ordinary or dummy-atom Z-matrix optimization (trial 255): zmat_methanol_noaux_opt,
+  zmat_odd_ethanol_wide_noaux_opt, zmat_linear_chloroacetonitrile_noaux_opt and dummy_pyridine_noaux_opt (area 4).
+* No job with a bare `AUX` keyword (trial 257): acetate_aux (area 1), methanethiol_aux (2), zmat_urea_aux_opt (4),
+  cosmo_grad_acetate_aux (6) and d_iron_trichloride_aux_opt (7). The reference is that of the source case.
+
+The reference solver passes all 9 (local run). The trial-197 solver fails methanethiol_aux and
+zmat_odd_ethanol_wide_noaux_opt, the trial-169 solver methanethiol_aux and zmat_linear_chloroacetonitrile_noaux_opt, all in
+areas they already fail, so their scores do not change. The brief is unchanged.
+
+Hidden cases: 64, 52, 9, 121, 57, 59, 85, 57, 10 and 63 (577). Examples unchanged (16).
+
+Target (task owner, 2026-12-11): single-step task, about 4 h of agent time, reward below 0.4. On version 30 the Opus
+agent took 4.07 h and scored 0.3 (trial 231); three Opus solvers score 0.3, 0.3 and 0.2 on version 30 and 0.3 and 0.2
+(two of them) on version 35.
+
+## Update 2026-12-11: version 35 (more examples, v34 audit fix)
 
 The Opus agent stops when the ten examples pass (trial 231: 4.07 h). Version 35 adds six harder examples, chosen from the
 failures of the three Opus solvers measured on version 30 (trials 197, 169 and 231). An example is added only where it
