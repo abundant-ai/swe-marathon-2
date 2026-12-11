@@ -27,10 +27,26 @@ brief now says that each section has one to four examples.
 v34 audit F1 (should fix): area 7 had no charged triplet, no charged quartet single point and no charged sextet
 optimization. `make_step7.py` has 12 charged high-spin candidates (list CHARGED_HIGH_SPIN); 5 pass every check, and 4 are
 added (tetrachloronickelate_triplet, nickel_fluoride_cation_opt, trichlorocobaltate, tetrachloroferrate_opt;
-`scripts/refs_excluded/step7_candidates.txt`). The reference solver passes them. The trial-197 and trial-169 solvers each
-fail one of them (local run), so area 7 is no longer passed by either.
+`scripts/refs_excluded/step7_candidates.txt`). The reference solver passes them. On the platform the trial-169 solver fails
+nickel_fluoride_cation_opt and the trial-197 solver passes all four (it failed tetrachloronickelate_triplet in the local ARM
+run).
 
 Examples: 1, 4, 1, 2, 2, 2, 1, 1, 1 and 1 (16). Hidden cases: 63, 51, 9, 116, 57, 58, 84, 57, 10 and 63 (568).
+
+Version 35 passed nop 0 (0/568, 0/16 examples) / oracle 1.0 (568/568, 16/16) (trials 247 and 248). Free probes (versions 36
+and 37: version 35 with an old trial's solver as the oracle; their audits flag the probe solver and launcher, which do not
+ship):
+
+* trial-197 solver (trial 256): 0.3, areas 3, 8 and 9 pass; hidden 480/568, examples 13/16 (fails the three area-2
+  examples). Area 7 still fails only on d_iodine_cation.
+* trial-169 solver (trial 254): 0.2, areas 9 and 10 pass; hidden 513/568, examples 13/16 (fails ethoxy_radical,
+  trimethylamine and zmat_linear_fluoroacetonitrile).
+
+Both scores are the same as on version 30 (0.3 and 0.2): the new examples did not hand over an area. The version-35 audit
+(codex QA, trial 249) has one should-fix finding, already noted in task.toml: grading reads outputs only and does not
+measure how much of a solver is Python and how much is C. The audits of the probe versions add two should-fix coverage
+gaps that also apply to version 35: no AUX-free ordinary or dummy-atom Z-matrix optimization (trial 255), and no job with
+a bare `AUX` keyword (all use `AUX(PRECISION=9)` or none; trial 257).
 
 ## Update 2026-12-10: version 34 (v33 audit fixes)
 
