@@ -888,6 +888,33 @@ CASES.update({
     "chloro_phosphine_copper": (_cucl_ph3, 0, S1, "sp"),
 })
 
+# ---- v34 audit (F1): no scored job was a charged triplet (either operation), a charged quartet single point or a charged
+# sextet optimization. High-spin ions of Ni(II), Co(II) and Fe(III).
+CASES.update({
+    # charged triplets: single points
+    "tetrachloronickelate_triplet": (lambda: ax("Ni", "Cl", TD, 2.27), -2, "UHF TRIPLET", "sp"),
+    "trifluoronickelate": (lambda: ax("Ni", "F", TRI, 1.85), -1, "UHF TRIPLET", "sp"),
+    "nickel_chloride_cation": (lambda: linear(("Ni", 0.0), ("Cl", 2.05)), 1, "UHF TRIPLET", "sp"),
+    # charged triplets: optimizations
+    "trichloronickelate_opt": (lambda: ax("Ni", "Cl", TRI, 2.20), -1, "UHF TRIPLET", "opt"),
+    "tetrafluoronickelate_opt": (lambda: ax("Ni", "F", TD, 1.90), -2, "UHF TRIPLET", "opt"),
+    "nickel_fluoride_cation_opt": (lambda: linear(("Ni", 0.0), ("F", 1.70)), 1, "UHF TRIPLET", "opt"),
+    # charged quartets: single points
+    "trichlorocobaltate": (lambda: ax("Co", "Cl", TRI, 2.17), -1, "UHF QUARTET", "sp"),
+    "tetrachlorocobaltate_sp": (lambda: ax("Co", "Cl", TD, 2.28), -2, "UHF QUARTET", "sp"),
+    "cobalt_chloride_cation": (lambda: linear(("Co", 0.0), ("Cl", 2.05)), 1, "UHF QUARTET", "sp"),
+    # charged sextets: optimizations
+    "tetrachloroferrate_opt": (lambda: ax("Fe", "Cl", TD, 2.20), -1, "UHF SEXTET", "opt"),
+    "tetrafluoroferrate_opt": (lambda: ax("Fe", "F", TD, 1.82), -1, "UHF SEXTET", "opt"),
+    "iron_dichloride_cation_opt": (lambda: ax("Fe", "Cl", LIN, 2.10), 1, "UHF SEXTET", "opt"),
+})
+
+CHARGED_HIGH_SPIN = [
+    "tetrachloronickelate_triplet", "trifluoronickelate", "nickel_chloride_cation", "trichloronickelate_opt",
+    "tetrafluoronickelate_opt", "nickel_fluoride_cation_opt", "trichlorocobaltate", "tetrachlorocobaltate_sp",
+    "cobalt_chloride_cation", "tetrachloroferrate_opt", "tetrafluoroferrate_opt", "iron_dichloride_cation_opt",
+]
+
 SPBRP = [
     "silanethiol", "copper_hydrosulfide", "titanium_thiodichloride", "molybdenum_dithiodichloride", "tetrathiomolybdate",
     "silver_hydrosulfide_opt", "trichlorotitanium_hydrosulfide_opt", "silyl_methyl_sulfide_opt", "iodine_monobromide",
@@ -991,6 +1018,12 @@ HIDDEN = {
     "silyl_phosphine",
     "titanium_tetrabromide_opt",
     "trichlorotitanium_hydrosulfide_opt",
+    # charged high-spin ions (v34 audit F1; subset mode on CHARGED_HIGH_SPIN: 5 of 12 candidates pass every check; four are
+    # kept, tetrafluoroferrate_opt is left out because tetrafluoroferrate is a hidden single point)
+    "tetrachloronickelate_triplet",
+    "nickel_fluoride_cation_opt",
+    "trichlorocobaltate",
+    "tetrachloroferrate_opt",
 }
 
 NAMES = {k: "d_" + k for k in CASES}

@@ -125,6 +125,18 @@ LINEAR_A0 = {
     ],
 }
 
+# example pass (PROBE_EX=1, version 35): a linear-group molecule for the examples of the area, not in the hidden set
+EXAMPLE = {
+    "fluoroacetonitrile": [
+        ("N", 0, 0, 0, 0, 0, 0),
+        ("C", 1.16, 0, 0, 1, 0, 0),
+        ("C", 1.45, 180.0, 0, 2, 1, 0),
+        ("F", 1.38, 110.0, 70.0, 3, 2, 1),
+        ("H", 1.10, 109.5, 120.0, 3, 2, 4),
+        ("H", 1.10, 109.5, -120.0, 3, 2, 4),
+    ],
+}
+
 # third pass (PROBE_ODD=1, v29): Z-matrices that are legal but not in the usual form: a bond angle above 180 degrees or below
 # zero (the atom is placed as with the angle of the other sign or 360 minus it and the dihedral turned by 180 degrees), and
 # atoms 2 and 3 written without reference atoms (the original supplies its default connectivity)
@@ -290,6 +302,8 @@ if os.environ.get("PROBE_A0"):
     LINEAR, ROTORS = LINEAR_A0, []
 if os.environ.get("PROBE_ODD"):
     LINEAR, ROTORS = ODD, []
+if os.environ.get("PROBE_EX"):
+    LINEAR, ROTORS = EXAMPLE, []
 
 for name, rows in LINEAR.items():
     els = [r[0] for r in rows]

@@ -152,3 +152,15 @@ are all in the hidden set)
     tetrathiomolybdate                   reference run: output flags: CONVERGERS ARE NOW FORCED ON
     titanium_thiodichloride              moves under rotation by more than half the tolerance: dipole
   Reference solver: all 17 kept candidates pass the area limits.
+
+CHARGED HIGH-SPIN IONS (v34 audit F1, 2026-12-11; make_step7.py subset mode on CHARGED_HIGH_SPIN)
+Dropped (reasons only):
+  trifluoronickelate            moves under rotation by more than half the tolerance (heat, ionization potential)
+  nickel_chloride_cation        moves under rotation by more than half the tolerance (ionization potential)
+  cobalt_chloride_cation        moves under rotation by more than half the tolerance (ionization potential)
+  tetrachlorocobaltate_sp       moves under rotation by more than half the tolerance (charges, ionization potential, dipole)
+  trichloronickelate_opt        fallback convergers in the reference run
+  tetrafluoronickelate_opt      a rotated or repeated run gave an incomplete AUX file
+  iron_dichloride_cation_opt    a rotated or repeated run did not converge
+Passes every check but not selected:
+  tetrafluoroferrate_opt        tetrafluoroferrate is already a hidden single point (no molecule both ways)

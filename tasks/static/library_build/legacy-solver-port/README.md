@@ -3,7 +3,36 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-10 (latest): version 34 (v33 audit fixes)
+## Update 2026-12-11 (latest): version 35 (more examples, v34 audit fix)
+
+The Opus agent stops when the ten examples pass (trial 231: 4.07 h). Version 35 adds six harder examples, chosen from the
+failures of the three Opus solvers measured on version 30 (trials 197, 169 and 231). An example is added only where it
+exposes a kind of job that at least one of those solvers gets wrong; no example exposes the only failure that keeps one of
+them from passing an area, so the examples add work without handing over an area:
+
+* Area 2 (+3, `make_examples_v35.py`): force_ethoxy_radical (UHF doublet), force_trimethylamine, force_ethyl_methyl_sulfide.
+  The trial-197 solver fails all three, the trial-169 solver the first two (local run).
+* Area 4 (+1, `make_zmat_probe.py` with PROBE_EX=1): zmat_linear_fluoroacetonitrile, a single point with a linear group.
+  The trial-169 solver fails it. The optimization variant is not used (local reference run outside the limits).
+* Areas 5 and 6 (+1 each, `make_examples_v35.py`): cosmo_dichloroethane, cosmo_grad_dichloroethane. The trial-231 solver
+  stops with an error on every chlorine, bromine, sulfur and phosphorus COSMO job.
+* Not used: an area-1 open-shell gradient, an area-4 non-standard Z-matrix, an area-5/6 surface-area or open-shell example,
+  and an area-10 hydrogen-bonded cell: each is the single remaining failure of one of the solvers in that area.
+  Areas 3, 7, 8 and 9 get no example.
+
+The candidates are new molecules, none of them in any hidden set, screened like the hidden cases (3 rotated copies, a
+repeated and a one-thread run; COSMO candidates whose volume or heat moves by more than half a tolerance are dropped). The
+brief now says that each section has one to four examples.
+
+v34 audit F1 (should fix): area 7 had no charged triplet, no charged quartet single point and no charged sextet
+optimization. `make_step7.py` has 12 charged high-spin candidates (list CHARGED_HIGH_SPIN); 5 pass every check, and 4 are
+added (tetrachloronickelate_triplet, nickel_fluoride_cation_opt, trichlorocobaltate, tetrachloroferrate_opt;
+`scripts/refs_excluded/step7_candidates.txt`). The reference solver passes them. The trial-197 and trial-169 solvers each
+fail one of them (local run), so area 7 is no longer passed by either.
+
+Examples: 1, 4, 1, 2, 2, 2, 1, 1, 1 and 1 (16). Hidden cases: 63, 51, 9, 116, 57, 58, 84, 57, 10 and 63 (568).
+
+## Update 2026-12-10: version 34 (v33 audit fixes)
 
 * F2 (should fix): the only periodic job without AUX was a layer. `make_noaux.py` adds a polymer and a crystal
   (pbc_hf_chain_noaux, pbc_ammonia_crystal_noaux): the original's run without AUX matches its run with AUX line for line, the
