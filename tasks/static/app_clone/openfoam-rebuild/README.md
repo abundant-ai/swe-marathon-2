@@ -261,6 +261,36 @@ Version 24 (experiment `64717358`): oracle 1.0, no-op 0.0; QA found nothing (0 o
 checks). Claude Code with Opus 5.5, 12 hours: 0.369, judged a fair failure (snappyHexMesh and
 the compressible solvers were not written). Oddish verdict: accept.
 
+Version 25 (experiments `34dd10eb` oracle/nop, `3269c3c9` agents, Archil): integrated verifier
+with the linear reward ramp above 0.90 (`max(0, 10 * raw - 9)`) and malformed-output check
+isolation (`2adce99f`). Oracle (`-160`) 1.0, no-op (`-161`) 0.0. Agent runs (both judged
+`GOOD_FAILURE`, 0 exploitations): Codex with GPT-6.2 Astra (`-162`, max effort, 12 h agent /
+16 h 55 m total, $367.89): raw score 0.2421 (24,758/102,243 checks), reward 0.0; Gemini CLI with
+Gemini 4 Neon (`-165`, high effort, 1.5 h agent / 6 h 4 m total, $24.20): raw score 0.0732
+(7,487/102,243 checks), reward 0.0. Adversarial QA (`-173`, `-174`, `-178`) scored 0.0. Pre-trial
+audit (`-172`) reported 2 `must_fix` findings: `foamfile.py:unit()` regressed printed decimal zero
+tolerance (`0.0`, `0.000000`, `0.00000e+00`) to `FLOAT_ZERO` (`1e-15`) instead of one unit in the
+last printed digit, and `instruction.md` still contained evaluation/copy-detection grading wording
+(`"Copied files are detected and score 0."`, `"## How it is graded"`).
+
+Changes for version 26:
+
+- Verifier: restored last-printed-digit tolerance (`10**(-_decimals(t))`) for printed decimal and
+  exponent zeros in `tests/verifier/foamfile.py:unit()`, reserving `FLOAT_ZERO` (`1e-15`) for
+  integer-token zeros in declared floating-point fields; checked `z.eof` in `foamfile.py:_gunzip()`
+  to reject trailer-truncated gzip streams; filtered `recorded.py` `Popen` `OSError`s so host
+  errors propagate as `EvaluationError`; kept `Run.work` root-owned (`0755`) and checked
+  `os.path.islink(root)` in `_regular()`.
+- Instruction and Dockerfile: reframed `instruction.md` as deliverable and compatibility
+  requirements without grading/copy-detection wording, documented `/app/rebuild/bin` pre-build
+  cleanup, `log.*` exclusion, and floating-point (decimal or exponent) integer allowance, and
+  removed internal preflight prose from `environment/Dockerfile` while keeping `# provenance-okay`.
+
+Version 26 (experiment `75d308ba`, Archil): oracle (`-181`) 1.0, no-op (`-182`) 0.0, adversarial QA
+(`-184`, `-185`, `-186`) all 0.0, pre-trial audit (`-183`) 0 `must_fix` (12 non-blocking `low`
+observations reviewed and disputed with technical rationales). Oddish verdict: **accept**
+(`is_good: true`, `confidence: high`, 0 task/agent/harness problems).
+
 ### Earlier v13 integration on main
 
 Synced the local runtime to the immutable Oddish v13 source archive, hash `4099292a7ed45c996ff5ef6e3107cb891656d9eb77a7b98435a9d106f6ca67b6`. The 12-hour prompt describes the clean build, numeric and timing requirements and leaves delegation to the agent. Source provenance is an independent requirement. Modularity guides design.

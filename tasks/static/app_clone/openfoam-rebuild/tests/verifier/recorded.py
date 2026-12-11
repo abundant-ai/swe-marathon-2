@@ -7,6 +7,7 @@ the program wrote.
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -23,6 +24,21 @@ from pathlib import Path
 
 from . import compare as C
 from . import normalise as N
+from .contracts import EvaluationError
+
+_LAUNCH_ERRORS = frozenset(
+    {
+        errno.ENOENT,
+        errno.EACCES,
+        errno.ENOEXEC,
+        errno.ENOTDIR,
+        errno.EISDIR,
+        errno.ELOOP,
+        errno.ENAMETOOLONG,
+        errno.EPERM,
+        errno.ETXTBSY,
+    }
+)
 
 LOGS = [r"(.*/)?log\..*"]
 MPIRUN = "/usr/bin/mpirun"
@@ -147,9 +163,12 @@ class Run:
         os.makedirs(home)
         os.makedirs(tmp)
         if limits.uid is not None:
-            for d, dirs, fs in os.walk(self.work):
-                for x in [d, *(os.path.join(d, f) for f in dirs + fs)]:
-                    os.chown(x, limits.uid, limits.gid, follow_symlinks=False)
+            os.chmod(self.work, 0o755)
+            for top in (self.root, home, tmp):
+                os.chown(top, limits.uid, limits.gid, follow_symlinks=False)
+                for d, dirs, fs in os.walk(top):
+                    for x in (os.path.join(d, f) for f in dirs + fs):
+                        os.chown(x, limits.uid, limits.gid, follow_symlinks=False)
         env = {**limits.env, "HOME": home, "TMPDIR": tmp, "PWD": cwd}
         t0 = time.time()
         self.timed_out = False
@@ -171,6 +190,8 @@ class Run:
                 start_new_session=True,
             )
         except OSError as e:  # program missing or not executable
+            if e.errno not in _LAUNCH_ERRORS:
+                raise EvaluationError(f"failed to launch {program!r}: {e}") from e
             self.rc, self.out, self.err = None, b"", str(e).encode()
         else:
             try:
@@ -264,7 +285,9 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
 
 def _regular(root, rel):
     """A regular file, reached without a link on the way: the verifier reads as root and
-    follows no link, in the file's name or in the folders above it."""
+    follows no link, in the case root, the file's name, or the folders above it."""
+    if os.path.islink(root):
+        return False
     path = root
     for part in rel.split("/"):
         path = os.path.join(path, part)

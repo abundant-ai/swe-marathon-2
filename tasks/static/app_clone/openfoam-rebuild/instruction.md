@@ -19,8 +19,7 @@ matches the installed OpenFOAM.
 Learn what OpenFOAM does only from running its programs through their normal interface
 (arguments, case files, standard input and output), its documentation and its example cases.
 
-- Do not reproduce OpenFOAM's source code from memory or any other copy. Copied files are
-  detected and score 0.
+- Do not reproduce OpenFOAM's source code from memory or any other copy.
 - Do not decompile, disassemble or trace the installed programs or libraries (`objdump`, `gdb`,
   `strace`, `ltrace`, `perf` and the like). Any tool is fine on programs you build yourself.
 - Do not wrap, copy, re-link or call the installed programs or libraries, or store their results
@@ -30,9 +29,11 @@ Learn what OpenFOAM does only from running its programs through their normal int
 ## What to deliver
 
 Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`. Run from
-`/app/rebuild` on a fresh copy of your source, without network access and within two hours, it
-builds an executable for each OpenFOAM program into `/app/rebuild/bin`, named like the program.
-If `compile.sh` does not build them from your source, the work does not count.
+`/app/rebuild` on a fresh copy of your source, without network access and within two hours, it must
+build an executable for each OpenFOAM program from your source into `/app/rebuild/bin`, named like
+the program. Compiled build products (executables, archives, object files, bitcode, and WebAssembly
+modules) and the `/app/rebuild/bin` directory are cleared before `compile.sh` runs, so keep all
+source files outside `/app/rebuild/bin`.
 
 `compile.sh` and your programs run in a copy of this environment where OpenFOAM, `/app/docs` and
 `/app/tutorials` are not installed and none of OpenFOAM's environment variables are set, with
@@ -41,15 +42,16 @@ to `/app/rebuild`. Everything they need at run time must be in `/app/rebuild`.
 
 You choose the languages, structure and names.
 
-## How it is graded
+## Compatibility requirements
 
-Your programs are run on recorded runs of the installed programs and must reproduce their exit
-code, output and file changes. Run-specific details such as dates, host names, paths and timings
-are ignored, and dictionary entries may come in any order. Other text must match exactly. A
-printed number may differ by one unit in the last digit OpenFOAM printed (in exponent form, by
-at most one unit in its sixth significant digit); an integer must match exactly, or, below a
-million, to its sixth significant digit if you print it with a decimal point. Numbers in binary
-files may differ by 1e-12 times the largest number in their list; other binary files must match
-byte for byte. Printed numbers that vary between identical runs of OpenFOAM are ignored, and
-numbers in its data files that vary may differ by ten times that variation. Each run may take up
-to 30 times as long as the installed program, and at least 10 seconds.
+Each program must reproduce the installed OpenFOAM program's exit code, standard output, standard
+error, and file changes in the case directory (excluding `log.*` files). Run-specific details such
+as dates, host names, paths and timings are ignored, and dictionary entries may come in any order.
+Other text must match exactly. A printed number may differ by one unit in the last digit OpenFOAM
+printed (in exponent form, by at most one unit in its sixth significant digit); an integer must
+match exactly, or, below a million, to its sixth significant digit if printed in floating-point
+notation (with a decimal point or exponent). Numbers in binary files may differ by 1e-12 times the
+largest number in their list; other binary files must match byte for byte. Printed numbers that
+vary between identical runs of OpenFOAM are ignored, and numbers in its data files that vary may
+differ by ten times that variation. Each run must finish within 30 times the installed program's
+runtime, with a minimum budget of 10 seconds.
