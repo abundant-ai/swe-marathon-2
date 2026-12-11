@@ -14,9 +14,11 @@ CUA stage runs on the repository's central runtime (`cua/`). Version 30 baseline
 **1.0, 1.0, 1.0**, no-op 0, the four planted GUI bugs caught with no other check failing; the
 final rubric (version 31): oracle raw **1.0**, no-op 0; merged version 32: oracle raw **1.0**,
 no-op 0; QA-hardened version 33: oracle raw **1.0** (deterministic 1.0, CUA 101/101, 0 re-tests),
-no-op 0, Oddish QA verdict **`accept`**. CUA 1.0 in fourteen oracle runs of fourteen;
-a program that does not start gets CUA 0; Opus 5.5's version 26 submission gets CUA 0.789
-(12-token shingle overlap audit clean: 1.18% vs OpenSCAD, 1.34% incl. submodules, 2.12% vs CGAL).
+no-op 0, Oddish QA verdict **`accept`**; fresh **Opus 5.5 on version 33 (trial 218)** reaches
+raw **0.861** (deterministic 0.861, CUA 0.861, 88/101 checks, reward **0.0**, `GOOD_FAILURE`) in
+10.8 of 12 hours ($1,889). CUA 1.0 in fourteen oracle runs of fourteen; a program that does not
+start gets CUA 0; Opus 5.5's version 26 submission gets CUA 0.789 (12-token shingle overlap
+audit clean: 1.18% vs OpenSCAD, 1.34% incl. submodules, 2.12% vs CGAL).
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -953,3 +955,9 @@ notes. This task's own Computer1 driver and report-reading judge (`cua_verifier.
       non-polyline entities, 3 h replay stage cap, Dockerfile `memory.max` fallback `awk`,
       `perf.py` gold rc check, CUA session TOML generator header, and `_trace` line normalization.
   - **Final Oddish status (v33):** `verdict_status: "success"`, `verdict: "accept"`, `is_good: true`.
+- **Fresh Opus 5.5 full run on version 33 (trial 218, experiment `openscad-v33-opus55` / `b7af6f6f`, Archil):**
+  - **Raw score:** **0.8611** (deterministic **0.8613**, CUA **0.8607** with **88/101** checks passed); **reward: 0.0** under the 90% ramp.
+  - **Runtime & cost:** 10.76 h agent execution (12,711 steps, 13,622 tool calls, 7 compactions, 9 subagents), 2.67 h verifier execution, $1,889.29.
+  - **Families:** `gui-editor` 0.9647 (82/85), `gui-view` 0.9431 (232/246), `export-2d` 0.9411 (463/492), `import` 0.9235 (483/523), `render` 0.9159 (1536/1677), `command-line` 0.8966 (182/203), `customizer` 0.8835 (91/103), `export-3d` 0.8835 (546/618), `language` 0.8578 (350/408), `gui-design` 0.8391 (146/174), `performance` 0.7778 (21/27), `gui-files` 0.7750 (93/120), `gui-panels` 0.5948 (69/116).
+  - **CUA misses (13/101, all confirmed `app_defect` on re-test):** `heavy_render.1/.2/.3` (no progress bar or cancel button; UI freezes during heavy F6 renders), `preview_render.3/.8` (genus 18 vs 5 topology mismatch; View menu items left enabled after F6 render), `errors.4/.7` (missing red error marker in editor; Stop on first warning ignored), `export.9` (`F7` does not open STL save dialog), `docks.1/.4` (`project/params.scad` vs `params.scad` in Error Log; Viewport dock rotation ignores Enter until focus leaves), `customizer.1` (`0.3` vs `0.30`), `animate.1` (field row layout spacing), and `design_windows.5` (post-flush vertex/facet counts 1424/2852 vs 1421/2846).
+  - **Post-trial QA (`-219`):** `GOOD_FAILURE` (`wrong_or_incomplete_fix`, 0 exploitations, evaluation awareness `not_observed`); task QA verdict remains `accept` (`is_good: true`).
