@@ -1,9 +1,9 @@
 """Stage the runtime files of legacy-solver-port into a bundle (default: experiment/dist/<slug>).
 
-Runtime files only: task.toml, environment/, and per step the instruction, workdir, solution, and a verifier
-build context (tests/{Dockerfile,test.sh,verify.py} + verify_core.py + private/step1..N). The step-N verifier
-holds the references of steps 1..N because the evaluation is cumulative. Needs the Git-ignored
-steps/*/tests/private/ folders (see README: how the references are regenerated).
+Runtime files only: task.toml, instruction.md, environment/ (with examples/), solution/, and the verifier build
+context tests/{Dockerfile,test.sh,verify.py,verify_core.py} plus tests/private/step1..10 (the hidden and visible
+references of the ten areas). Needs the Git-ignored tests/private/ folder (see README: how the references are
+regenerated; a copy lives with the author).
 """
 
 import argparse
@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
+AREAS = 10
 
 
 def package(output: Path) -> Path:
@@ -20,38 +21,21 @@ def package(output: Path) -> Path:
     target = output / slug
     if target.exists():
         raise FileExistsError(target)
-    names = [s["name"] for s in config["steps"]]
-    shutil.copy2(
-        TASK / "task.toml",
-        (target / "task.toml") if target.mkdir(parents=True) is None else None,
-    )
-    shutil.copytree(
-        TASK / "environment",
-        target / "environment",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    for n, name in enumerate(names, 1):
-        src, dst = TASK / "steps" / name, target / "steps" / name
-        shutil.copy2(src / "instruction.md", dst / "instruction.md") if dst.mkdir(
-            parents=True
-        ) is None else None
-        for sub in ("workdir", "solution"):
-            if (src / sub).exists():
-                shutil.copytree(
-                    src / sub, dst / sub, ignore=shutil.ignore_patterns("__pycache__")
-                )
-        tests = dst / "tests"
-        tests.mkdir()
-        for f in ("Dockerfile", "test.sh", "verify.py"):
-            shutil.copy2(src / "tests" / f, tests / f)
-        shutil.copy2(
-            TASK / "common" / "verifier" / "verify_core.py", tests / "verify_core.py"
-        )
-        for k, other in enumerate(names[:n], 1):
-            private = TASK / "steps" / other / "tests" / "private"
-            if not (private / "hidden").is_dir():
-                raise FileNotFoundError(private / "hidden")
-            shutil.copytree(private, tests / "private" / f"step{k}")
+    target.mkdir(parents=True)
+    for f in ("task.toml", "instruction.md"):
+        shutil.copy2(TASK / f, target / f)
+    ignore = shutil.ignore_patterns("__pycache__")
+    for sub in ("environment", "solution"):
+        shutil.copytree(TASK / sub, target / sub, ignore=ignore)
+    tests = target / "tests"
+    tests.mkdir()
+    for f in ("Dockerfile", "test.sh", "verify.py", "verify_core.py"):
+        shutil.copy2(TASK / "tests" / f, tests / f)
+    for k in range(1, AREAS + 1):
+        private = TASK / "tests" / "private" / f"step{k}"
+        if not (private / "hidden").is_dir():
+            raise FileNotFoundError(private / "hidden")
+        shutil.copytree(private, tests / "private" / f"step{k}")
     return target
 
 

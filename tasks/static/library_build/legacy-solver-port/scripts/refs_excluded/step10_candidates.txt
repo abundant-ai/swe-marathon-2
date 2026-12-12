@@ -1,0 +1,49 @@
+Area 10 (polymers, layers and crystals with translation vectors): every candidate of scripts/make_step10.py and what
+happened to it. Written from the generation log of the screen of 2026-12-07 (63 candidates, 51 passed); only names, the measured spreads of
+the original's own values and the reasons are listed (no reference values).
+
+Screen (the original program in mopac-linref, `PM7 1SCF GRAD AUX(PRECISION=9) NOINTER`, crystals with `GEO-OK`): the reference input
+(builder geometry relaxed by a loose EF with fixed cell, noise 0.03 A on the atoms and 0.02 A on the translation vectors, atoms listed
+inside one cell) is compared with two rotated and translated copies (rot), a translated copy (trans), two copies with another origin of
+the cell (shift: the atoms moved by whole translation vectors into [s, s+1)), one OpenMP thread (one) and a repeat (again). A candidate is
+kept only if every quantity moves by less than half of its limit (heat 1e-3 -> 5e-4 kcal/mol, charges 5e-4 -> 2.5e-4, IP 5e-4 -> 2.5e-4 eV,
+atom gradients 5e-3 -> 2.5e-3 kcal/mol/A; the gradients are compared over trans, shift, one and again only, since the original's forward
+difference depends on the frame). Columns: worst spread of heat / charge / IP / atom gradient.
+
+First screen (same candidates, translation vectors flagged 1): the gradients of the translation vectors changed under the shift test by
+up to 100 kcal/mol/A (graphene 4x2) and 1.3 (methane crystal) while the atom gradients agreed to 1e-5: the original files the dispersion
+gradient of atom k under entry k of the array of all atoms in all cells, so the translation-vector gradient depends on the size of the
+lattice box. The translation vectors are therefore fixed (flags 0) and only the atom gradients are used. The C-C triple-bond term of the
+original uses coordinates without images (polyacetylene with 3 repeat units: heat 7.7e-2 different between two choices of the cell), hence
+the bonded C-C rule below.
+
+VISIBLE (5)
+  methyl_chloride_crystal       20 atoms  5.6e-05 / 1.3e-04 / 2.2e-05 / 4.4e-06
+  n2_crystal                    16 atoms  5.1e-05 / 9.0e-07 / 2.2e-06 / 3.5e-05
+  pe_layer                      36 atoms  2.7e-06 / 2.4e-05 / 2.3e-06 / 1.2e-05
+  polyethylene                  18 atoms  5.4e-06 / 1.3e-04 / 7.5e-05 / 1.1e-05
+  water_chain                   12 atoms  2.1e-05 / 1.9e-05 / 1.2e-05 / 7.7e-06
+
+NOT USED (6)
+  hf_layer                      16 atoms  8.3e-07 / 3.4e-06 / 1.2e-05 / 8.5e-06  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+  polyethylene_4                24 atoms  1.5e-06 / 6.1e-05 / 9.1e-05 / 1.1e-05  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+  polyethylene_5                30 atoms  7.1e-07 / 1.1e-04 / 9.3e-05 / 1.0e-05  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+  ptfe_4                        24 atoms  9.9e-06 / 2.8e-06 / 5.0e-07 / 1.7e-05  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+  sulfur_layer                  12 atoms  1.6e-05 / 1.7e-05 / 1.7e-06 / 4.9e-06  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+  water_sheet                   24 atoms  9.0e-06 / 6.4e-06 / 3.9e-06 / 7.6e-06  passes, not used (same system as a used case with another cell size, or a layer of a used chain)
+
+DROPPED (12)
+  graphene_3x2                  24 atoms  bonded C-C distance 1.334 A (triple-bond term active)
+  graphene_4x2                  32 atoms  bonded C-C distance 1.308 A (triple-bond term active)
+  methanol_chain                24 atoms  moves by more than half the limit: heat_of_formation,atom_charges,ionization_potential  (7.1e-04 / 9.9e-04 / 2.6e-04 / 1.0e-05)
+  ocs_crystal                   24 atoms  moves by more than half the limit: atom_charges  (9.2e-05 / 5.4e-04 / 1.6e-04 / 1.8e-05)
+  pe_crystal                    24 atoms  moves by more than half the limit: heat_of_formation  (3.0e-02 / 1.3e-04 / 1.9e-04 / 1.1e-05)
+  pmi                           20 atoms  moves by more than half the limit: heat_of_formation,atom_charges  (6.7e-04 / 8.3e-04 / 2.5e-04 / 9.5e-06)
+  polyacetylene_3               12 atoms  bonded C-C distance 1.322 A (triple-bond term active)
+  polyacetylene_4               16 atoms  bonded C-C distance 1.290 A (triple-bond term active)
+  polyacetylene_alt             16 atoms  bonded C-C distance 1.300 A (triple-bond term active)
+  polyphosphazene_f             16 atoms  moves by more than half the limit: heat_of_formation,ionization_potential  (8.4e-04 / 1.6e-04 / 7.4e-04 / 1.0e-05)
+  polythiophene                 14 atoms  bonded C-C distance 1.293 A (triple-bond term active)
+  pom                           12 atoms  moves by more than half the limit: heat_of_formation,atom_charges,ionization_potential  (8.7e-04 / 1.8e-03 / 1.4e-03 / 9.5e-06)
+
+HIDDEN: 40 cases (names not listed here)
