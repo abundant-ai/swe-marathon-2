@@ -20,7 +20,14 @@ areas they already fail, so their scores do not change. The brief is unchanged.
 
 Hidden cases: 64, 52, 9, 121, 57, 59, 85, 57, 10 and 63 (577). Examples unchanged (16).
 
-Target (task owner, 2026-12-11): single-step task, about 4 h of agent time, reward below 0.4. On version 30 the Opus
+Version 38 passed nop 0 (0/577, 0/16 examples) / oracle 1.0 (577/577, 16/16) (trials 265 and 266).
+
+Opus trial on version 38 (trial 272, claude-opus-5, $268.31): the agent worked 6.67 h and stopped on its own (limit 12 h;
+verifier 2.35 h). Reward 0.2: areas 3 and 8 pass; hidden 471/577, examples 15/16. Area means: 1: 0.95, 2: 0.83, 4: 0.89,
+5: 0.58, 6: 0.56, 7: 0.95, 9: 0.0, 10: 0.73. Its only failing example is the area-9 protein optimization with a fixed number
+of cycles, which its final message names as still open (its last L-BFGS steps differ from the original's).
+
+Target (task owner, 2026-12-11): single-step task, about 4 h of agent time, reward below 0.4. Version 38 meets it. On version 30 the Opus
 agent took 4.07 h and scored 0.3 (trial 231); three Opus solvers score 0.3, 0.3 and 0.2 on version 30 and 0.3 and 0.2
 (two of them) on version 35.
 
