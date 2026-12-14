@@ -1,0 +1,14 @@
+sluice 1
+name ford-02
+size 10 6
+board
+##########
+#....#...#
+#....=...#
+#....#.x.#
+#....#...#
+##########
+player 2 3
+crate 2 2
+crate 3 2
+end

@@ -1,0 +1,17 @@
+sluice 1
+name ford-03
+size 11 7
+board
+###########
+#.........#
+#...###...#
+#...~~=.x.#
+#...###...#
+#......x..#
+###########
+player 2 3
+crate 2 2
+crate 2 4
+crate 8 4
+feature low-ford water 4 3 5 3 6 3
+end

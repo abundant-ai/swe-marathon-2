@@ -1,0 +1,18 @@
+sluice 1
+name sluice-house-03
+size 12 7
+board
+############
+#a.....#...#
+#......A.x.#
+#......#...#
+#....:::.x.#
+#......#...#
+############
+player 2 3
+crate 2 2
+crate 4 2
+crate 2 4
+feature amber-step plate 1 1
+feature amber-lock gate a
+end

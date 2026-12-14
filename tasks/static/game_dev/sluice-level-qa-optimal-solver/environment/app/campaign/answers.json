@@ -1,0 +1,223 @@
+{
+ "ford-01": {
+  "features": {
+   "ford": {
+    "answer": "skippable",
+    "plan": "rrrrdru"
+   }
+  },
+  "par": 7,
+  "plan": "rrrrdru",
+  "verdict": "solvable"
+ },
+ "ford-02": {
+  "features": {},
+  "verdict": "unsolvable"
+ },
+ "ford-02b": {
+  "features": {},
+  "par": 22,
+  "plan": "luurdrrddllulurrrrrurd",
+  "verdict": "solvable"
+ },
+ "ford-03": {
+  "features": {
+   "low-ford": {
+    "answer": "skippable",
+    "plan": "dldrrrrrruurrddlu"
+   }
+  },
+  "par": 17,
+  "plan": "dldrrrrrruurrddlu",
+  "verdict": "solvable"
+ },
+ "frozen-canal-01": {
+  "features": {},
+  "par": 8,
+  "plan": "lurrrrrr",
+  "verdict": "solvable"
+ },
+ "frozen-canal-02": {
+  "features": {},
+  "par": 28,
+  "plan": "llurrrdddlluulurrrrrurrddrdl",
+  "verdict": "solvable"
+ },
+ "frozen-canal-03": {
+  "features": {},
+  "par": 28,
+  "plan": "ulldluddrrrrruururdddluldrdl",
+  "verdict": "solvable"
+ },
+ "lock-gates-01": {
+  "features": {
+   "amber-lock": {
+    "answer": "needed"
+   },
+   "amber-step": {
+    "answer": "needed"
+   }
+  },
+  "verdict": "unsolvable"
+ },
+ "lock-gates-02": {
+  "features": {
+   "amber-lock": {
+    "answer": "needed"
+   }
+  },
+  "par": 10,
+  "plan": "uurrrdrdru",
+  "verdict": "solvable"
+ },
+ "lock-gates-02b": {
+  "features": {
+   "amber-lock": {
+    "answer": "needed"
+   }
+  },
+  "verdict": "unsolvable"
+ },
+ "lock-gates-03": {
+  "features": {
+   "amber-lock": {
+    "answer": "skippable",
+    "plan": "ldrdruuulurrrrrddldr"
+   },
+   "blue-step": {
+    "answer": "skippable",
+    "plan": "drdluurrrrurdlllulllurrurddldrrrdruulur"
+   }
+  },
+  "par": 20,
+  "plan": "ldrdruuulurrrrrddldr",
+  "verdict": "solvable"
+ },
+ "lock-gates-04": {
+  "features": {
+   "amber-lock": {
+    "answer": "needed"
+   }
+  },
+  "verdict": "unsolvable"
+ },
+ "mill-race-01": {
+  "features": {},
+  "par": 4,
+  "plan": "lurr",
+  "verdict": "solvable"
+ },
+ "mill-race-02": {
+  "features": {},
+  "par": 17,
+  "plan": "ururddduurrrrdrdl",
+  "verdict": "solvable"
+ },
+ "mill-race-03": {
+  "features": {
+   "tail-race": {
+    "answer": "skippable",
+    "plan": "urullldllddldrr"
+   }
+  },
+  "par": 15,
+  "plan": "urullldllddldrr",
+  "verdict": "solvable"
+ },
+ "mill-race-03b": {
+  "features": {
+   "tail-race": {
+    "answer": "skippable",
+    "plan": "urullldllddldrr"
+   }
+  },
+  "par": 15,
+  "plan": "urullldllddldrr",
+  "verdict": "solvable"
+ },
+ "sluice-house-01": {
+  "features": {
+   "blue-lock": {
+    "answer": "skippable",
+    "plan": "lurrrrrrrlddldrr"
+   },
+   "house-race": {
+    "answer": "skippable",
+    "plan": "lurrrrrrrlddldrr"
+   }
+  },
+  "par": 16,
+  "plan": "lurrrrrrrlddldrr",
+  "verdict": "solvable"
+ },
+ "sluice-house-02": {
+  "features": {
+   "cellar": {
+    "answer": "skippable",
+    "plan": "lurrdddluulurrurrrrrrddduuulldrurd"
+   }
+  },
+  "par": 34,
+  "plan": "lurrdddluulurrurrrrrrddduuulldrurd",
+  "verdict": "solvable"
+ },
+ "sluice-house-03": {
+  "features": {
+   "amber-lock": {
+    "answer": "skippable",
+    "plan": "ldrrrrrrrdruudllluuullddldrrrrr"
+   },
+   "amber-step": {
+    "answer": "skippable",
+    "plan": "ldrrrrrrrdruudllluuullddldrrrrr"
+   }
+  },
+  "par": 25,
+  "plan": "urrullddldrrruurrrrllddrr",
+  "verdict": "solvable"
+ },
+ "spare-crate-01": {
+  "features": {},
+  "par": 16,
+  "plan": "rurrulllddldrrrr",
+  "verdict": "solvable"
+ },
+ "spare-crate-02": {
+  "features": {
+   "amber-lock": {
+    "answer": "needed"
+   }
+  },
+  "par": 10,
+  "plan": "ldrururrrr",
+  "verdict": "solvable"
+ },
+ "weir-01": {
+  "features": {
+   "weir-pool": {
+    "answer": "skippable",
+    "plan": "urrrrddrdlll"
+   }
+  },
+  "par": 12,
+  "plan": "urrrrddrdlll",
+  "verdict": "solvable"
+ },
+ "weir-01b": {
+  "features": {
+   "weir-pool": {
+    "answer": "skippable",
+    "plan": "ulurrddd"
+   }
+  },
+  "par": 8,
+  "plan": "ulurrddd",
+  "verdict": "solvable"
+ },
+ "weir-02": {
+  "features": {},
+  "par": 28,
+  "plan": "ddlllurrrrllllurrrurddrrdruu",
+  "verdict": "solvable"
+ }
+}

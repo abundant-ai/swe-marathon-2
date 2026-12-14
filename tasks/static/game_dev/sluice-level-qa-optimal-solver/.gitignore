@@ -1,0 +1,6 @@
+# Private releases and output bundles live outside the task.
+# Ignore legacy local artifacts and build caches.
+tests/private/
+experiment/
+target/
+__pycache__/

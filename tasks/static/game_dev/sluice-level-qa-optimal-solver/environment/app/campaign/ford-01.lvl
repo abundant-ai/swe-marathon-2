@@ -1,0 +1,15 @@
+sluice 1
+name ford-01
+size 9 6
+board
+#########
+#.......#
+#...~..x#
+#.......#
+#.......#
+#########
+player 2 3
+crate 2 2
+crate 3 3
+feature ford water 4 2
+end
