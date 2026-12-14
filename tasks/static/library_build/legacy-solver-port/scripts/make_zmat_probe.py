@@ -10,7 +10,9 @@ Two families of Z-matrix jobs, both inside the brief's Z-matrix scope:
   * soft rotors: area-1 molecules with a methyl group, Z-matrix from zmat.py, every methyl hydrogen turned by 12 degrees
     about its bond, optimized with `PRECISE EF GNORM=0.01` (the original stops where its EF test is met).
 A candidate is kept when the original finishes without an error or fallback convergers and a second run of the same input
-gives identical numbers. Output: /out/hidden/<case>/<case>.{mop,json} (kind fmt, variant zmat).
+gives identical numbers. With PROBE_NVAR=1 (v40): optimizations in which only one or two coordinates are marked for
+optimization (nvar 1 or 2; the original then optimizes with its line-search driver even when EF is given); the other
+families are skipped. Output: /out/hidden/<case>/<case>.{mop,json} (kind fmt, variant zmat).
 """
 
 import json
@@ -217,6 +219,34 @@ ODD = {
         ("H", 1.10, 109.5, -60.0, 3, 2, 1),
     ],
 }
+# nvar 1 or 2 (PROBE_NVAR): rows as above; FLAGGED lists (row, coordinate) pairs that get flag 1, coordinate 0 = distance,
+# 1 = angle, 2 = dihedral; every other flag is 0. Start values are off the minimum along a stiff coordinate.
+NVAR = {
+    "formaldehyde_co": ([("O", 0, 0, 0, 0, 0, 0), ("C", 1.26, 0, 0, 1, 0, 0), ("H", 1.10, 122.0, 0, 2, 1, 0),
+                         ("H", 1.10, 122.0, 180.0, 2, 1, 3)], [(1, 0)]),
+    "hydrogen_cyanide_ch": ([("N", 0, 0, 0, 0, 0, 0), ("C", 1.16, 0, 0, 1, 0, 0), ("H", 1.12, 180.0, 0, 2, 1, 0)],
+                            [(2, 0)]),
+    "water_angle": ([("O", 0, 0, 0, 0, 0, 0), ("H", 0.96, 0, 0, 1, 0, 0), ("H", 0.96, 99.0, 0, 1, 2, 0)], [(2, 1)]),
+    "ethane_cc": ([("C", 0, 0, 0, 0, 0, 0), ("C", 1.58, 0, 0, 1, 0, 0), ("H", 1.10, 110.5, 0, 1, 2, 0),
+                   ("H", 1.10, 110.5, 120.0, 1, 2, 3), ("H", 1.10, 110.5, -120.0, 1, 2, 3),
+                   ("H", 1.10, 110.5, 60.0, 2, 1, 3), ("H", 1.10, 110.5, 180.0, 2, 1, 3),
+                   ("H", 1.10, 110.5, -60.0, 2, 1, 3)], [(1, 0)]),
+    "acetonitrile_cn": ([("N", 0, 0, 0, 0, 0, 0), ("C", 1.19, 0, 0, 1, 0, 0), ("C", 1.44, 180.0, 0, 2, 1, 0),
+                         ("H", 1.10, 110.2, 60.0, 3, 2, 1), ("H", 1.10, 110.2, 120.0, 3, 2, 4),
+                         ("H", 1.10, 110.2, -120.0, 3, 2, 4)], [(1, 0)]),
+    "methanol_coh": ([("C", 0, 0, 0, 0, 0, 0), ("O", 1.42, 0, 0, 1, 0, 0), ("H", 0.96, 103.0, 0, 2, 1, 0),
+                      ("H", 1.10, 109.5, 180.0, 1, 2, 3), ("H", 1.10, 109.5, 60.0, 1, 2, 3),
+                      ("H", 1.10, 109.5, -60.0, 1, 2, 3)], [(2, 1)]),
+    "chloromethane_ccl": ([("Cl", 0, 0, 0, 0, 0, 0), ("C", 1.83, 0, 0, 1, 0, 0), ("H", 1.10, 108.0, 0, 2, 1, 0),
+                           ("H", 1.10, 108.0, 120.0, 2, 1, 3), ("H", 1.10, 108.0, -120.0, 2, 1, 3)], [(1, 0)]),
+    "formamide_cn_co": ([("O", 0, 0, 0, 0, 0, 0), ("C", 1.22, 0, 0, 1, 0, 0), ("N", 1.40, 124.0, 0, 2, 1, 0),
+                         ("H", 1.10, 120.0, 180.0, 2, 1, 3), ("H", 1.00, 120.0, 0.0, 3, 2, 1),
+                         ("H", 1.00, 120.0, 180.0, 3, 2, 1)], [(1, 0), (2, 0)]),
+    "acetaldehyde_cc_angle": ([("O", 0, 0, 0, 0, 0, 0), ("C", 1.22, 0, 0, 1, 0, 0), ("C", 1.50, 128.0, 0, 2, 1, 0),
+                               ("H", 1.11, 120.0, 180.0, 2, 1, 3), ("H", 1.10, 110.0, 0.0, 3, 2, 1),
+                               ("H", 1.10, 110.0, 120.0, 3, 2, 1), ("H", 1.10, 110.0, -120.0, 3, 2, 1)], [(2, 1)]),
+}
+
 ROTORS = [
     "toluene",
     "chloroethane",
@@ -297,6 +327,19 @@ def keep(key, kw, els, body, is_opt):
     shutil.copy(f"{w}/{key}.mop", d)
     print("kept", key, r0["heat_of_formation"], flush=True)
 
+
+def lines_flagged(rows, flagged):
+    out = []
+    for k, (e, r, a, d, na, nb, nc) in enumerate(rows):
+        f = [int((k, j) in flagged) for j in range(3)]
+        out.append(f" {e}  {r:.8f} {f[0]}  {a:.8f} {f[1]}  {d:.8f} {f[2]}  {na} {nb} {nc}")
+    return out
+
+
+if os.environ.get("PROBE_NVAR"):
+    for name, (rows, flagged) in NVAR.items():
+        keep(f"zmat_nvar{len(flagged)}_{name}_opt", OPT, [r[0] for r in rows], lines_flagged(rows, set(flagged)), True)
+    sys.exit(0)
 
 if os.environ.get("PROBE_A0"):
     LINEAR, ROTORS = LINEAR_A0, []

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import corrections
+from .cosmo import CosmoParams, CosmoModel
 from .constants import A0, FPC_1, FPC_8, FPC_9, MASS
 from .hamiltonian import Hamiltonian, build_hamiltonian
 from .params import ELEMENTS
@@ -23,6 +24,7 @@ class Evaluation:
     charges: np.ndarray
     ip: float
     dipole: float
+    cosmo: CosmoModel | None = None
 
 
 def base_atheat(z):
@@ -136,18 +138,39 @@ def evaluate(
     )
 
 
-def evaluate_cosmo(job_z, coords, el, cp, precise=False, gnorm=0.0):
-    """Single point with the COSMO solvent (EPS=): port of the COMPFG sequence for 'noeps'.
+def evaluate_cosmo(
+    job_z: list[int],
+    coords: np.ndarray,
+    el: Electrons,
+    cp: CosmoParams,
+    precise: bool = False,
+    gnorm: float = 0.0,
+    *,
+    state: ScfState | None = None,
+    last: bool = True,
+    limscf: bool = False,
+) -> Evaluation:
+    """Rebuild the screening surface and run the SCF for a single geometry.
 
-    1. the cavity is built (this also moves the atoms by ~3e-9 A, as in COSCAV);
-    2. a gas-phase SCF is run (ITER);
-    3. the screening terms are added (ADDNUC: core-core energy, ADDHCR: H matrix) and a second
-       SCF is run that starts from the gas-phase density (ITER is called a second time, with the
-       state it keeps between calls).
+    MOPAC's COMPFG first solves the gas-phase system only on the first call
+    of each job. Later calls inherit the solvent density at the previous
+    geometry but always rebuild the cavity and charge operators.
+
+    Args:
+        job_z: Atomic numbers in input order.
+        coords: Cartesian coordinates in Angstrom, one row per atom.
+        el: Atomic orbital and electron occupations for this job.
+        cp: Solvent dielectric and cavity parameters.
+        precise: Apply MOPAC's PRECISE convergence thresholds.
+        gnorm: Gradient norm supplied by the optimizer in kcal/mol/Angstrom.
+        state: Mutable density history, shared across EF steps when supplied.
+        last: Recompute final orbital energies for a reporting step.
+        limscf: Allow the optimization driver's early energy exit.
+
+    Returns:
+        Solvated energy, density, electrostatic properties and active cavity.
     """
     import copy
-
-    from .cosmo import CosmoModel
 
     coords = np.asarray(coords, float)
     tore = [ELEMENTS[zz].tore for zz in job_z]
@@ -156,8 +179,19 @@ def evaluate_cosmo(job_z, coords, el, cp, precise=False, gnorm=0.0):
     ham = build_hamiltonian(job_z, coords, el.offsets)
     corr = corrections.correction_energy(job_z, coords)
     atheat = base_atheat(job_z) + corr["total"]
-    state = ScfState()
-    run_scf(ham, el, atheat, st=state, gnorm=gnorm, precise=precise, last=True)
+    if state is None:
+        state = ScfState()
+    if state.nscf == 0:
+        run_scf(
+            ham,
+            el,
+            atheat,
+            st=state,
+            gnorm=gnorm,
+            precise=precise,
+            last=last,
+            limscf=limscf,
+        )
     ham2 = copy.copy(ham)
     ham2.h = model.add_to_h(ham.h)
     ham2.enuclr = ham.enuclr + model.enuc
@@ -168,7 +202,8 @@ def evaluate_cosmo(job_z, coords, el, cp, precise=False, gnorm=0.0):
         st=state,
         gnorm=gnorm,
         precise=precise,
-        last=True,
+        last=last,
+        limscf=limscf,
         fock_hook=model.fock,
     )
     heat = (res.ee + ham2.enuclr) * FPC_9 + atheat

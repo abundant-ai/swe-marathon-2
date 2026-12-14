@@ -4,17 +4,23 @@ import numpy as np
 
 from . import gradient
 from .constants import MASS
-from .energy import evaluate
+from .energy import Evaluation, evaluate, evaluate_cosmo
+from .cosmo import get_params
 from .optimize import ef_minimize
-from .scf import ScfState
+from .scf import DEFAULT_ITERATION_LIMIT, ScfState
 from .system import Electrons, Job
 
 
-def single_point_cosmo(job: Job):
-    """1SCF with the COSMO solvent (EPS=)."""
-    from .cosmo import get_params
-    from .energy import evaluate_cosmo
+def single_point_cosmo(job: Job) -> dict[str, float | list[float]]:
+    """Apply the solvent cavity at the given geometry without relaxation.
 
+    Args:
+        job: Cartesian single point with dielectric constant and optional GRAD.
+
+    Returns:
+        Gas-phase observable names evaluated in solution, plus cavity area
+        and volume and any requested gradient components.
+    """
     z = job.z
     el = Electrons(z, job.charge, job.uhf, job.msdel)
     kw = {}
@@ -43,15 +49,33 @@ def single_point_cosmo(job: Job):
     return out
 
 
-def single_point(job: Job):
+def single_point(job: Job) -> dict[str, float | list[float] | str]:
+    """Evaluate a single point, including recovery after ordinary SCF stalls.
+
+    Args:
+        job: Parsed Cartesian input with requested derivative flags.
+
+    Returns:
+        Scalar and per-atom observables for a converged calculation. A failed
+        recovery returns just the status, so no stale values are presented.
+    """
     if job.eps is not None:
         return single_point_cosmo(job)
     z = job.z
     el = Electrons(z, job.charge, job.uhf, job.msdel)
     ev = evaluate(
-        z, job.coords, el, state=ScfState(), gnorm=0.0, precise=job.precise, last=True
+        z,
+        job.coords,
+        el,
+        state=ScfState(recover_stalls=True),
+        gnorm=0.0,
+        precise=job.precise,
+        last=True,
     )
+    if ev.scf.niter > DEFAULT_ITERATION_LIMIT:
+        return {"convergence_status": "unconverged"}
     out = {
+        "convergence_status": "converged",
         "heat_of_formation": ev.heat,
         "atom_charges": ev.charges.tolist(),
         "ionization_potential": ev.ip,
@@ -63,7 +87,17 @@ def single_point(job: Job):
     return out
 
 
-def optimise(job: Job):
+def optimise(job: Job) -> tuple[dict[str, float | list[float]], dict[str, int | str]]:
+    """Optimize a Cartesian molecule using EF on its gas or solvent surface.
+
+    Args:
+        job: Parsed input including variable flags and an optional dielectric.
+
+    Returns:
+        Output properties for the final geometry and optimizer diagnostics.
+        A solvent search that exhausts its trust radius restarts from the
+        input geometry with a fresh electronic state and shorter steps.
+    """
     z = job.z
     el = Electrons(z, job.charge, job.uhf, job.msdel)
     state = ScfState()
@@ -72,11 +106,33 @@ def optimise(job: Job):
     free = job.flags.ravel() == 1
     xfull = job.coords.ravel().copy()
 
-    def fun(xf, last, want_grad, gnorm):
-        x = xfull.copy()
-        x[free] = xf
+    cp = get_params(job.eps) if job.eps is not None else None
+
+    def sample(x: np.ndarray, last: bool, gnorm: float) -> Evaluation:
+        """Evaluate the requested geometry with the current density history.
+
+        Args:
+            x: All Cartesian coordinates in input order, Angstrom.
+            last: Request final orbital energies.
+            gnorm: Previous gradient norm used to set SCF accuracy.
+
+        Returns:
+            Energy and electronic state at this geometry.
+        """
         coords = x.reshape(n, 3)
-        ev = evaluate(
+        if cp is not None:
+            return evaluate_cosmo(
+                z,
+                coords,
+                el,
+                cp,
+                state=state,
+                gnorm=gnorm,
+                precise=job.precise,
+                last=last,
+                limscf=True,
+            )
+        return evaluate(
             z,
             coords,
             el,
@@ -86,27 +142,47 @@ def optimise(job: Job):
             last=last,
             limscf=True,
         )
-        g = None
-        if want_grad:
-            g = gradient.cartesian_gradient(z, coords, el, ev.scf, job.precise).ravel()[
-                free
-            ]
-        return ev.heat, g
+
+    def fun(
+        xf: np.ndarray, last: bool, want_grad: bool, gnorm: float
+    ) -> tuple[float, np.ndarray | None]:
+        """Apply the free-coordinate mask to one EF energy and gradient evaluation.
+
+        Args:
+            xf: Free coordinates in Angstrom, flattened in atom order.
+            last: Whether the optimizer requests final SCF accuracy.
+            want_grad: Whether to compute the derivative at this point.
+            gnorm: Previous gradient norm used to set SCF accuracy.
+
+        Returns:
+            Heat in kcal/mol and, if requested, the gradient in kcal/mol/Angstrom.
+        """
+        x = xfull.copy()
+        x[free] = xf
+        ev = sample(x, last, gnorm)
+        if not want_grad:
+            return ev.heat, None
+        # DERIV calls GMETRY again. DCART uses the unperturbed geometry,
+        # while DIEGRD uses the screening surface built by COSCAV.
+        g = gradient.cartesian_gradient(z, x.reshape(n, 3), el, ev.scf, job.precise)
+        if ev.cosmo is not None:
+            g += ev.cosmo.gradient(ev.scf.p)
+        return ev.heat, g.ravel()[free]
 
     xf, info = ef_minimize(fun, xfull[free], masses, tol2=job.gnorm_limit)
+    if cp is not None and info["status"] == "trust":
+        # Rebuilding a discrete solvent cavity can spoil the local EF
+        # model. Do not carry a rejected trial's density into a restart.
+        for radius in (0.12, 0.05):
+            state = ScfState()
+            xf, info = ef_minimize(
+                fun, xfull[free], masses, tol2=job.gnorm_limit, dmax=radius
+            )
+            if info["status"] != "trust":
+                break
     x = xfull.copy()
     x[free] = xf
-    # final SCF at the optimised geometry (last = 1)
-    ev = evaluate(
-        z,
-        x.reshape(n, 3),
-        el,
-        state=state,
-        gnorm=0.0,
-        precise=job.precise,
-        last=True,
-        limscf=True,
-    )
+    ev = sample(x, True, 0.0)
     out = {
         "heat_of_formation": ev.heat,
         "atom_charges": ev.charges.tolist(),
@@ -114,6 +190,8 @@ def optimise(job: Job):
         "dipole": ev.dipole,
         "optimized_geometry": x.tolist(),
     }
+    if ev.cosmo is not None:
+        out.update(area=ev.cosmo.cav.area, volume=ev.cosmo.cav.volume)
     return out, info
 
 

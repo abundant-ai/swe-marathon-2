@@ -3,17 +3,40 @@ artifacts = ["/workspace/solver"]
 
 [task]
 name = "abundant/swe-m2_scientific-computing_legacy-solver-port"
-description = "Port MOPAC's PM7 method from 145k lines of Fortran 90 to Python, then add FORCE, protein-scale single points, legacy input formats, COSMO implicit solvation, solvent gradients, elements with d orbitals (transition metals and heavier main-group elements) configuration interaction for excited and open-shell states, protein geometry optimization that stops after a fixed number of cycles (an analytic protein gradient and the original's optimizer), and single points of polymers, layers and crystals given with translation vectors in one session, graded against the original program, whose references exist only in the verifier."
+description = "Port MOPAC 23.2.5's PM7 calculations from Fortran to Python. Match molecular and protein calculations, legacy formats, solvent and periodic models, SCF recovery, reaction paths, transition states and excited states in a single session."
 authors = [{ name = "Jack", email = "jkaisun1@gmail.com" }]
 keywords = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numerical-parity", "scaling"]
 
 [metadata]
 category = "scientific-computing"
-reward_type = "fraction of the ten areas in which every hidden case and every example (visible case) of the area passes (an area counts only when all its jobs are right); the mean over the areas of the hidden pass fraction is kept as score_raw"
+reward_type = "Fraction of 15 equally weighted areas where every hidden job and every example passes. score_raw is the unweighted mean of the hidden pass fractions."
 tags = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numerical-parity", "scaling"]
-difficulty_explanation = "Port a 145k-line Fortran code to numerically identical Python (PM7 single points and optimization), then reproduce its FORCE with the symmetry-reduced Hessian, protein-scale single points (about 640 and 3,300 to 4,500 atoms, 30 min on 8 cores), Z-matrix and PDB input, COSMO implicit solvation (energy, charges, area, volume) and its analytic gradients, PM7 for 13 elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag), RHF half-electron SCF with multi-electron configuration interaction (C.I.=, OPEN, EXCI, BIRAD, ROOT=) for excited singlet, triplet, doublet and quartet states, and the geometry after exactly n cycles of the original's L-BFGS optimizer on proteins of 640 to 900 atoms (the pair-wise energy gradient with the original's finite-difference stencil, the optimizer with its step limits and its line-search state, and the SCF with the early stop that the original uses far from a minimum), and the original's cluster treatment of periodic cells (image sums of the integrals, nearest-image exchange, truncated point charges, its periodic SCF, dispersion and hydrogen-bond corrections with images, and the gradient over images as the original files it) for polymers, layers and crystals of up to about 65 atoms, all in one session without the original binary. The numbers must match the original program to the stated tolerances, including its SCF stopping behavior."
-solution_explanation = "Reference solution is a pure numpy/scipy PM7 solver with FORCE (symmetry-reduced Hessian), a divide-and-conquer SCF for proteins, Z-matrix and PDB readers, COSMO with analytic gradients, the d-orbital elements, the half-electron SCF with configuration interaction, the fixed-cycle protein optimizer (the L-BFGS driver and the protein gradient), and the periodic-cell single point with its gradient, all ported from the MOPAC source. It scores 1.0 on all ten areas."
-verification_explanation = "Grading is output-only: the port is judged by the numbers run.py writes for jobs it has not seen, as the brief states; the source is not reviewed (the solver-folder filter of the brief is a fixed list of file names and signatures, not a source audit; every number still has to be computed inside the offline container, which has no MOPAC binary and no Fortran compiler). References are MOPAC 23.2.5 outputs (the values of its AUX(PRECISION=9) file, or the main-output numbers for the few quantities it prints only there, as the brief lists) stored in the verifier image. The verifier runs the solver on every hidden case as an unprivileged user in a fresh working directory that holds only the job input, with fixed denominators (64, 52, 9, 121, 57, 59, 85, 57, 10 and 63 cases in ten areas); a case passes when every quantity is within its tolerance (compared exactly on the decimal numbers written, without slack), and the reward is the fraction of the ten areas in which every hidden case and every example of the area (the visible cases, which the agent also has) passes (an area counts only when all its jobs are right). The per-area mean is kept as score_raw, and the pooled pass fraction is written next to the reward."
+difficulty_explanation = "Port a 145k-line Fortran code to numerically identical Python (PM7 single points and optimization), then reproduce its FORCE with the symmetry-reduced Hessian, protein-scale single points (about 640 and 3,300 to 4,500 atoms, 30 min on 8 cores), Z-matrix and PDB input, COSMO implicit solvation (energy, charges, area, volume) and its analytic gradients, PM7 for 13 elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag), RHF half-electron SCF with multi-electron configuration interaction (C.I.=, OPEN, EXCI, BIRAD, ROOT=) for excited singlet, triplet, doublet and quartet states, and the geometry after exactly n cycles of the original's L-BFGS optimizer on proteins of 640 to 900 atoms (the pair-wise energy gradient with the original's finite-difference stencil, the optimizer with its step limits and its line-search state, and the SCF with the early stop that the original uses far from a minimum), and the original's cluster treatment of periodic cells (image sums of the integrals, nearest-image exchange, truncated point charges, its periodic SCF, dispersion and hydrogen-bond corrections with images, and the gradient over images as the original files it) for polymers, layers and crystals of up to about 65 atoms, all in one session without the original binary. The numbers must match the original program to the stated tolerances, including its SCF stopping behavior. The added workflows couple electronic-state selection and SCF recovery with optimization, finite differences, vibrational analysis and solvent response."
+solution_explanation = "The Python port uses NumPy and SciPy. It implements PM7, FORCE, protein calculations, Z-matrix and PDB input, COSMO, d orbitals, configuration interaction, periodic single points, SCF recovery, relaxed scans, saddle searches with signed normal modes, solvent optimization and excited-state relaxation."
+verification_explanation = "The verifier compares the solver's outputs to private MOPAC 23.2.5 references. It stages each job in a fresh directory under an unprivileged user. The release manifest fixes 856 hidden jobs and 31 examples across 15 areas and checks their file hashes. A job needs every required field within its inclusive limit and must meet both the individual and aggregate time limits. Each area counts once and requires all its jobs. The verifier reports mean per-area and pooled hidden pass fractions separately."
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-12-14T01:42:27Z"
+source_ref = "Oddish publishable SHA-256 ee2c046a10bf9d8e01f2e292cb1db42a7c5cae407b4b4fbcfef8460e4507e2e6"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 3
+realism = 4
+difficulty = 5
+initial_feasibility = 4
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "high"
+difficulty = "medium"
+initial_feasibility = "high"
 
 [agent]
 timeout_sec = 43200

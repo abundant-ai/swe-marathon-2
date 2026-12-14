@@ -3,7 +3,54 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-11 (latest): version 38 (coverage gaps found by the v35 probe audits)
+## Update 2026-12-14 (latest): version 43 (version 41 plus 11,600-atom proteins in area 3)
+
+Versions 39 to 41 were uploaded to Oddish from another checkout (v40: SCF recovery, relaxed scans, transition states;
+v41: pre-trial review fixes; 15 areas, `tests/release.json` with per-area counts and SHA-256 digests checked by
+`tests/corpus.py`). This branch now carries their runtime files, read back with `oddish cat --version 41`.
+Version 42 was uploaded from this branch before that and lacks the v40/v41 work; do not use it.
+Version 43 = version 41 + the three area-3 cases below: `BASE_COUNTS` area 3 (9, 1) -> (12, 1), `release.json`
+area 3 hidden 12 with a new digest (the other 14 digests are unchanged), `task.toml` 856 hidden jobs,
+and the brief's area-3 scope. `scripts/package_task.py` now stages the files and areas of `release.json`
+and reproduces the uploaded bundle byte for byte.
+
+Why the new cases: version 39 (instruction wording only: the ten equally important areas) was scored 1.0 by the Fable 5.2 trial 280 (5.17 h agent
+time). Its solver was pulled and probed with new hidden-style candidates made from what the trajectory showed it had and had not
+ported (all made with the original and screened as usual: three rotated copies, a repeat run and a one-thread run):
+
+* `scripts/make_fable_probe.py` (45 kept): linear and cumulene molecules in area 1, 27 high-symmetry FORCE jobs in area 2,
+  Al and Si hydroxides, silanols and silyl ethers in area 7. Fable passed all 45. The reference solution failed 7
+  (force_propyne frequencies, force_trichlorobenzene_135 ZPE, and the five Si-O-H cases, which need a Si-O-H correction that the
+  reference does not have), so none of them are added.
+* `PROBE_NVAR=1 scripts/make_zmat_probe.py` (9 Z-matrix optimizations with one or two flagged variables): Fable and the
+  reference passed all 9; not added.
+* Earlier in the same probe: 87 C.I. edge candidates (Fable passed all) and strained proteins at sigma 0.08 (Fable passed; the
+  reference failed the heat; sigma 0.10 gives no aux from the original).
+
+Nothing a straight port of the Fortran gives was found that Fable missed. Its protein SCF (`bigscf.py`) is dense: it keeps
+several n x n arrays (n = number of atomic orbitals). Area 3 therefore gains proteins too large for a dense SCF in 16 GB
+(`scripts/make_protein_large.py`, input `Bacteriorhodopsin_1BRR.ent` from the MOPAC repository's `tests/` folder): the
+trimer with the retinal HETATM records removed, hydrogens added by the original (`ADD-H`), 11,613 atoms, 28,594 atomic
+orbitals, charge 0; one n x n double array is 6.5 GB. Three cases: unperturbed, and Gaussian noise of 0.02 and 0.04 A
+(fixed seeds). Reference: the original's `PM7 1SCF MOZYME`; rotated and translated copies agree to 0.011 kcal/mol and 0.0014 e.
+The original takes 537 s per job (8 threads).
+
+The retinal is removed because the trimer with it (11,747 atoms, charge +2) has three protonated Schiff bases that are
+almost degenerate: the reference solution converged 3.1 kcal/mol below the original's MOZYME result (charges off by 0.10 on
+the retinal carbons and Lys216 NZ), and so did the Fable solver (2.8 kcal/mol), so the original's result there is a property of
+its MOZYME path, not of PM7.
+
+Fable's solver on these jobs: killed for memory after 4 s locally (8 GB VM); with n = 28,594 its resident arrays need about
+20 GB, so it also fails at 16 GB on the platform. The reference solution (`pm7/scale.py`, sparse) passes all three locally
+(v38 solver: 503, 358 and 359 s; v41 solver: 604, 363 and 363 s; 6.9 GB peak; unperturbed: heat -0.19 kcal/mol,
+largest charge error 0.0025 e). The v41 oracle used 10,483 s of the 34,000 s suite budget. The brief's area-3
+scope now says "of about 640 atoms, of about 3,300 to 4,500 atoms and of about 11,600 atoms".
+
+Hidden cases: 856 (area 3: 9 -> 12); examples 31 (unchanged from version 41).
+
+Version 43 passed nop 0 (0/856, 0/31 examples) / oracle 1.0 (856/856, 31/31) (trials 312 and 313).
+
+## Update 2026-12-11: version 38 (coverage gaps found by the v35 probe audits)
 
 Versions 36 and 37 are probes of version 35. Their audits found two should-fix coverage gaps that also apply to version 35;
 `scripts/make_noaux.py` (same checks as before: the original's run on the new input must reproduce the stored heat exactly

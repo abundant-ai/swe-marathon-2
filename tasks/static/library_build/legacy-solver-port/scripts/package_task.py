@@ -1,18 +1,18 @@
 """Stage the runtime files of legacy-solver-port into a bundle (default: experiment/dist/<slug>).
 
 Runtime files only: task.toml, instruction.md, environment/ (with examples/), solution/, and the verifier build
-context tests/{Dockerfile,test.sh,verify.py,verify_core.py} plus tests/private/step1..10 (the hidden and visible
-references of the ten areas). Needs the Git-ignored tests/private/ folder (see README: how the references are
+context tests/{Dockerfile,test.sh,verify.py,verify_core.py,corpus.py,release.json,test_accuracy.py} plus
+tests/private/step<k> for every area k listed in tests/release.json (hidden and visible references). Needs the Git-ignored tests/private/ folder (see README: how the references are
 regenerated; a copy lives with the author).
 """
 
 import argparse
+import json
 import shutil
 import tomllib
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
-AREAS = 10
 
 
 def package(output: Path) -> Path:
@@ -29,9 +29,9 @@ def package(output: Path) -> Path:
         shutil.copytree(TASK / sub, target / sub, ignore=ignore)
     tests = target / "tests"
     tests.mkdir()
-    for f in ("Dockerfile", "test.sh", "verify.py", "verify_core.py"):
+    for f in ("Dockerfile", "test.sh", "verify.py", "verify_core.py", "corpus.py", "release.json", "test_accuracy.py"):
         shutil.copy2(TASK / "tests" / f, tests / f)
-    for k in range(1, AREAS + 1):
+    for k in (a["id"] for a in json.loads((TASK / "tests" / "release.json").read_text())):
         private = TASK / "tests" / "private" / f"step{k}"
         if not (private / "hidden").is_dir():
             raise FileNotFoundError(private / "hidden")

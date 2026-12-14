@@ -8,7 +8,7 @@ from . import gradient
 from .constants import FPC_9, MASS, PI
 from .energy import evaluate
 from .scf import ScfState
-from .system import Electrons, connectivity
+from .system import Electrons, Job, connectivity
 from .sym import point_group_ops, build_group
 
 SCFCRT = None
@@ -246,12 +246,35 @@ def mopac_frame(coords):
     return v @ np.array([ex, ey, ez]).T
 
 
-def force_job(job):
+def force_job(
+    job: Job, *, initial_coords: np.ndarray | None = None
+) -> dict[str, float | list[float]]:
+    """Compute the signed spectrum at a fixed geometry.
+
+    Args:
+        job: Cartesian structure and FORCE settings.
+        initial_coords: Optional starting structure of a saddle search in
+            Angstrom. Seed the SCF in the same molecular frame before
+            approaching an exact symmetry plane to preserve occupations.
+
+    Returns:
+        Heat of formation and zero-point energy in kcal/mol, and the
+        sorted vibrational frequencies in inverse centimeters.
+    """
     z = job.z
     n = len(z)
     el = Electrons(z, job.charge, job.uhf, job.msdel)
     coords = mopac_frame(job.coords)
     state = ScfState()
+    if initial_coords is not None:
+        evaluate(
+            z,
+            mopac_frame(initial_coords),
+            el,
+            state=state,
+            precise=job.precise,
+            force=True,
+        )
     ev = evaluate(
         z,
         coords,

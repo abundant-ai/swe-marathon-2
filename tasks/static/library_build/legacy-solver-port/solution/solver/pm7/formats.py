@@ -311,3 +311,157 @@ def optimise_internal(job, zi, tight=2.0e-4):
         "optimized_geometry": np.asarray(xr, float).ravel().tolist(),
     }
     return out, xall, vfinal
+
+
+def scan_path(job: Job, zi: ZInfo) -> dict[str, list[dict[str, float | list[float]]]]:
+    """Relax the free internals at every point of a uniform Z-matrix scan.
+
+    MOPAC's PATHK branch starts at the input coordinate. On each subsequent
+    step it increments that coordinate only, retaining the relaxed values of
+    every other variable and starting a fresh electronic calculation.
+
+    Args:
+        job: Parsed atom and keyword data with STEP and POINT.
+        zi: Internal coordinates with precisely one reaction flag. A local
+            copy carries the previous geometry, leaving this input untouched.
+
+    Returns:
+        Ordered path points with coordinates in Angstrom or degrees,
+        heats in kcal/mol and Cartesian geometries in Angstrom.
+
+    Raises:
+        ValueError: Missing scan parameters or invalid reaction flags.
+    """
+    step = re.search(r"\bSTEP=([^\s]+)", job.keywords, re.I)
+    count = re.search(r"\bPOINT=(\d+)", job.keywords, re.I)
+    axes = np.argwhere(np.asarray(zi.flags) == -1)
+    if not step or not count or len(axes) != 1 or not zi.variables():
+        raise ValueError(
+            "A path needs STEP, POINT, one driven coordinate and free variables"
+        )
+    atom, column = axes[0]
+    matrix = ZInfo(zi.elements, zi.vals.copy(), zi.flags, zi.refs)
+    start = float(zi.vals[atom, column])
+    increment = fortran_float(step.group(1))
+    points = []
+    for index in range(int(count.group(1))):
+        coordinate = start + index * increment
+        matrix.vals[atom, column] = coordinate
+        heat, geometry = _relax_point(job, matrix)
+        points.append(
+            {
+                "coordinate": coordinate,
+                "heat_of_formation": heat,
+                "optimized_geometry": geometry,
+            }
+        )
+    return {"path_points": points}
+
+
+def _path_positions(values: np.ndarray, zi: ZInfo) -> np.ndarray:
+    """Convert a batch of perturbed internal coordinates to Cartesian positions.
+
+    Args:
+        values: Rows of internal coordinates in Angstrom and radians, shaped
+            (perturbation count, atom count, 3).
+        zi: Common Z-matrix connectivity and indices of non-dummy atoms.
+
+    Returns:
+        Cartesian positions in Angstrom with dummy atoms removed. Vectorizing
+        over the central-difference stencil keeps the path Jacobian cheap.
+    """
+    xyz = np.zeros_like(values)
+    for i, (a, b, c) in enumerate(zi.refs):
+        if a is None:
+            continue
+        radius, angle, dihedral = values[:, i, :].T
+        if b is None:
+            xyz[:, i] = xyz[:, a]
+            xyz[:, i, 0] += radius
+            continue
+        axis = xyz[:, b] - xyz[:, a]
+        axis /= np.linalg.norm(axis, axis=1)[:, None]
+        if c is None:
+            planar = np.broadcast_to([0.0, 1.0, 0.0], axis.shape)
+            direction = axis * np.cos(angle)[:, None] + planar * np.sin(angle)[:, None]
+        else:
+            normal = np.cross(xyz[:, b] - xyz[:, c], -axis)
+            norms = np.linalg.norm(normal, axis=1)
+            if np.any(norms < 1.0e-8):
+                raise ValueError("Undefined dihedral on a linear Z-matrix reference")
+            normal /= norms[:, None]
+            planar = np.cross(normal, -axis)
+            perpendicular = (
+                planar * np.cos(dihedral)[:, None] - normal * np.sin(dihedral)[:, None]
+            )
+            direction = (
+                axis * np.cos(angle)[:, None] + perpendicular * np.sin(angle)[:, None]
+            )
+        xyz[:, i] = xyz[:, a] + radius[:, None] * direction
+    return xyz[:, zi.real]
+
+
+def _relax_point(job: Job, matrix: ZInfo) -> tuple[float, list[float]]:
+    """Follow the EF minimization branch at one constrained scan point.
+
+    Args:
+        job: Electronic state and convergence controls for the whole path.
+        matrix: Starting geometry in Angstrom and degrees. Only its free
+            coordinates are overwritten for the next point.
+
+    Returns:
+        Heat in kcal/mol and flattened Cartesian coordinates in Angstrom.
+    """
+    from .optimize import ef_minimize
+
+    z = job.z
+    el = Electrons(z, job.charge, job.uhf, job.msdel)
+    state = ScfState()
+    variables = matrix.variables()
+    rows, cols = np.asarray(variables).T
+    nv = len(rows)
+    step = 1.0e-7
+    raw = matrix.vals.copy()
+    raw[:, 1:] = np.radians(raw[:, 1:])
+    offsets = np.vstack([np.zeros(nv), np.eye(nv) * step, -np.eye(nv) * step])
+    samples = np.repeat(raw[None], 1 + 2 * nv, axis=0)
+
+    def trial(
+        q: np.ndarray, last: bool, want_grad: bool, gnorm: float
+    ) -> tuple[float, np.ndarray | None]:
+        """Evaluate EF's trial heat and transform Cartesian gradients as in JCARIN.
+
+        Args:
+            q: Free distances in Angstrom and angles in radians.
+            last: Request final orbital energies.
+            want_grad: Request a gradient as well as a heat.
+            gnorm: Gradient norm for the intermediate SCF stopping threshold.
+
+        Returns:
+            Heat in kcal/mol and optional gradient over the free variables.
+        """
+        samples[:, rows, cols] = q + offsets
+        xyz = _path_positions(samples if want_grad else samples[:1], matrix)
+        ev = evaluate(
+            z,
+            xyz[0],
+            el,
+            state=state,
+            gnorm=gnorm,
+            precise=job.precise,
+            last=last,
+            limscf=True,
+        )
+        if not want_grad:
+            return ev.heat, None
+        g = gradient.cartesian_gradient(z, xyz[0], el, ev.scf, job.precise)
+        jacobian = (xyz[1 : nv + 1] - xyz[nv + 1 :]).reshape(nv, -1) / (2.0 * step)
+        return ev.heat, jacobian @ g.ravel()
+
+    diagonal = np.array([1000.0, 500.0, 200.0])[cols]
+    q, _ = ef_minimize(
+        trial, raw[rows, cols], np.empty(0), tol2=job.gnorm_limit, hess_diag=diagonal
+    )
+    heat, _ = trial(q, True, False, 0.0)
+    matrix.vals[rows, cols] = np.where(cols == 0, q, np.degrees(q))
+    return heat, _path_positions(samples[:1], matrix)[0].ravel().tolist()

@@ -2,19 +2,27 @@
 
 MOPAC's reference numbers (charges, IP, dipole, gradients) are taken from the density it
 holds when its own convergence test passes, so the loop has to be reproduced, not just the
-fixed point.  Pulay/Camp-King/pseudo-diagonalisation are not used by default and are not
-ported; every iteration does a full diagonalisation, exactly like MOPAC's default path.
+fixed point. For gas-phase single points the fallback stage implements the level
+shift reset, Camp–King interpolation and Pulay history of ITER. Every iteration does a full diagonalisation.
 
 State carried between calls is explicit in ``ScfState`` (densities, previous densities used
 by the extrapolator, level-shift variables, eigenvalues).
 """
 
 import math
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .hamiltonian import Hamiltonian
+    from .system import Electrons
 
 import numpy as np
 
 from .constants import FPC_9
+
+DEFAULT_ITERATION_LIMIT = 2000
 
 
 @dataclass
@@ -50,6 +58,7 @@ class ScfState:
     nscf: int = 0
     emin: float = 0.0
     irrr: int = 5
+    recover_stalls: bool = False
 
 
 @dataclass
@@ -162,23 +171,46 @@ def _density_open(c, nclose, nopen, fract):
 
 
 def run_scf(
-    ham,
-    el,
-    atheat,
-    st=None,
-    gnorm=0.0,
-    precise=False,
-    last=True,
-    scfcrt=None,
-    itrmax=2000,
-    full_exit_diag=True,
-    limscf=False,
-    force=False,
-    fock_hook=None,
-    pbc=0,
-):
-    """One call of ITER.  ``atheat`` is MOPAC's atheat (kcal/mol) at the time of the call;
-    it only enters through energy differences.  Returns ScfResult; ``st`` is updated."""
+    ham: "Hamiltonian",
+    el: "Electrons",
+    atheat: float,
+    st: ScfState | None = None,
+    gnorm: float = 0.0,
+    precise: bool = False,
+    last: bool = True,
+    scfcrt: float | None = None,
+    itrmax: int = DEFAULT_ITERATION_LIMIT,
+    full_exit_diag: bool = True,
+    limscf: bool = False,
+    force: bool = False,
+    fock_hook: Callable[[np.ndarray], np.ndarray] | None = None,
+    pbc: int = 0,
+) -> ScfResult:
+    """Solve ITER at a fixed geometry, optionally updating reusable SCF state.
+
+    Gas single points with recovery enabled reset the iteration counter once
+    ten iterations before the limit, then use separate Pulay histories for
+    the two spins. A count above the limit identifies exhausted recovery.
+
+    Args:
+        ham: Integrals and nuclear energy at the requested geometry.
+        el: Orbital indices, occupations and spin specification.
+        atheat: Atomic reference and corrections in kcal/mol.
+        st: Density history to update, or None for a new job.
+        gnorm: Gradient norm used to relax intermediate accuracy.
+        precise: Apply the PRECISE convergence threshold.
+        last: Request full final diagonalization.
+        scfcrt: Optional explicit energy threshold in kcal/mol.
+        itrmax: Maximum number of SCF cycles in each stage.
+        full_exit_diag: Enable final diagonalization on eligible steps.
+        limscf: Permit the geometry optimizer's early energy stopping rule.
+        force: Use the tighter vibrational-analysis threshold.
+        fock_hook: Optional density-dependent solvent operator.
+        pbc: Number of periodic translation vectors, zero for molecules.
+
+    Returns:
+        Electronic energy, orbital data, density and iteration diagnostics.
+    """
     n = el.norbs
     h = ham.h
     enuclr = ham.enuclr
@@ -323,15 +355,31 @@ def run_scf(
     iemax = 0
     escf0 = [0.0] * 6  # 1-based
     emin = st.emin
+    recovering = False
+    interpolation = None
     while True:
         if not rebuild:
-            niter += 1
+            if interpolation is None or not interpolation.active:
+                niter += 1
+            if st.recover_stalls and niter > itrmax - 10 and not recovering:
+                from .recovery import CampKing, Pulay
+
+                if not uhf and not halfe:
+                    interpolation = CampKing()
+
+                recovering = True
+                alpha, beta = Pulay(), Pulay()
+                niter = 1
+                bshift = 4.44
+                iredy = -4
+                eold = 100.0
+                newdg = False
             if niter > itrmax:
                 break
             # ---- Fock matrix (one-electron part, with level shift)
             if abs(shift) > 1.0e-10 and bshift != 0.0:
                 if niter > 1:
-                    if newdg and not halfe:
+                    if newdg and not halfe and not recovering:
                         if diff > 0.0:
                             shift = 1.0
                             if diff > 1:
@@ -351,6 +399,8 @@ def run_scf(
                     shift = max(-20.0, min(shfmax, shift))
                     if abs(shift - shfmax) < 1.0e-5:
                         shfmax = shfmax + 0.01
+                    if recovering:
+                        shift = 0.0 if newdg else -8.0
                     if uhf:
                         if newdg:
                             shiftb = ten - tenold
@@ -359,6 +409,8 @@ def run_scf(
                         if diff > 0.0:
                             shiftb = min(4.0, shiftb)
                         shiftb = max(-20.0, min(shfmax, shiftb))
+                        if recovering:
+                            shiftb = 0.0 if newdg else -8.0
                         eigb[ihomob:] = eigb[ihomob:] + shiftb
                 tenold = ten
                 if pl > plchek:
@@ -412,75 +464,98 @@ def run_scf(
             scorr = shift * (nopen - nclose) * enrgy * 0.25 * (fract * (2.0 - fract))
         escf = (ee + enuclr) * enrgy + atheat + scorr
         rebuild = False
-        diff = escf - eold
-        if diff > 0:
-            ten = ten - 1.0
-        else:
-            ten = ten * 0.975 + 0.05
-        sellim = max(selcon, 1.0e-15 * max(abs(ee), 1.0))
-        converged = (
-            niter > 4 and (pl == 0.0 or (pl < pltest and abs(diff) < sellim)) and ready
-        )
-        if converged:
-            if abs(shift) < 1.0e-10:
-                break
-            shift = 0.0
-            shiftb = 0.0
-            rebuild = True
-            continue
-        # ---- limscf: fast exit when the energy is consistently below/above the best so far
-        if limscf and emin != 0.0 and not (ci_job or halfe):
-            exit_now = False
-            if escf < emin:
-                iemax = 0
-                iemin = min(5, iemin + 1)
-                for k in range(1, iemin):
-                    escf0[k] = escf0[k + 1]
-                escf0[iemin] = escf
-                if iemin > 3:
-                    ok = True
-                    for k in range(2, iemin + 1):
-                        if abs(escf0[k] - escf0[k - 1]) > 0.05 * (emin - escf):
-                            ok = False
-                            break
-                    exit_now = ok
+        if interpolation is None or not interpolation.active:
+            diff = escf - eold
+            if diff > 0:
+                ten = ten - 1.0
             else:
-                iemin = 0
-                iemax = min(5, iemax + 1)
-                for k in range(1, iemax):
-                    escf0[k] = escf0[k + 1]
-                escf0[iemax] = escf
-                if iemax > 3:
-                    ok = True
-                    for k in range(2, iemax + 1):
-                        if abs(escf0[k] - escf0[k - 1]) > 0.05 * (escf - emin):
-                            ok = False
-                            break
-                    exit_now = ok
-            if exit_now:
+                ten = ten * 0.975 + 0.05
+            sellim = max(selcon, 1.0e-15 * max(abs(ee), 1.0))
+            converged = (
+                niter > 4
+                and (pl == 0.0 or (pl < pltest and abs(diff) < sellim))
+                and ready
+            )
+            if converged:
                 if abs(shift) < 1.0e-10:
                     break
                 shift = 0.0
                 shiftb = 0.0
                 rebuild = True
                 continue
-        ready = iredy > 0 and (abs(diff) < sellim * 10.0 or pl == 0.0)
-        iredy += 1
-        eold = escf
+            # ---- limscf: fast exit when the energy is consistently below/above the best so far
+            if limscf and emin != 0.0 and not (ci_job or halfe):
+                exit_now = False
+                if escf < emin:
+                    iemax = 0
+                    iemin = min(5, iemin + 1)
+                    for k in range(1, iemin):
+                        escf0[k] = escf0[k + 1]
+                    escf0[iemin] = escf
+                    if iemin > 3:
+                        ok = True
+                        for k in range(2, iemin + 1):
+                            if abs(escf0[k] - escf0[k - 1]) > 0.05 * (emin - escf):
+                                ok = False
+                                break
+                        exit_now = ok
+                else:
+                    iemin = 0
+                    iemax = min(5, iemax + 1)
+                    for k in range(1, iemax):
+                        escf0[k] = escf0[k + 1]
+                    escf0[iemax] = escf
+                    if iemax > 3:
+                        ok = True
+                        for k in range(2, iemax + 1):
+                            if abs(escf0[k] - escf0[k - 1]) > 0.05 * (escf - emin):
+                                ok = False
+                                break
+                        exit_now = ok
+                if exit_now:
+                    if abs(shift) < 1.0e-10:
+                        break
+                    shift = 0.0
+                    shiftb = 0.0
+                    rebuild = True
+                    continue
+            ready = iredy > 0 and (abs(diff) < sellim * 10.0 or pl == 0.0)
+            iredy += 1
+            eold = escf
         # ---- diagonalise, new density
+        if interpolation is not None and niter > 2:
+            candidate = interpolation.step(c, fa, escf / enrgy, na1el)
+            if candidate is not None:
+                c = candidate
+                p = _density(c, na2el, 2.0)
+                pa = p * 0.5
+                pb = pa.copy()
+                oknewd = pl < sellim or oknewd
+                newdg = (pl < trans and oknewd) or newdg
+                if pl < trans * 0.3333:
+                    oknewd = True
+                continue
+        mixing = recovering and newdg
+        if mixing and iredy > 1:
+            fa, pl = alpha.step(fa, pa)
+            if uhf:
+                fb, plb = beta.step(fb, pb)
         eigs, c = _diag(fa)
         pnew = _density(c, na2el if not uhf else nalpha, 2.0 if not uhf else 1.0)
         if halfe:
             pnew = _density_open(c, na2el, na1el, fract)
         if not uhf:
-            pl = _cnvg(pnew, pold, pold2, niter, rhfuhf)
+            if not mixing:
+                pl = _cnvg(pnew, pold, pold2, niter, rhfuhf)
             p = pnew
         else:
-            pl = _cnvg(pnew, pold, pold2, niter, rhfuhf)
+            if not mixing:
+                pl = _cnvg(pnew, pold, pold2, 7 if recovering else niter, rhfuhf)
             pa = pnew
             eigb, cb = _diag(fb)
             pnb = _density(cb, nbeta, 1.0)
-            plb = _cnvg(pnb, pbold, pbold2, niter, rhfuhf)
+            if not mixing:
+                plb = _cnvg(pnb, pbold, pbold2, 7 if recovering else niter, rhfuhf)
             pb = pnb
             p = pa + pb
         if not uhf:

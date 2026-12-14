@@ -12,14 +12,10 @@ REFS layout (private: values of MOPAC 23.2.5, never shipped to the solver):
   REFS/step8/...                                            configuration interaction and excited states (kind = ci)
   REFS/step9/...                                            protein optimization with a fixed number of cycles (kind = popt)
   REFS/step10/...                                           periodic systems with translation vectors (kind = pbc)
-Area N scores the areas 1..N (named step1..step10 in the references: PM7 points and optimization, FORCE, protein scale,
-input formats, COSMO, COSMO gradients, elements with d orbitals, configuration interaction, protein optimization with a
-fixed number of cycles, periodic systems). Only hidden cases count toward the reward; the denominator of each area is its
-number of hidden cases (fixed, no matter how many jobs crash). Visible cases (the examples the agent has) run after the
-hidden ones; they gate the `area` mode only (an area counts only when its examples pass as well). Reward mode `pooled`:
-hidden cases passed over all hidden cases; `mean`: the mean of the per-area scores, so that an area with few cases
-(protein scale: 5) weighs as much as one with many (input formats: 75); `area`: the fraction of areas in which every
-hidden case passes (an area counts only when all of its jobs are right), with the `mean` value kept as `score_raw`.
+The deployed entry point uses the ordered release manifest. For local diagnostics --step N
+runs a contiguous prefix and --areas I,J runs only the listed workflows. In area mode, a
+workflow counts only if every hidden case and every example passes. The diagnostics preserve
+the per-area mean and the pooled fraction over hidden cases.
 A case passes when every quantity is within tolerance. Any harness error exits non-zero and writes no reward.
 The solver directory is copied alone into a clean temp dir; jobs run with a minimal environment.
 """
@@ -36,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -66,6 +63,31 @@ COSMO = {
     "volume": 5e-2,
 }
 COSMOGRAD = {**COSMO, "gradients": 5e-3}
+COSMOOPT = {**COSMO, "geometry": OPT["geometry"]}
+TS = {
+    "heat_of_formation": OPT["heat_of_formation"],
+    "geometry": OPT["geometry"],
+    # MOPAC reoptimization of the saddle moved a mode by up to 2.76 cm^-1.
+    "frequencies": 3.0,
+}
+PBCOPT = {
+    "heat_of_formation": OPT["heat_of_formation"],
+    "geometry": OPT["geometry"],
+    "optimized_translation_vectors": OPT["geometry"],
+}
+CIOPT = {
+    "heat_of_formation": OPT["heat_of_formation"],
+    "geometry": OPT["geometry"],
+    "state_energy": 1e-3,
+    "excitation_energy": 1e-3,
+    "state_multiplicity": 0,
+}
+PATH_LIMITS = {
+    "coordinate": 1e-5,
+    "heat_of_formation": OPT["heat_of_formation"],
+    "geometry": OPT["geometry"],
+}
+FIELD_NAMES = {"geometry": "optimized_geometry", "internal": "internal_coordinates"}
 SCALE = {"heat_of_formation": 1.0, "atom_charges": 0.02}
 # Elements with d orbitals (area 7).  Looser than SP for the quantities that depend on where the original program's SCF
 # stops: its own single points move by up to 5e-4 in heat, 2.5e-4 in charges and IP and 5e-4 in dipole when the input is
@@ -125,6 +147,12 @@ TIMEOUT = {
     "fmt": 900,
     "cosmo": 900,
     "cosmograd": 900,
+    "cosmoopt": 900,
+    "path": 900,
+    "recovery": 900,
+    "ts": 900,
+    "pbcopt": 900,
+    "ciopt": 900,
     "dsp": 900,
     "dopt": 900,
     "ci": 900,
@@ -229,7 +257,19 @@ def ic_ok(got, ref, skip=()):
     return True
 
 
-def tolerances(ref):
+def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
+    """Select required quantities exclusively from the trusted job reference.
+
+    Args:
+        ref: MOPAC result with a job kind and any mode-specific metadata.
+
+    Returns:
+        Limits for the required quantities. Structured results and literal
+        status strings have separate comparison logic keyed by field name.
+
+    Raises:
+        ValueError: A reference contains an unsupported job or SCF status.
+    """
     k = ref["kind"]
     if k == "sp":
         return SP
@@ -253,6 +293,25 @@ def tolerances(ref):
         return COSMO
     if k == "cosmograd":
         return COSMOGRAD
+    if k == "cosmoopt":
+        return COSMOOPT
+    if k == "ts":
+        return TS
+    if k == "pbcopt":
+        return PBCOPT
+    if k == "ciopt":
+        return CIOPT
+    if k == "path":
+        return {"path_points": 0.0}
+    if k == "recovery":
+        if ref["convergence_status"] == "unconverged":
+            return {"convergence_status": 0.0}
+        if ref["convergence_status"] != "converged" or ref["limits"] not in (
+            "sp",
+            "dsp",
+        ):
+            raise ValueError("Invalid recovery result")
+        return {"convergence_status": 0.0, **(DSP if ref["limits"] == "dsp" else SP)}
     if k == "fmt":
         t = dict(OPT if "optimized_geometry" in ref else SP)
         t.pop("gradients", None)
@@ -439,10 +498,32 @@ def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def check_schema(got, fields):
-    """The output contract: numbers are JSON numbers, vector fields are flat lists of numbers, internal_coordinates
-    is a list of [distance, angle, dihedral] rows. A value of another type or shape fails the job."""
+def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
+    """Check types on the requested fields before numerical comparisons.
+
+    Args:
+        got: Parsed solver output, or one point of an ordered scan.
+        fields: Required quantities for that result. Extra fields are ignored.
+
+    Raises:
+        ValueError: A present field has the wrong type or nesting.
+    """
+    if "convergence_status" in fields and got.get("convergence_status") not in (
+        "converged",
+        "unconverged",
+    ):
+        raise ValueError("convergence_status")
+    if "path_points" in fields:
+        points = got.get("path_points")
+        required = {"coordinate", "heat_of_formation", "optimized_geometry"}
+        if not isinstance(points, list) or not points:
+            raise ValueError("path_points")
+        for point in points:
+            if not isinstance(point, dict) or not required <= point.keys():
+                raise ValueError("path point")
+            check_schema(point, required)
     scalars = (
+        "coordinate",
         "heat_of_formation",
         "ionization_potential",
         "zero_point_energy",
@@ -456,6 +537,7 @@ def check_schema(got, fields):
         "gradients",
         "atom_charges",
         "optimized_geometry",
+        "optimized_translation_vectors",
         "frequencies",
         "state_energies",
         "state_multiplicities",
@@ -471,6 +553,8 @@ def check_schema(got, fields):
         and not is_int(got["n_configurations"])
     ):
         raise ValueError("n_configurations")
+    if "state_multiplicity" in fields and not is_int(got.get("state_multiplicity")):
+        raise ValueError("state_multiplicity")
     if "state_multiplicities" in fields and "state_multiplicities" in got:
         v = got["state_multiplicities"]
         if not isinstance(v, list) or not all(is_int(x) for x in v):
@@ -515,6 +599,155 @@ def read_output(path, fields=()):
     return got
 
 
+D_ELEMENTS = frozenset(
+    ["AL", "SI", "AS", "I", "TI", "FE", "CO", "NI", "CU", "ZR", "MO", "PD", "AG"]
+)
+SPIN = {"SINGLET": 1, "DOUBLET": 2, "TRIPLET": 3, "QUARTET": 4}
+
+
+def validate_scan(
+    path: Path, rows: list[list[str]], header: str, coordinates: list[Decimal]
+) -> None:
+    """Match all ordered path coordinates to the driving variable and STEP.
+
+    Args:
+        path: Job path for diagnostics.
+        rows: Tokenized internal-coordinate atom records.
+        header: Uppercase MOPAC keyword line.
+        coordinates: Original ordered coordinate values saved in the reference.
+
+    Raises:
+        ValueError: The path is incomplete or does not follow the given input.
+    """
+    starts = [Decimal(row[j - 1]) for row in rows for j in (2, 4, 6) if row[j] == "-1"]
+    steps = re.findall(r"(?:^|\s)STEP=(\S+)", header)
+    counts = re.findall(r"(?:^|\s)POINT=(\d+)(?=\s|$)", header)
+    if (
+        len(starts) != 1
+        or len(steps) != 1
+        or len(counts) != 1
+        or int(counts[0]) != len(coordinates)
+    ):
+        raise ValueError(f"Invalid scan length or driving coordinate in {path}")
+    step = Decimal(steps[0])
+    if not step or any(
+        abs(x - starts[0] - i * step) > Decimal("1e-10")
+        for i, x in enumerate(coordinates)
+    ):
+        raise ValueError(f"Incorrect scan coordinates in {path}")
+
+
+def validate_reference(path: Path) -> None:
+    """Reject incomplete authoritative answers before freezing an area.
+
+    Args:
+        path: Private reference JSON with ordered elements and job results.
+
+    Raises:
+        ValueError: A required field or atomic vector is missing or malformed.
+    """
+    ref = read_output(path)
+    fields = {FIELD_NAMES.get(k, k) for k in tolerances(ref)}
+    if not fields <= ref.keys():
+        raise ValueError(f"Missing quantities in {path}: {fields - ref.keys()}")
+    check_schema(ref, fields)
+    elements = ref.get("elements")
+    if not isinstance(elements, list) or not elements:
+        raise ValueError(f"Missing atom list in {path}")
+    n = len(elements)
+    for field, width in (
+        ("atom_charges", 1),
+        ("gradients", 3),
+        ("optimized_geometry", 3),
+    ):
+        if field in fields and len(ref[field]) != width * n:
+            raise ValueError(f"Incorrect {field} length in {path}")
+    kind = ref["kind"]
+    if kind not in {"path", "recovery", "ts", "cosmoopt", "pbcopt", "ciopt"}:
+        return
+    lines = path.with_suffix(".mop").read_text().upper().splitlines()
+    header = lines[0]
+    rows = [line.split() for line in lines[3:] if line.strip()]
+    if any(len(row) < 7 for row in rows):
+        raise ValueError(f"Malformed workflow coordinates in {path}")
+    atoms = [row[0] for row in rows if row[0] != "TV"]
+    if atoms != [element.upper() for element in elements]:
+        raise ValueError(f"Reference atom order disagrees with input in {path}")
+    n_vectors = len(rows) - n
+    if kind != "pbcopt" and n_vectors:
+        raise ValueError(f"Unexpected translation vectors in {path}")
+    if kind == "recovery" and ref["convergence_status"] == "converged":
+        expected = "dsp" if D_ELEMENTS.intersection(atoms) else "sp"
+        if ref["limits"] != expected:
+            raise ValueError(f"Incorrect SCF tolerance profile in {path}")
+    if kind == "ts":
+        modes = ref["frequencies"]
+        if len(modes) != 3 * n - 6 or sum(x < 0 for x in modes) != 1:
+            raise ValueError(
+                f"Expected 3N-6 frequencies and one imaginary mode in {path}"
+            )
+    if kind == "pbcopt" and (
+        not 1 <= n_vectors <= 3
+        or len(ref["optimized_translation_vectors"]) != 3 * n_vectors
+    ):
+        raise ValueError(f"Incorrect vector count in {path}")
+    if kind == "ciopt":
+        multiplicity = ref["state_multiplicity"]
+        if multiplicity < 1 or any(
+            SPIN[token] != multiplicity for token in header.split() if token in SPIN
+        ):
+            raise ValueError(f"Incorrect multiplicity for selected state in {path}")
+    if kind == "path":
+        points = ref["path_points"]
+        if len(points) < 2 or any(
+            len(p["optimized_geometry"]) != 3 * n for p in points
+        ):
+            raise ValueError(f"Incomplete path in {path}")
+        validate_scan(path, rows, header, [p["coordinate"] for p in points])
+
+
+def path_ok(got: list[dict[str, object]], ref: list[dict[str, object]]) -> bool:
+    """Compare each scan step to the matching point in the requested sequence.
+
+    Args:
+        got: Candidate points validated by check_schema.
+        ref: MOPAC points in input order, including both endpoints.
+
+    Returns:
+        True only when the full sequence matches within coordinate, energy
+        and interatomic distance limits. Each geometry may be in its own frame.
+    """
+    return len(got) == len(ref) and all(
+        within(g["coordinate"], r["coordinate"], PATH_LIMITS["coordinate"])
+        and within(
+            g["heat_of_formation"],
+            r["heat_of_formation"],
+            PATH_LIMITS["heat_of_formation"],
+        )
+        and geometry_ok(
+            g["optimized_geometry"], r["optimized_geometry"], PATH_LIMITS["geometry"]
+        )
+        for g, r in zip(got, ref)
+    )
+
+
+def cell_points(
+    atoms: list[int | Decimal], vectors: list[int | Decimal]
+) -> list[float]:
+    """Place the optimized lattice vectors in the same frame as the atoms.
+
+    Args:
+        atoms: Flattened Cartesian coordinates in the original atom order.
+        vectors: One to three flattened translation vectors in input order.
+
+    Returns:
+        The atoms followed by the image of atom one under each translation.
+        All additions use binary64 before pairwise distance comparison.
+    """
+    positions = [float(x) for x in atoms]
+    return positions + [positions[i % 3] + float(x) for i, x in enumerate(vectors)]
+
+
 def no_new_privileges():
     """In the job's process, before the solver starts: no later exec can gain privileges (set-ID files, capabilities)."""
     import ctypes
@@ -524,8 +757,20 @@ def no_new_privileges():
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS)")
 
 
-def run_case(solver, jf, timeout_scale=1.0):
-    """Run one job; returns (name, exit status, run time in integer nanoseconds, passed, per-quantity results)."""
+def run_case(
+    solver: str, jf: str, timeout_scale: float = 1.0
+) -> tuple[str, int | str, int, bool, dict[str, bool]]:
+    """Stage only public inputs, run one solver process and check its output.
+
+    Args:
+        solver: Directory containing the isolated run.py entry point.
+        jf: Private JSON path whose sibling input files define this case.
+        timeout_scale: Factor for local timing probes. Production uses one.
+
+    Returns:
+        Job name, exit status, duration in nanoseconds, overall pass flag
+        and one pass flag per requested quantity.
+    """
     ref = json.loads(Path(jf).read_text(), parse_float=Decimal)
     name = os.path.basename(jf)[:-5]
     work = tempfile.mkdtemp(prefix="v_" + name + "_")
@@ -583,9 +828,8 @@ def run_case(solver, jf, timeout_scale=1.0):
             raise ValueError(
                 "the solver crashed or timed out"
             )  # a job that crashes, or runs past its own limit by the recorded time, fails
-        names = {"geometry": "optimized_geometry", "internal": "internal_coordinates"}
         got = read_output(
-            os.path.join(work, "out.json"), [names.get(k, k) for k in tol]
+            os.path.join(work, "out.json"), [FIELD_NAMES.get(k, k) for k in tol]
         )
         for k, tv in tol.items():
             if k == "geometry":
@@ -596,10 +840,27 @@ def run_case(solver, jf, timeout_scale=1.0):
                 ok[k] = ic_ok(
                     got["internal_coordinates"], ref["internal_coordinates"], skip_rows
                 )
+            elif k == "optimized_translation_vectors":
+                vectors = got[k]
+                ok[k] = (
+                    ok["geometry"]
+                    and len(vectors) == len(ref[k])
+                    and geometry_ok(
+                        cell_points(got["optimized_geometry"], vectors),
+                        cell_points(ref["optimized_geometry"], ref[k]),
+                        tv,
+                    )
+                )
+            elif k == "path_points":
+                ok[k] = path_ok(got[k], ref[k])
+            elif k == "convergence_status":
+                ok[k] = got[k] == ref[k]
             elif k in got:
                 a = sorted(got[k]) if k == "frequencies" else got[k]
                 b = sorted(ref[k]) if k == "frequencies" else ref[k]
                 ok[k] = within(a, b, tv)
+                if ref["kind"] == "ts" and k == "frequencies":
+                    ok[k] = ok[k] and sum(x < 0 for x in a) == 1
     except MemoryError:
         print(
             f"{name}: verifier out of memory while reading or comparing out.json",
@@ -621,9 +882,24 @@ def run_case(solver, jf, timeout_scale=1.0):
     return name, rc, el, all(ok.values()), ok
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> dict[str, int | float]:
+    """Run the requested areas and publish a fixed-denominator reward.
+
+    Args:
+        argv: CLI arguments or trusted arguments from the Harbor entry point.
+            Select either a consecutive prefix or a list of stable area IDs.
+
+    Returns:
+        Flat reward metrics written after all cases complete. Unstarted jobs
+        following a budget overrun still count toward their area denominators.
+
+    Raises:
+        SystemExit: Invalid arguments or missing reference cases.
+    """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, required=True)
+    selection = ap.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--step", type=int)
+    selection.add_argument("--areas", help="Ordered comma-separated IDs to run")
     ap.add_argument("--solver", required=True)
     ap.add_argument("--refs", required=True)
     ap.add_argument("--out", default="reward.json")
@@ -648,6 +924,21 @@ def main(argv=None):
         " or ends beyond it fails (0: no budget)",
     )
     a = ap.parse_args(argv)
+    out = Path(a.out)
+    details = out.with_name(out.stem + "_details.json")
+    out.unlink(missing_ok=True)
+    details.unlink(missing_ok=True)
+    areas = (
+        list(range(1, a.step + 1))
+        if a.areas is None
+        else [int(s) for s in a.areas.split(",")]
+    )
+    if not areas or min(areas) < 1 or len(set(areas)) != len(areas):
+        ap.error("Select distinct positive area IDs")
+    expected = [int(x) for x in a.expected_hidden.split(",") if x]
+    expected_vis = [int(x) for x in a.expected_visible.split(",") if x]
+    if any(counts and len(counts) != len(areas) for counts in (expected, expected_vis)):
+        ap.error("One expected count per selected area is required")
     if not os.path.isdir(a.solver):
         os.makedirs(a.solver, exist_ok=True)
     if not os.path.exists(os.path.join(a.solver, "run.py")):
@@ -665,24 +956,22 @@ def main(argv=None):
     job_ns = 0
     budget_ns = int(Decimal(str(a.time_budget)) * 10**9)
     result = {"steps": {}}
-    for s in range(1, a.step + 1):
+    for index, s in enumerate(areas):
         base = os.path.join(a.refs, f"step{s}")
         hidden = sorted(glob.glob(f"{base}/hidden/*/*.json"))
         if not hidden:
             print(f"no hidden references for step {s}", file=sys.stderr)
             sys.exit(3)
-        expected = [int(x) for x in a.expected_hidden.split(",") if x]
-        if expected and len(hidden) != expected[s - 1]:
+        if expected and len(hidden) != expected[index]:
             print(
-                f"area {s}: {len(hidden)} hidden references found, {expected[s - 1]} expected",
+                f"area {s}: {len(hidden)} hidden references found, {expected[index]} expected",
                 file=sys.stderr,
             )
             sys.exit(3)
         visible = sorted(glob.glob(f"{base}/visible/*/*.json"))
-        expected_vis = [int(x) for x in a.expected_visible.split(",") if x]
-        if expected_vis and len(visible) != expected_vis[s - 1]:
+        if expected_vis and len(visible) != expected_vis[index]:
             print(
-                f"area {s}: {len(visible)} visible references found, {expected_vis[s - 1]} expected",
+                f"area {s}: {len(visible)} visible references found, {expected_vis[index]} expected",
                 file=sys.stderr,
             )
             sys.exit(3)
@@ -717,8 +1006,24 @@ def main(argv=None):
             "visible_pass": sum(r[4] for r in vis),
             "visible_total": len(vis),
             "score": n_pass / len(hid),
+            "complete": all(r[4] for r in rows),
             "failed": [r[1] for r in hid if not r[4]],
             "visible_failed": [r[1] for r in vis if not r[4]],
+            "cases": [
+                {
+                    "split": split,
+                    "name": name,
+                    "exit_status": rc,
+                    "elapsed_ns": elapsed,
+                    "passed": passed_case,
+                    "failed_fields": [
+                        FIELD_NAMES.get(key, key)
+                        for key, correct in checks.items()
+                        if not correct
+                    ],
+                }
+                for split, name, rc, elapsed, passed_case, checks in rows
+            ],
         }
     total = sum(v["hidden_total"] for v in result["steps"].values())
     passed = sum(v["hidden_pass"] for v in result["steps"].values())
@@ -750,15 +1055,26 @@ def main(argv=None):
     flat["visible_pass"] = sum(v["visible_pass"] for v in result["steps"].values())
     flat["visible_total"] = sum(v["visible_total"] for v in result["steps"].values())
     if a.reward_mode == "pooled":
-        flat["reward_current_step"] = result["steps"][a.step]["score"]
+        flat["reward_current_step"] = result["steps"][areas[-1]]["score"]
     for s, v in result["steps"].items():
         flat[f"step{s}_score"] = v["score"]
-    Path(a.out).write_text(json.dumps(flat, indent=1))
-    Path(os.path.splitext(a.out)[0] + "_details.json").write_text(
-        json.dumps(result, indent=1)
-    )
+        flat[f"step{s}_complete"] = int(v["complete"])
+    for label, ids in (
+        ("original", [s for s in areas if s <= 10]),
+        ("new", [s for s in areas if s > 10]),
+    ):
+        if ids:
+            group = [result["steps"][s] for s in ids]
+            flat[f"{label}_areas"] = len(group)
+            flat[f"{label}_complete"] = sum(v["complete"] for v in group)
+            flat[f"{label}_area_reward"] = flat[f"{label}_complete"] / len(group)
+            flat[f"{label}_hidden_pass"] = sum(v["hidden_pass"] for v in group)
+            flat[f"{label}_hidden_total"] = sum(v["hidden_total"] for v in group)
+    details.write_text(json.dumps(result, indent=1))
+    out.write_text(json.dumps(flat, indent=1))
     print(json.dumps(flat))
     remove_tree(tmp)
+    return flat
 
 
 if __name__ == "__main__":

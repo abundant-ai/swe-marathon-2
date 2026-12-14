@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev l
 RUN pip install --no-cache-dir numpy==1.26.4 scipy==1.13.1 \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin candidate \
     && install -d -m 0700 /tests /logs/verifier
-COPY test.sh verify.py verify_core.py /tests/
+COPY test.sh verify.py verify_core.py corpus.py release.json test_accuracy.py /tests/
 COPY private/ /tests/private/
 RUN chmod -R go-rwx /tests && chmod 0700 /tests/test.sh
 WORKDIR /workspace

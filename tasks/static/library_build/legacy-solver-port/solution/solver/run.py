@@ -30,7 +30,13 @@ def _count_atoms(path):
 
 if len(sys.argv) == 3:
     _n, _kw = _count_atoms(sys.argv[1])
-    if _n > BIG_ATOMS and " CYCLES=" in " " + _kw and " 1SCF" not in " " + _kw:
+    if (
+        _n <= BIG_ATOMS
+        and any(word in _kw for word in (" TS ", " C.I.=", " EPS=", " STEP="))
+        and "1SCF" not in _kw
+    ):
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    elif _n > BIG_ATOMS and " CYCLES=" in " " + _kw and " 1SCF" not in " " + _kw:
         # protein optimization: the dense SCF needs a multi-threaded BLAS (as many threads as the job may use)
         try:
             _nt = len(os.sched_getaffinity(0))
@@ -56,7 +62,15 @@ from pm7.system import Electrons, read_mop  # noqa: E402
 from pm7 import formats  # noqa: E402
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
+    """Run the PM7 workflow selected by the input keywords and write its JSON.
+
+    Args:
+        argv: Program name, MOPAC input path and output path, in order.
+
+    Returns:
+        Zero on success or two for an invalid number of arguments.
+    """
     if len(argv) != 3:
         sys.stderr.write("usage: run.py job.mop out.json\n")
         return 2
@@ -65,6 +79,10 @@ def main(argv):
         job = read_mop(argv[1])
     xall = None
     zvals = None
+    if zi is not None and np.any(np.asarray(zi.flags) == -1):
+        with open(argv[2], "w") as f:
+            json.dump({"kind": "path", **formats.scan_path(job, zi)}, f, indent=1)
+        return 0
     if job.tvec:
         # polymer, layer or crystal (translation vectors): single point of the cell (pm7/periodic.py)
         from pm7 import periodic
@@ -81,6 +99,12 @@ def main(argv):
                 f,
                 indent=1,
             )
+        return 0
+    if "TS" in job.keywords.upper().split():
+        from pm7.saddle import locate
+
+        with open(argv[2], "w") as f:
+            json.dump({"kind": "ts", **locate(job)}, f, indent=1)
         return 0
     cycles = re.search(r" CYCLES=(\d+)", " " + job.keywords.upper())
     if (
@@ -114,11 +138,11 @@ def main(argv):
     ):
         from pm7 import ci
 
-        res = ci.single_point_ci(job)
+        res = ci.single_point_ci(job) if job.one_scf else ci.optimise_ci(job)
         with open(argv[2], "w") as f:
             json.dump(
                 {
-                    "kind": "ci",
+                    "kind": "ci" if job.one_scf else "ciopt",
                     "elements": list(job.elements),
                     "keywords": job.keywords,
                     **res,
@@ -158,7 +182,7 @@ def main(argv):
         "kind": "force"
         if job.force
         else (
-            ("cosmograd" if job.grad else "cosmo")
+            ("cosmoopt" if not job.one_scf else ("cosmograd" if job.grad else "cosmo"))
             if job.eps is not None
             else ("sp" if job.one_scf else "opt")
         ),

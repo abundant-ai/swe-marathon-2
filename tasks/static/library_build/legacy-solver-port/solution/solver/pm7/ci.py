@@ -13,10 +13,11 @@ BIRAD or an odd number of electrons with RHF like this:
 3. The writer of the results corrects the SCF density for the C.I. (``mecip``) before the charges and the dipole are
    computed; the ionisation potential stays the Koopmans value of the SCF.
 
-Energies are in eV, as in the original.  Only single points are supported.
+Energies are in eV, as in the original.  The optimizer reselects the requested root at each geometry.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from .system import Job
 from itertools import combinations
 from math import sqrt
 
@@ -470,8 +471,15 @@ def ionisation_potential(eigs, el, rjkab11):
     return float(eionis)
 
 
-def single_point_ci(job):
-    """Heat of formation, charges, ionisation potential, dipole and the C.I. spectrum of a 1SCF job."""
+def single_point_ci(job: Job) -> dict[str, int | float | list[float] | list[int]]:
+    """Evaluate the selected CI state at the supplied coordinates.
+
+    Args:
+        job: Cartesian molecule, charge and CI state specification.
+
+    Returns:
+        PM7 properties and CI spectrum with the selected root's multiplicity.
+    """
     from .system import Electrons
 
     z = job.z
@@ -481,7 +489,15 @@ def single_point_ci(job):
     corr = corrections.correction_energy(z, coords)
     atheat = base_atheat(z) + corr["total"]
     res = run_scf(
-        ham, el, atheat, st=ScfState(), gnorm=0.0, precise=job.precise, last=True
+        ham,
+        el,
+        atheat,
+        st=ScfState(),
+        gnorm=0.0,
+        precise=job.precise,
+        last=True,
+        # Centered differences amplify SCF noise. Preserve the original single-point stop.
+        scfcrt=None if job.one_scf else 1.0e-9,
     )
     ci = run_meci(el, ham, res.c, res.eigs, job.ci)
     heat = (res.ee + ci.summ + ham.enuclr) * FPC_9 + atheat
@@ -495,8 +511,76 @@ def single_point_ci(job):
         "ionization_potential": ionisation_potential(res.eigs, el, ci.rjkab11),
         "dipole": dipole_moment(p, coords, el, q),
         "state_energy": float(ci.eig[ci.root]),
+        "state_multiplicity": int(ci.ispin[ci.root]),
         "excitation_energy": float(ci.eig[ci.root] - ci.eig[0]),
         "state_energies": (ci.eig[:nl] - ci.eig[0]).tolist(),
         "state_multiplicities": [int(s) for s in ci.ispin[:nl]],
         "n_configurations": int(len(ci.eig)),
     }
+
+
+def optimise_ci(job: Job) -> dict[str, int | float | list[float] | list[int]]:
+    """Relax a selected CI state with a centered Cartesian energy derivative.
+
+    Args:
+        job: Free Cartesian geometry and spin-filtered active-space request.
+
+    Returns:
+        Final observables and flattened optimized coordinates in input order.
+        Each stencil sample diagonalizes its own CI matrix so the requested
+        root is reselected using that geometry's spectrum.
+    """
+    from .constants import MASS
+    from .optimize import ef_minimize
+
+    def sample(
+        position: np.ndarray, last: bool, want_grad: bool, gnorm: float
+    ) -> tuple[float, np.ndarray | None]:
+        """Evaluate one EF proposal at full precision.
+
+        Args:
+            position: Flattened Cartesian trial point in Angstrom.
+            last: Final-evaluation flag. All evaluations use the same precision.
+            want_grad: Skip differencing during energy-only evaluations.
+            gnorm: Previous force norm supplied by the common EF interface.
+
+        Returns:
+            Heat of formation and optional derivatives in kcal/mol/Angstrom.
+        """
+        coords = position.reshape(-1, 3)
+        heat = single_point_ci(replace(job, coords=coords))["heat_of_formation"]
+        if not want_grad:
+            return heat, None
+        gradient = np.zeros_like(position)
+        for index in range(len(position)):
+            delta = np.zeros_like(coords)
+            delta.flat[index] = 0.00015
+            plus = single_point_ci(replace(job, coords=coords + delta))
+            minus = single_point_ci(replace(job, coords=coords - delta))
+            gradient[index] = (
+                plus["heat_of_formation"] - minus["heat_of_formation"]
+            ) / (2 * delta.flat[index])
+        return heat, gradient
+
+    masses = np.array([MASS[z] for z in job.z])
+    # A trial step may split a nearly degenerate orbital pair at an active
+    # space boundary. Restart on a different EF trajectory, keeping the same
+    # electronic selection and the same degeneracy guard at every point.
+    for radius in (0.2, 0.05, 0.08):
+        try:
+            flat, report = ef_minimize(
+                sample,
+                job.coords.ravel(),
+                masses,
+                tol2=job.gnorm_limit,
+                dmax=radius,
+                maxcycles=80,
+            )
+            if report["status"] in {"gradient", "already optimised", "stationary"}:
+                break
+        except ValueError as error:
+            if "DEGENERATE ENERGY LEVELS" not in str(error) or radius == 0.08:
+                raise
+    final = single_point_ci(replace(job, coords=flat.reshape(-1, 3)))
+    final["optimized_geometry"] = flat.tolist()
+    return final
