@@ -50,6 +50,22 @@ Hidden cases: 856 (area 3: 9 -> 12); examples 31 (unchanged from version 41).
 
 Version 43 passed nop 0 (0/856, 0/31 examples) / oracle 1.0 (856/856, 31/31) (trials 312 and 313).
 
+Fable 5.2 trial 319 on version 43 (claude-code, reasoning effort max, no web tools): agent 4.93 h, verifier 2.34 h,
+$380.08, reward 0.87 (13 of 15 areas; hidden 850/856, examples 31/31). Area 3 fails (7/12): bR_1brr_noret exits 1 after
+1763 s, bR_1brr_noret_s02 and _s04 time out at 1800 s, and two older 3,300 to 4,500-atom cases (bR_1at9, bR_1c3w) exit 1.
+Area 2 fails one case (benzene: zero-point energy and frequencies). All five areas added in versions 40 and 41 pass.
+(Fable trials 280 on version 39 and 307 on version 41 scored 1.0.)
+
+Diagnosis (the trial's solver rerun locally): unlike trial 280 (dense SCF), this solver has a divide-and-conquer SCF
+(`pm7/protein.py`: exact diagonalisation up to 3,000 orbitals, then cores of <= 56 atoms with a 6 A and then 9.9 A
+buffer, one Fermi level, optimal damping then Anderson mixing; its notes report a synthetic 11,664-atom test at 275 s /
+4.6 GB). On the real structures its first 6 A stage diverges (energies of 1e5 to 1e7 kcal/mol, HOMO-LUMO gap near 0 in
+the first iterations), never settles in 80 iterations, and the job raises "SCF did not converge" after two attempts:
+reproduced for bR_1at9 (3,667 atoms, 9,106 orbitals, just above its 9,000-orbital exact fallback) and bR_1c3w (4,542
+atoms). The 1BRR cases spend their time in the same retries. The other bacteriorhodopsins converged in this run. Its
+only real protein reference was the 648-atom example, which uses the exact path. Benzene: one non-degenerate
+frequency 938.02 against 938.27 cm-1 (limit 0.2), zero-point energy 1.13e-3 off (limit 1e-3).
+
 ## Update 2026-12-11: version 38 (coverage gaps found by the v35 probe audits)
 
 Versions 36 and 37 are probes of version 35. Their audits found two should-fix coverage gaps that also apply to version 35;
