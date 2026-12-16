@@ -25,7 +25,7 @@ def init(self, key): ...                                              # state
 def reset_obs(self, state, raw_obs): ...                              # (state, observation)
 def act(self, state, obs, key): ...                                   # (state, action)
 def observe(self, state, raw_obs, reward, terminated, truncated): ... # (state, observation, reward)
-def update(self, state, s, a, r, s2, terminated, truncated, key): ... # (state, info)
+def update(self, state, s, a, r, s2, terminated, truncated, key): ... # (state, next action, info)
 ```
 
 The method is used through its exported programs, so it must train with `usrl-export` followed by `usrl-run-exported`, as `/opt/usrl/README.md` describes. Explore the package to see how the entry points are called.
