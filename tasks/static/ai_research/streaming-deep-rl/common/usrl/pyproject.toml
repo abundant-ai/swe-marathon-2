@@ -1,0 +1,36 @@
+[project]
+name = "usrl"
+version = "0.1.0"
+description = "A unified JAX framework for streaming deep reinforcement learning (interface and two worked examples)"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "jax>=0.4.30",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+gpu = ["jax[cuda12]>=0.4.30"]
+minatar = ["gymnax==1.1.0"]
+mujoco = ["brax>=0.14.2,<0.15", "mujoco-mjx==3.6.0", "mujoco==3.6.0"]
+plots = ["matplotlib>=3.8"]
+all = ["usrl[minatar,mujoco,plots]"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+usrl-run = "usrl.runner:main"
+usrl-analyze = "usrl.analysis.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["usrl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not smoke'"
+markers = ["smoke: every method preset x one task per supported suite, a few hundred steps (pytest -m smoke)"]

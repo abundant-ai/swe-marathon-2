@@ -1,0 +1,19 @@
+# Worked example 2: AC(lambda) with deep networks, plain SGD with accumulating traces
+# and no input or reward processing.  Tune the step sizes per task.
+agent: ac_lambda
+source: "textbook AC(lambda)"
+common:
+  gamma: 0.99
+  lamda: 0.8
+  entropy_coeff: 0.01
+  optimizer: sgd
+  pi_optimizer_kwargs: {lr: 1.0e-4}
+  v_optimizer_kwargs: {lr: 1.0e-4}
+  activation: relu
+suites:
+  classic:
+    agent: {arch: mlp, hidden: [128, 128]}
+    env: {max_episode_steps: 1000}
+    total_steps: 500000
+  mujoco: {agent: {arch: mlp, hidden: [128, 128]}, total_steps: 5000000}
+  minatar: {agent: {arch: minatar_cnn, hidden: [128]}, total_steps: 5000000}
