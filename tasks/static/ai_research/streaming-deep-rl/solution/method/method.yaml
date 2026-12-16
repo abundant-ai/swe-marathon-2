@@ -1,0 +1,29 @@
+# Watkins Q(lambda)-FSD (Elelimy & White, arXiv 2611.29178, Alg. 5) on MinAtar.
+#
+# The step-size vector alpha / sqrt(m_hat / (1 - beta^t) + eps), with m_hat an EMA of
+# the squared gradient of q(S, A) and 0 where m_hat = 0, is applied inside the trace:
+#   z <- rho gamma lambda z + v_hat * grad q;   w <- w + delta z.
+# The old trace is dropped before the new gradient is added when A_t was exploratory.
+# The paper has no official code. Network, initialisation and input normalisation follow
+# the stream-x 2024 recipe (arXiv 2410.14606): LayerNorm, per-row sparse init, running
+# observation normalisation, reward scaling by the std of a discounted return.
+name: q_lambda_fsd      # run directory name (default: the file name)
+agent: q_lambda_fsd
+module: __init__.py
+source: "arXiv 2611.29178 Alg. 5, Table 1; network and normalisation from arXiv 2410.14606 (mohmdelsayed/streaming-drl, 2024)"
+common:
+  gamma: 0.99
+  lamda: 0.8
+  act_first: false        # a' is chosen after the update
+  trace_cut: before       # old trace dropped before an exploratory action's gradient is added
+  optimizer: fsd
+  optimizer_kwargs: {lr: 1.0e-4, inner: {beta: 0.999, eps: 1.0e-8}}
+  sparsity: 0.9           # fraction of each unit's incoming weights set to zero at init
+  epsilon_start: 1.0
+  epsilon_end: 0.01
+  exploration_fraction: 0.2    # the first 200,000 of 1,000,000 steps
+  bootstrap_on_truncation: true
+suites:
+  minatar:
+    agent: {arch: minatar_cnn, hidden: [128]}
+    total_steps: 1000000

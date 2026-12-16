@@ -1,0 +1,18 @@
+# Fixture preset: Q(lambda) on plain SGD with the fixture's agent.
+agent: fx_previous_observation
+module: agent.py
+common:
+  act_first: true
+  trace_cut: after
+  gamma: 0.99
+  lamda: 0.8
+  optimizer: sgd
+  optimizer_kwargs: {lr: 1.0e-4}
+  activation: relu
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  exploration_fraction: 0.5
+suites:
+  minatar:
+    agent: {arch: minatar_cnn, hidden: [32]}
+    total_steps: 5000000

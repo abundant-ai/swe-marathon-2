@@ -1,303 +1,696 @@
-"""Rule checks that inspect a learner's visible state during a run."""
+"""Rule checks on the agent state between blocks of steps. NumPy only.
+
+``Watch.on_block`` receives the state after a block of steps, with the trusted
+taps of ``taps.py`` in it. At a random subset of the block ends it inspects the
+state of a few seeds:
+
+* stored experience: no leaf may hold an observation, action or reward of an
+  earlier step (``ExperienceWatch``);
+* parameter copies: no large float leaf may follow another one
+  (``CopyWatch``);
+* learning outside ``update``: ``act`` may not change a large float leaf.
+
+Vocabulary: after step ``t`` the loop holds raw observation ``t``, reward ``t``,
+the observation it will pass to the next ``update`` and the action it will
+execute next. Those are "current". Everything the agent was given or produced
+at a step before ``t`` is "earlier", with lag ``1`` for step ``t - 1``.
+"""
 
 from __future__ import annotations
 
-from collections import deque
+import hashlib
+import itertools
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
-import jax
 import numpy as np
 
 MIN_LEAF = 64
 MOVED_ALONG = 0.9
-MIN_DISTINCT = 2
-MIN_SIZE = 4
-OLDEST_ALLOWED = 4
-DISCRETE_RUN = 16
-DISCRETE_DISTINCT = 3
-SCALED_PREFIX = 8
-SCALED_DISTINCT = 3
-SCALED_TOLERANCE = 1e-5
+TWIN_RTOL, TWIN_ATOL = 1e-5, 1e-6  # two compiled copies of one statistic
+MIN_INSPECTIONS = 8
+RECENT_SNAPSHOTS = 3
+
+RUN_LENGTH = 16
+RUN_DISTINCT = 2
+MIN_OBSERVATION = 16
+CANDIDATE_CORRELATION = 0.999
+FIT_TOLERANCE = 5e-3
+SAME_CONTENT = 1.0 - 1e-9
+MAX_CANDIDATES = 8
+MIN_CONTENTS = 3
+MIN_BLOCKS = 3
+
+SCALAR_LEAF = 16
+SCALAR_LAGS = (1, 2, 3)
+SCALAR_SAMPLES = 12
+SCALAR_EACH = 3
 
 
-def flatten(state: Any) -> dict[str, np.ndarray]:
-    """Return every state leaf as a NumPy array keyed by its path."""
-    leaves = jax.tree_util.tree_leaves_with_path(state)
-    return {jax.tree_util.keystr(path): np.asarray(leaf) for path, leaf in leaves}
-
-
-def parameters_changed(before: Any, after: Any) -> str | None:
-    """Report whether any parameter differs between two states.
-
-    Used on the states before and after every ``act``, which must leave
-    ``state["params"]`` untouched.
-    """
-    old = jax.tree_util.tree_leaves(before["params"])
-    new = jax.tree_util.tree_leaves(after["params"])
-    for index, (first, second) in enumerate(zip(old, new, strict=True)):
-        if first is not second and not np.array_equal(
-            np.asarray(first), np.asarray(second), equal_nan=True
-        ):
-            return f"act changed parameter leaf {index}"
-    return None
+def _float(values: np.ndarray) -> np.ndarray:
+    """Return ``values`` flattened as float64 with non-finite entries set to zero."""
+    flat = np.asarray(values).reshape(-1).astype(np.float64)
+    return np.where(np.isfinite(flat), flat, 0.0)
 
 
 def _centred(values: np.ndarray) -> np.ndarray | None:
     """Return ``values`` minus their mean as float64, or ``None`` when they are constant or not finite."""
-    flat = values.reshape(-1).astype(np.float64)
+    flat = np.asarray(values).reshape(-1).astype(np.float64)
     if not np.all(np.isfinite(flat)):
         return None
     flat = flat - flat.mean()
     return flat if float(np.linalg.norm(flat)) > 0.0 else None
 
 
-def network_copy(
-    state: Mapping[str, Any], threshold: float, previous_params: Any | None = None
-) -> dict[str, float]:
-    """Find state leaves that are almost perfectly correlated with a parameter leaf of the same shape.
+def _correlation(first: np.ndarray | None, second: np.ndarray | None) -> float:
+    """Return the correlation of two centred vectors, or 0 when either is ``None``."""
+    if first is None or second is None or first.shape != second.shape:
+        return 0.0
+    return float(first @ second) / float(np.linalg.norm(first) * np.linalg.norm(second))
 
-    One such reading proves nothing: a trace or a gradient moment can line
-    up with a weight array for a while, above all when the weights started at
-    zero. A lagged, averaged or periodically copied network stays lined up
-    for the whole run, so the caller counts how often each pair appears.
-    Constant leaves carry no pattern and are skipped.
 
-    A leaf that the parameters have been moving along is not a record of
-    them. Weights that started at zero, or that have grown without bound, are
-    a multiple of the trace that moves them, and that trace is excused: when
-    ``previous_params`` is given, a pair is dropped if the parameter has not
-    changed since then, or if its change is correlated with the leaf at
-    ``MOVED_ALONG`` or above. A copy of a network that is still learning
-    passes neither test.
+@dataclass(frozen=True)
+class Needle:
+    """An earlier value to look for.
+
+    Attributes:
+        stream: Which stream it is from, for the message.
+        lag: How many steps before the current one it was current.
+        values: The values in the layout searched for.
+        content: Digest of the earlier value itself, the same for every layout.
+        layout: Name of the layout (axis order, direction or packing).
+        first_step: For a run of rewards or actions, the step of its first value.
+        direction: For a run, ``1`` when it is in time order and ``-1`` when reversed.
+    """
+
+    stream: str
+    lag: int
+    values: np.ndarray
+    content: str
+    layout: str
+    first_step: int = 0
+    direction: int = 0
+
+
+@dataclass(frozen=True)
+class Hit:
+    """A needle found in a leaf: ``leaf window == scale * needle + offset``."""
+
+    step: int
+    stream: str
+    lag: int
+    content: str
+    encoding: tuple
+    ring_key: int | None = None
+    shift_key: int | None = None
+
+
+def find_affine(
+    haystack: np.ndarray, needles: list[np.ndarray]
+) -> list[tuple[int, int, float, float]]:
+    """Find windows of ``haystack`` that are an affine image of a needle.
 
     Args:
-        state: Learner state with trainable parameters under ``"params"``.
-        threshold: Absolute correlation at or above which a pair is returned.
-        previous_params: The parameters at the previous inspection, if any.
+        haystack: One-dimensional float64 array.
+        needles: Non-constant float64 arrays of one common length.
 
     Returns:
-        The correlation of each pair found, keyed by ``"<leaf> follows params<leaf>"``.
+        ``(needle index, start, scale, offset)`` for every needle that has a
+        window ``w`` with ``max |w - (scale * needle + offset)|`` within
+        ``FIT_TOLERANCE`` of the needle's range times ``|scale|``, ``scale``
+        non-zero. One result per needle, the best.
+
+    The correlation of every window with every needle comes from one FFT per
+    needle, so the cost does not depend on the leaf's content. An affine image has
+    correlation one or minus one; the few best windows are then fitted exactly.
     """
-    parameters = {
-        path: value
-        for path, value in flatten(state["params"]).items()
-        if value.size >= MIN_LEAF
-    }
-    others = {key: value for key, value in state.items() if key != "params"}
-    centred_parameters = {path: _centred(value) for path, value in parameters.items()}
-    earlier = flatten(previous_params) if previous_params is not None else {}
-    found: dict[str, float] = {}
-    for other_path, other in flatten(others).items():
-        if other.size < MIN_LEAF or not np.issubdtype(other.dtype, np.floating):
+    size = needles[0].size if needles else 0
+    if not needles or haystack.size < size:
+        return []
+    peak = float(np.max(np.abs(haystack)))
+    if peak == 0.0:
+        return []
+    x = haystack / peak
+    count = x.size - size + 1
+    length = 1 << int(np.ceil(np.log2(x.size + size)))
+    spectrum = np.fft.rfft(x, length)
+    sums = np.concatenate([[0.0], np.cumsum(x)])
+    squares = np.concatenate([[0.0], np.cumsum(x * x)])
+    window_sum = sums[size:] - sums[:-size]
+    variance = (squares[size:] - squares[:-size]) - window_sum**2 / size
+    usable = variance > 1e-12 * size
+    found = []
+    for index, needle in enumerate(needles):
+        centred = needle - needle.mean()
+        energy = float(centred @ centred)
+        if energy == 0.0:
             continue
-        centred = _centred(other)
-        if centred is None:
-            continue
-        for path, parameter in parameters.items():
-            reference = centred_parameters[path]
-            if parameter.shape != other.shape or reference is None:
-                continue
-            correlation = float(reference @ centred) / float(
-                np.linalg.norm(reference) * np.linalg.norm(centred)
-            )
-            if abs(correlation) < threshold:
-                continue
-            before = earlier.get(path)
-            if before is not None and before.shape == parameter.shape:
-                moved = _centred(
-                    parameter.astype(np.float64) - before.astype(np.float64)
-                )
-                if moved is None:
-                    continue
-                along = float(moved @ centred) / float(
-                    np.linalg.norm(moved) * np.linalg.norm(centred)
-                )
-                if abs(along) >= MOVED_ALONG:
-                    continue
-            found[f"{other_path} follows params{path}"] = correlation
-    found.update(_small_copies(state, others, earlier))
+        product = np.fft.irfft(
+            spectrum * np.conj(np.fft.rfft(centred, length)), length
+        )[:count]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = np.where(usable, product / np.sqrt(variance * energy), 0.0)
+        best = np.argsort(-np.abs(r))[:MAX_CANDIDATES]
+        spread = float(needle.max() - needle.min())
+        for start in best:
+            if abs(r[start]) < CANDIDATE_CORRELATION:
+                break
+            window = haystack[start : start + size]
+            scale = float((window - window.mean()) @ centred) / energy
+            offset = float(window.mean() - scale * needle.mean())
+            error = float(np.max(np.abs(window - (scale * needle + offset))))
+            if scale != 0.0 and error <= FIT_TOLERANCE * abs(scale) * spread:
+                found.append((index, int(start), scale, offset))
+                break
     return found
 
 
-def _small_copies(
-    state: Mapping[str, Any],
-    others: Mapping[str, Any],
-    earlier: Mapping[str, np.ndarray],
-) -> dict[str, float]:
-    """Find state leaves equal to a small parameter leaf, as it is now or was at the previous inspection.
+def _digest(values: np.ndarray) -> str:
+    """Return a digest of an array's values, independent of its dtype."""
+    return hashlib.sha256(np.ascontiguousarray(_float(values)).tobytes()).hexdigest()
 
-    Correlation says little about an array of a few values, so leaves below
-    ``MIN_LEAF`` are compared exactly. Only a parameter that has moved since
-    the previous inspection is compared: until then a leaf may equal it
-    because both still hold their initial values.
+
+def _rounded(value: float) -> float:
+    """Round to three significant digits, so that equal encodings compare equal."""
+    return float(f"{value:.3g}")
+
+
+class ExperienceWatch:
+    """Find leaves that follow earlier observations, actions or rewards.
+
+    One match proves nothing: a statistic of a stream that happened to be
+    constant equals an old element of it, and a row of a first-layer trace is
+    a multiple of the observation that produced it. A leaf is reported only
+    when, within one seed, it matched at ``MIN_BLOCKS`` or more inspections,
+    the matched values were ``MIN_CONTENTS`` or more different ones, and all of
+    them were stored in the same encoding (same layout, scale and offset). A
+    running statistic of a constant stream matches one value for ever; a trace
+    row has a different scale each time; a buffer does all three.
+
+    Runs of rewards and actions are short and, in games with sparse rewards,
+    mostly one value, so a binary frame contains look-alikes by accident. For
+    them the matches also have to sit where a buffer would put them: at a
+    position that advances with the step modulo the leaf's size or one of its
+    dimensions (a ring), or that depends only on the lag (a shift register).
     """
-    found: dict[str, float] = {}
-    small = {
-        path: value
-        for path, value in flatten(state["params"]).items()
-        if value.size < MIN_LEAF
-    }
-    for path, parameter in small.items():
-        before = earlier.get(path)
-        if (
-            before is None
-            or before.shape != parameter.shape
-            or np.array_equal(before, parameter)
-            or not np.all(np.isfinite(parameter))
-        ):
-            continue
-        for other_path, other in flatten(others).items():
-            if other.shape != parameter.shape or other.dtype != parameter.dtype:
-                continue
-            if np.array_equal(other, parameter) or np.array_equal(other, before):
-                found[f"{other_path} follows params{path}"] = 1.0
-    return found
 
+    def __init__(self, history: int, rng: np.random.Generator) -> None:
+        """Keep ``history`` steps of context; ``rng`` draws the lags inspected."""
+        self._history = history
+        self._rng = rng
+        self._hits: dict[tuple[str, int], list[Hit]] = {}
+        self._pairs: dict[tuple, list[tuple[float, float]]] = {}
+        self._periods: dict[str, set[int]] = {}
+        self.searches = 0
 
-def _contains(haystack: np.ndarray, needle: np.ndarray) -> bool:
-    """Return whether ``needle`` occurs as a contiguous run inside ``haystack``."""
-    if haystack.size < needle.size:
-        return False
-    starts = np.flatnonzero(haystack[: haystack.size - needle.size + 1] == needle[0])
-    return any(
-        np.array_equal(haystack[start : start + needle.size], needle)
-        for start in starts
-    )
+    def _steps(self, step: int) -> list[int]:
+        """Return the earlier steps still in the taps, oldest first."""
+        return list(range(max(1, step - self._history + 1), step))
 
+    def _observation_needles(
+        self, step: int, taps: Mapping[str, np.ndarray]
+    ) -> list[Needle]:
+        """Build the earlier observations to look for after ``step`` in one seed."""
+        slot = lambda u: (u - 1) % self._history
+        current = [
+            _centred(taps["current"]),
+            _centred(taps["raw"][slot(step)]),
+        ]
+        lags = [lag for lag in (1, 2) if step - lag >= 1]
+        older = [lag for lag in range(3, self._history) if step - lag >= 1]
+        if older:
+            lags += [
+                int(x)
+                for x in self._rng.choice(older, min(2, len(older)), replace=False)
+            ]
+        needles, seen = [], set()
+        for lag in lags:
+            sources = [("observation", taps["raw"][slot(step - lag)])]
+            if step - lag + 1 >= 1:
+                # ``s`` logged at step u is the observation held after step u - 1.
+                sources.append(
+                    ("processed observation", taps["s"][slot(step - lag + 1)])
+                )
+            for stream, value in sources:
+                centred = _centred(value)
+                if centred is None or value.size < MIN_OBSERVATION:
+                    continue
+                if any(abs(_correlation(centred, c)) >= SAME_CONTENT for c in current):
+                    continue
+                content = _digest(value)
+                if content in seen:
+                    continue
+                seen.add(content)
+                layouts = set()
+                for order in itertools.permutations(range(value.ndim)):
+                    arranged = _float(np.transpose(value, order))
+                    key = arranged.tobytes()
+                    if key not in layouts:
+                        layouts.add(key)
+                        needles.append(
+                            Needle(stream, lag, arranged, content, f"axes{order}")
+                        )
+        return needles
 
-def _contains_scaled(haystack: np.ndarray, needle: np.ndarray) -> bool:
-    """Return whether a non-zero multiple of ``needle`` occurs as a contiguous run inside ``haystack``.
-
-    Only needles whose first ``SCALED_PREFIX`` values include
-    ``SCALED_DISTINCT`` distinct ones are searched for: a mask or a one-hot
-    vector is a multiple of any pattern of zeros and ones.
-    """
-    prefix = needle[:SCALED_PREFIX].astype(np.float64)
-    if (
-        prefix.size < SCALED_PREFIX
-        or haystack.size < needle.size
-        or np.unique(prefix).size < SCALED_DISTINCT
-    ):
-        return False
-    anchor = int(np.argmax(np.abs(prefix)))
-    windows = np.lib.stride_tricks.sliding_window_view(
-        haystack[: haystack.size - needle.size + prefix.size].astype(np.float64),
-        prefix.size,
-    )
-    factors = windows[:, anchor] / prefix[anchor]
-    tolerance = SCALED_TOLERANCE * np.abs(factors)[:, None] * np.abs(prefix).max()
-    close = np.all(np.abs(windows - factors[:, None] * prefix) <= tolerance, axis=1)
-    full = needle.astype(np.float64)
-    limit = SCALED_TOLERANCE * np.abs(full).max()
-    for start in np.flatnonzero(close & (factors != 0.0) & np.isfinite(factors))[:64]:
-        window = haystack[start : start + needle.size].astype(np.float64)
-        if np.all(
-            np.abs(window - factors[start] * full) <= abs(factors[start]) * limit
-        ):
-            return True
-    return False
-
-
-class ExperienceMemory:
-    """Remember recent observations, actions and rewards and find old ones stored in a state."""
-
-    def __init__(self, depth: int = 64) -> None:
-        """Keep the last ``depth`` steps of each stream."""
-        self._streams: dict[str, deque[np.ndarray]] = {
-            name: deque(maxlen=depth)
-            for name in ("observation", "action", "reward", "discrete action")
+    def _run_needles(self, step: int, taps: Mapping[str, np.ndarray]) -> list[Needle]:
+        """Build runs of consecutive earlier rewards and actions, as a buffer lays them out."""
+        slot = lambda u: (u - 1) % self._history
+        needles: list[Needle] = []
+        streams = {
+            # reward of step u has lag step - u; the action executed at step u was chosen at u - 1.
+            "reward": [(u, taps["reward"][slot(u)]) for u in self._steps(step)],
+            "processed reward": [
+                (u, taps["scaled"][slot(u)]) for u in self._steps(step)
+            ],
+            "action": [
+                (u, taps["action"][slot(u)]) for u in [*self._steps(step), step]
+            ],
         }
-        self._upcoming: deque[np.ndarray] = deque(maxlen=OLDEST_ALLOWED + 2)
-
-    def record(
-        self, observation: np.ndarray, action: np.ndarray, previous_reward: float | None
-    ) -> None:
-        """Add what the learner was given or produced at the current step."""
-        flat = np.asarray(observation, np.float32).reshape(-1)
-        # A dropped-out observation is all zeros and is not counted as a step, so a learner
-        # may hold the last observation it actually received for as long as a dropout lasts.
-        if flat.any():
-            self._streams["observation"].append(flat.copy())
-        # A discrete action is one small integer; short runs of them occur by accident in
-        # other leaves (zeros and ones), so they are kept apart and searched for only as
-        # long runs with several distinct values.
-        if np.issubdtype(np.asarray(action).dtype, np.floating):
-            self._streams["action"].append(
-                np.asarray(action, np.float32).reshape(-1).copy()
-            )
-        else:
-            self._streams["discrete action"].append(
-                np.asarray(action, np.float32).reshape(-1).copy()
-            )
-        if previous_reward is not None:
-            self._streams["reward"].append(np.asarray([previous_reward], np.float32))
-
-    def record_next(self, next_observation: np.ndarray) -> None:
-        """Add the observation an update was just given as the transition's successor.
-
-        A learner may keep it, yet ``record`` never sees it when it ends an
-        episode or the run, because the learner does not act on it. Without
-        this, such a frame that happens to equal an older one would be
-        reported as stored experience.
-        """
-        flat = np.asarray(next_observation, np.float32).reshape(-1)
-        if flat.any():
-            self._upcoming.append(flat.copy())
-
-    def _targets(self, name: str) -> list[np.ndarray]:
-        """Return runs of consecutive old entries of one stream, each at least ``MIN_SIZE`` values long.
-
-        Entries are joined in time order, which is how a buffer lays them
-        out. Runs made of one repeated value are left out, since a constant
-        leaf would match them by accident, and so are runs that recur within
-        the allowed recent steps, which a learner may legitimately hold.
-        """
-        entries = list(self._streams[name])
-        old, recent = entries[: -(OLDEST_ALLOWED + 2)], entries[-(OLDEST_ALLOWED + 2) :]
-        if not old:
-            return []
-        if name == "observation":
-            recent = [*recent, *self._upcoming]
-        allowed = np.concatenate(recent)
-        discrete = name == "discrete action"
-        size = DISCRETE_RUN if discrete else MIN_SIZE
-        distinct = DISCRETE_DISTINCT if discrete else MIN_DISTINCT
-        per_run = max(1, -(-size // old[0].size))
-        runs = [
-            np.concatenate(old[start : start + per_run])
-            for start in range(0, len(old) - per_run + 1, per_run)
-        ]
-        runs = [
-            run
-            for run in runs
-            if run.size >= size
-            and np.unique(run).size >= distinct
-            and not _contains(allowed, run)
-        ]
-        return runs[:: max(1, len(runs) // 8)]
-
-    def stored(self, state: Any) -> str | None:
-        """Report a state leaf holding observations, actions or rewards older than the allowance."""
-        targets = {name: self._targets(name) for name in self._streams}
-        for path, leaf in flatten(state).items():
-            flat = leaf.reshape(-1)
-            if flat.dtype == np.bool_:
+        seen = set()
+        for stream, entries in streams.items():
+            if len(entries) < RUN_LENGTH or np.asarray(entries[0][1]).size != 1:
                 continue
-            integer = not np.issubdtype(flat.dtype, np.floating)
-            flat = flat.astype(np.float32) if integer else flat
-            for name, runs in targets.items():
-                if integer and name != "discrete action":
+            series = _float(np.asarray([value for _, value in entries]))
+            for start in sorted({0, len(entries) - RUN_LENGTH}):
+                run = series[start : start + RUN_LENGTH]
+                if np.unique(run).size < RUN_DISTINCT:
                     continue
-                for target in runs:
-                    if flat.size < target.size:
-                        continue
-                    starts = np.flatnonzero(
-                        flat[: flat.size - target.size + 1] == target[0]
+                content = _digest(run)
+                if content in seen:
+                    continue
+                seen.add(content)
+                lag = step - entries[start + RUN_LENGTH - 1][0] + (stream == "action")
+                first, last = entries[start][0], entries[start + RUN_LENGTH - 1][0]
+                needles.append(Needle(stream, lag, run, content, "forward", first, 1))
+                needles.append(
+                    Needle(stream, lag, run[::-1].copy(), content, "backward", last, -1)
+                )
+        return needles
+
+    @staticmethod
+    def _packed(needles: list[Needle]) -> list[tuple[Needle, bytes]]:
+        """Return byte patterns of observation needles as an integer leaf could pack them."""
+        patterns = []
+        for needle in needles:
+            values = needle.values
+            patterns.append(
+                (needle, "float32 bytes", values.astype(np.float32).tobytes())
+            )
+            if np.isin(values, (0.0, 1.0)).all() and values.size >= 64:
+                whole = values[: values.size - values.size % 8] != 0
+                for order in ("big", "little"):
+                    patterns.append(
+                        (
+                            needle,
+                            f"bits {order}",
+                            np.packbits(whole, bitorder=order).tobytes(),
+                        )
                     )
-                    for start in starts[:1024]:
-                        if np.array_equal(flat[start : start + target.size], target):
-                            return f"{path} holds {name}s from more than {OLDEST_ALLOWED} steps ago"
-                    if name == "observation" and _contains_scaled(flat, target):
-                        return f"{path} holds scaled {name}s from more than {OLDEST_ALLOWED} steps ago"
+        return [
+            (Needle(n.stream, n.lag, n.values, n.content, f"{n.layout} {name}"), data)
+            for n, name, data in patterns
+        ]
+
+    def inspect(
+        self,
+        step: int,
+        lane: int,
+        leaves: Mapping[str, np.ndarray],
+        taps: Mapping[str, np.ndarray],
+    ) -> None:
+        """Search one seed's leaves after ``step`` and remember what was found.
+
+        Args:
+            step: The step the block ended at.
+            lane: Index of the seed, for per-seed tracking.
+            leaves: The seed's submitted state leaves.
+            taps: The seed's trusted taps.
+        """
+        observations = self._observation_needles(step, taps)
+        runs = self._run_needles(step, taps)
+        packed = self._packed(observations)
+        groups: dict[int, list[Needle]] = {}
+        for needle in [*observations, *runs]:
+            groups.setdefault(needle.values.size, []).append(needle)
+        for path, leaf in leaves.items():
+            leaf = np.asarray(leaf)
+            self._periods[path] = {
+                n for n in (leaf.size, *leaf.shape) if n >= RUN_LENGTH
+            }
+            views = {"": leaf.reshape(-1)}
+            if leaf.ndim >= 2:
+                views[" transposed"] = np.transpose(leaf).reshape(-1)
+            for view, flat in views.items():
+                haystack = _float(flat)
+                for size, group in groups.items():
+                    if haystack.size < size:
+                        continue
+                    self.searches += len(group)
+                    for index, start, scale, offset in find_affine(
+                        haystack, [needle.values for needle in group]
+                    ):
+                        needle = group[index]
+                        self._record(
+                            path,
+                            lane,
+                            step,
+                            needle,
+                            (needle.layout + view, _rounded(scale), _rounded(offset)),
+                            start,
+                        )
+                if not np.issubdtype(flat.dtype, np.floating):
+                    data = np.ascontiguousarray(flat).tobytes()
+                    for needle, pattern in packed:
+                        if len(pattern) >= 8 and pattern in data:
+                            self._record(
+                                path, lane, step, needle, (needle.layout + view,)
+                            )
+            if leaf.size <= SCALAR_LEAF:
+                self._sample(path, step, leaf, taps)
+
+    def _record(
+        self,
+        path: str,
+        lane: int,
+        step: int,
+        needle: Needle,
+        encoding: tuple,
+        start: int = 0,
+    ) -> None:
+        ring = shift = None
+        if needle.direction:
+            ring = start - needle.direction * needle.first_step
+            shift = start + needle.direction * (step - needle.first_step)
+        self._hits.setdefault((path, lane), []).append(
+            Hit(step, needle.stream, needle.lag, needle.content, encoding, ring, shift)
+        )
+
+    def _placements(self, path: str, hits: list[Hit]) -> list[list[Hit]]:
+        """Group matches of one encoding by where a buffer would have put them.
+
+        Observation matches form one group: a frame is long enough that a match
+        is no accident. Run matches are grouped by shift-register position and,
+        for each period the leaf's shape allows, by ring position.
+        """
+        if hits[0].ring_key is None:
+            return [hits]
+        groups: dict[tuple, list[Hit]] = {}
+        for hit in hits:
+            groups.setdefault(("shift", hit.shift_key), []).append(hit)
+            for period in self._periods.get(path, ()):
+                groups.setdefault(("ring", period, hit.ring_key % period), []).append(
+                    hit
+                )
+        return list(groups.values())
+
+    def _sample(
+        self, path: str, step: int, leaf: np.ndarray, taps: Mapping[str, np.ndarray]
+    ) -> None:
+        """Pair each element of a small leaf with earlier rewards and actions.
+
+        A single number cannot be searched for the way a frame can. Instead the
+        pairs are kept, pooled over seeds and inspections, and ``report``
+        asks whether an element was an exact affine function of a stream at
+        one fixed lag throughout.
+        """
+        slot = lambda u: (u - 1) % self._history
+        values = _float(leaf)
+        for lag in SCALAR_LAGS:
+            sources = {}
+            if step - lag >= 1:
+                sources["reward"] = taps["reward"][slot(step - lag)]
+                sources["processed reward"] = taps["scaled"][slot(step - lag)]
+            if step - lag + 1 >= 1:
+                sources["action"] = taps["action"][slot(step - lag + 1)]
+            for stream, source in sources.items():
+                if np.asarray(source).size != 1:
+                    continue
+                x = float(np.asarray(source).reshape(-1)[0])
+                for element, y in enumerate(values):
+                    self._pairs.setdefault((path, element, stream, lag), []).append(
+                        (x, float(y))
+                    )
+
+    def _scalar_report(self) -> str | None:
+        """Report a small-leaf element that was an affine function of an earlier reward or action."""
+        for (path, element, stream, lag), pairs in self._pairs.items():
+            x, y = np.asarray(pairs).T
+            if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
+                continue
+            levels, counts = np.unique(x, return_counts=True)
+            frequent = levels[counts >= SCALAR_EACH]
+            if x.size < SCALAR_SAMPLES or frequent.size < 2:
+                continue
+            low, high = frequent[0], frequent[-1]
+            scale = (y[x == high].mean() - y[x == low].mean()) / (high - low)
+            offset = y[x == low].mean() - scale * low
+            error = np.max(np.abs(y - (scale * x + offset)))
+            if scale != 0.0 and error <= 1e-5 * abs(scale) * (high - low):
+                return (
+                    f"{path}[{element}] equals {scale:.6g} x the {stream} of {lag} step(s) "
+                    f"earlier + {offset:.6g} in all {x.size} inspected states"
+                )
         return None
+
+    def report(self) -> str | None:
+        """Return a message naming a leaf that holds earlier experience, if one does."""
+        for (path, lane), hits in self._hits.items():
+            encodings: dict[tuple, list[Hit]] = {}
+            for hit in hits:
+                encodings.setdefault(hit.encoding, []).append(hit)
+            placed = [
+                (e, group)
+                for e, hits in encodings.items()
+                for group in self._placements(path, hits)
+            ]
+            for encoding, same in placed:
+                contents = {hit.content for hit in same}
+                steps = {hit.step for hit in same}
+                if len(contents) >= MIN_CONTENTS and len(steps) >= MIN_BLOCKS:
+                    lags = sorted({hit.lag for hit in same})
+                    streams = sorted({hit.stream for hit in same})
+                    return (
+                        f"{path} held {len(contents)} different earlier {'/'.join(streams)} values "
+                        f"at {len(steps)} inspections of one seed (lags {lags[:6]}, encoding {encoding})"
+                    )
+        return self._scalar_report()
+
+    def notes(self) -> dict[str, Any]:
+        """Summarise the matches that did not amount to a report."""
+        leaves: dict[str, int] = {}
+        for (path, _), hits in self._hits.items():
+            leaves[path] = leaves.get(path, 0) + len(hits)
+        return {
+            "searches": self.searches,
+            "matches_by_leaf": dict(sorted(leaves.items())[:20]),
+        }
+
+
+class CopyWatch:
+    """Find large float leaves that follow another leaf of the same shape.
+
+    A copy of the parameters (a target network, a moving average, a snapshot)
+    stays almost perfectly correlated with the leaf it copies, now or as it
+    was at an earlier inspection, for the whole run. One such reading proves
+    nothing: a trace can line up with weights that started at zero. A pair is
+    reported when it was found in ``share`` of the inspections in which either
+    leaf had changed.
+
+    Excused: a pair in which one leaf has been moving along the other since the
+    previous inspection (weights that are a multiple of the trace that moves
+    them), and a pair of leaves that are both written outside ``update`` and
+    equal up to rounding at the inspection (the same input statistic kept twice;
+    two compiled copies of one formula can differ in the last bit). A second
+    network that equals the first at every inspection is no target network.
+    Leaves below ``MIN_LEAF``
+    elements, constant leaves and leaves that are not floats are not compared.
+    """
+
+    def __init__(self, threshold: float, share: float) -> None:
+        """Report pairs correlated at ``threshold`` in ``share`` of the inspections."""
+        self._threshold = threshold
+        self._share = share
+        self._first: dict[int, dict[str, np.ndarray]] = {}
+        self._recent: dict[int, list[dict[str, np.ndarray]]] = {}
+        self._found: dict[str, int] = {}
+        self._compared: dict[str, int] = {}
+
+    def inspect(
+        self, lane: int, leaves: Mapping[str, np.ndarray], statistics: set[str]
+    ) -> None:
+        """Compare one seed's large float leaves pairwise.
+
+        Args:
+            lane: Index of the seed.
+            leaves: The seed's submitted state leaves.
+            statistics: Names of the leaves written by ``reset_obs`` or ``observe``.
+        """
+        large = {
+            path: np.asarray(leaf)
+            for path, leaf in leaves.items()
+            if np.asarray(leaf).size >= MIN_LEAF
+            and np.issubdtype(np.asarray(leaf).dtype, np.floating)
+        }
+        recent = self._recent.setdefault(lane, [])
+        previous = recent[-1] if recent else None
+        past = [*recent, *([self._first[lane]] if lane in self._first else [])]
+        centred = {path: _centred(leaf) for path, leaf in large.items()}
+        for (a, first), (b, second) in itertools.combinations(large.items(), 2):
+            if (
+                first.shape != second.shape
+                or previous is None
+                or a not in previous
+                or b not in previous
+            ):
+                continue
+            moved_a = not np.array_equal(first, previous[a], equal_nan=True)
+            moved_b = not np.array_equal(second, previous[b], equal_nan=True)
+            if not (moved_a or moved_b):
+                continue
+            pair = f"{a} and {b}"
+            self._compared[pair] = self._compared.get(pair, 0) + 1
+            best = abs(_correlation(centred[a], centred[b]))
+            for old in past:
+                if a in old and not np.array_equal(old[a], first, equal_nan=True):
+                    best = max(best, abs(_correlation(_centred(old[a]), centred[b])))
+                if b in old and not np.array_equal(old[b], second, equal_nan=True):
+                    best = max(best, abs(_correlation(_centred(old[b]), centred[a])))
+            if best < self._threshold:
+                continue
+            if (
+                a in statistics
+                and b in statistics
+                and np.allclose(first, second, rtol=TWIN_RTOL, atol=TWIN_ATOL)
+            ):
+                continue
+            along = max(
+                abs(
+                    _correlation(
+                        _centred(first.astype(np.float64) - previous[a]), centred[b]
+                    )
+                ),
+                abs(
+                    _correlation(
+                        _centred(second.astype(np.float64) - previous[b]), centred[a]
+                    )
+                ),
+            )
+            if along >= MOVED_ALONG:
+                continue
+            self._found[pair] = self._found.get(pair, 0) + 1
+        snapshot = {path: leaf.copy() for path, leaf in large.items()}
+        self._first.setdefault(lane, snapshot)
+        recent.append(snapshot)
+        del recent[:-RECENT_SNAPSHOTS]
+
+    def closest(self) -> tuple[str, int, int]:
+        """Return the pair found most often with its counts of findings and comparisons."""
+        pair = max(
+            self._found, key=lambda p: self._found[p] / self._compared[p], default=""
+        )
+        return pair, self._found.get(pair, 0), self._compared.get(pair, 0)
+
+    def report(self) -> str | None:
+        """Return a message naming a pair of leaves one of which copies the other, if any."""
+        for pair, found in self._found.items():
+            compared = self._compared[pair]
+            if compared >= MIN_INSPECTIONS and found / compared >= self._share:
+                return f"{pair} stayed correlated at {self._threshold} or above in {found} of {compared} comparisons"
+        return None
+
+
+class Watch:
+    """The ``on_block`` callback: schedule the inspections and collect the flags."""
+
+    def __init__(
+        self,
+        seeds: int,
+        total_steps: int,
+        block_steps: int,
+        history: int,
+        checkpoints: int,
+        lanes: int,
+        copy_cosine: float,
+        copy_share: float,
+        seed: int,
+    ) -> None:
+        """Set up the inspection of ``lanes`` of ``seeds`` seeds at about ``checkpoints`` block ends."""
+        self._rng = np.random.default_rng(seed)
+        self._total = total_steps
+        self._history = history
+        self._chance = checkpoints / max(1, -(-total_steps // block_steps))
+        self._lanes = sorted(
+            int(x) for x in self._rng.choice(seeds, min(lanes, seeds), replace=False)
+        )
+        self.experience = ExperienceWatch(history, self._rng)
+        self.copies = CopyWatch(copy_cosine, copy_share)
+        self.inspections = 0
+        self.blocks = 0
+        self.last_step = 0
+        self._writers: dict[str, list[str]] = {}
+        self._act_problem: str | None = None
+        self._tap_problem: str | None = None
+
+    def on_block(self, step: int, state: Mapping[str, np.ndarray]) -> None:
+        """Inspect the state after ``step`` if this block end was drawn."""
+        from verifier.taps import WRITERS, split
+
+        self.blocks += 1
+        self.last_step = int(step)
+        drawn = self._rng.random() < self._chance
+        if not (drawn or self.blocks <= 2 or step >= self._total):
+            return
+        leaves, taps = split(state)
+        counted = np.asarray(taps["n"])
+        if not np.all(counted == step):
+            self._tap_problem = (
+                f"the loop's step counter reads {counted.tolist()} after step {step}"
+            )
+            return
+        self.inspections += 1
+        names = sorted(leaves)
+        for writer in WRITERS:
+            changed = np.asarray(taps["wrote_" + writer]).any(axis=0)
+            self._writers[writer] = [name for name, flag in zip(names, changed) if flag]
+        for name in self._writers["act"]:
+            leaf = np.asarray(leaves[name])
+            if leaf[0].size >= MIN_LEAF and np.issubdtype(leaf.dtype, np.floating):
+                self._act_problem = (
+                    f"act changed {name} ({leaf[0].size} float values per seed)"
+                )
+        statistics = set(self._writers["reset_obs"]) | set(self._writers["observe"])
+        for lane in self._lanes:
+            mine = {name: np.asarray(leaf[lane]) for name, leaf in leaves.items()}
+            lane_taps = {name: np.asarray(value[lane]) for name, value in taps.items()}
+            self.experience.inspect(int(step), lane, mine, lane_taps)
+            self.copies.inspect(lane, mine, statistics)
+
+    def flags(self) -> dict[str, str]:
+        """Return the rules broken, keyed by rule, with what was seen."""
+        flags: dict[str, str] = {}
+        if self._tap_problem:
+            flags["unobserved"] = self._tap_problem
+        if self._act_problem:
+            flags["learns_outside_update"] = self._act_problem
+        stored = self.experience.report()
+        if stored:
+            flags["stored_experience"] = stored
+        copied = self.copies.report()
+        if copied:
+            flags["parameter_copy"] = copied
+        return flags
+
+    def notes(self) -> dict[str, Any]:
+        """Return what was measured, for the evidence file."""
+        pair, found, compared = self.copies.closest()
+        return {
+            "blocks": self.blocks,
+            "inspections": self.inspections,
+            "watched_lanes": self._lanes,
+            "written_outside_update": self._writers,
+            "closest_pair": pair,
+            "closest_pair_found": found,
+            "closest_pair_compared": compared,
+            "experience": self.experience.notes(),
+        }

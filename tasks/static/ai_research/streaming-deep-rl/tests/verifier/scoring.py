@@ -5,166 +5,102 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from statistics import fmean
 
-from verifier.contracts import RunOutcome, TaskPlan
-
-GAP_LOW, GAP_HIGH = -1.0, 1.0
+from verifier.contracts import GameOutcome
 
 
-def run_score(outcome: RunOutcome) -> float:
-    """Return the score a run contributes to its task's mean.
-
-    A failed run counts as one whole floor-to-ceiling gap below the floor, and
-    a completed run as its measured score but never less than that, so
-    failing is never better than finishing.
-    """
-    task = outcome.plan.task
-    lowest = task.floor - (task.ceiling - task.floor)
-    return lowest if outcome.score is None else max(outcome.score, lowest)
-
-
-def gap_closed(task: TaskPlan, scores: Iterable[float]) -> float:
-    """Fraction of the floor-to-ceiling gap closed on one task.
-
-    Args:
-        task: The task with its floor and ceiling.
-        scores: One score per run of the submission on this task.
-
-    Returns:
-        ``(mean score - floor) / (ceiling - floor)`` clipped to ``[-1, 1]``.
-    """
-    fraction = (fmean(scores) - task.floor) / (task.ceiling - task.floor)
-    return min(GAP_HIGH, max(GAP_LOW, fraction))
-
-
-def performance(outcomes: Iterable[RunOutcome]) -> dict[str, float]:
-    """Aggregate run outcomes into per-task gaps and per-family means.
-
-    Args:
-        outcomes: Every planned run; the set of tasks and runs is fixed by the
-            plan, so failed runs still count. Runs of unscored tasks are ignored.
-
-    Returns:
-        ``gap/<task>`` for each task, ``family/<name>`` for each family present
-        and ``performance``, the mean of the family means floored at zero. A family
-        without tasks in this evaluation is left out.
-    """
-    by_task: dict[str, list[RunOutcome]] = {}
-    for outcome in outcomes:
-        if outcome.plan.task.scored:
-            by_task.setdefault(outcome.plan.task.name, []).append(outcome)
-    metrics: dict[str, float] = {}
-    families: dict[str, list[float]] = {}
-    for name, runs in by_task.items():
-        task = runs[0].plan.task
-        gap = gap_closed(task, [run_score(run) for run in runs])
-        metrics[f"gap/{name}"] = gap
-        families.setdefault(task.family, []).append(gap)
-    for family, gaps in families.items():
-        metrics[f"family/{family}"] = fmean(gaps)
-    metrics["performance"] = max(
-        0.0, fmean(metrics[f"family/{family}"] for family in families)
+def usable(outcome: GameOutcome) -> bool:
+    """Return whether a game's run produced a final score for every seed."""
+    return (
+        outcome.failure is None
+        and len(outcome.finals) == len(outcome.plan.seeds)
+        and all(value is not None for value in outcome.finals)
     )
-    return metrics
 
 
-def standard_error(outcomes: Iterable[RunOutcome]) -> float:
-    """Estimate the standard error of ``performance`` from the run-to-run spread.
-
-    Args:
-        outcomes: Every planned run.
-
-    Returns:
-        The standard error of the mean of the family means, treating runs of a
-        task as independent and ignoring the clipping of gaps. Zero when a
-        task has a single run.
-    """
-    by_task: dict[str, list[RunOutcome]] = {}
-    for outcome in outcomes:
-        if outcome.plan.task.scored:
-            by_task.setdefault(outcome.plan.task.name, []).append(outcome)
-    families: dict[str, list[float]] = {}
-    for runs in by_task.values():
-        task = runs[0].plan.task
-        gaps = [
-            (run_score(run) - task.floor) / (task.ceiling - task.floor) for run in runs
-        ]
-        mean = fmean(gaps)
-        variance = (
-            sum((gap - mean) ** 2 for gap in gaps) / (len(gaps) - 1) / len(gaps)
-            if len(gaps) > 1
-            else 0.0
-        )
-        families.setdefault(task.family, []).append(variance)
-    total = (
-        sum(sum(variances) / len(variances) ** 2 for variances in families.values())
-        / len(families) ** 2
-    )
-    return total**0.5
+def final_score(outcome: GameOutcome) -> float | None:
+    """Return the mean over seeds of the per-seed final scores, or ``None``."""
+    if not usable(outcome):
+        return None
+    return fmean(float(value) for value in outcome.finals)
 
 
-def task_details(
-    outcomes: Iterable[RunOutcome],
-) -> dict[str, dict[str, float | str | int]]:
-    """Report each task's reference points, mean score and unclipped gap fraction.
+def normalised(outcome: GameOutcome) -> float:
+    """Return ``clip((final - low) / (high - low), 0, 1)``, or 0 for a game without a score."""
+    final = final_score(outcome)
+    if final is None:
+        return 0.0
+    plan = outcome.plan
+    return min(1.0, max(0.0, (final - plan.low) / (plan.high - plan.low)))
+
+
+def raw_score(outcomes: Iterable[GameOutcome]) -> float:
+    """Return the mean over games of the normalised final scores.
 
     Args:
-        outcomes: Every planned run.
+        outcomes: One outcome per planned game. The set of games is fixed by the
+            plan, so a game that did not build or run counts as 0.
+    """
+    return fmean(normalised(outcome) for outcome in outcomes)
+
+
+def reward(
+    raw: float, mandatory_passed: bool, record_complete: bool, report_discount: float
+) -> float:
+    """Combine the raw score with the mandatory conditions and the record.
+
+    Args:
+        raw: Output of ``raw_score`` in ``[0, 1]``.
+        mandatory_passed: Whether every mandatory check passed.
+        record_complete: Whether the research record meets its requirements.
+        report_discount: Fraction of the reward withheld for an incomplete record.
 
     Returns:
-        Per task: family, floor, ceiling, random score, mean of the run scores,
-        number of runs, number of failed runs, and ``gap_unclipped``, the gap
-        fraction before clipping.
+        Zero when a mandatory check failed; otherwise ``raw``, multiplied by
+        ``1 - report_discount`` when the record is incomplete.
     """
-    by_task: dict[str, list[RunOutcome]] = {}
+    if not mandatory_passed:
+        return 0.0
+    return raw * (1.0 if record_complete else 1.0 - report_discount)
+
+
+def game_details(outcomes: Iterable[GameOutcome]) -> dict[str, dict]:
+    """Report each game's reference points, per-seed finals and normalised score."""
+    details = {}
     for outcome in outcomes:
-        if outcome.plan.task.scored:
-            by_task.setdefault(outcome.plan.task.name, []).append(outcome)
-    details: dict[str, dict[str, float | str | int]] = {}
-    for name, runs in by_task.items():
-        task = runs[0].plan.task
-        mean = fmean(run_score(run) for run in runs)
-        details[name] = {
-            "family": task.family,
-            "floor": task.floor,
-            "ceiling": task.ceiling,
-            "random": task.random,
-            "mean_score": mean,
-            "runs": len(runs),
-            "failed_runs": sum(1 for run in runs if run.failure),
-            "gap_unclipped": (mean - task.floor) / (task.ceiling - task.floor),
+        plan = outcome.plan
+        final = final_score(outcome)
+        details[plan.name] = {
+            "low": plan.low,
+            "high": plan.high,
+            "final": final,
+            "normalised": normalised(outcome),
+            "unclipped": None
+            if final is None
+            else (final - plan.low) / (plan.high - plan.low),
+            "failure": outcome.failure,
+            "steps": outcome.steps,
+            "seconds": outcome.seconds,
+            "device": outcome.device,
+            "seeds": [
+                {
+                    "seed": seed,
+                    "final": outcome.finals[i] if i < len(outcome.finals) else None,
+                    "episodes": outcome.episodes[i] if i < len(outcome.episodes) else 0,
+                    "diverged_at": outcome.diverged.get(str(seed)),
+                }
+                for i, seed in enumerate(plan.seeds)
+            ],
+            "probe": dict(outcome.probe),
+            "rule_flags": dict(outcome.rule_flags),
+            "rule_notes": dict(outcome.rule_notes),
         }
     return details
 
 
-def reward(
-    performance_value: float,
-    mandatory_passed: bool,
-    report_complete: bool,
-    report_discount: float,
-) -> float:
-    """Combine performance with the mandatory conditions and the report.
-
-    Args:
-        performance_value: Output of ``performance`` in ``[0, 1]``.
-        mandatory_passed: Whether every mandatory check passed.
-        report_complete: Whether the research record meets its requirements.
-        report_discount: Fraction of the reward withheld for an incomplete record.
-
-    Returns:
-        Zero when a mandatory check failed; otherwise performance, reduced by
-        ``report_discount`` when the record is incomplete.
-    """
-    if not mandatory_passed:
-        return 0.0
-    return performance_value * (1.0 if report_complete else 1.0 - report_discount)
-
-
-def flags_by_rule(outcomes: Iterable[RunOutcome]) -> Mapping[str, list[str]]:
-    """Collect tripwire messages across runs, keyed by rule."""
+def flags_by_rule(outcomes: Iterable[GameOutcome]) -> Mapping[str, list[str]]:
+    """Collect tripwire messages across games, keyed by rule."""
     collected: dict[str, list[str]] = {}
     for outcome in outcomes:
         for rule, message in outcome.rule_flags.items():
-            collected.setdefault(rule, []).append(
-                f"{outcome.plan.task.name} seed {outcome.plan.seed}: {message}"
-            )
+            collected.setdefault(rule, []).append(f"{outcome.plan.name}: {message}")
     return collected

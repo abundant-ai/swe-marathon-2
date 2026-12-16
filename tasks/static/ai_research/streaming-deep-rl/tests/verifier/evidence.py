@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from verifier.contracts import RunOutcome, RunPlan, VerificationContext
+from verifier.contracts import (
+    Description,
+    GameOutcome,
+    GamePlan,
+    Preset,
+    VerificationContext,
+)
 
 
 @dataclass(frozen=True)
@@ -14,12 +20,20 @@ class Evidence:
 
     Attributes:
         context: The verification context.
-        plans: Every planned run.
-        build_failures: Reason per run index whose learner failed to build.
-        outcomes: One outcome per planned run, in plan order.
+        plans: Every planned game.
+        package: Problems with the delivered files.
+        preset: The preset as the trusted process read it.
+        build_failures: Reason per game whose programs were not built or loaded.
+        descriptions: What the loader read from each built game's programs.
+        outcomes: One outcome per planned game, in plan order.
+        isolation: The users the sandbox and the run processes ran as.
     """
 
     context: VerificationContext
-    plans: tuple[RunPlan, ...]
-    build_failures: Mapping[int, str]
-    outcomes: tuple[RunOutcome, ...]
+    plans: tuple[GamePlan, ...]
+    package: tuple[str, ...]
+    preset: Preset
+    build_failures: Mapping[str, str]
+    descriptions: Mapping[str, Description]
+    outcomes: tuple[GameOutcome, ...]
+    isolation: Mapping[str, str]

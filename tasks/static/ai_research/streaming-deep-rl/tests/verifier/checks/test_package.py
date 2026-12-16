@@ -1,4 +1,4 @@
-"""Requirement: the learner package holds only Python source within the size limit and permitted imports."""
+"""Requirement: the delivered method directory is usable and stands on the installed packages."""
 
 from __future__ import annotations
 
@@ -7,10 +7,8 @@ from verifier.evidence import Evidence
 
 
 def test_package_files(evidence: Evidence) -> CheckResult:
-    """Check the submitted package's files without importing them."""
-    from runner.package import package_problems
-
-    problems = package_problems(evidence.context.app_root / "streamer")
+    """Check the method directory's files and that its preset parses, without executing anything."""
+    problems = [*evidence.package, *evidence.preset.problems]
     if problems:
         return CheckResult(
             "package_files",
@@ -21,5 +19,6 @@ def test_package_files(evidence: Evidence) -> CheckResult:
     return CheckResult(
         "package_files",
         "passed",
-        "only Python source within the size limit, with permitted imports",
+        "method.yaml parses; no link, no oversized content, no copy or shadow of usrl, gymnax or jax",
+        {"settings_replaced_by_the_verifier": list(evidence.preset.ignored)},
     )

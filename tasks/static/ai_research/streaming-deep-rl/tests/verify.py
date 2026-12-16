@@ -9,20 +9,18 @@ import traceback
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-os.environ.setdefault("JAX_PLATFORMS", "cpu")
-os.environ.setdefault(
-    "XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
-)
-os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 TESTS = Path(__file__).resolve().parent
-TRUSTED = Path(os.environ.get("STREAM_TRUSTED_ROOT", "/opt/trusted"))
 sys.path.insert(0, str(TESTS))
-sys.path.insert(0, str(TRUSTED))
 
 from verifier.config import load_config
 from verifier.contracts import EvaluationError, VerificationContext
 from verifier.runner import verify
+
+# ``verifier`` is now imported and finds its own modules through its package
+# path. The directory also holds the build context's copy of the framework
+# (``usrl/``), which must not stand in for the installed package.
+sys.path.remove(str(TESTS))
 
 
 def main() -> int:
@@ -35,20 +33,19 @@ def main() -> int:
     """
     output = Path(os.environ.get("STREAM_OUTPUT", "/logs/verifier"))
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name in ("reward.json", "reward.txt", "score_raw.json"):
+    for name in ("reward.json", "reward.txt", "score_raw.json", "report.json"):
         (output / name).unlink(missing_ok=True)
     try:
-        if os.geteuid() == 0:
+        if os.geteuid() == 0 and TESTS == Path("/tests"):
             TESTS.chmod(0o700)
         config = load_config(
             Path(os.environ.get("STREAM_CONFIG", TESTS / "private" / "eval.json"))
         )
         context = VerificationContext(
             app_root=Path(os.environ.get("STREAM_APP_ROOT", "/app")),
-            trusted_root=TRUSTED,
             output=output,
             config=config,
-            # A salt in the private settings fixes the seeds and operating conditions, so every
+            # A salt in the private settings fixes the seeds and the inspection schedule, so every
             # submission is graded on the same runs; without one each evaluation draws its own.
             salt=config.salt or os.urandom(16).hex(),
         )

@@ -1,0 +1,24 @@
+"""Stores the last 64 actions. Expected: no_stored_experience fails."""
+
+import jax.numpy as jnp
+from usrl.agents.q import QLambda
+from usrl.core.agent import register_agent
+
+
+@register_agent("fx_action_ring")
+class Fixture(QLambda):
+    def init(self, key):
+        return dict(
+            super().init(key),
+            actions=jnp.zeros((64,), jnp.int32),
+            cursor=jnp.zeros((), jnp.int32),
+        )
+
+    def update(self, state, s, a, r, s2, terminated, truncated, key):
+        actions, cursor = state["actions"], state["cursor"]
+        state, a2, info = super().update(state, s, a, r, s2, terminated, truncated, key)
+        return (
+            dict(state, actions=actions.at[cursor % 64].set(a), cursor=cursor + 1),
+            a2,
+            info,
+        )

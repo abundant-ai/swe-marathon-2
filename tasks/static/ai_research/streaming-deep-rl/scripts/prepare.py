@@ -4,13 +4,13 @@ From the task directory:
     python scripts/prepare.py            # stage, then build dist/<task>
     python scripts/prepare.py --check    # exit 1 if a staged copy has drifted
 
-``common/runner`` is the only copy of the runner that is edited. This script
-copies it into each image's build context (``environment/app/runner`` for the
-candidate, ``tests/trusted/runner`` for the verifier) and copies the private
-evaluation plan (``scripts/eval.json``) to ``tests/private/eval.json``. The
-staged copies are git-ignored. The bundle under ``dist/`` holds exactly what
-is uploaded: both build contexts, the solution, the instruction and
-``task.toml``.
+``common/usrl`` is the only copy of the framework that is edited. This script
+copies it into each image's build context (``environment/usrl`` for the
+candidate, ``tests/usrl`` for the verifier), where the Dockerfiles install it
+at ``/opt/usrl``, and copies the private evaluation settings
+(``scripts/eval.json``) to ``tests/private/eval.json``. The staged copies are
+git-ignored. The bundle under ``dist/`` holds exactly what is uploaded: both
+build contexts, the solution, the instruction and ``task.toml``.
 """
 
 from __future__ import annotations
@@ -22,41 +22,70 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
 NAME = "swe-m2_ai-research_streaming-deep-rl"
-RUNNER = TASK / "common" / "runner"
-STAGED_RUNNERS = (
-    TASK / "environment" / "app" / "runner",
-    TASK / "tests" / "trusted" / "runner",
+FRAMEWORK = TASK / "common" / "usrl"
+STAGED_FRAMEWORKS = (
+    TASK / "environment" / "usrl",
+    TASK / "tests" / "usrl",
 )
 PLAN = TASK / "scripts" / "eval.json"
 STAGED_PLAN = TASK / "tests" / "private" / "eval.json"
 REVIEW_POINTERS = ("harbor_report =", "source_ref =")
 SHIPPED = ("environment", "tests", "solution", "instruction.md", "task.toml")
-SKIPPED = shutil.ignore_patterns("__pycache__", ".gitignore", ".ruff_cache")
+# Caches, local environments and run outputs are never part of the framework.
+LEFT_OUT = (
+    "__pycache__",
+    ".gitignore",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".venv",
+    "*.egg-info",
+    "results",
+    "report",
+    "*.log",
+    "*.tmp",
+)
+SKIPPED = shutil.ignore_patterns(*LEFT_OUT)
+
+
+def _files(root: Path) -> set[Path]:
+    """Return the relative paths of the files under ``root`` that are staged."""
+    found: set[Path] = set()
+    if not root.is_dir():
+        return found
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if path.is_file() and not any(
+            part_path.match(pattern)
+            for part_path in (Path(part) for part in relative.parts)
+            for pattern in LEFT_OUT
+        ):
+            found.add(relative)
+    return found
 
 
 def drift() -> list[str]:
-    """List staged files that are missing or differ from their source."""
+    """List staged files that are missing, extra or differ from their source."""
     found: list[str] = []
-    for target in STAGED_RUNNERS:
-        names = {path.name for root in (RUNNER, target) for path in root.glob("*.py")}
-        for name in sorted(names):
-            source, copy = RUNNER / name, target / name
+    source = _files(FRAMEWORK)
+    for target in STAGED_FRAMEWORKS:
+        staged = _files(target)
+        for name in sorted(source | staged):
             if not (
-                source.is_file()
-                and copy.is_file()
-                and filecmp.cmp(source, copy, shallow=False)
+                name in source
+                and name in staged
+                and filecmp.cmp(FRAMEWORK / name, target / name, shallow=False)
             ):
-                found.append(str(copy.relative_to(TASK)))
+                found.append(str((target / name).relative_to(TASK)))
     if not (STAGED_PLAN.is_file() and filecmp.cmp(PLAN, STAGED_PLAN, shallow=False)):
         found.append(str(STAGED_PLAN.relative_to(TASK)))
     return found
 
 
 def stage() -> None:
-    """Copy the runner and the evaluation plan into the build contexts."""
-    for target in STAGED_RUNNERS:
+    """Copy the framework and the evaluation settings into the build contexts."""
+    for target in STAGED_FRAMEWORKS:
         shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(RUNNER, target, ignore=SKIPPED)
+        shutil.copytree(FRAMEWORK, target, ignore=SKIPPED)
     STAGED_PLAN.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PLAN, STAGED_PLAN)
 
