@@ -146,5 +146,6 @@ registers is available by name.
 | Worked examples | `agents/q.py` (`q_lambda`), `agents/actor_critic.py` (`ac_lambda`), `configs/methods/*.yaml` |
 | Presets and overrides | `config.py`: `load_preset`, `import_method`, `resolve`, `apply_overrides` |
 | Training loop | `runner.py` (`usrl-run`), `device_loop.py` |
+| Exported runs | `export.py` (`usrl-export`), `exported.py` (`usrl-run-exported`) |
 | Environments | `envs/device.py`: classic control, MinAtar, Brax; `tasks.py` for IDs and aliases |
 | Scores and aggregates | `analysis/` (`usrl-analyze`) |

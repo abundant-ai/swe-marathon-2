@@ -97,6 +97,46 @@ The extension points are listed in Section 5 of the framework document. The base
 `Agent` passes observations and rewards through unchanged; override `init`, `reset_obs`
 and `observe` to process them.
 
+## Exported runs
+
+A method can also be trained in two steps that run in separate processes.
+
+    usrl-export --method my_method.yaml --env JAX/CartPole-v1 --n-seeds 4 --out programs
+    usrl-run-exported --programs programs --env JAX/CartPole-v1 --seeds 0-3 --total-steps 100000 --device cpu
+
+`usrl-export` builds the agent as `usrl-run` does and writes its `init`, `reset_obs`,
+`act`, `observe` and `update` as serialized `jax.export` programs, each batched over the
+given number of seeds, with a `manifest.json`. It ends by printing the matching
+`usrl-run-exported` command, including the preset's environment settings as
+`--env-kwargs`. `usrl-run-exported` loads only that directory. It does not import the
+agent or the method module. It owns the environment, the seeds, the random keys and the
+step count, and it writes `episodes.csv`, `diagnostics.csv` and `status.json` in the
+formats of `usrl-run`. A run that grades a method works this way, so a method counts
+only through its exported programs. For the two worked examples on `JAX/CartPole-v1` and
+`Gymnax/Breakout-MinAtar` the two CSV files are byte for byte those of `usrl-run` with
+the same seeds and settings. On `Brax/hopper` they are not: the simulator state differs
+in its last bits after a few steps, because the same simulator code is compiled inside a
+different program, and the trajectories drift apart from there.
+
+Exporting places these limits on a method:
+
+- The five entry points are pure JAX. `jax.debug.print`, `jax.pure_callback` and other
+  host callbacks fail at export, and so does anything that lowers to a custom call, such
+  as the LAPACK routine behind `jnp.linalg.cholesky`.
+- The state keeps the structure, shapes and dtypes that `init` returns. It crosses the
+  boundary as a flat dict of leaves named by their path, such as `q/torso/0/w`.
+- Seeds stay independent. During training the executor re-evaluates the programs at
+  random steps with one seed's inputs replaced and checks that the outputs of the other
+  seeds keep their bits. Failures are listed under `probe` in `status.json`, and
+  `usrl-run-exported` exits with an error.
+- `total_steps` and the number of seeds are fixed at export. A schedule that depends on
+  `total_steps` is compiled into the programs, so pass the same value to both commands.
+- The program directory is at most 8 MB by default (`--max-bytes`).
+
+`usrl.exported.load` and `usrl.exported.run` are the same two stages as functions.
+`run` takes an `on_block` callback that receives the named state leaves after every
+block of steps.
+
 ## Layout
 
     usrl/core/agent.py       Agent base class, EnvSpec, Transition, Signal, Term, registry
@@ -107,6 +147,8 @@ and `observe` to process them.
     usrl/envs/               environment backends
     usrl/runner.py           usrl-run
     usrl/device_loop.py      the compiled interaction loop
+    usrl/export.py           usrl-export
+    usrl/exported.py         usrl-run-exported
     usrl/config.py           presets, overrides, external method modules
     usrl/analysis/           usrl-analyze
     configs/methods/         q_lambda_classic, ac_lambda_classic, random
