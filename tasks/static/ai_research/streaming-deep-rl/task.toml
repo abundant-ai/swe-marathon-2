@@ -1,9 +1,9 @@
 schema_version = "1.4"
-artifacts = ["/app/streamer", "/app/REPORT.md", "/app/experiments"]
+artifacts = ["/app/method", "/app/REPORT.md", "/app/experiments"]
 
 [task]
 name = "abundant/swe-m2_ai-research_streaming-deep-rl"
-description = "Build a streaming deep reinforcement learning learner for continuous and discrete control that beats the published streaming methods under shuffled, rescaled, delayed and changing interfaces."
+description = "Propose a streaming deep reinforcement learning method on the USRL framework that learns the MinAtar games as well as a replay-buffer DQN, without a replay buffer, batches or a target network."
 authors = [{name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com"}]
 
 [metadata]
@@ -54,8 +54,10 @@ timeout_sec = 16200
 network_mode = "no-network"
 
 [verifier.environment]
-cpus = 32
-memory_mb = 65536
+cpus = 8
+memory_mb = 32768
+gpus = 1
+gpu_types = ["T4"]
 storage_mb = 51200
 build_timeout_sec = 1800
 network_mode = "no-network"
