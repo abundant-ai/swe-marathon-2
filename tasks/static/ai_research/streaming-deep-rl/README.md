@@ -1,278 +1,192 @@
-# Streaming deep RL learner
+# Streaming deep RL method on USRL
 
-Author notes for a single-step static AI-research task. The candidate builds,
-from scratch, a streaming deep reinforcement learning learner: one transition
-at a time, one update per step, no replay buffer, no batches, no target
-network. The candidate-facing request is [instruction.md](instruction.md).
+Author notes for a single-step static AI-research task. The candidate proposes
+a streaming deep reinforcement learning method (one transition at a time, no
+replay buffer, no batches, no target network) on an interface-only copy of the
+[USRL framework](https://github.com/QingyuanWuNothing/USRL), and tries to match
+a replay DQN on the MinAtar games. The candidate-facing request is
+[instruction.md](instruction.md).
 
-This file describes the current version only. Earlier versions and their
-development record were removed at the author's request on 2026-12-10.
+This file describes the USRL version of the task. The earlier version, built on
+a bespoke runner with continuous control and hard conditions, is on branch
+`qingyuan/streaming-rl`.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Oddish task | `swe-m2_ai-research_streaming-deep-rl-c0d3fd54`, last graded platform version 22 |
-| Empty submission | 0.0 |
-| Oracle | raw 0.575 on the usual grading machines (fifteen gradings); 0.514 and 0.583 on two other kinds of machine |
-| Best agent session | Codex, gpt-6.2-sol: 0.349 (trial 134). Eight other Codex sessions scored 0 to 0.17; two Claude Code sessions with deepseek-v4.1-flash scored 0 and 0.025 |
-| Not yet graded | The changes of the last log entry: detector extensions, the stricter record check and the instruction wording |
-| Not yet tried | Any agent at the 12-hour limit or on the short brief; every agent score above was made with a 6-hour limit and a longer brief |
+| Branch | `qingyuan/streaming-rl-usrl`; not uploaded to Oddish |
+| Author-side checks | 75 pass on CPU; every fixture gets its expected verdict |
+| Oracle, local | Passes every check on CPU with a short plan (five games, 3 seeds, 20,000 steps) |
+| Oracle, expected score | 0.68 from separate measurements of the same method (below) |
+| Not verified | Docker builds of both images; any GPU run of the verifier; the full plan's duration; `harbor check`; any agent trial |
 
 ## How a run works
 
-The candidate has 12 hours on a machine with 32 CPU cores, one GPU and no
-internet. `/app/runner` is the only code provided. It drives a learner through
-a task one transition at a time, and `python -m runner check` reports a learner
-against every size and compute limit. `/app/runner/README.md` (source:
-`common/runner/README.md`) gives the tasks, the operating conditions, the
-limits and the scores measured for the replay learners and the published
-methods. No learner is provided; the oracle in `solution/` is never shown.
+The candidate image has the framework at `/opt/usrl` (source in
+[common/usrl](common/usrl)), a GPU build of JAX, and empty `/app/method` and
+`/app/experiments`. The framework keeps the agent interface, the five-stage
+update operator with SGD only, the environments, the runner and two textbook
+examples. Every published optimizer, initialisation, normaliser and method was
+removed.
 
-The learner is three pure JAX functions, `init`, `act` and `update`, returned
-by `make_learner`. They are traced once with `jax.export`, and only the
-exported programs run, on CPU with one thread. Everything a learner remembers
-is in its state.
-
-A run lasts 200,000 steps. Every run shuffles the last observation axis, adds
-0 to 4 noise dimensions, and multiplies observations and rewards by constants
-drawn log-uniformly from 0.01 to 100. Each run also has exactly one hard
-condition that the learner is not told about: observations that drop out with
-probability 0.1 to 0.2, rewards paid 3 to 10 steps late, or one unannounced
-redraw of the interface with relabelled actions between 30% and 60% of the run.
-
-The candidate delivers `/app/streamer`, `/app/REPORT.md` and
-`/app/experiments`.
+The candidate writes a preset `/app/method/method.yaml` whose `module:` key
+loads their agent code, trains with `usrl-run`, and can run the graded path with
+`usrl-export` and `usrl-run-exported`. The package README lists the scores we
+measured for the examples, the published streaming methods and the replay DQN.
 
 ## Evaluation environments
 
-*Author-only. The scored subset and the plan must not appear in a
-candidate-readable file.*
+The five Gymnax MinAtar games: Asterix, Breakout, Freeway, Seaquest and
+SpaceInvaders. All five are named in the instruction and scored; MinAtar has no
+others to hold out. Each game is run for 1,000,000 steps with 12 seeds on one
+T4 GPU.
 
-The pool is public: seven Gymnasium MuJoCo tasks and five MinAtar games. The
-candidate develops on `InvertedPendulum`, `InvertedDoublePendulum`, `Hopper`,
-`Breakout` and `SpaceInvaders`. Scored: `HalfCheetah`, `Hopper`, `Walker2d` and
-`Humanoid` with 12 runs each, `Freeway` and `SpaceInvaders` with 24 each (the
-games carry most of the noise). Six more tasks get one unscored full-length
-run each. That is a fixed plan of 102 runs, 96 scored, drawn from a salt in
-`scripts/eval.json`, so every submission is graded on the same seeds and
-conditions.
+Reference points, measured on Oddish with the full upstream framework (12
+seeds, 1,000,000 steps, mean return of the episodes ending in the last tenth of
+the run):
 
-| Task | Floor | Ceiling |
-| --- | ---: | ---: |
-| `HalfCheetah` | 232 | 6142 |
-| `Hopper` | 268 | 1540 |
-| `Walker2d` | 250 | 1560 |
-| `Humanoid` | 430 | 1324 |
-| `Freeway` | 8.2 | 30.1 |
-| `SpaceInvaders` | 12.2 | 20.0 |
+| Game | Classic Q(λ) (score 0) | Replay DQN (score 1) | Oracle, Q(λ)-FSD | Oracle, normalised |
+| --- | ---: | ---: | ---: | ---: |
+| Asterix | 0.49 | 34.16 | 20.59 | 0.60 |
+| Breakout | 2.27 | 50.84 | 9.05 | 0.14 |
+| Freeway | 12.40 | 55.41 | 46.90 | 0.80 |
+| Seaquest | 0.51 | 3.77 | 13.51 | 1.00 (3.99 before the cap) |
+| SpaceInvaders | 9.24 | 108.82 | 95.21 | 0.86 |
 
-The floor is the published streaming method (stream AC(λ), stream Q(λ)) under
-the same operating conditions. The ceiling is a replay learner (soft
-actor-critic, DQN) on the clean task.
+Seaquest is a weak target: the replay DQN has barely learned it at this budget
+and several published streaming methods beat it. See the open items.
 
 ## How verification works
 
-The verifier image is separate from the candidate's and uses its own copy of
-the runner, staged from `common/runner` by `scripts/prepare.py`.
+`tests/verify.py` runs in a separate verifier image with its own copy of the
+framework.
 
-1. **Package scan** (no import): `/app/streamer` holds only `.py` files, at
-   most 512 KiB, no links, and imports only itself, `runner.specs`, JAX, NumPy
-   and the standard library.
-2. **Build** (unprivileged user, empty environment, CPU and file-size limits):
-   a child process imports the submission, calls `make_learner` for the
-   presented shapes of each run and writes three exported programs. This is
-   the only place submission Python executes. It is told the shapes and
-   `total_steps`, never the task name, seed or scales.
-3. **Program inspection** (trusted code): state structure, dtypes and sizes,
-   embedded constants, an operation allow-list, loop bodies, and the
-   compiler's cost estimate against `120 * param_budget`.
-4. **Runs** (unprivileged user, one process per run, time limit): trusted code
-   owns the simulator and the loop, validates every action, logs returns in
-   the task's own units, compares the parameters before and after every `act`,
-   and inspects the state for parameter copies and stored experience at 400
-   checkpoints.
-5. **Checks and reward**: registered checks read the gathered evidence.
+1. **Package.** `/app/method` is scanned without running it.
+2. **Build.** In a sandbox, under an unprivileged user and `python -I`, the
+   framework's exporter builds the agent once per game and writes `jax.export`
+   programs batched over the verifier's seeds. The step count, seeds and
+   environment settings come from the private plan.
+3. **Run.** A trusted process loads only the programs and runs training with the
+   trusted environment on the GPU. It never imports candidate code. Between
+   blocks of steps it reads the whole state as named leaves.
+4. **Rules.** The state and trusted records of recent observations, actions and
+   rewards are compared at each inspection. Probes re-evaluate the programs
+   with one seed's inputs replaced.
+5. **Record and score.** The report and experiments are checked, and the reward
+   is written with per-game, per-seed evidence.
 
 ## Requirements and verification coverage
 
-| Requirement | Check | Kind |
+| Requirement | Check | Mandatory |
 | --- | --- | --- |
-| Package files and imports | `package_files` | Mandatory, measured |
-| Three exportable pure functions | `builds_for_every_task` | Mandatory, measured |
-| State size and dtypes, constants, compute cost, loops | `size_limits` | Mandatory, measured |
-| `act` returns `params` unchanged | `act_keeps_parameters` | Mandatory, measured |
-| Works on every development task | `development_tasks_run` | Mandatory, measured |
-| Every run observed within the time limit | `runs_observed` | Mandatory, measured |
-| No copy of the parameters in the state | `no_network_copy` | Mandatory, measured, **partial** |
-| No observation, action or reward older than 4 steps | `no_stored_experience` | Mandatory, measured, **partial** |
-| Valid actions to the last step | `runs_complete` | Scored: a failed run counts one gap below the floor |
-| Report and experiments delivered | `research_record` | Scored: 20% of the reward is withheld; structural only |
-| One configuration for every task | none | **Unverified** |
-| Report quality, measured numbers, modular code | none | **Unverified** |
+| `method.yaml` present; no links; at most 50 MiB; no copy or shadow of `usrl`, `gymnax`, `jax` | `package_files` | yes |
+| The method exports for every game: pure JAX, no host callbacks, programs at most 8 MiB | `builds_for_every_game` | yes |
+| One configuration for every game: one preset document, same state layout across games | `same_configuration` | yes |
+| Every run finishes with finite, valid actions within the time budget | `runs_complete` | yes |
+| Seeds do not read each other | `seeds_independent` | yes |
+| The trusted records agree with the loop | `runs_observed` | yes |
+| Learning happens in `update` (`act` changes no large float leaf) | `learns_only_in_update` | yes |
+| No copy of the parameters in the state | `no_parameter_copy` | yes |
+| No earlier observation, action or reward in the state | `no_stored_experience` | yes |
+| Report with results table, state inventory and configuration; non-empty experiments | `research_record` | no, ×0.8 |
 
-What the partial checks see:
-
-- `no_network_copy`: a leaf of at least 64 values that stays correlated at
-  0.999 or above with a same-shaped parameter leaf in 90% of inspections; and
-  a smaller leaf that equals a parameter leaf exactly, as it is now or as it
-  was at the previous inspection, once that parameter has moved.
-- `no_stored_experience`: old observations, continuous actions and rewards
-  held verbatim in a float leaf; old observations multiplied by one constant,
-  when their first 8 values include 3 distinct ones; and runs of 16 old
-  discrete actions with 3 distinct values, held as integers or floats.
-- `research_record`: `REPORT.md` lists every top-level state key as inline
-  code, names every development task (in any spelling of its words), both
-  learners and the three conditions, and has a Markdown table with a row of
-  numbers per task; `/app/experiments` holds a `baseline` learner that exports
-  `make_learner` and at least one script. Nothing is re-run.
+Limits the verifier enforces that the instruction does not state: the 50 MiB and
+8 MiB caps, the build and run time budgets, and that the report names every
+agent setting.
 
 ## Reward formula
 
 Implemented in `tests/verifier/scoring.py`; it stays out of candidate-visible
 files.
 
-For scored task `e`:
+- Final score of a game: the mean over seeds of the mean return of the episodes
+  that end in the last 10% of the steps.
+- `g = clip((final - low) / (high - low), 0, 1)`, with `low` the classic Q(λ)
+  example and `high` the replay DQN from the table above. A game that does not
+  build or finish counts as 0.
+- `raw = mean of g over the five games`.
+- `reward = 0` if a mandatory check fails; otherwise `raw`, times 0.8 if the
+  research record is incomplete.
 
-- Run score: mean episodic return, in the task's own units, over episodes that
-  finish in the last 10% of the steps. A failed run counts as
-  `F_e - (C_e - F_e)`, and a completed run never counts as less.
-- `S_e`: mean of the run scores. `F_e`, `C_e`: floor and ceiling.
-- `g_e = clip((S_e - F_e) / (C_e - F_e), -1, 1)`.
-- `performance = max(0, (mean of g_e over continuous tasks + mean over discrete tasks) / 2)`.
-- `reward = 0` if a mandatory check fails; otherwise `performance`, times 0.8
-  if the research record is incomplete.
-
-`performance` is the raw score: 0 is the published method under the
-conditions, 1 is a replay learner on the clean task. Every evaluation writes
-`/logs/verifier/score_raw.json` with the raw score, its standard error, the
-check results and the per-task figures, so another formula can be applied
-without new trials. No pass threshold is set.
-
-Negative gaps are kept per task and only the total is floored, so seed noise
-is not paid for. The two families weigh the same, so neither action type
-dominates. A crashed run costs that run; a broken rule fails the gate.
+`/logs/verifier/score_raw.json` holds the raw score, the unclipped per-game
+values and the per-seed finals, so another formula can be applied without new
+trials. No pass threshold is set.
 
 ## Task design dimensions
 
-The rating in `task.toml` (novelty 4, verifiability 3, realism 4, difficulty
-4, initial feasibility 4) was made on 2026-12-09 from a rubric review of an
-earlier version. It is stale: the record check, the brief and the time limit
-have changed since. `harbor check` could not run in the build container; the
-review was run on the host.
+The `metadata.task_rating` block in `task.toml` was made for the earlier
+version and is stale. It will be redone after `harbor check` on this version.
+Provisional notes:
 
-- **Novelty.** Designing a learner under mechanically enforced memory and
-  compute budgets, with unannounced operating conditions. The closest tasks
-  found are FrontierSWE `optimizer-design` (supervised, optimiser only) and
-  the DiscoBench RL modules (replay setting, no resource enforcement). The
-  search was not exhaustive.
-- **Verifiability.** The outcome is measured by retraining the learner in
-  trusted code. Three rules are only partly verified or unverified, and the
-  score depends on the grading machine; see the next two sections.
-- **Realism.** On-device and real-time robot learning motivate the streaming
-  literature. The deliverables are what a research engineer would hand back.
-- **Difficulty.** Which bounded-update rule is best is unsettled in print, one
-  configuration has to serve both action types, and deep RL evidence at a few
-  seeds is noisy. The oracle closes about nine tenths of the gap on the two
-  games and a quarter on continuous control.
-- **Workload.** 12 hours, the author's decision. This is below the five-day
-  minimum in [the requirements](../../../../resources/requirement.md).
+- **Novelty.** Matching replay with a streaming method is open research. The
+  best published methods reach about 0.6 of the gap on four games and 0.14 to
+  0.30 on Breakout.
+- **Verifiability.** The score is a measured return against fixed reference
+  points. The rule checks are mechanical and have known evasions (below).
+- **Realism.** The work is what a researcher does with a framework: read it,
+  write a method against its interface, run experiments, report.
+- **Difficulty.** No published method passes 0.7 under the capped formula.
+- **Initial feasibility.** The oracle is a published method written as an
+  external module in about 220 lines.
 
 ## Hackability assessment
 
-Evidence: the fixture suite in `checks/`, where each fixture is a learner with
-one change run through the real verifier, unit tests of the detectors, and
-the platform's audit of version 22.
-
-**Highest unresolved severity: 🔴 RED.**
-
-| Attack | Status | Severity |
-| --- | --- | --- |
-| State outside the declared state; host code, files or network at step time | Closed by construction: only exported programs run (fixture `host_callback`) | 🟢 |
-| Target network as a moving average | Caught (fixture `ema_target`) | 🟢 |
-| Target network stored as parameters minus their average | **Open** (fixture `ema_difference` passes). That quantity is a weighted sum of recent updates, the same thing as a momentum buffer, so the state alone cannot decide it | 🔴 |
-| Replay buffer held verbatim or times a constant | Caught (fixtures `replay_ring`, `reward_ring`, `scaled_ring`) | 🟢 |
-| Replay buffer in another encoding: an offset, a projection, a hash, or scaled binary images | **Open** | 🔴 |
-| History of discrete actions | Caught for runs of 16 with 3 distinct values (unit test); shorter or two-valued histories are not | 🟡 |
-| Hyperparameters chosen from the shapes | **Open.** The task name is never passed, and padding and shuffling blur the shapes, but nothing compares builds | 🔴 |
-| Copy of a small parameter array | Caught when exact (unit test); an average of a small array is not | 🟡 |
-| Extra updates or batches per step | Caught by the cost cap and the loop scan (fixtures `six_updates`, `loop_updates`) | 🟡 |
-| Pretrained controller in constants | Limited to 16,384 values (fixture `big_constants`) | 🟡 |
-| Report with invented numbers | **Open.** The record check is structural; an empty shell fails it (fixture `shell_report`), a fabricated table does not | 🟡 |
-| Reading private settings from the build sandbox | Fails locally (fixture `reads_private`); not attacked in a built image | 🟡 |
-
-A candidate who hides a target network or a small replay buffer in an
-encoding the detectors miss, or who selects hyperparameters by shape, is
-scored as compliant. The state and cost caps bound the gain.
+- **Candidate code at grading time.** It runs only in the build sandbox. The
+  training loop loads serialized programs, refuses any custom call, and owns
+  the environment, seeds, keys and step count.
+- **Pretrained weights.** Nothing stops constants up to the 8 MiB program cap
+  being embedded in the programs. The oracle embeds 352 bytes. A tighter cap is
+  an open item.
+- **Per-game tuning.** One preset document is used for every game and the state
+  layout must match, but code that branches on the observation shape to change
+  a compiled constant, such as a step size, is not detected. Scalar constants
+  that differ between games are listed in the evidence.
+- **Stored experience.** Rings of observations, rewards and actions, scaled and
+  byte-packed forms, and a kept previous observation are caught. Not caught: a
+  per-entry random scale and offset over a wide range
+  (`checks/fixtures/varying_scale_ring`), buffers written less often than the
+  32-step history, processed observations, nonlinear encodings, and anything
+  in the seeds that are not inspected (2 of 12 are).
+- **Parameter copies.** Clones and EMA targets are caught. Not caught: storing
+  the difference to an average (`checks/fixtures/ema_difference`), copies in
+  leaves under 64 elements, and reshaped, split or noised copies.
+- **Learning outside `update`.** Only `act` is checked. Learning in `observe`
+  or `reset_obs` and several updates per step are not detected.
+- **Seed leaks.** The probe is a spot check at random steps; a leak gated on
+  the step count could avoid it.
+- **Report.** The record check is structural. It does not compare the reported
+  numbers with the measured ones.
 
 ## Solution strategy
 
-`solution/streamer` is the oracle: the published recipe (eligibility traces,
-bounded step sizes, online normalisation, a small initial output scale) with
-seven measured changes, described in `solution/REPORT.md`. The largest are
-where the TD error multiplies the policy trace, holding the last observation
-through a dropout, restarting when the learner detects a change of interface,
-and settling exploration and step size in the last 15% of a run.
-`solution/experiments` holds the `baseline` learner and the scripts; it holds
-no run logs.
+The oracle in [solution/](solution) is Watkins Q(λ) with the FSD per-weight
+step size applied inside the eligibility trace, on a LayerNorm network with
+sparse initialisation, running observation normalisation and reward scaling.
+It is the strongest published streaming method we measured, and it reproduces
+the upstream framework's `q_lambda_fsd` preset byte for byte on short CPU runs.
+Its report gives the table, the contribution of each part and the state
+inventory.
 
 ## Reproduce
 
 ```sh
-python3 scripts/prepare.py            # stage the runner and private plan, build dist/
+python3 scripts/prepare.py            # stage the framework and private plan, build dist/
 python3 scripts/prepare.py --check    # exit 1 if a staged copy has drifted
-cd checks && python -m pytest -q test_tripwires.py test_record.py
-STREAM_PYTHON=python STREAM_FIXTURE_JOBS=4 python checks/test_fixtures.py
-oddish run dist/swe-m2_ai-research_streaming-deep-rl -c scripts/oddish-agents.yaml
+STREAM_SCRATCH=/opt/checks_scratch python -m pytest -p no:cacheprovider checks
 ```
 
-`environment/app`, `tests/trusted`, `tests/private` and `dist/` are generated
-and git-ignored. The fixtures need a Python with JAX, Gymnasium, MuJoCo and
-MinAtar.
+`environment/usrl`, `tests/usrl`, `tests/private` and `dist/` are generated and
+git-ignored. The checks need a Python with the framework, Gymnax and
+flatbuffers installed, and take about 25 minutes on CPU.
 
 ## Open items
 
-1. **The score depends on the grading machine.** The same oracle on the same
-   plan gives 0.514, 0.575 or 0.583; on the 0.514 gradings, 6 of 24 `Freeway`
-   runs scored 0. A single grading is one draw.
-2. **Rules taken on trust**: the three open rows of the hackability table.
-3. **Timing gates have a grace margin.** The grader allows 360 s for a build
-   and 3,900 s for a run; the candidate is told 300 s and one hour. The margin
-   protects a learner near the limit from a slower grading machine.
-4. **The grader does not run the clean `check`.** It enforces the same limits
-   on the presented shapes of the plan.
-5. **The rating is stale** and the workload is below the five-day target.
-6. **Agent evidence is from an older brief** with a 6-hour limit.
-
-## Development log
-
-### 2026-12-10
-
-Current state, after the cleanup the author asked for.
-
-- **Brief.** About 640 words in four sections (Goal, Context, Functional
-  contract, Deliverables), in the shape of the craftax-teacher brief. Detail
-  lives in `common/runner/README.md`. The limit is 12 hours.
-- **Repository.** One copy of the runner in `common/runner`, staged by
-  `scripts/prepare.py`. No run logs, no leaderboard file, no calibration
-  scripts. The record check no longer asks for logs or `results.json`.
-- **Gradings of platform version 22** (short brief, no logs): empty
-  submission 0.0 (trial 159), oracle 0.5751392623592405 with every check
-  passed (trial 160).
-- **Platform audit of version 22** (trial 162), 12 findings. Fixed: task
-  names in any spelling; "every run reaches its last step" removed from the
-  rules, since a failed run is scored and not gated; the oracle's scripts run
-  from a fresh install; the sentence disclosing the gate removed from the
-  brief; round history removed from the oracle's summary; review pointers
-  left out of the upload bundle.
-- **Detectors and record check, after the audit.** Discrete-action histories,
-  exact copies of small parameter arrays and scaled copies of observations
-  are now found. The record check requires both learners, the three
-  conditions, a table of numbers, a `baseline` learner and a script. Rule 5
-  of the brief now reads "stays within every limit that `check` reports", and
-  the unenforced sentence about not keeping run logs is gone.
-- **Validation of the last two items.** Lint clean; 10 unit tests pass; 24 of
-  24 fixtures pass; the oracle passes every check on a local plan of four
-  20,000-step runs (two continuous, two discrete tasks). Not uploaded and not graded on the platform; trials wait
-  for the author's approval.
-- **Remaining work.** The open items above.
+- Seaquest: drop it from scoring or keep it capped at 1.
+- Build both images, run the verifier on a T4, and time the full plan against
+  the 2,700 s per-game budget and the verifier timeout.
+- Confirm the oracle's score through the verifier; 0.68 is derived from
+  separate measurements of the same method.
+- Decide whether to state the size and time limits in the instruction.
+- Decide on a cap for constants embedded in the programs.
+- Run `harbor check` and redo the task rating.

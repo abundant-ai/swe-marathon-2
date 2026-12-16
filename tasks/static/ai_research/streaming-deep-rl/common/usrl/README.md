@@ -137,6 +137,29 @@ Exporting places these limits on a method:
 `run` takes an `on_block` callback that receives the named state leaves after every
 block of steps.
 
+## Measured scores
+
+MinAtar, 1,000,000 steps, 12 seeds, on one GPU. Each cell is the mean return of the
+episodes that end in the last tenth of the run, averaged over seeds, ± one standard
+error. The first two rows are the worked examples in `configs/methods/`. The published
+streaming methods and the replay DQN are not part of this package; their scores come
+from our own runs of each method with its authors' MinAtar settings.
+
+| Method | Asterix | Breakout | Freeway | Seaquest | SpaceInvaders |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `q_lambda_classic` | 0.49 ± 0.01 | 2.27 ± 0.23 | 12.40 ± 3.26 | 0.51 ± 0.01 | 9.24 ± 0.28 |
+| `ac_lambda_classic` | 0.50 ± 0.01 | 0.69 ± 0.00 | 0.52 ± 0.04 | 0.24 ± 0.01 | 9.40 ± 0.25 |
+| Stream Q(λ), 2024 | 2.14 ± 0.19 | 9.20 ± 0.65 | 22.22 ± 0.29 | 0.40 ± 0.03 | 26.39 ± 0.73 |
+| Stream Q(λ), 2026 | 10.90 ± 1.05 | 13.29 ± 1.06 | 52.49 ± 0.92 | 3.09 ± 0.40 | 97.50 ± 2.06 |
+| Stream SARSA(λ), 2026 | 8.62 ± 1.20 | 14.71 ± 0.73 | 56.28 ± 0.59 | 7.26 ± 1.71 | 84.83 ± 2.82 |
+| Stream AC(λ), 2026 | 3.61 ± 0.15 | 16.16 ± 1.43 | 39.80 ± 0.53 | 3.41 ± 0.18 | 41.04 ± 1.45 |
+| Q(λ)-FSD | 20.59 ± 2.01 | 9.05 ± 0.66 | 46.90 ± 1.32 | 13.51 ± 1.54 | 95.21 ± 2.34 |
+| AC(λ)-FSD | 26.05 ± 2.76 | 16.89 ± 2.46 | 21.82 ± 1.79 | 6.95 ± 1.31 | 102.78 ± 6.01 |
+| DQN with a replay buffer | 34.16 ± 1.20 | 50.84 ± 2.89 | 55.41 ± 0.60 | 3.77 ± 0.28 | 108.82 ± 1.45 |
+
+The replay DQN uses a buffer of 100,000 transitions, batches of 32, a target network,
+Adam at 2.5e-4, and 5,000 steps before learning starts.
+
 ## Layout
 
     usrl/core/agent.py       Agent base class, EnvSpec, Transition, Signal, Term, registry
