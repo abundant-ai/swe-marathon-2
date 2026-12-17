@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import threading
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +37,7 @@ RECENT_SNAPSHOTS = 3
 RUN_LENGTH = 16
 RUN_DISTINCT = 2
 RUN_SHARE = 0.5
+PENDING = 4
 MIN_OBSERVATION = 16
 CANDIDATE_CORRELATION = 0.999
 FIT_TOLERANCE = 5e-3
@@ -650,6 +653,9 @@ class Watch:
         self._writers: dict[str, list[str]] = {}
         self._act_problem: str | None = None
         self._tap_problem: str | None = None
+        self._worker = ThreadPoolExecutor(1)
+        self._slots = threading.Semaphore(PENDING)
+        self._pending: list = []
 
     def on_block(self, step: int, state: Mapping[str, np.ndarray]) -> None:
         """Inspect the state after ``step`` if this block end was drawn."""
@@ -679,14 +685,38 @@ class Watch:
                     f"act changed {name} ({leaf[0].size} float values per seed)"
                 )
         statistics = set(self._writers["reset_obs"]) | set(self._writers["observe"])
-        for lane in self._lanes:
-            mine = {name: np.asarray(leaf[lane]) for name, leaf in leaves.items()}
-            lane_taps = {name: np.asarray(value[lane]) for name, value in taps.items()}
-            self.experience.inspect(int(step), lane, mine, lane_taps)
-            self.copies.inspect(lane, mine, statistics)
+        watched = [
+            (
+                lane,
+                {name: np.array(leaf[lane]) for name, leaf in leaves.items()},
+                {name: np.array(value[lane]) for name, value in taps.items()},
+            )
+            for lane in self._lanes
+        ]
+        # The searches take seconds of host time. They run on one worker thread, in
+        # order, while the device trains the next blocks; at most PENDING wait.
+        self._slots.acquire()
+        self._pending.append(
+            self._worker.submit(self._search, int(step), watched, statistics)
+        )
+
+    def _search(self, step: int, watched: list, statistics: set[str]) -> None:
+        try:
+            for lane, mine, lane_taps in watched:
+                self.experience.inspect(step, lane, mine, lane_taps)
+                self.copies.inspect(lane, mine, statistics)
+        finally:
+            self._slots.release()
+
+    def _finish(self) -> None:
+        """Wait for the searches still running and re-raise a failure of one."""
+        pending, self._pending = self._pending, []
+        for search in pending:
+            search.result()
 
     def flags(self) -> dict[str, str]:
         """Return the rules broken, keyed by rule, with what was seen."""
+        self._finish()
         flags: dict[str, str] = {}
         if self._tap_problem:
             flags["unobserved"] = self._tap_problem
@@ -702,6 +732,7 @@ class Watch:
 
     def notes(self) -> dict[str, Any]:
         """Return what was measured, for the evidence file."""
+        self._finish()
         pair, found, compared = self.copies.closest()
         return {
             "blocks": self.blocks,
