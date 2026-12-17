@@ -15,11 +15,16 @@ a bespoke runner with continuous control and hard conditions, is on branch
 
 | Item | State |
 | --- | --- |
-| Branch | `qingyuan/streaming-rl-usrl`; not uploaded to Oddish |
-| Author-side checks | 75 pass on CPU; every fixture gets its expected verdict |
-| Oracle, local | Passes every check on CPU with a short plan (five games, 3 seeds, 20,000 steps) |
-| Oracle, expected score | 0.68 from separate measurements of the same method (below) |
-| Not verified | Docker builds of both images; any GPU run of the verifier; the full plan's duration; `harbor check`; any agent trial |
+| Branch | `qingyuan/streaming-rl-usrl` |
+| Oddish task | `swe-m2_ai-research_streaming-deep-rl-usrl-7e386dee`, version 2 (uploaded under a separate name so the earlier task's versions are untouched) |
+| Empty submission | 0.0 (trial 4) |
+| Oracle | 0.671, every check passed (trial 5); 1 h 43 min of verification on a T4, about 20 min per game |
+| Author-side checks | 75 passed before the two later changes to the stored-experience check; 44 of them re-run since, all passing |
+| Not verified | `harbor check`; any agent trial; why the first oracle grading's machine shut down after 2 h 38 min |
+
+Oracle per game (trial 5): Asterix 0.454, Breakout 0.171, Freeway 0.853, Seaquest
+1.0 (3.32 before the cap), SpaceInvaders 0.877. The verifier draws its own seeds, so
+these differ from the reference measurements below.
 
 ## How a run works
 
@@ -183,10 +188,8 @@ flatbuffers installed, and take about 25 minutes on CPU.
 ## Open items
 
 - Seaquest: drop it from scoring or keep it capped at 1.
-- Build both images, run the verifier on a T4, and time the full plan against
-  the 2,700 s per-game budget and the verifier timeout.
-- Confirm the oracle's score through the verifier; 0.68 is derived from
-  separate measurements of the same method.
+- Find out why the first oracle grading's machine shut down mid-run; the second
+  grading, with the searches moved off the training thread, completed.
 - Decide whether to state the size and time limits in the instruction.
 - Decide on a cap for constants embedded in the programs.
 - Run `harbor check` and redo the task rating.
