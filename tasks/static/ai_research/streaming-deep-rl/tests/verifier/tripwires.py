@@ -33,7 +33,8 @@ MIN_INSPECTIONS = 8
 RECENT_SNAPSHOTS = 3
 
 RUN_LENGTH = 16
-RUN_OFF_MODE = 3
+RUN_DISTINCT = 2
+RUN_SHARE = 0.5
 MIN_OBSERVATION = 16
 CANDIDATE_CORRELATION = 0.999
 FIT_TOLERANCE = 5e-3
@@ -166,19 +167,6 @@ def find_affine(
     return found
 
 
-def _informative(run: np.ndarray) -> bool:
-    """Return whether a run of scalars is distinctive enough to search a leaf for.
-
-    A run that is constant except for one or two entries is an impulse. Any leaf
-    that is mostly constant, such as the statistics of pixels that rarely light
-    up, has windows that are an affine image of an impulse, so finding one says
-    nothing. The run must leave its most common value at least ``RUN_OFF_MODE``
-    times.
-    """
-    _, counts = np.unique(run, return_counts=True)
-    return run.size - int(counts.max()) >= RUN_OFF_MODE
-
-
 def _digest(values: np.ndarray) -> str:
     """Return a digest of an array's values, independent of its dtype."""
     return hashlib.sha256(np.ascontiguousarray(_float(values)).tobytes()).hexdigest()
@@ -215,6 +203,7 @@ class ExperienceWatch:
         self._hits: dict[tuple[str, int], list[Hit]] = {}
         self._pairs: dict[tuple, list[tuple[float, float]]] = {}
         self._periods: dict[str, set[int]] = {}
+        self._offered: dict[tuple[int, str], set[int]] = {}
         self.searches = 0
 
     def _steps(self, step: int) -> list[int]:
@@ -287,7 +276,7 @@ class ExperienceWatch:
             series = _float(np.asarray([value for _, value in entries]))
             for start in sorted({0, len(entries) - RUN_LENGTH}):
                 run = series[start : start + RUN_LENGTH]
-                if not _informative(run):
+                if np.unique(run).size < RUN_DISTINCT:
                     continue
                 content = _digest(run)
                 if content in seen:
@@ -342,6 +331,8 @@ class ExperienceWatch:
         """
         observations = self._observation_needles(step, taps)
         runs = self._run_needles(step, taps)
+        for needle in runs:
+            self._offered.setdefault((lane, needle.stream), set()).add(step)
         packed = self._packed(observations)
         groups: dict[int, list[Needle]] = {}
         for needle in [*observations, *runs]:
@@ -481,6 +472,8 @@ class ExperienceWatch:
                 contents = {hit.content for hit in same}
                 steps = {hit.step for hit in same}
                 if len(contents) >= MIN_CONTENTS and len(steps) >= MIN_BLOCKS:
+                    if same[0].ring_key is not None and not self._kept(lane, same):
+                        continue
                     lags = sorted({hit.lag for hit in same})
                     streams = sorted({hit.stream for hit in same})
                     return (
@@ -488,6 +481,19 @@ class ExperienceWatch:
                         f"at {len(steps)} inspections of one seed (lags {lags[:6]}, encoding {encoding})"
                     )
         return self._scalar_report()
+
+    def _kept(self, lane: int, hits: list[Hit]) -> bool:
+        """Return whether run matches recur as a buffer's would.
+
+        A buffer shows the run at its place at every inspection. A leaf that is
+        mostly constant, such as the statistics of pixels that rarely light up,
+        matches a run that is mostly constant now and then by chance. The matches
+        must cover ``RUN_SHARE`` of the inspections that searched for such a run.
+        """
+        offered = set()
+        for stream in {hit.stream for hit in hits}:
+            offered |= self._offered.get((lane, stream), set())
+        return len({hit.step for hit in hits}) >= RUN_SHARE * len(offered)
 
     def notes(self) -> dict[str, Any]:
         """Summarise the matches that did not amount to a report."""
