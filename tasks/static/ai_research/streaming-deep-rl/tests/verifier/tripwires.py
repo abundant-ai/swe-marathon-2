@@ -33,7 +33,7 @@ MIN_INSPECTIONS = 8
 RECENT_SNAPSHOTS = 3
 
 RUN_LENGTH = 16
-RUN_DISTINCT = 2
+RUN_OFF_MODE = 3
 MIN_OBSERVATION = 16
 CANDIDATE_CORRELATION = 0.999
 FIT_TOLERANCE = 5e-3
@@ -166,6 +166,19 @@ def find_affine(
     return found
 
 
+def _informative(run: np.ndarray) -> bool:
+    """Return whether a run of scalars is distinctive enough to search a leaf for.
+
+    A run that is constant except for one or two entries is an impulse. Any leaf
+    that is mostly constant, such as the statistics of pixels that rarely light
+    up, has windows that are an affine image of an impulse, so finding one says
+    nothing. The run must leave its most common value at least ``RUN_OFF_MODE``
+    times.
+    """
+    _, counts = np.unique(run, return_counts=True)
+    return run.size - int(counts.max()) >= RUN_OFF_MODE
+
+
 def _digest(values: np.ndarray) -> str:
     """Return a digest of an array's values, independent of its dtype."""
     return hashlib.sha256(np.ascontiguousarray(_float(values)).tobytes()).hexdigest()
@@ -274,7 +287,7 @@ class ExperienceWatch:
             series = _float(np.asarray([value for _, value in entries]))
             for start in sorted({0, len(entries) - RUN_LENGTH}):
                 run = series[start : start + RUN_LENGTH]
-                if np.unique(run).size < RUN_DISTINCT:
+                if not _informative(run):
                     continue
                 content = _digest(run)
                 if content in seen:
