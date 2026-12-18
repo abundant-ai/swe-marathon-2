@@ -1,0 +1,28 @@
+{
+ "kind": "ciopt",
+ "keywords": "PM7 PRECISE EF GNORM=0.01 TRIPLET ROOT=1 C.I.=4 MECI AUX(PRECISION=9) NOINTER XYZ",
+ "elements": [
+  "N",
+  "N",
+  "N",
+  "H"
+ ],
+ "heat_of_formation": 105.763516484411,
+ "optimized_geometry": [
+  0.0416551608194,
+  0.0104164078412,
+  0.0107439496133,
+  -0.2145311108196,
+  0.2587287961499,
+  1.277925751217,
+  0.2300280466326,
+  -0.1899217744761,
+  2.2813187676233,
+  -0.760157201128,
+  -0.2345710467565,
+  -0.5586609730924
+ ],
+ "state_multiplicity": 3,
+ "state_energy": 0.253051639814471,
+ "excitation_energy": 0.0
+}
