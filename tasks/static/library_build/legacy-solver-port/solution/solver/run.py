@@ -168,7 +168,7 @@ def main(argv: list[str]) -> int:
         and job.one_scf
         and not job.force
         and not job.uhf
-        and job.eps is None
+        and (job.eps is None or not job.grad)
     ):
         from pm7 import scale
 

@@ -267,7 +267,7 @@ class Cavity:
     pass
 
 
-def build_cavity(z, coord, cp):
+def build_cavity(z, coord, cp, linear=False, amat=True):
     """COSCAV.  ``coord`` (n,3) is moved by the 3e-9 Angstrom asymmetry of the original and
     returned in the Cavity object.  Returns the cavity with segments, area, volume and A matrix.
 
@@ -301,15 +301,33 @@ def build_cavity(z, coord, cp):
 
     # neighbour lists (atoms whose solvent-extended spheres intersect)
     lipa = []
-    for i in range(n):
-        ri = srad[i]
-        r = ri + rsolv
-        rr = r + rsolv
-        lst = []
-        for j in range(n):
-            if j != i and d2(i, j) < (rr + srad[j]) ** 2:
-                lst.append(j)
-        lipa.append(lst)
+    if n > 300:
+        # same test, candidates from a k-d tree and the fused multiply-adds vectorised
+        from scipy.spatial import cKDTree
+
+        sr = np.asarray(srad, float)
+        cands = cKDTree(coord).query_ball_point(
+            coord, 2.0 * rsolv + 2.0 * float(sr.max()) + 0.1
+        )
+        for i in range(n):
+            c = np.asarray(sorted(cands[i]), dtype=np.intp)
+            c = c[c != i]
+            rr = (srad[i] + rsolv) + rsolv
+            dx = coord[i, 0] - coord[c, 0]
+            dy = coord[i, 1] - coord[c, 1]
+            dz = coord[i, 2] - coord[c, 2]
+            dd = vfma(dz, dz, vfma(dy, dy, dx * dx))
+            lipa.append(c[dd < (rr + sr[c]) ** 2].tolist())
+    else:
+        for i in range(n):
+            ri = srad[i]
+            r = ri + rsolv
+            rr = r + rsolv
+            lst = []
+            for j in range(n):
+                if j != i and d2(i, j) < (rr + srad[j]) ** 2:
+                    lst.append(j)
+            lipa.append(lst)
 
     cosurf = []  # list of [x, y, z, area]
     iatsp = []
@@ -328,7 +346,9 @@ def build_cavity(z, coord, cp):
         # three nearest neighbours
         dist1 = dist2 = dist3 = 1.0e20
         nn1 = nn2 = nn3 = -1
-        for j in range(n):
+        # COSCANZ (the linear-scaling version used with MOZYME) searches only the intersecting
+        # atoms, in increasing order; COSCAV searches all atoms
+        for j in nipa if linear else range(n):
             if j == i:
                 continue
             dist = d2(i, j)
@@ -355,7 +375,13 @@ def build_cavity(z, coord, cp):
             dist = 1.0 / math.sqrt(dd1)
             tm[0] = [(cl[nn1][k] - xa[k]) * dist for k in range(3)]
         rr = -1.0
+        tm1_set = False
         while True:
+            if nn2 < 0 and linear:
+                # COSCANZ: second axis perpendicular to the first in the xy plane
+                tm[1] = [-tm[0][1], tm[0][0], 0.0]
+                tm1_set = True
+                break
             if nn2 < 0:
                 rr = rr + 1.0
                 dist = math.sqrt(
@@ -378,8 +404,9 @@ def build_cavity(z, coord, cp):
                 nn3 = -1
                 continue
             break
-        sininv = 1.0 / math.sqrt(1.0 - sp * sp)
-        tm[1] = [_fma(-sp, tm[0][k], xx[k]) * sininv for k in range(3)]
+        if not tm1_set:
+            sininv = 1.0 / math.sqrt(1.0 - sp * sp)
+            tm[1] = [_fma(-sp, tm[0][k], xx[k]) * sininv for k in range(3)]
         tm[2] = [
             _fma(tm[0][1], tm[1][2], -(tm[1][1] * tm[0][2])),
             _fma(tm[0][2], tm[1][0], -(tm[1][2] * tm[0][0])),
@@ -407,7 +434,7 @@ def build_cavity(z, coord, cp):
             dy = pts[:, 1] - cl[k][1]
             dz = pts[:, 2] - cl[k][2]
             dist = np.sqrt(vfma(dz, dz, vfma(dy, dy, dx * dx))) - rsolv - srad[k]
-            din &= ~(dist < 0)
+            din &= ~(dist < (-0.001 if linear else 0.0))
         jlist = np.nonzero(din)[0]
         narea = len(jlist)
         for j in jlist:
@@ -512,6 +539,11 @@ def build_cavity(z, coord, cp):
     cav.sude = sude
     cav.srad = srad
 
+    cav.nsetf_pts = nsetf_pts
+    cav.rsc_rows = rsc_rows
+    cav.ring_cum = ring_cum
+    if not amat:
+        return cav
     # ---- A matrix
     cav.amat = _build_amat(
         coord,

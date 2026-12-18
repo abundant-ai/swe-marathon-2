@@ -14,6 +14,38 @@ Files of the COSMO model (cavity, SCF, bit-level tie emulation) and its gradient
 | `pm7/cosmo.py` | cavity (`_surclo`, `_ansude`: ring areas and their distance derivatives, `Cavity.isude/sude` for rings with `sumphi>1e-10`), screening, and `CosmoModel.gradient(p)` (port of DIEGRD) |
 | `pm7/driver.py` | `single_point_cosmo`: the solvated single point; writes `gradients` when `GRAD` is present |
 | `run.py` | job dispatch; `kind` is `"cosmograd"` for EPS+GRAD jobs |
+| `pm7/scale_cosmo.py` | COSMO of protein single points (MOZYME + EPS): `BigCosmo` couples the solvent to the linear-scaling SCF of `pm7/scale.py` |
+| `pm7/afmm.py` | port of the adaptive fast multipole method of the original's large-system COSMO (`afmm_C.F90`, p = 3) |
+
+## Protein single points in solution (linear_cosmo.F90)
+
+With MOZYME the original uses a separate solvent model, and the protein references follow it:
+- the cavity is COSCANZ (`cosmo.build_cavity(linear=True)`): an exposed point is rejected only more than 0.001 A inside
+  another sphere, the three nearest neighbours are searched among the intersecting atoms, an atom without a second
+  neighbour gets the axis (-t1y, t1x, 0); `surclo` is shared with the molecular model;
+- the solute potential on a segment (GET_BVEC) has no s-dz2 quadrupole term on S (the molecular model has one); on an
+  11,600-atom protein that term alone moves the heat by about 1.3 kcal/mol;
+- A q = phi is solved iteratively (A is never stored: 1/r far field, finite-element near pairs within disex2, the
+  diagonal of the molecular model);
+- above 8,000 atoms (NB1MAX/NB2MAX) the atoms are put on the original's adaptive box tree (DIVIDE_BOX: minimum edge
+  sqrt(cutof2) = 9.9 A, boxes of more than 10 atoms split) and only atoms and segments of atoms in the same or a touching
+  box interact through the full multipole expansion; all other pairs go through the p = 3 expansion of atomic net
+  charges (potential on the segments, BZ_MULT_INT) and of segment charges (potential at the atoms, added to every
+  diagonal element, FOCK_MULT_INT). The truncation error of that expansion is part of the original's result (about
+  8 kcal/mol on the 11,613-atom trimer); the energy is E_gas + fcon/2 q.phi with phi from the segment side
+  (`BigCosmo.energy_correction`);
+- above 6,000 segments (NA1MAX/NA2MAX) A is treated the same way on a tree of the segments (minimum edge sqrt(disex2),
+  boxes of more than 20 segments split): finite-element or 1/r elements for pairs in the same or touching boxes, the
+  expansion for the rest. A is then not symmetric (the original still solves it by conjugate gradients, to a residual
+  of 1e-6); the reference solves it by BiCGSTAB. On proteins of 3,300 to 4,500 atoms this expansion moves the heat by
+  0.1 to 0.2 kcal/mol. Above 8,000 atoms the reference keeps the exact A (conjugate gradients): on the 11,613-atom
+  trimer the original's segment expansion moves its heat by only 0.09 kcal/mol, and the exact A is about a third
+  faster (with the expansion both trimer jobs took about 1,350 s of their 1,800 s).
+- the A solves are preconditioned by a single-precision Cholesky factor of the dense A (kept in packed storage,
+  0.6 GB for the 17,114 segments of the trimer); the products with A stay exact, so only the iteration count changes
+  (about 45 per SCF cycle with the diagonal, 0 to 3 with the factor). This matters on the grading machines: in Oddish
+  trial 328 (version 44) the trimer COSMO jobs ran 1.7 to 2.9 times slower than locally and reached the SCF time
+  budget before converging.
 
 In the original the energy of a job is the same with and without `GRAD`, so the energy-only COSMO quantities do not
 depend on whether the gradient is requested.

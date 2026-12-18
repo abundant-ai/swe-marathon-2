@@ -7,7 +7,7 @@ REFS layout (private: values of MOPAC 23.2.5, never shipped to the solver):
   REFS/step2/...                                            FORCE references (kind = force)
   REFS/step3/...                                            protein references (kind = scale)
   REFS/step4/...                                            format references (kind = fmt)
-  REFS/step5/, step6/                                       COSMO references (kind = cosmo | cosmograd)
+  REFS/step5/, step6/                                       COSMO references (kind = cosmo | cosmoscale | cosmograd)
   REFS/step7/...                                            elements with d orbitals (kind = dsp | dopt)
   REFS/step8/...                                            configuration interaction and excited states (kind = ci)
   REFS/step9/...                                            protein optimization with a fixed number of cycles (kind = popt)
@@ -63,6 +63,14 @@ COSMO = {
     "volume": 5e-2,
 }
 COSMOGRAD = {**COSMO, "gradients": 5e-3}
+# COSMO single points of proteins (the original's MOZYME solvent model): limits of the protein section for the SCF
+# quantities, those of the molecular COSMO jobs for the surface.
+COSMOSCALE = {
+    "heat_of_formation": 0.5,
+    "atom_charges": 0.02,
+    "area": 1e-2,
+    "volume": 5e-2,
+}
 COSMOOPT = {**COSMO, "geometry": OPT["geometry"]}
 TS = {
     "heat_of_formation": OPT["heat_of_formation"],
@@ -147,6 +155,7 @@ TIMEOUT = {
     "fmt": 900,
     "cosmo": 900,
     "cosmograd": 900,
+    "cosmoscale": 1800,
     "cosmoopt": 900,
     "path": 900,
     "recovery": 900,
@@ -293,6 +302,8 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
         return COSMO
     if k == "cosmograd":
         return COSMOGRAD
+    if k == "cosmoscale":
+        return COSMOSCALE
     if k == "cosmoopt":
         return COSMOOPT
     if k == "ts":

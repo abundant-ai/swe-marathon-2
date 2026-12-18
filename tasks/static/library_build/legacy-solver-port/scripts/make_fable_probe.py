@@ -58,6 +58,19 @@ def ring6(atoms, subs, r=1.39):
     return m
 
 
+def ring_n(atoms, subs, bond):
+    """Planar regular ring of len(atoms) atoms with ring bond `bond`; substituent subs[k] = (element, bond)."""
+    n = len(atoms)
+    r = bond / (2 * math.sin(math.pi / n))
+    m = M()
+    for k, (a, (s, b)) in enumerate(zip(atoms, subs)):
+        u = np.array([math.cos(2 * math.pi * k / n), math.sin(2 * math.pi * k / n), 0.0])
+        m.add(a, r * u)
+        if s:
+            m.add(s, (r + b) * u)
+    return m
+
+
 def top(center, apex, r_apex, lig, r_lig, angle=109.5):
     """center with one atom on +z and three ligands at `angle` from +z (C3v)."""
     m = M(center)
@@ -271,12 +284,41 @@ def run_m7(cases, prefix, kinds, sp_tol=None, opt_tol=None):
 STEP = {"": 1, "d_": 7}
 
 
+# Planar rings of D3h to D8h symmetry and ring ions (benzene, D6h, was the one FORCE case trial 319 missed).
+# Each entry: (builder, keyword head).
+A2R = {
+    "cyclopropenyl_cation": (lambda: ring_n(["C"] * 3, [H_] * 3, 1.37), "PM7 CHARGE=1"),
+    "cyclopentadienyl_anion": (lambda: ring_n(["C"] * 5, [H_] * 5, 1.41), "PM7 CHARGE=-1"),
+    "tropylium": (lambda: ring_n(["C"] * 7, [H_] * 7, 1.40), "PM7 CHARGE=1"),
+    "cyclooctatetraene_dianion": (lambda: ring_n(["C"] * 8, [H_] * 8, 1.41), "PM7 CHARGE=-2"),
+    "borazine": (lambda: ring_n(["B", "N"] * 3, [("H", 1.19), ("H", 1.01)] * 3, 1.43), "PM7"),
+    "boroxine": (lambda: ring_n(["B", "O"] * 3, [("H", 1.19), (None, 0)] * 3, 1.38), "PM7"),
+    "pyrazine": (lambda: ring6(["N", "C", "C", "N", "C", "C"], [(None, 0), H_, H_, (None, 0), H_, H_], r=1.39), "PM7"),
+    "s_tetrazine": (lambda: ring6(["C", "N", "N", "C", "N", "N"], [H_, (None, 0), (None, 0), H_, (None, 0), (None, 0)], r=1.34), "PM7"),
+    "tetrafluorobenzene_1245": (lambda: ring6(["C"] * 6, [H_, ("F", 1.34), ("F", 1.34), H_, ("F", 1.34), ("F", 1.34)]), "PM7"),
+    "difluorobenzene_14": (lambda: ring6(["C"] * 6, [("F", 1.34), H_, H_, ("F", 1.34), H_, H_]), "PM7"),
+    "hexaiodobenzene": (lambda: ring6(["C"] * 6, [("I", 2.08)] * 6), "PM7"),
+    "benzene_dication": (lambda: ring6(["C"] * 6, [H_] * 6), "PM7 CHARGE=2"),
+    "trisilacyclopropane": (lambda: ring_n(["Si"] * 3, [(None, 0)] * 3, 2.33), "PM7"),
+}
+
 def main():
     logs = []
     orig_cart = v35.cartesian
     v35.cartesian = lambda rows: (list(rows.el), np.array(rows.xyz)) if isinstance(rows, M) else orig_cart(rows)
     if "2" in AREAS:
         cands = [(n, b(), "PM7", "force", None) for n, b in A2.items()]
+        with ThreadPoolExecutor(4) as ex:
+            res = list(ex.map(v35.process, cands))
+        for name, log, r in res:
+            if r is not None:
+                rec, text, keep = r
+                write(2, "force_" + name, rec, text.replace(f"\n{name}\n", f"\nforce_{name}\n", 1), keep)
+            print(f"{'force_' + name:40s} {'kept' if r else 'DROPPED ' + log['dropped']} {log.get('rotation_spread', '')}",
+                  flush=True)
+            logs.append(log)
+    if "2r" in AREAS:
+        cands = [(n, b(), head, "force", None) for n, (b, head) in A2R.items()]
         with ThreadPoolExecutor(4) as ex:
             res = list(ex.map(v35.process, cands))
         for name, log, r in res:

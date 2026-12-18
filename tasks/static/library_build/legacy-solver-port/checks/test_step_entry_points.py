@@ -15,7 +15,7 @@ def test_entry_point_scores_every_released_area_with_the_area_reward():
     assert '"--reward-mode",\n                "area"' in text
     release = json.loads((TASK / "tests" / "release.json").read_text())
     counts = [(a["hidden"], a["visible"]) for a in release]
-    assert counts[:10] == [(64, 1), (52, 4), (12, 1), (121, 2), (57, 2), (59, 2), (85, 1), (57, 1), (10, 1), (63, 1)]
+    assert counts[:10] == [(64, 1), (52, 4), (12, 1), (121, 2), (61, 2), (59, 2), (85, 1), (57, 1), (10, 1), (63, 1)]
     sys.path.insert(0, str(TASK / "tests"))
     try:
         import corpus

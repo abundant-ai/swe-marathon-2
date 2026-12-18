@@ -3,7 +3,53 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-14 (latest): version 43 (version 41 plus 11,600-atom proteins in area 3)
+## Update 2026-12-17 (latest): versions 44 and 45 (version 43 plus protein solvent single points in area 5)
+
+Version 44 = version 43 + four protein COSMO single points in area 5 (`PM7 1SCF CHARGE=n EPS=...`, no GRAD), made by
+`scripts/make_protein_cosmo.py` from the area-3 inputs: bR_1brx (3,351 atoms), bR_1c3w (4,542 atoms), bR_1brr_noret and
+bR_1brr_noret_s02 (11,613 atoms). Reference: the original's MOZYME result with solvent (`linear_cosmo.F90`, `afmm_C.F90`).
+Up to 8,000 atoms a rotated and translated copy must agree to 0.25 kcal/mol and 0.01 e (bR_1brx 0.028, bR_1c3w 0.003);
+bR_1at9 was dropped (rotated copy 0.28 kcal/mol off). New reference kind `cosmoscale`: heat 0.5 kcal/mol, charges
+0.02 e, area 1e-2 A^2, volume 5e-2 A^3, 1,800 s. `BASE_COUNTS` area 5 (57, 2) -> (61, 2), `release.json` area 5 hidden
+61 with a new digest (the other 14 unchanged), `task.toml` 860 hidden jobs, and one new paragraph in the brief after the
+solvent limits.
+
+Why: Fable's trial-319 solver (13 of 15 areas on version 43) has only the molecular COSMO. Run locally on the four new
+jobs, it exits 1 on all four before the SCF ("Solvent radius too large - reduce RSOLV" from its cavity routine).
+
+What the original does at this size, found while porting it (`solution/NOTES.md`, "Protein single points in solution"):
+the cavity is COSCANZ; GET_BVEC has no s-dz2 term on S (0.8 kcal/mol on bR_1at9 if kept); above 8,000 atoms distant
+atom-segment pairs go through a p = 3 octree multipole expansion, whose truncation error is part of the reference
+(about -10.5 kcal/mol on the trimer, -2.4 of it from the monopoles); above 6,000 segments A uses the same scheme
+(0.1 to 0.2 kcal/mol on 3,300 to 4,500 atoms, 0.09 on the trimer, so the reference keeps the exact A there). The
+reference solution: `pm7/scale_cosmo.py`, `pm7/afmm.py`, and a k-d tree neighbour search in `pm7/cosmo.py` for the
+cavity (same numbers; bR_1brr 850 -> 64 s).
+
+Reference solution locally (8 CPUs, 7.5 GB): bR_1brx 162 s (heat 0.030, charges 0.006), bR_1c3w 240 s (0.143,
+0.007), bR_1brr_noret 762 and 825 s (0.025, 0.003), bR_1brr_noret_s02 796 and 800 s (0.026, 0.003); the full area 5
+(61 + 2 jobs) 1,966 s; area-3 checks (crambin example, bR_1at9, bR_1brx) unchanged. An earlier build with a fixed
+solvent tolerance ran the trimer jobs in 1,040 to 1,370 s and once stopped at the 1,300 s SCF budget (heat 7 kcal/mol
+off); the solvent solve is now loose (1e-6) only while max|dP| > 1e-2.
+
+Hidden cases: 860 (area 5: 57 -> 61); examples 31 (unchanged).
+
+Version 44: nop 0 (trial 327), oracle 0.93 (trial 328: 14 of 15 areas; area 5 59/61). The two trimer solvent jobs ran
+1,382 and 1,358 s and reached the reference's 1,300 s SCF budget before converging (heat off); on the grading machine the
+solvent jobs ran 1.7 to 2.9 times slower than locally (bR_1c3w_eps 704 s against 240 s), while the gas-phase trimer jobs
+of area 3 ran at about local speed (527 to 628 s). The time went into the A solves (about 45 conjugate-gradient steps per
+SCF cycle, each an exact product over all segment pairs).
+
+Version 45 = version 44 with the reference solution changed only (`pm7/scale_cosmo.py`): the A solves are preconditioned
+by a single-precision Cholesky factor of the dense A in packed storage (0.6 GB for the trimer), which leaves 0 to 3 steps
+per SCF cycle. Locally (8 CPUs, 7.5 GB): bR_1brx_eps 124 s (heat 0.011, charges 0.003), bR_1c3w_eps 160 s (0.157,
+0.008), bR_1brr_noret_eps 400 s (0.051, 0.004), bR_1brr_noret_s02_eps 553 and 578 s (0.016, 0.003); the full area 5
+1,270 s. Tests, brief and references are those of version 44.
+
+Version 45 passed nop 0 (trial 331) / oracle 1.0 (trial 332: 860/860 hidden, 15 of 15 areas). On the grading machine the
+new jobs took bR_1brx_eps 236 s, bR_1c3w_eps 315 s, bR_1brr_noret_eps 1,049 s and bR_1brr_noret_s02_eps 924 s (of
+1,800 s); the whole suite 14,535 s of the 34,000 s budget. Automatic QA trials 330 and 333 passed.
+
+## Update 2026-12-14: version 43 (version 41 plus 11,600-atom proteins in area 3)
 
 Versions 39 to 41 were uploaded to Oddish from another checkout (v40: SCF recovery, relaxed scans, transition states;
 v41: pre-trial review fixes; 15 areas, `tests/release.json` with per-area counts and SHA-256 digests checked by
@@ -65,6 +111,12 @@ reproduced for bR_1at9 (3,667 atoms, 9,106 orbitals, just above its 9,000-orbita
 atoms). The 1BRR cases spend their time in the same retries. The other bacteriorhodopsins converged in this run. Its
 only real protein reference was the 648-atom example, which uses the exact path. Benzene: one non-degenerate
 frequency 938.02 against 938.27 cm-1 (limit 0.2), zero-point energy 1.13e-3 off (limit 1e-3).
+
+Probe of the trial-319 solver (free, local): it passes all 54 earlier probe candidates (`make_fable_probe.py` areas 1, 2,
+7 and the nvar Z-matrix optimizations) and all 9 new planar-ring FORCE candidates (`make_fable_probe.py /out 2r`: D3h to
+D8h rings and ring ions, kept 9 of 13 after screening); the trial-280 solver also passes the 9. The reference solution fails
+force_borazine and force_boroxine (boron), so none are added. Outside the proteins no candidate family has failed a Fable
+solver (206 candidates in all).
 
 ## Update 2026-12-11: version 38 (coverage gaps found by the v35 probe audits)
 

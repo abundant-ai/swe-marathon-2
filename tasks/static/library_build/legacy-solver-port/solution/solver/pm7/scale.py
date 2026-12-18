@@ -143,6 +143,7 @@ class BigCalc:
         self.tore = np.array([ELEMENTS[v].tore for v in z])
         self.nel = el.nelecs
         self.orb_atom = np.repeat(np.arange(self.nat), self.nsz)
+        self.cosmo = None
 
     # ------------------------------------------------------------------ static part
     def build_static(self):
@@ -503,7 +504,12 @@ class BigCalc:
 
     def fock(self, P):
         """closed shell: P = alpha density (occupations 0..1); returns F (same for both spins)."""
-        return self.H + self.twoel(2.0 * P, P)
+        F = self.H + self.twoel(2.0 * P, P)
+        if (
+            self.cosmo is not None
+        ):  # electronic screening charges (ADDFCK), total density
+            F += self.cosmo.fock(2.0 * P)
+        return F
 
     def energy_elec(self, P, F):
         # E = 1/2 sum_spin P.(H+F) = P.(H+F)   (alpha = beta)
@@ -845,6 +851,11 @@ class BigCalc:
                 err = float(np.abs(res).max())
                 Eold, E = E, energy(P, F, Po)
                 state["err"] = err
+                if self.cosmo is not None:
+                    # far from convergence the solvent charges of the next Fock build need not be
+                    # exact; close to it they must be (A is ill-conditioned and the electron
+                    # solvent energy is large: a relative 1e-8 already moves the heat by kcal/mol)
+                    self.cosmo.rtol = 1e-6 if err > 1e-2 else 1e-10
                 state["kT"] = float(np.clip(self.kt_fac * err, kT, self.kt_max))
                 log(
                     "%s it %2d E=%.6f dE=%.2e max|dP|=%.2e"
@@ -865,6 +876,8 @@ class BigCalc:
                     log("   residual grew: restart mixing history")
                     hin.clear()
                     hres.clear()
+                    if self.cosmo is not None:
+                        best = err  # measure later growth from the restart point
                 best = min(best, err)
                 if VERBOSE:
                     rr = np.abs(res)
@@ -944,6 +957,19 @@ def single_point_big(job, mode=None, **kw):
     bc.atheat = base_atheat(z) + corr["total"]
     log("corrections %.1fs" % (time.time() - t0), corr)
     bc.build_static()
+    if getattr(job, "eps", None) is not None:
+        if any(getattr(job, a, None) is not None for a in ("rsolv", "nspa", "disex")):
+            raise NotSupported("COSMO options other than EPS")
+        from .scale_cosmo import BigCosmo
+
+        t1 = time.time()
+        bc.cosmo = BigCosmo(bc, job.eps, log=log)
+        bc.cosmo.add_to_h(bc.H)
+        bc.enuclr += bc.cosmo.enuc
+        kw.setdefault(
+            "stall", 0.005
+        )  # the screened density settles more slowly: stop on a smaller energy change
+        log("cosmo set-up %.1fs" % (time.time() - t1))
     if mode is None:
         mode = "dense" if bc.norb <= DENSE_MAX_ORBS else "dc"
     if mode == "dense":
@@ -953,4 +979,9 @@ def single_point_big(job, mode=None, **kw):
         kw.setdefault("small_buffer", 6.0)
         kw.setdefault("tol", 5e-4)
     heat = bc.scf(mode=mode, **kw)
-    return {"heat_of_formation": float(heat), "atom_charges": bc.charges().tolist()}, bc
+    if bc.cosmo is not None:
+        heat += bc.cosmo.energy_correction(2.0 * bc.P) * FPC_9
+    out = {"heat_of_formation": float(heat), "atom_charges": bc.charges().tolist()}
+    if bc.cosmo is not None:
+        out.update(area=bc.cosmo.area, volume=bc.cosmo.volume)
+    return out, bc
