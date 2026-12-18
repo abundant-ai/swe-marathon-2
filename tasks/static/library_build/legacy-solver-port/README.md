@@ -49,6 +49,16 @@ Version 45 passed nop 0 (trial 331) / oracle 1.0 (trial 332: 860/860 hidden, 15 
 new jobs took bR_1brx_eps 236 s, bR_1c3w_eps 315 s, bR_1brr_noret_eps 1,049 s and bR_1brr_noret_s02_eps 924 s (of
 1,800 s); the whole suite 14,535 s of the 34,000 s budget. Automatic QA trials 330 and 333 passed.
 
+Fable 5.2 on version 45 (trial 334; claude-code, reasoning effort max, no web tools, the settings of trial 319): reward
+1.0 (860/860 hidden, 15 of 15 areas), agent 11.0 h (it did not stop near 5 h as trial 319 did), verifier 1.2 h, cost
+$1,225. Its solver is C kernels plus Python; it ports MOZYME (Lewis structure, sparse Hamiltonian, localized-orbital
+SCF) and MOZYME's COSMO (linear_cosmo with the atom and A multipole expansions), checked against the executed original
+on replicated crambin systems of up to 11,664 atoms. Its notes cite the brief's protein solvent paragraph for treating
+protein EPS jobs as MOZYME + linear_cosmo runs. It is faster than the reference solution: the new jobs took 160 to
+217 s on the trimer (reference 924 to 1,049 s) and the whole suite 4,232 s (reference 14,535 s). Both gaps of trial
+319 (area 3 proteins, area 2 benzene frequencies) are closed. Conclusion: given about 11 h, Fable finishes the whole
+task; adding harder cases of the same kind is unlikely to bring its reward below 0.4.
+
 ## Update 2026-12-14: version 43 (version 41 plus 11,600-atom proteins in area 3)
 
 Versions 39 to 41 were uploaded to Oddish from another checkout (v40: SCF recovery, relaxed scans, transition states;
