@@ -19,8 +19,9 @@ a bespoke runner with continuous control and hard conditions, is on branch
 | Oddish task | `swe-m2_ai-research_streaming-deep-rl-usrl-7e386dee`, version 2 (uploaded under a separate name so the earlier task's versions are untouched) |
 | Empty submission | 0.0 (trial 4) |
 | Oracle | 0.671, every check passed (trial 5); 1 h 43 min of verification on a T4, about 20 min per game |
+| Agent trials | Claude Code, deepseek-v4.1-flash, max effort (trial 6): 0.591, every check passed; stopped on its own after 10 h 0 min with one sub-agent |
 | Author-side checks | 75 passed before the two later changes to the stored-experience check; 44 of them re-run since, all passing |
-| Not verified | `harbor check`; any agent trial; why the first oracle grading's machine shut down after 2 h 38 min |
+| Not verified | `harbor check`; why the first oracle grading's machine shut down after 2 h 38 min |
 
 Oracle per game (trial 5): Asterix 0.454, Breakout 0.171, Freeway 0.853, Seaquest
 1.0 (3.32 before the cap), SpaceInvaders 0.877. The verifier draws its own seeds, so
