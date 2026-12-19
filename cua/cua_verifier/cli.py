@@ -1,4 +1,4 @@
-"""CLI entrypoint (`cua-verify`) for running CUA verification and offline judge recalibration."""
+"""Lint CUA rubrics, run verification and rejudge saved evidence."""
 
 from __future__ import annotations
 
@@ -19,25 +19,23 @@ from cua_verifier.executor import (
 )
 from cua_verifier.explorer import PydanticAiExplorer
 from cua_verifier.judge import MultimodalJudge, rejudge_run
-from cua_verifier.schema import load_rubric
+from cua_verifier.schema import lint_rubric, load_rubric
 from cua_verifier.session import BashPolicy
 from cua_verifier.target import AppTarget
 
 
 def _parse_params(raw: str | None) -> dict[str, Any]:
+    """Read a JSON object from the argument or its file, rejecting other JSON types."""
     if not raw:
         return {}
-    stripped = raw.lstrip()
-    if stripped.startswith("{"):
-        return dict(json.loads(stripped))
-    path = Path(raw)
-    try:
-        is_file = path.is_file()
-    except OSError:
-        is_file = False
-    if is_file:
-        return dict(json.loads(path.read_text(encoding="utf-8")))
-    return dict(json.loads(raw))
+    if not raw.lstrip().startswith("{"):
+        path = Path(raw)
+        if path.is_file():
+            raw = path.read_text(encoding="utf-8")
+    params = json.loads(raw)
+    if not isinstance(params, dict):
+        raise TypeError("--params must contain a JSON object")
+    return params
 
 
 def _read_context(path: str | None) -> str:
@@ -206,6 +204,29 @@ async def _cmd_rejudge(args: argparse.Namespace) -> int:
     return 2 if report.has_infra_error else 0
 
 
+def _cmd_lint(args: argparse.Namespace) -> int:
+    """Print rubric counts or a diagnostic. Return 0 on success and 1 on invalid input."""
+    try:
+        rubric = lint_rubric(
+            Path(args.rubric),
+            context=_read_context(args.context_file),
+            params=_parse_params(args.params) if args.params is not None else None,
+        )
+    except (ValueError, TypeError, OSError, OverflowError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "errors": [str(exc)]}))
+        else:
+            print(exc, file=sys.stderr)
+        return 1
+
+    sessions, criteria = len(rubric.sessions), len(rubric.criteria)
+    if args.json:
+        print(json.dumps({"ok": True, "sessions": sessions, "criteria": criteria}))
+    else:
+        print(f"OK: {sessions} session(s), {criteria} criteria")
+    return 0
+
+
 def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> None:
     p.add_argument(
         "--unmeasured",
@@ -354,7 +375,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--trace-name", help="Optional Logfire span name")
 
     rej_p = sub.add_parser(
-        "rejudge", help="Offline re-judging from saved evidence.json files."
+        "rejudge",
+        help="Call the Judge again on saved evidence without running the Explorer.",
     )
     rej_p.add_argument(
         "--run-dir", required=True, help="Directory containing saved cua_traces/"
@@ -389,6 +411,29 @@ def build_parser() -> argparse.ArgumentParser:
     _add_unmeasured_args(rej_p, default_policy)
     rej_p.add_argument("--out", help="Optional output path for rejudged CuaReport JSON")
 
+    lint_p = sub.add_parser(
+        "lint",
+        help="Statically check CUA TOML rubric files and placeholders.",
+    )
+    lint_p.add_argument(
+        "--rubric",
+        required=True,
+        help="Path to a .toml rubric file or directory of .toml files",
+    )
+    lint_p.add_argument(
+        "--context-file",
+        help="Shared session context used by run",
+    )
+    lint_p.add_argument(
+        "--params",
+        help="Optional JSON string or file for {P:name} placeholders (validates all keys exist)",
+    )
+    lint_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit lint result as JSON",
+    )
+
     return parser
 
 
@@ -410,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_cmd_run(args))
     if args.command == "rejudge":
         return asyncio.run(_cmd_rejudge(args))
+    if args.command == "lint":
+        return _cmd_lint(args)
     return 1
 
 

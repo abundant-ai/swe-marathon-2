@@ -117,8 +117,20 @@ class Rubric(BaseModel):
 
 
 def _load_session_toml(
-    path: Path, params: dict[str, Any], context: str = ""
+    path: Path, params: dict[str, Any] | None, context: str = "", *, lint: bool = False
 ) -> SessionSpec:
+    """Parse one session. Lint checks tokens even when generated values are unavailable."""
+
+    def render(text: str, *, source: str = path.name) -> str:
+        """Check placeholders only in fields that the runtime actually expands."""
+        if lint:
+            for line in text.splitlines():
+                if "{P:" in _PARAM_RE.sub("", line):
+                    raise ValueError(
+                        f"{source}: malformed placeholder in {line.strip()!r}"
+                    )
+        return text if params is None else _substitute_params(text, params)
+
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     unknown_top = set(raw.keys()) - _ALLOWED_TOML_TOP_KEYS
     if unknown_top:
@@ -161,9 +173,9 @@ def _load_session_toml(
         criteria.append(
             Criterion(
                 id=cid,
-                description=_substitute_params(raw_desc, params),
+                description=render(raw_desc),
                 type=entry.get("type", "binary"),
-                levels=[_substitute_params(str(lv), params) for lv in raw_levels],
+                levels=[render(str(lv)) for lv in raw_levels],
                 weight=float(entry.get("weight", 1.0)),
                 negate=bool(entry.get("negate", False)),
             )
@@ -171,9 +183,9 @@ def _load_session_toml(
 
     default_turns = len(criteria) * 20 + 4
     max_turns = int(cua_cfg.get("max_turns", default_turns))
-    description = _substitute_params(str(cua_cfg.get("description", "")), params)
+    description = render(str(cua_cfg.get("description", "")))
     if context.strip():
-        shared = _substitute_params(context.strip(), params)
+        shared = render(context.strip(), source="shared context")
         description = f"{shared}\n\n{description.strip()}".strip()
     return SessionSpec(
         id=session_id,
@@ -191,17 +203,51 @@ def load_rubric(
     `context` is shared text put before every session's `[cua] description` (how to start the
     app, what is on screen, rules common to all sessions); `{P:name}` placeholders apply to it too.
     """
-    p = params or {}
+    return Rubric(
+        sessions=[
+            _load_session_toml(f, params or {}, context) for f in _rubric_files(path)
+        ]
+    )
+
+
+def _rubric_files(path: Path) -> list[Path]:
+    """Resolve one session or the ordered TOML files shared by lint and run."""
     if path.is_dir():
         toml_files = sorted(path.glob("*.toml"))
         if not toml_files:
             raise ValueError(f"No .toml rubric files found in {path}")
-        return Rubric(sessions=[_load_session_toml(f, p, context) for f in toml_files])
+        return toml_files
     if path.suffix != ".toml":
         raise ValueError(
             f"Expected a .toml rubric file or directory of .toml files, got {path}"
         )
-    return Rubric(sessions=[_load_session_toml(path, p, context)])
+    return [path]
+
+
+def lint_rubric(
+    path: Path, *, context: str = "", params: dict[str, Any] | None = None
+) -> Rubric:
+    """Check a task's session files with the same parser used for grading.
+
+    Args:
+        path: Session TOML file or directory.
+        context: Shared instructions prepended to each session.
+        params: Runtime values. If omitted, preserve well-formed placeholders.
+
+    Returns:
+        The checked rubric, including resolved parameters when supplied.
+
+    Raises:
+        ValueError: A placeholder or rubric is invalid.
+        TypeError: A session field has the wrong type.
+        OSError: A file cannot be read.
+    """
+    return Rubric(
+        sessions=[
+            _load_session_toml(f, params, context, lint=True)
+            for f in _rubric_files(path)
+        ]
+    )
 
 
 class StepRecord(BaseModel):

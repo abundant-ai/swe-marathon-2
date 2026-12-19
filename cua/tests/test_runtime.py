@@ -2201,3 +2201,73 @@ def test_defect_reruns_overturn_only_what_a_retest_shows_working(
 
     with pytest.raises(ValueError):
         Policy(defect_reruns=-1)
+
+
+@pytest.mark.parametrize(
+    "token", ["{P:}", "{P:size-factor}", "{P:size factor}", "{P:width"]
+)
+def test_lint_malformed_placeholder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], token: str
+) -> None:
+    """Check that a valid token on the same line cannot hide a malformed one."""
+    rubric = tmp_path / "bad.toml"
+    rubric.write_text(
+        f'[[criterion]]\ndescription = "Check {{P:height}} by {token}."\n'
+    )
+    assert cli_main(["lint", "--rubric", str(rubric), "--json"]) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    assert len(errors) == 1 and "bad.toml: malformed placeholder" in errors[0]
+
+
+def test_lint_invalid_params(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Return a JSON diagnostic when a parameter file contains a non-object."""
+    params = tmp_path / "params.json"
+    params.write_text("null")
+    args = ["lint", "--rubric", str(tmp_path), "--params", str(params), "--json"]
+    assert cli_main(args) == 1
+    assert json.loads(capsys.readouterr().out)["errors"] == [
+        "--params must contain a JSON object"
+    ]
+
+
+def test_lint_generated_parameters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Check context and level substitutions without relaxing runtime requirements."""
+    session = tmp_path / "save.toml"
+    session.write_text(
+        "# Example in a comment: {P:...}\n"
+        '[[criterion]]\nid = "save"\ndescription = "Reload"\n'
+        'type = "rubric"\nlevels = ["Lost", "Shows {P:name}"]\n'
+    )
+    context = tmp_path / "context.md"
+    context.write_text("Open {P:file}")
+    args = ["lint", "--rubric", str(tmp_path), "--context-file", str(context)]
+    assert cli_main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": True,
+        "sessions": 1,
+        "criteria": 1,
+    }
+    with pytest.raises(ValueError, match="name"):
+        load_rubric(session)
+    assert cli_main([*args, "--params", '{"name":"draft"}']) == 1
+    assert "{P:file}" in capsys.readouterr().err
+    assert cli_main([*args, "--params", '{"name":"draft","file":"a.txt"}']) == 0
+    context.write_text("Open {P:}")
+    assert cli_main(args) == 1
+    assert "shared context: malformed placeholder" in capsys.readouterr().err
+
+
+def test_lint_session_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Catch duplicate criteria across sessions even when each file is valid."""
+    for name in ("first", "second"):
+        (tmp_path / f"{name}.toml").write_text(
+            '[[criterion]]\nid = "save"\ndescription = "Reload"\n'
+        )
+    assert cli_main(["lint", "--rubric", str(tmp_path)]) == 1
+    assert "unique ids" in capsys.readouterr().err

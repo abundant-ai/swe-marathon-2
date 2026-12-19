@@ -136,16 +136,39 @@ output can only come from the tool you name and not from an `echo` appended to i
 - **Clean verdict**: writes `reward-details.json` and `reward.json` (`{"reward": float}`) and exits `0`.
 - **Infra error** (API/rate-limit/browser crash, or turn limit with `--on-turn-limit error`): deletes any stale `reward.json`, writes `reward-details.json` + `cua_error.json`, and exits `2` so the evaluation harness marks the trial invalid rather than scoring `0.0`.
 
-## Offline re-judging
+## Lint a rubric
 
-Re-grade saved trajectories from any task run with a different judge model or vote count without re-running the Explorer:
+Use the [CUA QA skill](../resources/skills/cua-qa/SKILL.md) in your coding session
+to review a workflow or investigate a trial. For a whole task, start with
+[local QA](../resources/skills/local-qa/SKILL.md). Its first reviewer includes
+CUA checks. Neither review requires a separate model key.
+
+To check the files directly, run this from the repository root.
+
+```bash
+gui=tasks/static/app_clone/gmsh-rebuild/tests/cua
+uv run --project cua --frozen cua-verify lint \
+  --rubric "$gui/sessions" --context-file "$gui/context.md"
+```
+
+Lint uses the runtime parser. It accepts well-formed placeholders for generated
+values. Supply `--params params.json` to check the actual substitutions. Use
+`--json` for counts or diagnostics. Exit 0 means the files passed and 1 means
+invalid input. Lint never opens the app or assesses coverage.
+
+## Rejudge saved evidence
+
+Rejudging calls the configured Judge model again and can incur charges. It
+doesn't run the Explorer. Use the original rubric, parameters and context.
+Extract any trace archive first. Check `shots_judged` because missing frames
+can change the selection.
 
 ```bash
 uv run --project cua cua-verify rejudge \
   --run-dir /path/to/verifier/run \
   --rubric /path/to/rubric.toml \
   --judge-model anthropic:claude-opus-4-6 \
-  --judge-samples 3
+  --judge-samples 3 --out rejudged.json
 ```
 
 ## Development
