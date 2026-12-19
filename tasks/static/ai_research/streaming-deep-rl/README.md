@@ -19,7 +19,7 @@ a bespoke runner with continuous control and hard conditions, is on branch
 | Oddish task | `swe-m2_ai-research_streaming-deep-rl-usrl-7e386dee`, version 2 (uploaded under a separate name so the earlier task's versions are untouched) |
 | Empty submission | 0.0 (trial 4) |
 | Oracle | 0.671, every check passed (trial 5); 1 h 43 min of verification on a T4, about 20 min per game |
-| Agent trials | Claude Code, deepseek-v4.1-flash, max effort (trial 6): 0.591, every check passed; stopped on its own after 10 h 0 min with one sub-agent; Claude Code, glm-5.3, max effort (trial 9): 0.143 (raw 0.178, record discount for a setting missing from the report's configuration), mandatory checks passed; stopped on its own after 5 h 23 min |
+| Agent trials | Claude Code, deepseek-v4.1-flash, max effort (trial 6): 0.591, every check passed; stopped on its own after 10 h 0 min with one sub-agent; Claude Code, glm-5.3, max effort (trial 9): 0.143 (raw 0.178, record discount for a setting missing from the report's configuration), mandatory checks passed; stopped on its own after 5 h 23 min; Codex, gpt-6.2-sol, max effort (trial 12): 0.0 (raw 0.8 before the gates; Asterix, Breakout, Freeway and SpaceInvaders above replay DQN), failed same_configuration (encoder input size grows nonlinearly with channels), no_parameter_copy (factored optimizer statistics correlated), runs_complete (Seaquest over 2,700 s) and the record rule; stopped on its own after 3 h 03 min |
 | Author-side checks | 75 passed before the two later changes to the stored-experience check; 44 of them re-run since, all passing |
 | Not verified | `harbor check`; why the first oracle grading's machine shut down after 2 h 38 min |
 
