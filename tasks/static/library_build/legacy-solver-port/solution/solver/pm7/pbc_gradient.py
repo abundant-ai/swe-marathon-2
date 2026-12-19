@@ -16,12 +16,21 @@ every image of the partner within 20 A (2/3 of CUTOFP).  What differs from a mol
 
 import numpy as np
 
+from . import method
 from . import pbc_corrections
 from .constants import A0, EV, FPC_9
 from .overlap import h1elec
 from .params import ELEMENTS
-from .periodic import CLOWER, CUTOFP, OVERLAP_CUT2, derp, trunk
-from .twocenter import pair_integrals
+from .periodic import CLOWER, CUTOFP, OVERLAP_CUT2, derp, solid_pair_integrals, trunk
+
+_NID = [
+    0
+]  # translation vectors of the cell being differentiated (set by periodic_gradient)
+
+
+def pair_integrals(zi, zj, xi, xj):
+    return solid_pair_integrals(zi, zj, xi, xj, _NID[0])
+
 
 CHNGE = 1.0e-4
 CHNGE2 = CHNGE * 0.5
@@ -140,6 +149,7 @@ def periodic_gradient(z, coords, el, ev):
     n = len(z)
     x = np.asarray(coords, float)
     lat = ev.lat
+    _NID[0] = lat.nid
     args = (z, x, lat, ev.scf.pa, ev.charges, el.offsets)
     dxyz = np.zeros((n, 3))
     nw = _workers()
@@ -158,7 +168,8 @@ def periodic_gradient(z, coords, el, ev):
     else:
         for ii in range(n):
             dxyz += _atom_row(ii, *args)
-    dxyz += pbc_corrections.dispersion_gradient(z, x, ev.nbonds, lat)
-    dxyz += pbc_corrections.hbond_energy_and_gradient(z, x, lat, True)[1]
+    if method.PM7:
+        dxyz += pbc_corrections.dispersion_gradient(z, x, ev.nbonds, lat)
+        dxyz += pbc_corrections.hbond_energy_and_gradient(z, x, lat, True)[1]
     dxyz += pbc_corrections.nhco_gradient_periodic(z, x, lat)
     return dxyz

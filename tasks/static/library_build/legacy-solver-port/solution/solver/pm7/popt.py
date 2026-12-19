@@ -32,6 +32,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
 
+from . import method
 from . import corrections as C
 from . import scale, scale_corr
 from .constants import A0, EV, FPC_9
@@ -297,9 +298,17 @@ def hbond_gradient(z, xyz, delta=1.0e-5):
 
 def correction_gradient(z, xyz):
     nbonds, ibonds = scale_corr.connectivity(z, xyz)
-    g = C.c_triple_bond_gradient(z, xyz, ibonds)
+    g = (
+        C.c_triple_bond_gradient(z, xyz, ibonds)
+        if method.PM6_FAMILY
+        else np.zeros((len(z), 3))
+    )
     nh = scale_corr.setup_nhco(z, xyz)
     g = g + C.nhco_gradient(z, xyz, nh)
+    if method.PM6:
+        g = g + C.nsp2_gradient(z, xyz, nbonds, ibonds)
+    if not method.PM7:
+        return g
     g = g + dispersion_gradient(z, xyz, nbonds)
     return g + hbond_gradient(z, xyz)
 

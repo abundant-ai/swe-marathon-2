@@ -10,6 +10,7 @@ import math
 import numpy as np
 from scipy.spatial import cKDTree
 
+from . import method
 from . import corrections as C
 from .system import COVALENT_RADIUS
 
@@ -299,9 +300,14 @@ def correction_energy(z, xyz):
     xyz = np.asarray(xyz, float)
     nbonds, ibonds = connectivity(z, xyz)
     out = {}
-    out["c_triple"] = C.c_triple_bond_energy(z, xyz, ibonds)
+    out["c_triple"] = (
+        C.c_triple_bond_energy(z, xyz, ibonds) if method.PM6_FAMILY else 0.0
+    )
+    out["nsp2"] = C.nsp2_energy(z, xyz, nbonds, ibonds) if method.PM6 else 0.0
     out["nhco"] = C.nhco_energy(z, xyz, setup_nhco(z, xyz))
-    out["disp"] = dispersion_total(z, xyz, nbonds)
-    out["hbond"] = hbond_energy(z, xyz)
-    out["total"] = out["c_triple"] + out["nhco"] + out["disp"] + out["hbond"]
+    out["disp"] = dispersion_total(z, xyz, nbonds) if method.PM7 else 0.0
+    out["hbond"] = hbond_energy(z, xyz) if method.PM7 else 0.0
+    out["total"] = (
+        out["c_triple"] + out["nsp2"] + out["nhco"] + out["disp"] + out["hbond"]
+    )
     return out

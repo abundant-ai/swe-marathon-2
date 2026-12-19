@@ -23,6 +23,7 @@ import numpy as np
 
 from . import pm7_data as D
 from .constants import A0, EV, TRUNC_1, TRUNC_2
+from . import method
 from .params import ELEMENTS, ALPB, XFAC, V_PAR
 
 # ------------------------------------------------------------------ index tables
@@ -105,6 +106,8 @@ for (_ij, _l, _m), _v in D.D_CH.items():
 def ev_point(r_ang):
     """to_point of mndod.F90: returns (point, const)."""
     point = EV * A0 / r_ang
+    if not method.FEATHER:
+        return point, 1.0
     if r_ang < TRUNC_1:
         const = 1.0 - math.exp(-((r_ang - TRUNC_1) ** 2) * TRUNC_2)
     else:
@@ -839,14 +842,15 @@ def rotation_blocks(dvec, want_d):
 
 # ------------------------------------------------------------------ core-core repulsion
 def ccrep(ni, nj, r_ang, gab):
-    """Core-core repulsion (eV), PM7 form.  r in Angstrom, gab from reppd (eV)."""
+    """Core-core repulsion (eV) of ccrep.F90 for the method of the job.  r in Angstrom, gab from reppd (eV)."""
     ei, ej = ELEMENTS[ni], ELEMENTS[nj]
-    par1, par2, par3, par4 = V_PAR[1], V_PAR[2], V_PAR[3], V_PAR[4]
+    pm6 = method.PM6_FAMILY
+    par1, par2, par3, par4 = (V_PAR.get(k, 0.0) for k in (1, 2, 3, 4))
     r = r_ang
     enuc = ei.tore * ej.tore * gab
     fff = XFAC.get((ni, nj), 0.0)
     abond = ALPB.get((ni, nj), 0.0)
-    if abs(fff) < 1e-5:
+    if method.PM7 and abs(fff) < 1e-5:
         # PM7: poor guess of the pair parameters from the diagonal ones
         fff = 0.5 * (XFAC.get((ni, ni), 0.0) + XFAC.get((nj, nj), 0.0))
         abond = 0.5 * (ALPB.get((ni, ni), 0.0) + ALPB.get((nj, nj), 0.0))
@@ -854,38 +858,60 @@ def ccrep(ni, nj, r_ang, gab):
     if abs(fff) > 1e-5:
         if abond < 1e-6:
             abond = 1.2
-        scale = 1.0 + 2.0 * fff * math.exp(-abond * (r + 0.0003 * r**6))
-        i = max(ni, nj)
-        j = min(ni, nj)
-        if j == 1:
-            if i in (6, 7):
-                scale = 1.0 + 2.0 * fff * math.exp(-abond * r**2)
-            elif i == 8:
-                scale = (
-                    1.0
-                    + 2.0 * fff * math.exp(-abond * r**2)
-                    - par3 * math.exp(-par4 * r * 2)
-                )
-        elif j == 6:
-            if i == 6:
-                scale = scale + par1 * math.exp(-par2 * r)
-        elif j == 8:
-            if i == 14:
-                scale = scale - 0.7e-3 * math.exp(-((r - 2.9) ** 2))
+        if pm6:
+            scale = 1.0 + 2.0 * fff * math.exp(-abond * (r + 0.0003 * r**6))
+            i = max(ni, nj)
+            j = min(ni, nj)
+            if j == 1:
+                if i in (6, 7):
+                    scale = 1.0 + 2.0 * fff * math.exp(-abond * r**2)
+                elif i == 8:
+                    scale = (
+                        1.0
+                        + 2.0 * fff * math.exp(-abond * r**2)
+                        - par3 * math.exp(-par4 * r * 2)
+                    )
+            elif j == 6:
+                if i == 6:
+                    scale = scale + par1 * math.exp(-par2 * r)
+            elif j == 8:
+                if i == 14:
+                    scale = scale - 0.7e-3 * math.exp(-((r - 2.9) ** 2))
+        elif method.AM1 and (ni == 42 and nj == 1 or ni == 1 and nj == 42):
+            # AM1-d Mo-H interaction
+            scale = 1.0 + r * 2.0 * fff * math.exp(-abond * r)
+        else:
+            scale = 1.0 + 2.0 * fff * math.exp(-abond * r)
         enuclr = enuc * scale
     else:
         abond = 0.0
-        scale = 10.0 * math.exp(-2.18 * r)
+        if pm6:
+            scale = 10.0 * math.exp(-2.18 * r)
+            eni = enj = 0.0
+        else:
+            eni = math.exp(-ei.alp * r)
+            enj = math.exp(-ej.alp * r)
+            scale = eni + enj
+        # "almost certainly dead code" of ccrep.F90: the N-H and O-H terms of MNDO-type methods
+        nt = ni + nj
+        if nt == 8 or nt == 9:
+            if ni == 7 or ni == 8:
+                scale = scale + (r - 1.0) * eni
+            if nj == 7 or nj == 8:
+                scale = scale + (r - 1.0) * enj
         enuclr = abs(scale * enuc) + enuc
-    # van der Waals-like gaussian terms
+    # Gaussian terms
     scale = 0.0
-    ax = ei.guess2[0] * (r - ei.guess3[0]) ** 2
-    if ax < 25.0:
-        scale += ei.tore * ej.tore / r * ei.guess1[0] * math.exp(-ax)
-    ax = ej.guess2[0] * (r - ej.guess3[0]) ** 2
-    if ax < 25.0:
-        scale += ei.tore * ej.tore / r * ej.guess1[0] * math.exp(-ax)
-    ng = 0 if abond > 1e-4 else 4
+    if pm6:
+        ax = ei.guess2[0] * (r - ei.guess3[0]) ** 2
+        if ax < 25.0:
+            scale += ei.tore * ej.tore / r * ei.guess1[0] * math.exp(-ax)
+        ax = ej.guess2[0] * (r - ej.guess3[0]) ** 2
+        if ax < 25.0:
+            scale += ei.tore * ej.tore / r * ej.guess1[0] * math.exp(-ax)
+        ng = 0 if abond > 1e-4 else 4
+    else:
+        ng = 0 if fff > 1e-4 else 4
     for ig in range(ng):
         if abs(ei.guess1[ig]) > 0.0:
             ax = ei.guess2[ig] * (r - ei.guess3[ig]) ** 2
@@ -898,10 +924,11 @@ def ccrep(ni, nj, r_ang, gab):
             continue
         scale += ei.tore * ej.tore / r * ej.guess1[ig] * math.exp(-ax)
     enuclr += scale
-    ax = r / (ni**0.3333 + nj**0.3333)
-    if ax < 3.0:
-        sc = 1.0e-8 / ax**12
-        enuclr += min(sc, 1.0e5)
+    if pm6:
+        ax = r / (ni**0.3333 + nj**0.3333)
+        if ax < 3.0:
+            sc = 1.0e-8 / ax**12
+            enuclr += min(sc, 1.0e5)
     return enuclr
 
 
@@ -939,7 +966,7 @@ def pair_integrals(ni, nj, xi, xj):
     Ra = R[:na, :na]
     Rb = R[:nb, :nb]
     W = np.einsum("abcd,am,bn,cl,ds->mnls", L, Ra, Ra, Rb, Rb, optimize=True)
-    if ei.iod > 0 or ej.iod > 0:
+    if method.PM7 and (ei.iod > 0 or ej.iod > 0):
         _pm7_d_balance(ei, ej, W, core)
     Vi = _core_matrix(core[:, 1], na, Ra)
     Vj = _core_matrix(core[:, 2], nb, Rb)

@@ -318,7 +318,8 @@ def scan_path(job: Job, zi: ZInfo) -> dict[str, list[dict[str, float | list[floa
 
     MOPAC's PATHK branch starts at the input coordinate. On each subsequent
     step it increments that coordinate only, retaining the relaxed values of
-    every other variable and starting a fresh electronic calculation.
+    every other variable and starting a fresh electronic calculation (for
+    UHF, ITER keeps the previous point's density matrices).
 
     Args:
         job: Parsed atom and keyword data with STEP and POINT.
@@ -344,10 +345,11 @@ def scan_path(job: Job, zi: ZInfo) -> dict[str, list[dict[str, float | list[floa
     start = float(zi.vals[atom, column])
     increment = fortran_float(step.group(1))
     points = []
+    state = None
     for index in range(int(count.group(1))):
         coordinate = start + index * increment
         matrix.vals[atom, column] = coordinate
-        heat, geometry = _relax_point(job, matrix)
+        heat, geometry, state = _relax_point(job, matrix, state)
         points.append(
             {
                 "coordinate": coordinate,
@@ -401,22 +403,30 @@ def _path_positions(values: np.ndarray, zi: ZInfo) -> np.ndarray:
     return xyz[:, zi.real]
 
 
-def _relax_point(job: Job, matrix: ZInfo) -> tuple[float, list[float]]:
+def _relax_point(
+    job: Job, matrix: ZInfo, previous: ScfState | None = None
+) -> tuple[float, list[float], ScfState]:
     """Follow the EF minimization branch at one constrained scan point.
 
     Args:
         job: Electronic state and convergence controls for the whole path.
         matrix: Starting geometry in Angstrom and degrees. Only its free
             coordinates are overwritten for the next point.
+        previous: SCF state left by the previous point. ITER starts every
+            point afresh, but a UHF path keeps the previous densities.
 
     Returns:
-        Heat in kcal/mol and flattened Cartesian coordinates in Angstrom.
+        Heat in kcal/mol, flattened Cartesian coordinates in Angstrom and the
+        SCF state for the next point.
     """
     from .optimize import ef_minimize
 
     z = job.z
     el = Electrons(z, job.charge, job.uhf, job.msdel)
     state = ScfState()
+    if previous is not None and previous.p is not None:
+        state.keep_density = True
+        state.p, state.pa, state.pb = previous.p, previous.pa, previous.pb
     variables = matrix.variables()
     rows, cols = np.asarray(variables).T
     nv = len(rows)
@@ -464,4 +474,4 @@ def _relax_point(job: Job, matrix: ZInfo) -> tuple[float, list[float]]:
     )
     heat, _ = trial(q, True, False, 0.0)
     matrix.vals[rows, cols] = np.where(cols == 0, q, np.degrees(q))
-    return heat, _path_positions(samples[:1], matrix)[0].ravel().tolist()
+    return heat, _path_positions(samples[:1], matrix)[0].ravel().tolist(), state

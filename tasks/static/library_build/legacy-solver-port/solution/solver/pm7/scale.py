@@ -25,6 +25,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
 
+from . import method
 from . import scale_corr
 from .constants import A0, EV, FPC_9
 from .energy import base_atheat
@@ -950,6 +951,10 @@ DENSE_MAX_ORBS = 2600  # exact diagonalisation of the whole (sparse-assembled) F
 
 
 def single_point_big(job, mode=None, **kw):
+    if not method.PM6_FAMILY:
+        raise NotSupported("protein single points with " + method.NAME)
+    # the references are MOZYME runs, and MOZYME switches feathering on for PM6 as well (l_feather)
+    method.set_feather(True)
     z = job.z
     bc = BigCalc(z, job.coords, job.charge)
     t0 = time.time()

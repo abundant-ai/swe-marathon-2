@@ -370,7 +370,138 @@ def _diat2(na, esa, epa, r12, nb, esb, epb):
             * (a[5] * (b[1] - b[3]) - b[5] * (a[1] - a[3]) - a[3] * b[1] + b[3] * a[1])
         )
         return s
-    raise NotImplementedError("diat2 bond type %d" % ii)
+    if ii == 3:
+        _set(st, esa, esb, na, nb, rab, ii)
+        rab4 = rab**5 * 0.0625
+        w = math.sqrt(st.sa**3 * st.sb**7 / 22.5) * rab4
+        s[(1, 1, 1)] = w * (
+            a[5] * b[1] - b[5] * a[1] + (a[4] * b[2] - b[4] * a[2]) * 2.0
+        )
+        if na > 1:
+            _set(st, epa, esb, na, nb, rab, ii)
+        if nb > 1:
+            _set(st, esa, epb, na, nb, rab, ii)
+        w = math.sqrt(st.sa**3 * st.sb**7 / 7.5) * rab4
+        s[(st.isp, st.ips, 1)] = w * (
+            a[4] * (b[1] + b[3])
+            - b[4] * (a[1] + a[3])
+            + b[2] * (a[3] + a[5])
+            - a[2] * (b[3] + b[5])
+        )
+        return s
+    if ii == 5:
+        _set(st, esa, esb, na, nb, rab, ii)
+        rab6 = rab**6 * 0.03125 / math.sqrt(7.5)
+        w = math.sqrt(st.sa**5 * st.sb**7) * rab6
+        rt3 = 1.0 / math.sqrt(3.0)
+        s[(1, 1, 1)] = (
+            w
+            * (
+                a[6] * b[1]
+                + a[5] * b[2]
+                - 2.0 * (a[4] * b[3] + a[3] * b[4])
+                + a[2] * b[5]
+                + a[1] * b[6]
+            )
+            / 3.0
+        )
+        _set(st, esa, epb, na, nb, rab, ii)
+        if na > nb:
+            _set(st, epa, esb, na, nb, rab, ii)
+        w = math.sqrt(st.sa**5 * st.sb**7) * rab6
+        s[(st.isp, st.ips, 1)] = (
+            w
+            * rt3
+            * (
+                a[6] * b[2]
+                + a[5] * b[1]
+                - 2.0 * (a[4] * b[4] + a[3] * b[3])
+                + a[2] * b[6]
+                + a[1] * b[5]
+            )
+        )
+        _set(st, epa, esb, na, nb, rab, ii)
+        if na > nb:
+            _set(st, esa, epb, na, nb, rab, ii)
+        w = math.sqrt(st.sa**5 * st.sb**7) * rab6
+        s[(st.ips, st.isp, 1)] = (
+            -w
+            * rt3
+            * (
+                a[5] * (2.0 * b[3] - b[1])
+                - b[5] * (2.0 * a[3] - a[1])
+                - a[2] * (b[6] - 2.0 * b[4])
+                + b[2] * (a[6] - 2.0 * a[4])
+            )
+        )
+        _set(st, epa, epb, na, nb, rab, ii)
+        w = math.sqrt(st.sa**5 * st.sb**7) * rab6
+        s[(2, 2, 1)] = -w * (
+            b[4] * (a[1] + a[5])
+            - a[4] * (b[1] + b[5])
+            + b[3] * (a[2] + a[6])
+            - a[3] * (b[2] + b[6])
+        )
+        s[(2, 2, 2)] = (
+            0.5
+            * w
+            * (
+                a[6] * (b[1] - b[3])
+                - b[6] * (a[1] - a[3])
+                + a[5] * (b[2] - b[4])
+                - b[5] * (a[2] - a[4])
+                - a[4] * b[1]
+                + b[4] * a[1]
+                - a[3] * b[2]
+                + b[3] * a[2]
+            )
+        )
+        return s
+    if ii == 6:
+        _set(st, esa, esb, na, nb, rab, ii)
+        rab4 = rab**7 / 480.0
+        w = math.sqrt((st.sa * st.sb) ** 7) * rab4
+        rt3 = 1.0 / math.sqrt(3.0)
+        s[(1, 1, 1)] = (
+            w * (a[7] * b[1] - 3.0 * (a[5] * b[3] - a[3] * b[5]) - a[1] * b[7]) / 3.0
+        )
+        _set(st, esa, epb, na, nb, rab, ii)
+        if na > nb:
+            _set(st, epa, esb, na, nb, rab, ii)
+        w = math.sqrt((st.sa * st.sb) ** 7) * rab4
+        d = a[6] * (b[1] - b[3]) - 2.0 * a[4] * (b[3] - b[5]) + a[2] * (b[5] - b[7])
+        e = b[6] * (a[1] - a[3]) - 2.0 * b[4] * (a[3] - a[5]) + b[2] * (a[5] - a[7])
+        s[(st.isp, st.ips, 1)] = w * rt3 * (d - e)
+        _set(st, epa, esb, na, nb, rab, ii)
+        if na > nb:
+            _set(st, esa, epb, na, nb, rab, ii)
+        w = math.sqrt((st.sa * st.sb) ** 7) * rab4
+        d = a[6] * (b[1] - b[3]) - 2.0 * a[4] * (b[3] - b[5]) + a[2] * (b[5] - b[7])
+        e = b[6] * (a[1] - a[3]) - 2.0 * b[4] * (a[3] - a[5]) + b[2] * (a[5] - a[7])
+        s[(st.ips, st.isp, 1)] = -w * rt3 * ((-d) - e)
+        _set(st, epa, epb, na, nb, rab, ii)
+        w = math.sqrt((st.sa * st.sb) ** 7) * rab4
+        d = (
+            a[3] * (b[7] + b[3] + b[3])
+            - a[5] * (b[1] + b[5] + b[5])
+            - b[5] * a[1]
+            + a[7] * b[3]
+        )
+        s[(2, 2, 1)] = -w * d
+        d = a[7] * (b[1] - b[3]) + b[7] * (a[1] - a[3])
+        e = (
+            a[5] * (b[5] - b[3] - b[1])
+            + b[5] * (a[5] - a[3] - a[1])
+            + 2.0 * a[3] * b[3]
+        )
+        s[(2, 2, 2)] = 0.5 * w * (d + e)
+        return s
+    # case default of the original (ii == 1 above)
+    _set(st, esa, esb, na, nb, rab, ii)
+    s[(1, 1, 1)] = (
+        0.25 * math.sqrt((st.sa * st.sb * rab * rab) ** 3) * (a[3] * b[1] - b[3] * a[1])
+    )
+    return s
 
 
 # ---------------------------------------------------------------- rotation coefficients (coe)

@@ -1,4 +1,4 @@
-"""PM7 element parameters and the derived quantities MOPAC builds in CALPAR / INID.
+"""Element parameters (PM7, or the method of method.py) and the derived quantities MOPAC builds in CALPAR / INID.
 
 Everything here is a function of the element only (no geometry).  The result is an
 immutable ``Element`` record per atomic number, collected in ``ELEMENTS``.
@@ -12,14 +12,27 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import method, method_data
 from . import pm7_data as D
 from . import pm7_data_d as DD
 from .constants import EV, FPC_9, MASS
 
-# element tables: H C N O F P S Cl Br (pm7_data) and the elements with d orbitals (pm7_data_d)
-ELEMENT_PARAMS = {**D.ELEMENT_PARAMS, **DD.ELEMENT_PARAMS_D}
-GUESS = {**D.GUESS, **DD.GUESS_D}
+# element tables: H C N O F P S Cl Br (pm7_data) and the elements with d orbitals (pm7_data_d); for another
+# Hamiltonian the tables SWITCH copies for it (method_data)
 EHEAT = {**D.EHEAT, **DD.EHEAT_D}
+if method.PM7:
+    ELEMENT_PARAMS = {**D.ELEMENT_PARAMS, **DD.ELEMENT_PARAMS_D}
+    GUESS = {**D.GUESS, **DD.GUESS_D}
+    _BOND_A, _BOND_X = {**D.ALPB, **DD.ALPB_D}, {**D.XFAC, **DD.XFAC_D}
+    V_PAR = D.V_PAR
+else:
+    _MD = method_data.METHODS[method.NAME]
+    ELEMENT_PARAMS = {z: dict(p) for z, p in _MD["params"].items()}
+    for _z, _v in _MD["pocord"].items():
+        ELEMENT_PARAMS[_z]["poc_7"] = _v
+    GUESS = _MD["guess"]
+    _BOND_A, _BOND_X = _MD["alpb"], _MD["xfac"]
+    V_PAR = _MD["v_par"]
 SUPPORTED = tuple(sorted(ELEMENT_PARAMS))
 
 
@@ -236,6 +249,7 @@ class Element:
     f0sd: float
     g2sd: float
     pocord: float
+    alp: float
     main_group: bool
     guess1: tuple
     guess2: tuple
@@ -299,6 +313,7 @@ def _build_element(z):
         f0sd=p.get("f0sd7", 0.0),
         g2sd=p.get("g2sd7", 0.0),
         pocord=p.get("poc_7", 0.0),
+        alp=p.get("alp7", 0.0),
         main_group=is_main_group(z),
         guess1=tuple(g[1]),
         guess2=tuple(g[2]),
@@ -625,11 +640,9 @@ ELEMENTS = build_elements()
 # bond parameters (alpb, xfac) symmetrised, with the PM7 average-guess rule applied lazily
 ALPB = {}
 XFAC = {}
-for (_i, _j), _v in {**D.ALPB, **DD.ALPB_D}.items():
+for (_i, _j), _v in _BOND_A.items():
     ALPB[(_i, _j)] = _v
     ALPB[(_j, _i)] = _v
-for (_i, _j), _v in {**D.XFAC, **DD.XFAC_D}.items():
+for (_i, _j), _v in _BOND_X.items():
     XFAC[(_i, _j)] = _v
     XFAC[(_j, _i)] = _v
-
-V_PAR = D.V_PAR

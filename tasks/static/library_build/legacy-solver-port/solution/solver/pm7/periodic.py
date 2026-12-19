@@ -21,11 +21,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import method
 from .constants import A0, EV, FPC_9
 from .hamiltonian import Hamiltonian, _uspd
 from .overlap import h1elec
 from .params import ELEMENTS
-from .twocenter import pair_integrals
+from .twocenter import ev_point, pair_integrals
 
 CUTOFP = 30.0  # default CUTOFP of SETCUP
 CLOWER = min(CUTOFP * 2.0 / 3.0, 17.0)
@@ -99,6 +100,35 @@ def setcup(tv, coords):
     cells = np.array(np.meshgrid(*rng, indexing="ij")).reshape(3, -1).T
     shifts = cells @ tvec
     return Lattice(tvec=tvec, nid=nid, lu=tuple(lu), cells=cells, shifts=shifts)
+
+
+# ------------------------------------------------------------------ NDDO -> point charge in solids (not PM7)
+def solid_pair_integrals(zi, zj, xi, xj, nid):
+    """ROTATE for a cell: pair_integrals, then for a 3-D cell and a method other than PM7 NDDO_TO_POINT (solrot.F90):
+    beyond 3 A the integrals are mixed with the point-charge ones, const = exp(-0.025 (r - 3)**2) (no feathering)."""
+    W, Vi, Vj, enuc = pair_integrals(zi, zj, xi, xj)
+    if nid != 3 or method.PM7:
+        return W, Vi, Vj, enuc
+    d = np.asarray(xj, float) - np.asarray(xi, float)
+    r = math.sqrt(float(d @ d))
+    if method.FEATHER:
+        const = ev_point(r)[1]
+    else:
+        if r < 3.0:
+            return W, Vi, Vj, enuc
+        const = math.exp(-0.025 * (r - 3.0) ** 2)
+    ei, ej = ELEMENTS[zi], ELEMENTS[zj]
+    na, nb = ei.natorb, ej.natorb
+    ee = EV * A0 / float(trunk(r))
+    Wp = np.zeros_like(W)
+    for a in range(na):
+        for b in range(nb):
+            Wp[a, a, b, b] = ee
+    W = const * W + (1.0 - const) * Wp
+    Vi = const * Vi + (1.0 - const) * np.diag(np.full(na, -ee * ej.tore))
+    Vj = const * Vj + (1.0 - const) * np.diag(np.full(nb, -ee * ei.tore))
+    enuc = const * enuc + (1.0 - const) * ee * ei.tore * ej.tore
+    return W, Vi, Vj, enuc
 
 
 # ------------------------------------------------------------------ truncated point charges
@@ -229,7 +259,7 @@ def pair_image_sums(zi, zj, xi, xj, lat):
     w1 = np.zeros(len(r2))  # (ss|ss) of every image
     wnear = {}
     for k in np.nonzero(near)[0]:
-        W, vi, vj, en = pair_integrals(zi, zj, np.zeros(3), dvec[k])
+        W, vi, vj, en = solid_pair_integrals(zi, zj, np.zeros(3), dvec[k], lat.nid)
         WJ += W
         Vi += vi
         Vj += vj
@@ -371,9 +401,10 @@ def evaluate_periodic(z, coords, el, tv):
     lat = setcup(tv, coords)
     ham = build_periodic_hamiltonian(z, coords, el.offsets, lat)
     nbonds, _ = pbc_corrections.connectivity_periodic(z, coords, lat)
-    corr = pbc_corrections.dispersion_energy(z, coords, nbonds, lat)
-    corr += pbc_corrections.hbond_energy(z, coords, lat)
-    corr += pbc_corrections.nhco_energy_periodic(z, coords, lat)
+    corr = pbc_corrections.nhco_energy_periodic(z, coords, lat)
+    if method.PM7:
+        corr += pbc_corrections.dispersion_energy(z, coords, nbonds, lat)
+        corr += pbc_corrections.hbond_energy(z, coords, lat)
     atheat = base_atheat(z) + corr
     res = run_scf(ham, el, atheat, st=ScfState(), gnorm=0.0, last=True, pbc=lat.nid)
     heat = (res.ee + ham.enuclr) * FPC_9 + atheat

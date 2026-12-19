@@ -30,6 +30,11 @@ def _count_atoms(path):
 
 if len(sys.argv) == 3:
     _n, _kw = _count_atoms(sys.argv[1])
+    # the Hamiltonian (pm7/method.py) must be known before the parameter tables are built at import
+    _words = _kw.split()
+    os.environ["PM7_METHOD"] = next(
+        (m for m in ("PM6", "AM1", "PM3") if m in _words), "PM7"
+    )
     if (
         _n <= BIG_ATOMS
         and any(word in _kw for word in (" TS ", " C.I.=", " EPS=", " STEP="))

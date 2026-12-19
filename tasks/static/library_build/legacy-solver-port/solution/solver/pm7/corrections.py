@@ -12,6 +12,8 @@ import math
 
 import numpy as np
 
+from . import method
+
 from .constants import A0, EV, FPC_9, PI
 from .system import connectivity
 
@@ -683,7 +685,7 @@ def c_triple_bond_gradient(z, xyz, ibonds):
 
 
 # ------------------------------------------------------------------ N-H-C=O torsion (MM) term
-HTYPE_PM7 = 3.1595
+HTYPE_PM7 = method.HTYPE  # htype of setup_nhco for the job's method (3.1595 for PM7)
 
 
 def setup_nhco(z, xyz):
@@ -754,26 +756,87 @@ def nhco_gradient(z, xyz, nhco, delta=1.0e-8):
     return g
 
 
+# ------------------------------------------------------------------ PM6 nitrogen sp2 (planarity) correction
+def nsp2_atom_correction(xyz, n, i, j, k):
+    """nsp2_atom_correction of set_up_dentate.F90: -0.5 exp(-10 (2 pi - sum of the three angles at n))."""
+    a = math.sqrt(sum((xyz[n][q] - xyz[i][q]) ** 2 for q in range(3)))
+    b = math.sqrt(sum((xyz[n][q] - xyz[j][q]) ** 2 for q in range(3)))
+    c = math.sqrt(sum((xyz[n][q] - xyz[k][q]) ** 2 for q in range(3)))
+    ab = math.sqrt(sum((xyz[j][q] - xyz[i][q]) ** 2 for q in range(3)))
+    ac = math.sqrt(sum((xyz[k][q] - xyz[i][q]) ** 2 for q in range(3)))
+    bc = math.sqrt(sum((xyz[j][q] - xyz[k][q]) ** 2 for q in range(3)))
+    cosa = math.acos((b**2 + c**2 - bc**2) / (2.0 * b * c))
+    cosb = math.acos((a**2 + c**2 - ac**2) / (2.0 * a * c))
+    cosc = math.acos((b**2 + a**2 - ab**2) / (2.0 * b * a))
+    tot = 4.0 * math.asin(1.0) - (cosa + cosb + cosc)
+    return -0.5 * math.exp(-10.0 * tot)
+
+
+def nsp2_energy(z, xyz, nbonds, ibonds):
+    """nsp2_correction (PM6): every N with exactly three bonded atoms, at most one of them H."""
+    total = 0.0
+    for i in range(len(z)):
+        if z[i] == 7 and nbonds[i] == 3:
+            b = ibonds[i]
+            if sum(1 for q in b[:3] if z[q] == 1) < 2:
+                total += nsp2_atom_correction(xyz, i, b[0], b[1], b[2])
+    return total
+
+
+def nsp2_gradient(z, xyz, nbonds, ibonds, delta=1.0e-8):
+    """The nitrogen sp2 term of DCART (PM6).  The original's loop takes nitrogens with FOUR bonded atoms and the
+    2nd to 4th of them, so a nitrogen with three bonded atoms (the ones the energy counts) adds nothing."""
+    g = np.zeros((len(z), 3))
+    x = np.array(xyz, float)
+    for i in range(len(z)):
+        if z[i] == 7 and nbonds[i] == 4:
+            b = ibonds[i]
+            if sum(1 for q in b[1:4] if z[q] == 1) < 2:
+                for atom in b[:4]:
+                    for k in range(3):
+                        x[atom, k] -= delta
+                        s = nsp2_atom_correction(x, i, b[1], b[2], b[3])
+                        x[atom, k] += 2.0 * delta
+                        s = (s - nsp2_atom_correction(x, i, b[1], b[2], b[3])) / (
+                            2.0 * delta
+                        )
+                        x[atom, k] -= delta
+                        g[atom, k] -= s
+    return g
+
+
 # ------------------------------------------------------------------ aggregate
 def correction_energy(z, xyz):
     """Total of all geometry-only corrections (kcal/mol): returns dict of pieces."""
     nbonds, ibonds = connectivity(z, xyz)
     out = {}
-    out["c_triple"] = c_triple_bond_energy(z, xyz, ibonds)
+    pm6, pm7 = method.PM6_FAMILY, method.PM7
+    out["c_triple"] = c_triple_bond_energy(z, xyz, ibonds) if pm6 else 0.0
+    out["nsp2"] = nsp2_energy(z, xyz, nbonds, ibonds) if method.PM6 else 0.0
     nh = setup_nhco(z, xyz)
     out["nhco"] = nhco_energy(z, xyz, nh)
-    out["disp"] = dispersion_total(z, xyz, nbonds)
-    out["hbond"], _ = hbond_energy_and_gradient(z, xyz, False)
-    out["total"] = out["c_triple"] + out["nhco"] + out["disp"] + out["hbond"]
+    out["disp"] = dispersion_total(z, xyz, nbonds) if pm7 else 0.0
+    out["hbond"] = hbond_energy_and_gradient(z, xyz, False)[0] if pm7 else 0.0
+    out["total"] = (
+        out["c_triple"] + out["nsp2"] + out["nhco"] + out["disp"] + out["hbond"]
+    )
     return out
 
 
 def correction_gradient(z, xyz):
     """Gradient (kcal/mol/Angstrom) of the corrections, as accumulated by deriv/dcart."""
     nbonds, ibonds = connectivity(z, xyz)
-    g = c_triple_bond_gradient(z, xyz, ibonds)
+    g = (
+        c_triple_bond_gradient(z, xyz, ibonds)
+        if method.PM6_FAMILY
+        else np.zeros((len(z), 3))
+    )
     nh = setup_nhco(z, xyz)
     g = g + nhco_gradient(z, xyz, nh)
+    if method.PM6:
+        g = g + nsp2_gradient(z, xyz, nbonds, ibonds)
+    if not method.PM7:
+        return g
     g = g + dispersion_gradient(z, xyz, nbonds)
     _, gh = hbond_energy_and_gradient(z, xyz, True)
     return g + gh

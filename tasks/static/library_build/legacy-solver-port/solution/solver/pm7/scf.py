@@ -59,6 +59,9 @@ class ScfState:
     emin: float = 0.0
     irrr: int = 5
     recover_stalls: bool = False
+    keep_density: bool = (
+        False  # a later point of a UHF reaction path: ITER keeps P, PA and PB
+    )
 
 
 @dataclass
@@ -250,29 +253,32 @@ def run_scf(
         st.shftbo = 0.0
         st.trans = 0.2
         st.plchek = 0.005
-        st.p = np.zeros((n, n))
-        st.pa = np.zeros((n, n))
-        st.pb = np.zeros((n, n))
-        w1 = na1el / (na1el + 1.0e-6 + nb1el)
-        w2 = 1.0 - w1
-        if w1 < 1.0e-6:
-            w1 = 0.5
-        if w2 < 1.0e-6:
-            w2 = 0.5
-        random = 1.0
-        glow = gnorm < 2.0 and gnorm > 1.0e-9
-        if (not glow) and uhf and na1el == nb1el:
-            random = 1.1
-        for i in range(n):
-            pd = el.pdiag[i]
-            st.p[i, i] = pd
-            st.pa[i, i] = pd * w1 * random
-            random = 1.0 / random
-            st.pb[i, i] = pd * w2 * random
-        if uhf:
+        # iter.F90: "If a reaction path of some kind and it's a UHF, don't reset the density matrix after
+        # the first SCF" -- the guess below is skipped and the previous point's densities are kept
+        if not (st.keep_density and uhf and st.p is not None):
+            st.p = np.zeros((n, n))
+            st.pa = np.zeros((n, n))
+            st.pb = np.zeros((n, n))
+            w1 = na1el / (na1el + 1.0e-6 + nb1el)
+            w2 = 1.0 - w1
+            if w1 < 1.0e-6:
+                w1 = 0.5
+            if w2 < 1.0e-6:
+                w2 = 0.5
+            random = 1.0
+            glow = gnorm < 2.0 and gnorm > 1.0e-9
+            if (not glow) and uhf and na1el == nb1el:
+                random = 1.1
             for i in range(n):
+                pd = el.pdiag[i]
+                st.p[i, i] = pd
+                st.pa[i, i] = pd * w1 * random
                 random = 1.0 / random
-                st.pb[i, i] = el.pdiag[i] * w2 * random
+                st.pb[i, i] = pd * w2 * random
+            if uhf:
+                for i in range(n):
+                    random = 1.0 / random
+                    st.pb[i, i] = el.pdiag[i] * w2 * random
         st.pold = st.pa.copy()
         if uhf:
             st.pbold = st.pb.copy()
