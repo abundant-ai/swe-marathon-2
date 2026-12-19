@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 BASE_COUNTS = (
     (78, 1),
-    (75, 4),
+    (74, 4),
     (14, 1),
     (144, 2),
     (86, 2),

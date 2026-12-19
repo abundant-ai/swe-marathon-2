@@ -3,7 +3,19 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-18 (latest): version 47 (AM1, PM3 and PM6 jobs in every area but area 9)
+## Update 2026-12-19 (latest): version 48 (version 47 minus one platform-dependent job)
+
+Version 47 was uploaded as Oddish version 46. Its oracle (trial 342) scored 0.93: 1,106/1,107 hidden, 31/31 examples,
+14 of 15 areas; area 2 failed on fluorobenzene_pm6 (FORCE frequencies). Verifier time 18,510 s on 8 cores. The job passes
+on arm64 at 0.02 of the limit for 1, 3 and 8 threads, and fails under amd64 emulation at 1.24 of the limit. The heat
+agrees to 3e-11 on both, but eleven modes move by 0.02 to 0.25 cm-1. The reference comes from the original built on
+arm64, so this job depends on the platform. Version 48 drops it: area 2 has 74 hidden jobs, 1,106 in all (`BASE_COUNTS`,
+`release.json`, the entry-point check and `task.toml` updated). All other 243 small-molecule AM1/PM3/PM6 jobs were rerun
+under amd64 emulation (the three PM6 protein jobs were skipped). All pass, with the same margins as on arm64; the worst
+is phosphine_cation_radical_force_pm6 at 0.696, and every other job is at 0.39 or less. Fable trial 345 runs on Oddish
+version 46, which still contains the dropped job, so its reward should be read without it.
+
+## Update 2026-12-18: version 47 (AM1, PM3 and PM6 jobs in every area but area 9)
 
 Version 47 = version 46 + 247 hidden jobs that name AM1, PM3 or PM6 instead of PM7, in every area except area 9 (the
 fixed-cycle protein optimization: its emulation needs the PM7 feathering of MOZYME, and the reference is not a MOZYME
