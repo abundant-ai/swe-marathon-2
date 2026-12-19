@@ -8,12 +8,18 @@ Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see 
 Version 47 was uploaded as Oddish version 46. Its oracle (trial 342) scored 0.93: 1,106/1,107 hidden, 31/31 examples,
 14 of 15 areas; area 2 failed on fluorobenzene_pm6 (FORCE frequencies). Verifier time 18,510 s on 8 cores. The job passes
 on arm64 at 0.02 of the limit for 1, 3 and 8 threads, and fails under amd64 emulation at 1.24 of the limit. The heat
-agrees to 3e-11 on both, but eleven modes move by 0.02 to 0.25 cm-1. The reference comes from the original built on
-arm64, so this job depends on the platform. Version 48 drops it: area 2 has 74 hidden jobs, 1,106 in all (`BASE_COUNTS`,
+agrees to 3e-11 on both, but eleven modes move by 0.02 to 0.25 cm-1, so the reference solution's result for this job
+depends on the platform (Fable's solver in trial 345 passed it on the grading machine, so the original's result may
+not). Version 48 drops it: area 2 has 74 hidden jobs, 1,106 in all (`BASE_COUNTS`,
 `release.json`, the entry-point check and `task.toml` updated). All other 243 small-molecule AM1/PM3/PM6 jobs were rerun
 under amd64 emulation (the three PM6 protein jobs were skipped). All pass, with the same margins as on arm64; the worst
-is phosphine_cation_radical_force_pm6 at 0.696, and every other job is at 0.39 or less. Fable trial 345 runs on Oddish
-version 46, which still contains the dropped job, so its reward should be read without it.
+is phosphine_cation_radical_force_pm6 at 0.696, and every other job is at 0.39 or less. 
+Fable 5.2 trial 345 (claude-code, max effort, Oddish version 46 = local version 47): reward 0.867, 13 of 15 areas,
+1,105/1,107 hidden and 31/31 examples; agent 6.85 h, verifier 50 min, cost $927.45. It ported the shared machinery
+for all four methods from the start and passed all 247 AM1/PM3/PM6 jobs (fluorobenzene_pm6 included), so the new
+Hamiltonians added no difficulty. Its two failures are PM7 jobs whose results depend on the path: benzene FORCE in
+area 2 (zero-point energy and frequencies; 0.62 of the limit in trial 334) and saddle_pfclcl_0 in area 13 (geometry and
+frequencies). Without the dropped job (version 48) the reward is the same.
 
 ## Update 2026-12-18: version 47 (AM1, PM3 and PM6 jobs in every area but area 9)
 
