@@ -854,3 +854,35 @@ def test_distances_follow_the_published_operation_order():
     x = [0.0, 0.0, 0.0, 0.9252911034218823, 1.7998629055929063, 0.3159686736417586]
     dx, dy, dz = x[3], x[4], x[5]
     assert verify_core.dist(x)[1, 0] == ((dx * dx + dy * dy) + dz * dz) ** 0.5
+
+
+@pytest.mark.parametrize(
+    "body, allowed",
+    [
+        (
+            "import os, sys, numpy, scipy.linalg\nsys.exit(0 if os.path.basename(__file__) == 'run.py' else 3)",
+            True,
+        ),
+        (
+            "import multiprocessing as mp\nwith mp.get_context('fork').Pool(2) as p: assert p.map(abs, [-1]) == [1]",
+            True,
+        ),
+        ("import subprocess\nsubprocess.run(['true'])", False),
+        ("import os\nos.system('true')", False),
+        ("import os\nos.execv('/bin/true', ['true'])", False),
+        ("import ctypes\nctypes.CDLL(None).getpid()", False),
+        ("import ctypes\nctypes.CDLL('libc.so.6')", False),
+    ],
+)
+def test_launcher_refuses_other_programs_and_native_calls(tmp_path, body, allowed):
+    import subprocess
+
+    (tmp_path / "run.py").write_text(body + "\n")
+    r = subprocess.run(
+        [sys.executable, "-c", verify_core.LAUNCHER, str(tmp_path / "run.py")],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (r.returncode == 0) == allowed, r.stderr

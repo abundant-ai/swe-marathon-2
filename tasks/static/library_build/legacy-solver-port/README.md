@@ -3,7 +3,42 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-19 (latest): version 49 (features of the original without examples)
+## Update 2026-12-20 (latest): version 50 (pure Python, no compiler)
+
+Why: Fable 5.2 trial 354 on version 49 (0.933) did not port PM7 at all. Its trajectory shows that it wrote a Fortran 90
+to C translator in under an hour (parser, code generator and a small Fortran I/O runtime in `/workspace/f2c`),
+translated all 332 MOPAC source files (about 190k lines of C), and ships a `run.py` that compiles and runs the
+translated program and parses its `.aux` and `.out` files. Every feature of the original therefore works without
+effort, which is why versions 47 (path-dependent jobs) and 49 (features without examples) did not lower its score. It
+spent the rest of its 7.5 h on MOZYME/COSMO speed. The brief allowed this: it said only that there was no MOPAC binary
+and no Fortran compiler, and it offered GCC with OpenMP.
+
+Change: the port must be pure Python with NumPy and SciPy.
+- `environment/Dockerfile` and `tests/Dockerfile` no longer install `gcc libc6-dev libgomp1 make`; neither image has a
+  C, Fortran or other compiler. The agent may still get one from the harness (the claude-code agent installs `npm`,
+  which pulls in gcc), so the brief says that jobs run without a compiler even if one is present where the agent works.
+- `tests/verify_core.py` starts `run.py` through `LAUNCHER`, which installs a Python audit hook before the solver runs:
+  it refuses `subprocess`, `os.system`, `os.exec*`, `posix_spawn`, `os.spawn*`, `pty.spawn` and ctypes `dlopen` of a
+  library, `dlsym` and foreign calls (NumPy and SciPy only open the interpreter itself through ctypes). Fork
+  (`multiprocessing`) and threads stay allowed; the reference solver uses both. The existing staging rules (no ELF,
+  archives, bytecode or zip files) are unchanged. `checks/test_verify_core.py` tests the launcher (7 cases).
+- `instruction.md`: the environment paragraph now states the rule (Python, NumPy and SciPy only; no native code in
+  any form; no other programs; threads and `multiprocessing` are fine; graded without a compiler).
+- `task.toml`: difficulty and verification explanations updated. Jobs, references and limits are those of version 49.
+
+Effect: Fable 354's solver scores 0 under the version 50 verifier (0/1,675 hidden, 0/31 examples: it cannot build).
+A Fortran-to-Python translation runs Python loops where the original runs compiled loops, roughly 100 times slower,
+which does not fit the protein jobs or the 34,000 s budget, so the kernels must be rewritten as array code. Residual
+risk (not closed): a deliberately hidden binary (for example machine code written out at run time and loaded as an
+extension module) is not blocked by the hook; the brief forbids it explicitly.
+
+Local checks: the reference solver under the version 50 verifier (no compiler, launcher and hook) passes 31/31
+examples and 1,674/1,675 hidden jobs in 8,423 s of job time (version 49: 8,545 s). The one failure,
+`bR_1brr_noret_s02_eps`, was killed for memory: the local run caps the container at 7.5 GB (the Docker VM's size),
+and this job peaks at 7.1 GB; rerun alone under the same cap it passes in 513 s. The task gives jobs 16 GB, and the
+job passed on Oddish in version 49. `pytest -q checks` passes (57, of which 7 new), ruff is clean.
+
+## Update 2026-12-19: version 49 (features of the original without examples)
 
 Why: Fable 5.2 (trial 345 on version 47) scored 0.867 in 6.85 of 12 h, and its solver, run locally on all 1,106 hidden
 jobs, is within 0.05 of every limit except benzene FORCE. It ports the original nearly bit for bit, so jobs whose result

@@ -1,7 +1,5 @@
 FROM python:3.11-slim
-# Same tools as the grading container (tests/Dockerfile): Python, numpy, scipy and a C compiler with OpenMP.
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libgomp1 make \
-    && rm -rf /var/lib/apt/lists/*
+# Same tools as the grading container (tests/Dockerfile): Python, numpy and scipy; no C or Fortran compiler.
 RUN pip install --no-cache-dir numpy==1.26.4 scipy==1.13.1
 WORKDIR /workspace
 # MOPAC 23.2.5 source (openmopac/mopac, Apache-2.0, commit 5bbea09). No MOPAC binary and no Fortran compiler in this image.

@@ -388,6 +388,24 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
 # interpreter (importlib.util.MAGIC_NUMBER) and zip archives (zipimport, wheels, eggs)
 SKIPPED_HEADERS = (b"\x7fELF", b"!<arch>", importlib.util.MAGIC_NUMBER, b"PK\x03\x04")
 
+# The port is Python (NumPy and SciPy): run.py is started by this launcher, which first installs an audit hook (it stays
+# for the life of the process and its forked children) that refuses to start other programs and refuses native calls
+# through ctypes. NumPy and SciPy only open the interpreter itself with ctypes (dlopen of None) and keep working; fork
+# (multiprocessing) and threads are allowed.
+LAUNCHER = r"""
+import os, runpy, sys
+_BLOCK = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "pty.spawn", "ctypes.dlsym",
+          "ctypes.call_function", "ctypes.cdata", "ctypes.addressof", "ctypes.string_at", "ctypes.wstring_at"}
+def _hook(event, args):
+    if event in _BLOCK or (event == "ctypes.dlopen" and args[0] is not None):
+        raise RuntimeError("not allowed in the solver: " + event)
+sys.addaudithook(_hook)
+script = sys.argv[1]
+sys.argv = sys.argv[1:]
+sys.path[0] = os.path.dirname(os.path.abspath(script))
+runpy.run_path(script, run_name="__main__")
+"""
+
 
 def copy_artifact(src, dst):
     """Copy the candidate's solver folder as plain files and folders. Links, devices and other special entries are not
@@ -410,7 +428,7 @@ def copy_artifact(src, dst):
                     continue  # compiled Python is not used: the port is delivered as Python source
                 with open(entry.path, "rb") as fh:
                     if fh.read(7).startswith(SKIPPED_HEADERS):
-                        continue  # prebuilt executables, libraries, bytecode and zip archives are not used: the port is source, C is built at run time
+                        continue  # prebuilt executables, libraries, bytecode and zip archives are not used: the port is Python source
                 shutil.copyfile(entry.path, target, follow_symlinks=False)
                 # only the execute bit is carried over: no set-user-ID, set-group-ID or sticky bits from the candidate
                 executable = entry.stat(follow_symlinks=False).st_mode & 0o111
@@ -907,7 +925,14 @@ def run_case(
     t = time.monotonic_ns()
     try:
         r = subprocess.run(
-            [py, os.path.join(solver, "run.py"), name + ".mop", "out.json"],
+            [
+                py,
+                "-c",
+                LAUNCHER,
+                os.path.join(solver, "run.py"),
+                name + ".mop",
+                "out.json",
+            ],
             cwd=work,
             env=env,
             stdout=subprocess.DEVNULL,

@@ -247,3 +247,10 @@ These jobs add keywords whose results only the original's Fortran defines; the b
   back; DRC: every 0.1 fs, interpolated by the quadratic through the last three steps).
 
 Not reproduced (no jobs): FORCE with EPS=, POLAR.
+
+# Pure Python (v50)
+
+The reference solver is Python with NumPy and SciPy only: no C, no extension modules, no other programs. It runs
+unchanged in the v50 images (no compiler) and under the verifier's audit hook (which refuses process launches and
+native ctypes calls; NumPy and SciPy only open the interpreter itself through ctypes). Parallel work uses threads
+(`scale.py`, `scale_cosmo.py`) and forked `multiprocessing` pools (`scale.py`, `pbc_gradient.py`), both allowed.
