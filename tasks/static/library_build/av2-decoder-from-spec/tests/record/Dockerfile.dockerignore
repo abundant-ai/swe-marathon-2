@@ -1,0 +1,6 @@
+**
+!tests/record/
+!solution/upstream/
+tests/record/Dockerfile*
+**/__pycache__
+**/.ruff_cache
