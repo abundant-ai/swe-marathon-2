@@ -1,0 +1,7 @@
+Ticket CS-2224
+From: escalations desk
+Subject: answers never change after the update
+
+I asked for a customer's contracts on Monday morning, a contract was added for them on Monday
+night, and on Tuesday the console still gives Monday's list. Asking for a different day shows the
+new contract, so the update did take it in.
