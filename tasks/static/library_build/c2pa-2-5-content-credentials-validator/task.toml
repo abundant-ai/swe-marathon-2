@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app/validator", "/var/lib/c2pa-collect"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_c2pa-2-5-content-credentials-validator"
+description = "Exact C2PA 2.5 validation across whole provenance graphs: build, from the published specification, an independent Content Credentials validator for JPEG and PNG assets that reports every status code, ingredient delta, manifest state and asset verdict exactly."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "library_build"
+domain = "software-engineering"
+field = "media provenance"
+subfield = "content credentials validation"
+tags = ["c2pa", "content-credentials", "jumbf", "cbor", "cose", "x509", "rfc3161", "ocsp", "ml-dsa", "validation"]
+expert_time_estimate_hours = 60
+difficulty_explanation = "The validator decides every status entry of an asset from one coupled procedure: JUMBF and CBOR parsing, COSE_Sign1 verification over thirteen signature algorithms including ML-DSA, certificate profiles and EKU-scoped trust anchors with validity limits, RFC 3161 time stamps that change the time at which certificate validity, trust and revocation are judged, stapled OCSP with responder authorisation, assertion and action rules, redaction across manifests, recursive ingredient validation with stored results and deltas, update manifests and data-hash exclusions. Most assets are correctly signed but wrong in small ways, usually in several places at once along a provenance graph of two to eight manifests (an ingredient signed by an expired or revoked credential, stored results that no longer agree, an action that names the wrong ingredient), and each code must name the right manifest and box. Some assets are full size: several megabytes, eight manifests and hundreds of assertions in one manifest."
+solution_explanation = "The reference is a pure-Python validator built on the standard library and cryptography: its own CBOR decoder, JUMBF reader, APP11 and caBX store location, COSE Sig_structure, DER/CMS reader for time-stamp tokens, path building per EKU, OCSP evaluation, the assertion, action and ingredient rules of Chapter 14, the ingredient recursion and delta computation, content binding with update-manifest adjustment, and crJSON output."
+verification_explanation = "A separate machine builds the submitted folder in a fresh copy and runs it once per private asset as an unprivileged user with time, memory and process limits. Each report is compared with the expected report: defect entries (failures, informational entries other than the two routine ones, and ingredient deltas in those categories) as a set, routine entries (successes, the routine informational entries and the deltas among them) as a set, the manifest states (a state for a manifest that has none counts against the report), the active manifest and verdict, whether the whole asset is exact (the list of manifests in order included), and the crJSON object of every manifest in the store, position by position. Asset scores are averaged per family with fixed denominators and combined with fixed family weights."
+open_internet_justification = "No phase of the task has network access: the work, the later build of the validator and its runs have none. Only the two image builds fetch their pinned inputs: system packages and three hash-pinned Python wheels. The two pages of the published C2PA 2.5 specification ship with the task and are checked by SHA-256."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/validator-collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

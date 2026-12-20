@@ -1,0 +1,353 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/validator for transfer once the work session is over.
+
+1. Writes a first record ("started") to /var/lib/c2pa-collect/listing.json, a directory only root can write.
+2. Freezes, then kills, every process that runs under a uid other than root (real, effective, saved or filesystem
+   uid), and checks that none is left running.
+3. Empties /logs/artifacts, which is transferred too but is not part of the validator folder: what the session left
+   there is moved into a root-only directory that is not transferred (or removed when it cannot be moved), an empty
+   directory open to all takes its place, and the number of entries and bytes it held are recorded.
+4. Walks the folder without following links, through directory descriptors only and without recursion: removes every
+   entry that is not a regular file or a directory (symbolic links, FIFOs, sockets, device nodes), clears set-user-ID,
+   set-group-ID and sticky bits, and gives each hard-linked file its own copy. Copies are created under a fresh random
+   name with O_CREAT | O_EXCL | O_NOFOLLOW, so an entry that already exists is never written through.
+5. Lists every remaining file (path, size, mode, SHA-256) with the working machine's package versions and marks the
+   record "complete". A tree that exceeds the stated limits, a session process that cannot be stopped, or any error
+   while preparing is recorded as "refused" with a reason.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+ROOT = "/app/validator"
+OUT_DIR = "/var/lib/c2pa-collect"
+ARTIFACTS = "/logs/artifacts"
+ASIDE_DIR = "/var/lib/c2pa-aside"
+PACKAGES = "/usr/local/share/c2pa-packages.txt"
+MAX_ENTRIES = 20000
+MAX_DEPTH = 32
+MAX_PATH = 1024
+MAX_BYTES = 1024**3
+MAX_SECONDS = 420
+STOP_SECONDS = 30
+COUNT_CAP = 1_000_000
+T0 = time.monotonic()
+
+
+class Refused(Exception):
+    """The tree or the session cannot be prepared within the stated limits."""
+
+
+def write(note):
+    tmp = os.path.join(OUT_DIR, "listing.json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(note, f)
+    os.replace(tmp, os.path.join(OUT_DIR, "listing.json"))
+
+
+def process_table():
+    """(pid, uids, state) of every process except this one."""
+    me = os.getpid()
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            with open(f"/proc/{name}/status") as f:
+                text = f.read()
+        except OSError:
+            continue
+        uids, state = None, ""
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                uids = [int(x) for x in line.split()[1:]]
+            elif line.startswith("State:"):
+                state = line.split()[1]
+        if uids is not None:
+            out.append((int(name), uids, state))
+    return out
+
+
+def stop_session_processes():
+    """Freeze every non-root process until a full pass finds none running, then kill them all."""
+    deadline = time.monotonic() + STOP_SECONDS
+    frozen = set()
+    while True:
+        running = 0
+        for pid, uids, state in process_table():
+            if all(u == 0 for u in uids) or state in ("Z", "X"):
+                continue
+            frozen.add(pid)
+            if state not in ("T", "t"):
+                running += 1
+            try:
+                os.kill(pid, signal.SIGSTOP)
+            except ProcessLookupError:
+                pass
+        if running == 0:
+            break
+        if time.monotonic() > deadline:
+            raise Refused("a session process could not be stopped")
+        time.sleep(0.05)
+    while True:
+        left = [
+            pid
+            for pid, uids, state in process_table()
+            if not all(u == 0 for u in uids) and state not in ("Z", "X")
+        ]
+        if not left:
+            return len(frozen)
+        if time.monotonic() > deadline:
+            raise Refused("a session process could not be ended")
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+
+
+def check_time():
+    if time.monotonic() - T0 > MAX_SECONDS:
+        raise Refused("the folder could not be prepared in time")
+
+
+def count_tree(path):
+    """Entries and bytes under `path` (without following links, without recursion), counted up to COUNT_CAP."""
+    entries, total, stack = 0, 0, [path]
+    while stack and entries < COUNT_CAP:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    entries += 1
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(e.path)
+                    elif stat.S_ISREG(st.st_mode):
+                        total += st.st_size
+                    if entries >= COUNT_CAP:
+                        break
+        except OSError:
+            continue
+    return entries, total
+
+
+def clear_artifacts(note):
+    """Move what the session left in /logs/artifacts out of the transfer; leave an empty directory open to all."""
+    rec = {"entries": 0, "bytes": 0, "moved": False, "emptied": False}
+    note["logs_artifacts"] = rec
+    try:
+        info = os.lstat(ARTIFACTS)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        os.unlink(ARTIFACTS)
+        rec["entries"] = 1
+    else:
+        rec["entries"], rec["bytes"] = count_tree(ARTIFACTS)
+        if rec["entries"] == 0:
+            os.chmod(ARTIFACTS, 0o777)
+            return
+        os.makedirs(ASIDE_DIR, mode=0o700, exist_ok=True)
+        os.chmod(ASIDE_DIR, 0o700)
+        try:
+            os.rename(
+                ARTIFACTS,
+                os.path.join(ASIDE_DIR, f"logs-artifacts.{secrets.token_hex(6)}"),
+            )
+            rec["moved"] = True
+        except OSError:
+            # Another file system, or a mount point: empty it in place instead, deepest chains first.
+            for args in (
+                ["-mindepth", "200", "-maxdepth", "200"],
+                ["-mindepth", "1", "-maxdepth", "1"],
+            ):
+                subprocess.run(
+                    ["/usr/bin/find", ARTIFACTS, "-xdev"]
+                    + args
+                    + ["-exec", "/bin/rm", "-rf", "--", "{}", "+"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
+            if os.listdir(ARTIFACTS):
+                raise Refused("/logs/artifacts could not be emptied")
+    if not os.path.lexists(ARTIFACTS):
+        os.mkdir(ARTIFACTS)
+    os.chown(ARTIFACTS, 0, 0)
+    os.chmod(ARTIFACTS, 0o777)
+    rec["emptied"] = True
+
+
+def own_copy(name, st, dirfd):
+    """Replace a hard-linked file by a private copy with the same owner and permission bits."""
+    tmp = f".collect-{secrets.token_hex(12)}"
+    src = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+    try:
+        sst = os.fstat(src)
+        if not stat.S_ISREG(sst.st_mode) or (sst.st_dev, sst.st_ino) != (
+            st.st_dev,
+            st.st_ino,
+        ):
+            raise Refused("an entry changed while the folder was prepared")
+        dst = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dirfd,
+        )
+        try:
+            while True:
+                block = os.read(src, 1 << 20)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    view = view[os.write(dst, view) :]
+            os.fchown(dst, st.st_uid, st.st_gid)
+            os.fchmod(dst, st.st_mode & 0o777)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
+    os.rename(tmp, name, src_dir_fd=dirfd, dst_dir_fd=dirfd)
+
+
+def digest(name, dirfd, size):
+    """SHA-256 and mode of a regular file of `size` bytes, read without following links; clears special mode bits."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != size:
+            raise Refused("an entry changed while the folder was prepared")
+        if st.st_mode & 0o7000:
+            os.fchmod(fd, st.st_mode & 0o777)
+        h = hashlib.sha256()
+        left = size
+        while left > 0:
+            block = os.read(fd, min(1 << 20, left))
+            if not block:
+                break
+            h.update(block)
+            left -= len(block)
+        return h.hexdigest(), st.st_mode & 0o777
+    finally:
+        os.close(fd)
+
+
+def prepare(note):
+    removed, files = note["removed"], note["files"]
+    st = os.lstat(ROOT) if os.path.lexists(ROOT) else None
+    if st is None:
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(ROOT)
+        removed.append({"path": ".", "kind": "not a directory"})
+        return
+    count, total = 0, 0
+    top = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Each stack frame holds an open directory, its path inside the folder, its depth and the names still to visit,
+    # so at most MAX_DEPTH descriptors are open at once.
+    stack = [(top, ".", 1, sorted(os.listdir(top)))]
+    try:
+        while stack:
+            dirfd, rel_dir, depth, names = stack[-1]
+            if not names:
+                os.close(dirfd)
+                stack.pop()
+                continue
+            name = names.pop()
+            count += 1
+            if count > MAX_ENTRIES:
+                raise Refused(f"more than {MAX_ENTRIES} entries")
+            check_time()
+            rel = os.path.normpath(os.path.join(rel_dir, name))
+            if len(rel.encode("utf-8", "surrogateescape")) > MAX_PATH:
+                raise Refused(f"a path longer than {MAX_PATH} bytes")
+            try:
+                s = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(s.st_mode):
+                if depth >= MAX_DEPTH:
+                    raise Refused(
+                        f"directories nested more than {MAX_DEPTH} levels deep"
+                    )
+                fd = os.open(
+                    name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd
+                )
+                try:
+                    os.fchmod(fd, (s.st_mode & 0o777) | 0o700)
+                    children = sorted(os.listdir(fd))
+                except BaseException:
+                    os.close(fd)
+                    raise
+                stack.append((fd, rel, depth + 1, children))
+                continue
+            if not stat.S_ISREG(s.st_mode):
+                os.unlink(name, dir_fd=dirfd)
+                removed.append({"path": rel, "kind": "special"})
+                continue
+            if total + s.st_size > MAX_BYTES:
+                raise Refused(f"more than {MAX_BYTES} bytes")
+            if s.st_nlink > 1:
+                own_copy(name, s, dirfd)
+            sha, mode = digest(name, dirfd, s.st_size)
+            total += s.st_size
+            files.append({"path": rel, "size": s.st_size, "mode": mode, "sha256": sha})
+    finally:
+        for frame in stack:
+            os.close(frame[0])
+
+
+def packages():
+    try:
+        with open(PACKAGES) as f:
+            return f.read().split()
+    except OSError:
+        return None
+
+
+def main():
+    os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
+    os.chmod(OUT_DIR, 0o700)
+    note = {"state": "started", "complete": False, "removed": [], "files": []}
+    write(note)
+    try:
+        note["stopped"] = stop_session_processes()
+        clear_artifacts(note)
+        prepare(note)
+        note["packages"] = packages()
+        note["complete"] = True
+        note["state"] = "complete"
+    except Refused as e:
+        note["state"] = "refused"
+        note["reason"] = str(e)
+    except Exception as e:
+        note["state"] = "refused"
+        note["reason"] = (
+            f"the folder could not be prepared: {e.__class__.__name__}: {str(e)[:200]}"
+        )
+    if note["state"] != "complete":
+        note["complete"] = False
+        note["files"] = []
+    note["seconds"] = round(time.monotonic() - T0, 2)
+    write(note)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
