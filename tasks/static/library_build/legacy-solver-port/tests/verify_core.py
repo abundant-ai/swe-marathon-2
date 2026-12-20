@@ -54,6 +54,17 @@ OPT = {
     "dipole": 1e-3,
 }
 FORCE = {"heat_of_formation": 1e-4, "zero_point_energy": 1e-3, "frequencies": 0.2}
+# FORCE with THERMO: per-mode transition dipoles and reduced masses (in the order of the frequencies) and the
+# thermochemistry table (the temperatures exactly)
+THERMO = {
+    "vibrational_dipoles": 1e-3,
+    "reduced_masses": 1e-3,
+    "thermo_temperatures": 0.0,
+    "enthalpy": 0.5,
+    "heat_capacity": 2e-3,
+    "entropy": 2e-3,
+    "thermo_heat_of_formation": 1e-3,
+}
 COSMO = {
     "heat_of_formation": 0.05,
     "atom_charges": 2e-3,
@@ -285,7 +296,7 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
     if k == "opt":
         return OPT
     if k == "force":
-        return FORCE
+        return {**FORCE, **THERMO} if "enthalpy" in ref else FORCE
     if k == "scale":
         return SCALE
     if k == "dsp":
@@ -552,6 +563,7 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         "frequencies",
         "state_energies",
         "state_multiplicities",
+        *THERMO,
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -674,6 +686,23 @@ def validate_reference(path: Path) -> None:
         if field in fields and len(ref[field]) != width * n:
             raise ValueError(f"Incorrect {field} length in {path}")
     kind = ref["kind"]
+    if "enthalpy" in fields:
+        modes = len(ref["frequencies"])
+        if (
+            len(ref["vibrational_dipoles"]) != modes
+            or len(ref["reduced_masses"]) != modes
+        ):
+            raise ValueError(f"Per-mode lists disagree with the frequencies in {path}")
+        if not all(
+            len(ref[k]) == len(ref["thermo_temperatures"])
+            for k in (
+                "enthalpy",
+                "heat_capacity",
+                "entropy",
+                "thermo_heat_of_formation",
+            )
+        ):
+            raise ValueError(f"Incomplete thermochemistry table in {path}")
     if kind not in {"path", "recovery", "ts", "cosmoopt", "pbcopt", "ciopt"}:
         return
     lines = path.with_suffix(".mop").read_text().upper().splitlines()

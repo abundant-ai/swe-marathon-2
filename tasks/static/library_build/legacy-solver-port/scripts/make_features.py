@@ -1,0 +1,308 @@
+"""Hidden cases for features of the original that the earlier versions did not use (version 49).
+
+Run inside the mopac-linref image:
+
+  docker run --rm -v <task>/tests/private:/src:ro -v <task>/scripts:/scripts:ro -v <out>:/out mopac-linref \
+      python3 -u /scripts/make_features.py /src /out FEATURE [stepN/case ...]
+
+FEATURE (seeds default to every hidden case of the area that the feature accepts):
+
+* thermo (area 2): the seed FORCE input with `THERMO`, `THERMO(T1)`, `THERMO(T1,T2)` or `THERMO(T1,T2,dT)` added
+  (the variant is fixed per case), on seeds without degenerate or imaginary vibrations. Reference: the seed's FORCE
+  fields plus the transition dipole and the reduced mass of every vibrational mode (`VIB._T_DIP`, `VIB._RED_MASS`, in
+  the order of the frequencies) and the temperatures, enthalpies, heat capacities, entropies and heats of formation of
+  the thermochemistry table (`THERMODYNAMIC_PROPERTIES_TEMPS`, `ENTHALPY_TOT`, `HEAT_CAPACITY_TOT`, `ENTROPY_TOT`,
+  `H_O_F(T)`), all from the AUX file at `AUX(PRECISION=9)`.
+
+Screening as in make_methods.py: no error, the same result repeated and with one thread, and on three rotated and
+translated copies every field within half its limit. Rejected cases go to /out/rejected_<feature>.json with the reason.
+"""
+
+import glob
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+MOPAC = "/build/mopac"
+SRC, OUT, FEATURE = sys.argv[1], sys.argv[2], sys.argv[3]
+SEEDS = sys.argv[4:]
+NUM = r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?"
+BAD = (
+    "EXCESS NUMBER OF OPTIMIZATION CYCLES",
+    "SCF FAILED",
+    "FAILED TO ACHIEVE SCF",
+    "ERROR",
+    "Error",
+)
+
+# limits of the verifier (tests/verify_core.py); screening keeps a case only if every spread is below half of them
+LIMITS = {
+    "thermo": {
+        "heat_of_formation": 1e-4,
+        "zero_point_energy": 1e-3,
+        "frequencies": 0.2,
+        "vibrational_dipoles": 1e-3,
+        "reduced_masses": 1e-3,
+        "thermo_temperatures": 0.0,
+        "enthalpy": 0.5,
+        "heat_capacity": 2e-3,
+        "entropy": 2e-3,
+        "thermo_heat_of_formation": 1e-3,
+    },
+}
+
+THERMO_VARIANTS = [
+    "THERMO",
+    "THERMO(300)",
+    "THERMO(250,600)",
+    "THERMO(150,450,75)",
+    "THERMO=(298,1000)",
+    "THERMO(50,200)",
+    "THERMO(200,230)",
+    "THERMO(100,300,500)",
+    "THERMO(273,373,20)",
+    "THERMO(500,300)",
+    "THERMO(120,1220)",
+    "THERMO(298)",
+]
+
+
+def scal(t, tag):
+    ms = re.findall(re.escape(tag) + r"=\s*(" + NUM + ")", t)
+    return float(ms[-1].replace("D", "E")) if ms else None
+
+
+def blk(t, tag):
+    ms = list(re.finditer(re.escape(tag) + r"\[\d+\]=\s*((?:\s*" + NUM + r")+)", t))
+    return [float(x.replace("D", "E")) for x in ms[-1].group(1).split()] if ms else None
+
+
+def run(name, text, threads=None, timeout=900):
+    """Run the original on one input; returns the texts of its output files."""
+    d = tempfile.mkdtemp(prefix="mf_")
+    try:
+        open(os.path.join(d, name + ".mop"), "w").write(text)
+        env = dict(os.environ)
+        if threads:
+            env["OMP_NUM_THREADS"] = str(threads)
+        try:
+            subprocess.run(
+                [MOPAC, name + ".mop"],
+                cwd=d,
+                env=env,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {"error": "timeout"}
+        res = {}
+        for ext in ("aux", "out", "arc", "xyz"):
+            p = os.path.join(d, name + "." + ext)
+            if os.path.exists(p):
+                res[ext] = open(p, errors="replace").read()
+        return res
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def rot(seed):
+    q = np.random.RandomState(seed).randn(4)
+    q /= np.linalg.norm(q)
+    a, b, c, d = q
+    return np.array(
+        [
+            [a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c)],
+            [2 * (b * c + a * d), a * a - b * b + c * c - d * d, 2 * (c * d - a * b)],
+            [2 * (b * d - a * c), 2 * (c * d + a * b), a * a - b * b - c * c + d * d],
+        ]
+    )
+
+
+def cart_rows(text):
+    """(head lines, [(el, xyz, flags)]) of a Cartesian .mop with three header lines."""
+    lines = text.split("\n")
+    rows = []
+    for ln in lines[3:]:
+        p = ln.split()
+        if not p:
+            break
+        rows.append(
+            (
+                p[0],
+                np.array([float(p[1]), float(p[3]), float(p[5])]),
+                (p[2], p[4], p[6]),
+            )
+        )
+    return lines[:3], rows
+
+
+def write_cart(head, rows, xyz=None):
+    xyz = np.array([r[1] for r in rows]) if xyz is None else xyz
+    body = "\n".join(
+        "%-2s %16.10f %s %16.10f %s %16.10f %s"
+        % (r[0], x[0], r[2][0], x[1], r[2][1], x[2], r[2][2])
+        for r, x in zip(rows, xyz)
+    )
+    return "\n".join(head) + "\n" + body + "\n"
+
+
+# seeds whose results are SCF noise for the original (make_methods.py dropped the PM3 analogue for its frequencies;
+# here the PM7 transition dipoles of the reference solution differ by 3e-3)
+EXCLUDE = {"nitrogen_dioxide_cation_triplet_force"}
+
+
+def rotated(text, k):
+    head, rows = cart_rows(text)
+    x = (
+        np.array([r[1] for r in rows]) @ rot(4900 + k).T
+        + np.array([0.31, -0.17, 0.23]) * k
+    )
+    return write_cart(head, rows, x)
+
+
+# ---------------------------------------------------------------- thermo (area 2)
+def thermo_cases(spec):
+    step, case = spec.split("/")
+    sd = os.path.join(SRC, step, "hidden", case)
+    seed = json.load(open(os.path.join(sd, case + ".json")))
+    if seed["kind"] != "force" or case in EXCLUDE:
+        return []
+    fr = sorted(seed["frequencies"])
+    if fr[0] <= 0 or min((b - a for a, b in zip(fr, fr[1:])), default=math.inf) < 2.0:
+        return []  # imaginary or (nearly) degenerate modes: the per-mode values are not defined
+    text = open(os.path.join(sd, case + ".mop")).read()
+    name = case + "_thermo"
+    variant = THERMO_VARIANTS[thermo_cases.k % len(THERMO_VARIANTS)]
+    thermo_cases.k += 1
+    first, rest = text.split("\n", 1)
+    first = re.sub(r"\bAUX(\([^)]*\))?", "", first)
+    first = re.sub(r"\bFORCE\b", "FORCE " + variant, first)
+    first = " ".join(first.split())
+    return [(name, first + "\n" + rest, len(fr))]
+
+
+thermo_cases.k = 0
+
+
+def thermo_ref(res, nvib):
+    t, out = res.get("aux", ""), res.get("out", "")
+    if "HEAT_OF_FORMATION" not in t:
+        return {"error": "no result"}
+    bad = [w for w in BAD if w in out]
+    if bad:
+        return {"error": "output flags: " + ",".join(bad)}
+    fr = blk(t, "VIB._FREQ:CM(-1)")
+    td = blk(t, "VIB._T_DIP:ELECTRONS")
+    rm = blk(t, "VIB._RED_MASS:AMU")
+    temps = blk(t, "THERMODYNAMIC_PROPERTIES_TEMPS:K")
+    if None in (fr, td, rm, temps):
+        return {"error": "incomplete aux"}
+    return {
+        "heat_of_formation": scal(t, "HEAT_OF_FORMATION:KCAL/MOL"),
+        "zero_point_energy": scal(t, "ZERO_POINT_ENERGY:KCAL/MOL"),
+        "frequencies": fr[:nvib],
+        "vibrational_dipoles": td[:nvib],
+        "reduced_masses": rm[:nvib],
+        "thermo_temperatures": temps,
+        "enthalpy": blk(t, "ENTHALPY_TOT:CAL/MOL"),
+        "heat_capacity": blk(t, "HEAT_CAPACITY_TOT:CAL/K/MOL"),
+        "entropy": blk(t, "ENTROPY_TOT:CAL/K/MOL"),
+        "thermo_heat_of_formation": blk(t, "H_O_F(T):KCAL/MOL"),
+    }
+
+
+FEATURES = {"thermo": (2, "force", thermo_cases, thermo_ref)}
+
+
+def spread(a, b, lim):
+    worst, field = 0.0, ""
+    for k, tv in lim.items():
+        x, y = (
+            np.atleast_1d(np.array(a[k], float)),
+            np.atleast_1d(np.array(b[k], float)),
+        )
+        if x.shape != y.shape:
+            return math.inf, k
+        e = float(np.max(np.abs(x - y)))
+        r = e / (0.5 * tv) if tv else (0.0 if e == 0 else math.inf)
+        if r > worst:
+            worst, field = r, k
+    return worst, field
+
+
+def process(item):
+    name, text, nvib = item
+    step, kind, _, ref_fn = FEATURES[FEATURE]
+    lim = LIMITS[FEATURE]
+    first, rest = text.split("\n", 1)
+    rtext = first + " AUX(PRECISION=9)\n" + rest
+    res = run(name, rtext)
+    ref = ref_fn(res, nvib)
+    if "error" in ref:
+        return name, {"error": ref["error"]}
+    worst = {}
+    for k in (1, 2, 3):
+        r = ref_fn(run(name, rotated(rtext, k)), nvib)
+        if "error" in r:
+            return name, {"error": "rotated copy: " + r["error"]}
+        s, f = spread(ref, r, lim)
+        worst["rotated"] = max(worst.get("rotated", 0.0), s)
+        if s >= 1.0:
+            return name, {
+                "error": f"rotated copy {k}: {f} spread {s:.2f} of half the limit"
+            }
+    for label, kw in (("repeat", {}), ("one thread", {"threads": 1})):
+        r = ref_fn(run(name, rtext, **kw), nvib)
+        if "error" in r:
+            return name, {"error": label + ": " + r["error"]}
+        s, f = spread(ref, r, lim)
+        worst[label] = s
+        if s >= 1.0:
+            return name, {"error": f"{label}: {f} spread {s:.2f} of half the limit"}
+    rec = {
+        "kind": kind,
+        "elements": [r[0] for r in cart_rows(text)[1]],
+        "keywords": first,
+        **ref,
+    }
+    d = os.path.join(OUT, f"step{step}", name)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name + ".mop"), "w").write(text)
+    open(os.path.join(d, name + ".aux"), "w").write(res["aux"])
+    json.dump(rec, open(os.path.join(d, name + ".json"), "w"))
+    return name, {"kept": worst}
+
+
+def main():
+    step, _, cases_fn, _ = FEATURES[FEATURE]
+    seeds = SEEDS or [
+        f"step{step}/" + os.path.basename(p)
+        for p in sorted(glob.glob(f"{SRC}/step{step}/hidden/*"))
+    ]
+    items = [c for s in seeds for c in cases_fn(s)]
+    print(len(items), "candidates", flush=True)
+    log = {}
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("JOBS", "6"))) as ex:
+        for name, r in ex.map(process, items):
+            log[name] = r
+            print(name, json.dumps(r), flush=True)
+    os.makedirs(OUT, exist_ok=True)
+    json.dump(
+        {k: v for k, v in log.items() if "error" in v},
+        open(f"{OUT}/rejected_{FEATURE}.json", "w"),
+        indent=1,
+    )
+    print("kept", sum("kept" in v for v in log.values()), "of", len(log))
+
+
+if __name__ == "__main__":
+    main()

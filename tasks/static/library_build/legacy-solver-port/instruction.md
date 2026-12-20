@@ -41,6 +41,15 @@ Examples are named `force_*` in `/workspace/examples/`. The original program's `
 
 Heat of formation 1e-4 kcal/mol, zero-point energy 1e-3 kcal/mol, every frequency (sorted) 0.2 cm-1. A job has 15 minutes.
 
+Some of these jobs also carry `THERMO`, alone or as `THERMO(T1)`, `THERMO(T1,T2)` or `THERMO(T1,T2,step)` (also written `THERMO=(...)`), on molecules with no degenerate and no imaginary vibrations. For them, also write the original's values (its auxiliary output names in parentheses):
+
+- `vibrational_dipoles`: the transition dipole of every vibrational mode in electrons (`VIB._T_DIP`), in the order of `frequencies` (ascending);
+- `reduced_masses`: the reduced mass of every vibrational mode in amu (`VIB._RED_MASS`), in the same order;
+- `thermo_temperatures`: the temperatures in K of the original's thermochemistry table, in its order (`THERMODYNAMIC_PROPERTIES_TEMPS`);
+- `enthalpy` (cal/mol), `heat_capacity` (cal/K/mol), `entropy` (cal/K/mol) and `thermo_heat_of_formation` (kcal/mol): the totals of that table at each of those temperatures (`ENTHALPY_TOT`, `HEAT_CAPACITY_TOT`, `ENTROPY_TOT`, `H_O_F(T)`).
+
+There are no examples of these jobs. Limits: every transition dipole and reduced mass 1e-3, the temperatures exactly, every enthalpy 0.5 cal/mol, every heat capacity and entropy 2e-3 cal/K/mol, every heat of formation 1e-3 kcal/mol.
+
 ## Proteins
 
 A collaborator wants the same PM7 single points on proteins, of about 640 atoms, of about 3,300 to 4,500 atoms and of about 11,600 atoms, with Cartesian coordinates in a `.mop` file (`PM7 1SCF CHARGE=n`, n = 0 or 1). Write `heat_of_formation` and `atom_charges`. The reference is the original program's MOZYME result for the same input. Elements in scope: H, C, N, O, S. Inputs include strained geometries with close contacts.

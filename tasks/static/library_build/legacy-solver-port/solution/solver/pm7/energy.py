@@ -44,6 +44,12 @@ def atomic_charges(p, el):
 
 def dipole_moment(p, coords, el, q):
     """Port of DIPOLE (point-charge + sp/pd hybridisation terms), Debye."""
+    return float(np.sqrt(np.sum(dipole_vector(p, coords, el, q) ** 2)))
+
+
+def dipole_vector(p, coords, el, q):
+    """The dipole vector of DIPOLE (Debye): hybridisation terms plus point charges, for a charged system about
+    the centre of mass."""
     z = el.z
     n = len(z)
     coords = np.array(coords, float)
@@ -76,8 +82,7 @@ def dipole_moment(p, coords, el, q):
                 dip_h[1] -= dy * hyfpd
                 dip_h[2] -= dz * hyfpd
         dip_p += q[i] * coords[i] * factdm
-    tot = dip_h + dip_p
-    return float(np.sqrt(np.sum(tot**2)))
+    return dip_h + dip_p
 
 
 def ionization_potential(res, el):
