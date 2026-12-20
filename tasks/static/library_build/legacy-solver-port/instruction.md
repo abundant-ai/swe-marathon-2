@@ -29,6 +29,13 @@ Scope: PM7; elements H, C, N, O, F, P, S, Cl, Br; neutral molecules and ions (`C
 
 Single points: heat of formation 1e-4 kcal/mol, gradients 1e-3 kcal/mol/Angstrom, atom charges 1e-5, ionization potential 1e-4 eV, dipole 1e-4 Debye. Optimizations: heat of formation 5e-3 kcal/mol, all interatomic distances of `optimized_geometry` 3e-3 Angstrom, atom charges 1e-3, ionization potential 1e-3 eV, dipole 1e-3 Debye. A job has 15 minutes.
 
+Some single points ask for the original's finite-field polarizabilities with `STATIC` (`1SCF STATIC`, without `GRAD`, on any molecule of this section, UHF ions included). For these jobs write `heat_of_formation` (that of the molecule as given, without a field) and:
+
+- `polarizability_energy` (flat list of 3, atomic units): the eigenvalues, in ascending order, of the polarizability tensor that the original derives from heats of formation in applied electric fields (its "Polarizability Tensor from Heat of Formation")
+- `polarizability_dipole` (flat list of 3, atomic units): the eigenvalues, in ascending order, of the tensor it derives from dipole moments in those fields (its "Polarizability Tensor from Dipole Moment")
+
+Both tensors are the ones the original prints, including its empirical correction of their diagonal elements. There are no examples of these jobs. Heat of formation 1e-3 kcal/mol, every eigenvalue of `polarizability_energy` 0.02 and of `polarizability_dipole` 0.05 atomic units. A job has 15 minutes.
+
 ## Vibrational analysis
 
 An input with the keywords `PRECISE FORCE` runs PM7 vibrational analysis on an optimized molecule (every input in scope carries `PRECISE` with `FORCE`; molecules of the elements and charge and spin states of the first section, up to about 15 atoms, of any symmetry). Write these fields (the other fields of the first section are not compared for these jobs):

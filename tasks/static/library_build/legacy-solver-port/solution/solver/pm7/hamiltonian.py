@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .constants import A0, EV
 from .overlap import h1elec
 from .params import ELEMENTS
 from .twocenter import pair_integrals
@@ -75,20 +76,39 @@ class Hamiltonian:
         return jmat - self.exchange(pspin)
 
 
-def build_hamiltonian(z, coords, offsets):
-    """Port of HCORE for an isolated molecule."""
+def build_hamiltonian(z, coords, offsets, efield=None):
+    """Port of HCORE for an isolated molecule; efield (atomic units) is the uniform electric field that STATIC
+    applies (diagonal terms -E.r, s-p terms -a0 dd E, and the nuclear term in ENUCLR)."""
     n = int(offsets[-1])
     nat = len(z)
     h = np.zeros((n, n))
     enuclr = 0.0
+    fldon = efield is not None and any(e != 0.0 for e in efield)
+    if fldon:
+        fldcon = EV / A0
     tm, tn, tl, ts, tw = [], [], [], [], []
     oa, ob, oc, od, ow = [], [], [], [], []
     for i in range(nat):
         ei = ELEMENTS[z[i]]
         ia = offsets[i]
         na = ei.natorb
-        for k, u in enumerate(_uspd(ei)):
-            h[ia + k, ia + k] = u
+        if not fldon:
+            for k, u in enumerate(_uspd(ei)):
+                h[ia + k, ia + k] = u
+        else:
+            fnuc = (
+                -(
+                    efield[0] * coords[i][0]
+                    + efield[1] * coords[i][1]
+                    + efield[2] * coords[i][2]
+                )
+                * fldcon
+            )
+            for k, u in enumerate(_uspd(ei)):
+                if 1 <= k <= 3:
+                    h[ia + k, ia] = h[ia, ia + k] = -A0 * ei.dd * efield[k - 1] * fldcon
+                h[ia + k, ia + k] = u + fnuc
+            enuclr = enuclr - fnuc * ei.tore
         g1 = ei.onecenter
         a, b, c, d = np.meshgrid(
             np.arange(na), np.arange(na), np.arange(na), np.arange(na), indexing="ij"

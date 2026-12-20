@@ -57,6 +57,11 @@ LIMITS = {
         "entropy": 2e-3,
         "thermo_heat_of_formation": 1e-3,
     },
+    "static": {
+        "heat_of_formation": 1e-3,
+        "polarizability_energy": 0.02,
+        "polarizability_dipole": 0.05,
+    },
 }
 
 THERMO_VARIANTS = [
@@ -138,7 +143,7 @@ def cart_rows(text):
         rows.append(
             (
                 p[0],
-                np.array([float(p[1]), float(p[3]), float(p[5])]),
+                np.array([float(p[i].upper().replace("D", "E")) for i in (1, 3, 5)]),
                 (p[2], p[4], p[6]),
             )
         )
@@ -291,6 +296,104 @@ def process_kw(item):
     return name, {"kept": round(worst, 3)}
 
 
+# ---------------------------------------------------------------- STATIC (area 1)
+# 1SCF STATIC on the input geometry of every area-1 Cartesian seed (its run keywords, charge and spin kept; GRAD and
+# the optimization keywords dropped); the reference is the heat and the ascending eigenvalues of the two printed
+# polarizability tensors (static_polarizability.F90, after pol_vol), which the original writes only to its main output
+# (six decimals).
+STATIC_DROP = r"\b(1SCF|GRAD|PRECISE|EF|GNORM=\S+|T=\S+|AUX(\([^)]*\))?)\s*"
+_static_seen = set()
+
+
+def static_cases(spec):
+    st, case = spec.split("/")
+    sd = os.path.join(SRC, st, "hidden", case)
+    seed = json.load(open(os.path.join(sd, case + ".json")))
+    text = open(os.path.join(sd, case + ".mop")).read()
+    first, rest = text.split("\n", 1)
+    if seed["kind"] not in ("sp", "opt") or "XYZ" not in first.split():
+        return []
+    kw = " ".join(re.sub(STATIC_DROP, "", first).split())
+    m, more = kw.split(" ", 1)
+    kw = m + " 1SCF STATIC " + more
+    head, rows = cart_rows(kw + "\n" + rest)
+    key = (kw, tuple((r[0], tuple(np.round(r[1], 6))) for r in rows))
+    if key in _static_seen:
+        return []
+    _static_seen.add(key)
+    return [(case + "_static", write_cart(head, rows), (st, seed))]
+
+
+def static_tensors(out):
+    r = {}
+    for k, tag in (
+        ("polarizability_energy", "Polarizability Tensor from Heat of Formation:"),
+        ("polarizability_dipole", "Polarizability Tensor from Dipole Moment:"),
+    ):
+        i = out.find(tag)
+        if i < 0:
+            return None
+        rows = [
+            ln
+            for ln in out[i:].split("\n")[1:12]
+            if re.match(r"\s+[123]\s+-?\d+\.\d+", ln)
+        ][:3]
+        a = np.zeros((3, 3))
+        for x, ln in enumerate(rows):
+            for y, v in enumerate(ln.split()[1:]):
+                a[x, y] = a[y, x] = float(v)
+        r[k] = [float(v) for v in np.linalg.eigvalsh(a)]
+    return r
+
+
+def static_ref(res):
+    aux, out = res.get("aux", ""), res.get("out", "")
+    if "HEAT_OF_FORMATION" not in aux or "JOB ENDED NORMALLY" not in out:
+        return {"error": "no result"}
+    bad = [w for w in BAD if w in out]
+    if bad:
+        return {"error": "output flags: " + ",".join(bad)}
+    tens = static_tensors(out)
+    if tens is None:
+        return {"error": "no polarizability"}
+    return {"heat_of_formation": scal(aux, "HEAT_OF_FORMATION:KCAL/MOL"), **tens}
+
+
+def process_static(item):
+    name, text, (st, seed) = item
+    lim = LIMITS["static"]
+    first, rest = text.split("\n", 1)
+    rtext = first + " AUX(PRECISION=9)\n" + rest
+    res = run(name, rtext)
+    ref = static_ref(res)
+    if "error" in ref:
+        return name, ref
+    worst = 0.0
+    checks = [("repeat", rtext, {}, 1.0), ("one thread", rtext, {"threads": 1}, 1.0)]
+    checks += [("rotated %d" % k, rotated(rtext, k), {}, 0.5) for k in (1, 2, 3)]
+    for label, tx, kw, f in checks:
+        r = static_ref(run(name, tx, **kw))
+        if "error" in r:
+            return name, {"error": label + ": " + r["error"]}
+        s, fld = spread(ref, r, lim)
+        s *= f
+        if s > 1.0:
+            return name, {"error": f"{label}: {fld} spread {s:.2f} of half the limit"}
+        worst = max(worst, s)
+    rec = {
+        "kind": "static",
+        "elements": [r[0] for r in cart_rows(text)[1]],
+        "keywords": first,
+        **ref,
+    }
+    d = os.path.join(OUT, st, name)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name + ".mop"), "w").write(text)
+    open(os.path.join(d, name + ".out"), "w").write(res["out"])
+    json.dump(rec, open(os.path.join(d, name + ".json"), "w"))
+    return name, {"kept": round(worst, 3)}
+
+
 def _ci_seed(seed, kw):
     return seed["kind"] in ("ci", "ciopt") and " C.I." in kw and " CIS" not in kw
 
@@ -303,6 +406,7 @@ FEATURES = {
         kw_cases(None, _ci_seed, ["CIS", "CISD", "CISDT"], lambda v: v.lower()),
         process_kw,
     ),
+    "static": ([1], static_cases, process_static),
 }
 
 
@@ -375,7 +479,7 @@ def main():
         for p in sorted(glob.glob(f"{SRC}/step{step}/hidden/*"))
     ]
     items = [c for s in seeds for c in cases_fn(s)]
-    if FEATURES[FEATURE][2] is not None:
+    if FEATURES[FEATURE][2] is process_kw:
         _mm()  # import make_methods once, before the worker threads
     print(len(items), "candidates", flush=True)
     log = {}

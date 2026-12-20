@@ -107,9 +107,10 @@ def evaluate(
     scfcrt=None,
     limscf=False,
     force=False,
+    efield=None,
 ):
     coords = np.asarray(coords, float)
-    ham = build_hamiltonian(job_z, coords, el.offsets)
+    ham = build_hamiltonian(job_z, coords, el.offsets, efield)
     corr = corrections.correction_energy(job_z, coords)
     atheat = base_atheat(job_z) + corr["total"]
     if state is None:

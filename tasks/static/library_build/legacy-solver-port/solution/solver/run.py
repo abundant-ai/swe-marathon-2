@@ -183,8 +183,15 @@ def main(argv: list[str]) -> int:
             res = run_job(job)
     else:
         res = run_job(job)
+    static = " STATIC " in " " + job.keywords.upper() + " "
+    if static:
+        from pm7.static import static_polarizability
+
+        res.update(static_polarizability(job))
     out = {
-        "kind": "force"
+        "kind": "static"
+        if static
+        else "force"
         if job.force
         else (
             ("cosmoopt" if not job.one_scf else ("cosmograd" if job.grad else "cosmo"))

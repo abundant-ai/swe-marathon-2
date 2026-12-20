@@ -65,6 +65,14 @@ THERMO = {
     "entropy": 2e-3,
     "thermo_heat_of_formation": 1e-3,
 }
+# STATIC (finite-field polarizabilities): the ascending eigenvalues (a.u.) of the energy-expansion and the
+# dipole-expansion tensors; the original's own values move by up to about 0.01 and 0.025 a.u. between runs of the
+# same input and between rotated copies, the two tensors differ from each other by 0.01 to 0.1 a.u.
+STATIC = {
+    "heat_of_formation": 1e-3,
+    "polarizability_energy": 0.02,
+    "polarizability_dipole": 0.05,
+}
 COSMO = {
     "heat_of_formation": 0.05,
     "atom_charges": 2e-3,
@@ -173,6 +181,7 @@ TIMEOUT = {
     "ts": 900,
     "pbcopt": 900,
     "ciopt": 900,
+    "static": 900,
     "dsp": 900,
     "dopt": 900,
     "ci": 900,
@@ -323,6 +332,8 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
         return PBCOPT
     if k == "ciopt":
         return CIOPT
+    if k == "static":
+        return STATIC
     if k == "path":
         return {"path_points": 0.0}
     if k == "recovery":
@@ -564,6 +575,8 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         "state_energies",
         "state_multiplicities",
         *THERMO,
+        "polarizability_energy",
+        "polarizability_dipole",
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -703,6 +716,10 @@ def validate_reference(path: Path) -> None:
             )
         ):
             raise ValueError(f"Incomplete thermochemistry table in {path}")
+    if kind == "static" and any(
+        len(ref[k]) != 3 for k in ("polarizability_energy", "polarizability_dipole")
+    ):
+        raise ValueError(f"Expected three polarizability eigenvalues in {path}")
     if kind not in {"path", "recovery", "ts", "cosmoopt", "pbcopt", "ciopt"}:
         return
     lines = path.with_suffix(".mop").read_text().upper().splitlines()

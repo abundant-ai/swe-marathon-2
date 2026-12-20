@@ -19,7 +19,7 @@ BASE_COUNTS = (
     (87, 1),
 )
 AREA_KINDS = {
-    1: {"sp", "opt"},
+    1: {"sp", "opt", "static"},
     2: {"force"},
     3: {"scale"},
     4: {"fmt"},
