@@ -1,0 +1,10 @@
+# The controller's behaviour model, its parameter set, the recorded sessions and the private
+# sessions with their reference responses are kept outside this repository and staged into the
+# task folder by scripts/package.py when the task is packaged.
+tests/private/
+environment/rig/machine.py
+environment/rig/theta.json
+environment/logs/
+solution/emu/machine.py
+solution/emu/theta.json
+experiment/

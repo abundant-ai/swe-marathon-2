@@ -1,0 +1,65 @@
+schema_version = "1.4"
+artifacts = ["/app/emu", "/var/lib/rig-report"]
+
+[task]
+name = "abundant/swe-m2_ai-research_legacy-controller-model-learning"
+description = "Learn the exact host-protocol behaviour of a discontinued lab sample handler from a quick card, 40 recorded sessions and a metered service rig, and deliver a drop-in emulator of its controller."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+keywords = ["model-learning", "system-identification", "black-box", "extended-state-machine", "lab-automation", "experiment-design"]
+
+[metadata]
+category = "library_build"
+domain = "software-engineering"
+field = "laboratory automation"
+subfield = "exact rebuild of a device controller's host protocol from a metered black box"
+difficulty = "hard"
+tags = ["model-learning", "system-identification", "black-box", "extended-state-machine", "lab-automation", "experiment-design"]
+reward_type = "continuous"
+expert_time_estimate_hours = 40
+difficulty_explanation = "The controller is an extended state machine of five coupled sub-controllers (transport with per-station-class retry counters, four incubator bays with a per-setpoint warm-up table and per-bay door limits, an interlock bus with per-command check orders, a fault record with a latched fault, pending faults and per-code clearing, pre-emption and blocking rules, and maintenance counters with service thresholds), 118 engineering decisions in all. The quick card gives syntax only; timings, counter sizes, fault priorities, clearing rules and rounding must be found on one working unit whose time is metered in homing cycles and rig-seconds, where only a paid homing cycle resets the unit and timer boundaries of several minutes can only be reached by paying for the elapsed seconds. The recorded sessions cover only the everyday workflows, and every graded checkpoint turns on at least two decisions they do not show. So the work is experiment design (which few expensive walks expose which rules) followed by an exact generalisation."
+solution_explanation = "The reference program is the controller's own behaviour model: a pure, integer, deterministic step function of the controller state and one input line, with the unit's parameter set, run once per session as /app/emu/run."
+verification_explanation = "3,000 private sessions (450 normal operation, 750 faults and recovery, 750 timers and interlocks, 450 long sessions of 300-600 lines, 600 argument limits and line syntax) are fed to /app/emu/run in lockstep, one fresh process per session, and every response block is compared byte for byte with the reference controller's. A checkpoint is a step whose reference answer is decisive (anything but a bare OK), that some single change to the controller's decisions answers differently, and whose last four steps are answered differently by changes of at least two different decisions that each leave all 40 recorded sessions unchanged; it earns credit only when its own block and the three blocks before it all match. A step matches only when its block is exact and nothing more was written after its final frame before the next line. A session scores 0.6 times its earned checkpoints over its fixed checkpoint count times its matched steps over its step count, plus 0.4 when every step matches and the program then ends cleanly (nothing more on its output, an exit within 2 s of its input closing, no process left behind); so every response block counts and only an exact session scores 1. The reward is the weighted mean of family means with weights 8, 32, 28, 22 and 10 over fixed session counts. A missing or broken record of the working machine's isolation, a folder that arrives different from that record, a lane that cannot run sessions, or sessions left unrun when the grading time is used up end the check with no reward."
+open_internet_justification = "No phase of the task has network access: the set-up, the work, the runs of the program and its checking have none. Only the two image builds fetch their pinned inputs: the Python and Rust base images and the C compiler package."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/rig/rig-start"
+user = "root"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/rig/rig-start"
+user = "root"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/rig/rig-collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0
