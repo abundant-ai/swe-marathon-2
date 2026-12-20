@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import zlib
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,12 @@ LIMITS = {
         "heat_of_formation": 1e-3,
         "irc_potentials": 1e-3,
         "irc_movements": 1e-4,
+    },
+    "drc": {
+        "heat_of_formation": 1e-3,
+        "drc_potentials": 1e-3,
+        "drc_kinetic": 1e-3,
+        "drc_movements": 1e-4,
     },
     "static": {
         "heat_of_formation": 1e-3,
@@ -531,18 +538,20 @@ def irc_ref(res):
 
 def process_irc(item):
     name, text, (st, seed) = item
-    lim = LIMITS["irc"]
+    kind = FEATURE
+    irc_ref_ = drc_ref if kind == "drc" else irc_ref
+    lim = LIMITS[kind]
     first, rest = text.split("\n", 1)
     rtext = first + " AUX(PRECISION=9)\n" + rest
     res = run(name, rtext, timeout=1800)
-    ref = irc_ref(res)
+    ref = irc_ref_(res)
     if "error" in ref:
         return name, ref
     worst = 0.0
     checks = [("repeat", rtext, {}, 1.0), ("one thread", rtext, {"threads": 1}, 1.0)]
     checks += [("rotated %d" % k, rotated(rtext, k), {}, 0.5) for k in (1, 2, 3)]
     for label, tx, kw, f in checks:
-        r = irc_ref(run(name, tx, timeout=1800, **kw))
+        r = irc_ref_(run(name, tx, timeout=1800, **kw))
         if "error" in r:
             return name, {"error": label + ": " + r["error"]}
         s, fld = spread(ref, r, lim)
@@ -550,13 +559,79 @@ def process_irc(item):
         if s > 1.0:
             return name, {"error": f"{label}: {fld} spread {s:.2f} of half the limit"}
         worst = max(worst, s)
-    rec = {"kind": "irc", "elements": list(seed["elements"]), "keywords": first, **ref}
+    rec = {"kind": kind, "elements": list(seed["elements"]), "keywords": first, **ref}
     d = os.path.join(OUT, st, name)
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, name + ".mop"), "w").write(text)
     open(os.path.join(d, name + ".aux"), "w").write(res["aux"])
     json.dump(rec, open(os.path.join(d, name + ".json"), "w"))
     return name, {"kept": round(worst, 3)}
+
+
+# ---------------------------------------------------------------- DRC (area 12)
+# PRECISE DRC (classical trajectory from rest, total energy conserved; or DRC=t, a kinetic-energy half-life of t fs)
+# from the last relaxed point of every area-12 scan, as it is and with every atom moved 0.05 Angstrom in a seeded random
+# direction (Cartesian, all coordinates flagged 1), with the scan's method, charge and spin; the reference is the heat at
+# the start and, for the first DRC_POINTS points of the trajectory (one per 0.1 fs), POTENTIAL:KCAL/MOL,
+# KINETIC_ENERGY:KCAL/MOL and MOVEMENT:ANGSTROMS of the AUX file. Without PRECISE, rotated copies of the same input
+# drift apart by more than the limits within 10 fs.
+DRC_POINTS = 80
+DRC_VARIANTS = ["PRECISE DRC", "PRECISE DRC=1", "PRECISE DRC", "PRECISE DRC=5"]
+_drc_k = {"k": 0}
+
+
+def drc_cases(spec):
+    st, case = spec.split("/")
+    sd = os.path.join(SRC, st, "hidden", case)
+    seed = json.load(open(os.path.join(sd, case + ".json")))
+    if seed["kind"] != "path":
+        return []
+    words = seed["keywords"].split()
+    keep = [
+        w
+        for w in words[1:]
+        if w.startswith("CHARGE=") or w in ("UHF", "DOUBLET", "TRIPLET")
+    ]
+    x0 = np.array(seed["path_points"][-1]["optimized_geometry"]).reshape(-1, 3)
+    d = np.random.default_rng(zlib.crc32(case.encode())).normal(size=x0.shape)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    out = []
+    for label, x in (("end", x0), ("kick", x0 + 0.05 * d)):
+        v = DRC_VARIANTS[_drc_k["k"] % len(DRC_VARIANTS)]
+        _drc_k["k"] += 1
+        kw = " ".join([words[0], *keep, v, "NOINTER XYZ"])
+        head = [kw, case + " " + label + " " + v.lower(), ""]
+        rows = [(e, xx, ("1", "1", "1")) for e, xx in zip(seed["elements"], x)]
+        tag = v.lower().replace("precise ", "p").replace("=", "")
+        out.append((f"{case}_{label}_{tag}", write_cart(head, rows), (st, seed)))
+    return out
+
+
+def drc_ref(res):
+    aux = res.get("aux", "")
+    out = res.get("out", "")
+    if "POTENTIAL:KCAL/MOL" not in aux:
+        return {"error": "no result"}
+    bad = [w for w in BAD if w in out.replace("TOTAL     ERROR", "")]
+    if bad:
+        return {"error": "output flags: " + ",".join(bad)}
+    f = {}
+    for k, key in (
+        ("drc_potentials", "POTENTIAL:KCAL/MOL"),
+        ("drc_kinetic", "KINETIC_ENERGY:KCAL/MOL"),
+        ("drc_movements", "MOVEMENT:ANGSTROMS"),
+    ):
+        f[k] = [
+            float(v.replace("D", "E")) for v in re.findall(key + r"=(" + NUM + ")", aux)
+        ]
+    n = len(f["drc_potentials"])
+    if n < DRC_POINTS or any(len(v) != n for v in f.values()):
+        return {"error": "trajectory of %d points" % n}
+    return {
+        # the original writes no separate heat for DRC: the potential at time zero is the heat at the start
+        "heat_of_formation": f["drc_potentials"][0],
+        **{k: v[:DRC_POINTS] for k, v in f.items()},
+    }
 
 
 def _ci_seed(seed, kw):
@@ -573,6 +648,7 @@ FEATURES = {
     ),
     "static": ([1], static_cases, process_static),
     "irc": ([13], irc_cases, process_irc),
+    "drc": ([12], drc_cases, process_irc),
     "bonds": (
         [4],
         kw_cases(None, lambda seed, kw: True, ["BONDS MULLIK"], lambda v: "bonds"),

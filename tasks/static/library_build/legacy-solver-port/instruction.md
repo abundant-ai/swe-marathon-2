@@ -157,6 +157,14 @@ Return `path_points`, an ordered array of all n points, including the starting p
 
 Use the heat and coordinates in each frame of the original's `.xyz` profile. See `scan_*` for examples. The entire path has 15 minutes.
 
+Other jobs of this section follow the original's dynamic reaction coordinate instead: the classical trajectory of the atoms released from rest at the input geometry, a distorted structure of one of these molecules in Cartesian coordinates. Inputs use `PRECISE DRC` (total energy conserved) or `PRECISE DRC=t` (kinetic energy damped with a half-life of t femtoseconds), with `NOINTER XYZ`, the method and the same charge and spin options as above, and no other keyword that changes the trajectory. For them write `heat_of_formation` (that of the input geometry) and, for the first 80 points that the original reports for the trajectory, in its order, starting at time zero (one point every 0.1 femtosecond):
+
+- `drc_potentials` (flat list of 80 numbers, kcal/mol): the potential energy (its AUX `POTENTIAL:KCAL/MOL`)
+- `drc_kinetic` (flat list of 80 numbers, kcal/mol): the kinetic energy (its AUX `KINETIC_ENERGY:KCAL/MOL`)
+- `drc_movements` (flat list of 80 numbers, Angstrom): the distance moved from the input geometry (its AUX `MOVEMENT:ANGSTROMS`)
+
+Heat of formation, every potential and every kinetic energy 1e-3 kcal/mol, every movement 1e-4 Angstrom. There are no examples of these jobs. A job has 15 minutes.
+
 ## Transition states
 
 We use `PM7 TS PRECISE GNORM=0.01` with all four atoms free in Cartesian coordinates. The starting geometry is near a planar inversion saddle of nitrogen or phosphorus with H, F, Cl or Br substituents, or a torsional saddle about O–O, S–S or S–O with H, F or Cl at the ends. These neutral closed-shell jobs reach a gradient norm of at most 0.01 and have one imaginary vibration.

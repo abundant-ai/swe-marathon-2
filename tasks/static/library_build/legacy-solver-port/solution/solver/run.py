@@ -105,6 +105,13 @@ def main(argv: list[str]) -> int:
                 indent=1,
             )
         return 0
+    if re.search(r"(^| )DRC( |=|$)", job.keywords.upper()):
+        # dynamic reaction coordinate from rest (pm7/irc.py)
+        from pm7.irc import drc_job
+
+        with open(argv[2], "w") as f:
+            json.dump({"kind": "drc", **drc_job(job, 80)}, f, indent=1)
+        return 0
     if re.search(r"(^| )IRC=", job.keywords.upper()):
         # intrinsic reaction coordinate from a saddle point (pm7/irc.py)
         from pm7.irc import irc_job

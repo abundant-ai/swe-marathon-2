@@ -30,7 +30,7 @@ AREA_KINDS = {
     9: {"popt"},
     10: {"pbc"},
     11: {"recovery"},
-    12: {"path"},
+    12: {"path", "drc"},
     13: {"ts", "irc"},
     14: {"cosmoopt"},
     15: {"pbcopt"},

@@ -81,6 +81,15 @@ BONDS = {"bond_orders": 1e-4, "mulliken_charges": 1e-4}
 # threads and rotated copies
 IRC = {"heat_of_formation": 1e-3, "irc_potentials": 1e-3, "irc_movements": 1e-4}
 IRC_POINTS = 100
+# DRC (from rest): the first 80 points of the trajectory (one per 0.1 fs), potential and kinetic energy (kcal/mol) and
+# distance moved from the start (Angstrom); with PRECISE the original reproduces them to about 0.01 of these limits
+DRC = {
+    "heat_of_formation": 1e-3,
+    "drc_potentials": 1e-3,
+    "drc_kinetic": 1e-3,
+    "drc_movements": 1e-4,
+}
+DRC_POINTS = 80
 COSMO = {
     "heat_of_formation": 0.05,
     "atom_charges": 2e-3,
@@ -191,6 +200,7 @@ TIMEOUT = {
     "ciopt": 900,
     "static": 900,
     "irc": 900,
+    "drc": 900,
     "dsp": 900,
     "dopt": 900,
     "ci": 900,
@@ -345,6 +355,8 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
         return STATIC
     if k == "irc":
         return IRC
+    if k == "drc":
+        return DRC
     if k == "path":
         return {"path_points": 0.0}
     if k == "recovery":
@@ -593,6 +605,9 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         *BONDS,
         "irc_potentials",
         "irc_movements",
+        "drc_potentials",
+        "drc_kinetic",
+        "drc_movements",
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -743,6 +758,11 @@ def validate_reference(path: Path) -> None:
         len(ref[k]) != IRC_POINTS for k in ("irc_potentials", "irc_movements")
     ):
         raise ValueError(f"Expected {IRC_POINTS} IRC points in {path}")
+    if kind == "drc" and any(
+        len(ref[k]) != DRC_POINTS
+        for k in ("drc_potentials", "drc_kinetic", "drc_movements")
+    ):
+        raise ValueError(f"Expected {DRC_POINTS} DRC points in {path}")
     if kind not in {"path", "recovery", "ts", "cosmoopt", "pbcopt", "ciopt"}:
         return
     lines = path.with_suffix(".mop").read_text().upper().splitlines()
