@@ -1,0 +1,16 @@
+[package]
+name = "sluice-sim"
+version = "1.4.0"
+edition = "2021"
+description = "The rules of Sluice: level format and single moves"
+publish = false
+
+[lib]
+name = "sluice_sim"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+debug = false

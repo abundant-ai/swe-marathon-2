@@ -1,0 +1,13 @@
+[package]
+name = "audit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sluice-sim = { path = "../sim" }
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"
