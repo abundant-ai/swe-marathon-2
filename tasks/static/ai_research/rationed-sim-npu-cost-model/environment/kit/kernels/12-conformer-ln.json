@@ -1,0 +1,223 @@
+{
+ "kernel": {
+  "family": "norm",
+  "rows": 24576,
+  "cols": 512,
+  "kind": "layernorm",
+  "residual": true,
+  "epilogue": [],
+  "name": "conformer-ln"
+ },
+ "measured": [
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "R": 0,
+      "G": 0,
+      "Y": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128
+   },
+   "cycles": 2478965
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "R": 0,
+      "G": 0,
+      "Y": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0
+   },
+   "cycles": 2508257
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 32
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "R": 1,
+      "G": 0,
+      "Y": 1
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128
+   },
+   "cycles": 2800851
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128
+    },
+    "loop_order": "r",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "R": 1,
+      "G": 1,
+      "Y": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0
+   },
+   "cycles": 2508257
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 32
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "R": 1,
+      "G": 0,
+      "Y": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128
+   },
+   "cycles": 2831561
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128
+    },
+    "loop_order": "r",
+    "buffering": 2,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "R": 0,
+      "G": 0,
+      "Y": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 2642159
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 16
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "R": 0,
+      "G": 0,
+      "Y": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 3662349
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 32
+    },
+    "loop_order": "r",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "R": 1,
+      "G": 1,
+      "Y": 1
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 2957993
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128
+    },
+    "loop_order": "r",
+    "buffering": 1,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 0,
+      "R": 1,
+      "G": 0,
+      "Y": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128
+   },
+   "cycles": 2437871
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 64
+    },
+    "loop_order": "r",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "X": 1,
+      "R": 2,
+      "G": 0,
+      "Y": 2
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 0
+   },
+   "cycles": 2546325
+  }
+ ]
+}
