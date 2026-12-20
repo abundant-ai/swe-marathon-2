@@ -1,0 +1,8 @@
+# Generated from the private seeds and staged before packaging; none of it is committed.
+environment/data/
+tests/private/
+solution/engine/
+experiment/
+__pycache__/
+*.pyc
+.ruff_cache/
