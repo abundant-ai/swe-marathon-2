@@ -1,0 +1,15 @@
+{
+ "step": 5,
+ "programs": [
+  "proj",
+  "invproj",
+  "geod",
+  "invgeod",
+  "cct",
+  "cs2cs",
+  "projinfo",
+  "projsync"
+ ],
+ "library": true,
+ "network": true
+}

@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# CUA stage: prepares the models, the displays and the launchers, then runs the central CUA
+# runtime (cua-verify, the repository's cua/ package) on the sessions in sessions/: one explorer
+# session per file, each after /cua/bin/reset, then one judge call per check. Exit 0:
+# /logs/verifier/ux/reward.json holds the CUA reward. Exit non-zero: grader failure (cua-verify
+# exits 2 on an API or infrastructure error; the trial errors). A submission that does not start
+# is a 0, not a grader failure: the judge fails its checks.
+#
+# A check the explorer did not show is tested again (up to twice). A check judged a defect is
+# tested once more in a fresh session and fails unless that test shows it working, so that one
+# slip of the explorer (a click that did not land) cannot fail a check on a correct program.
+#
+# Isolation: the explorer's desktop (:1, root) needs a cookie only root can read. Each program gets
+# its own nested X server shown as a window on that desktop: the submission :2, the reference :3.
+# The submission runs as uid 10001 with only :2's cookie, a clean environment and no network
+# sockets (nonet.py), so it cannot reach the desktop or the reference.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+W=1600 H=900 NW=796 NH=836  # desktop; each nested screen (room for the window frame)
+rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/x
+cp /data/openscad-tests/tree/gen/models/*.scad /cua/models/
+cp -r "$here/models/." /cua/models/   # the realistic models (never shown to the solver)
+cp -r /cua/models/. /cua/sub/; cp -r /cua/models/. /cua/ref/
+chown -R 10001:10001 /cua/sub /cua/home-sub
+chmod 700 /cua/ref /cua/home-ref /cua/x
+chmod 755 /cua /cua/bin /cua/sub /cua/home-sub
+chmod -R a+rX /cua/models
+install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
+
+# X cookies: root's file has all three displays; the submission's has :2 only.
+export XAUTHORITY=/cua/x/root.xauth
+for d in 1 2 3; do
+  xauth -q -f /cua/x/root.xauth add ":$d" . "$(mcookie)"
+  xauth -q -f /cua/x/root.xauth extract "/cua/x/server$d.xauth" ":$d"
+done
+xauth -q -f /cua/x/root.xauth extract /cua/home-sub/.Xauthority :2
+chown 10001:10001 /cua/home-sub/.Xauthority; chmod 600 /cua/home-sub/.Xauthority
+
+# The agent's desktop; Computer1 reuses a display that is already up.
+setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -fbdir /var/tmp -auth /cua/x/server1.xauth -nolisten tcp \
+  >/tmp/xvfb1.log 2>&1 </dev/null &
+for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
+DISPLAY=:1 xdpyinfo >/dev/null 2>&1 || { echo "[cua] desktop display did not start" >&2; exit 1; }
+
+# Nested screens, started with their launcher's first use (after the desktop's window manager).
+cat > /cua/bin/nested <<EOF
+#!/bin/sh
+# nested N TITLE X: start nested X server :N (titled TITLE, at x=X on the desktop) unless it runs
+n=\$1; title=\$2; x=\$3
+export XAUTHORITY=/cua/x/root.xauth
+if ! DISPLAY=:\$n xdpyinfo >/dev/null 2>&1; then
+  DISPLAY=:1 setsid nohup Xephyr :\$n -screen ${NW}x${NH} -title "\$title" -auth /cua/x/server\$n.xauth \\
+    -nolisten tcp -no-host-grab >/tmp/xephyr\$n.log 2>&1 </dev/null &
+  for _ in \$(seq 100); do DISPLAY=:\$n xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+  w=\$(DISPLAY=:1 xdotool search --name "^\$title\\\$" | head -1)
+  [ -n "\$w" ] && DISPLAY=:1 xdotool windowmove "\$w" "\$x" 0
+fi
+EOF
+cat > /cua/bin/run-submission <<EOF
+#!/bin/sh
+# The submission on screen :2, as the agent's user, with nothing of this environment and no network.
+/cua/bin/nested 2 SUBMISSION 0
+exec /opt/cmp/bin/python -I /cua/bin/nonet.py setpriv --reuid=10001 --regid=10001 --clear-groups \\
+  env -i PATH=/usr/bin:/bin DISPLAY=:2 XAUTHORITY=/cua/home-sub/.Xauthority HOME=/cua/home-sub \\
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 /app/rebuild/bin/openscad "\$@"
+EOF
+cat > /cua/bin/run-reference <<'EOF'
+#!/bin/sh
+# The reference on screen :3, with its own empty home.
+/cua/bin/nested 3 REFERENCE 800
+exec env -i PATH=/usr/bin:/bin DISPLAY=:3 XAUTHORITY=/cua/x/root.xauth HOME=/cua/home-ref \
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 /opt/gold/bin/openscad "$@"
+EOF
+cat > /cua/bin/reset <<'EOF'
+#!/bin/sh
+# Before each explorer session: no program of the previous session runs, and both programs start
+# from fresh copies of the models and empty settings.
+pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'; sleep 1
+for side in sub ref; do
+  find /cua/$side -mindepth 1 -delete; cp -r /cua/models/. /cua/$side/
+  find /cua/home-$side -mindepth 1 ! -name .Xauthority -delete
+done
+chown -R 10001:10001 /cua/sub /cua/home-sub
+exit 0
+EOF
+cat > /cua/bin/activate <<'EOF'
+#!/bin/sh
+# Gives each program's largest visible window the input focus. No window manager runs on the
+# nested screens, so nothing returns the focus to the main window after a dialog closes, and a
+# Qt program shows tooltips only in its active window.
+export XAUTHORITY=/cua/x/root.xauth
+for d in 2 3; do
+  best= area=0
+  for w in $(DISPLAY=:$d xdotool search --onlyvisible --class openscad 2>/dev/null); do
+    eval "$(DISPLAY=:$d xdotool getwindowgeometry --shell "$w" 2>/dev/null | grep -E '^(WIDTH|HEIGHT)=[0-9]+$')"
+    a=$(( ${WIDTH:-0} * ${HEIGHT:-0} ))
+    [ "$a" -gt "$area" ] && { area=$a; best=$w; }
+  done
+  [ -n "$best" ] && DISPLAY=:$d xdotool windowfocus "$best" 2>/dev/null
+done
+exit 0
+EOF
+# The one command whose output the judge reads (show.py: both sides and whether they match).
+install -m 755 "$here/show.py" /cua/bin/show
+chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset /cua/bin/activate
+mkdir -p /logs/verifier/ux
+[ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
+# The key goes to cua-verify only; it strips credentials from the commands its explorer runs.
+ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
+  --rubric "$here/sessions" --context-file "$here/context.md" \
+  --out-dir /logs/verifier/ux \
+  --target-kind desktop --display :1 --width "$W" --height "$H" \
+  --reset-cmd /cua/bin/reset \
+  --enable-bash \
+  --judge-bash-output '^/cua/bin/show( [A-Za-z0-9_.,:=/@%+-]+)*$' --judge-bash-output-chars 6000 \
+  --evidence-reruns 2 --defect-reruns 1 \
+  --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
+  --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --timeout-s 3600 --infra-retries 1 \
+  --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
+rc=$?
+pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'
+# Every turn leaves a PNG; past 600 MB the per-step frames go (all but each run's last five), so
+# the logs stay small enough to collect. The shots saved for the checks are kept.
+traces=/logs/verifier/ux/cua_traces
+if [ -d "$traces" ] && [ "$(du -sm "$traces" | cut -f1)" -gt 600 ]; then
+  find "$traces" -mindepth 2 -maxdepth 2 -type d | while read -r d; do
+    ls "$d"/step_*.png 2>/dev/null | sort -V | head -n -5 | xargs -r rm -f
+  done
+fi
+python3 - <<'PY' || true
+import json
+try:
+    d = json.load(open("/logs/verifier/ux/reward-details.json"))
+    for v in d.get("verdicts", []):
+        print(f"[cua] {v.get('criterion_id')}: {v.get('status')} ({v.get('failure_source')}"
+              f"{', excluded' if v.get('excluded') else ''}"
+              f"{', retests ' + str(v.get('defect_reruns')) if v.get('defect_reruns') else ''}"
+              f") {str(v.get('reason'))[:300]}")
+        if v.get("first_failure"):
+            print(f"[cua]   overturned first verdict: {str(v['first_failure'])[:300]}")
+    print(f"[cua] reward {d.get('reward')}")
+except Exception as e:
+    print(f"[cua] no details: {e}")
+PY
+pkill -f "Xephyr :[23]" ; pkill -f "Xvfb :1 " ; true
+exit $rc

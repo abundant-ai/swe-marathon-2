@@ -1,0 +1,90 @@
+{
+    "schema_version": 3,
+    "created_at": "2026-11-25T17:50:53.883496Z",
+    "harbor": {
+        "version": "0.25.0",
+        "git_commit_hash": "feea734de84bf2479b329dc6315a6d98d1596f4f",
+        "is_editable": false
+    },
+    "n_concurrent_trials": 4,
+    "retry": {
+        "max_retries": 0,
+        "exclude_exceptions": [
+            "UnsupportedModelParametersError",
+            "UnprocessableEntityError",
+            "OutputLengthExceededError",
+            "NotFoundError",
+            "NonZeroAgentExitCodeError",
+            "UnsupportedParamsError",
+            "OutputTokenExceededError",
+            "BadRequestError",
+            "VerifierTimeoutError",
+            "CancelledError",
+            "VerifierOutputParseError",
+            "PermissionDeniedError",
+            "MissingExtraError",
+            "ContextWindowExceededError",
+            "RewardFileNotFoundError",
+            "APIResponseValidationError",
+            "BudgetExceededError",
+            "DspyImportError",
+            "RegradeError",
+            "ContentPolicyViolationError",
+            "AgentSafetyRefusalError",
+            "AuthenticationError",
+            "AgentAuthenticationError",
+            "ApiProviderResourceNotFoundError",
+            "ContextLengthExceededError",
+            "ModelNotFoundError",
+            "VercelScopeError",
+            "RewardFileEmptyError",
+            "ServiceOperationsUnsupportedError",
+            "AgentTimeoutError"
+        ],
+        "wait_multiplier": 1.0,
+        "min_wait_sec": 1.0,
+        "max_wait_sec": 60.0
+    },
+    "trials": [
+        {
+            "schema_version": 2,
+            "task": {
+                "name": "check-kicad-rebuild",
+                "type": "local",
+                "digest": "sha256:ee107e6ce7b366aaa332cf1cf38a674628a073581a8d3aca2c0d613a1df7a8b1",
+                "path": "/var/folders/tn/zprnd85s5rvcltv46s_xylwc0000gn/T/harbor-check-o7o4v0fb/check-kicad-rebuild"
+            },
+            "install_only": false,
+            "timeout_multiplier": 1.0,
+            "agent": {
+                "name": "claude-code",
+                "model_name": "claude-sonnet-4-6",
+                "skip_model_parsing": false,
+                "skills": [],
+                "resume_trajectory": false,
+                "extra_allowed_hosts": [],
+                "kwargs": {},
+                "mcp_servers": []
+            },
+            "bridge_inputs": {},
+            "skills": [],
+            "environment": {
+                "type": "docker",
+                "force_build": false,
+                "delete": true,
+                "stream": false,
+                "cpu_enforcement_policy": "auto",
+                "memory_enforcement_policy": "auto",
+                "extra_docker_compose": [],
+                "kwargs": {},
+                "extra_allowed_hosts": []
+            },
+            "verifier": {
+                "disable": false,
+                "environment_mode": "shared"
+            },
+            "artifacts": [],
+            "override_error_policy": {}
+        }
+    ]
+}

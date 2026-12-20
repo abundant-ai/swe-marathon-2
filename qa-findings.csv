@@ -1,0 +1,1 @@
+task_id,task_name,task_status,current_version,current_verdict_status,current_verdict,task_version_id,task_version,audit_status,trial_id,analysis_status,classification,subtype,id,source,tier,problem_type,dimension,title,detail,recommendation,file,line_start,line_end,links_to,exploited,exploit_evidence,causal,group,assignee,resolution

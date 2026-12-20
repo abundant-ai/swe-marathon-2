@@ -1,0 +1,66 @@
+{
+  "task": "openscad-rebuild/gui",
+  "description": "Comparative GUI rubric for the OpenSCAD rebuild. The CUA opens the SUBMISSION (/app/rebuild/bin/openscad) and the REFERENCE (/opt/gold/bin/openscad, run by the verifier only) on the same display, performs the same actions in both, and judges whether the submission behaves like the reference. Every PASS needs a screenshot of the submission taken after the action, and for comparisons a screenshot of the reference in the same state. Exact pixels do not matter (fonts, anti-aliasing, window decorations may differ); layout, content, behaviour and outputs do.",
+  "criteria": [
+    {
+      "id": "main_window",
+      "label": "Main window opens a model with editor, 3D view and console",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL, launching each program on `solid.scad` (its copy in `/cua/sub` or `/cua/ref`) and comparing screenshots side by side: (1) the same arrangement as the reference: the editor on the left with a tab naming the file and an editor toolbar with the same buttons in the same order (New File, Open File, Save, Undo, Redo, Unindent, Indent, Preview, Render, the export buttons, 3D Print), the 3D view at the top right with its toolbar (Preview, Render, View All, Zoom In, Zoom Out), the console below it; (2) a status bar with the viewport text on the left and the version on the right, as in the reference; (3) the menu bar File, Edit, Design, View, Window, Help, and the File, Edit and View menus, opened in both, list the same items in the same order with the same shortcuts and submenus; (4) the window title names the file. PARTIAL if the editor, 3D view and console exist but a toolbar, the status bar or the menu items differ from the reference. FAIL if the program does not open a window."
+    },
+    {
+      "id": "preview_render",
+      "label": "Preview (F5) and Render (F6) show the model like the reference",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL: F5 shows the same coloured model as the reference's F5 (same shapes, colours, transparency, camera framing within reason) on the same background, with the same axes, tick labels and axis cross in the corner; F6 then shows the rendered model looking like the reference's render; the console prints a render summary like the reference's (the top-level object and its vertex and facet counts; the counts may differ when the same shape is triangulated differently). PARTIAL if the model appears but colours, background or axes differ, or there is no render summary. FAIL if nothing renders."
+    },
+    {
+      "id": "view_controls",
+      "label": "View menu and mouse control the camera",
+      "weight": 0.75,
+      "passing_definition": "PASS requires ALL: View > Top / Front / Diagonal (Ctrl+4 / Ctrl+8 / Ctrl+0) give the same viewpoints as the reference; Show Edges / Axes / Scale Markers / Crosshairs toggle visibly and look like the reference's; Perspective and Orthogonal switch the projection; mouse drag rotates and scroll zooms; the status bar shows the viewport's translate, rotate and distance values, and the value an action affects changes with it (rotate when dragging, distance when zooming), as in the reference. PARTIAL if most but not all controls work or look different."
+    },
+    {
+      "id": "editor",
+      "label": "Editing code and re-previewing works; errors are reported like the reference",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL: the editor shows the same syntax colours as the reference for keywords, built-in modules, numbers, strings and comments, with line numbers and folding markers like the reference's; typing a new line (e.g. `translate([30,0,0]) cylinder(h=5, r=3);`) and pressing F5 updates the model; introducing a syntax error (remove a `;`) and pressing F5 shows an error in the console with the same message and line number as the reference, and marks the line in the editor the same way; Ctrl+F shows a find bar with the same fields and buttons as the reference's; undo (Ctrl+Z) restores the code. PARTIAL if editing and previewing work but the colours, the error report or the find bar differ from the reference."
+    },
+    {
+      "id": "export",
+      "label": "File > Export writes files through a save dialog",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL: after F6, File > Export > STL, OFF and 3MF each open a save dialog and write the named file (confirm with `ls -l` via bash); the 3MF export options dialog shows the same fields, choices and defaults as the reference's; for a 2D model (`plate2d.scad`, each program's copy in `/cua/sub` and `/cua/ref`) Export as SVG and DXF work, the SVG and PDF options dialogs show the same fields, choices and defaults as the reference's, and the 3D-only exports refuse with a message like the reference's. PARTIAL if some exports work or an options dialog differs. FAIL if no export produces a file."
+    },
+    {
+      "id": "customizer",
+      "label": "Customizer panel edits parameters and saves parameter sets",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL, with `customizer.scad` (each program's copy, in `/cua/sub` and `/cua/ref`): Window > Customizer shows the same groups, widgets, labels and descriptions in the same layout as the reference (slider and spin box for width, drop-downs for depth/label/color name, checkbox for rounded, three spin boxes for dims, no 'secret'), with the same Automatic Preview checkbox, parameter-set drop-down and buttons; each choice of the Show Details drop-down changes the panel like the reference's; changing width updates the preview; adding a parameter set ('+') and saving writes `customizer.json` next to the model with the new values. PARTIAL if widgets appear but the layout, the detail modes, saving or live update differ."
+    },
+    {
+      "id": "animate",
+      "label": "Animation panel animates $t",
+      "weight": 0.5,
+      "passing_definition": "PASS requires ALL, with `anim.scad` (each program's copy, in `/cua/sub` and `/cua/ref`): Window > Animate shows the Time, FPS and Steps fields, the Dump Pictures checkbox and the row of control buttons arranged like the reference's; setting FPS and Steps makes the cube move around the origin and the console echoes changing `t` values, as in the reference. PARTIAL if it animates but the panel differs. FAIL if $t never changes."
+    },
+    {
+      "id": "docks",
+      "label": "Error log, font list, colour list and viewport control docks",
+      "weight": 0.75,
+      "passing_definition": "PASS requires ALL, with `warn.scad` (each program's copy, in `/cua/sub` and `/cua/ref`) after F5, each panel compared with the reference's by screenshot: Window > Error Log lists the same warnings with the same columns (Group, File, Line, Info) and Show filter; Window > Font List has the same columns and filter fields and a working name filter; Window > Color List shows colour swatches with the same filter, sort and selection groups; Window > Viewport Control shows the same groups of camera fields, and editing them moves the view. PARTIAL if two or three of the four match."
+    },
+    {
+      "id": "preferences",
+      "label": "Preferences dialog changes settings that take effect",
+      "weight": 0.5,
+      "passing_definition": "PASS requires ALL: Edit > Preferences opens a dialog with the same pages in the same order as the reference's (3D View, Editor, 3D Print, Advanced, Axes, Buttons, Mouse, Dialogs); every page, compared page by page with the reference's by screenshot, shows the same groups, labels, controls and default values; choosing another colour scheme on the 3D View page changes the 3D view colours immediately; the choice persists after quitting and restarting the program. PARTIAL if the dialog works but some pages differ, or changes do not take effect or do not persist."
+    },
+    {
+      "id": "files_tabs",
+      "label": "New/open/save, tabs and unsaved-changes handling",
+      "weight": 0.75,
+      "passing_definition": "PASS requires ALL: started without a file, both show the same welcome screen (recent files, examples, New / Open / Help buttons); Ctrl+N opens a new tab; Ctrl+O opens another model in a tab; Save As writes the file under the chosen name; closing a modified tab or quitting asks to save with the same text and buttons as the reference's dialog. PARTIAL if files open and save but the welcome screen or the dialogs differ, or unsaved changes are lost silently."
+    }
+  ]
+}

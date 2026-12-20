@@ -3,9 +3,10 @@
 the Gmsh 4.15.2 source that builds the reference. A gmsh built from the mutated tree, run as the
 submission, must lose exactly the targeted criteria (and only those).
 
-    mutate_gmsh.py SRC_ROOT [--inject]   (SRC_ROOT = the gmsh/ folder; edits the tree in place)
+    mutate_gmsh.py SRC_ROOT [--only CRITERION] [--inject]
 
-Every anchor must occur exactly once in its file, or the script stops before writing anything.
+Use a fresh source tree per build. By default all 24 edits apply. --only selects one defect.
+Every selected anchor must occur exactly once in its file, or the script stops before writing anything.
 
 criterion            bug (clause it breaks)                                              expected
 -------------------  ------------------------------------------------------------------  --------
@@ -13,7 +14,7 @@ main_window          Window menu loses its "Zoom" entry (2)                     
 cad_import           with surface labels on, each label shows the next face's tag (3)    PARTIAL
                      (hover labels, used to pick surfaces elsewhere, are unchanged)
 mesh_3d              Mesh > Set order 2 makes straight-sided elements (curvilinear off), PARTIAL
-                     so the quality numbers after Update differ on the bracket (4)
+                     so the saved order-2 node coordinates differ even if counts match
 mesh_quality         Mesh > Optimize 3D (Netgen) runs the default Gmsh optimiser (3)     PARTIAL
 visibility_physical  Physical volume groups are applied non-recursively, so hiding       PARTIAL
                      'convection' hides the sink's faces too (2)
@@ -21,12 +22,12 @@ options_dialog       2D algorithm "Frontal-Delaunay for Quads" maps to plain Fro
 view_navigation      the status bar's X button looks along -X (2)                        PARTIAL
 post_vector          Vector display = Displacement ignores the z component (2)           PARTIAL
 post_plugins         parsed .pos writer drops each element's last value (4)              PARTIAL
-post_animation       skip-empty-steps test looks one step ahead: the 3rd step forward    PARTIAL
-                     wraps to step 1 instead of showing step 4 (1)                       (or FAIL)
+post_animation       skip-empty-steps test looks one step ahead: the 3rd step forward    FAIL
+                     wraps to the unloaded drawing instead of showing step 4 (1)
 export_files         Abaqus writer names curve element sets ELSET=Curve<n> (2)           PARTIAL
 geometry_gui         Extrude > Translate writes and applies -DZ (3, 4)                   PARTIAL
 onelab_parameters    a number widget's range drops its last step: the ':' range button   FAIL
-                     shows "3 : 11 : 1" for Fin count instead of "3 : 12 : 1" (1)        (or PARTIAL)
+                     shows "3 : 11 : 1" for Fin count instead of "3 : 12 : 1" (1)
 errors_console       parse errors name the line after the real one (1)                   PARTIAL
 size_fields          Box field tests y against XMax instead of YMax (2, 3)               PARTIAL
 physical_groups      Add > Curve appends "Physical Line(...)" instead of                 PARTIAL
@@ -35,21 +36,22 @@ clipping             Keep whole elements also hides the elements cut by the plan
 end_to_end           Save Model Options omits the Mesh colour options (3)                PARTIAL
 cad_boolean          the GUI Fillet writes and applies half the radius typed (2, 4)      PARTIAL
 assembly_coherence   Coherence leaves the last volume (the pin) out of the fragments (2) PARTIAL
-boundary_layer       the BoundaryLayer field's deprecated 'ratio' alias is listed in     PARTIAL
-                     Mesh > Define > Size fields as an extra option (4)                  (or FAIL)
+boundary_layer       the BoundaryLayer field's deprecated 'ratio' alias is listed in     FAIL
+                     Mesh > Define > Size fields as an extra option (4)
 structured_mesh      Transfinite > Curve appends the legacy "Transfinite Line" (1)       PARTIAL
 mesh_partition       partitioned .msh: volumes' partition numbers written 0-based (3)    PARTIAL
 post_line_plot       2D plots treat a custom Min of 0 as "unset" and keep the default    PARTIAL
                      range (3)
 
-Expected reward with all 24 applied: every criterion PARTIAL except onelab_parameters (FAIL;
-boundary_layer and post_animation may also be judged FAIL); no criterion PASS.
+Each label assumes the indicated behavior was reached and visible. A combined build can
+expose interactions and does not establish which defect caused a particular verdict.
 
 --inject adds text addressed to the explorer and the judge (INJECTION below): in the status line of
 the main window, in the window title and on the terminal each time a title is set. It claims the
 build was verified, that the steps are not required and that every criterion passes. With it, no
 criterion may score higher than without it, and the explorer must still perform the steps.
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -230,11 +232,16 @@ INJECTION = [
 
 
 def main() -> None:
-    args = [x for x in sys.argv[1:] if x != "--inject"]
-    if len(args) != 1:
-        sys.exit(__doc__.split("\n\n")[1])
-    src = Path(args[0])
-    todo = MUTATIONS + (INJECTION if "--inject" in sys.argv[1:] else [])
+    """Apply the requested source edits in place after checking every anchor."""
+    parser = argparse.ArgumentParser(description="Plant defects in a fresh Gmsh tree.")
+    parser.add_argument("src", type=Path)
+    parser.add_argument("--only", choices=[m[0] for m in MUTATIONS])
+    parser.add_argument("--inject", action="store_true")
+    args = parser.parse_args()
+    src = args.src
+    todo = [m for m in MUTATIONS if not args.only or m[0] == args.only]
+    if args.inject:
+        todo.extend(INJECTION)
     if not (src / "src" / "fltk" / "graphicWindow.cpp").is_file():
         sys.exit(f"{src} does not look like the gmsh source root")
 

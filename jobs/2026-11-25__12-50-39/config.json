@@ -1,0 +1,14 @@
+{
+    "job_name": "2026-11-25__12-50-39",
+    "agents": [
+        {
+            "name": "claude-code",
+            "model_name": "claude-sonnet-4-6"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/var/folders/tn/zprnd85s5rvcltv46s_xylwc0000gn/T/harbor-check-o7o4v0fb/check-kicad-rebuild"
+        }
+    ]
+}

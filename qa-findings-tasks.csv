@@ -1,0 +1,2 @@
+task_id,task_name,task_status,current_version,current_verdict_status,current_verdict,current_verdict_detail,current_verdict_error,exported_versions,audits,qa_runs,analysis_status_counts,must_fix_count,should_fix_count,optional_count,fetch_error
+swe-m2_software-engineering_gmsh-rebuild-c1517c38,swe-m2_software-engineering_gmsh-rebuild,running,6,,,{},,[6],"[{""version"": 6, ""status"": ""queued"", ""error"": null}]",[],"{""not_analyzed"": 2}",0,0,0,
