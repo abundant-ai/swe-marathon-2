@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = ["/var/lib/packed-handover"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_elastic-packed-training-resume"
+description = "Recover an interrupted packed language-model training run across CPU worker topologies with sharded optimizer state, pending gradients and stateful data loading."
+authors = [{name = "Neel Harsola"}]
+
+[metadata]
+category = "ai-engineering"
+reward_type = "continuous"
+tags = ["distributed-training", "checkpointing", "model-recovery", "data-loading"]
+
+[agent]
+timeout_sec = 43200
+network_mode = "no-network"
+user = "operator"
+
+[environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+storage_mb = 16384
+gpus = 0
+build_timeout_sec = 3600
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+user = "root"
+timeout_sec = 11100
+
+[[verifier.collect]]
+command = "/usr/local/bin/python3 -I -B /usr/local/lib/packed-collect.py"
+user = "root"
+timeout_sec = 30
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+storage_mb = 16384
+gpus = 0
+build_timeout_sec = 3600
