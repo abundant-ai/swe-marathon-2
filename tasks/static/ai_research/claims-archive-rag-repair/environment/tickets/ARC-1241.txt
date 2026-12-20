@@ -1,0 +1,8 @@
+ARC-1241  It makes up figures when nothing is on file
+Raised by: Adjusting team (North West)
+Priority: P1
+
+Asked for the inspection result on a serial number that we do not insure and got a confident answer
+with a date. Same with an invoice number that was never issued. If the archive does not have it, it
+should say so rather than produce a number. A wrong figure in a claim file is worse than a
+blank one.

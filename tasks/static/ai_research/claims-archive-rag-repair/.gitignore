@@ -1,0 +1,13 @@
+# Staged at packaging time by scripts/stage_private.py; never committed.
+# tests/private/: the document generator for next quarter's archive, its seeds and fonts, and the anchors.
+# environment/draw/: the same generator, fonts and counting rules with today's seed only; the archive server's
+#   image draws today's archive from them in a build stage of its own.
+# solution/app/: the in-house reference service, whose per-layout readers describe layouts the
+#   current archive does not show.
+tests/private/
+environment/draw/
+solution/app/
+environment/data/
+experiment/
+**/__pycache__/
+*.pyc

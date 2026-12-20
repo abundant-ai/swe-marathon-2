@@ -1,0 +1,71 @@
+# Claims archive service settings.
+# Every key has a default in claims_archive/config.py; this file records what the
+# archive server runs with. Point ARCHIVE_CONFIG at another file to override it.
+
+[models]
+answerer = "/models/qwen3-vl-4b-instruct"
+embedder = "/models/bge-small-en-v1.5"
+page_retriever = "/models/colqwen2-v1.0-hf"
+tessdata = "/models/tessdata/fast"
+
+[runtime]
+device = "cuda"
+
+[ingest]
+# Pages whose text layer is shorter than this are treated as images and OCR'd.
+min_text_chars = 50
+ocr_dpi = 300
+ocr_workers = 14
+ocr_lang = "eng"
+# Tesseract page segmentation mode (3 = fully automatic).
+ocr_psm = 3
+
+[layout]
+# Words whose vertical centres differ by less than this share of their height sit on one line.
+row_tolerance = 0.5
+# A horizontal gap wider than this many line heights starts a new run of text.
+run_gap = 1.2
+
+[chunk]
+max_chars = 8000
+
+[tables]
+min_columns = 3
+min_rows = 2
+# Rows further apart than this many median row pitches end an unruled table.
+max_row_gap = 2.5
+rule_max_thickness = 2.0
+rule_min_length = 8.0
+
+[bm25]
+k1 = 1.5
+b = 0.75
+
+[embed]
+batch_size = 64
+query_prefix = "Represent this sentence for searching relevant passages: "
+
+[retrieve]
+# Share of the fused score that comes from the dense embedder; the rest is BM25.
+dense_weight = 0.5
+
+[visual]
+# Off since the scan backlog run took the GPU down. Page-image search reranks the
+# text hits when on, and needs a re-ingest to build its vectors.
+enabled = false
+render_dpi = 144
+max_pixels = 1003520
+rerank_depth = 20
+weight = 0.5
+query_batch_size = 32
+
+[answer]
+batch_size = 16
+max_new_tokens = 48
+context_pages = 3
+context_chars = 6000
+# Number of top-ranked page images shown to the answering model next to the text.
+page_images = 0
+image_max_pixels = 1003520
+prompt = "default"
+max_citations = 5
