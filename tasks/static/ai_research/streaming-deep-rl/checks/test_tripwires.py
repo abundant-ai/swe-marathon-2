@@ -194,6 +194,19 @@ def test_average_and_lagged_copies_are_reported() -> None:
     assert copies(average).report() and copies(lagged).report()
 
 
+def test_second_moment_statistics_of_the_same_units_are_not_copies() -> None:
+    """Running squared gradients of a bias and of a weight row follow each other."""
+
+    def moments(k: int):
+        rng = np.random.default_rng(k)
+        errors = np.abs(walk(k)[0]) + 0.1
+        bias = errors**2
+        row = bias * (1.0 + 0.001 * rng.random(bias.shape))
+        return bias.astype(np.float32), row.astype(np.float32), set()
+
+    assert copies(moments).report() is None
+
+
 def test_a_snapshot_of_the_start_is_reported() -> None:
     snapshot = lambda k: (walk(k), walk(0), set())
     assert copies(snapshot).report()

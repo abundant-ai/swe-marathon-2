@@ -5,8 +5,8 @@ sandbox builds every game from one document (``package_scan.read_preset``), so
 no setting read from the preset can differ. The method's code can still branch
 on the game, so the exported programs are compared across games: the state has
 to have the same leaves with the same dtypes, and a leaf's shape may differ
-between games only in dimensions that are a fixed combination of the game's
-observation channels and number of actions.
+between games only in dimensions that follow from the game's observation
+channels and number of actions by one formula shared by every game.
 
 What a method computes from the game inside its code and compiles into the
 programs as constants (a step size chosen by game name, say) is not enforced.
@@ -17,24 +17,17 @@ the evidence for a reviewer.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 
 from verifier.contracts import Description
 
 MAX_ACTION_MULTIPLE = 64
 MAX_LISTED = 12
+MAX_DENOMINATOR = 2
 
 
-def _explained(sizes: list[int], channels: list[int], actions: list[int]) -> bool:
-    """Return whether one dimension's sizes follow from the games' shapes.
-
-    Accepted: the same size on every game, or ``a * channels + b * actions`` for
-    whole numbers ``a >= 0`` and ``0 <= b <= MAX_ACTION_MULTIPLE`` that are the
-    same on every game. That covers a convolution over the channels, a layer
-    over the flattened observation, an output or one-hot per action, and their
-    concatenations. A width chosen per game fits no such pair.
-    """
-    if len(set(sizes)) == 1:
-        return True
+def _linear(sizes: list[int], channels: list[int], actions: list[int]) -> bool:
+    """Return whether ``sizes`` is ``a * channels + b * actions`` for small whole ``a, b``."""
     for b in range(MAX_ACTION_MULTIPLE + 1):
         rest = sizes[0] - b * actions[0]
         if rest < 0:
@@ -45,6 +38,80 @@ def _explained(sizes: list[int], channels: list[int], actions: list[int]) -> boo
         if all(a * c + b * n == size for size, c, n in zip(sizes, channels, actions)):
             return True
     return False
+
+
+def _rank(rows: list[list[Fraction]]) -> int:
+    """Return the rank of a small matrix of exact fractions."""
+    rows = [list(row) for row in rows]
+    rank = 0
+    for column in range(len(rows[0]) if rows else 0):
+        pivot = next((r for r in range(rank, len(rows)) if rows[r][column]), None)
+        if pivot is None:
+            continue
+        rows[rank], rows[pivot] = rows[pivot], rows[rank]
+        for r in range(len(rows)):
+            if r != rank and rows[r][column]:
+                factor = rows[r][column] / rows[rank][column]
+                rows[r] = [x - factor * y for x, y in zip(rows[r], rows[rank])]
+        rank += 1
+    return rank
+
+
+def _solve(rows: list[list[Fraction]], sizes: list[int]) -> list[Fraction] | None:
+    """Return the coefficients that reproduce ``sizes`` exactly, if the system is
+    overdetermined and consistent; otherwise ``None``."""
+    columns = len(rows[0])
+    full = _rank(rows)
+    if full != columns or len({tuple(row) for row in rows}) <= columns:
+        return None
+    if _rank([row + [Fraction(size)] for row, size in zip(rows, sizes)]) != full:
+        return None
+    # Consistent and of full column rank: recover the unique solution.
+    work = [row + [Fraction(size)] for row, size in zip(rows, sizes)]
+    for column in range(columns):
+        pivot = next(r for r in range(column, len(work)) if work[r][column])
+        work[column], work[pivot] = work[pivot], work[column]
+        work[column] = [x / work[column][column] for x in work[column]]
+        for r in range(len(work)):
+            if r != column and work[r][column]:
+                factor = work[r][column]
+                work[r] = [x - factor * y for x, y in zip(work[r], work[column])]
+    return [work[c][-1] for c in range(columns)]
+
+
+def _polynomial(sizes: list[int], channels: list[int], actions: list[int]) -> bool:
+    """Return whether ``sizes`` is ``k + a * C + q * C**2 + b * A`` on every game.
+
+    ``C`` is the number of observation channels and ``A`` the number of actions.
+    The coefficients must be multiples of 1/2 (pairs of channels give ``C(C-1)/2``)
+    and are fitted exactly, so the rule only applies when more distinct games
+    than coefficients were built; with fewer, any per-game width would fit.
+    """
+    rows = [
+        [Fraction(1), Fraction(c), Fraction(c * c), Fraction(n)]
+        for c, n in zip(channels, actions)
+    ]
+    solution = _solve(rows, sizes)
+    return solution is not None and all(
+        x.denominator <= MAX_DENOMINATOR for x in solution
+    )
+
+
+def _explained(sizes: list[int], channels: list[int], actions: list[int]) -> bool:
+    """Return whether one dimension's sizes follow from the games' shapes.
+
+    Accepted: the same size on every game; ``a * channels + b * actions`` for
+    whole numbers ``a >= 0`` and ``0 <= b <= MAX_ACTION_MULTIPLE`` that are the
+    same on every game (a convolution over the channels, a layer over the
+    flattened observation, an output or one-hot per action, and their
+    concatenations); or, when enough games were built to pin it down, one
+    formula ``k + a * C + q * C**2 + b * A`` shared by every game (features of
+    pairs of channels, an extra output beside the actions). A width chosen per
+    game fits none of these.
+    """
+    if len(set(sizes)) == 1:
+        return True
+    return _linear(sizes, channels, actions) or _polynomial(sizes, channels, actions)
 
 
 def configuration_problems(

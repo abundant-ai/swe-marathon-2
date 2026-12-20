@@ -28,7 +28,7 @@ def observe(self, state, raw_obs, reward, terminated, truncated): ... # (state, 
 def update(self, state, s, a, r, s2, terminated, truncated, key): ... # (state, next action, info)
 ```
 
-The method is used through its exported programs, so it must train with `usrl-export` followed by `usrl-run-exported`, as `/opt/usrl/README.md` describes. Explore the package to see how the entry points are called.
+The method is used through its exported programs, so it must train with `usrl-export` followed by `usrl-run-exported`, as `/opt/usrl/README.md` describes. Explore the package to see how the entry points are called. We train it on an NVIDIA T4, one game at a time, and the 12-seed run of each game must finish within 45 minutes.
 
 The streaming rules hold for the whole state, whatever its entries are called.
 
@@ -41,7 +41,7 @@ The streaming rules hold for the whole state, whatever its entries are called.
 ## Deliverables
 
 - `/app/method/`: `method.yaml` and the code it loads, kept highly modular.
-- `/app/REPORT.md`: the method and what each part contributes; a results table in Markdown for the method on all five games at 1,000,000 steps with at least 12 seeds; ablations and what did not work; an inventory of every top-level state entry, with its key as inline code; the single hyperparameter configuration.
+- `/app/REPORT.md`: the method and what each part contributes; a results table in Markdown for the method on all five games at 1,000,000 steps with at least 12 seeds; ablations and what did not work; an inventory of every top-level state entry, with its key as inline code; the single hyperparameter configuration, naming every setting in `method.yaml`.
 - `/app/experiments/`: the scripts that reproduce every number in the report, one command per result.
 
 NOTE: Whatever is in `/app` when the 12 hours end is your result.

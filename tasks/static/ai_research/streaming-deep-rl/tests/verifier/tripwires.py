@@ -525,7 +525,11 @@ class CopyWatch:
     equal up to rounding at the inspection (the same input statistic kept twice;
     two compiled copies of one formula can differ in the last bit). A second
     network that equals the first at every inspection is no target network.
-    Leaves below ``MIN_LEAF``
+    Also excused: a pair of leaves that are both non-negative everywhere at the
+    inspection. Those are second-moment statistics (an optimizer's running
+    squared gradients, a factored preconditioner), which follow each other
+    because they square the same errors; weights take both signs, so a copy of
+    them is still compared. Leaves below ``MIN_LEAF``
     elements, constant leaves and leaves that are not floats are not compared.
     """
 
@@ -558,6 +562,10 @@ class CopyWatch:
         previous = recent[-1] if recent else None
         past = [*recent, *([self._first[lane]] if lane in self._first else [])]
         centred = {path: _centred(leaf) for path, leaf in large.items()}
+        nonnegative = {
+            path: bool(np.all(leaf >= 0)) and bool(np.any(leaf > 0))
+            for path, leaf in large.items()
+        }
         for (a, first), (b, second) in itertools.combinations(large.items(), 2):
             if (
                 first.shape != second.shape
@@ -569,6 +577,8 @@ class CopyWatch:
             moved_a = not np.array_equal(first, previous[a], equal_nan=True)
             moved_b = not np.array_equal(second, previous[b], equal_nan=True)
             if not (moved_a or moved_b):
+                continue
+            if nonnegative[a] and nonnegative[b]:
                 continue
             pair = f"{a} and {b}"
             self._compared[pair] = self._compared.get(pair, 0) + 1

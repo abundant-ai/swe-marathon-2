@@ -49,6 +49,16 @@ def test_dimension_sizes_explained_by_channels_and_actions():
     assert not _explained([4, 7, 11], channels, actions)
 
 
+def test_sizes_from_pairs_of_channels_are_explained_on_enough_games():
+    channels, actions = [4, 4, 7, 10, 6], [5, 3, 3, 6, 4]
+    pairs = [82 * c + 43 * c * c for c in channels]
+    assert _explained(pairs, channels, actions)
+    assert _explained([n + 1 for n in actions], channels, actions)
+    assert not _explained([32, 48, 32, 32, 32], channels, actions)
+    assert not _explained([64, 128, 64, 256, 128], channels, actions)
+    assert not _explained([1016, 2681], [4, 7], [5, 3])
+
+
 def _description(channels, n_actions, width=32, extra=None, carry=False):
     state = {
         "q/0/w": ((3, 3, channels, 16), "float32"),
