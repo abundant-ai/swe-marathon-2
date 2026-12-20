@@ -305,6 +305,10 @@ def process_kw(item):
     ref = full(res)
     if "error" in ref:
         return name, {"error": ref["error"]}
+    # make_methods.MULT has no entry for the original's "???????" (a state without pure spin): it reads as 0. Dropped, as
+    # make_step8.py drops such states
+    if 0 in ref.get("state_multiplicities", []):
+        return name, {"error": "a state without pure spin"}
     checks = [
         ("repeat", mm.run(name, rtext, extra), False),
         ("one thread", mm.run(name, rtext, extra, threads=1), False),

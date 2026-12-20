@@ -3,7 +3,41 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-19 (latest): version 48 (version 47 minus one platform-dependent job)
+## Update 2026-12-19 (latest): version 49 (features of the original without examples)
+
+Why: Fable 5.2 (trial 345 on version 47) scored 0.867 in 6.85 of 12 h, and its solver, run locally on all 1,106 hidden
+jobs, is within 0.05 of every limit except benzene FORCE. It ports the original nearly bit for bit, so jobs whose result
+depends on the path cannot separate it from the reference (any such job is also unstable for the original and fails our
+screening). Version 49 instead adds features of the original that Fable's solver does not have, each a keyword on inputs
+of an existing area, with no examples: the agent can only check them by reading the Fortran. All new jobs are built by
+`scripts/make_features.py` (the original in `mopac-linref`; repeat and one-thread runs, and rotated copies where the
+result does not depend on the orientation, must move by less than half of each limit) and the reference solver passes
+every kept job on arm64 and under amd64 emulation (worst 0.35 of a limit, a THERMO job; CIS 0.24, DRC 0.11, IRC 0.013,
+ESP and STATIC below 0.01).
+
+| Area | Feature (Fortran) | New hidden jobs | Fable 345's solver |
+|---|---|---|---|
+| 2 vibrations | `FORCE THERMO(T1,T2,dT)`: transition dipoles, reduced masses, enthalpy, heat capacity, entropy, H_O_F(T) (force.F90, thermo.F90) | 40 | fails all 40 |
+| 8 and 16 C.I. | `CIS`, `CISD`, `CISDT` on the C.I. jobs (meci.F90 limci, moldat.F90 MSDEL) | 15 and 58 | passes all (already ported) |
+| 1 small molecules | `1SCF STATIC`: finite-field polarizability eigenvalues (static_polarizability.F90) | 66 | fails all 66 |
+| 4 input formats | `BONDS MULLIK`: bond orders with valencies, Mulliken charges (bonds.F90, mullik.F90) | 138 | fails all 138 |
+| 13 transition states | `IRC=1` / `IRC=-1` from the saddle: first 100 potentials and movements (drc.F90, prtdrc.F90, drcout.F90) | 108 | fails all 108 |
+| 12 reaction paths | `PRECISE DRC` / `DRC=t` from rest at the last scan point (and that point moved 0.05 A): first 80 potentials, kinetic energies and movements | 113 | fails all 113 |
+| 5 solution | `ESP` on closed-shell COSMO single points without d-orbital atoms: fitted charges (esp.F90) | 40 | fails all 40 |
+
+Also dropped: 4 area-8 CIS radical jobs whose reference read a state without pure spin (the original's `???????`) as
+multiplicity 0 (the generator now drops them, as `make_step8.py` does); 9 old area-16 jobs that broke the brief's promise on the final gradient norm (backup only). Not added:
+FORCE with `EPS=` (Fable's solver already reproduces it), POLAR (about 2,000 lines of iterative TDHF; not built).
+Counts: 1,675 hidden jobs (was 1,106) and 31 examples; `BASE_COUNTS`, `release.json`, the entry-point check and
+`task.toml` are updated, and `solution/NOTES.md` has a section per feature. The new features block six areas (1, 2,
+4, 5, 12, 13): if Fable ports none of them it scores at most 9/15 = 0.60, so a reward below 0.4 needs it to miss
+features and fail at least four more areas.
+Local checks (`lsp-verifier-v49`, 8 cores): the oracle passed 1,675/1,679 hidden and 31/31 examples; the 4 failures were
+the dropped CIS radical jobs, so with them removed it passes every job of all 15 areas (summed job time 8,545 s against
+the 34,000 s budget). nop: reward 0 on 1,675 hidden jobs. Fable 345's solver: fails all 66 STATIC and all 138 BONDS
+jobs; passes all 73 kept CIS jobs.
+
+## Update 2026-12-19: version 48 (version 47 minus one platform-dependent job)
 
 Version 47 was uploaded as Oddish version 46. Its oracle (trial 342) scored 0.93: 1,106/1,107 hidden, 31/31 examples,
 14 of 15 areas; area 2 failed on fluorobenzene_pm6 (FORCE frequencies). Verifier time 18,510 s on 8 cores. The job passes

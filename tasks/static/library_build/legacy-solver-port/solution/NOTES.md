@@ -220,3 +220,30 @@ What depends on the method in the original, and where the port follows it:
   14 and 16): single points, gradients, charges, COSMO area and volume agree to about 1e-7.  What differs is where an
   optimizer or SCF path diverges on a flat surface (some COSMO optimizations, a few d-element optimizations, AM1 saddle
   searches); the generator keeps only inputs whose reference is reproducible (`scripts/make_methods.py`).
+
+# Features without examples (v49)
+
+These jobs add keywords whose results only the original's Fortran defines; the brief gives no examples for them.
+
+- **THERMO after FORCE** (area 2, `pm7/force.py`): transition dipoles (FORCE's DIPT from the dipole derivatives of FMAT
+  along each Cartesian mode), reduced masses (FREQCY), and THERMO's enthalpy, heat capacity, entropy and heat of
+  formation at each temperature, with the rotational constants and symmetry number of the original's point group.
+- **CIS, CISD, CISDT** (areas 8 and 16, `pm7/system.py`, `pm7/ci.py`): the microstates of the active space are limited to
+  at most 1, 2 or 3 alpha and beta excitations, counted from the first configuration, and the lowest M_S is used
+  whatever the spin keyword (moldat.F90 MSDEL = 0).
+- **STATIC** (area 1, `pm7/static.py`, field terms in `pm7/hamiltonian.py`): static_polarizability.F90. The molecule is
+  put in the original's principal-axis frame and centred, a cold SCF without field is followed by 36 warm-started SCFs
+  in fields of +-0.002 a.u. (and their combinations), the heats and dipoles give the two tensors by the fourth-order
+  formulas, and the diagonal gets the empirical correction of pol_vol; the outputs are the eigenvalues.
+- **BONDS MULLIK** (area 4, `pm7/bonds.py`): bonds.F90 (Wiberg-type indices, with the UHF factor) and mullik.F90
+  (overlap from the off-diagonal one-electron matrix divided by the mean beta, S^-1/2 back-transformation), from a cold
+  SCF at the final geometry.
+- **ESP** (area 5, `pm7/esp.py`): esp.F90 default path (four Connolly shells, STO-6G s and p expansions, Loewdin
+  back-transformation, nuclear-attraction integrals with the original's Boys-function table, constrained fit).
+- **IRC and DRC** (areas 13 and 12, `pm7/irc.py`): drc.F90 / prtdrc.F90 / drcout.F90. IRC starts from the normal mode of
+  FORCE at the saddle (phase_lock, Cartesian, scaled to 2 kcal/mol of kinetic energy) and removes the kinetic energy once
+  the geometry has moved 0.1 Angstrom; DRC starts at rest. Both follow the original's time-step control, energy
+  bookkeeping (quadr, const) and stop criteria; the printed points are those of PRTDRC (IRC: the geometry two steps
+  back; DRC: every 0.1 fs, interpolated by the quadratic through the last three steps).
+
+Not reproduced (no jobs): FORCE with EPS=, POLAR.
