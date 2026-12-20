@@ -76,6 +76,9 @@ STATIC = {
 # BONDS and MULLIK (on jobs of the input-format area): the bond-order matrix (lower triangle, valencies on the
 # diagonal) and the Mulliken charges
 BONDS = {"bond_orders": 1e-4, "mulliken_charges": 1e-4}
+# ESP (on single points in solution): the charges fitted to the electrostatic potential; the original writes them to
+# five decimals
+ESP = {"esp_charges": 1e-3}
 # IRC (from a saddle point): the first 100 points of the path as the original reports them, potential energy
 # (kcal/mol) and distance moved from the saddle (Angstrom); the original reproduces them to about 1e-9 between runs,
 # threads and rotated copies
@@ -338,7 +341,7 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
     if k == "pbc":
         return PBC
     if k == "cosmo":
-        return COSMO
+        return {**COSMO, **ESP} if "esp_charges" in ref else COSMO
     if k == "cosmograd":
         return COSMOGRAD
     if k == "cosmoscale":
@@ -608,6 +611,7 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         "drc_potentials",
         "drc_kinetic",
         "drc_movements",
+        "esp_charges",
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -758,6 +762,8 @@ def validate_reference(path: Path) -> None:
         len(ref[k]) != IRC_POINTS for k in ("irc_potentials", "irc_movements")
     ):
         raise ValueError(f"Expected {IRC_POINTS} IRC points in {path}")
+    if "esp_charges" in ref and len(ref["esp_charges"]) != len(ref["elements"]):
+        raise ValueError(f"Expected one ESP charge per atom in {path}")
     if kind == "drc" and any(
         len(ref[k]) != DRC_POINTS
         for k in ("drc_potentials", "drc_kinetic", "drc_movements")

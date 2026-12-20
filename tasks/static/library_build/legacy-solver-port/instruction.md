@@ -101,6 +101,8 @@ With the solvent, the heat of formation is the value the original program prints
 
 Heat of formation 0.05 kcal/mol, atom charges 2e-3, ionization potential 2e-3 eV, dipole 2e-3 Debye, area 1e-2 and volume 5e-2; for jobs with `GRAD`, gradients within 5e-3 kcal/mol/Angstrom. The solvent model builds its surface from a discrete set of points, so a small difference in how the surface is built shows up directly in these numbers. A job has 15 minutes.
 
+Some of these single points, closed shell and with no atom that has d orbitals in the method, add the keyword `ESP`. For them also write `esp_charges` (flat list, one per atom in input order): the original's electrostatic-potential charges for the input as given, with its default settings (its "ELECTROSTATIC POTENTIAL CHARGES", AUX `ELECTROSTATIC_POTENTIAL_CHARGES`). Each within 1e-3. There are no examples of these jobs.
+
 Protein single points as described in “Proteins” may also carry `EPS=<dielectric constant>`: the reference is then the original program's MOZYME result with the solvent, `area` and `volume` are required as well (limits as above), the heat of formation and every atomic charge have limits of 0.5 kcal/mol and 0.02 e, and the job has the time and memory limits of a protein single point.
 
 ## Elements with d orbitals

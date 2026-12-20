@@ -309,7 +309,13 @@ def process_kw(item):
         ("repeat", mm.run(name, rtext, extra), False),
         ("one thread", mm.run(name, rtext, extra, threads=1), False),
     ]
-    cart = kind not in ("fmt", "path", "pbc") and "GEO_DAT" not in first.upper()
+    # ESP: the original's surface points are fixed in space, so a rotated copy is a different fit (its charges move by
+    # up to 0.03); the reference is defined for the input as given, screened by repeat and one thread only
+    cart = (
+        kind not in ("fmt", "path", "pbc")
+        and "GEO_DAT" not in first.upper()
+        and FEATURE != "esp"
+    )
     if cart:
         for k in (1, 2, 3):
             checks.append(
@@ -371,11 +377,36 @@ def bonds_fields(res):
     return {"bond_orders": bo, "mulliken_charges": q}
 
 
+# ESP on the closed-shell COSMO single points of area 5 whose atoms have only s and p orbitals in the method: the
+# original's ESP expands only s and p orbitals, and with d orbitals it multiplies the wrong block of the MO matrix
+ESP_D = {"Si", "P", "S", "Cl", "Br", "I"}
+
+
+def _esp_seed(seed, kw):
+    if seed["kind"] != "cosmo" or any(
+        w in kw for w in (" UHF ", " DOUBLET ", " TRIPLET ")
+    ):
+        return False
+    meth = kw.split()[0]
+    return not (meth in ("PM6", "PM7") and set(seed["elements"]) & ESP_D)
+
+
+def esp_fields(res):
+    aux = res.get("aux", "")
+    m = list(re.finditer(r"ELECTROSTATIC_POTENTIAL_CHARGES\[(\d+)\]=", aux))
+    if not m:
+        return {"error": "no ESP charges"}
+    n = int(m[-1].group(1))
+    toks = aux[m[-1].end() :].split()[:n]
+    return {"esp_charges": [float(x.replace("D", "E")) for x in toks]}
+
+
 HOOKS = {
     "bonds": (
         bonds_fields,
         {"bond_orders": 1e-4, "mulliken_charges": 1e-4},
     ),
+    "esp": (esp_fields, {"esp_charges": 1e-3}),
 }
 
 
@@ -649,6 +680,7 @@ FEATURES = {
     "static": ([1], static_cases, process_static),
     "irc": ([13], irc_cases, process_irc),
     "drc": ([12], drc_cases, process_irc),
+    "esp": ([5], kw_cases(None, _esp_seed, ["ESP"], lambda v: "esp"), process_kw),
     "bonds": (
         [4],
         kw_cases(None, lambda seed, kw: True, ["BONDS MULLIK"], lambda v: "bonds"),

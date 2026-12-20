@@ -204,6 +204,10 @@ def main(argv: list[str]) -> int:
         final = res.get("optimized_geometry")
         xyz = job.coords if final is None else np.asarray(final, float).reshape(-1, 3)
         res.update(bonds_and_mulliken(job, xyz))
+    if " ESP " in kwu:
+        from pm7.esp import esp_job
+
+        res.update(esp_job(job))
     static = " STATIC " in " " + job.keywords.upper() + " "
     if static:
         from pm7.static import static_polarizability
