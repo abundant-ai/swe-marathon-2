@@ -36,6 +36,11 @@ Local checks (`lsp-verifier-v49`, 8 cores): the oracle passed 1,675/1,679 hidden
 the dropped CIS radical jobs, so with them removed it passes every job of all 15 areas (summed job time 8,545 s against
 the 34,000 s budget). nop: reward 0 on 1,675 hidden jobs. Fable 345's solver: fails all 66 STATIC and all 138 BONDS
 jobs; passes all 73 kept CIS jobs.
+Oddish (version 47 = local version 49): oracle trial 352 reward 1.0 (1,675/1,675 hidden, 31/31 examples), nop trial 351
+reward 0. Fable 5.2 trial 354 (claude-code, max effort, no web tools): reward 0.933 (14/15 areas), agent 7.52 h, verifier
+3.0 h, $193.31. It ported all seven new features (635/635 new-feature jobs pass) and failed only two area-9 jobs
+(bR1ap9_a60_104_c4 and bR1at9_a9_53_c5: heat and geometry). Features without examples do not separate Fable: it reads
+the Fortran and ports each feature exactly.
 
 ## Update 2026-12-19: version 48 (version 47 minus one platform-dependent job)
 
