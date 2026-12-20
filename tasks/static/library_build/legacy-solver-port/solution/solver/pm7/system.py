@@ -130,6 +130,13 @@ def parse_ci_keywords(kw):
     for name, v in (("DOUB", 2), ("TRIP", 3), ("QUAR", 4), ("QUIN", 5), ("SEXT", 6)):
         if " " + name in kw:
             spec["smult"] = v
+    # CIS / CISD / CISDT (meci.F90): keep only the determinants within 2, 4 or 6 changed spin-orbital occupations
+    # of the first one; moldat.F90 also sets MSDEL = 0 for any keyword starting with CIS
+    spec["limci"] = 0
+    for name, v in (("CIS", 2), ("CISD", 4), ("CISDT", 6)):
+        if " " + name + " " in kw:
+            spec["limci"] = v
+    spec["ms0"] = " CIS" in kw
     return spec
 
 

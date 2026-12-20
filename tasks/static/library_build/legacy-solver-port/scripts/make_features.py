@@ -220,7 +220,90 @@ def thermo_ref(res, nvib):
     }
 
 
-FEATURES = {"thermo": (2, "force", thermo_cases, thermo_ref)}
+# ---------------------------------------------------------------- keyword variants of existing jobs
+# The reference keeps the seed's fields and is built and screened as in make_methods.py (its build(), spread() and
+# limits; the same input repeated and with one thread within half the limit, rotated copies within the limit).
+def _mm():
+    argv = sys.argv
+    sys.argv = [argv[0], SRC, OUT, "PM7"]
+    try:
+        import make_methods
+    finally:
+        sys.argv = argv
+    return make_methods
+
+
+def kw_cases(step, accept, variants, suffix):
+    """Cases from every seed of the area that accept() takes, with the next keyword of variants added."""
+    counter = {"k": 0}
+
+    def cases(spec):
+        st, case = spec.split("/")
+        sd = os.path.join(SRC, st, "hidden", case)
+        seed = json.load(open(os.path.join(sd, case + ".json")))
+        text = open(os.path.join(sd, case + ".mop")).read()
+        first, rest = text.split("\n", 1)
+        if not accept(seed, " " + first.upper() + " "):
+            return []
+        v = variants[counter["k"] % len(variants)]
+        counter["k"] += 1
+        first = re.sub(r"\bAUX(\([^)]*\))?", "", first)
+        first = " ".join((first + " " + v).split())
+        name = case + "_" + suffix(v)
+        return [(name, first + "\n" + rest, (st, seed))]
+
+    return cases
+
+
+def process_kw(item):
+    name, text, (st, seed) = item
+    mm = _mm()
+    kind = seed["kind"]
+    first, rest = text.split("\n", 1)
+    rtext = first + " AUX(PRECISION=9)\n" + rest
+    res = mm.run(name, rtext)
+    ref = mm.build(kind, seed, res, first)
+    if "error" in ref:
+        return name, {"error": ref["error"]}
+    checks = [
+        ("repeat", mm.run(name, rtext), False),
+        ("one thread", mm.run(name, rtext, threads=1), False),
+    ]
+    for k in (1, 2, 3):
+        checks.append(("rotated %d" % k, mm.run(name, rotated(rtext, k)), True))
+    worst = 0.0
+    for label, r2, inv in checks:
+        b = mm.build(kind, seed, r2, first)
+        if "error" in b:
+            return name, {"error": label + ": " + b["error"]}
+        sp = mm.spread(kind, ref, b, inv) * (0.5 if inv else 1.0)
+        if sp > 1.0:
+            return name, {
+                "error": "%s differs in %s (%.2f of half the limit)"
+                % (label, mm.spread.field, sp)
+            }
+        worst = max(worst, sp)
+    d = os.path.join(OUT, st, name)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name + ".mop"), "w").write(text)
+    open(os.path.join(d, name + ".aux"), "w").write(res["aux"])
+    json.dump(ref, open(os.path.join(d, name + ".json"), "w"))
+    return name, {"kept": round(worst, 3)}
+
+
+def _ci_seed(seed, kw):
+    return seed["kind"] in ("ci", "ciopt") and " C.I." in kw and " CIS" not in kw
+
+
+FEATURES = {
+    "thermo": ([2], thermo_cases, None),
+    # CIS / CISD / CISDT on the C.I. jobs of areas 8 and 16 (meci.F90 limci; moldat.F90 MSDEL = 0)
+    "cis": (
+        [8, 16],
+        kw_cases(None, _ci_seed, ["CIS", "CISD", "CISDT"], lambda v: v.lower()),
+        process_kw,
+    ),
+}
 
 
 def spread(a, b, lim):
@@ -240,8 +323,10 @@ def spread(a, b, lim):
 
 
 def process(item):
+    if FEATURES[FEATURE][2] is not None:
+        return FEATURES[FEATURE][2](item)
     name, text, nvib = item
-    step, kind, _, ref_fn = FEATURES[FEATURE]
+    step, kind, ref_fn = 2, "force", thermo_ref
     lim = LIMITS[FEATURE]
     first, rest = text.split("\n", 1)
     rtext = first + " AUX(PRECISION=9)\n" + rest
@@ -283,12 +368,15 @@ def process(item):
 
 
 def main():
-    step, _, cases_fn, _ = FEATURES[FEATURE]
+    steps, cases_fn, _ = FEATURES[FEATURE]
     seeds = SEEDS or [
         f"step{step}/" + os.path.basename(p)
+        for step in steps
         for p in sorted(glob.glob(f"{SRC}/step{step}/hidden/*"))
     ]
     items = [c for s in seeds for c in cases_fn(s)]
+    if FEATURES[FEATURE][2] is not None:
+        _mm()  # import make_methods once, before the worker threads
     print(len(items), "candidates", flush=True)
     log = {}
     with ThreadPoolExecutor(max_workers=int(os.environ.get("JOBS", "6"))) as ex:

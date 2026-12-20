@@ -298,7 +298,7 @@ def run_meci(el, ham, c, eigs, spec):
         gse += eiga[i] * occa[i] * 2.0 + xy[i, i, i, i] * occa[i] * occa[i]
         for j in range(i + 1, nmos):
             gse += 2.0 * (2.0 * xy[i, i, j, j] - xy[i, j, i, j]) * occa[i] * occa[j]
-    msdel = el.msdel
+    msdel = 0 if spec.get("ms0") else el.msdel
     if msdel == 0 and ne % 2 == 1:
         msdel = 1
     nupp = (ne + msdel) // 2
@@ -306,6 +306,14 @@ def run_meci(el, ham, c, eigs, spec):
     if nupp * ndown < 0 or nupp > nmos or ndown > nmos:
         raise ValueError("IMPOSSIBLE VALUE OF DELTA S")
     ma, mb = microstates(nmos, nupp, ndown)
+    limci = spec.get("limci", 0)
+    if limci:
+        # PERM drops alpha (beta) strings more than limci occupations from the first; MECI then drops the
+        # determinants whose alpha plus beta changes exceed limci
+        da = np.abs(ma.astype(int) - ma[0]).sum(axis=1)
+        db = np.abs(mb.astype(int) - mb[0]).sum(axis=1)
+        keep = (da <= limci) & (db <= limci) & (da + db <= limci)
+        ma, mb = ma[keep], mb[keep]
     lab = len(ma)
     if lab > MAXCI:
         raise ValueError("Too many configurations requested")
