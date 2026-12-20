@@ -83,6 +83,13 @@ For Z-matrix jobs, also write `internal_coordinates` to `out.json`: one row `[di
 
 The limits are those of small molecules except that gradients are not compared. For Z-matrix jobs, single points as well as optimizations, `internal_coordinates` is compared row by row (distance 5e-3 Angstrom, angle 0.2 degrees, dihedral 0.5 degrees measured the shorter way round the circle, so -180 and 180 are the same dihedral); for optimizations, `optimized_geometry` is compared through interatomic distances (3e-3 Angstrom). Rows that involve a dummy atom, either as the atom itself or as one of its three reference atoms, are not compared. Every other row is compared in full, including a dihedral that the geometry does not determine (an atom on the line of its first two reference atoms, with an angle of 0 or 180 degrees, or an atom whose three reference atoms lie on a line). Optimizations that use fixed-coordinate flags request `GNORM=0.001`; reproduce what the original program does with that keyword. A job has 15 minutes.
 
+Some of these jobs, single points and optimizations, add the keywords `BONDS MULLIK`. For them also write, for the final geometry:
+
+- `bond_orders` (flat list of n(n+1)/2 numbers for n atoms, dummy atoms not counted): the lower triangle, row by row and with the diagonal (atom 1 with 1; atom 2 with 1, 2 with 2; atom 3 with 1, ...), of the bond-order matrix that the original writes to its AUX file as `BOND_ORDERS`: off the diagonal the bond index of two atoms, on the diagonal the valency of the atom
+- `mulliken_charges` (flat list, one per atom in input order): the atomic charges of the original's Mulliken population analysis (its "MULLIKEN POPULATIONS AND CHARGES"), which are not the `atom_charges` above
+
+Every entry of both lists within 1e-4. There are no examples of these jobs.
+
 ## Molecules in solution
 
 The original program models a solvent with COSMO, switched on by the keyword `EPS=<dielectric constant>`; use its default settings for everything else about the model. `run.py` must accept `EPS=` on single-point jobs (`1SCF`, Cartesian coordinates) together with `CHARGE=n`, `UHF DOUBLET` and `UHF TRIPLET`. Dielectric constants between about 4 and 80 occur. In addition to `heat_of_formation`, `atom_charges`, `ionization_potential` and `dipole`, write:

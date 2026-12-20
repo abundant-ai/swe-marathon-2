@@ -183,6 +183,13 @@ def main(argv: list[str]) -> int:
             res = run_job(job)
     else:
         res = run_job(job)
+    kwu = " " + job.keywords.upper() + " "
+    if " BONDS " in kwu or " MULLIK " in kwu:
+        from pm7.bonds import bonds_and_mulliken
+
+        final = res.get("optimized_geometry")
+        xyz = job.coords if final is None else np.asarray(final, float).reshape(-1, 3)
+        res.update(bonds_and_mulliken(job, xyz))
     static = " STATIC " in " " + job.keywords.upper() + " "
     if static:
         from pm7.static import static_polarizability

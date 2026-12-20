@@ -261,39 +261,110 @@ def kw_cases(step, accept, variants, suffix):
 
 
 def process_kw(item):
+    """Reference and screening of a keyword variant: the seed's fields (make_methods.build) plus the feature's own
+    fields (HOOKS: parser of the run's output files and their limits); rotated copies only for Cartesian inputs."""
     name, text, (st, seed) = item
     mm = _mm()
     kind = seed["kind"]
+    extra_fn, extra_lim = HOOKS.get(FEATURE, (None, {}))
+    sd = os.path.join(SRC, st, "hidden", re.sub(r"_[a-z]+$", "", name))
+    extra = [
+        (p, os.path.basename(p))
+        for p in glob.glob(sd + "/*")
+        if not p.endswith((".mop", ".json", ".aux"))
+    ]
     first, rest = text.split("\n", 1)
     rtext = first + " AUX(PRECISION=9)\n" + rest
-    res = mm.run(name, rtext)
-    ref = mm.build(kind, seed, res, first)
+
+    def full(r):
+        # MULLIK adds a MULLIKEN_ATOM_CHARGES block, which the seed's atom_charges must not be read from
+        if "aux" in r:
+            r = {
+                **r,
+                "aux": re.sub(r"MULLIKEN_ATOM_CHARGES\[\d+\]=[^A-Z]*", "", r["aux"]),
+            }
+        b = mm.build(kind, seed, r, first)
+        if "error" in b or extra_fn is None:
+            return b
+        x = extra_fn(r)
+        return x if "error" in x else {**b, **x}
+
+    res = mm.run(name, rtext, extra)
+    ref = full(res)
     if "error" in ref:
         return name, {"error": ref["error"]}
     checks = [
-        ("repeat", mm.run(name, rtext), False),
-        ("one thread", mm.run(name, rtext, threads=1), False),
+        ("repeat", mm.run(name, rtext, extra), False),
+        ("one thread", mm.run(name, rtext, extra, threads=1), False),
     ]
-    for k in (1, 2, 3):
-        checks.append(("rotated %d" % k, mm.run(name, rotated(rtext, k)), True))
+    cart = kind not in ("fmt", "path", "pbc") and "GEO_DAT" not in first.upper()
+    if cart:
+        for k in (1, 2, 3):
+            checks.append(
+                ("rotated %d" % k, mm.run(name, rotated(rtext, k), extra), True)
+            )
     worst = 0.0
     for label, r2, inv in checks:
-        b = mm.build(kind, seed, r2, first)
+        b = full(r2)
         if "error" in b:
             return name, {"error": label + ": " + b["error"]}
         sp = mm.spread(kind, ref, b, inv) * (0.5 if inv else 1.0)
+        fld = mm.spread.field
+        if extra_lim:
+            s2, f2 = spread(ref, b, extra_lim)
+            s2 *= 0.5 if inv else 1.0
+            if s2 > sp:
+                sp, fld = s2, f2
         if sp > 1.0:
             return name, {
-                "error": "%s differs in %s (%.2f of half the limit)"
-                % (label, mm.spread.field, sp)
+                "error": "%s differs in %s (%.2f of half the limit)" % (label, fld, sp)
             }
         worst = max(worst, sp)
     d = os.path.join(OUT, st, name)
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, name + ".mop"), "w").write(text)
-    open(os.path.join(d, name + ".aux"), "w").write(res["aux"])
+    for src, dst in extra:
+        shutil.copy(src, os.path.join(d, dst))
     json.dump(ref, open(os.path.join(d, name + ".json"), "w"))
     return name, {"kept": round(worst, 3)}
+
+
+# ---------------------------------------------------------------- BONDS MULLIK (area 4)
+# AUX BOND_ORDERS (lower triangle with the valencies on the diagonal, bonds.F90) and the Mulliken charges of the main
+# output (mullik.F90 / mpcpop, six decimals)
+def bonds_fields(res):
+    aux, out = res.get("aux", ""), res.get("out", "")
+    m = list(re.finditer(r"BOND_ORDERS\[(\d+)\]=", aux))
+    if not m:
+        return {"error": "no bond orders"}
+    n = int(m[-1].group(1))
+    toks = [
+        x
+        for ln in aux[m[-1].end() :].split("\n")
+        if not ln.strip().startswith("#")
+        for x in ln.split()
+    ][:n]
+    bo = [float(x.replace("D", "E")) for x in toks]
+    i = out.rfind("MULLIKEN POPULATIONS AND CHARGES")
+    if i < 0:
+        return {"error": "no Mulliken charges"}
+    q = []
+    for ln in out[i:].split("\n")[3:]:
+        p = ln.split()
+        if len(p) != 4 or not p[0].isdigit():
+            break
+        q.append(float(p[3]))
+    if len(q) * (len(q) + 1) // 2 != n:
+        return {"error": "Mulliken table and bond orders disagree"}
+    return {"bond_orders": bo, "mulliken_charges": q}
+
+
+HOOKS = {
+    "bonds": (
+        bonds_fields,
+        {"bond_orders": 1e-4, "mulliken_charges": 1e-4},
+    ),
+}
 
 
 # ---------------------------------------------------------------- STATIC (area 1)
@@ -407,6 +478,11 @@ FEATURES = {
         process_kw,
     ),
     "static": ([1], static_cases, process_static),
+    "bonds": (
+        [4],
+        kw_cases(None, lambda seed, kw: True, ["BONDS MULLIK"], lambda v: "bonds"),
+        process_kw,
+    ),
 }
 
 

@@ -73,6 +73,9 @@ STATIC = {
     "polarizability_energy": 0.02,
     "polarizability_dipole": 0.05,
 }
+# BONDS and MULLIK (on jobs of the input-format area): the bond-order matrix (lower triangle, valencies on the
+# diagonal) and the Mulliken charges
+BONDS = {"bond_orders": 1e-4, "mulliken_charges": 1e-4}
 COSMO = {
     "heat_of_formation": 0.05,
     "atom_charges": 2e-3,
@@ -352,6 +355,8 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
             "internal_coordinates" in ref
         ):  # Z-matrix jobs; a PDB job has no internal-coordinate result
             t["internal"] = 0
+        if "bond_orders" in ref:
+            t.update(BONDS)
         return t
     raise ValueError(k)
 
@@ -577,6 +582,7 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         *THERMO,
         "polarizability_energy",
         "polarizability_dipole",
+        *BONDS,
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -691,7 +697,10 @@ def validate_reference(path: Path) -> None:
     if not isinstance(elements, list) or not elements:
         raise ValueError(f"Missing atom list in {path}")
     n = len(elements)
+    if "bond_orders" in fields and len(ref["bond_orders"]) != n * (n + 1) // 2:
+        raise ValueError(f"Incorrect bond_orders length in {path}")
     for field, width in (
+        ("mulliken_charges", 1),
         ("atom_charges", 1),
         ("gradients", 3),
         ("optimized_geometry", 3),
