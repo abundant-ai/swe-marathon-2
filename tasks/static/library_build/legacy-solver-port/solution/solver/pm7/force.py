@@ -158,7 +158,7 @@ def _symt_dip(deldip, mats, ipo):
     return out / nsym
 
 
-def hessian(z, coords, el, state, gnorm, precise, sym=None):
+def hessian(z, coords, el, state, gnorm, precise, sym=None, force=True):
     """FMAT.  Returns the lower-triangle Hessian (1-based (nvar+1)^2 array), in mdyn/A, and the dipole
     derivatives DELDIP (3, nvar): half the central difference of the dipole (Debye) at +-delta/2."""
     n = len(z)
@@ -178,7 +178,7 @@ def hessian(z, coords, el, state, gnorm, precise, sym=None):
             precise=precise,
             last=True,
             scfcrt=SCFCRT,
-            force=True,
+            force=force,
         )
         g = gradient.cartesian_gradient(z, x.reshape(n, 3), el, ev.scf, precise).ravel()
         if not want_dip:
@@ -275,6 +275,36 @@ def mopac_frame(coords):
 def force_job(
     job: Job, *, initial_coords: np.ndarray | None = None
 ) -> dict[str, float | list[float]]:
+    c = force_core(job, initial_coords=initial_coords)
+    heat, fr, mass, coords = c["heat"], c["fr"], c["mass"], c["coords"]
+    const = 0.5 * FPC_10 * FPC_6 * FPC_8 / (1.0e10 * 4.184)
+    zpe = float(np.sum(fr[fr > 0])) * const
+    out = {
+        "heat_of_formation": heat,
+        "zero_point_energy": zpe,
+        "frequencies": sorted(float(f) for f in fr),
+    }
+    if "THERMO" in job.keywords.upper():
+        dipt, redmas = _mode_properties(
+            c["vecs"][:, : c["nvib"]], c["w"], mass, c["deldip"]
+        )
+        out["vibrational_dipoles"] = [float(v) for v in dipt]
+        out["reduced_masses"] = [float(v) for v in redmas]
+        out.update(
+            thermo_table(
+                job.keywords,
+                coords,
+                mass,
+                linear_rot(coords, mass),
+                IROT[c["igroup"] - 1],
+                fr,
+                heat,
+            )
+        )
+    return out
+
+
+def force_core(job: Job, *, initial_coords=None, force_kw=True):
     """Compute the signed spectrum at a fixed geometry.
 
     Args:
@@ -299,7 +329,7 @@ def force_job(
             el,
             state=state,
             precise=job.precise,
-            force=True,
+            force=force_kw,
         )
     ev = evaluate(
         z,
@@ -309,7 +339,7 @@ def force_job(
         gnorm=0.0,
         precise=job.precise,
         last=True,
-        force=True,
+        force=force_kw,
     )
     heat = ev.heat
     ev = evaluate(
@@ -320,7 +350,7 @@ def force_job(
         gnorm=0.0,
         precise=job.precise,
         last=True,
-        force=True,
+        force=force_kw,
     )  # 2nd COMPFG (with gradient)
     g0 = gradient.cartesian_gradient(z, coords, el, ev.scf, job.precise)
     gnorm = float(np.sqrt(np.sum(g0**2)))
@@ -352,7 +382,9 @@ def force_job(
             )  # None: MOPAC stops with "PROBLEM IN SYMR"
         except Exception:
             sym = None
-    hm, deldip = hessian(z, coords, el, state, gnorm, job.precise, sym=sym)
+    hm, deldip = hessian(
+        z, coords, el, state, gnorm, job.precise, sym=sym, force=force_kw
+    )
     for loop in range(20):
         sumerr = 0.0
         for i in range(1, nvar + 1):
@@ -382,31 +414,23 @@ def force_job(
         freq[i] = freq[i] - j * 100
     freq = freq * 1.0e5
     c2pi = 1.0 / (FPC_8 * PI * 2.0)
-    fr = np.sign(freq) * np.sqrt(FPC_10 * np.abs(freq)) * c2pi
-    fr = fr[:nvib]
-    const = 0.5 * FPC_10 * FPC_6 * FPC_8 / (1.0e10 * 4.184)
-    zpe = float(np.sum(fr[fr > 0])) * const
-    out = {
-        "heat_of_formation": heat,
-        "zero_point_energy": zpe,
-        "frequencies": sorted(float(f) for f in fr),
+    fr_all = np.sign(freq) * np.sqrt(FPC_10 * np.abs(freq)) * c2pi
+    return {
+        "z": z,
+        "el": el,
+        "coords": coords,
+        "state": state,
+        "heat": heat,
+        "gnorm": gnorm,
+        "mass": mass,
+        "nvib": nvib,
+        "vecs": vecs,
+        "w": w,
+        "deldip": deldip,
+        "igroup": igroup,
+        "fr": fr_all[:nvib],
+        "fr_all": fr_all,
     }
-    if "THERMO" in job.keywords.upper():
-        dipt, redmas = _mode_properties(vecs[:, :nvib], w, mass, deldip)
-        out["vibrational_dipoles"] = [float(v) for v in dipt]
-        out["reduced_masses"] = [float(v) for v in redmas]
-        out.update(
-            thermo_table(
-                job.keywords,
-                coords,
-                mass,
-                linear_rot(coords, mass),
-                IROT[igroup - 1],
-                fr,
-                heat,
-            )
-        )
-    return out
 
 
 # symmetry numbers of the point groups, in the order of the original's group table (force.F90, IROT)

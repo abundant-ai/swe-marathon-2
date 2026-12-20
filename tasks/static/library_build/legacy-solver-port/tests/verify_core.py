@@ -76,6 +76,11 @@ STATIC = {
 # BONDS and MULLIK (on jobs of the input-format area): the bond-order matrix (lower triangle, valencies on the
 # diagonal) and the Mulliken charges
 BONDS = {"bond_orders": 1e-4, "mulliken_charges": 1e-4}
+# IRC (from a saddle point): the first 100 points of the path as the original reports them, potential energy
+# (kcal/mol) and distance moved from the saddle (Angstrom); the original reproduces them to about 1e-9 between runs,
+# threads and rotated copies
+IRC = {"heat_of_formation": 1e-3, "irc_potentials": 1e-3, "irc_movements": 1e-4}
+IRC_POINTS = 100
 COSMO = {
     "heat_of_formation": 0.05,
     "atom_charges": 2e-3,
@@ -185,6 +190,7 @@ TIMEOUT = {
     "pbcopt": 900,
     "ciopt": 900,
     "static": 900,
+    "irc": 900,
     "dsp": 900,
     "dopt": 900,
     "ci": 900,
@@ -337,6 +343,8 @@ def tolerances(ref: Mapping[str, object]) -> dict[str, float]:
         return CIOPT
     if k == "static":
         return STATIC
+    if k == "irc":
+        return IRC
     if k == "path":
         return {"path_points": 0.0}
     if k == "recovery":
@@ -583,6 +591,8 @@ def check_schema(got: Mapping[str, object], fields: set[str]) -> None:
         "polarizability_energy",
         "polarizability_dipole",
         *BONDS,
+        "irc_potentials",
+        "irc_movements",
     )
     for k in scalars:
         if k in fields and k in got and not is_number(got[k]):
@@ -729,6 +739,10 @@ def validate_reference(path: Path) -> None:
         len(ref[k]) != 3 for k in ("polarizability_energy", "polarizability_dipole")
     ):
         raise ValueError(f"Expected three polarizability eigenvalues in {path}")
+    if kind == "irc" and any(
+        len(ref[k]) != IRC_POINTS for k in ("irc_potentials", "irc_movements")
+    ):
+        raise ValueError(f"Expected {IRC_POINTS} IRC points in {path}")
     if kind not in {"path", "recovery", "ts", "cosmoopt", "pbcopt", "ciopt"}:
         return
     lines = path.with_suffix(".mop").read_text().upper().splitlines()

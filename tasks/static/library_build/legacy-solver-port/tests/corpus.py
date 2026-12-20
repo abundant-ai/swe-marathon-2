@@ -31,7 +31,7 @@ AREA_KINDS = {
     10: {"pbc"},
     11: {"recovery"},
     12: {"path"},
-    13: {"ts"},
+    13: {"ts", "irc"},
     14: {"cosmoopt"},
     15: {"pbcopt"},
     16: {"ciopt"},

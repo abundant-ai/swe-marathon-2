@@ -163,6 +163,13 @@ We use `PM7 TS PRECISE GNORM=0.01` with all four atoms free in Cartesian coordin
 
 Write `heat_of_formation` within 0.005 kcal/mol and `optimized_geometry` with every distance within 0.003 Angstrom. Also write `frequencies` for the six vibrational modes from a separate `PM7 PRECISE FORCE` calculation at the saddle, using the final AUX Cartesian coordinates to 13 decimal places. Give the imaginary mode a negative sign. Sort both spectra in ascending order for comparison. Exactly one mode must be negative and every frequency must agree within 3 cm⁻¹. This allows for the effect of small shifts in the optimized geometry. Examples start with `saddle_`. The search and frequency calculation together have 15 minutes.
 
+Other jobs of this section start at one of these saddles, already located, and follow the original's intrinsic reaction coordinate down one side: `IRC=1` or `IRC=-1`, sometimes with `PRECISE`, with `NOINTER XYZ` and no other keyword that changes the path. For them write `heat_of_formation` (that of the saddle as given) and:
+
+- `irc_potentials` (flat list of 100 numbers, kcal/mol): the potential energy of the first 100 points that the original reports for the path, in its order, starting at the saddle (its AUX `POTENTIAL:KCAL/MOL`, the "POTENTIAL" column of its IRC table)
+- `irc_movements` (flat list of 100 numbers, Angstrom): for the same points, the distance moved from the saddle that the original reports with each (its AUX `MOVEMENT:ANGSTROMS`, the "MOVEMENT" column)
+
+Heat of formation 1e-3 kcal/mol, every potential 1e-3 kcal/mol, every movement 1e-4 Angstrom. There are no examples of these jobs. A job has 15 minutes.
+
 ## Geometry optimization in solution
 
 Use `PM7 PRECISE EF GNORM=0.01 EPS=...` with the same solvent settings and charge and spin options as in “Molecules in solution”. All Cartesian coordinates are free. These systems have 2 to 10 atoms and dielectric constants from 4.81 to 78.4. Molecules with more than two atoms are nonlinear. The original finishes with a gradient norm below 0.1, sometimes stopping when the heat becomes stationary before reaching the requested norm.

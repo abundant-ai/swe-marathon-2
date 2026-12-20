@@ -105,6 +105,13 @@ def main(argv: list[str]) -> int:
                 indent=1,
             )
         return 0
+    if re.search(r"(^| )IRC=", job.keywords.upper()):
+        # intrinsic reaction coordinate from a saddle point (pm7/irc.py)
+        from pm7.irc import irc_job
+
+        with open(argv[2], "w") as f:
+            json.dump({"kind": "irc", **irc_job(job, 100)}, f, indent=1)
+        return 0
     if "TS" in job.keywords.upper().split():
         from pm7.saddle import locate
 

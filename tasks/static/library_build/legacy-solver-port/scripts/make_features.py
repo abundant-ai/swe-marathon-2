@@ -57,6 +57,11 @@ LIMITS = {
         "entropy": 2e-3,
         "thermo_heat_of_formation": 1e-3,
     },
+    "irc": {
+        "heat_of_formation": 1e-3,
+        "irc_potentials": 1e-3,
+        "irc_movements": 1e-4,
+    },
     "static": {
         "heat_of_formation": 1e-3,
         "polarizability_energy": 0.02,
@@ -465,6 +470,95 @@ def process_static(item):
     return name, {"kept": round(worst, 3)}
 
 
+# ---------------------------------------------------------------- IRC (area 13)
+# IRC=1 / IRC=-1 (with and without PRECISE, in turn) from the saddle point of every area-13 job (its reference
+# geometry, Cartesian, all coordinates flagged 1); the reference is the heat at the saddle and, for the first IRC_POINTS
+# points of the path, POTENTIAL:KCAL/MOL and MOVEMENT:ANGSTROMS of the AUX file. Paths shorter than IRC_MIN points
+# are not used.
+IRC_POINTS = 100
+IRC_MIN = 150
+IRC_VARIANTS = ["IRC=1", "IRC=-1", "PRECISE IRC=-1", "PRECISE IRC=1"]
+_irc_k = {"k": 0}
+
+
+def irc_cases(spec):
+    st, case = spec.split("/")
+    sd = os.path.join(SRC, st, "hidden", case)
+    seed = json.load(open(os.path.join(sd, case + ".json")))
+    if seed["kind"] != "ts":
+        return []
+    meth = seed["keywords"].split()[0]
+    x = np.array(seed["optimized_geometry"]).reshape(-1, 3)
+    out = []
+    for _ in range(2):
+        v = IRC_VARIANTS[_irc_k["k"] % len(IRC_VARIANTS)]
+        _irc_k["k"] += 1
+        kw = f"{meth} {v} NOINTER XYZ"
+        head = [kw, case + " " + v.lower(), ""]
+        rows = [(e, xx, ("1", "1", "1")) for e, xx in zip(seed["elements"], x)]
+        tag = (
+            v.lower().replace("precise ", "p").replace("irc=", "irc").replace("-", "m")
+        )
+        out.append((case + "_" + tag, write_cart(head, rows), (st, seed)))
+    return out
+
+
+def irc_ref(res):
+    aux = res.get("aux", "")
+    out = res.get("out", "")
+    if "HEAT_OF_FORMATION" not in aux:
+        return {"error": "no result"}
+    # the IRC table has an "ERROR" column
+    bad = [w for w in BAD if w in out.replace("TOTAL      ERROR", "")]
+    if bad:
+        return {"error": "output flags: " + ",".join(bad)}
+    pot = [
+        float(v.replace("D", "E"))
+        for v in re.findall(r"POTENTIAL:KCAL/MOL=(" + NUM + ")", aux)
+    ]
+    mov = [
+        float(v.replace("D", "E"))
+        for v in re.findall(r"MOVEMENT:ANGSTROMS=(" + NUM + ")", aux)
+    ]
+    if len(pot) < IRC_MIN or len(mov) != len(pot):
+        return {"error": "path of %d points" % len(pot)}
+    return {
+        "heat_of_formation": scal(aux, "HEAT_OF_FORMATION:KCAL/MOL"),
+        "irc_potentials": pot[:IRC_POINTS],
+        "irc_movements": mov[:IRC_POINTS],
+    }
+
+
+def process_irc(item):
+    name, text, (st, seed) = item
+    lim = LIMITS["irc"]
+    first, rest = text.split("\n", 1)
+    rtext = first + " AUX(PRECISION=9)\n" + rest
+    res = run(name, rtext, timeout=1800)
+    ref = irc_ref(res)
+    if "error" in ref:
+        return name, ref
+    worst = 0.0
+    checks = [("repeat", rtext, {}, 1.0), ("one thread", rtext, {"threads": 1}, 1.0)]
+    checks += [("rotated %d" % k, rotated(rtext, k), {}, 0.5) for k in (1, 2, 3)]
+    for label, tx, kw, f in checks:
+        r = irc_ref(run(name, tx, timeout=1800, **kw))
+        if "error" in r:
+            return name, {"error": label + ": " + r["error"]}
+        s, fld = spread(ref, r, lim)
+        s *= f
+        if s > 1.0:
+            return name, {"error": f"{label}: {fld} spread {s:.2f} of half the limit"}
+        worst = max(worst, s)
+    rec = {"kind": "irc", "elements": list(seed["elements"]), "keywords": first, **ref}
+    d = os.path.join(OUT, st, name)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, name + ".mop"), "w").write(text)
+    open(os.path.join(d, name + ".aux"), "w").write(res["aux"])
+    json.dump(rec, open(os.path.join(d, name + ".json"), "w"))
+    return name, {"kept": round(worst, 3)}
+
+
 def _ci_seed(seed, kw):
     return seed["kind"] in ("ci", "ciopt") and " C.I." in kw and " CIS" not in kw
 
@@ -478,6 +572,7 @@ FEATURES = {
         process_kw,
     ),
     "static": ([1], static_cases, process_static),
+    "irc": ([13], irc_cases, process_irc),
     "bonds": (
         [4],
         kw_cases(None, lambda seed, kw: True, ["BONDS MULLIK"], lambda v: "bonds"),
