@@ -1,0 +1,7 @@
+warning: unused function id
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn id<T>(x: T) -> T  {
+  │    -- unused function
+  │
+

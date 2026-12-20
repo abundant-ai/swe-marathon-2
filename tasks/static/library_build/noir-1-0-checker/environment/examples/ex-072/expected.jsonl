@@ -1,0 +1,6 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 11, "column": 21, "message": "unused global HANDLERS"}
+{"severity": "error", "file": "src/lib.nr", "line": 8, "column": 12, "message": "Could not resolve 'hash' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 12, "message": "Could not resolve 'hash' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 6, "column": 12, "message": "Could not resolve 'collections' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 11, "column": 31, "message": "Could not resolve 'UHashMap' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 12, "column": 5, "message": "Could not resolve 'UHashMap' in path"}

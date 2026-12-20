@@ -1,0 +1,29 @@
+error: No matching impl found for `Coin: Ord`
+   ┌─ src/lib.nr:13:5
+   │
+13 │     bigger(a, b)
+   │     ------ No impl for `Coin: Ord`
+   │
+
+error: No matching impl found for `Coin: Eq`
+   ┌─ src/lib.nr:17:5
+   │
+17 │     a == b
+   │     ------ No impl for `Coin: Eq`
+   │
+
+error: No matching impl found for `Coin: Default`
+   ┌─ src/lib.nr:25:5
+   │
+25 │     fresh()
+   │     ----- No impl for `Coin: Default`
+   │
+
+error: No matching impl found for `u8: From<u64>`
+   ┌─ src/lib.nr:33:5
+   │
+33 │     x.into()
+   │     ------ No impl for `u8: From<u64>`
+   │
+
+Aborting due to 4 previous errors

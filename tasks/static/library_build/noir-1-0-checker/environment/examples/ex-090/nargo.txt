@@ -1,0 +1,14 @@
+warning: unused variable y
+  ┌─ src/lib.nr:1:19
+  │
+1 │ fn foo(_ : Field, y : Field) {
+  │                   - unused variable
+  │
+
+warning: unused function foo
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn foo(_ : Field, y : Field) {
+  │    --- unused function
+  │
+

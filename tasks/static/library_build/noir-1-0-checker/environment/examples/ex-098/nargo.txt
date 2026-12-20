@@ -1,0 +1,36 @@
+error: `while` is only allowed in unconstrained functions
+  ┌─ src/main.nr:5:5
+  │
+5 │     while i < 9 {
+  │     ----- Constrained code must always have a known number of loop iterations
+  │
+
+error: Indexing arrays and vectors must be done with `u32`, not `u64`
+  ┌─ src/main.nr:6:21
+  │
+6 │         let d = row[i];
+  │                     -
+  │
+
+error: Indexing arrays and vectors must be done with `u32`, not `u8`
+  ┌─ src/main.nr:8:22
+  │
+8 │         assert(!seen[d]);
+  │                      -
+  │
+
+error: Indexing arrays and vectors must be done with `u32`, not `u8`
+  ┌─ src/main.nr:9:14
+  │
+9 │         seen[d] = true;
+  │              -
+  │
+
+error: break is only allowed in unconstrained functions
+   ┌─ src/main.nr:14:13
+   │
+14 │             break;
+   │             ------ Constrained code must always have a known number of loop iterations
+   │
+
+Aborting due to 5 previous errors

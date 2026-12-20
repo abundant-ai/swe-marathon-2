@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/main.nr", "line": 4, "column": 12, "message": "unused variable self"}
+{"severity": "warning", "file": "src/main.nr", "line": 8, "column": 12, "message": "unused variable self"}

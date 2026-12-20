@@ -1,0 +1,26 @@
+error: no associated item named `default` found for `Badge`
+   ┌─ src/lib.nr:26:20
+   │
+26 │     let b = Badge::default();
+   │                    ------- a path can only name an associated type, constant or function of `Badge`
+   │
+
+error: Object type is unknown in field access
+   ┌─ src/lib.nr:27:7
+   │
+27 │     b.level
+   │       ----- Type must be known by this point
+   │
+   = Try adding a type annotation for the object type before this expression
+
+error: The trait bound `License: Digest` is not satisfied
+   ┌─ src/lib.nr:6:21
+   │
+ 6 │ pub trait Signable: Digest {
+   │                     ------ required by this bound in `Signable`
+   ·
+15 │ impl Signable for License {
+   │                   ------- The trait `Digest` is not implemented for `License`
+   │
+
+Aborting due to 3 previous errors

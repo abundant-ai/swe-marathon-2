@@ -1,0 +1,36 @@
+warning: unused variable array
+  ┌─ src/main.nr:6:9
+  │
+6 │     let array = vector.as_array::<2>();
+  │         ----- unused variable
+  │
+
+error: No method named 'push_back' found for type '[_; 0]'
+  ┌─ src/main.nr:3:14
+  │
+3 │     vector = vector.push_back(1);
+  │              -------------------
+  │
+
+error: No method named 'push_back' found for type '[_; 0]'
+  ┌─ src/main.nr:4:14
+  │
+4 │     vector = vector.push_back(2);
+  │              -------------------
+  │
+
+error: No method named 'as_array' found for type '[_; 0]'
+  ┌─ src/main.nr:6:17
+  │
+6 │     let array = vector.as_array::<2>();
+  │                 ----------------------
+  │
+
+error: Type annotation needed
+  ┌─ src/main.nr:2:22
+  │
+2 │     let mut vector = [];
+  │                      -- Could not determine the type of the array
+  │
+
+Aborting due to 4 previous errors

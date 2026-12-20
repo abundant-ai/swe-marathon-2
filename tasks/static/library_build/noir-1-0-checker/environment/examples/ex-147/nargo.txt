@@ -1,0 +1,22 @@
+warning: unused variable total
+   ┌─ src/lib.nr:31:9
+   │
+31 │     let total = q.limit + q.offset;
+   │         ----- unused variable
+   │
+
+error: Function expects 2 parameters but 3 were given
+   ┌─ src/lib.nr:22:5
+   │
+22 │     Query::new().limit(n, 5).skip(n * 2)
+   │     ------------------
+   │
+
+error: Function expects 2 parameters but 1 was given
+   ┌─ src/lib.nr:26:5
+   │
+26 │     Query::new().limit(n).skip()
+   │     --------------------------
+   │
+
+Aborting due to 2 previous errors

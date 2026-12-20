@@ -1,0 +1,6 @@
+[package]
+name = "ex_055"
+type = "bin"
+authors = [""]
+
+[dependencies]

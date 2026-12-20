@@ -1,0 +1,1049 @@
+//! # The Elaborator
+//!
+//! The elaborator is the core semantic analysis phase of the compiler. It transforms collected,
+//! unresolved AST items into fully resolved and type-checked HIR through simultaneous and intertwined
+//! name resolution, type checking, trait resolution, and macro expansion. It also handles pattern
+//! elaboration, generic type processing, comptime interpretation, reference validation, and scope management.
+//!
+//! ## Architecture Overview
+//!
+//! The elaborator operates in several distinct phases, processing items in a specific order to handle
+//! dependencies correctly:
+//!
+//! ### Early Resolution
+//! 1. Globals - Set up their dependency ordering. Deferred for elaboration later after type resolution.
+//!    Globals will be lazily elaborated when other types or expressions bring them into scope.
+//! 2. Type aliases - Defined to allow their use in subsequent type definitions
+//!
+//! ### Type Collection
+//! 1. Struct definitions - Collected so their types are available for use
+//! 2. Enum definitions - Collected so their types are available for use
+//! 3. Trait definitions - Collected so trait bounds can be resolved
+//!
+//! ### Function metadata and Implementations
+//! 1. Function metadata - Signatures collected before bodies are elaborated
+//! 2. Trait methods - Method signatures collected from trait definitions
+//! 3. Impl blocks - Methods organized into their proper modules based on the impl's type
+//! 4. Trait impls - Linked to their corresponding traits and validated
+//!
+//! ### Global Elaboration
+//! - Elaborate any remaining globals which were not brought into scope.
+//!   Elaborated after type resolution since they may use struct types which need global type information
+//!
+//! ### Attribute Processing
+//! - Comptime attributes - Executed before function body elaboration, as generated items may change what is in scope or modify functions
+//!
+//! ### Full Item Elaboration
+//! 1. Functions - Function bodies elaborated (resolved & type-checked)
+//! 2. Traits - Trait default method implementations elaborated
+//! 3. Impls - Implementation method bodies elaborated
+//! 4. Trait impls - Trait implementation method bodies elaborated and validated against trait signatures
+//!
+//! ### Dependency Analysis
+//! Detect and report dependency cycles to prevent infinite elaboration loops
+//!
+//! ## Error Handling
+//!
+//! The elaborator accumulates errors rather than failing fast, allowing it to report multiple
+//! errors in a single compilation pass. Errors are collected throughout elaboration and may be
+//! wrapped with additional context when elaborating generated code (e.g., from attributes or
+//! comptime calls).
+
+use std::{cell::RefCell, collections::BTreeMap, collections::BTreeSet, rc::Rc};
+
+use crate::{
+    Type,
+    elaborator::types::WildcardDisallowedContext,
+    graph::CrateId,
+    hir::{
+        CheckState, Context,
+        comptime::{ComptimeError, ComptimeIo, EvaluationTracker, InterpreterError},
+        def_collector::{
+            dc_crate::{
+                CollectedItems, CompilationError, CompilationErrors, UnresolvedFunctions,
+                UnresolvedGlobal, UnresolvedImpl, UnresolvedTraitImpl, UnresolvedTypeAlias,
+            },
+            errors::DefCollectorErrorKind,
+        },
+        def_map::{DefMaps, ModuleData, ModuleId},
+        resolution::errors::ResolverError,
+        scope::ScopeForest as GenericScopeForest,
+    },
+    hir_def::{
+        expr::{HirCapturedVar, HirIdent},
+        types::Kind,
+    },
+    node_interner::{DependencyId, FuncId, GlobalId, NodeInterner, TraitId, TypeAliasId, TypeId},
+    parser::{ParserError, ParserErrorReason},
+    recursion::DataTypeGenerics,
+};
+use crate::{
+    graph::CrateGraph, hir::def_collector::dc_crate::UnresolvedTrait, usage_tracker::UsageTracker,
+};
+
+mod comptime;
+mod deferred;
+mod enums;
+mod expressions;
+mod function;
+mod function_context;
+mod generics;
+mod globals;
+mod impls;
+mod item_context;
+mod lints;
+mod options;
+mod path_resolution;
+mod patterns;
+mod primitive_types;
+mod scope;
+mod session;
+mod statements;
+mod structs;
+mod trait_impls;
+mod traits;
+pub mod types;
+mod unquote;
+mod variable;
+mod visibility;
+
+pub(crate) use self::deferred::Deferred;
+use self::traits::check_trait_impl_method_matches_declaration;
+use self::variable::VariableResolution;
+use fm::FileMap;
+use function_context::FunctionContext;
+use item_context::{GenericsContext, ImplContext, ItemContext, ModuleContext};
+use noirc_errors::Location;
+pub(crate) use options::ElaboratorOptions;
+pub use options::{FrontendOptions, UnstableFeature};
+pub use path_resolution::Turbofish;
+use path_resolution::{
+    PathResolution, PathResolutionItem, PathResolutionMode, PathResolutionTarget,
+};
+pub(crate) use path_resolution::{TypedPath, TypedPathSegment};
+pub use primitive_types::PrimitiveType;
+use session::ElaborationSession;
+
+/// Maximum number of recursive calls allowed at comptime.
+///
+/// Ideally we would like this to be 1000 to match what happens in ACIR,
+/// however due to the overhead of the `Interpreter` itself Rust itself
+/// would exhaust the stack earlier (or later, because `nargo` increases
+/// the stack size for parsing for example).
+///
+/// Potentially we could increase this if the `Interpreter` used an iterative
+/// strategy instead of recursion.
+///
+/// Note that if we increase this, currently we would hit the `MAX_EVALUATION_DEPTH`.
+const MAX_INTERPRETER_CALL_STACK_SIZE: usize = 100;
+
+/// Protect against stack overflows when elaborating deeply nested expressions.
+///
+/// We could use the `stacker` library to monitor the remaining stack depth,
+/// but in order to make tests repeatable across platforms with various stack
+/// size limits, we hard code a limit instead.
+///
+/// A similar measure exists in the parser.
+///
+/// Note that if we decrease this, it could be hit before `MAX_EVALUATION_DEPTH`
+/// while evaluating comptime expressions.
+const MAX_RECURSION_DEPTH: usize = 200;
+
+/// Maximum depth of macro expansion (attribute execution).
+///
+/// This prevents infinite recursion when an attribute generates code that
+/// triggers further attribute expansion, which would otherwise cause a
+/// Rust stack overflow.
+///
+/// This limit is lower than the [interpreter call stack limit][MAX_INTERPRETER_CALL_STACK_SIZE] because macro
+/// expansion involves more stack frames per level (elaboration, comptime evaluation, etc.).
+pub(crate) const MAX_MACRO_EXPANSION_DEPTH: usize = 32;
+
+/// `ResolverMetas` are tagged onto each definition to track how many times they are used
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResolverMeta {
+    used: bool,
+    mutated: bool,
+    ident: HirIdent,
+    warn_if_unused: bool,
+    warn_if_not_mutated: bool,
+}
+
+type ScopeForest = GenericScopeForest<String, ResolverMeta>;
+
+pub struct LambdaContext {
+    pub captures: Vec<HirCapturedVar>,
+    /// the index in the scope tree
+    /// (sometimes being filled by `ScopeTree`'s find method)
+    pub scope_index: usize,
+    /// If we know this lambda to be unconstrained.
+    pub unconstrained: bool,
+}
+
+pub struct Loop {
+    pub is_for: bool,
+    pub has_break: bool,
+}
+
+pub struct Elaborator<'context> {
+    scopes: ScopeForest,
+
+    pub(crate) errors: CompilationErrors,
+
+    pub(crate) interner: &'context mut NodeInterner,
+    pub(crate) def_maps: &'context mut DefMaps,
+    pub(crate) usage_tracker: &'context mut UsageTracker,
+    pub(crate) crate_graph: &'context CrateGraph,
+    pub(crate) files: &'context FileMap,
+    pub(crate) interpreter_output: &'context Option<Rc<RefCell<dyn std::io::Write>>>,
+    pub(crate) evaluation_tracker: Option<&'context mut EvaluationTracker>,
+
+    required_unstable_features: &'context BTreeMap<CrateId, Vec<UnstableFeature>>,
+
+    /// These are the globals that have yet to be elaborated.
+    /// This map is used to lazily evaluate these globals if they're encountered before
+    /// they are elaborated (e.g. in a function's type or another global's RHS).
+    unresolved_globals: &'context mut Deferred<GlobalId, UnresolvedGlobal>,
+
+    /// State describing the item currently being elaborated. Swapped as a unit by
+    /// [`Elaborator::with_item_context`] so that elaborating one item cannot disturb another's.
+    item: ItemContext,
+
+    /// In-resolution names
+    ///
+    /// This needs to be a set because we can have multiple in-resolution
+    /// names when resolving structs that are declared in reverse order of their
+    /// dependencies, such as in the following case:
+    ///
+    /// ```
+    /// struct Wrapper {
+    ///     value: Wrapped
+    /// }
+    /// struct Wrapped {
+    /// }
+    /// ```
+    resolving_ids: BTreeSet<TypeId>,
+
+    /// This is a stack of function contexts. Most of the time, for each function we
+    /// expect this to be of length one, containing each type variable and trait constraint
+    /// used in the function. This is also pushed to when a `comptime {}` block is used within
+    /// the function. Since it can force us to resolve that block's trait constraints earlier
+    /// so that they are resolved when the interpreter is run before the enclosing function
+    /// is finished elaborating. When this happens, we need to resolve any type variables
+    /// that were made within this block as well so that we can solve these traits.
+    function_context: Vec<FunctionContext>,
+
+    crate_id: CrateId,
+
+    /// Options from the nargo cli
+    options: ElaboratorOptions<'context>,
+
+    /// State shared with every nested elaborator created for comptime evaluation.
+    /// See the [`session`] module.
+    session: ElaborationSession,
+}
+
+#[derive(Copy, Clone)]
+pub enum ElaborateReason {
+    /// A function attribute generated an item that's being elaborated.
+    RunningAttribute(Location),
+    /// Evaluating a comptime call like `Module::add_item`
+    EvaluatingComptimeCall(&'static str, Location),
+}
+
+impl ElaborateReason {
+    fn to_macro_error(self, error: CompilationError) -> ComptimeError {
+        match self {
+            ElaborateReason::RunningAttribute(location) => {
+                ComptimeError::ErrorRunningAttribute { error: Box::new(error), location }
+            }
+            ElaborateReason::EvaluatingComptimeCall(method_name, location) => {
+                let error = Box::new(error);
+                ComptimeError::ErrorEvaluatingComptimeCall { method_name, error, location }
+            }
+        }
+    }
+}
+
+impl<'context> Elaborator<'context> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        interner: &'context mut NodeInterner,
+        def_maps: &'context mut DefMaps,
+        usage_tracker: &'context mut UsageTracker,
+        crate_graph: &'context CrateGraph,
+        files: &'context FileMap,
+        interpreter_output: &'context Option<Rc<RefCell<dyn std::io::Write>>>,
+        evaluation_tracker: Option<&'context mut EvaluationTracker>,
+        required_unstable_features: &'context BTreeMap<CrateId, Vec<UnstableFeature>>,
+        unresolved_globals: &'context mut Deferred<GlobalId, UnresolvedGlobal>,
+        crate_id: CrateId,
+        options: ElaboratorOptions<'context>,
+        session: ElaborationSession,
+    ) -> Self {
+        // Until an item installs its own context, paths resolve against the crate root.
+        let initial_module = def_maps[&crate_id].root();
+        Self {
+            scopes: ScopeForest::default(),
+            errors: CompilationErrors::default(),
+            interner,
+            def_maps,
+            usage_tracker,
+            crate_graph,
+            files,
+            interpreter_output,
+            evaluation_tracker,
+            required_unstable_features,
+            unresolved_globals,
+            item: ItemContext::new(ModuleContext::in_module(initial_module)),
+            crate_id,
+            resolving_ids: BTreeSet::new(),
+            function_context: vec![FunctionContext::default()],
+            options,
+            session,
+        }
+    }
+
+    /// Returns `true` if the current local module is the crate root,
+    /// and we are not inside an impl or trait impl.
+    pub(crate) fn is_at_crate_root(&self) -> bool {
+        self.item.impl_context.is_outside_any_impl_or_trait()
+            && self.item.module.is_in_module(self.def_maps[&self.crate_id].root())
+    }
+
+    pub(crate) fn from_context(
+        context: &'context mut Context,
+        crate_id: CrateId,
+        options: ElaboratorOptions<'context>,
+        comptime_io: &'context mut ComptimeIo,
+        state: &'context mut CheckState,
+    ) -> Self {
+        Self::new(
+            &mut context.def_interner,
+            &mut context.def_maps,
+            &mut context.usage_tracker,
+            &context.crate_graph,
+            context.file_manager.as_file_map(),
+            &comptime_io.output,
+            comptime_io.evaluation_tracker.as_mut(),
+            &context.required_unstable_features,
+            &mut state.unresolved_globals,
+            crate_id,
+            options,
+            ElaborationSession::default(),
+        )
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn elaborate(
+        context: &'context mut Context,
+        crate_id: CrateId,
+        items: CollectedItems,
+        options: ElaboratorOptions<'context>,
+        comptime_io: &'context mut ComptimeIo,
+        state: &'context mut CheckState,
+    ) -> CompilationErrors {
+        Self::elaborate_and_return_self(context, crate_id, items, options, comptime_io, state)
+            .errors
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn elaborate_and_return_self(
+        context: &'context mut Context,
+        crate_id: CrateId,
+        items: CollectedItems,
+        options: ElaboratorOptions<'context>,
+        comptime_io: &'context mut ComptimeIo,
+        state: &'context mut CheckState,
+    ) -> Self {
+        let mut this = Self::from_context(context, crate_id, options, comptime_io, state);
+        this.elaborate_items(items);
+        this.check_and_pop_function_context();
+        this.check_where_clauses_without_generics();
+        this
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn elaborate_items(&mut self, mut items: CollectedItems) {
+        // When `elaborate_items` runs recursively (from within an attribute that
+        // generated new items), the parent's still-deferred metas live in the same
+        // `unresolved_function_metas` map. Snapshot them so we exclude them from
+        // every drain in this call: they must remain pending for the parent's own
+        // post-attribute drain. They stay in the map (so lazy resolution from
+        // generated bodies can still pull them out on demand), we just don't
+        // unconditionally resolve them here.
+        // The same is true for struct fields, enum variants and globals.
+        let outer_pending_functions = self.session.deferred.function_metas.pending();
+        let outer_pending_struct_fields = self.session.deferred.struct_fields.pending();
+        let outer_pending_enum_variants = self.session.deferred.enum_variants.pending();
+        let outer_pending_globals = self.unresolved_globals.pending();
+
+        // Scope the pending trait-method bookkeeping to this call so that a
+        // recursive `elaborate_items` (from a comptime attribute that generated
+        // new items) doesn't consume the outer call's entries. We restore the
+        // outer state on exit so the outer call can process them when its own
+        // post-attribute drain runs.
+        let outer_pending_trait_work = std::mem::take(&mut self.session.deferred.trait_work);
+
+        self.set_unresolved_globals_ordering(items.globals);
+
+        for (alias_id, alias) in items.type_aliases {
+            self.define_type_alias(alias_id, alias);
+        }
+
+        // Check for type aliases cycles
+        self.push_errors(self.interner.check_for_dependency_cycles());
+
+        // Must resolve types before we resolve globals.
+        self.collect_struct_definitions(&items.structs);
+        self.collect_enum_definitions(&items.enums);
+        self.collect_traits(&mut items.traits);
+
+        self.register_function_metas(
+            &mut items.functions,
+            &mut items.impls,
+            &mut items.trait_impls,
+        );
+
+        // Before we resolve any function symbols we must go through our impls and
+        // re-collect the methods within into their proper module. This cannot be
+        // done during def collection since we need to be able to resolve the type of
+        // the impl since that determines the module we should collect into.
+        for ((self_type, module), impls) in &mut items.impls {
+            self.collect_impls(*module, impls, self_type);
+        }
+
+        self.collect_trait_methods(&mut items.traits);
+
+        // Bind trait impls to their trait. Collect trait functions, that have a
+        // default implementation, which hasn't been overridden.
+        for trait_impl in &mut items.trait_impls {
+            self.collect_trait_impl(trait_impl);
+        }
+        self.check_overlapping_trait_impls(items.trait_impls.iter().filter_map(|t| t.impl_id));
+
+        // The stdlib doesn't generate types at compile time so it's fine to eagerly resolve
+        // function metas and globals now. Not doing this leads to some dependency issues regarding
+        // trait functions. The stdlib is simple and will likely remain simple so this is fine.
+        if self.crate_id.is_stdlib() {
+            self.resolve_unresolved_function_metas_skipping(&outer_pending_functions);
+            self.elaborate_remaining_globals();
+        }
+
+        // We have to run any comptime attributes on functions before the function is elaborated
+        // since the generated items are checked beforehand as well.
+        self.run_attributes(
+            &items.traits,
+            &items.structs,
+            &items.functions,
+            &items.impls,
+            &items.module_attributes,
+        );
+
+        // Drain struct fields *before* function metas: a function meta's
+        // signature-validity check (`Type::is_valid_for_program`, used inside
+        // `define_function_meta`) walks into struct fields and would
+        // misclassify a struct as an enum if its fields are still unresolved
+        // (`get_fields(...)` returns `None`). Struct field resolution itself
+        // doesn't depend on function metas, so this order is safe.
+        // Outer-pending struct fields are kept for the outer call.
+        self.resolve_unresolved_struct_fields_skipping(&outer_pending_struct_fields);
+
+        // Drain enum variants right after struct fields. Variant constructor
+        // registration (`define_enum_variant_function`/`_global`) populates the
+        // module def-map with the variant names, which path resolution in
+        // function bodies (elaborated below) needs to see. Outer-pending enum
+        // variants are kept for the outer call.
+        self.resolve_unresolved_enum_variants_skipping(&outer_pending_enum_variants);
+
+        // Drain remaining globals now that attribute-generated items are in
+        // scope. Cross-references with struct fields and function metas are
+        // handled by their respective lazy entry points, so the slot between
+        // the two drains is safe. Outer-pending globals are kept for the outer
+        // call.
+        self.resolve_unresolved_globals_skipping(&outer_pending_globals);
+
+        // Drain the remaining function metas now that attributes have run.
+        // Items generated by attributes (such as new structs) are now in
+        // scope, so a signature like `fn bar(_: Generated)` can finally
+        // resolve. Outer-pending metas are still skipped — only this call's
+        // metas are drained.
+        self.resolve_unresolved_function_metas_skipping(&outer_pending_functions);
+
+        // Now that trait method metas are defined, fill in the stub
+        // `TraitFunction` records on each trait, and run the empty-body /
+        // signature checks for trait methods declared without a body. Then run
+        // any deferred where-clause-against-trait checks for trait impls.
+        self.populate_resolved_trait_method_records();
+        self.elaborate_pending_no_body_trait_methods();
+        self.run_pending_where_clause_checks();
+
+        // Run whole-program struct checks that need every struct's fields to
+        // be resolved. Held back from `collect_struct_definitions` (deferred
+        // path) so they don't fire on stub fields.
+        self.check_for_nested_vectors_in(&items.structs);
+
+        // Check for dependency cycles before elaborating function bodies.
+        // This breaks cyclic type aliases (replacing them with Type::Error) so that
+        // later phases like path resolution don't infinite-loop following alias chains.
+        self.push_errors(self.interner.check_for_dependency_cycles());
+
+        for functions in items.functions {
+            self.elaborate_functions(functions);
+        }
+
+        self.elaborate_traits(items.traits);
+
+        for impls in items.impls.into_values() {
+            self.elaborate_impls(impls);
+        }
+
+        for trait_impl in items.trait_impls {
+            self.elaborate_trait_impl(trait_impl);
+        }
+
+        // Restore the outer call's pending bookkeeping so it can be processed
+        // when the outer `elaborate_items` runs its own post-drain phases.
+        let inner =
+            std::mem::replace(&mut self.session.deferred.trait_work, outer_pending_trait_work);
+        self.session.deferred.trait_work.records.extend(inner.records);
+        self.session.deferred.trait_work.no_body_func_ids.extend(inner.no_body_func_ids);
+        self.session.deferred.trait_work.where_clause_checks.extend(inner.where_clause_checks);
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn elaborate_functions(&mut self, functions: UnresolvedFunctions) {
+        for (_, id, _) in functions.functions {
+            self.elaborate_function(id);
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn push_err(&mut self, error: impl Into<CompilationError>) {
+        self.errors.push(error);
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn push_errors<E: Into<CompilationError>>(
+        &mut self,
+        errors: impl IntoIterator<Item = E>,
+    ) {
+        self.errors.extend(errors);
+    }
+
+    /// Run a given function while also tracking whether any new errors were generated as a result.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn with_error_guard<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, bool) {
+        // Count actual errors (ignore warnings)
+        let initial_error_count = self.errors.len();
+        let result = f(self);
+        let has_new_errors = self.errors.iter().skip(initial_error_count).any(|e| e.is_error());
+        (result, has_new_errors)
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn run_lint(&mut self, lint: impl Fn(&Elaborator) -> Option<CompilationError>) {
+        if let Some(error) = lint(self) {
+            self.push_err(error);
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn resolve_module_by_path(&mut self, path: TypedPath) -> Option<ModuleId> {
+        match self.resolve_path_as_type(path) {
+            Ok(PathResolution { item: PathResolutionItem::Module(module_id), errors }) => {
+                self.push_errors(errors);
+                Some(module_id)
+            }
+            _ => None,
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn resolve_trait_by_path(&mut self, path: TypedPath) -> Option<TraitId> {
+        let error = match self.resolve_path_as_type(path.clone()) {
+            Ok(PathResolution { item: PathResolutionItem::Trait(trait_id), errors }) => {
+                self.push_errors(errors);
+                return Some(trait_id);
+            }
+            Ok(_) => DefCollectorErrorKind::NotATrait { not_a_trait_name: path },
+            Err(_) => DefCollectorErrorKind::TraitNotFound { trait_path: path },
+        };
+        self.push_err(error);
+        None
+    }
+
+    /// Resolve a path to the [`FuncId`] of the function it refers to, pushing a diagnostic and
+    /// returning `None` if the path does not resolve or resolves to a non-function item.
+    ///
+    /// Used to coerce a path passed as a `FunctionDefinition` attribute argument into the function
+    /// it names, mirroring [`Self::resolve_trait_by_path`].
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn resolve_function_by_path(&mut self, path: TypedPath) -> Option<FuncId> {
+        let location = path.location;
+        match self.resolve_path_or_error(path.clone(), PathResolutionTarget::Value) {
+            Ok(item) => {
+                if let Some(func_id) = item.function_id() {
+                    Some(func_id)
+                } else {
+                    let found = item.description(self.interner);
+                    self.push_err(ResolverError::Expected {
+                        location,
+                        expected: "function",
+                        found,
+                    });
+                    None
+                }
+            }
+            Err(error) => {
+                // A `Type::method` path (an inherent or trait-impl method) is not resolvable as a
+                // value path, but it resolves the same way the expression `Type::method` does. Try
+                // that before surfacing the original path-resolution error.
+                if let Some(VariableResolution::Ident(_, Some(item))) = self.resolve_variable(path)
+                    && let Some(func_id) = item.function_id()
+                {
+                    return Some(func_id);
+                }
+                self.push_err(error);
+                None
+            }
+        }
+    }
+
+    /// Calls `visit` on every type reachable from `typ`, including `typ` itself.
+    ///
+    /// The walk is [`Type::visit_reachable`], the one the whole-type questions in `hir_def::types`
+    /// are asked over, so a visitor here is a pre-pass for one of them: it sees every type its
+    /// consumer will see, and `visit` runs on a type before that type's fields, variants or
+    /// aliased type are read, so a visitor that resolves a deferred body sees the resolved one on
+    /// the way down. A data type's generics are reached as well, so the walk reaches every data
+    /// type *named* by `typ` and not only those a value of it is built from.
+    fn visit_data_types_in(&mut self, typ: &Type, visit: &mut impl FnMut(&mut Self, &Type)) {
+        typ.visit_reachable(DataTypeGenerics::Named, &mut |typ| {
+            visit(self, typ);
+            false
+        });
+    }
+
+    /// Marks every struct reachable from `typ` as constructed, resolving any deferred fields on
+    /// the way down so the walk can see what each struct is built from.
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn mark_type_as_used(&mut self, typ: &Type) {
+        self.visit_data_types_in(typ, &mut |this, typ| {
+            let Type::DataType(datatype, _) = typ else { return };
+            this.mark_struct_as_constructed(datatype);
+            let datatype_id = datatype.borrow().id;
+            this.define_struct_fields_if_undefined(datatype_id);
+        });
+    }
+
+    /// Resolves the fields or variants of every data type reachable from `typ` that is still
+    /// deferred.
+    ///
+    /// Used at sites that ask whole-type questions (`is_valid_for_unconstrained_boundary`,
+    /// `contains_vector`, and so on) which read fields and variants directly, and would otherwise
+    /// read a stub `StructWithUnknownFields` body as an enum, or an unresolved enum as neither.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn define_deferred_data_types_in(&mut self, typ: &Type) {
+        self.visit_data_types_in(typ, &mut |this, typ| {
+            let Type::DataType(datatype, _) = typ else { return };
+            let datatype_id = datatype.borrow().id;
+            this.define_struct_fields_if_undefined(datatype_id);
+            this.define_enum_variants_if_undefined(datatype_id);
+        });
+    }
+
+    /// Returns `true` if the current module is a contract.
+    ///
+    /// This is usually determined by `self.module_id()`, but it can
+    /// be overridden for impls. Impls are an odd case since the methods within resolve
+    /// as if they're in the parent module, but should be placed in a child module.
+    /// Since they should be within a child module, they should be elaborated as if
+    /// `in_contract` is `false` so we can still resolve them in the parent module without them being in a contract.
+    fn in_contract(&self) -> bool {
+        self.module_is_contract(self.module_id())
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn module_is_contract(&self, module_id: ModuleId) -> bool {
+        module_id.module(self.def_maps).is_contract
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn elaborate_traits(&mut self, traits: BTreeMap<TraitId, UnresolvedTrait>) {
+        for unresolved_trait in traits.into_values() {
+            self.elaborate_functions(unresolved_trait.fns_with_default_impl);
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn elaborate_impls(&mut self, impls: Vec<UnresolvedImpl>) {
+        for unresolved_impl in impls {
+            self.elaborate_functions(unresolved_impl.methods);
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn elaborate_trait_impl(&mut self, trait_impl: UnresolvedTraitImpl) {
+        // The impl's where clause and its methods' signatures are resolved against the impl
+        // header, so the checks below run with its generics and trait ids in scope. The method
+        // bodies are elaborated outside that context: `elaborate_function` installs one of its
+        // own from each method's `FuncMeta`, and reads nothing from the context it is called in.
+        let context = ItemContext::new(ModuleContext::in_module(trait_impl.module_id))
+            .with_impl(ImplContext::in_trait_impl(None, trait_impl.trait_id, trait_impl.impl_id))
+            .with_generics(GenericsContext::new(trait_impl.resolved_generics.clone(), Vec::new()));
+        self.with_item_context(context, |this| {
+            this.add_trait_impl_assumed_trait_implementations(trait_impl.impl_id);
+            this.check_trait_impl_where_clause_matches_trait_where_clause(&trait_impl);
+            this.remove_trait_impl_assumed_trait_implementations(trait_impl.impl_id);
+
+            // Inherited defaults are typed once at the trait definition; their bodies match the
+            // declaration by construction and re-elaborating them per impl would duplicate
+            // diagnostics (and waste work).
+            for (module, function, noir_function) in &trait_impl.methods.functions {
+                if trait_impl.inherited_default_method_func_ids.contains(function) {
+                    continue;
+                }
+                let errors = this.in_local_module(*module, |this| {
+                    check_trait_impl_method_matches_declaration(this, *function, noir_function)
+                });
+                this.push_errors(errors);
+            }
+        });
+
+        for (_, id, _) in &trait_impl.methods.functions {
+            if trait_impl.inherited_default_method_func_ids.contains(id) {
+                continue;
+            }
+            self.elaborate_function(*id);
+        }
+    }
+
+    pub(crate) fn get_module(&self, module: ModuleId) -> &ModuleData {
+        let message = "A crate should always be present for a given crate id";
+        &self.def_maps.get(&module.krate).expect(message)[module.local_id]
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn get_module_mut(def_maps: &mut DefMaps, module: ModuleId) -> &mut ModuleData {
+        let message = "A crate should always be present for a given crate id";
+        &mut def_maps.get_mut(&module.krate).expect(message)[module.local_id]
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn define_type_alias(&mut self, alias_id: TypeAliasId, alias: UnresolvedTypeAlias) {
+        let context = ItemContext::new(ModuleContext::of_item(
+            alias.module_id,
+            DependencyId::Alias(alias_id),
+        ))
+        .in_comptime(alias.type_alias_def.comptime);
+        self.with_item_context(context, |this| this.define_type_alias_in_context(alias_id, alias));
+    }
+
+    /// Resolves the aliased type and records it on the interner.
+    ///
+    /// Expects the alias's own [`ItemContext`] to be installed, as done by
+    /// [`Self::define_type_alias`].
+    fn define_type_alias_in_context(&mut self, alias_id: TypeAliasId, alias: UnresolvedTypeAlias) {
+        let name = &alias.type_alias_def.name;
+        let visibility = alias.type_alias_def.visibility;
+        let location = alias.type_alias_def.location;
+
+        let generics = self.add_generics(&alias.type_alias_def.generics);
+        let wildcard_allowed = types::WildcardAllowed::No(WildcardDisallowedContext::TypeAlias);
+        let previous_impl_trait_context = self
+            .item
+            .impl_trait_is_disallowed
+            .replace(types::ImplTraitDisallowedContext::TypeAlias);
+        let (typ, num_expr) = if let Some(num_type) = alias.type_alias_def.numeric_type {
+            let num_type = self.resolve_type(num_type, wildcard_allowed);
+            let kind = Kind::numeric(num_type);
+            let num_expr = alias.type_alias_def.typ.typ.try_into_expression();
+
+            if let Some(num_expr) = num_expr {
+                let typ =
+                    self.resolve_type_with_kind(alias.type_alias_def.typ, &kind, wildcard_allowed);
+                if let Type::Alias(ref alias_ref, _) = typ {
+                    if alias_ref.borrow().numeric_expr.is_none() {
+                        self.push_err(CompilationError::ResolverError(
+                            ResolverError::InvalidNumericAliasExpression {
+                                location: alias.type_alias_def.numeric_location,
+                            },
+                        ));
+                        (Type::Error, None)
+                    } else {
+                        (typ, Some(num_expr))
+                    }
+                } else {
+                    (typ, Some(num_expr))
+                }
+            } else {
+                self.push_err(CompilationError::ResolverError(
+                    ResolverError::ExpectedNumericExpression {
+                        typ: alias.type_alias_def.typ.typ.to_string(),
+                        location: alias.type_alias_def.numeric_location,
+                    },
+                ));
+                (Type::Error, None)
+            }
+        } else {
+            (self.use_type(alias.type_alias_def.typ, wildcard_allowed), None)
+        };
+
+        self.item.impl_trait_is_disallowed = previous_impl_trait_context;
+
+        if !visibility.is_private() {
+            self.check_type_is_not_more_private_then_item(name, visibility, &typ, location);
+        }
+        self.interner.set_type_alias(alias_id, typ, generics, num_expr);
+    }
+
+    /// True if we're currently within a constrained function or lambda.
+    /// Defaults to `true` if the current function is unknown.
+    fn in_constrained_function(&self) -> bool {
+        if self.in_comptime_context() {
+            return false;
+        }
+
+        let in_unconstrained_function = self.item.module.current_item().is_some_and(|id| {
+            if let DependencyId::Function(id) = id {
+                self.interner.function_meta(&id).is_unconstrained()
+            } else {
+                false
+            }
+        });
+
+        let in_unconstrained_lambda =
+            self.item.body.current_lambda().is_some_and(|lambda| lambda.unconstrained);
+
+        !in_unconstrained_function && !in_unconstrained_lambda
+    }
+
+    /// Register a use of the given unstable feature. Errors if the feature has not
+    /// been explicitly enabled in this package.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn use_unstable_feature(&mut self, feature: UnstableFeature, location: Location) {
+        // Is the feature globally enabled via CLI options?
+        if self.options.enabled_unstable_features.contains(&feature) {
+            return;
+        }
+
+        // Can crates require unstable features in their manifest?
+        let enable_required_unstable_features = self.options.enabled_unstable_features.is_empty()
+            && !self.options.disable_required_unstable_features;
+
+        // Is it required by the current crate?
+        if enable_required_unstable_features
+            && self
+                .required_unstable_features
+                .get(&self.crate_id)
+                .is_some_and(|fs| fs.contains(&feature))
+        {
+            return;
+        }
+
+        let reason = ParserErrorReason::ExperimentalFeature(feature);
+        self.push_err(ParserError::with_reason(reason, location));
+    }
+
+    /// Run the given function using the resolver and return true if any errors (not warnings)
+    /// occurred while running it.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn errors_occurred_in<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (bool, T) {
+        let previous_errors = self.errors.len();
+        let ret = f(self);
+        let errored = self.errors.iter().skip(previous_errors).any(|error| error.is_error());
+        (errored, ret)
+    }
+
+    /// Push a new location to the interpreter call stack.
+    ///
+    /// Return [`InterpreterError::StackOverflow`] if the stack size exceeds `MAX_INTERPRETER_CALL_STACK_SIZE`.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn push_interpreter_call_stack(
+        &mut self,
+        location: Location,
+    ) -> Result<(), InterpreterError> {
+        if self.session.interpreter_call_stack.len() >= MAX_INTERPRETER_CALL_STACK_SIZE {
+            return Err(InterpreterError::StackOverflow {
+                location,
+                call_stack: self.session.interpreter_call_stack.clone(),
+            });
+        }
+        self.session.interpreter_call_stack.push_back(location);
+        Ok(())
+    }
+
+    /// Pops the last item from the interpreter call stack.
+    ///
+    /// Panics if the call stack is empty.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn pop_interpreter_call_stack(&mut self) {
+        self.session
+            .interpreter_call_stack
+            .pop_back()
+            .expect("call stack pushes and pops should be balanced");
+    }
+
+    /// The current interpreter call stack.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) fn interpreter_call_stack(&self) -> &imbl::Vector<Location> {
+        &self.session.interpreter_call_stack
+    }
+
+    /// Check the current recursion depth. if the limit has been reached,
+    /// emit an error and return `true`, otherwise return `false`.
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn inc_recursion_depth(&mut self, location: Location) -> bool {
+        if self.session.recursion_depth >= MAX_RECURSION_DEPTH {
+            self.push_err(ResolverError::MaximumRecursionDepthExceeded { location });
+            false
+        } else {
+            self.session.recursion_depth = self.session.recursion_depth.saturating_add(1);
+            true
+        }
+    }
+
+    /// Decrease the recursion depth, assuming we called `inc_recursion_depth` before and it returned `true`.
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn dec_recursion_depth(&mut self) {
+        self.session.recursion_depth = self.session.recursion_depth.saturating_sub(1);
+    }
+}
+
+#[cfg(feature = "test_utils")]
+pub mod test_utils {
+    use std::cell::RefCell;
+    use std::io::Write;
+    use std::rc::Rc;
+
+    use crate::hir::comptime::InterpreterError;
+    use crate::{hir::def_collector::dc_crate::CompilationError, parser::ParserError};
+
+    /// The possible errors of interpreting given code
+    /// into a monomorphized AST expression.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum ElaboratorError {
+        Parse(Vec<ParserError>),
+        Compile(Vec<CompilationError>),
+        Interpret(InterpreterError),
+        HIRConvert(InterpreterError),
+    }
+
+    /// Interpret source code using the elaborator, without
+    /// parsing and compiling it with nargo, converting
+    /// the result into a monomorphized AST expression.
+    ///
+    /// The source is treated as root and stdlib, so stdlib snippets are allowed.
+    pub fn interpret<W: Write + 'static>(
+        src: &str,
+        output: Rc<RefCell<W>>,
+    ) -> Result<crate::monomorphization::ast::Expression, ElaboratorError> {
+        use crate::elaborator::ElaboratorOptions;
+        use crate::monomorphization::{Monomorphizer, debug_types::DebugTypeTracker};
+        use crate::parse_program;
+        use crate::{
+            elaborator::Elaborator,
+            hir::{
+                CheckState, Context, ParsedFiles,
+                comptime::ComptimeIo,
+                def_collector::{dc_crate::DefCollector, dc_mod::collect_defs},
+                def_map::{CrateDefMap, ModuleData, ModuleId},
+            },
+        };
+        use fm::{FileId, FileManager};
+        use noirc_errors::Location;
+        use std::path::PathBuf;
+
+        let file = FileId::default();
+
+        let location = Location::new(Default::default(), file);
+        let root_module = ModuleData::new(
+            None,
+            None,
+            location,
+            Vec::new(),
+            Vec::new(),
+            false, // is contract
+            false, // is struct
+        );
+
+        let file_manager = FileManager::new(&PathBuf::new());
+        let parsed_files = ParsedFiles::new();
+        let mut context = Context::new(file_manager, parsed_files);
+        context.def_interner.populate_dummy_operator_traits();
+        let mut comptime_io = ComptimeIo::printing_to(output);
+
+        let krate = context.crate_graph.add_crate_root_and_stdlib(FileId::dummy());
+
+        let (module, errors) = parse_program(src, file);
+        // Skip parser warnings
+        let errors: Vec<_> = errors.iter().filter(|e| !e.is_warning()).cloned().collect();
+        if !errors.is_empty() {
+            return Err(ElaboratorError::Parse(errors));
+        }
+
+        let ast = module.into_sorted();
+
+        let def_map = CrateDefMap::new(krate, root_module);
+        let root_module_id = def_map.root();
+        let mut collector = DefCollector::new(def_map);
+        let reuse_existing_module_declarations = false;
+
+        let mut state = CheckState::default();
+        collect_defs(
+            &mut collector,
+            ast,
+            FileId::dummy(),
+            root_module_id,
+            krate,
+            &mut context,
+            &mut state,
+            reuse_existing_module_declarations,
+        );
+        context.def_maps.insert(krate, collector.def_map);
+
+        let main = context.def_maps[&krate].main_function().expect("Expected 'main' function");
+
+        let mut elaborator = Elaborator::elaborate_and_return_self(
+            &mut context,
+            krate,
+            collector.items,
+            ElaboratorOptions::test_default(),
+            &mut comptime_io,
+            &mut state,
+        );
+
+        // Skip the elaborator's compilation warnings
+        let errors: Vec<_> = elaborator.errors.iter().filter(|&e| e.is_error()).cloned().collect();
+        if !errors.is_empty() {
+            return Err(ElaboratorError::Compile(errors));
+        }
+
+        // Mirror `Context::interpret_function`: enter the interpreter with the module of the
+        // function being run rather than relying on the module the elaborator happened to leave set.
+        let source_module = elaborator.interner.function_meta(&main).source_module;
+        let module = ModuleId { krate, local_id: source_module };
+
+        // The most straightforward way to convert the interpreter result into
+        // an acceptable monomorphized AST expression seems to be converting it
+        // into HIR first and then processing it with the monomorphizer
+        let expr_id = elaborator.setup_interpreter_for(module, |interpreter| match interpreter
+            .call_function(main, Vec::new(), Default::default(), Location::dummy())
+        {
+            Err(e) => Err(ElaboratorError::Interpret(e)),
+            Ok(value) => value
+                .into_runtime_hir_expression(
+                    interpreter.elaborator.interner,
+                    interpreter.elaborator.files,
+                    Location::dummy(),
+                )
+                .map_err(ElaboratorError::HIRConvert),
+        })?;
+
+        let mut monomorphizer =
+            Monomorphizer::new(elaborator.interner, DebugTypeTracker::default(), None, false);
+        let expr = monomorphizer.expr(expr_id).expect("monomorphization error while converting interpreter execution result, should not be possible");
+        Ok(expr)
+    }
+}

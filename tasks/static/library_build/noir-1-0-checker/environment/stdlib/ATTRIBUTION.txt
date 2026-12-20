@@ -1,0 +1,4 @@
+Source: https://github.com/noir-lang/noir, tag v1.0.0, commit 275d3ab1a5c916c6ea73e8d6b943f685f574500c
+Path in the source tree: noir_stdlib/src and noir_stdlib/Nargo.toml
+Retrieved: 2026-12-04
+Licence: dual Apache-2.0 / MIT (LICENSE-APACHE, LICENSE-MIT in this folder), unmodified.

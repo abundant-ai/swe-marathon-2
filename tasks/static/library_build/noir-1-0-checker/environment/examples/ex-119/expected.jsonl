@@ -1,0 +1,3 @@
+{"severity": "error", "file": "src/lib.nr", "line": 27, "column": 24, "message": "Vectors cannot be returned from an unconstrained runtime to a constrained runtime"}
+{"severity": "error", "file": "src/lib.nr", "line": 29, "column": 22, "message": "Vectors cannot be returned from an unconstrained runtime to a constrained runtime"}
+{"severity": "error", "file": "src/lib.nr", "line": 32, "column": 25, "message": "Vectors cannot be returned from an unconstrained runtime to a constrained runtime"}

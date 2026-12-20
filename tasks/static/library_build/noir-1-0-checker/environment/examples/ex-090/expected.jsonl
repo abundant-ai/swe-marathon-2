@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 19, "message": "unused variable y"}
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 4, "message": "unused function foo"}

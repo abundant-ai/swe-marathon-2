@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 27, "column": 13, "message": "Unnecessary `unsafe` block"}
+{"severity": "error", "file": "src/lib.nr", "line": 21, "column": 5, "message": "Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block"}

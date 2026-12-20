@@ -1,0 +1,11 @@
+error: Impl for type `(Field, Field)` overlaps with existing impl
+  ┌─ src/lib.nr:4:12
+  │
+4 │ impl<A, B> Trait for (A, B) {}
+  │            ----- Previous impl defined here
+  ·
+7 │ impl Trait for (Field, Field) {}
+  │                -------------- Overlapping impl
+  │
+
+Aborting due to 1 previous error

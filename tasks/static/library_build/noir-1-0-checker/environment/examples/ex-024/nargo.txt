@@ -1,0 +1,14 @@
+warning: unused variable v1
+  ┌─ src/lib.nr:3:9
+  │
+3 │     let v1: BoundedVec<Field, 3> = BoundedVec::new();
+  │         -- unused variable
+  │
+
+warning: unused function good
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn good() -> BoundedVec<Field, 10> {
+  │    ---- unused function
+  │
+

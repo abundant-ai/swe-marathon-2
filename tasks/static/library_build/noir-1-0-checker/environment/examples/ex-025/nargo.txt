@@ -1,0 +1,36 @@
+warning: unused function foo
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn foo<T, U>(elements: [T], thing: U) where
+  │    --- unused function
+  │
+
+error: Could not resolve 'Add' in path
+  ┌─ src/lib.nr:2:18
+  │
+2 │     T: Default + Add + Eq,
+  │                  ---
+  │
+
+error: Could not resolve 'Bar' in path
+  ┌─ src/lib.nr:3:8
+  │
+3 │     U: Bar,
+  │        ---
+  │
+
+error: No method named 'bar' found for type 'U'
+   ┌─ src/lib.nr:12:9
+   │
+12 │         thing.bar();
+   │         -----------
+   │
+
+error: No matching impl found for `T: Add`
+  ┌─ src/lib.nr:8:16
+  │
+8 │         sum += element;
+  │                ------- No impl for `T: Add`
+  │
+
+Aborting due to 4 previous errors

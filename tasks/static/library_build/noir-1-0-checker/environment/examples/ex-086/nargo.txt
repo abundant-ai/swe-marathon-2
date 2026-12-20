@@ -1,0 +1,22 @@
+error: Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block
+   ┌─ src/lib.nr:18:13
+   │
+18 │     let m = median_hint(q);
+   │             --------------
+   │
+
+error: Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block
+   ┌─ src/lib.nr:33:10
+   │
+33 │     lo + pick(q)
+   │          -------
+   │
+
+error: Converting an unconstrained fn to a non-unconstrained fn is unsafe
+   ┌─ src/lib.nr:41:11
+   │
+41 │     apply(median_hint, q)
+   │           -----------
+   │
+
+Aborting due to 3 previous errors

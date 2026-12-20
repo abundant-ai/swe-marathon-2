@@ -1,0 +1,1 @@
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 26, "message": "N is private and not visible from the current module"}

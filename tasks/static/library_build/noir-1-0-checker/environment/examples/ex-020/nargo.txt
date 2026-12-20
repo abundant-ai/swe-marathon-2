@@ -1,0 +1,23 @@
+error: Expected type fn(u32) -> u32, found type unconstrained fn(u32) -> u32
+   ┌─ src/lib.nr:16:43
+   │
+16 │     let f = if quick { slow_half } else { fast_half };
+   │                                           ---------
+   │
+   = Expected the types of both if branches to be equal
+
+error: Converting an unconstrained fn to a non-unconstrained fn is unsafe
+   ┌─ src/lib.nr:21:28
+   │
+21 │     let h = Handler { run: fast_half, tag: 1 };
+   │                            ---------
+   │
+
+error: Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block
+   ┌─ src/lib.nr:28:5
+   │
+28 │     hs[0](x)
+   │     --------
+   │
+
+Aborting due to 3 previous errors

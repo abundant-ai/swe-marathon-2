@@ -1,0 +1,48 @@
+error: expected type [u32; 5], found type [Field; 6]
+  ┌─ src/lib.nr:4:24
+  │
+4 │ pub fn open_slots() -> [u32; 5] {
+  │                        -------- expected [u32; 5] because of return type
+5 │     // one slot per week, five weeks
+6 │     [0; 6]
+  │     ------ [Field; 6] returned here
+  │
+
+error: The value `300` cannot fit into `u8` which has range `0..=255`
+   ┌─ src/lib.nr:14:6
+   │
+14 │     [300; 2]
+   │      ---
+   │
+
+error: expected type [u64; 3], found type [Field; 4]
+   ┌─ src/lib.nr:17:22
+   │
+17 │ pub fn fee_list() -> [u64; 3] {
+   │                      -------- expected [u64; 3] because of return type
+18 │     [10, 20, 30, 40]
+   │     ---------------- [Field; 4] returned here
+   │
+
+error: Cannot add a `bool` to a `bool
+   ┌─ src/lib.nr:30:16
+   │
+30 │     let both = paid + late;
+   │                -----------
+   │
+
+error: `loop` is only allowed in unconstrained functions
+   ┌─ src/lib.nr:36:5
+   │
+36 │     loop {
+   │     ---- Constrained code must always have a known number of loop iterations
+   │
+
+error: break is only allowed in unconstrained functions
+   ┌─ src/lib.nr:38:13
+   │
+38 │             break;
+   │             ------ Constrained code must always have a known number of loop iterations
+   │
+
+Aborting due to 6 previous errors

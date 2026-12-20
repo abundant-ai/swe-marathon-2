@@ -1,0 +1,57 @@
+error: Integers must have the same bit width LHS is 32, RHS is 64
+  ┌─ src/lib.nr:3:5
+  │
+3 │     a * b
+  │     -----
+  │
+
+error: Integers must have the same signedness LHS is Signed, RHS is Unsigned
+  ┌─ src/lib.nr:7:8
+  │
+7 │     if a > b { 1 } else { 0 }
+  │        -----
+  │
+
+error: Fields cannot be compared, try casting to an integer first
+   ┌─ src/lib.nr:11:5
+   │
+11 │     a < b
+   │     -----
+   │
+
+error: Bitwise operations are invalid on Field types. Try casting the operands to a sized integer type first.
+   ┌─ src/lib.nr:15:5
+   │
+15 │     a & 255
+   │     -------
+   │
+
+error: The value `300` cannot fit into `u8` which has range `0..=255`
+   ┌─ src/lib.nr:19:17
+   │
+19 │     let v: u8 = 300;
+   │                 ---
+   │
+
+error: Cannot cast `u32` as `bool`
+   ┌─ src/lib.nr:24:5
+   │
+24 │     x as bool
+   │     --------- Compare with zero instead: ` != 0`
+   │
+
+error: Cannot apply unary operator `-` to type `u32`
+   ┌─ src/lib.nr:28:5
+   │
+28 │     -x
+   │     --
+   │
+
+error: Indexing arrays and vectors must be done with `u32`, not `u8`
+   ┌─ src/lib.nr:32:8
+   │
+32 │     xs[i]
+   │        -
+   │
+
+Aborting due to 8 previous errors

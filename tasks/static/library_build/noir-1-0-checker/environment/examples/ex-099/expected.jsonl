@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/lib.nr", "line": 10, "column": 6, "message": "Impl for type `Route` overlaps with existing impl"}
+{"severity": "error", "file": "src/lib.nr", "line": 23, "column": 5, "message": "Multiple trait impls match the object type `Route`"}

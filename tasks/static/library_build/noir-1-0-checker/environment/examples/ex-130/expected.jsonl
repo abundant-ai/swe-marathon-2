@@ -1,0 +1,1 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 4, "column": 18, "message": "unused function get_sqrt"}

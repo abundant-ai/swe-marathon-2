@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 5, "message": "cannot find `static_assert` in this scope"}
+{"severity": "error", "file": "src/main.nr", "line": 7, "column": 5, "message": "cannot find `static_assert` in this scope"}

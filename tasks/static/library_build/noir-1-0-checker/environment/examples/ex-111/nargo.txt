@@ -1,0 +1,36 @@
+warning: unused variable q
+   ┌─ src/lib.nr:15:9
+   │
+15 │     let q = quote { x };
+   │         - unused variable
+   │
+
+error: Comptime-only type `Quoted` cannot be used in non-comptime function
+   ┌─ src/lib.nr:10:21
+   │
+10 │ pub fn snippet() -> Quoted {
+   │                     ------
+   │
+
+error: Non-comptime variable `x` referenced in comptime code
+  ┌─ src/lib.nr:7:29
+  │
+7 │     x + comptime { base() * x }
+  │                             - Non-comptime variables can't be used in comptime code
+  │
+
+error: `quote` cannot be used in runtime code
+   ┌─ src/lib.nr:11:5
+   │
+11 │     quote { 1 + 2 }
+   │     --------------- Wrap this in a `comptime` block or function to use it
+   │
+
+error: `quote` cannot be used in runtime code
+   ┌─ src/lib.nr:15:13
+   │
+15 │     let q = quote { x };
+   │             ----------- Wrap this in a `comptime` block or function to use it
+   │
+
+Aborting due to 4 previous errors

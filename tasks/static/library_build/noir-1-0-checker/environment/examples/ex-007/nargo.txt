@@ -1,0 +1,7 @@
+warning: unused function foo
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn foo(x : Field, y : Field) -> Field {
+  │    --- unused function
+  │
+

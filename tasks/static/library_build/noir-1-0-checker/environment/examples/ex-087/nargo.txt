@@ -1,0 +1,37 @@
+warning: unused variable e
+  ┌─ src/lib.nr:7:9
+  │
+7 │     let e = empty();
+  │         - unused variable
+  │
+
+warning: Unused expression result of type bool
+   ┌─ src/lib.nr:12:5
+   │
+12 │     a == b;
+   │     ------
+   │
+
+error: Type annotation needed
+  ┌─ src/lib.nr:7:13
+  │
+7 │     let e = empty();
+  │             ----- Could not determine the type of the generic argument `T` declared on the function `empty`
+  │
+
+error: no associated item named `open` found for `Store`
+   ┌─ src/lib.nr:17:20
+   │
+17 │     let s = Store::open(x);
+   │                    ---- a path can only name an associated type, constant or function of `Store`
+   │
+
+error: Object type is unknown in field access
+   ┌─ src/lib.nr:18:7
+   │
+18 │     s.size
+   │       ---- Type must be known by this point
+   │
+   = Try adding a type annotation for the object type before this expression
+
+Aborting due to 3 previous errors

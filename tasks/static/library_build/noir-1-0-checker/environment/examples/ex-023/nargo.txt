@@ -1,0 +1,14 @@
+warning: unused variable z
+  ┌─ src/main.nr:2:9
+  │
+2 │     let z = foo(x);
+  │         - unused variable
+  │
+
+warning: unused variable y
+  ┌─ src/main.nr:1:20
+  │
+1 │ fn main(x : Field, y : Field) {
+  │                    - unused variable
+  │
+

@@ -1,0 +1,15 @@
+error: cannot find `static_assert` in this scope
+  ┌─ src/main.nr:3:5
+  │
+3 │     static_assert(x == 2, "expected x to be known at compile-time and equal to 2");
+  │     ------------- not found in this scope
+  │
+
+error: cannot find `static_assert` in this scope
+   ┌─ src/main.nr:13:5
+   │
+13 │     static_assert(example_vector.len() == 0, error_message);
+   │     ------------- not found in this scope
+   │
+
+Aborting due to 2 previous errors

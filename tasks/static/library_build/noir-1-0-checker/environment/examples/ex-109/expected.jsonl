@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/lib.nr", "line": 55, "column": 1, "message": "expected type u32, found type u64"}
+{"severity": "error", "file": "src/lib.nr", "line": 31, "column": 23, "message": "Expected type [u32; 4], found type [u32; 3]"}

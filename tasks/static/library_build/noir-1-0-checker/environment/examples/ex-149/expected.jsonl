@@ -1,0 +1,6 @@
+{"severity": "error", "file": "src/lib.nr", "line": 4, "column": 24, "message": "expected type [u32; 5], found type [Field; 6]"}
+{"severity": "error", "file": "src/lib.nr", "line": 14, "column": 6, "message": "The value `300` cannot fit into `u8` which has range `0..=255`"}
+{"severity": "error", "file": "src/lib.nr", "line": 17, "column": 22, "message": "expected type [u64; 3], found type [Field; 4]"}
+{"severity": "error", "file": "src/lib.nr", "line": 30, "column": 16, "message": "Cannot add a `bool` to a `bool"}
+{"severity": "error", "file": "src/lib.nr", "line": 36, "column": 5, "message": "`loop` is only allowed in unconstrained functions"}
+{"severity": "error", "file": "src/lib.nr", "line": 38, "column": 13, "message": "break is only allowed in unconstrained functions"}

@@ -1,0 +1,43 @@
+warning: unused global HANDLERS
+   ┌─ src/lib.nr:11:21
+   │
+11 │ comptime mut global HANDLERS: UHashMap<TraitDefinition, DeriveFunction, BuildHasherDefault<Poseidon2Hasher>> =
+   │                     -------- unused global
+   │
+
+error: Could not resolve 'hash' in path
+  ┌─ src/lib.nr:8:12
+  │
+8 │ use crate::hash::poseidon2::Poseidon2Hasher;
+  │            ----
+  │
+
+error: Could not resolve 'hash' in path
+  ┌─ src/lib.nr:7:12
+  │
+7 │ use crate::hash::BuildHasherDefault;
+  │            ----
+  │
+
+error: Could not resolve 'collections' in path
+  ┌─ src/lib.nr:6:12
+  │
+6 │ use crate::collections::umap::UHashMap;
+  │            -----------
+  │
+
+error: Could not resolve 'UHashMap' in path
+   ┌─ src/lib.nr:11:31
+   │
+11 │ comptime mut global HANDLERS: UHashMap<TraitDefinition, DeriveFunction, BuildHasherDefault<Poseidon2Hasher>> =
+   │                               --------
+   │
+
+error: Could not resolve 'UHashMap' in path
+   ┌─ src/lib.nr:12:5
+   │
+12 │     UHashMap::default();
+   │     --------
+   │
+
+Aborting due to 5 previous errors

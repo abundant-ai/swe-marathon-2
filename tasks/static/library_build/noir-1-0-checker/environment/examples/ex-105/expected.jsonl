@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 8, "message": "struct `Rectangle` is never constructed"}
+{"severity": "warning", "file": "src/lib.nr", "line": 12, "column": 4, "message": "unused function log_area"}

@@ -1,0 +1,7 @@
+{"severity": "error", "file": "src/lib.nr", "line": 9, "column": 5, "message": "missing field z in struct Point"}
+{"severity": "error", "file": "src/lib.nr", "line": 13, "column": 7, "message": "Index 2 is out of bounds for this tuple (u32, u32) of length 2"}
+{"severity": "error", "file": "src/lib.nr", "line": 17, "column": 9, "message": "Expected a tuple with 3 elements, found one with 2 elements"}
+{"severity": "error", "file": "src/lib.nr", "line": 22, "column": 6, "message": "Non homogeneous array, different element types found at indices (0,2)"}
+{"severity": "error", "file": "src/lib.nr", "line": 27, "column": 5, "message": "Expected a function, but found a(n) Field"}
+{"severity": "error", "file": "src/lib.nr", "line": 31, "column": 12, "message": "Holder expects 1 generic but 2 were given"}
+{"severity": "error", "file": "src/lib.nr", "line": 44, "column": 5, "message": "Expected 1 generic from this function, but 2 were provided"}

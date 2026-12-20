@@ -1,0 +1,2 @@
+{"severity": "error", "file": "src/lib.nr", "line": 16, "column": 23, "message": "Functions cannot be returned from an unconstrained runtime to a constrained runtime"}
+{"severity": "error", "file": "src/lib.nr", "line": 18, "column": 22, "message": "Cannot pass a reference from an unconstrained runtime to an constrained runtime"}

@@ -1,0 +1,7 @@
+warning: unused function example
+   ┌─ src/lib.nr:19:4
+   │
+19 │ fn example() {
+   │    ------- unused function
+   │
+

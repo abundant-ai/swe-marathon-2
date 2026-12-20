@@ -1,0 +1,16 @@
+one
+two
+warning: unused function one
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn one() {
+  │    --- unused function
+  │
+
+warning: unused function two
+  ┌─ src/lib.nr:5:4
+  │
+5 │ fn two() {
+  │    --- unused function
+  │
+

@@ -1,0 +1,59 @@
+warning: Unnecessary `unsafe` block
+   ┌─ src/main.nr:36:13
+   │
+36 │     let d = unsafe { double(x) };
+   │             ------
+   │
+
+warning: unused function sqrt_oracle
+  ┌─ src/main.nr:3:4
+  │
+3 │ fn sqrt_oracle(x: Field) -> Field {}
+  │    ----------- unused function
+  │
+
+error: Usage of the `#[oracle]` function attribute is only valid on unconstrained functions
+  ┌─ src/main.nr:2:1
+  │
+2 │ #[oracle(sqrt_hint)]
+  │ --------------------
+3 │ fn sqrt_oracle(x: Field) -> Field {}
+  │    ----------- Oracle functions must have the `unconstrained` keyword applied
+  │
+
+error: Cannot mutate immutable variable `x`
+  ┌─ src/main.nr:6:10
+  │
+6 │     &mut x
+  │          -
+  │
+
+error: Cannot pass a reference from an unconstrained runtime to an constrained runtime
+   ┌─ src/main.nr:27:22
+   │
+27 │     let r = unsafe { root_ref(x) };
+   │                      -----------
+   │
+
+error: Vectors cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/main.nr:29:22
+   │
+29 │     let v = unsafe { roots(x) };
+   │                      --------
+   │
+
+error: Functions cannot be returned from an unconstrained runtime to a constrained runtime
+   ┌─ src/main.nr:31:22
+   │
+31 │     let f = unsafe { chooser() };
+   │                      ---------
+   │
+
+error: Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime
+   ┌─ src/main.nr:34:19
+   │
+34 │     unsafe { bump(&mut acc) };
+   │                   --------
+   │
+
+Aborting due to 6 previous errors

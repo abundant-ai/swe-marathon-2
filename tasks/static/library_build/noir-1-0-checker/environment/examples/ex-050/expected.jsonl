@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/main.nr", "line": 2, "column": 9, "message": "unused variable sqrt"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 16, "message": "cannot find `get_sqrt` in this scope"}

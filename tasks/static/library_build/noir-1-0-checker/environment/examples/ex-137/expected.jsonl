@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 11, "message": "Expected type fn[_](u64) -> u64, found type fn(u32) -> u32"}
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 5, "message": "Type annotation needed"}
+{"severity": "error", "file": "src/lib.nr", "line": 18, "column": 31, "message": "expected type str<6>, found type str<5>"}
+{"severity": "error", "file": "src/lib.nr", "line": 22, "column": 27, "message": "expected type (u8, bool), found type (u8, u8)"}

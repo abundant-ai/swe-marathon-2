@@ -1,0 +1,21 @@
+warning: unused function late_count
+   ┌─ src/roster/mod.nr:13:4
+   │
+13 │ fn late_count(signed: [bool; 5]) -> u32 {
+   │    ---------- unused function
+   │
+
+warning: unused function floor
+  ┌─ src/roster/rules.nr:5:15
+  │
+5 │ pub(crate) fn floor(n: u32) -> u32 {
+  │               ----- unused function
+  │
+
+warning: unused function main
+  ┌─ src/roster/rules.nr:9:4
+  │
+9 │ fn main(n: u32) -> u32 {
+  │    ---- unused function
+  │
+

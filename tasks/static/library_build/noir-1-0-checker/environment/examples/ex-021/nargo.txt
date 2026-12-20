@@ -1,0 +1,36 @@
+warning: unused trait CompSciStudent
+   ┌─ src/lib.nr:17:7
+   │
+17 │ trait CompSciStudent: Programmer + Student {
+   │       -------------- unused trait
+   │
+
+error: Could not resolve 'String' in path
+  ┌─ src/lib.nr:2:22
+  │
+2 │     fn name(self) -> String;
+  │                      ------
+  │
+
+error: Could not resolve 'String' in path
+  ┌─ src/lib.nr:8:28
+  │
+8 │     fn university(self) -> String;
+  │                            ------
+  │
+
+error: Could not resolve 'String' in path
+   ┌─ src/lib.nr:12:30
+   │
+12 │     fn fav_language(self) -> String;
+   │                              ------
+   │
+
+error: Could not resolve 'String' in path
+   ┌─ src/lib.nr:18:30
+   │
+18 │     fn git_username(self) -> String;
+   │                              ------
+   │
+
+Aborting due to 4 previous errors

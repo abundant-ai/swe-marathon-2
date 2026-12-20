@@ -1,0 +1,7 @@
+warning: Unused expression result of type [Field; (0 - 1)]
+   ┌─ src/main.nr:11:5
+   │
+11 │     pop([]);
+   │     -------
+   │
+
