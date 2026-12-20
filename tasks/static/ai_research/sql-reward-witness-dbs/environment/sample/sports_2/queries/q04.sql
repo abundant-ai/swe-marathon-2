@@ -1,0 +1,1 @@
+SELECT q.c1, q.c2 FROM (SELECT m.id, v.capacity FROM matches m JOIN teams t ON m.home_team_id = t.id JOIN venues v ON t.home_id = v.id WHERE t.founded_on <= DATE '1925-06-28') AS q(c1, c2) WHERE q.c2 > 63030

@@ -1,0 +1,1 @@
+WITH totals AS (SELECT member_id, SUM(queue_no) AS total, COUNT(*) AS n FROM holds GROUP BY member_id) SELECT m.id, tot.total, tot.n FROM members m JOIN totals tot ON tot.member_id = m.id WHERE tot.n >= 1

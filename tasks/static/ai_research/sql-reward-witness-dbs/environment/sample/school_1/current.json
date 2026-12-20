@@ -1,0 +1,341 @@
+{
+ "absences": [
+  {
+   "absent_on": "2026-09-23",
+   "excused": false,
+   "id": 10,
+   "student_id": 16
+  },
+  {
+   "absent_on": "2025-06-09",
+   "excused": false,
+   "id": 11,
+   "student_id": 23
+  },
+  {
+   "absent_on": "2026-12-15",
+   "excused": false,
+   "id": 12,
+   "student_id": 17
+  },
+  {
+   "absent_on": "2025-11-01",
+   "excused": false,
+   "id": 14,
+   "student_id": 13
+  },
+  {
+   "absent_on": "2025-01-12",
+   "excused": false,
+   "id": 15,
+   "student_id": 12
+  },
+  {
+   "absent_on": "2025-04-25",
+   "excused": true,
+   "id": 18,
+   "student_id": 12
+  },
+  {
+   "absent_on": "2025-06-06",
+   "excused": false,
+   "id": 19,
+   "student_id": 11
+  }
+ ],
+ "courses": [
+  {
+   "credits": 5,
+   "id": 10,
+   "room_id": 16,
+   "starts_on": "2025-02-08",
+   "teacher_id": 18,
+   "title": "tango"
+  },
+  {
+   "credits": 5,
+   "id": 12,
+   "room_id": 20,
+   "starts_on": "2025-10-30",
+   "teacher_id": 14,
+   "title": null
+  },
+  {
+   "credits": 1,
+   "id": 13,
+   "room_id": 16,
+   "starts_on": "2026-07-14",
+   "teacher_id": 11,
+   "title": "onyx"
+  },
+  {
+   "credits": 2,
+   "id": 14,
+   "room_id": 15,
+   "starts_on": "2026-11-19",
+   "teacher_id": 15,
+   "title": "sigma"
+  },
+  {
+   "credits": 6,
+   "id": 16,
+   "room_id": 11,
+   "starts_on": "2025-07-27",
+   "teacher_id": 15,
+   "title": "gamma"
+  },
+  {
+   "credits": 5,
+   "id": 17,
+   "room_id": 11,
+   "starts_on": "2025-11-07",
+   "teacher_id": 19,
+   "title": "jade"
+  }
+ ],
+ "enrollments": [
+  {
+   "course_id": 12,
+   "enrolled_on": "2025-09-09",
+   "grade": 16,
+   "id": 100,
+   "student_id": 16
+  },
+  {
+   "course_id": 10,
+   "enrolled_on": "2025-10-03",
+   "grade": 10,
+   "id": 101,
+   "student_id": 16
+  },
+  {
+   "course_id": 10,
+   "enrolled_on": "2026-01-03",
+   "grade": 38,
+   "id": 104,
+   "student_id": 23
+  },
+  {
+   "course_id": 10,
+   "enrolled_on": "2025-12-03",
+   "grade": 0,
+   "id": 107,
+   "student_id": 23
+  },
+  {
+   "course_id": 12,
+   "enrolled_on": "2025-02-14",
+   "grade": 70,
+   "id": 108,
+   "student_id": 10
+  },
+  {
+   "course_id": 12,
+   "enrolled_on": "2025-03-21",
+   "grade": 14,
+   "id": 111,
+   "student_id": 11
+  },
+  {
+   "course_id": 14,
+   "enrolled_on": "2026-02-13",
+   "grade": 60,
+   "id": 114,
+   "student_id": 15
+  },
+  {
+   "course_id": 12,
+   "enrolled_on": "2026-08-26",
+   "grade": 0,
+   "id": 117,
+   "student_id": 26
+  },
+  {
+   "course_id": 13,
+   "enrolled_on": "2026-03-18",
+   "grade": 40,
+   "id": 119,
+   "student_id": 15
+  },
+  {
+   "course_id": 16,
+   "enrolled_on": "2025-09-06",
+   "grade": null,
+   "id": 121,
+   "student_id": 19
+  }
+ ],
+ "rooms": [
+  {
+   "capacity": 88,
+   "code": "RM-924",
+   "id": 10
+  },
+  {
+   "capacity": 82,
+   "code": "RM-180",
+   "id": 11
+  },
+  {
+   "capacity": 102,
+   "code": "RM-527",
+   "id": 12
+  },
+  {
+   "capacity": 115,
+   "code": "RM-616",
+   "id": 15
+  },
+  {
+   "capacity": 49,
+   "code": "RM-326",
+   "id": 16
+  },
+  {
+   "capacity": 13,
+   "code": "RM-985",
+   "id": 19
+  },
+  {
+   "capacity": 5,
+   "code": "RM-227",
+   "id": 20
+  }
+ ],
+ "students": [
+  {
+   "boarder": false,
+   "born_on": "2015-04-12",
+   "id": 10,
+   "name": "Uma",
+   "school_year": 2
+  },
+  {
+   "boarder": false,
+   "born_on": "2007-02-09",
+   "id": 11,
+   "name": "Quin",
+   "school_year": 4
+  },
+  {
+   "boarder": true,
+   "born_on": "2008-02-18",
+   "id": 12,
+   "name": "Ola",
+   "school_year": 1
+  },
+  {
+   "boarder": false,
+   "born_on": "2013-04-07",
+   "id": 13,
+   "name": "Lou",
+   "school_year": 10
+  },
+  {
+   "boarder": true,
+   "born_on": "2018-08-05",
+   "id": 15,
+   "name": "Ned",
+   "school_year": 11
+  },
+  {
+   "boarder": false,
+   "born_on": null,
+   "id": 16,
+   "name": "Ida",
+   "school_year": 1
+  },
+  {
+   "boarder": false,
+   "born_on": "2017-01-01",
+   "id": 17,
+   "name": "Xan",
+   "school_year": 1
+  },
+  {
+   "boarder": null,
+   "born_on": "2017-07-09",
+   "id": 19,
+   "name": "Ben",
+   "school_year": 12
+  },
+  {
+   "boarder": null,
+   "born_on": "2016-02-11",
+   "id": 21,
+   "name": "Cai",
+   "school_year": 1
+  },
+  {
+   "boarder": null,
+   "born_on": "2006-12-15",
+   "id": 23,
+   "name": "Vic",
+   "school_year": 3
+  },
+  {
+   "boarder": false,
+   "born_on": "2019-05-15",
+   "id": 26,
+   "name": "Ola",
+   "school_year": 10
+  },
+  {
+   "boarder": false,
+   "born_on": "2009-06-06",
+   "id": 27,
+   "name": "Ola",
+   "school_year": 7
+  }
+ ],
+ "teachers": [
+  {
+   "hired_on": "2022-09-26",
+   "id": 10,
+   "name": "Zoe",
+   "subject": "art"
+  },
+  {
+   "hired_on": "2019-06-17",
+   "id": 11,
+   "name": "Rae",
+   "subject": "history"
+  },
+  {
+   "hired_on": "2010-10-01",
+   "id": 12,
+   "name": "Ned",
+   "subject": "biology"
+  },
+  {
+   "hired_on": "2017-11-05",
+   "id": 14,
+   "name": "Dee",
+   "subject": "art"
+  },
+  {
+   "hired_on": "2006-12-03",
+   "id": 15,
+   "name": "Ben",
+   "subject": "music"
+  },
+  {
+   "hired_on": "2004-11-08",
+   "id": 16,
+   "name": "Cai",
+   "subject": "history"
+  },
+  {
+   "hired_on": "2004-02-16",
+   "id": 18,
+   "name": "Ben",
+   "subject": "math"
+  },
+  {
+   "hired_on": "2007-09-09",
+   "id": 19,
+   "name": "Tia",
+   "subject": "math"
+  }
+ ]
+}

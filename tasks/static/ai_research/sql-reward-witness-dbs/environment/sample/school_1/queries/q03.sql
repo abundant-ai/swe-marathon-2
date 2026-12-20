@@ -1,0 +1,1 @@
+WITH totals AS (SELECT teacher_id, SUM(credits) AS total, COUNT(*) AS n FROM courses GROUP BY teacher_id) SELECT t.id, tot.total, tot.n FROM teachers t JOIN totals tot ON tot.teacher_id = t.id WHERE tot.n >= 1

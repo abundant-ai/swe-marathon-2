@@ -1,0 +1,310 @@
+{
+ "injuries": [
+  {
+   "id": 1,
+   "player_id": 2,
+   "since_on": "2026-09-06",
+   "until_on": "2026-10-03"
+  },
+  {
+   "id": 2,
+   "player_id": 2,
+   "since_on": "2024-05-07",
+   "until_on": "2024-05-09"
+  },
+  {
+   "id": 3,
+   "player_id": 1,
+   "since_on": "2026-05-16",
+   "until_on": "2026-08-20"
+  },
+  {
+   "id": 4,
+   "player_id": 5,
+   "since_on": "2025-02-05",
+   "until_on": "2025-05-20"
+  },
+  {
+   "id": 5,
+   "player_id": 13,
+   "since_on": "2024-04-05",
+   "until_on": "2025-11-13"
+  },
+  {
+   "id": 6,
+   "player_id": 13,
+   "since_on": "2024-04-14",
+   "until_on": "2026-12-05"
+  },
+  {
+   "id": 9,
+   "player_id": 2,
+   "since_on": "2024-09-15",
+   "until_on": "2026-02-09"
+  },
+  {
+   "id": 10,
+   "player_id": 2,
+   "since_on": "2026-01-01",
+   "until_on": "2026-04-25"
+  },
+  {
+   "id": 13,
+   "player_id": 9,
+   "since_on": "2025-09-04",
+   "until_on": "2025-10-12"
+  },
+  {
+   "id": 14,
+   "player_id": 8,
+   "since_on": "2024-10-27",
+   "until_on": "2026-03-26"
+  },
+  {
+   "id": 15,
+   "player_id": 5,
+   "since_on": "2024-04-25",
+   "until_on": "2025-12-02"
+  },
+  {
+   "id": 16,
+   "player_id": 2,
+   "since_on": "2025-03-16",
+   "until_on": "2026-10-11"
+  }
+ ],
+ "matches": [
+  {
+   "away_goals": 11,
+   "home_goals": 11,
+   "home_team_id": 2,
+   "id": 1,
+   "played_on": "2026-04-29",
+   "venue_id": 5
+  },
+  {
+   "away_goals": 14,
+   "home_goals": 8,
+   "home_team_id": 8,
+   "id": 3,
+   "played_on": "2026-04-08",
+   "venue_id": 4
+  },
+  {
+   "away_goals": 4,
+   "home_goals": 4,
+   "home_team_id": 1,
+   "id": 4,
+   "played_on": "2024-10-28",
+   "venue_id": 13
+  },
+  {
+   "away_goals": 2,
+   "home_goals": 5,
+   "home_team_id": 8,
+   "id": 6,
+   "played_on": "2024-11-18",
+   "venue_id": 5
+  },
+  {
+   "away_goals": 14,
+   "home_goals": 1,
+   "home_team_id": 5,
+   "id": 7,
+   "played_on": "2024-09-18",
+   "venue_id": 9
+  },
+  {
+   "away_goals": 10,
+   "home_goals": 13,
+   "home_team_id": 11,
+   "id": 9,
+   "played_on": "2025-03-26",
+   "venue_id": 13
+  }
+ ],
+ "players": [
+  {
+   "id": 1,
+   "line_role": "mid",
+   "name": "Cai",
+   "salary": "442291.00",
+   "shirt": 91,
+   "team_id": 10
+  },
+  {
+   "id": 2,
+   "line_role": "def",
+   "name": "Ned",
+   "salary": "802196.08",
+   "shirt": 73,
+   "team_id": 11
+  },
+  {
+   "id": 5,
+   "line_role": "gk",
+   "name": "Tia",
+   "salary": "228201.80",
+   "shirt": 19,
+   "team_id": 8
+  },
+  {
+   "id": 8,
+   "line_role": "fwd",
+   "name": "Ana",
+   "salary": "318093.68",
+   "shirt": 10,
+   "team_id": 8
+  },
+  {
+   "id": 9,
+   "line_role": "fwd",
+   "name": "Eli",
+   "salary": "758011.51",
+   "shirt": 73,
+   "team_id": 2
+  },
+  {
+   "id": 12,
+   "line_role": "fwd",
+   "name": "Uma",
+   "salary": "567423.18",
+   "shirt": 19,
+   "team_id": 7
+  },
+  {
+   "id": 13,
+   "line_role": "gk",
+   "name": "Vic",
+   "salary": "327108.69",
+   "shirt": 21,
+   "team_id": 7
+  },
+  {
+   "id": 14,
+   "line_role": "mid",
+   "name": "Jo",
+   "salary": "703720.71",
+   "shirt": 19,
+   "team_id": 14
+  },
+  {
+   "id": 15,
+   "line_role": "gk",
+   "name": "Pia",
+   "salary": "458731.76",
+   "shirt": 8,
+   "team_id": 1
+  },
+  {
+   "id": 16,
+   "line_role": "fwd",
+   "name": "Cai",
+   "salary": "604489.96",
+   "shirt": 28,
+   "team_id": 2
+  }
+ ],
+ "teams": [
+  {
+   "code": "TM-195",
+   "founded_on": "1910-05-11",
+   "home_id": 4,
+   "id": 1,
+   "name": "pearl"
+  },
+  {
+   "code": "TM-399",
+   "founded_on": "1998-04-17",
+   "home_id": 13,
+   "id": 2,
+   "name": "gamma"
+  },
+  {
+   "code": "TM-805",
+   "founded_on": "1906-06-30",
+   "home_id": 9,
+   "id": 5,
+   "name": "onyx"
+  },
+  {
+   "code": "TM-410",
+   "founded_on": null,
+   "home_id": 4,
+   "id": 7,
+   "name": "lima"
+  },
+  {
+   "code": "TM-414",
+   "founded_on": "1992-10-25",
+   "home_id": 4,
+   "id": 8,
+   "name": "omega"
+  },
+  {
+   "code": "TM-743",
+   "founded_on": "1950-05-01",
+   "home_id": 7,
+   "id": 10,
+   "name": null
+  },
+  {
+   "code": "TM-848",
+   "founded_on": "1965-02-13",
+   "home_id": 9,
+   "id": 11,
+   "name": "omega"
+  },
+  {
+   "code": "TM-061",
+   "founded_on": null,
+   "home_id": 4,
+   "id": 14,
+   "name": "amber"
+  }
+ ],
+ "venues": [
+  {
+   "capacity": 63030,
+   "id": 1,
+   "indoor": false,
+   "name": null
+  },
+  {
+   "capacity": 89102,
+   "id": 4,
+   "indoor": true,
+   "name": "Dale"
+  },
+  {
+   "capacity": 54040,
+   "id": 5,
+   "indoor": true,
+   "name": "Birch"
+  },
+  {
+   "capacity": 36060,
+   "id": 7,
+   "indoor": false,
+   "name": "Stone"
+  },
+  {
+   "capacity": 29968,
+   "id": 9,
+   "indoor": null,
+   "name": "North"
+  },
+  {
+   "capacity": 63030,
+   "id": 12,
+   "indoor": true,
+   "name": "Glen"
+  },
+  {
+   "capacity": 77389,
+   "id": 13,
+   "indoor": false,
+   "name": "Vale"
+  }
+ ]
+}

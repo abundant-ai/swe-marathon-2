@@ -1,0 +1,1 @@
+SELECT id, excused FROM absences WHERE absent_on BETWEEN DATE '2025-06-01' AND DATE '2026-05-13'

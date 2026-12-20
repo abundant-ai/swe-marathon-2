@@ -1,0 +1,1 @@
+WITH q(c1, c2) AS (SELECT oi.id, dt.seats FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN dining_tables dt ON o.table_id = dt.id WHERE (o.tip <> 61.71 OR o.tip > 298.00)) SELECT q.c2, COUNT(*) AS n FROM q GROUP BY q.c2

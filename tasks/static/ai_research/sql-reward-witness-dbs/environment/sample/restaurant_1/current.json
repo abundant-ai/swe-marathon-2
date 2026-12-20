@@ -1,0 +1,366 @@
+{
+ "dining_tables": [
+  {
+   "id": 1,
+   "label": "T-041",
+   "outdoor": true,
+   "seats": 2
+  },
+  {
+   "id": 2,
+   "label": "T-901",
+   "outdoor": false,
+   "seats": 10
+  },
+  {
+   "id": 4,
+   "label": "T-761",
+   "outdoor": true,
+   "seats": null
+  },
+  {
+   "id": 5,
+   "label": "T-649",
+   "outdoor": true,
+   "seats": 3
+  },
+  {
+   "id": 7,
+   "label": "T-848",
+   "outdoor": true,
+   "seats": 4
+  },
+  {
+   "id": 8,
+   "label": "T-659",
+   "outdoor": true,
+   "seats": 8
+  }
+ ],
+ "dishes": [
+  {
+   "course": "main",
+   "id": 10,
+   "name": "bravo",
+   "price": "28.00",
+   "vegan": false
+  },
+  {
+   "course": "drink",
+   "id": 11,
+   "name": "kilo",
+   "price": "82.00",
+   "vegan": false
+  },
+  {
+   "course": "main",
+   "id": 12,
+   "name": "alpha",
+   "price": "68.48",
+   "vegan": false
+  },
+  {
+   "course": "starter",
+   "id": 13,
+   "name": "omega",
+   "price": "9.00",
+   "vegan": false
+  },
+  {
+   "course": "drink",
+   "id": 14,
+   "name": "kilo",
+   "price": "68.36",
+   "vegan": false
+  },
+  {
+   "course": "drink",
+   "id": 15,
+   "name": "coral",
+   "price": "27.00",
+   "vegan": false
+  },
+  {
+   "course": "dessert",
+   "id": 16,
+   "name": "alpha",
+   "price": "88.00",
+   "vegan": true
+  },
+  {
+   "course": "main",
+   "id": 17,
+   "name": "zulu",
+   "price": "85.92",
+   "vegan": true
+  },
+  {
+   "course": "dessert",
+   "id": 18,
+   "name": "onyx",
+   "price": "19.78",
+   "vegan": false
+  },
+  {
+   "course": "main",
+   "id": 19,
+   "name": "coral",
+   "price": "50.00",
+   "vegan": false
+  },
+  {
+   "course": "main",
+   "id": 21,
+   "name": null,
+   "price": "7.13",
+   "vegan": true
+  },
+  {
+   "course": "main",
+   "id": 23,
+   "name": "ivory",
+   "price": "44.05",
+   "vegan": true
+  }
+ ],
+ "order_items": [
+  {
+   "comped": false,
+   "dish_id": 17,
+   "id": 1,
+   "order_id": 17,
+   "qty": 10
+  },
+  {
+   "comped": false,
+   "dish_id": 19,
+   "id": 2,
+   "order_id": 14,
+   "qty": 1
+  },
+  {
+   "comped": false,
+   "dish_id": 15,
+   "id": 3,
+   "order_id": 10,
+   "qty": 1
+  },
+  {
+   "comped": true,
+   "dish_id": 17,
+   "id": 6,
+   "order_id": 12,
+   "qty": 8
+  },
+  {
+   "comped": false,
+   "dish_id": 12,
+   "id": 7,
+   "order_id": 18,
+   "qty": 5
+  },
+  {
+   "comped": null,
+   "dish_id": 17,
+   "id": 9,
+   "order_id": 22,
+   "qty": 7
+  },
+  {
+   "comped": false,
+   "dish_id": 16,
+   "id": 10,
+   "order_id": 17,
+   "qty": 1
+  },
+  {
+   "comped": true,
+   "dish_id": 11,
+   "id": 11,
+   "order_id": 14,
+   "qty": 9
+  }
+ ],
+ "orders": [
+  {
+   "guests": 4,
+   "id": 10,
+   "opened_at": "2025-02-15 19:00:00",
+   "table_id": 5,
+   "tip": "457.67",
+   "waiter_id": null
+  },
+  {
+   "guests": 8,
+   "id": 12,
+   "opened_at": "2026-02-19 12:30:00",
+   "table_id": 1,
+   "tip": "447.16",
+   "waiter_id": 3
+  },
+  {
+   "guests": 7,
+   "id": 13,
+   "opened_at": "2026-08-27 18:15:00",
+   "table_id": null,
+   "tip": "377.36",
+   "waiter_id": 3
+  },
+  {
+   "guests": 12,
+   "id": 14,
+   "opened_at": "2025-03-11 20:15:00",
+   "table_id": 4,
+   "tip": "260.75",
+   "waiter_id": 6
+  },
+  {
+   "guests": 7,
+   "id": 17,
+   "opened_at": "2026-06-12 20:30:00",
+   "table_id": 2,
+   "tip": "10.00",
+   "waiter_id": 5
+  },
+  {
+   "guests": 2,
+   "id": 18,
+   "opened_at": "2025-08-31 15:45:00",
+   "table_id": null,
+   "tip": "4.72",
+   "waiter_id": 1
+  },
+  {
+   "guests": 4,
+   "id": 21,
+   "opened_at": "2025-12-01 12:30:00",
+   "table_id": 4,
+   "tip": "114.00",
+   "waiter_id": null
+  },
+  {
+   "guests": 4,
+   "id": 22,
+   "opened_at": "2026-08-06 14:00:00",
+   "table_id": 1,
+   "tip": "221.25",
+   "waiter_id": 5
+  },
+  {
+   "guests": 5,
+   "id": 23,
+   "opened_at": "2025-10-28 20:30:00",
+   "table_id": 1,
+   "tip": "55.61",
+   "waiter_id": 6
+  },
+  {
+   "guests": 5,
+   "id": 24,
+   "opened_at": "2025-02-07 10:30:00",
+   "table_id": 4,
+   "tip": "119.00",
+   "waiter_id": 1
+  }
+ ],
+ "shifts": [
+  {
+   "hours": 8,
+   "id": 10,
+   "staff_id": 11,
+   "work_on": "2025-07-01"
+  },
+  {
+   "hours": 7,
+   "id": 11,
+   "staff_id": 1,
+   "work_on": "2025-01-28"
+  },
+  {
+   "hours": 2,
+   "id": 14,
+   "staff_id": 11,
+   "work_on": "2026-01-26"
+  },
+  {
+   "hours": 10,
+   "id": 15,
+   "staff_id": 5,
+   "work_on": "2025-05-10"
+  },
+  {
+   "hours": 2,
+   "id": 16,
+   "staff_id": 3,
+   "work_on": "2026-07-31"
+  },
+  {
+   "hours": 8,
+   "id": 18,
+   "staff_id": 8,
+   "work_on": "2025-12-28"
+  },
+  {
+   "hours": 8,
+   "id": 21,
+   "staff_id": 8,
+   "work_on": "2026-01-11"
+  }
+ ],
+ "staff": [
+  {
+   "id": 1,
+   "name": "Tia",
+   "role": "host",
+   "wage": "13.50"
+  },
+  {
+   "id": 3,
+   "name": "Yuri",
+   "role": null,
+   "wage": "39.98"
+  },
+  {
+   "id": 4,
+   "name": "Wen",
+   "role": "host",
+   "wage": "17.00"
+  },
+  {
+   "id": 5,
+   "name": "Wen",
+   "role": null,
+   "wage": "22.00"
+  },
+  {
+   "id": 6,
+   "name": "Sol",
+   "role": "chef",
+   "wage": "44.00"
+  },
+  {
+   "id": 8,
+   "name": "Mia",
+   "role": "waiter",
+   "wage": "51.61"
+  },
+  {
+   "id": 9,
+   "name": "Kim",
+   "role": "waiter",
+   "wage": "32.10"
+  },
+  {
+   "id": 11,
+   "name": "Xan",
+   "role": "waiter",
+   "wage": "18.63"
+  },
+  {
+   "id": 14,
+   "name": "Ben",
+   "role": null,
+   "wage": "13.00"
+  }
+ ]
+}
