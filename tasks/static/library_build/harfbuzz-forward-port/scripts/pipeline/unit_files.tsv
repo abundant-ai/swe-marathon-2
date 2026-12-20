@@ -1,0 +1,54 @@
+unit	src_files
+1	src/hb-ot-shaper-indic.cc
+2	src/hb-ot-shaper-use-machine.hh src/hb-ot-shaper-use-machine.rl src/hb-ot-shaper-use-table.hh
+3	src/hb-ot-shaper-use.cc
+4	src/hb-ot-shaper-khmer.cc
+5	src/hb-ot-shaper-hangul.cc
+6	src/hb-ot-shaper-hangul.cc src/hb-ot-shaper-vowel-constraints.cc
+7	src/hb-ot-shaper-vowel-constraints.cc
+8	src/hb-ot-shape.cc
+9	src/hb-ot-shaper-arabic.cc
+10a	src/hb-ot-shaper-arabic-fallback.hh
+10b	src/ArabicPUASimplified.txt src/ArabicPUATraditional.txt src/hb-ot-shaper-arabic-pua.hh
+11	src/hb-ot-shaper-arabic-fallback.hh
+12	src/hb-ot-layout-gsubgpos.hh
+13	src/hb-ot-shape-normalize.cc
+14	src/hb-ot-map.cc src/hb-ot-map.hh src/hb-ot-shape.cc
+15	src/hb-ot-shape-normalize.cc
+16	src/OT/Layout/Common/Coverage.hh src/hb-cache.hh
+17	src/OT/Layout/GPOS/MarkBasePosFormat1.hh src/OT/Layout/GPOS/MarkLigPosFormat1.hh
+18	src/hb-ot-shape-fallback.cc
+19	src/hb-geometry.hh
+20	src/hb-kern.hh
+21	src/hb-ot-shape.cc
+22	src/hb-aat-layout-trak-table.hh
+23	src/hb-aat-layout-kerx-table.hh src/hb-ot-kern-table.hh src/hb-ot-shape.cc
+24	src/hb-aat-map.cc src/hb-aat-map.hh
+25a	src/hb-aat-layout-kerx-table.hh
+25b	src/OT/Layout/GPOS/MarkArray.hh src/hb-aat-layout-kerx-table.hh
+25c	src/hb-aat-layout-common.hh
+26	src/hb-aat-layout-common.hh
+27	src/hb-aat-layout-kerx-table.hh
+29	src/hb-buffer.hh
+31	src/hb-ot-var-common.hh
+33	src/hb-ot-layout.cc src/hb-ot-shaper-arabic-joining-list.hh src/hb-ot-shaper-arabic-table.hh src/hb-ot-shaper-indic-table.cc src/hb-ot-shaper-use-table.hh src/hb-ot-shaper-vowel-constraints.cc src/hb-ot-shaper.hh src/hb-ot-tag-table.hh src/hb-script-list.h src/hb-ucd-table.hh src/hb-unicode-emoji-table.hh src/ms-use/IndicPositionalCategory-Additional.txt src/ms-use/IndicSyllabicCategory-Additional.txt
+34	src/hb-ot-shaper-indic-table.cc
+35	src/hb-ot-tag-table.hh
+36	src/OT/Color/CBDT/CBDT.hh src/OT/Color/COLR/COLR.hh src/OT/Color/sbix/sbix.hh src/OT/Layout/GDEF/GDEF.hh src/OT/Layout/GPOS/CursivePosFormat1.hh src/OT/Layout/GPOS/GPOS.hh src/OT/Layout/GPOS/MarkArray.hh src/OT/Layout/GPOS/PairPosFormat2.hh src/OT/Layout/GPOS/ValueFormat.hh src/OT/glyf/glyf.hh src/hb-aat-layout-kerx-table.hh src/hb-aat-layout-trak-table.hh src/hb-algs.hh src/hb-buffer-serialize.cc src/hb-buffer.cc src/hb-cairo.cc src/hb-coretext-font.cc src/hb-coretext-shape.cc src/hb-directwrite-font.cc src/hb-directwrite-shape.cc src/hb-font.hh src/hb-ft.cc src/hb-gpu-paint.cc src/hb-graphite2.cc src/hb-kern.hh src/hb-ot-cff1-table.cc src/hb-ot-cff2-table.cc src/hb-ot-font.cc src/hb-ot-layout-base-table.hh src/hb-ot-layout.cc src/hb-ot-math-table.hh src/hb-ot-metrics.cc src/hb-ot-shape-fallback.cc src/hb-ot-shape.cc src/hb-ot-shaper-arabic.cc src/hb-raster-draw.cc src/hb-subset-plan-var.cc src/hb-uniscribe.cc src/hb-vector-paint-pdf.cc src/hb.hh src/main.cc
+37	src/hb-font.hh
+38	src/OT/glyf/glyf.hh src/hb-font.hh src/hb-ot-cff1-table.cc src/hb-ot-cff2-table.cc src/hb-ot-cff2-table.hh src/hb-subset-plan-var.cc
+39	src/hb-geometry.hh
+40a	src/hb-style.cc
+40b	src/hb-style.cc
+40c	src/hb-ot-stat-table.hh
+41	src/hb-ot-cmap-table.hh
+42	src/OT/glyf/Glyph.hh
+43	src/hb-buffer.cc
+44a	src/hb-ot-metrics.cc
+44b	src/hb-ot-layout.cc
+45	src/OT/Layout/GSUB/AlternateSet.hh src/OT/Layout/GSUB/SingleSubstFormat1.hh
+46	src/hb-face.cc
+47b	src/hb-font.cc src/hb-shape-plan.cc src/hb-shape-plan.hh src/hb-shape.cc
+48	src/hb-font.cc src/hb-font.h src/hb-ft.cc
+49	src/hb-ot-face-table-list.hh src/hb-ot-layout-jstf-table.hh src/hb-ot-layout.cc src/hb-ot-layout.h
+51	src/hb-buffer-serialize.cc src/hb-buffer.h
