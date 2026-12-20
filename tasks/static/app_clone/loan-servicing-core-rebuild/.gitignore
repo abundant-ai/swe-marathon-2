@@ -1,0 +1,6 @@
+# Kept out of this public repository: the reference service, the recorded sessions and the generator with its seeds.
+private/
+solution/larkspur/
+tests/private/
+experiment/
+__pycache__/
