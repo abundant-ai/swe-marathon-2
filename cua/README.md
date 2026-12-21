@@ -290,6 +290,9 @@ should show the new line.
 
 ## Rejudge saved evidence
 
+To compare models or screenshot selections on labeled Oddish trials, use
+the [local calibration CLI](calibration/README.md).
+
 Use `rejudge` to test a Judge change on saved evidence. If the Explorer
 missed the action or never captured the result, run the workflow again.
 Keep the original rubric, context and parameters. Place `reward-details.json`
