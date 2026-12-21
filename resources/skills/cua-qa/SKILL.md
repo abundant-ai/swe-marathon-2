@@ -22,11 +22,14 @@ Use the current coding session for review. No separate model key is needed.
 
 Use the frozen task copy. Distinguish any reference app the solver may use
 from the private solution. Keep probes within local QA's time and access
-limits. Review saved traces without calling model APIs. List any live checks
-still needed under **Gaps**. Run [calibration](../../requirement.md#llm-judges)
-separately. Run the first shared CUA calibration and any recalibration
-locally or on Oddish. A new task can be uploaded for calibration. Keep each
-gap open until you can cite the result.
+limits. Review saved traces without calling model APIs. List missing live
+checks under **Gaps**.
+
+Run [shared CUA calibration](../../requirement.md#llm-judges) separately,
+locally or on Oddish, including the first calibration of a new task.
+For local `run` and `rejudge` calls, you can use
+[a subscription](../../../cua/README.md#run-locally-with-a-subscription).
+Keep each gap open until you can cite the result.
 
 - **Audit A** follows [pre-trial.md](references/pre-trial.md) with launch
   instructions, available source and saved results. Check every required

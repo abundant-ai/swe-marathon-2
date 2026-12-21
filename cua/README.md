@@ -44,15 +44,16 @@ A screenshot of three tabs alone cannot prove the shortcut works.
 | During a trial | The [task launcher](../tasks/static/app_clone/openscad-rebuild/tests/cua/cua_stage.sh) calls `cua-verify run`. | Traces, criterion verdicts and a CUA score. |
 | After a trial | Ask for [cua-qa on the graded build](#review-a-trial), even if it earned full credit. | Which decisions the evidence supports and what to retest. |
 
-Local QA uses the current coding session and saved traces. Run live
-[calibration](../resources/requirement.md#llm-judges) separately.
-`run` and `rejudge` call models and require configured credentials.
+During `local-qa`, use the current coding session, quick checks and saved
+traces. List missing live checks under **Gaps**. Run those checks separately
+because `run` and `rejudge` call models and consume quota.
 
-Run the first shared CUA calibration locally or on Oddish. For a new task,
-you can upload it first and calibrate it on Oddish. Record the golden-case
-results, paired injection controls and trace evidence before marking the
-verifier validated. The same options apply to recalibration. Custom judges
-still require local calibration and trace validation.
+[Calibrate the task's shared CUA verifier](../resources/requirement.md#llm-judges)
+locally or on Oddish, including after material changes. You can upload a new task
+for its first calibration. Before marking it validated, record expected and
+observed grades on known cases, both injection control outcomes and verified
+Logfire traces. Custom judges still require local calibration and trace
+validation before the first upload and before running later versions on Oddish.
 
 ## Lint a rubric
 
@@ -72,6 +73,49 @@ All three commands reject malformed placeholders. Only lint can leave keys
 unresolved when `--params` is omitted. Pass `--params params.json` to check
 every key, or `--json` for machine-readable results. Lint exits 0 on success
 and 1 for invalid input.
+
+## Run locally with a subscription
+
+For a live check without an API key, choose a model available on your plan.
+Keep credentials out of task images and away from the submission and
+Explorer shell. Packaged tasks may pin different models and require API
+keys. Validate the configuration used for grading.
+
+**Codex.** Sign in with ChatGPT using `codex login`. The
+[Codex provider](https://pydantic.dev/docs/ai/models/openai-codex/) needs
+a file-based CLI login. A keychain-only login won't work.
+
+For a running web app and a self-contained session, set the URL and
+rubric path. If needed, install Chromium once with
+`uv run --project cua --frozen playwright install chromium`.
+The Judge defaults to the Explorer's model during `run`.
+
+```bash
+model=openai-codex:gpt-6.2-astra
+rubric=path/to/session.toml
+out=$(mktemp -d)
+uv run --project cua --frozen cua-verify run \
+  --url http://127.0.0.1:8000 --rubric "$rubric" --out-dir "$out" --explorer-model "$model"
+
+# Optional. Call the Judge again on the saved evidence.
+uv run --project cua --frozen cua-verify rejudge \
+  --run-dir "$out" --rubric "$rubric" --judge-model "$model" --out "$out/rejudged.json"
+```
+
+**Claude Code.** For personal local use, sign in with `claude auth login`.
+The [Claude Agent provider](https://pydantic.dev/docs/ai/models/claude-agent/)
+uses the official Claude Code executable. This example grades the saved
+evidence with Claude. To use Claude for both roles, add the same `--with`
+option to the first command and set `--explorer-model` to the Claude model.
+
+```bash
+uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' \
+  cua-verify rejudge --run-dir "$out" --rubric "$rubric" \
+  --judge-model claude-agent:claude-sonnet-4-6 --out "$out/claude.json"
+```
+
+For tasks with setup steps, use `--reset-cmd` on fresh runs. Pass the
+same `--context-file` and `--params` to both commands when applicable.
 
 ## Writing TOML rubrics
 
