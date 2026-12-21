@@ -38,6 +38,15 @@ examples and 1,674/1,675 hidden jobs in 8,423 s of job time (version 49: 8,545 s
 and this job peaks at 7.1 GB; rerun alone under the same cap it passes in 513 s. The task gives jobs 16 GB, and the
 job passed on Oddish in version 49. `pytest -q checks` passes (57, of which 7 new), ruff is clean.
 
+Oddish (version 48 = local v50): oracle trial 361 = 1.0 (1,675/1,675, 31/31), nop trial 360 = 0. Fable 5.2 trial 363
+(max effort): reward 0.867 (13/15), 1,669/1,675 hidden and 31/31 examples, after only 3.17 h of agent time (the run was
+cut off by an API connection error, not by the limit), $1,028. Its solver is 32.7k lines of plain Python with NumPy
+and SciPy (no ctypes, subprocess or generated code); grading took 1.05 h, faster than the reference solver. It failed
+benzene FORCE (zero-point energy and frequencies, as in earlier trials) and five protein COSMO jobs (crash). The
+trajectory shows it saw that gcc was present, wrote the no-native-code rule into a shared brief and split the port
+over 29 parallel subagents. Conclusion: forbidding compiled code does not make the task harder for Fable; like more
+features (version 49), it only adds work, and Fable parallelizes work.
+
 ## Update 2026-12-19: version 49 (features of the original without examples)
 
 Why: Fable 5.2 (trial 345 on version 47) scored 0.867 in 6.85 of 12 h, and its solver, run locally on all 1,106 hidden
