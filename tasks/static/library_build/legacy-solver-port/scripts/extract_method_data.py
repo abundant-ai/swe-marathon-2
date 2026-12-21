@@ -1,6 +1,6 @@
 """Generate solution/solver/pm7/method_data.py: the AM1, PM3 and PM6 tables of the elements the port supports.
 
-usage: extract_method_data.py [--src environment/mopac-src/src] [--out solution/solver/pm7/method_data.py]
+usage: extract_method_data.py [--src mopac-src/src] [--out solution/solver/pm7/method_data.py]
 
 SWITCH (models/switch.F90) copies one method's tables into the arrays MOPAC uses.  This script reads the same
 tables from the vendored source: models/parameters_for_{AM1,PM3,PM6}_C.F90 (element data, Gaussian core-core terms,
@@ -142,7 +142,7 @@ def parse(src: Path, method):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
-        "--src", type=Path, default=TASK / "environment" / "mopac-src" / "src"
+        "--src", type=Path, default=TASK / "mopac-src" / "src"
     )
     ap.add_argument(
         "--out",

@@ -254,3 +254,9 @@ The reference solver is Python with NumPy and SciPy only: no C, no extension mod
 unchanged in the v50 images (no compiler) and under the verifier's audit hook (which refuses process launches and
 native ctypes calls; NumPy and SciPy only open the interpreter itself through ctypes). Parallel work uses threads
 (`scale.py`, `scale_cosmo.py`) and forked `multiprocessing` pools (`scale.py`, `pbc_gradient.py`), both allowed.
+
+# No source (v51)
+
+The agent image ships no MOPAC source, only `environment/params/` (JSON tables written by `scripts/make_params.py` from
+this solver's `pm7/*_data*.py`, `corrections.py`, `cosmo.py` and `static.py`) and the examples. This solver is
+unchanged and does not read those files.

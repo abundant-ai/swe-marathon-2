@@ -3,7 +3,42 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-20 (latest): version 50 (pure Python, no compiler)
+## Update 2026-12-21 (latest): version 51 (no MOPAC source)
+
+Why: every change that only adds work failed against Fable 5.2. Version 47 added path-dependent jobs (0.87), version 49
+added seven new features (0.933), and version 50 required pure Python with no compiler (trial 363: 0.867 after 3.2 h with
+29 parallel subagents). All of them ported the Fortran routine by routine. The one job Fable keeps failing, benzene
+FORCE, does not generalize. The cause is the order of the D6h operations used to fill symmetry-equivalent Hessian rows
+(C6^n and S6^n permute the atoms of a planar molecule identically, and the finite-difference noise of this Hessian is as
+large as the limit). With NOSYM, Fable matches the original to 0.005 cm-1. On 27 new high-symmetry FORCE jobs (C6F6,
+C6Cl6, C5H5-, C7H7+, C3H3+, COT2-, SF6, CF4, borazine), Fable passed every job on which the original is stable. The lever
+left is what makes line-by-line porting possible: the source.
+
+Changes:
+- `environment/mopac-src` moved to `mopac-src/` at the task root. It is dev only, for `scripts/linref/Dockerfile` and
+  the `scripts/extract_*` generators, and is not packaged (`scripts/package_task.py` stages `environment/`).
+- New `environment/params/`, the only material besides the examples. It holds the original's parameter tables as JSON
+  (`pm7.json`, `pm6.json`, `am1.json`, `pm3.json`, `common.json`) and a short `README.md` that names the fields. They
+  are written by `scripts/make_params.py` from the reference solver's data modules, so agent and oracle use the same
+  numbers. Index tables and constants that belong to an algorithm are not shipped.
+- `environment/Dockerfile` copies `params` and `examples` only. The pure-Python rule of version 50 stays.
+- `instruction.md`: the source tree "was not kept"; the brief points to the tables and the examples, and no longer to
+  routines.
+- `task.toml`: description, difficulty and verification explanations updated.
+- New check `test_agent_image_ships_tables_but_no_source`.
+
+Grading is unchanged: the same jobs, references, limits, launcher and hook. The reference solver does not read
+`params/`, so the version 50 oracle (Oddish trial 361: 1.0) still applies; the Oddish oracle on version 51 confirms it.
+The agent image built locally contains no MOPAC file and no compiler (only NumPy's own f2py test sources end in `.f90`).
+`pytest -q checks` passes (58) and ruff is clean.
+
+Risks: Fable may recall MOPAC from training, since it has been open source since 2022. The score may also fall far
+below 0.4, because some limits encode details the examples do not show (where the SCF stops, optimizer paths,
+tessellation). In that case, calibrate by giving areas back: the source of one area's routines, more examples, or
+limits at the original's own rotation spread. QA may also argue that exact agreement cannot be derived without the
+source. The brief says plainly what is and is not available.
+
+## Update 2026-12-20: version 50 (pure Python, no compiler)
 
 Why: Fable 5.2 trial 354 on version 49 (0.933) did not port PM7 at all. Its trajectory shows that it wrote a Fortran 90
 to C translator in under an hour (parser, code generator and a small Fortran I/O runtime in `/workspace/f2c`),
@@ -755,7 +790,7 @@ Residual risk: whether Harbor copies only the declared artifacts to the verifier
 ## Layout after the 2026-11-25 restructure (multi-step; superseded by "Current state" above)
 - `common/verifier/verify_core.py`: shared cumulative verifier. Each `steps/<step>/tests/verify.py` is a thin adapter (`--step N`).
 - `steps/<step>/tests/{Dockerfile,test.sh,verify.py}`: dedicated verifier image (`verifier.environment_mode = "separate"`); the agent's `/workspace/solver` and `/workspace/NOTES.md` are copied over as artifacts.
-- `steps/<step>/tests/private/{visible,hidden}`: that step's references. Git-ignored by the repository (`steps/**/tests/private/`), so they are NOT in the repo. `scripts/package_task.py` stages them into the step-N verifier build context (steps 1..N). Backup copy of the references: the author's original working directory only. To regenerate them: build MOPAC with `scripts/linref/Dockerfile` (vendored source from `environment/mopac-src`, `-DTESTS=OFF`) and run `scripts/make_pilot*.py` against that binary.
+- `steps/<step>/tests/private/{visible,hidden}`: that step's references. Git-ignored by the repository (`steps/**/tests/private/`), so they are NOT in the repo. `scripts/package_task.py` stages them into the step-N verifier build context (steps 1..N). Backup copy of the references: the author's original working directory only. To regenerate them: build MOPAC with `scripts/linref/Dockerfile` (vendored source from `mopac-src/` at the task root, `-DTESTS=OFF`) and run `scripts/make_pilot*.py` against that binary.
 - `scripts/refs_excluded/`: the three excluded cases and the reasons.
 - Packaging: `python3 scripts/package_task.py` writes `experiment/dist/swe-m2_scientific-computing_legacy-solver-port/`; `oddish preflight` on that folder passes. The bundle contains no README, scripts, checks or experiment files.
 

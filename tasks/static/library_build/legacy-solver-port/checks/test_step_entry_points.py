@@ -15,7 +15,18 @@ def test_entry_point_scores_every_released_area_with_the_area_reward():
     assert '"--reward-mode",\n                "area"' in text
     release = json.loads((TASK / "tests" / "release.json").read_text())
     counts = [(a["hidden"], a["visible"]) for a in release]
-    assert counts[:10] == [(144, 1), (114, 4), (14, 1), (282, 2), (126, 2), (83, 2), (98, 1), (82, 1), (10, 1), (87, 1)]
+    assert counts[:10] == [
+        (144, 1),
+        (114, 4),
+        (14, 1),
+        (282, 2),
+        (126, 2),
+        (83, 2),
+        (98, 1),
+        (82, 1),
+        (10, 1),
+        (87, 1),
+    ]
     sys.path.insert(0, str(TASK / "tests"))
     try:
         import corpus
@@ -31,7 +42,15 @@ def test_task_is_single_step():
     config = tomllib.loads((TASK / "task.toml").read_text())
     assert "steps" not in config and "multi_step_reward_strategy" not in config
     assert (TASK / "instruction.md").is_file() and not (TASK / "steps").exists()
-    for f in ("Dockerfile", "test.sh", "verify.py", "verify_core.py", "corpus.py", "release.json", "test_accuracy.py"):
+    for f in (
+        "Dockerfile",
+        "test.sh",
+        "verify.py",
+        "verify_core.py",
+        "corpus.py",
+        "release.json",
+        "test_accuracy.py",
+    ):
         assert (TASK / "tests" / f).is_file(), f
 
 
@@ -67,4 +86,34 @@ def test_packager_stages_every_released_area():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     source = (TASK / "scripts" / "package_task.py").read_text()
-    assert '"release.json"' in source and '"corpus.py"' in source and '"test_accuracy.py"' in source
+    assert (
+        '"release.json"' in source
+        and '"corpus.py"' in source
+        and '"test_accuracy.py"' in source
+    )
+
+
+def test_agent_image_ships_tables_but_no_source():
+    """Version 51: the agent gets the parameter tables (JSON written by scripts/make_params.py) and the examples, and no
+    MOPAC source in any form."""
+    env = TASK / "environment"
+    dockerfile = (env / "Dockerfile").read_text()
+    copies = [
+        line.split()[1] for line in dockerfile.splitlines() if line.startswith("COPY ")
+    ]
+    assert sorted(copies) == ["examples", "params"]
+    banned = (".f90", ".f", ".f77", ".for", ".h", ".c", ".inc", ".cmake")
+    for path in env.rglob("*"):
+        assert path.suffix.lower() not in banned, path
+        assert "mopac-src" not in path.parts, path
+    params = env / "params"
+    assert sorted(p.name for p in params.iterdir()) == [
+        "README.md",
+        "am1.json",
+        "common.json",
+        "pm3.json",
+        "pm6.json",
+        "pm7.json",
+    ]
+    for p in params.glob("*.json"):
+        json.loads(p.read_text())

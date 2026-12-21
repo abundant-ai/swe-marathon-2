@@ -1,6 +1,6 @@
 """Generate solution/solver/pm7/pm7_data_d.py: PM7 tables of the d-orbital elements added in area 7.
 
-usage: extract_pm7_data.py [--src environment/mopac-src/src] [--out solution/solver/pm7/pm7_data_d.py] Z [Z ...]
+usage: extract_pm7_data.py [--src mopac-src/src] [--out solution/solver/pm7/pm7_data_d.py] Z [Z ...]
 
 Reads parameters_for_PM7_C.F90 (element data, Gaussian core-core terms, bond parameters alpb/xfac) and parameters_C.F90
 (heats of formation of the gaseous atoms), atomradii_C.F90 (covalent radii) of the vendored MOPAC source. Only the elements listed (and the bond
@@ -66,7 +66,7 @@ def parse(src: Path, zs):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
-        "--src", type=Path, default=TASK / "environment" / "mopac-src" / "src"
+        "--src", type=Path, default=TASK / "mopac-src" / "src"
     )
     ap.add_argument(
         "--out",
