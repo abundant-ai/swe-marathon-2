@@ -47,7 +47,11 @@ def _metrics(pairs: list[tuple[str, str]]) -> dict[str, Any]:
 
 
 def compare(files: list[Path], labels: Path | None) -> dict[str, Any]:
-    """Compare identical case sets. Pending labels contribute only to descriptive totals."""
+    """Compare matching case sets, keeping each app family in one split.
+
+    Each file contains one configuration across all included trials. Only
+    labeled cases enter scores. Split checks cover the supplied rows only.
+    """
     runs = [_index(path) for path in files]
     truth = _index(labels) if labels else {}
     keys = runs[0].keys()
@@ -56,12 +60,19 @@ def compare(files: list[Path], labels: Path | None) -> dict[str, Any]:
             "Case sets differ. Check trial, split, selection pool and labels."
         )
     groups = defaultdict(list)
+    families: dict[str, str] = {}
+    splits: dict[str, str] = {}
     changes = []
     valid = {"pass", "partial", "fail"}
     for key, original in runs[0].items():
         task, split, source, cid = (
             original[k] for k in ("task_id", "split", "source", "criterion_id")
         )
+        family = original.get("family", task)
+        if families.setdefault(task, family) != family:
+            raise ValueError(f"Conflicting app families for task {task}")
+        if splits.setdefault(family, split) != split:
+            raise ValueError(f"App family {family} appears in multiple splits")
         groups[task, split, source].append(key)
         expected = None
         if labels:
@@ -73,7 +84,8 @@ def compare(files: list[Path], labels: Path | None) -> dict[str, Any]:
             ):
                 raise ValueError(f"Invalid or unsupported label for {cid}")
         if any(
-            any(
+            run[key].get("family", task) != family
+            or any(
                 run[key][field] != original[field]
                 for field in ("trial_id", "task_id", "split", "source", "criterion_id")
             )
@@ -113,6 +125,7 @@ def compare(files: list[Path], labels: Path | None) -> dict[str, Any]:
                 run[k]["failure_source"] == "insufficient_evidence" for k in ids
             )
             summary = {
+                "family": families[task],
                 "task_id": task,
                 "split": split,
                 "source": source,

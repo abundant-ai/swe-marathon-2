@@ -44,15 +44,21 @@ A screenshot of three tabs alone cannot prove the shortcut works.
 | During a trial | The [task launcher](../tasks/static/app_clone/openscad-rebuild/tests/cua/cua_stage.sh) calls `cua-verify run`. | Traces, criterion verdicts and a CUA score. |
 | After a trial | Ask for [cua-qa on the graded build](#review-a-trial), even if it earned full credit. | Which decisions the evidence supports and what to retest. |
 
-Local QA uses the current coding session and saved traces. Run live
-[calibration](../resources/requirement.md#llm-judges) separately.
-`run` and `rejudge` call models and require configured credentials.
+**For each task**, check that the shared verifier grades your rubric correctly.
+Before upload, lint the rubric and run local QA with the current coding session
+and saved traces. Run [live calibration](../resources/requirement.md#llm-judges)
+locally or on Oddish, including after material changes. You can upload a new
+task for this check. Before marking the verifier validated, record expected
+and actual grades for known cases, paired injection controls and trace
+evidence. A regular trial score alone is insufficient. Custom judges require
+local calibration and trace validation before upload.
 
-Run the first shared CUA calibration locally or on Oddish. For a new task,
-you can upload it first and calibrate it on Oddish. Record the golden-case
-results, paired injection controls and trace evidence before marking the
-verifier validated. The same options apply to recalibration. Custom judges
-still require local calibration and trace validation.
+**For changes to the shared verifier**, compare results across applications.
+Use the [calibration CLI](calibration/README.md) to replay Judge changes.
+Explorer changes need fresh trials. Task authors don't need to tune a model
+or build a cross-task dataset.
+
+Local `cua-verify run` and `cua-verify rejudge` require model credentials.
 
 ## Lint a rubric
 
@@ -295,9 +301,6 @@ should show the new line.
 </details>
 
 ## Rejudge saved evidence
-
-To compare models or screenshot selections on labeled Oddish trials, use
-the [local calibration CLI](calibration/README.md).
 
 Use `rejudge` to test a Judge change on saved evidence. If the Explorer
 missed the action or never captured the result, run the workflow again.

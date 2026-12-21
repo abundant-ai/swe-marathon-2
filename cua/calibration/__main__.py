@@ -27,6 +27,10 @@ def main(argv: list[str] | None = None) -> None:
         "--source", choices=["solver", "reference", "defect"], default="solver"
     )
     get.add_argument("--split", choices=["train", "heldout"], default="train")
+    get.add_argument(
+        "--family",
+        help="Shared app name for related task IDs. Defaults to the task ID.",
+    )
     review = commands.add_parser(
         "review", help="Write blind review pages and a blank label file"
     )
@@ -67,7 +71,7 @@ def main(argv: list[str] | None = None) -> None:
             with TemporaryDirectory(dir=args.out.parent) as tmp:
                 root = Path(tmp) / "packet"
                 root.mkdir(mode=0o700)
-                collect(args.trial, root, args.source, args.split)
+                collect(args.trial, root, args.source, args.split, args.family)
                 root.rename(args.out)
             return
         packet = Packet(
@@ -81,8 +85,10 @@ def main(argv: list[str] | None = None) -> None:
         judge = None
         if args.judge_model:
             model = args.judge_model
+            local = model.startswith("codex:")
             judge = MultimodalJudge(
-                codex_model(model[6:]) if model.startswith("codex:") else model,
+                codex_model(model[6:]) if local else model,
+                model_retries=2 if local else 5,
                 system_prompt_path=args.prompt or DEFAULT_JUDGE_PROMPT,
                 include_explorer_report=packet.report.provenance[
                     "include_explorer_report"

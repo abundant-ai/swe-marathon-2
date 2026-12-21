@@ -143,6 +143,50 @@ def test_review_replay_and_compare(
         compare([baseline, trial / "edited"], labels)
 
 
+def test_codex_timeout(
+    trial: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Retry a stalled request once and leave no predictions if both attempts fail."""
+    calls = 0
+
+    def timeout(cmd: list[str], **kwargs: Any) -> None:
+        """Simulate a timeout without waiting for an actual Codex process."""
+        nonlocal calls
+        calls += 1
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    out = trial / "predictions"
+    with pytest.raises(SystemExit) as error:
+        main(["run", str(trial), "--judge-model", "codex:test", "--out", str(out)])
+    assert error.value.code == 2 and calls == 2 and not out.exists()
+    message = capsys.readouterr().err
+    assert "save: ModelTimeoutError" in message and "--output-schema" not in message
+
+
+def test_family_split(trial: Path) -> None:
+    """Reject related trials on opposite sides, even under different Oddish IDs."""
+    baseline = trial / "baseline"
+    main(["run", str(trial), "--out", str(baseline)])
+    row = json.loads(baseline.read_text())
+    assert compare([baseline], None)["summaries"][0]["family"] == "t"
+    control = row | {
+        "case_id": "control",
+        "task_id": "t-mutant",
+        "family": "t",
+        "source": "defect",
+        "trial_id": "t-mutant-1",
+        "split": "heldout",
+    }
+    with baseline.open("a") as f:
+        f.write(json.dumps(control) + "\n")
+    with pytest.raises(ValueError, match="multiple splits"):
+        compare([baseline], None)
+    control["family"] = "another-app"
+    baseline.write_text(json.dumps(row) + "\n" + json.dumps(control))
+    assert len(compare([baseline], None)["summaries"]) == 2
+
+
 def test_compare(tmp_path: Path) -> None:
     """Partial credit counts as a defect. Keep pending and infrastructure errors distinct."""
     runs, labels = tmp_path / "runs", tmp_path / "labels"

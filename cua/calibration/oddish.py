@@ -60,11 +60,14 @@ def unpack(archive: Path, root: Path) -> None:
                 shutil.copyfileobj(stream.extractfile(member), dest)
 
 
-def collect(trial: str, root: Path, source: str, split: str) -> None:
+def collect(
+    trial: str, root: Path, source: str, split: str, family: str | None = None
+) -> None:
     """Download a pinned task rubric, report and all retained evidence into an empty directory.
 
     The original solver pool excludes baselines, imports and replaced trials.
     Reference and defect controls must be explicitly identified by the caller.
+    Use the same family for all task IDs derived from one application.
     """
     if not re.fullmatch(r"[\w][\w.-]*", trial):
         raise ValueError("Expected an Oddish trial ID")
@@ -124,6 +127,7 @@ def collect(trial: str, root: Path, source: str, split: str) -> None:
         )
     identity = {
         "task_id": task,
+        "family": family or task,
         "task_version_id": info["task_version_id"],
         "task_content_hash": src["source_hash"],
         "trial_id": trial,

@@ -29,6 +29,7 @@ class Trial(BaseModel):
     attempt: int
     source: Literal["solver", "reference", "defect"]
     split: Literal["train", "heldout"]
+    family: str | None = None
 
 
 def _frames(
@@ -95,7 +96,7 @@ class Packet:
         self.selection = selection
         verdicts = {v.criterion_id: v for v in self.report.verdicts}
         base = sha256(
-            self.trial.model_dump_json().encode()
+            self.trial.model_dump_json(exclude={"family"}).encode()
             + raw
             + self.rubric.model_dump_json().encode()
         )
@@ -179,7 +180,7 @@ class Packet:
             }
             rows.append(
                 {
-                    **self.trial.model_dump(),
+                    **self.trial.model_dump(exclude_none=True),
                     "case_id": self.ids[v.criterion_id],
                     "selection": self.selection,
                     "model": report.judge_model_resolved or report.judge_model,
