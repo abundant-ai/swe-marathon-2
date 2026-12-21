@@ -886,3 +886,50 @@ def test_launcher_refuses_other_programs_and_native_calls(tmp_path, body, allowe
         check=False,
     )
     assert (r.returncode == 0) == allowed, r.stderr
+
+
+def test_nesting_check_is_linear_and_fails_an_unterminated_string():
+    """Local QA 2026-12-21: the string-skipping pattern restarted at every quote of an unterminated string, so a few MB
+    of out.json could hold the verifier for hours. One pass now; an unterminated string fails the job."""
+    import time
+
+    text = '{"a": "' + '\\"' * 2_000_000
+    t = time.monotonic()
+    with pytest.raises(ValueError):
+        verify_core.check_depth(text)
+    assert time.monotonic() - t < 2.0
+    verify_core.check_depth('{"a": [1, [2, {"b": "x\\"]]"}]], "c": "[[[["}')
+    with pytest.raises(verify_core.OutOfRange):
+        verify_core.check_depth('{"a":' + "[" * 33 + "]" * 33 + "}")
+
+
+def test_run_lock_is_purged_between_jobs():
+    """Local QA 2026-12-21: /run/lock (and /var/lock, a link to it) is writable by every user in the verifier image."""
+    assert "/run/lock" in verify_core.SHARED_DIRS
+
+
+def test_verify_removes_a_planted_text_reward(tmp_path, monkeypatch):
+    """Local QA 2026-12-21: the platform reads reward.txt when reward.json is missing, and may hand over the log folder
+    writable by every user. A reward.txt present at the start, or after an evaluation error, is removed."""
+    import verify
+
+    out = tmp_path / "reward.json"
+    planted = tmp_path / "reward.txt"
+    planted.write_text("1.0")
+
+    def broken(manifest, private):
+        assert not planted.exists()
+        planted.write_text("1.0")  # as if a job planted it during the run
+        raise RuntimeError("evaluation error")
+
+    monkeypatch.setattr(verify, "load_release", broken)
+    ctx = verify.VerificationContext(
+        solver=tmp_path,
+        private=tmp_path,
+        manifest=tmp_path,
+        output=out,
+        budget_seconds=1,
+    )
+    with pytest.raises(RuntimeError):
+        verify.verify(ctx)
+    assert not planted.exists() and not out.exists()

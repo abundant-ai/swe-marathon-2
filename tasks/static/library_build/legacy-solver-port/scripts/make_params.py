@@ -5,8 +5,9 @@ usage: python3 -I scripts/make_params.py [--out environment/params]
 The numbers come from the reference solver's own data modules (solution/solver/pm7/*_data*.py, filled from the MOPAC
 source by scripts/extract_pm7_data.py and scripts/extract_method_data.py), so the agent's tables and the oracle's are the
 same. Only numeric tables are written: per element and per pair parameters of each method, atomic masses, principal
-quantum numbers, valence occupations, the per-element tables of the PM7 dispersion and hydrogen-bond terms and the
-COSMO radii. Index tables and constants that belong to an algorithm are not written.
+quantum numbers, valence occupations, the per-element tables and constants of the PM7 dispersion term, the COSMO radii,
+the connectivity radii, and the named constants of the empirical terms (STATIC polarizability correction, N-H-C=O torsion,
+C-C triple bond, PM7 hydrogen bond, PM6 nitrogen sp2). Values only: no formula and no index table of an algorithm.
 """
 
 import argparse
@@ -51,7 +52,9 @@ def main():
     from pm7 import (
         corrections,
         cosmo,
+        method,
         method_data,
+        system,
         pm7_data as D,
         pm7_data_d as DD,
         static,
@@ -67,6 +70,11 @@ def main():
         "xfac": _pairs({**D.XFAC, **DD.XFAC_D}),
         "v_par": {str(k): v for k, v in sorted(D.V_PAR.items())},
         "polvol": {str(k): v for k, v in sorted(static.POLVOL["PM7"].items())},
+    }
+    pm7["hydrogen_bond"] = {
+        "scale": dict(corrections.HB_SCALE),
+        "cutoff": dict(corrections.HB_CUTOFF),
+        "damping_steepness": dict(corrections.HB_DAMPING_STEEPNESS),
     }
     methods = {"pm7": pm7}
     for name, md in method_data.METHODS.items():
@@ -84,6 +92,14 @@ def main():
             },
         }
     for name, t in methods.items():
+        key = t["method"]
+        c1, c2 = static.POL_C[key]
+        t["static_polarizability"] = {"c1": c1, "c2": c2}
+        t["nhco_torsion_kcal_mol"] = method.HTYPES[key]
+        if key in ("PM6", "PM7"):
+            t["c_triple_bond"] = dict(corrections.C_TRIPLE_BOND)
+        if key == "PM6":
+            t["nsp2"] = dict(corrections.NSP2)
         (out / f"{name}.json").write_text(json.dumps(t, indent=1) + "\n")
 
     heats = {**D.EHEAT, **DD.EHEAT_D}
@@ -110,6 +126,9 @@ def main():
         },
         "covalent_radius": {
             str(z): r for z, r in enumerate(corrections._COVRAD, start=1)
+        },
+        "connectivity_radius": {
+            str(z): r for z, r in sorted(system.COVALENT_RADIUS.items())
         },
         "cosmo_vdw_radius": {str(z): r for z, r in enumerate(cosmo._RVDW, start=1)},
     }

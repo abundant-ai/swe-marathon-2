@@ -1,6 +1,7 @@
 """Harbor entry point for the released PM7 workflows."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -28,8 +29,15 @@ def verify(context: VerificationContext) -> VerificationResult:
     """
     output = context.output
     details = output.with_name(output.stem + "_details.json")
-    output.unlink(missing_ok=True)
-    details.unlink(missing_ok=True)
+    # The platform may hand over the log folder writable by every user. Close it to the candidate's uid before any
+    # job runs, so that no job can plant a reward file (reward.txt is read when reward.json is missing), replace these
+    # files, or read the verdicts printed so far.
+    if os.geteuid() == 0:
+        os.makedirs(output.parent, exist_ok=True)
+        os.chmod(output.parent, 0o700)
+    text_reward = output.with_name("reward.txt")
+    for stale in (output, details, text_reward):
+        stale.unlink(missing_ok=True)
     try:
         areas = load_release(context.manifest, context.private)
         metrics = verify_core.main(
@@ -64,8 +72,8 @@ def verify(context: VerificationContext) -> VerificationResult:
             raise ValueError("Area checks disagree with the reported reward")
         return VerificationResult(complete == len(areas), checks, metrics)
     except BaseException:
-        output.unlink(missing_ok=True)
-        details.unlink(missing_ok=True)
+        for stale in (output, details, text_reward):
+            stale.unlink(missing_ok=True)
         raise
 
 

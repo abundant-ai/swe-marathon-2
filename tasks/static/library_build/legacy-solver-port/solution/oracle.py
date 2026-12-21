@@ -15,7 +15,7 @@ def oracle(context: OracleContext) -> None:
     """Stage the runnable solver in the same directory used by a candidate.
 
     Args:
-        context: Application workspace containing the MOPAC sources and examples.
+        context: Application workspace containing the parameter tables and examples.
             The oracle needs only the destination path.
 
     Raises:

@@ -421,14 +421,25 @@ def setup_dh_plus(z, xyz, pairs, metric=None):
     return rows
 
 
+# PM7 hydrogen-bond term: scale factors per acceptor type (atomic units), distance cut-offs (Angstrom) and the
+# steepness of the three damping functions (written to environment/params/pm7.json by scripts/make_params.py)
+HB_SCALE = {"nsp3": -0.171271, "osp3": -0.098822, "nsp2": -0.171271}
+HB_CUTOFF = {"short": 2.4, "long": 7.0, "covalent": 1.2}
+HB_DAMPING_STEEPNESS = {"short": 100.0, "long": 10.0, "covalent": 60.0}
+
+
 def eh_plus(z, xyz, rec, metric=None):
     """EH_plus for one hydrogen bond (PM7 branch), kcal/mol."""
     hb = rec["hb"]
     nra, nrb = rec["nra"], rec["nrb"]
-    shortcut, longcut, covcut = 2.4, 7.0, 1.2
-    scale_nsp3 = -0.171271 * A0**2
-    scale_osp3 = -0.098822 * A0**2
-    scale_nsp2 = -0.171271 * A0**2
+    shortcut, longcut, covcut = (
+        HB_CUTOFF["short"],
+        HB_CUTOFF["long"],
+        HB_CUTOFF["covalent"],
+    )
+    scale_nsp3 = HB_SCALE["nsp3"] * A0**2
+    scale_osp3 = HB_SCALE["osp3"] * A0**2
+    scale_nsp2 = HB_SCALE["nsp2"] * A0**2
     scale_osp2 = scale_osp3
     hartree2kcal = EV * FPC_9
     if hb[10] == -666:
@@ -568,12 +579,19 @@ def eh_plus(z, xyz, rec, metric=None):
     xc = min(ha, hbd)
     xy = max(ha, hbd) - xc
     if xy > 0.5:
-        damping = 1.0 - 1.0 / (1.0 + math.exp(-60.0 * (xc / covcut - 1.0)))
+        damping = 1.0 - 1.0 / (
+            1.0 + math.exp(-HB_DAMPING_STEEPNESS["covalent"] * (xc / covcut - 1.0))
+        )
     else:
         damping = 1.0
     xc = dist(A, B)
-    damping = damping / (1.0 + math.exp(-100.0 * (xc / shortcut - 1.0)))
-    damping = damping * (1.0 - 1.0 / (1.0 + math.exp(-10.0 * (xc / longcut - 1.0))))
+    damping = damping / (
+        1.0 + math.exp(-HB_DAMPING_STEEPNESS["short"] * (xc / shortcut - 1.0))
+    )
+    damping = damping * (
+        1.0
+        - 1.0 / (1.0 + math.exp(-HB_DAMPING_STEEPNESS["long"] * (xc / longcut - 1.0)))
+    )
     xy = dist(A, B)
     e = (
         scale_c
@@ -626,8 +644,20 @@ def hbond_energy_and_gradient(z, xyz, want_grad, delta=1.0e-5, metric=None):
 
 
 # ------------------------------------------------------------------ C-C triple bond correction
+# PM6/PM7: inner and outer C-C distances (Angstrom), the two shape parameters and the size of the correction (kcal/mol)
+C_TRIPLE_BOND = {
+    "rmin": 1.21,
+    "rmax": 1.33,
+    "param1": -5.0,
+    "param2": 25.0,
+    "kcal_mol": 12.0,
+}
+
+
 def c_triple_bond_energy(z, xyz, ibonds):
-    rmin, rmax, param1, param2 = 1.21, 1.33, -5.0, 25.0
+    rmin, rmax, param1, param2 = (
+        C_TRIPLE_BOND[k] for k in ("rmin", "rmax", "param1", "param2")
+    )
     total = 0.0
     for i in range(len(z)):
         if z[i] != 6:
@@ -649,11 +679,13 @@ def c_triple_bond_energy(z, xyz, ibonds):
                         + (param1 + rab * param2)
                         * (rab**3 - 3.0 * rab**4 + 3.0 * rab**5 - rab**6)
                     )
-    return total * 12.0
+    return total * C_TRIPLE_BOND["kcal_mol"]
 
 
 def c_triple_bond_gradient(z, xyz, ibonds):
-    rmin, rmax, param1, param2 = 1.21, 1.33, -5.0, 25.0
+    rmin, rmax, param1, param2 = (
+        C_TRIPLE_BOND[k] for k in ("rmin", "rmax", "param1", "param2")
+    )
     g = np.zeros((len(z), 3))
     for i in range(len(z)):
         if z[i] != 6:
@@ -679,8 +711,8 @@ def c_triple_bond_gradient(z, xyz, ibonds):
                     )
                     + param2 * (rab**3 - 3.0 * rab**4 + 3.0 * rab**5 - rab**6)
                 )
-                g[i] += 12.0 * dsum * dx
-                g[j] -= 12.0 * dsum * dx
+                g[i] += C_TRIPLE_BOND["kcal_mol"] * dsum * dx
+                g[j] -= C_TRIPLE_BOND["kcal_mol"] * dsum * dx
     return g
 
 
@@ -757,6 +789,10 @@ def nhco_gradient(z, xyz, nhco, delta=1.0e-8):
 
 
 # ------------------------------------------------------------------ PM6 nitrogen sp2 (planarity) correction
+# PM6: size (kcal/mol) and steepness (per radian) of the correction
+NSP2 = {"kcal_mol": -0.5, "steepness": 10.0}
+
+
 def nsp2_atom_correction(xyz, n, i, j, k):
     """nsp2_atom_correction of set_up_dentate.F90: -0.5 exp(-10 (2 pi - sum of the three angles at n))."""
     a = math.sqrt(sum((xyz[n][q] - xyz[i][q]) ** 2 for q in range(3)))
@@ -769,7 +805,7 @@ def nsp2_atom_correction(xyz, n, i, j, k):
     cosb = math.acos((a**2 + c**2 - ac**2) / (2.0 * a * c))
     cosc = math.acos((b**2 + a**2 - ab**2) / (2.0 * b * a))
     tot = 4.0 * math.asin(1.0) - (cosa + cosb + cosc)
-    return -0.5 * math.exp(-10.0 * tot)
+    return NSP2["kcal_mol"] * math.exp(-NSP2["steepness"] * tot)
 
 
 def nsp2_energy(z, xyz, nbonds, ibonds):

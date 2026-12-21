@@ -13,6 +13,16 @@ are atomic numbers; pair keys are `Z1-Z2`.
   - `alpb`, `xfac`: the diatomic core-core parameters.
   - `v_par`: the method's additional parameters, by index.
   - `polvol`: per-element polarizability volumes.
+  - `static_polarizability`: the constants `c1` and `c2` of the empirical correction the original applies to the
+    polarizability volume of `STATIC` jobs (with `polvol`).
+  - `nhco_torsion_kcal_mol`: the constant of the molecular-mechanics N-H-C=O torsion term.
+  - `c_triple_bond` (PM6, PM7): the correction for C-C triple bonds: inner and outer C-C distances `rmin` and `rmax`,
+    shape parameters `param1` and `param2`, and its size in kcal/mol.
+  - `nsp2` (PM6): the size (kcal/mol) and steepness (per radian) of the correction for nitrogen with three neighbours.
+  - `hydrogen_bond` (PM7): the scale factors of the hydrogen-bond term per acceptor type (atomic units), its distance
+    cut-offs, and the steepness of the damping at each cut-off.
 - `common.json`: atomic heats of formation (kcal/mol), atomic masses, principal quantum numbers and valence electrons
-  per shell, the per-element tables and constants of the PM7 dispersion term, covalent radii, and the van der Waals
-  radii of the COSMO model.
+  per shell, the per-element tables and constants of the PM7 dispersion term, covalent radii, the radii of the
+  original's bonding test (`connectivity_radius`, Angstrom), and the van der Waals radii of the COSMO model.
+
+These tables are taken from MOPAC 23.2.5 (Apache License 2.0; see `NOTICE` and `LICENSE`).

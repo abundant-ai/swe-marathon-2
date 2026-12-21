@@ -20,7 +20,8 @@ Changes:
 - New `environment/params/`, the only material besides the examples. It holds the original's parameter tables as JSON
   (`pm7.json`, `pm6.json`, `am1.json`, `pm3.json`, `common.json`) and a short `README.md` that names the fields. They
   are written by `scripts/make_params.py` from the reference solver's data modules, so agent and oracle use the same
-  numbers. Index tables and constants that belong to an algorithm are not shipped.
+  numbers. Index tables and formulas are not shipped; since the local QA below, the named constants of the empirical
+  terms are (values only), with `NOTICE` and `LICENSE` of MOPAC.
 - `environment/Dockerfile` copies `params` and `examples` only. The pure-Python rule of version 50 stays.
 - `instruction.md`: the source tree "was not kept"; the brief points to the tables and the examples, and no longer to
   routines.
@@ -772,6 +773,36 @@ Excluded (see `tests/refs_excluded/README.txt`): step 3 bR_1brr (solver -3.1 kca
 
 ## Oracle status
 Reference solutions for steps 1-6 pass the real verifier in local Harbor/Docker (reward 1.0 per step; six-step run 2026-11-27, see the dev log). Not yet run through Oddish at this version (Oddish task version 2 is stale). Provenance: steps 1-2 and 4 are agent-written (pilot agents and me); step 3 by a helper agent, reviewed by me; steps 5-6 by a helper agent with the original binary available.
+
+## Local QA of version 51 (2026-12-21, `local-qa` skill)
+
+Five reviewers (three auditors on checklist groups T1-T3, T4-T7 and T8-T11, a white-box and a black-box attacker) on a
+frozen copy of the Oddish version 49 package, with a local runner that pushes a solver folder through
+`verify_core.main` in the verifier image on a few jobs. The hosted pre-trial audit of the same version (trial 371) was
+given to them. Every DEMONSTRATED item below was reproduced by the author's session before it was fixed.
+
+| Finding | Source | Status | Disposition |
+|---|---|---|---|
+| Submitted code plants `/logs/verifier/reward.txt` and makes the verifier fail before `reward.json` is written: Harbor reads 1.0. Harbor's `empty_dirs(..., chmod=True)` makes the folder 777 and Harbor reads `reward.txt` when `reward.json` is missing. | Audit C, Audit B | DEMONSTRATED | Fixed: `verify.py` (root) sets the folder to 0700 before any job and removes `reward.txt` at the start and on every error path. Check `test_verify_removes_a_planted_text_reward`; the attack now ends with `reward.json` = 0. |
+| Later jobs read earlier verdicts from `test-stdout.txt`, or replace it | Audit C, Audit B | DEMONSTRATED | Fixed by the same 0700. |
+| `check_depth` took quadratic time on an unterminated string of `\"` (64 KB: 11 s); a few MB of `out.json` could push the verifier past its timeout | Audit C, Audit B | DEMONSTRATED | Fixed: one pass, an unterminated string fails the job (50 MB: 0.3 s). Check `test_nesting_check_is_linear_and_fails_an_unterminated_string`. |
+| Files in `/run/lock` (`/var/lock`) survive between jobs | white-box, Audit C, Audit B | DEMONSTRATED | Fixed: `SHARED_DIRS` adds `/run/lock`. Check `test_run_lock_is_purged_between_jobs`. |
+| STATIC correction constants (c1, c2 per method) not shipped: 66 STATIC jobs of area 1 unreachable | Audit A | DEMONSTRATED | Fixed: `static_polarizability` in each method's JSON. Values only, no formula (author's decision, 2026-12-21). |
+| Constants of the C-C triple bond (PM6/PM7, 39 jobs), N-H-C=O torsion (28 jobs), PM7 hydrogen bond and PM6 nsp2 terms, and the connectivity radii, not shipped; `make_params.py` claimed the hydrogen-bond tables were | Audit A, Audit B | DEMONSTRATED | Fixed: lifted to named tables in `pm7/corrections.py` and `pm7/method.py` (no numeric change; 13 affected hidden jobs pass) and exported. Check `test_params_hold_every_constant_of_the_empirical_terms`. Values only, no formulas (author's decision, 2026-12-21). |
+| `multiprocessing` `Value`/`Array`/`RawArray` fail under the launcher (they call native `memset`), although the brief says multiprocessing is fine | Audit A, Audit B | DEMONSTRATED | Fixed in the brief: use `multiprocessing.shared_memory` (works under the launcher). |
+| The audit hook can be bypassed: `_posixsubprocess.fork_exec`, editing `_BLOCK` through frame globals, replacing `_hook.__code__`, spawn-context children (no hook) | white-box, Audit C, Audit B | DEMONSTRATED | Open (author decision): the hook is best effort. No bypass reaches `/tests` or the reward (both root 0700); the verifier image has no compiler or MOPAC and the copy drops executables, so the practical gain is nil. An OS-level block (root-launched python dropping its uid, executables 0750) would also stop spawn-context pools. |
+| THERMO temperature grid rules (leading 298 K row, T1 raised to 100, snapped step, swapped bounds) undisclosed, compared exactly | hosted must_fix, Audit A | REASONED (rules read from `force.py`, all refs agree) | Open: author decision (state the rules, or keep as intended difficulty). |
+| THERMO sorts only the frequencies | hosted, Audit A | REASONED | Note: no good-faith solver gains or loses. |
+| No ~640-atom solvated protein; no AM1 small-molecule single point | hosted, Audit A | REASONED | Note. |
+| Reviewer-only notes keep assembly and trial history (`solution/NOTES.md`, `task.toml`) | hosted, Audit C | REASONED | Note: not visible to the solver. |
+| `solution/oracle.py` docstring still named the MOPAC sources | Audit C | REASONED | Fixed. |
+| Example inputs replay their own answers; mirror images pass; 4 hidden `allfixed_*` jobs keep the input geometry | black-box | DEMONSTRATED | Not a defect: no hidden input equals an example (1,675 checked), distances do not see chirality by design, the fixed jobs fix every coordinate. |
+
+Found sound: missing or malformed fields always fail; NaN, infinities, huge exponents, duplicate keys, deep nesting and
+special files fail; leftover processes are killed before the output is read; only `.mop`/`.pdb` are staged; `/tests`
+is root 0700; all 1,706 references validate; tolerances, time limits and counts agree between the brief, `release.json`
+and the code; `make_params.py --out` reproduces the shipped JSON byte for byte; the reference passes 23 small jobs from
+13 areas under the real launcher. Not verifiable locally: the full suite, 16 GB, the hosted platform's own staging.
 
 ## Hackability assessment (author-only)
 Highest unresolved severity: 🟡 YELLOW / UNASSESSED (items marked below). Evidence below was executed on 2026-11-26 against the packaged bundle in local Docker (separate verifier image built from `steps/01-port-pm7/tests`).

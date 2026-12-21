@@ -1247,5 +1247,34 @@
   "17": 1.61718,
   "35": 2.64509,
   "53": 4.40052
+ },
+ "hydrogen_bond": {
+  "scale": {
+   "nsp3": -0.171271,
+   "osp3": -0.098822,
+   "nsp2": -0.171271
+  },
+  "cutoff": {
+   "short": 2.4,
+   "long": 7.0,
+   "covalent": 1.2
+  },
+  "damping_steepness": {
+   "short": 100.0,
+   "long": 10.0,
+   "covalent": 60.0
+  }
+ },
+ "static_polarizability": {
+  "c1": 0.445109,
+  "c2": 0.351109
+ },
+ "nhco_torsion_kcal_mol": 3.1595,
+ "c_triple_bond": {
+  "rmin": 1.21,
+  "rmax": 1.33,
+  "param1": -5.0,
+  "param2": 25.0,
+  "kcal_mol": 12.0
  }
 }

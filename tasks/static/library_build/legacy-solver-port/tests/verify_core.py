@@ -445,6 +445,11 @@ def remove_tree(path):
     )
 
 
+# Folders every user may write in the verifier image (python:3.11-slim; /var/lock is a link to /run/lock): what the
+# candidate's uid leaves there is removed after each job.
+SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm", "/run/lock")
+
+
 def purge_solver_files(root):
     """Remove what the candidate's solver left in a shared folder, so that a case cannot use files made by an earlier case."""
     for entry in os.scandir(root):
@@ -548,13 +553,25 @@ def parse_int_token(tok):
 # Arrays and objects in out.json nest at most MAX_DEPTH levels (the contracted fields need 3); deeper nesting fails the
 # job before the document is decoded, so the outcome does not depend on the decoder's recursion limit.
 MAX_DEPTH = 32
-_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*+"', re.DOTALL)
 _JSON_BRACKET = re.compile(r"[\[\]{}]")
 
 
 def check_depth(text):
+    """Fail when arrays and objects nest deeper than MAX_DEPTH, counting brackets outside strings. One left-to-right
+    pass: each string is matched once from its opening quote, and a string that is never closed fails the job (the text
+    is not JSON), so the check takes time linear in the length of the file."""
+    outside = []
+    pos = 0
+    while (quote := text.find('"', pos)) >= 0:
+        string = _JSON_STRING.match(text, quote)
+        if string is None:
+            raise ValueError("out.json has an unterminated string")
+        outside.append(text[pos:quote])
+        pos = string.end()
+    outside.append(text[pos:])
     depth = 0
-    for m in _JSON_BRACKET.finditer(_JSON_STRING.sub('""', text)):
+    for m in _JSON_BRACKET.finditer("".join(outside)):
         depth += 1 if m.group() in "[{" else -1
         if depth > MAX_DEPTH:
             raise OutOfRange("nesting")
@@ -1007,7 +1024,7 @@ def run_case(
         pass
     remove_tree(work)
     if drop:
-        for shared in ("/tmp", "/var/tmp", "/dev/shm"):
+        for shared in SHARED_DIRS:
             if os.path.isdir(shared):
                 purge_solver_files(shared)
     return name, rc, el, all(ok.values()), ok

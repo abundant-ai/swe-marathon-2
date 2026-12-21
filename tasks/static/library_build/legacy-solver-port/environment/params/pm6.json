@@ -1237,5 +1237,21 @@
   "17": 1.23621,
   "35": 2.14242,
   "53": 3.82316
+ },
+ "static_polarizability": {
+  "c1": 0.791396,
+  "c2": 0.373638
+ },
+ "nhco_torsion_kcal_mol": 2.5,
+ "c_triple_bond": {
+  "rmin": 1.21,
+  "rmax": 1.33,
+  "param1": -5.0,
+  "param2": 25.0,
+  "kcal_mol": 12.0
+ },
+ "nsp2": {
+  "kcal_mol": -0.5,
+  "steepness": 10.0
  }
 }

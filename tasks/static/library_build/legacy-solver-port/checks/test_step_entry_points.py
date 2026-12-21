@@ -108,6 +108,8 @@ def test_agent_image_ships_tables_but_no_source():
         assert "mopac-src" not in path.parts, path
     params = env / "params"
     assert sorted(p.name for p in params.iterdir()) == [
+        "LICENSE",
+        "NOTICE",
         "README.md",
         "am1.json",
         "common.json",
@@ -117,3 +119,37 @@ def test_agent_image_ships_tables_but_no_source():
     ]
     for p in params.glob("*.json"):
         json.loads(p.read_text())
+
+
+def test_params_hold_every_constant_of_the_empirical_terms(tmp_path):
+    """Local QA 2026-12-21: the constants of the STATIC correction, the N-H-C=O torsion, the C-C triple bond, the PM7
+    hydrogen bond and the PM6 nsp2 terms, and the connectivity radii, are in the shipped tables, and the shipped tables
+    are exactly what scripts/make_params.py writes from the reference solver."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(TASK / "scripts" / "make_params.py"),
+            "--out",
+            str(tmp_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    params = TASK / "environment" / "params"
+    for name in ("pm7", "pm6", "am1", "pm3", "common"):
+        assert (tmp_path / f"{name}.json").read_bytes() == (
+            params / f"{name}.json"
+        ).read_bytes(), name
+    for name in ("pm7", "pm6", "am1", "pm3"):
+        t = json.loads((params / f"{name}.json").read_text())
+        assert set(t["static_polarizability"]) == {"c1", "c2"}
+        assert t["nhco_torsion_kcal_mol"] > 0
+        assert ("c_triple_bond" in t) == (name in ("pm7", "pm6"))
+        assert ("nsp2" in t) == (name == "pm6")
+        assert ("hydrogen_bond" in t) == (name == "pm7")
+    common = json.loads((params / "common.json").read_text())
+    assert len(common["connectivity_radius"]) == 22

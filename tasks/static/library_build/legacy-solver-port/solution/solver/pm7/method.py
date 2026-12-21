@@ -22,7 +22,8 @@ PM6_FAMILY = PM6 or PM7
 FEATHER = PM7
 
 # htype of setup_nhco (moldat.F90): the N-H-C=O torsion constant of each method
-HTYPE = {"PM7": 3.1595, "PM6": 2.5, "AM1": 3.3191, "PM3": 7.1853}[NAME]
+HTYPES = {"PM7": 3.1595, "PM6": 2.5, "AM1": 3.3191, "PM3": 7.1853}
+HTYPE = HTYPES[NAME]
 
 
 def set_feather(on):
