@@ -4,34 +4,37 @@
 
 ## Quick start
 
-Configure your model (and local reference image for desktop tasks) once:
+From the repository root, build the task's verifier Docker image (`TASK/tests/Dockerfile`, or `TASK/environment/Dockerfile` if the task has only one) and configure your model once:
 
 ```bash
+task=tasks/static/app_clone/gmsh-rebuild
+docker build -t gmsh-verifier "$task/tests"
+
 export CUA_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<model>, google-gla:<model>
-export CUA_QA_IMAGE="<local-image>"          # built from TASK/environment/Dockerfile
+export CUA_QA_IMAGE="gmsh-verifier"
 ```
 
-Then run one command repeatedly while iterating on your task:
+Then run one command repeatedly while iterating on your task (pass `--params FILE` if the task's rubric uses `{P:...}` placeholders):
 
 ```bash
 # Full gate: parallel reference review + coverage discovery + Explorer/Judge calibration
-./cua/check tasks/static/app_clone/gmsh-rebuild
+./cua/check "$task" --params /path/to/params.json
 
-# Or from inside a task directory
-../../../../cua/check .
+# Or without --params for tasks with static rubrics
+./cua/check "$task"
 ```
 
 Common options:
 
 ```bash
-./cua/check . --review-only                   # Stage A only (fast check without calibration)
-./cua/check . --calibrate-only                # Stage B only (rerun calibration or score --cases)
-./cua/check . --criterion onelab_parameters   # Scope to one criterion while debugging
-./cua/check . --fresh                         # Ignore cached sessions/variants for a clean pass
-./cua/check . --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
+./cua/check "$task" --review-only                   # Stage A only (fast check without calibration)
+./cua/check "$task" --calibrate-only                # Stage B only (rerun calibration or score --cases)
+./cua/check "$task" --criterion onelab_parameters   # Scope to one criterion while debugging
+./cua/check "$task" --fresh                         # Ignore cached sessions/variants for a clean pass
+./cua/check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
 
-All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). For Claude Code subscriptions, invoke via `uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' python -m cua.qa check ...`.
+All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). From inside a task directory, call `../../../../cua/check .`. For Claude Code subscriptions, run `uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' python -m cua.qa check ...`.
 
 ## How the two stages work
 
@@ -51,6 +54,6 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
 | --- | --- | --- |
 | `0` | `PASS` | All active stages passed. Warnings stay visible without blocking `PASS`. Scoped `--criterion` runs are explicitly labeled as partial scope. |
 | `1` | `FAIL` | Invalid rubric, open `must_fix` finding, missing/unsupported workflow, calibration FP/FN or injection shift. |
-| `2` | `INCOMPLETE` | Timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
+| `2` | `INCOMPLETE` | Missing `--params`, timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
 
 Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence.

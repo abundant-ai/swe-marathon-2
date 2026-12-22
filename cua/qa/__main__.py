@@ -34,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser(
         "check",
+        prog=os.environ.get("CUA_QA_PROG"),
         help="Run Stage A (parallel review + coverage) and Stage B (calibration) on a task.",
     )
     check.add_argument("task", type=Path, help="Path to the task or step directory")

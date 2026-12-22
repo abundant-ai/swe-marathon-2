@@ -695,13 +695,26 @@ async def run_qa(
     if selected and (unknown := selected - {c.id for c in rubric.criteria}):
         raise ValueError(f"Unknown criteria: {sorted(unknown)}")
 
-    revision = digest_paths(task)
-    digest = image_id(image) if image else None
     target_sessions = [
         s
         for s in rubric.sessions
         if not selected or any(c.id in selected for c in s.criteria)
     ]
+    if (
+        not review_only
+        and cases is None
+        and (image is not None or challenges_path is not None)
+    ):
+        unrendered = [s.id for s in target_sessions if "{P:" in s.model_dump_json()]
+        if unrendered:
+            shown = ", ".join(unrendered[:6])
+            more = f" (+{len(unrendered) - 6} more)" if len(unrendered) > 6 else ""
+            raise ValueError(
+                f"Sessions need rendered parameters (pass --params JSON_OR_FILE or use --review-only): {shown}{more}"
+            )
+
+    revision = digest_paths(task)
+    digest = image_id(image) if image else None
 
     with TemporaryDirectory(prefix="cua-qa-snap-") as snap_dir:
         archive_path = (

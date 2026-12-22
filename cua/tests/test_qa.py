@@ -1085,5 +1085,39 @@ def test_repo_check_launcher_runs_from_subdirectory(tmp_path: Path) -> None:
         timeout=30,
     )
     assert proc.returncode == 0
+    assert "usage: ./cua/check" in proc.stdout
     assert "--reference-image" in proc.stdout
     assert "--review-only" in proc.stdout
+
+
+def test_unrendered_params_fail_fast_before_model_calls(
+    sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tasks with {P:...} placeholders must fail immediately before spending model calls."""
+    (sample_task / "tests/cua/sessions/01-save.toml").write_text(
+        '[cua]\ndescription = "Open {P:sample_file}"\n\n'
+        '[[criterion]]\nid = "save_file"\ndescription = "Save {P:sample_file}"\n'
+    )
+    called = False
+
+    async def should_not_run(*args, **kwargs):
+        nonlocal called
+        called = True
+        return _coverage_result()
+
+    monkeypatch.setattr("cua.qa.review.discover_coverage", should_not_run)
+    monkeypatch.setattr("cua.qa.review.visit_session", should_not_run)
+    rc = qa_main(
+        [
+            "check",
+            str(sample_task),
+            "--model",
+            "model:A",
+            "--reference-image",
+            "demo:ref",
+            "--report",
+            str(tmp_path / "unrendered"),
+        ]
+    )
+    assert rc == 2
+    assert called is False

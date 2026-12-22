@@ -3,4 +3,5 @@ set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 export PYTHONPATH="${repo}${PYTHONPATH:+:${PYTHONPATH}}"
+export CUA_QA_PROG="./cua/check"
 exec uv run --project "${repo}/cua" --frozen python -m cua.qa check "$@"
