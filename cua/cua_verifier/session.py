@@ -10,7 +10,7 @@ import os
 import pwd
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -252,6 +252,7 @@ class BashPolicy:
     judge_output_patterns: list[str] = field(default_factory=list)
     judge_output_max_chars: int = 4000
     user: str | None = None
+    runner: Callable[[str, float], Awaitable[BashResult]] | None = None
 
     def __post_init__(self) -> None:
         for pattern in self.judge_output_patterns:
@@ -367,6 +368,13 @@ async def run_guarded_bash(
     refusal = policy.check(command, effective_cwd)
     if refusal is not None:
         return BashResult(stdout="", stderr=refusal, return_code=126, refused=True)
+
+    if policy.runner is not None:
+        if policy.user is not None or effective_cwd or policy.extra_env:
+            raise ValueError(
+                "Isolated runner manages its own user, directory and environment"
+            )
+        return await policy.runner(command, timeout_s or policy.default_timeout_s)
 
     if policy.user is not None:
         problem = policy.user_problem()

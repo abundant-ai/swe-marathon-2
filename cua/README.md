@@ -89,19 +89,55 @@ uv run --project cua --frozen cua-verify check "$task" \
   --review-minutes 60
 ```
 
-Each rubric session gets a fresh offline container. The checker copies
-the brief, task configuration, environment, solution and tests to
-`/task`. Put reference launch instructions in the task files. The
-reviewer can use shell commands and see the X11 desktop. It gets no host
-mounts or Docker socket. This route skips `checks/cua_check.py` entirely.
+Each session starts in an offline container on X11 display `:99`. The
+checker copies the brief, task configuration, environment, solution and
+tests to `/task`. It skips `checks/cua_check.py`. It gives the reviewer a
+shell inside the container and access to the desktop. Keep credentials,
+the Docker socket and host directories out of the image.
 
-The report links actions, frames and untested effects. A partial observation
-keeps the criterion open. Rerun in the same private report directory to
-try untouched sessions first, then unfinished ones. Changing the task,
-image ID, review instructions or model starts a fresh set of sessions.
-Sessions can time out. An action log alone earns no credit. Only a completed
-comparison against a check contributes to probe accuracy. Use saved
-`run` reports to measure the production Explorer and Judge.
+The reviewer explores the reference and can propose paired cases. The
+checker saves the plan before grading. It starts each variant on a fresh
+desktop, runs the real Explorer and Judge on that session, and reads their
+verdict for the labeled criterion. The reviewer, Explorer and Judge use
+`--review-model` in separate calls. Budget for up to three concurrent
+variants. Check the proposed defects and labels before trusting the metrics.
+
+Rerun in the same report directory to resume. The checker prioritizes
+untouched sessions. Changing task inputs, image ID, model, parameters or
+review instructions starts a fresh review. A timeout leaves the action log
+and an open gap.
+
+### Repeat a known defect
+
+To reuse an inspected plan, add `--challenges /private/challenges.json` to
+the desktop command. Use `--params FILE` for any placeholders in the
+session. Keep both files outside the uploaded task. For example, a task
+with a launch script and a switch to disable saving could use this plan.
+
+```json
+{
+  "setup": "cd /task/tests/cua && ./prepare-desktop",
+  "cases": [
+    {"case_id":"working", "criterion_id":"save", "expected":"pass", "basis":"The edit survives restart.", "variant": "./start"},
+    {"case_id":"lost", "criterion_id":"save", "expected":"fail", "basis":"Save acknowledges the edit but drops it.", "variant":"./start --discard-saves", "mechanism":"persistence"}
+  ]
+}
+```
+
+Setup and the variant command run in the same Bash process and must return
+once the app is ready. A nonzero exit blocks the case. The Explorer receives
+the rendered session without the plan or expected grades. For tasks that
+need shell tools, `allow` is a full-match command regex and `judge_output`
+lists patterns for output the Judge may read. Both default to disabled.
+Use the task's restrictions. The desktop check uses one rollout and one
+Judge call per case. Record differences from the task's deployed models,
+reset, display and retry settings.
+
+On instrumented builds, set `gcovr_summary` to a command that flushes
+reference counters and prints only `gcovr --json-summary` output. Keep
+submission counters separate. The checker reports lines, functions and
+branches for each case. It never adds overlapping runs. An absent profile
+leaves source coverage unmeasured.
 
 ### Give the author one pre-trial report
 
@@ -120,7 +156,14 @@ Treat generated code as untrusted. The local Codex reviewer runs its probes
 in its sandbox. Desktop probes run inside the container.
 Use `--json` for the report on stdout or `--report DIR` for a private location.
 
-- **Coverage** counts inspected criteria and distinct grading checks exercised
+- **Alignment** counts the effects the reviewer mapped to assertions.
+  Coverage divides tested effects by tested plus missing effects. Fairness
+  divides tested effects by tested plus unsupported demands. Inspect the
+  mapping. Uncertain effects and unreviewed sessions are excluded from both
+  estimates and keep the review open.
+- **Exercise counts** use the full rubric as the denominator. A criterion
+  needs measured working and defective examples for paired live coverage.
+  The report also lists inspected criteria and distinct grading checks exercised
   with both a working and a broken case. Several criteria may share one check.
   One criterion may need several checks. Inspect the mapping in the report.
   A perfect fraction can still miss an entire workflow. Source coverage
@@ -134,13 +177,19 @@ Use `--json` for the report on stdout or `--report DIR` for a private location.
 | --- | --- |
 | 1 FAIL | Invalid rubric, measured mismatch or open must-fix finding. |
 | 2 INCOMPLETE | Missing cases, unchecked criteria, blocked reference traversal, pending evidence, unresolved risks or unavailable reviewer. |
-| 0 PASS | All identified checks exercised, all required evidence present and no unresolved findings. |
+| 0 PASS | All identified checks exercised, all required evidence present and no unresolved findings. Desktop reviews also require paired live grades for every criterion. |
 
 Use the [repair guide](../resources/skills/cua-qa/references/pre-trial.md#improve-a-verifier-during-authoring)
 and rerun in the same directory. Missing retests and unresolved findings
 carry forward. Before/after scores for generated probes require unchanged
 labels, case IDs and probe source with no blocked cases. Keep new discoveries
 separate from comparisons on a fixed set. The command never edits your task.
+
+The full check reviews the verifier before a trial. Use its exit status
+in a trusted pipeline for the exact task version under review. A failed
+check requires a verifier fix or investigation. Do not give a solver zero
+reward for a QA failure. Keep calibration runs available. After a trial,
+[review real submissions](#review-a-trial) for weaknesses the planned cases missed.
 
 ### Test a change offline
 

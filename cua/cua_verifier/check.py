@@ -58,26 +58,28 @@ def read_controls(task: Path, labels: Path) -> list[Observation]:
                     f"{path}: wrong or stale rubric, context or parameters"
                 )
             reports[path] = report
-        report = reports[path]
-        matches = [v for v in report.verdicts if v.criterion_id == case.criterion_id]
-        if len(matches) != 1:
-            raise ValueError(f"{path}: expected one grade for {case.criterion_id}")
-        v = matches[0]
-        blocked = (
-            report.has_infra_error
-            or v.excluded
-            or v.failure_source in {"insufficient_evidence", "infra_error"}
-        )
-        rows.append(
-            Observation(
-                **case.model_dump(exclude={"report"}),
-                kind="rejudge" if report.backend == "rejudge" else "run",
-                status="error" if blocked else v.status,
-                reason=report.unmeasured_error
-                or (f"{v.failure_source}: {v.reason}" if blocked else v.reason),
-            )
-        )
+        rows.append(observed_grade(case, reports[path]))
     return rows
+
+
+def observed_grade(case: Label, report: CuaReport) -> Observation:
+    """Use the same abstention rules for fresh runs and saved grades."""
+    matches = [v for v in report.verdicts if v.criterion_id == case.criterion_id]
+    if len(matches) != 1:
+        raise ValueError(f"{case.case_id}: expected one grade for {case.criterion_id}")
+    v = matches[0]
+    blocked = (
+        report.has_infra_error
+        or v.excluded
+        or v.failure_source in {"insufficient_evidence", "infra_error"}
+    )
+    return Observation(
+        **case.model_dump(include=set(Label.model_fields)),
+        kind="rejudge" if report.backend == "rejudge" else "run",
+        status="error" if blocked else v.status,
+        reason=report.unmeasured_error
+        or (f"{v.failure_source}: {v.reason}" if blocked else v.reason),
+    )
 
 
 def run_checks(task: Path) -> list[Observation]:
@@ -86,7 +88,11 @@ def run_checks(task: Path) -> list[Observation]:
     if not (task / driver).is_file():
         return []
     proc = subprocess.run(
-        [sys.executable, str(driver)], cwd=task, stdout=subprocess.PIPE, text=True
+        [sys.executable, str(driver)],
+        cwd=task,
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
     )
     if proc.returncode:
         raise ValueError(
@@ -197,7 +203,7 @@ def compare_baseline(
     if isinstance(old, dict) and "controls" in old:
         old = old["controls"]
     if not isinstance(old, dict) or not isinstance(old.get("cases"), list):
-        raise ValueError("Baseline must be a previous check --json result")
+        raise TypeError("Baseline must be a previous check --json result")
     for row in old["cases"]:
         if isinstance(row, dict):
             row.pop("issue", None)
@@ -274,6 +280,8 @@ def check_task(
     minutes: int = 30,
     image: str | None = None,
     model: str | None = None,
+    challenges: Path | None = None,
+    params: dict | None = None,
 ) -> int:
     """Print the scoped local result. Return 0 for pass, 1 for mismatch, 2 for gaps."""
     if directory is not None:
@@ -292,7 +300,7 @@ def check_task(
         report["task"] = task.resolve().name
         if baseline:
             report["before"] = compare_baseline(baseline, report, rubric)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         report = {
             "result": "INCOMPLETE",
             "task": task.resolve().name,
@@ -308,6 +316,8 @@ def check_task(
             minutes,
             image,
             model,
+            challenges,
+            params,
         )
     if as_json:
         print(json.dumps(report))
@@ -327,18 +337,22 @@ def publish(
     minutes: int = 30,
     image: str | None = None,
     model: str | None = None,
+    challenges: Path | None = None,
+    params: dict | None = None,
 ) -> int:
     """Write the unfiltered QA decision even when lint or a control failed."""
-    from cua_verifier.review import consolidate
     from cua_verifier.report import render
+    from cua_verifier.review import consolidate
 
     try:
         if any(
-            directory.resolve().is_relative_to((task / folder).resolve())
+            private.resolve().is_relative_to((task / folder).resolve())
+            for private in (directory, challenges)
+            if private is not None
             for folder in ("tests", "checks", "environment", "solution")
         ):
             raise ValueError(
-                "Choose a private directory outside tests, checks, environment and solution"
+                "Keep reports and challenge labels outside tests, checks, environment and solution"
             )
         directory.mkdir(parents=True, exist_ok=True)
         if rubric:
@@ -367,14 +381,16 @@ def publish(
                 f"Reviewing the task. Generating cases and checking coverage (budget {minutes} min)…",
                 file=sys.stderr,
             )
-        report = consolidate(task, directory, rubric, controls, minutes, image, model)
+        report = consolidate(
+            task, directory, rubric, controls, minutes, image, model, challenges, params
+        )
         (directory / "report.json").write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8"
         )
         (directory / "report.md").write_text(
             render(report, markdown=True), encoding="utf-8"
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         print(
             json.dumps({"result": "INCOMPLETE", "error": str(exc)})
             if as_json

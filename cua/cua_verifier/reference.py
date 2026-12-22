@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
 import re
 import subprocess
 import tarfile
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,6 +35,7 @@ def image_id(image: str) -> str:
     result = subprocess.run(
         ["docker", "image", "inspect", "--format", "{{.Id}}", "--", image],
         capture_output=True,
+        check=False,
         text=True,
         timeout=20,
     )
@@ -115,5 +116,8 @@ def desktop(archive, image: str):
         yield execute
     finally:
         subprocess.run(
-            ["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, timeout=30
+            ["docker", "rm", "-f", name],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            timeout=30,
         )

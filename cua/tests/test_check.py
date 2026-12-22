@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from cua_verifier.cli import main
 from cua_verifier.schema import lint_task
 
@@ -26,14 +25,14 @@ def task(tmp_path: Path) -> Path:
 def probe(task, *grades):
     """Write a local probe driver with known (expected, measured) pairs."""
     rows = [
-        dict(
-            kind="probe",
-            case_id=str(i),
-            criterion_id="edit",
-            basis="readback",
-            expected=a,
-            status=b,
-        )
+        {
+            "kind": "probe",
+            "case_id": str(i),
+            "criterion_id": "edit",
+            "basis": "readback",
+            "expected": a,
+            "status": b,
+        }
         for i, (a, b) in enumerate(grades)
     ]
     (task / "checks/cua_check.py").write_text(
@@ -89,21 +88,23 @@ def test_saved_controls(task, capsys):
     args = ["check", str(task), "--cases", str(labels), "--criterion", "save", "--json"]
     rows = []
     for grade in ["pass", "fail"]:
-        report = dict(
-            backend="rejudge",
-            explorer_model="saved",
-            provenance={"rubric_sha256": lint_task(task).sha256},
-            verdicts=[dict(criterion_id="save", status=grade, reason="reopened")],
-        )
+        report = {
+            "backend": "rejudge",
+            "explorer_model": "saved",
+            "provenance": {"rubric_sha256": lint_task(task).sha256},
+            "verdicts": [
+                {"criterion_id": "save", "status": grade, "reason": "reopened"}
+            ],
+        }
         (task / f"{grade}.json").write_text(json.dumps(report))
         rows.append(
-            dict(
-                case_id=grade,
-                criterion_id="save",
-                expected=grade,
-                report=f"{grade}.json",
-                basis="saved file read back",
-            )
+            {
+                "case_id": grade,
+                "criterion_id": "save",
+                "expected": grade,
+                "report": f"{grade}.json",
+                "basis": "saved file read back",
+            }
         )
     content = "".join(json.dumps(row) + "\n" for row in rows)
     labels.write_text(content)
@@ -118,9 +119,11 @@ def test_saved_controls(task, capsys):
         {"failure_source": "insufficient_evidence"},
         {"status": "error"},
     ):
-        report["verdicts"][0] = (
-            dict(criterion_id="save", status="fail", reason="test") | issue
-        )
+        report["verdicts"][0] = {
+            "criterion_id": "save",
+            "status": "fail",
+            "reason": "test",
+        } | issue
         (task / "fail.json").write_text(json.dumps(report))
         assert main(args) == 2
         data = json.loads(capsys.readouterr().out)
@@ -151,35 +154,35 @@ def test_paired_baseline_rejects_dropped_or_relabeled_cases(task, capsys):
 def command(command_line: str, output: object, code: int = 0) -> str:
     """Represent a Codex CLI command completion without calling a model."""
     return json.dumps(
-        dict(
-            type="item.completed",
-            item=dict(
-                type="command_execution",
-                command=f"/bin/zsh -lc '{command_line}'",
-                status="completed",
-                exit_code=code,
-                aggregated_output=json.dumps(output),
-            ),
-        )
+        {
+            "type": "item.completed",
+            "item": {
+                "type": "command_execution",
+                "command": f"/bin/zsh -lc '{command_line}'",
+                "status": "completed",
+                "exit_code": code,
+                "aggregated_output": json.dumps(output),
+            },
+        }
     )
 
 
 def write_events(task: Path, outcome: str = "fail") -> None:
     """Record a labeled pair, a comparison and an observed reference action."""
     plan = [
-        dict(
-            case_id=k,
-            criterion_id="save",
-            mechanism="persist",
-            expected=v,
-            basis="Reload " + k,
-        )
+        {
+            "case_id": k,
+            "criterion_id": "save",
+            "mechanism": "persist",
+            "expected": v,
+            "basis": "Reload " + k,
+        }
         for k, v in (("working", "pass"), ("broken", "fail"))
     ]
-    results = dict(
-        working=dict(status="pass", reason="reopened"),
-        broken=dict(status=outcome, reason="empty"),
-    )
+    results = {
+        "working": {"status": "pass", "reason": "reopened"},
+        "broken": {"status": outcome, "reason": "empty"},
+    }
     (task.parent / "events").write_text(
         "\n".join(
             [
@@ -195,6 +198,7 @@ def write_events(task: Path, outcome: str = "fail") -> None:
 def reviewer(task: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     """Use a local stub at the executable boundary. Never call a real model in CI."""
     import sys
+
     from cua_verifier.review import CHECKS
 
     write_events(task)
@@ -222,23 +226,25 @@ Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(Path({str(response)!r}).read_
     probe(task, ("pass", "pass"), ("fail", "fail"))
     driver = task / "checks/cua_check.py"
     driver.write_text(driver.read_text() + driver.read_text().replace("edit", "save"))
-    review = dict(
-        checklist=[
-            dict(area=k, outcome="reviewed", rationale="Fixture verified")
+    review = {
+        "checklist": [
+            {"area": k, "outcome": "reviewed", "rationale": "Fixture verified"}
             for k in CHECKS
         ],
-        coverage=[dict(label="Saved states", hits=2, total=2, source="fixture")],
-        mechanisms=[
-            dict(
-                name="persist",
-                criteria=["edit", "save"],
-                evidence="Read back saved edit",
-            )
+        "coverage": [
+            {"label": "Saved states", "hits": 2, "total": 2, "source": "fixture"}
         ],
-        reference="live",
-        traversal="Edit survived reload",
-        action_items=[],
-    )
+        "mechanisms": [
+            {
+                "name": "persist",
+                "criteria": ["edit", "save"],
+                "evidence": "Read back saved edit",
+            }
+        ],
+        "reference": "live",
+        "traversal": "Edit survived reload",
+        "action_items": [],
+    }
     response.write_text(json.dumps(review))
     return review
 
@@ -258,16 +264,16 @@ def test_automatic_review(
     assert not (out / "review.json").exists()
     assert "100.00%" in (out / "report.md").read_text()
     response = task.parent / "response.json"
-    finding = dict(
-        id="A1",
-        area="workflows",
-        tier="must_fix",
-        title="Stale save",
-        evidence="Lost after restart",
-        recommendation="Read back",
-        status="open",
-        retest=None,
-    )
+    finding = {
+        "id": "A1",
+        "area": "workflows",
+        "tier": "must_fix",
+        "title": "Stale save",
+        "evidence": "Lost after restart",
+        "recommendation": "Read back",
+        "status": "open",
+        "retest": None,
+    }
     reviewer["action_items"] = [finding]
     response.write_text(json.dumps(reviewer))
     assert main([*args, "--json"]) == 1
@@ -295,21 +301,23 @@ def test_missing_review_evidence(
     """Incomplete inspections and invalid numeric claims cannot clear a task."""
     args = ["check", str(task), "--json"]
     for change in [
-        dict(mechanisms=[dict(reviewer["mechanisms"][0], criteria=["save"])]),
-        dict(checklist=reviewer["checklist"][:-1]),
-        dict(coverage=[dict(label="lines", hits=12, total=9, source="test")]),
-        dict(checklist=[dict(e, outcome="pending") for e in reviewer["checklist"]]),
-        dict(mechanisms=[dict(reviewer["mechanisms"][0], criteria=["typo"])]),
-        dict(reference="recorded"),
-        dict(reference="blocked"),
-        dict(
-            mechanisms=reviewer["mechanisms"]
+        {"mechanisms": [dict(reviewer["mechanisms"][0], criteria=["save"])]},
+        {"checklist": reviewer["checklist"][:-1]},
+        {"coverage": [{"label": "lines", "hits": 12, "total": 9, "source": "test"}]},
+        {"checklist": [dict(e, outcome="pending") for e in reviewer["checklist"]]},
+        {"mechanisms": [dict(reviewer["mechanisms"][0], criteria=["typo"])]},
+        {"reference": "recorded"},
+        {"reference": "blocked"},
+        {
+            "mechanisms": reviewer["mechanisms"]
             + [
-                dict(
-                    name="copy", criteria=["edit"], evidence="Requires a separate case"
-                )
+                {
+                    "name": "copy",
+                    "criteria": ["edit"],
+                    "evidence": "Requires a separate case",
+                }
             ]
-        ),
+        },
     ]:
         (task.parent / "response.json").write_text(json.dumps(reviewer | change))
         assert main(args) == 2
@@ -345,16 +353,16 @@ def test_author_summary_and_saved_evidence(
 ) -> None:
     """List every title in the terminal and keep citations in the saved review."""
     reviewer["action_items"] = [
-        dict(
-            id=f"F-{n}",
-            area="grading",
-            tier="should_fix",
-            title=f"Risk {n}",
-            evidence="case.md line 7",
-            recommendation="Retest",
-            status="open",
-            retest=None,
-        )
+        {
+            "id": f"F-{n}",
+            "area": "grading",
+            "tier": "should_fix",
+            "title": f"Risk {n}",
+            "evidence": "case.md line 7",
+            "recommendation": "Retest",
+            "status": "open",
+            "retest": None,
+        }
         for n in range(7)
     ]
     (task.parent / "response.json").write_text(json.dumps(reviewer))
@@ -431,8 +439,9 @@ def test_prose_cannot_certify_execution(
 
 def test_reference_session_resume(task, reviewer, monkeypatch, capsys):
     """A partial attempt can't turn green. Completed sessions survive reruns."""
-    from contextlib import contextmanager
     import tarfile
+    from contextlib import contextmanager
+
     from cua_verifier import live
 
     (task / "tests/cua/second.toml").write_text(
@@ -454,37 +463,37 @@ def test_reference_session_resume(task, reviewer, monkeypatch, capsys):
         if session.id == "second" and calls.count("second") == 1:
             raise TimeoutError
         ids = [c.id for c in session.criteria]
-        plan = dict(criterion_id=ids[0], mechanism="persist", basis="fixture")
+        plan = {"criterion_id": ids[0], "mechanism": "persist", "basis": "fixture"}
         data = b"test evidence"
         import hashlib
 
         digest = hashlib.sha256(data).hexdigest()
         (path / f"{digest}.png").write_bytes(data)
         return live.Visit(
-            actions=[dict(frame=1, sha256=digest, file=f"{digest}.png")],
+            actions=[{"frame": 1, "sha256": digest, "file": f"{digest}.png"}],
             review=live.SessionReview(
                 **(
                     reviewer
-                    | dict(
-                        mechanisms=[dict(reviewer["mechanisms"][0], criteria=ids)],
-                        effects=[
-                            dict(
-                                frame=1,
-                                criterion_id=cid,
-                                observed="observed edit",
-                                complete=True,
-                            )
+                    | {
+                        "mechanisms": [dict(reviewer["mechanisms"][0], criteria=ids)],
+                        "effects": [
+                            {
+                                "frame": 1,
+                                "criterion_id": cid,
+                                "observed": "observed edit",
+                                "complete": True,
+                            }
                             for cid in ids
                         ],
-                    )
+                    }
                 )
             ),
             cases=[
-                dict(
-                    label=dict(**plan, case_id=status, expected=status),
-                    result=dict(status=status, reason="observed"),
-                    command="actual check",
-                )
+                {
+                    "label": dict(**plan, case_id=status, expected=status),
+                    "result": {"status": status, "reason": "observed"},
+                    "command": "actual check",
+                }
                 for status in ("pass", "fail")
             ],
         )
@@ -504,14 +513,15 @@ def test_reference_session_resume(task, reviewer, monkeypatch, capsys):
     assert main(args) == 2
     first = json.loads(capsys.readouterr().out)
     assert first["evidence"]["sessions"][1]["missing"] == ["print"]
-    assert main(args) == 0
+    # Completed desktop probes alone cannot certify a production Judge.
+    assert main(args) == 2
     assert calls == ["sample", "second", "second"]
-    assert main(args) == 0 and len(calls) == 3
+    assert main(args) == 2 and len(calls) == 3
     for frame in (task / "experiment/cua-qa").glob("*/1/*.png"):
         frame.write_bytes(b"changed")
-    assert main(args) == 0 and calls[-1] == "sample" and len(calls) == 4
+    assert main(args) == 2 and calls[-1] == "sample" and len(calls) == 4
     (task / "instruction.md").write_text("Revised")
-    assert main(args) == 0 and len(calls) == 6
+    assert main(args) == 2 and len(calls) == 6
     assert not marker.exists()
     with pytest.raises(SystemExit):
         main(args + ["--quick"])
@@ -520,37 +530,41 @@ def test_reference_session_resume(task, reviewer, monkeypatch, capsys):
 def test_reference_tools(task, reviewer):
     """Use real agent tool dispatch without a provider or Docker daemon."""
     import asyncio
+
+    from cua_verifier.live import visit
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
-    from cua_verifier.live import visit
 
+    reviewer["scope"] = [
+        {"effect": "persist", "status": "tested", "evidence": "saved state"}
+    ]
     results = iter(
         [
-            ("desktop_action", dict(command="launch", screenshot=True)),
+            ("desktop_action", {"command": "launch", "screenshot": True}),
             (
                 "compare",
-                dict(
-                    label=dict(
-                        case_id="ok",
-                        expected="pass",
-                        criterion_id="save",
-                        mechanism="persist",
-                        basis="saved",
-                    ),
-                    command="broken check",
-                ),
+                {
+                    "label": {
+                        "case_id": "ok",
+                        "expected": "pass",
+                        "criterion_id": "save",
+                        "mechanism": "persist",
+                        "basis": "saved",
+                    },
+                    "command": "broken check",
+                },
             ),
             (
                 "final_result",
                 dict(
                     reviewer,
                     effects=[
-                        dict(
-                            criterion_id="edit",
-                            observed="edited",
-                            frame=1,
-                            complete=False,
-                        )
+                        {
+                            "criterion_id": "edit",
+                            "observed": "edited",
+                            "frame": 1,
+                            "complete": False,
+                        }
                     ],
                 ),
             ),
@@ -573,3 +587,188 @@ def test_reference_tools(task, reviewer):
     )
     assert result.cases[0].result.status == "error"
     assert result.actions[0]["frame"] == 1
+
+
+def test_desktop_challenges(task, reviewer, monkeypatch, capsys):
+    """Exercise a complete CLI review across setup, grades, coverage, and resume."""
+    from contextlib import contextmanager
+
+    from cua_verifier import challenge, live
+    from cua_verifier.schema import CriterionVerdict, CuaReport
+
+    calls = []
+
+    @contextmanager
+    def isolated(archive, digest):
+        async def execute(cmd, limit=0):
+            assert "gcovr" in cmd
+            return (
+                0,
+                b'{"gcovr/summary_format_version":"0.6","line_total":10,"line_covered":8}',
+            )
+
+        yield execute
+
+    async def grade(execute, session, directory, model, setup, params, **kw):
+        assert (directory.parent / "challenges.json").exists()
+        assert "expected" not in setup and "basis" not in setup
+        calls.append(setup)
+        if "crash" in setup:
+            raise challenge.CuaInfraError("provider unavailable")
+        status = setup.splitlines()[-1].split()[0]
+        result = CuaReport(
+            backend="pydantic_ai",
+            explorer_model=model,
+            judge_model=model,
+            provenance={"rubric_sha256": lint_task(task).sha256},
+            verdicts=[
+                CriterionVerdict(criterion_id=c.id, status=status, reason="observed")
+                for c in session.criteria
+            ],
+        )
+        challenge.write_reward_outputs(result, directory)
+        return result
+
+    async def visit(model, session, execute, path, context, seconds):
+        import hashlib
+
+        digest = hashlib.sha256(b"edit").hexdigest()
+        (path / f"{digest}.png").write_bytes(b"edit")
+        return live.Visit(
+            review=live.SessionReview(
+                **reviewer,
+                scope=[
+                    {
+                        "effect": "save",
+                        "status": "tested",
+                        "evidence": "reopen saved state",
+                    }
+                ],
+                effects=[
+                    {
+                        "frame": 1,
+                        "observed": "edited and saved",
+                        "criterion_id": cid,
+                        "complete": True,
+                    }
+                    for cid in ("edit", "save")
+                ],
+            ),
+            actions=[
+                {"exit": 0, "frame": 1, "sha256": digest, "file": f"{digest}.png"}
+            ],
+            cases=[],
+        )
+
+    monkeypatch.setattr(live, "image_id", lambda image: image)
+    monkeypatch.setattr(live, "desktop", isolated)
+    monkeypatch.setattr(live, "visit", visit)
+    monkeypatch.setattr(challenge, "desktop", isolated)
+    monkeypatch.setattr(challenge, "grade", grade)
+    cases = [
+        {
+            "case_id": f"{cid}-{v}",
+            "criterion_id": cid,
+            "expected": v,
+            "basis": "prechecked",
+            "variant": f"{v} {cid}",
+            "mechanism": "persist",
+        }
+        for cid in ("save", "edit")
+        for v in ("pass", "fail")
+    ]
+    file = task.parent / "private.json"
+
+    def check(expected):
+        file.write_text(
+            json.dumps(
+                {
+                    "cases": cases,
+                    "setup": "launch",
+                    "gcovr_summary": "gcovr --json-summary",
+                }
+            )
+        )
+        args = [
+            "check",
+            str(task),
+            "--reference-image",
+            "image",
+            "--review-model",
+            "test",
+            "--json",
+            "--challenges",
+            str(file),
+        ]
+        assert main(args) == expected
+        return json.loads(capsys.readouterr().out)
+
+    passed = check(0)
+    assert passed["controls"]["metrics"]["run"]["f1"] == 1
+    assert passed["coverage"]["paired"] == 2
+    assert "Explorer + Judge" in (task / "experiment/cua-qa/report.md").read_text()
+    assert passed["controls"]["cases"][0]["source"][0]["hits"] == 8
+    check(0)
+    assert len(calls) == 4
+    cases[0]["variant"] = "fail false positive"
+    cases[1]["variant"] = "pass false negative"
+    bad = check(1)
+    assert bad["controls"]["metrics"]["run"]["f1"] == 0.5
+    assert {r["issue"] for r in bad["controls"]["cases"]} == {"FP", "FN", None}
+    cases[0]["variant"] = "pass valid"
+    cases[1]["variant"] = "crash"
+    blocked = check(2)
+    assert blocked["controls"]["errors"] == 1
+    assert "provider unavailable" in blocked["controls"]["cases"][1]["reason"]
+    assert blocked["coverage"]["paired"] == 1
+    assert blocked["controls"]["metrics"]["run"]["fn"] == 0
+    cases.pop()
+    assert "working and a defective" in check(2)["review_error"]
+
+
+def test_coverage_denominators(task):
+    from cua_verifier.challenge import source_counts
+    from cua_verifier.review import coverage_summary
+
+    coverage = coverage_summary(
+        lint_task(task),
+        {
+            "sessions": [{"evidence": "visit.json", "missing": ["edit"]}],
+            "scope": [
+                {"status": k}
+                for k in (
+                    "tested",
+                    "tested",
+                    "missing",
+                    "unsupported",
+                    "unsupported",
+                    "uncertain",
+                )
+            ],
+        },
+        {"cases": []},
+    )
+    assert coverage["coverage"] == 0.6667
+    assert coverage["fairness"] == 0.5
+    assert coverage["fully_exercised"] == 1
+    assert coverage["graded"] == 0
+    with pytest.raises(ValueError):
+        source_counts(
+            b'{"gcovr/summary_format_version":"0.6","line_covered":7,"line_total":2}'
+        )
+
+
+def test_private_challenges_stay_outside_the_desktop(task, capsys):
+    args = [
+        "check",
+        str(task),
+        "--reference-image",
+        "image",
+        "--review-model",
+        "test",
+        "--challenges",
+        str(task / "tests/private.json"),
+        "--json",
+    ]
+    assert main(args) == 2
+    assert "outside tests" in json.loads(capsys.readouterr().out)["error"]

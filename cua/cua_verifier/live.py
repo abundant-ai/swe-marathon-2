@@ -6,15 +6,17 @@ import asyncio
 import hashlib
 import json
 import re
-from pathlib import Path
 import sys
-from tempfile import TemporaryFile
 import time
-from typing import Any
+from pathlib import Path
+from tempfile import TemporaryFile
+from typing import Any, Literal
 
+from pydantic import Field, model_validator
 from pydantic_ai import Agent, BinaryImage, ModelRetry, Tool, ToolReturn, UsageLimits
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UserError
 
+from cua_verifier.challenge import CAPTURE, DISPLAY_START, Challenges, exercise
 from cua_verifier.reference import desktop, image_id, snapshot
 from cua_verifier.review import (
     CHECKS,
@@ -35,8 +37,21 @@ class Effect(Record):
     complete: bool
 
 
+class Requirement(Record):
+    effect: str = Field(min_length=1)
+    status: Literal["tested", "missing", "unsupported", "uncertain"]
+    evidence: str = Field(min_length=1)
+
+
 class SessionReview(Review):
+    scope: list[Requirement] = Field(default_factory=list)
     effects: list[Effect]
+
+    @model_validator(mode="after")
+    def distinct_scope(self):
+        if len({r.effect.casefold() for r in self.scope}) != len(self.scope):
+            raise ValueError("Report each required effect only once")
+        return self
 
 
 class Comparison(Record):
@@ -49,6 +64,7 @@ class Visit(Record):
     review: SessionReview
     actions: list[dict]
     cases: list[Comparison]
+    challenges: Challenges | None = None
 
 
 GUIDE = Path(__file__).with_name("prompts").joinpath("pre-trial.md").read_text()
@@ -72,6 +88,20 @@ Never reimplement the check, grade by eye, invent a result or substitute a helpe
 for a Judge. If only a helper can run, say so. Never expose labels to the check.
 If a check needs a missing submission or model, leave it pending and continue.
 Only include mechanisms for assigned IDs. Report missing scope in findings.
+Map each distinct user-visible requirement to its actual assertion in scope.
+Use tested for a supported demand checked by an assertion, missing for an
+in-scope effect with no check, unsupported for an unjustified scored demand,
+and uncertain for unresolved scope. Cite both sides by file or observed action.
+Count each effect once. Include shared omissions only in the first session.
+Where measured_trials include a mechanism, reuse the exact name after the session prefix for that assertion.
+When propose is available, prepare a reproducible working and defective pair for
+the real Explorer and Judge. Use one fresh desktop per variant. Common setup
+must install both launchers and identical inputs. Only the variant command may
+change the submission. Check that the mutation actually applied. Never change
+the rubric, reference or grading process. No labels in app-visible content.
+Name the exact mechanism for each broken case. Declare the narrowest full-match
+regex the Explorer needs for bash and the task's Judge output allowlist.
+If a realistic pair cannot be built, explain why and leave adversarial pending.
 Give one checklist entry per key in {json.dumps(CHECKS)}. Cite concise evidence,
 including paths and concrete fixes. Mark only demonstrated defects must_fix.
 Recheck earlier findings and preserve IDs. Report coverage counts only for a
@@ -83,6 +113,19 @@ measured workload, with source. Keep rationales short. Finish before the budget.
 async def visit(
     model, session: SessionSpec, execute, directory: Path, context: dict, seconds: int
 ) -> Visit:
+    plan = None
+
+    async def propose(challenges: Challenges) -> str:
+        """Schedule one complete prelabelled set of variants for this session. Setup runs in /task with Xvfb on :99."""
+        nonlocal plan
+        if plan is not None:
+            raise ModelRetry("The plan is frozen. Use the first set of cases.")
+        if any(c.criterion_id not in ids for c in challenges.cases):
+            raise ModelRetry("Only schedule cases for this session.")
+        plan = challenges
+        record(challenges=challenges.model_dump())
+        return "Plan saved. The checker runs it after review. Do not infer outcomes."
+
     actions = []
     cases = {}
     ids = {c.id for c in session.criteria}
@@ -100,14 +143,15 @@ async def visit(
     async def desktop_action(command: str, screenshot: bool = False) -> ToolReturn:
         """Run a shell command in /task (60s). Optionally capture the resulting desktop."""
         code, raw = await execute(command)
-        action = dict(command=command, exit=code, output=raw.decode(errors="replace"))
+        action = {
+            "command": command,
+            "exit": code,
+            "output": raw.decode(errors="replace"),
+        }
         actions.append(action)
         content = None
         if screenshot and code == 0:
-            rc, png = await execute(
-                """python3 -c "from PIL import ImageGrab; import sys; ImageGrab.grab().save(sys.stdout.buffer,'PNG')" || import -window root png:-""",
-                8_000_000,
-            )
+            rc, png = await execute(CAPTURE, 8_000_000)
             if (
                 rc
                 or not png.startswith(b"\x89PNG\r\n\x1a\n")
@@ -132,7 +176,7 @@ async def visit(
         return ToolReturn(action, content=content)
 
     async def compare(label: PlannedCase, command: str) -> str:
-        """Prelabel one case. Run its check, printing only JSON with status pass/partial/fail/error and reason. Nonzero exit is blocked."""
+        """Run a local helper only. Print JSON with status pass/partial/fail/error and reason. Do not run cua-verify here. The checker runs the Explorer and Judge outside this desktop."""
         if label.criterion_id not in ids or label.case_id in cases:
             raise ModelRetry("Use a session criterion and a unique case ID.")
         record(label=label.model_dump(), command=command)
@@ -155,7 +199,11 @@ async def visit(
         instructions=INSTRUCTIONS,
         tools=[
             Tool(fn, prepare=available, sequential=True)
-            for fn in (desktop_action, compare)
+            for fn in (
+                [desktop_action, compare]
+                if context.get("planned")
+                else [desktop_action, compare, propose]
+            )
         ],
         output_type=SessionReview,
         retries=2,
@@ -164,6 +212,8 @@ async def visit(
 
     @agent.output_validator
     def validate(review: SessionReview) -> SessionReview:
+        if not review.scope and all(e.outcome == "reviewed" for e in review.checklist):
+            raise ModelRetry("Map the required effects to their assertions in scope.")
         if review.effects and review.reference != "live":
             raise ModelRetry(
                 "Cite only live desktop effects, otherwise leave effects empty."
@@ -185,15 +235,18 @@ async def visit(
             )
         return review
 
-    await execute(
-        "Xvfb :99 -screen 0 1680x950x24 -nolisten tcp >/tmp/display.log 2>&1 </dev/null &"
-    )
+    await execute(DISPLAY_START)
     prompt = dict(session=session.model_dump(), seconds=seconds, **context)
     async with asyncio.timeout(seconds):
         result = await agent.run(
             json.dumps(prompt), usage_limits=UsageLimits(request_limit=80)
         )
-    return Visit(review=result.output, actions=actions, cases=list(cases.values()))
+    return Visit(
+        review=result.output,
+        actions=actions,
+        cases=list(cases.values()),
+        challenges=plan,
+    )
 
 
 def load_visit(path: Path) -> Visit | None:
@@ -238,12 +291,12 @@ def merge(
         missing = [cid for cid in ids if cid not in complete]
         log = root / str(index) / "attempt.jsonl"
         sessions.append(
-            dict(
-                id=session.id,
-                log=str(log.relative_to(root.parent)) if log.exists() else None,
-                missing=missing,
-                observed=sorted(observed),
-                effects=[
+            {
+                "id": session.id,
+                "log": str(log.relative_to(root.parent)) if log.exists() else None,
+                "missing": missing,
+                "observed": sorted(observed),
+                "effects": [
                     dict(
                         **e.model_dump(),
                         file=f"{root.name}/{index}/"
@@ -253,11 +306,11 @@ def merge(
                 ]
                 if item
                 else [],
-                total=len(ids),
-                evidence=f"{root.name}/{index}/visit.json" if item else None,
-                detail=errors.get(session.id)
+                "total": len(ids),
+                "evidence": f"{root.name}/{index}/visit.json" if item else None,
+                "detail": errors.get(session.id)
                 or (item.review.traversal if item else "Waiting for review budget"),
-            )
+            }
         )
         if not item:
             continue
@@ -307,12 +360,12 @@ def merge(
         reference="live" if effects else "blocked",
         traversal=f"{len(effects)}/{len(rubric.criteria)} criteria with reference actions and captured frames.",
     )
-    return review, dict(
-        sessions=sessions,
-        plan=json.dumps(labels),
-        results=json.dumps(results),
-        commands=commands,
-    )
+    return review, {
+        "sessions": sessions,
+        "plan": json.dumps(labels),
+        "results": json.dumps(results),
+        "commands": commands,
+    }
 
 
 def finished(session: SessionSpec, visit: Visit) -> bool:
@@ -326,9 +379,10 @@ def finished(session: SessionSpec, visit: Visit) -> bool:
     paired = paired_mechanisms(
         [c.label for c in visit.cases], {c.label.case_id: c.result for c in visit.cases}
     )
-    return paired == {m.name for m in visit.review.mechanisms} and all(
-        c.result.status != "error" for c in visit.cases
-    )
+    return (
+        visit.challenges is not None
+        or paired == {m.name for m in visit.review.mechanisms}
+    ) and all(c.result.status != "error" for c in visit.cases)
 
 
 async def review_sessions(
@@ -340,22 +394,67 @@ async def review_sessions(
     minutes: int,
     image: str,
     model: str,
+    challenges: Path | None,
+    params: dict,
 ) -> tuple[Review, dict[str, Any]]:
+    plan = (
+        Challenges.model_validate_json(challenges.read_bytes()) if challenges else None
+    )
     digest = image_id(image)
     key = hashlib.sha256(
-        json.dumps([revision, digest, model, INSTRUCTIONS]).encode()
+        json.dumps(
+            [
+                revision,
+                digest,
+                model,
+                INSTRUCTIONS,
+                params,
+                plan.model_dump(exclude_none=True) if plan else None,
+            ],
+            sort_keys=True,
+        ).encode()
     ).hexdigest()[:16]
     root = directory / key
     visits, errors = {}, {}
     deadline = time.monotonic() + minutes * 60
     with TemporaryFile() as archive:
         snapshot(task, archive)
+        trials = []
+        if plan:
+            trials = await exercise(
+                plan,
+                rubric,
+                archive,
+                digest,
+                model,
+                root,
+                deadline - min(300, minutes * 15),
+                params,
+            )
+
+        async def run_proposal(item):
+            if plan or not item.challenges:
+                return
+            trials.extend(
+                await exercise(
+                    item.challenges,
+                    rubric,
+                    archive,
+                    digest,
+                    model,
+                    root,
+                    deadline,
+                    params,
+                )
+            )
+
         remaining = []
         for i, session in enumerate(rubric.sessions, 1):
             path = root / str(i) / "visit.json"
             prior = load_visit(path)
             if prior:
                 visits[session.id] = prior
+                await run_proposal(prior)
             if not prior or not finished(session, prior):
                 remaining.append((i, session, path))
 
@@ -363,14 +462,25 @@ async def review_sessions(
             log = entry[2].with_name("attempt.jsonl")
             return log.stat().st_mtime_ns if log.exists() else 0
 
-        remaining.sort(key=last_attempt)
+        targeted = {r["criterion_id"] for r in trials}
+        remaining.sort(
+            key=lambda entry: (
+                bool(last_attempt(entry)),
+                not any(c.id in targeted for c in entry[1].criteria),
+                last_attempt(entry),
+            )
+        )
         for n, (i, session, path) in enumerate(remaining):
             left = int(deadline - time.monotonic())
             if left < 30:
                 break
             # A full desktop review may need several minutes just to gather frames.
             # Prioritize a usable session over timing out every one in a large suite.
-            seconds = min(left, max(300, left // (len(remaining) - n)))
+            seconds = (
+                min(left, max(300, left // (len(remaining) - n)))
+                if plan
+                else min(left, max(180, left // (len(remaining) - n) // 2))
+            )
             print(
                 f"Reference session {i}/{len(rubric.sessions)} · {session.id} · {seconds}s",
                 file=sys.stderr,
@@ -378,7 +488,18 @@ async def review_sessions(
             path.parent.mkdir(exist_ok=True, parents=True)
             path.with_name("attempt.jsonl").write_text("")
             prefix = session.id + "/"
-            inputs = dict(context, first_session=i == 1)
+            prior_plan = visits[session.id].challenges if session.id in visits else None
+            inputs = dict(
+                context, first_session=n == 0, planned=bool(plan or prior_plan)
+            )
+            if plan or prior_plan:
+                inputs["launch_instructions"] = (plan or prior_plan).setup
+                inputs["measured_trials"] = [
+                    t
+                    for t in trials
+                    if t["criterion_id"] in {c.id for c in session.criteria}
+                ]
+
             inputs["retest"] = [
                 dict(
                     r,
@@ -409,10 +530,21 @@ async def review_sessions(
             except AgentRunError as exc:
                 errors[session.id] = f"Review stopped: {type(exc).__name__}"
                 continue
+            if prior_plan:
+                result.challenges = prior_plan
             visits[session.id] = result
             temp = path.with_suffix(".tmp")
             temp.write_text(result.model_dump_json(indent=2))
             temp.replace(path)
+            if not prior_plan:
+                await run_proposal(result)
     review, evidence = merge(rubric, visits, errors, root)
+    evidence["trials"] = trials
+    evidence["label_source"] = "supplied" if plan else "reviewer"
+    evidence["scope"] = [
+        {"session": sid, **r.model_dump()}
+        for sid, item in visits.items()
+        for r in item.review.scope
+    ]
     evidence.update(image=digest, model=model)
     return review, evidence

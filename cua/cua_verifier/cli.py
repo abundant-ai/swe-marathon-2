@@ -406,6 +406,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.set_defaults(context_file=None)
     check.add_argument(
+        "--challenges",
+        type=Path,
+        help="Private, prelabelled desktop variants to exercise with the Explorer and Judge",
+    )
+    check.add_argument(
         "--reference-image",
         help="Run each QA session in this prepared local Docker image. Skip host task scripts.",
     )
@@ -497,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
             args.reference_image and args.review_model
         ):
             parser.error("Use --reference-image and --review-model together")
+        if args.challenges and not args.reference_image:
+            parser.error("--challenges requires --reference-image and --review-model")
         if args.reference_image and (
             args.quick or args.criterion or args.cases or args.baseline
         ):
@@ -574,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
             args.review_minutes,
             args.reference_image,
             args.review_model,
+            args.challenges,
+            params,
         )
     if args.command == "lint":
         return _cmd_lint(rubric, as_json=args.json)

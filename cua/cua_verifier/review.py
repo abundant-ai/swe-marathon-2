@@ -6,10 +6,10 @@ import asyncio
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal
 
@@ -364,6 +364,7 @@ Review inputs: {json.dumps(context)}
         proc = subprocess.run(
             cmd,
             input=prompt,
+            check=False,
             cwd=scratch,
             env=env,
             text=True,
@@ -417,7 +418,7 @@ def previous_review(
         raise ValueError("Choose a separate report directory for this task")
     review = previous.get("review")
     if not isinstance(review, dict) or not isinstance(review.get("action_items"), list):
-        raise ValueError(
+        raise TypeError(
             "Invalid previous report. Check report.json or choose a new directory."
         )
     entries = review["action_items"]
@@ -437,6 +438,72 @@ def previous_review(
     return opened, list(retained.values()), source
 
 
+def merge_challenges(generated: dict, trials: list[dict], review: Review) -> None:
+    """One clean control can anchor several faults on the same criterion."""
+    working = {
+        r["criterion_id"]
+        for r in trials
+        if r["expected"] == "pass" and r["status"] != "error"
+    }
+    tested = set(generated.get("tested", []))
+    groups = {m.name: m.criteria for m in review.mechanisms}
+    for row in trials:
+        cid = row["criterion_id"]
+        name = row.get("mechanism")
+        if (
+            row["expected"] != "pass"
+            and row["status"] != "error"
+            and cid in working
+            and cid in groups.get(name, ())
+        ):
+            tested.add(name)
+    generated["tested"] = sorted(tested)
+    if generated.get("mismatches") or any(
+        r["issue"] in ("FP", "FN", "LEVEL") for r in trials
+    ):
+        generated["result"] = "FAIL"
+    elif (
+        groups
+        and groups.keys() == tested
+        and not generated.get("errors")
+        and all(r["status"] != "error" for r in trials)
+    ):
+        generated["result"] = "PASS"
+    else:
+        generated["result"] = "INCOMPLETE"
+
+
+def coverage_summary(rubric: Rubric, evidence: dict, controls: dict) -> dict:
+    """Fixed rubric denominators and reviewer-scoped alignment are separate measures."""
+    sessions = evidence["sessions"]
+    ids = {c.id for c in rubric.criteria}
+    graded = {
+        r["criterion_id"]
+        for r in controls.get("cases", [])
+        if r["kind"] == "run" and r["status"] != "error"
+    }
+    scope = evidence.get("scope", [])
+    totals = {
+        key: sum(row["status"] == key for row in scope)
+        for key in ("tested", "missing", "unsupported", "uncertain")
+    }
+    tested = totals["tested"]
+    required = tested + totals["missing"]
+    demands = tested + totals["unsupported"]
+    return {
+        "sessions": len(sessions),
+        "reviewed_sessions": sum(bool(s["evidence"]) for s in sessions),
+        "criteria": len(ids),
+        "fully_exercised": len(ids) - sum(len(s["missing"]) for s in sessions),
+        "graded": len(graded),
+        "paired": controls.get("paired", 0),
+        "untested": sorted(ids - graded),
+        "scope": totals,
+        "coverage": round(tested / required, 4) if required else None,
+        "fairness": round(tested / demands, 4) if demands else None,
+    }
+
+
 def consolidate(
     task: Path,
     directory: Path,
@@ -445,6 +512,8 @@ def consolidate(
     minutes: int,
     image: str | None = None,
     model: str | None = None,
+    challenges: Path | None = None,
+    params: dict | None = None,
 ) -> dict[str, Any]:
     """Gate on the independent challenges. Optional author tests can still expose failures."""
     name = task.resolve().name
@@ -458,20 +527,25 @@ def consolidate(
             controls = dict(controls, result="SKIPPED")
         elif not controls["mismatches"] and not controls["errors"]:
             controls = dict(controls, result="PASS")
-    report = dict(
-        task=name, revision=current, controls=controls, lint_error=rubric is None
-    )
+    report = {
+        "task": name,
+        "revision": current,
+        "controls": controls,
+        "lint_error": rubric is None,
+    }
     review = None
     evidence = {}
     if rubric:
-        context = dict(
-            criteria=ids,
-            previous_findings=[item.model_dump() for item in earlier],
-            retest=[{k: r[k] for k in PlannedCase.model_fields} for r in prior_cases],
-            previous_probe=source,
-            measured_controls={k: v for k, v in controls.items() if k != "cases"},
-            discrepancies=[r for r in controls.get("cases", []) if r["issue"]],
-        )
+        context = {
+            "criteria": ids,
+            "previous_findings": [item.model_dump() for item in earlier],
+            "retest": [
+                {k: r[k] for k in PlannedCase.model_fields} for r in prior_cases
+            ],
+            "previous_probe": source,
+            "measured_controls": {k: v for k, v in controls.items() if k != "cases"},
+            "discrepancies": [r for r in controls.get("cases", []) if r["issue"]],
+        }
         try:
             if image:
                 from cua_verifier.live import review_sessions
@@ -480,7 +554,16 @@ def consolidate(
                     raise ValueError("Select a review model")
                 fresh, evidence = asyncio.run(
                     review_sessions(
-                        task, rubric, directory, current, context, minutes, image, model
+                        task,
+                        rubric,
+                        directory,
+                        current,
+                        context,
+                        minutes,
+                        image,
+                        model,
+                        challenges,
+                        params or {},
                     )
                 )
             else:
@@ -489,6 +572,23 @@ def consolidate(
                 raise ValueError(
                     "Task changed during review. Rerun on a stable version."
                 )
+            if trials := evidence.pop("trials", []):
+                observations = [
+                    Observation.model_validate(
+                        {k: t[k] for k in Observation.model_fields}
+                    )
+                    for t in trials
+                ]
+                controls = summarize(rubric, observations, set())
+                for row, trial in zip(controls["cases"], trials, strict=True):
+                    row.update(
+                        {
+                            k: v
+                            for k, v in trial.items()
+                            if k not in Observation.model_fields
+                        }
+                    )
+                report["controls"] = controls
             inspected = {cid for group in fresh.mechanisms for cid in group.criteria}
             if unknown := inspected - set(ids):
                 report["mapping_error"] = f"Unrecognized criteria: {sorted(unknown)}"
@@ -502,6 +602,12 @@ def consolidate(
             generated = score_probes(rubric, review, evidence)
         except ValueError as exc:
             report["probe_error"] = str(exc)[:500]
+        if trials := [r for r in controls.get("cases", []) if r["kind"] == "run"]:
+            merge_challenges(generated, trials, review)
+            if not generated.get("cases"):
+                report.pop("probe_error", None)
+        if evidence.get("sessions"):
+            report["coverage"] = coverage_summary(rubric, evidence, controls)
         returned = {item.id for item in review.action_items}
         review.action_items.extend(f for f in earlier if f.id not in returned)
         report["review"] = review.model_dump()
@@ -510,12 +616,12 @@ def consolidate(
         opened = [item for item in review.action_items if item.status == "open"]
     else:
         report["unreviewed"] = ids
-        report["review"] = dict(
-            checklist=[],
-            mechanisms=[],
-            coverage=[],
-            action_items=[f.model_dump() for f in earlier],
-        )
+        report["review"] = {
+            "checklist": [],
+            "mechanisms": [],
+            "coverage": [],
+            "action_items": [f.model_dump() for f in earlier],
+        }
         opened = earlier
 
     report["generated"] = generated
@@ -558,6 +664,10 @@ def consolidate(
         or opened
         or controls.get("error")
         or controls.get("errors")
+        or (image and controls.get("result") != "PASS")
+        or (image and not evidence.get("scope"))
+        or any(r["status"] != "tested" for r in evidence.get("scope", []))
+        or any(r.get("coverage_error") for r in controls.get("cases", []))
         or generated.get("result") != "PASS"
         or review.reference in ("blocked", "recorded")
         or (

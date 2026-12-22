@@ -50,6 +50,7 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
     fixed = [f for f in findings if f["status"] == "fixed"]
     checks = {e["area"]: e for e in review["checklist"]}
     mismatches = c.get("mismatches", 0) + generated.get("mismatches", 0)
+    live = any(r["kind"] == "run" for r in c.get("cases", []))
     lines = [
         f"{'# ' if markdown else ''}{clean(report['task'])} — Verifier QA",
         "",
@@ -89,7 +90,9 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
         rows.append((label, status))
     rows.append(("Independent challenges", generated.get("result", "PENDING")))
     if c["result"] != "SKIPPED" and not report["lint_error"]:
-        rows.append(("Saved task tests", c["result"]))
+        rows.append(
+            ("Explorer + Judge trials" if live else "Saved task tests", c["result"])
+        )
     table(("Area", "Status"), rows)
     for key, message in (
         ("review_error", "Reviewer unavailable"),
@@ -113,6 +116,10 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
     if mode == "blocked" and any(s.get("log") for s in evidence.get("sessions", [])):
         mode = "attempted, unconfirmed"
     rows = [("Reference interaction", mode.replace("_", " ").upper())]
+    if evidence.get("model"):
+        rows.append(("Review model", evidence["model"]))
+    if live and evidence.get("label_source"):
+        rows.append(("Live case labels", evidence["label_source"]))
     if c.get("criteria"):
         rows.append(
             (
@@ -124,25 +131,80 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
         rows.append(
             ("Checks with working and broken cases", f"{len(tested)}/{len(groups)}")
         )
-    if generated:
+    if generated.get("cases"):
         exercised = {
             r["criterion_id"] for r in generated["cases"] if r["status"] != "error"
         }
         if c.get("criteria"):
             rows.append(
-                ("Criteria with a measured probe", f"{len(exercised)}/{c['criteria']}")
+                ("Criteria with a helper result", f"{len(exercised)}/{c['criteria']}")
             )
         rows.extend(
             [
-                ("Generated cases", len(generated["cases"])),
-                ("Blocked cases", generated["errors"]),
+                ("Helper probes", len(generated["cases"])),
+                ("Blocked helper probes", generated["errors"]),
             ]
         )
-    if c.get("cases"):
+    coverage = report.get("coverage")
+    if coverage:
+        rows.extend(
+            [
+                (
+                    "Session reviews returned",
+                    f"{coverage['reviewed_sessions']}/{coverage['sessions']}",
+                ),
+                (
+                    "Reference criteria fully exercised",
+                    f"{coverage['fully_exercised']}/{coverage['criteria']}",
+                ),
+                (
+                    "Criteria graded by Explorer + Judge",
+                    f"{coverage['graded']}/{coverage['criteria']}",
+                ),
+                (
+                    "Criteria with paired live grades",
+                    f"{coverage['paired']}/{coverage['criteria']}",
+                ),
+            ]
+        )
+    if live:
+        rows.extend(
+            [("Live cases", len(c["cases"])), ("Blocked live cases", c["errors"])]
+        )
+    elif c.get("cases"):
         rows.extend(
             [("Saved task tests", len(c["cases"])), ("Blocked task tests", c["errors"])]
         )
     table(("Scope", "Result"), rows)
+    if coverage and evidence.get("scope"):
+        section("Alignment within reviewed workflows")
+        rows = []
+        counts = coverage["scope"]
+        hits = counts["tested"]
+        for label, key, other in (
+            ("Required effects tested", "coverage", "missing"),
+            ("Graded demands justified", "fairness", "unsupported"),
+        ):
+            value = coverage[key]
+            rows.append(
+                (
+                    label,
+                    f"{hits}/{hits + counts[other]}",
+                    f"{value:.1%}" if value is not None else "unmeasured",
+                )
+            )
+        table(("Measure", "Count", "Share"), rows)
+        lines.append(
+            f"Reviewer estimates. {counts['uncertain']} unresolved effects excluded. Unreviewed sessions are outside this sample."
+        )
+        if markdown:
+            table(
+                ("Session", "Effect", "Assessment", "Evidence"),
+                [
+                    (r["session"], r["effect"], r["status"], r["evidence"])
+                    for r in evidence["scope"]
+                ],
+            )
     if sessions := evidence.get("sessions"):
         section("Reference sessions")
         table(
@@ -157,7 +219,7 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
             ],
         )
         for session in sessions:
-            if markdown or not session["evidence"]:
+            if markdown or (not session["evidence"] and session["log"]):
                 lines.append(f"- {clean(session['id'])} — {clean(session['detail'])}")
                 if markdown and session.get("log"):
                     lines.append(f"  [Last attempt]({session['log']})")
@@ -193,7 +255,10 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
         )
     if markdown and evidence.get("live"):
         lines.extend(["", "Reference launch output", "", clean(evidence["live"])])
-    for dataset, title in ((generated, "QA-generated probes"), (c, "Saved task tests")):
+    for dataset, title in (
+        (generated, "QA-generated probes"),
+        (c, "Explorer + Judge" if live else "Saved task tests"),
+    ):
         for layer, current in dataset.get("metrics", {}).items():
             section(
                 title + " · " + ("local comparisons" if layer == "probe" else layer)
@@ -207,6 +272,23 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
                 )
             else:
                 table(("Measure", "Current"), scores(current))
+            if layer == "run":
+                table(
+                    ("Verifier", "Working", "Defective"),
+                    [
+                        ("Passed", current["tn"], current["fn"]),
+                        ("Rejected or partial", current["fp"], current["tp"]),
+                    ],
+                )
+                if not markdown:
+                    table(
+                        ("Case", "Expected", "Observed"),
+                        [
+                            (r["case_id"], r["expected"], r["status"])
+                            for r in dataset["cases"]
+                            if r["kind"] == "run"
+                        ],
+                    )
             if markdown:
                 table(
                     ("Case", "Criterion", "Expected", "Observed", "Basis", "Output"),
@@ -223,9 +305,39 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
                         if r["kind"] == layer
                     ],
                 )
-    if not generated.get("metrics"):
+    if markdown and live:
+        for row in c["cases"]:
+            if row.get("report"):
+                lines.append(
+                    f"- [{clean(row['case_id'])} · verdict and trace paths]({row['report']})"
+                )
+        if c.get("unpaired"):
+            lines.append(
+                "Still missing paired grades — " + ", ".join(map(clean, c["unpaired"]))
+            )
+    if not generated.get("metrics") and not c.get("metrics"):
         lines.append("Independent grading accuracy is unmeasured.")
     section("Coverage evidence")
+    if live:
+        profiles = [
+            (
+                r["case_id"],
+                m["label"],
+                f"{m['hits']}/{m['total']}",
+                f"{m['hits'] / m['total']:.2%}",
+            )
+            for r in c["cases"]
+            for m in r.get("source", [])
+        ]
+        if profiles:
+            table(("Case", "Source", "Covered", "Share"), profiles)
+        else:
+            lines.append("Reference source coverage unmeasured for these trials.")
+        for row in c["cases"]:
+            if row.get("coverage_error"):
+                lines.append(
+                    f"- {clean(row['case_id'])} — {clean(row['coverage_error'])}"
+                )
     if review["coverage"]:
         rows = [
             (
@@ -243,7 +355,7 @@ def render(report: dict[str, Any], markdown: bool = False) -> str:
             table(("Scope", "Reached", "Share"), [row[:3] for row in rows[:6]])
             if len(rows) > 6:
                 lines.append(f"  + {len(rows) - 6} more measurements in report.md")
-    else:
+    elif not live:
         lines.append("No measured workflow or source coverage available.")
     if not markdown:
         for area in ("workflows", "source"):

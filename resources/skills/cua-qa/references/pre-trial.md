@@ -23,6 +23,10 @@ For [desktop checks](../../../../cua/README.md#exercise-a-reference-desktop),
 use a prepared image. Read the session table and inspect the linked frames.
 Retry pending paths in the same report directory. Fix launch or fixture
 problems before treating a missing observation as a verifier defect.
+Check that each proposed fault reaches the intended action and changes only
+the submission. Keep the same seed, inputs and expected grades on retest.
+Use the [saved plan](../../../../cua/README.md#repeat-a-known-defect) for
+repeatable comparisons. A helper score cannot confirm a Judge decision.
 
 Reproduce each reported mismatch and fix the first step that went wrong.
 
