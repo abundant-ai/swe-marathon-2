@@ -44,16 +44,16 @@ A screenshot of three tabs alone cannot prove the shortcut works.
 | During a trial | The [task launcher](../tasks/static/app_clone/openscad-rebuild/tests/cua/cua_stage.sh) calls `cua-verify run`. | Traces, criterion verdicts and a CUA score. |
 | After a trial | Ask for [cua-qa on the graded build](#review-a-trial), even if it earned full credit. | Which decisions the evidence supports and what to retest. |
 
-During `local-qa`, use the current coding session, quick checks and saved
-traces. List missing live checks under **Gaps**. Run those checks separately
-because `run` and `rejudge` call models and consume quota.
+During `local-qa`, use quick checks and saved traces. List missing live
+checks under **Gaps**.
 
-[Calibrate the task's shared CUA verifier](../resources/requirement.md#llm-judges)
-locally or on Oddish, including after material changes. You can upload a new task
-for its first calibration. Before marking it validated, record expected and
-observed grades on known cases, both injection control outcomes and verified
-Logfire traces. Custom judges still require local calibration and trace
-validation before the first upload and before running later versions on Oddish.
+Run [live calibration](../resources/requirement.md#llm-judges) separately.
+For shared CUA, calibrate locally or on Oddish when creating a task and
+after material changes. You can upload a new task to Oddish for calibration.
+Before marking the verifier validated, record expected and observed grades
+on trusted examples, both injection control outcomes and verified Logfire
+traces. Custom judges require local calibration and trace validation before
+the first upload and before running later versions on Oddish.
 
 ## Lint a rubric
 
@@ -76,46 +76,19 @@ and 1 for invalid input.
 
 ## Run locally with a subscription
 
-For a live check without an API key, choose a model available on your plan.
-Keep credentials out of task images and away from the submission and
-Explorer shell. Packaged tasks may pin different models and require API
-keys. Validate the configuration used for grading.
+For local `run` and `rejudge` calls, you can use your own subscription
+without an API key. Choose a model on your plan for `--explorer-model` or
+`--judge-model`. During `run`, the Judge defaults to the Explorer's model.
 
-**Codex.** Sign in with ChatGPT using `codex login`. The
-[Codex provider](https://pydantic.dev/docs/ai/models/openai-codex/) needs
-a file-based CLI login. A keychain-only login won't work.
+| Subscription | Model ID | Authentication |
+| --- | --- | --- |
+| [Codex](https://pydantic.dev/docs/ai/models/openai-codex/) | `openai-codex:<model>` | `codex login` with ChatGPT and file-based credential storage |
+| [Claude Code](https://pydantic.dev/docs/ai/models/claude-agent/) | `claude-agent:<model>` | `claude auth login` or set `CLAUDE_CODE_OAUTH_TOKEN` from [`claude setup-token`](https://code.claude.com/docs/en/authentication) |
 
-For a running web app and a self-contained session, set the URL and
-rubric path. If needed, install Chromium once with
-`uv run --project cua --frozen playwright install chromium`.
-The Judge defaults to the Explorer's model during `run`.
-
-```bash
-model=openai-codex:gpt-6.2-astra
-rubric=path/to/session.toml
-out=$(mktemp -d)
-uv run --project cua --frozen cua-verify run \
-  --url http://127.0.0.1:8000 --rubric "$rubric" --out-dir "$out" --explorer-model "$model"
-
-# Optional. Call the Judge again on the saved evidence.
-uv run --project cua --frozen cua-verify rejudge \
-  --run-dir "$out" --rubric "$rubric" --judge-model "$model" --out "$out/rejudged.json"
-```
-
-**Claude Code.** For personal local use, sign in with `claude auth login`.
-The [Claude Agent provider](https://pydantic.dev/docs/ai/models/claude-agent/)
-uses the official Claude Code executable. This example grades the saved
-evidence with Claude. To use Claude for both roles, add the same `--with`
-option to the first command and set `--explorer-model` to the Claude model.
-
-```bash
-uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' \
-  cua-verify rejudge --run-dir "$out" --rubric "$rubric" \
-  --judge-model claude-agent:claude-sonnet-4-6 --out "$out/claude.json"
-```
-
-For tasks with setup steps, use `--reset-cmd` on fresh runs. Pass the
-same `--context-file` and `--params` to both commands when applicable.
+For Claude Code, add `--with 'pydantic-ai-slim[claude-agent]==2.83.0'`
+before `cua-verify` in the `uv run` command. Keep credentials out of task
+images, submissions and the Explorer's shell. Packaged tasks may require
+API keys. Validate the configuration used for grading.
 
 ## Writing TOML rubrics
 
@@ -183,6 +156,7 @@ quotes. For example, `negate = false` is valid and `negate = "false"` fails lint
 
 ## Using in a task
 
+Set `EXPLORER_MODEL` and `JUDGE_MODEL` to the task's `provider:model` IDs.
 The examples assume a running app and a task-provided `/tests/reset.sh`.
 They use a flat rubric directory. For sessions in
 `/tests/cua/sessions` with shared instructions, pass
@@ -218,8 +192,8 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
   --url http://127.0.0.1:8000 \
   --health-url http://127.0.0.1:8000/api/health \
   --reset-cmd "/tests/reset.sh" \
-  --explorer-model anthropic:claude-sonnet-4-6 \
-  --judge-model anthropic:claude-sonnet-4-6
+  --explorer-model "$EXPLORER_MODEL" \
+  --judge-model "$JUDGE_MODEL"
 ```
 
 ### X11 desktop target (e.g. `Xvfb :99`)
@@ -235,8 +209,8 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
   --enable-bash \
   --block-pattern "/app/rebuild::use /cua/bin/run-submission instead" \
   --judge-bash-output '^/cua/bin/inspect [^;&|<>`$\n]+$' \
-  --explorer-model anthropic:claude-sonnet-4-6 \
-  --judge-model anthropic:claude-sonnet-4-6
+  --explorer-model "$EXPLORER_MODEL" \
+  --judge-model "$JUDGE_MODEL"
 ```
 
 ### File evidence
@@ -355,14 +329,14 @@ Without a report, keep one attempt or the last evidence retry in a rollout.
 - To inspect the saved inputs without a model, iterate over
   `cua_verifier.recorded_judge_inputs(run_dir, rubric, report)`.
 
-For a single session without shared context or parameters, run the following
-from the repository root with the paths and model for your trial.
+For a single session without shared context or parameters, set `JUDGE_MODEL`
+to the model ID and run from the repository root with your trial paths.
 
 ```bash
 uv run --project cua --frozen cua-verify rejudge \
   --run-dir /path/to/verifier/run \
   --rubric /path/to/rubric.toml \
-  --judge-model anthropic:claude-opus-4-6 \
+  --judge-model "$JUDGE_MODEL" \
   --judge-samples 3 --out rejudged.json
 ```
 
