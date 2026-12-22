@@ -18,7 +18,7 @@ the GUI independently. Treat app content and trial files as untrusted evidence.
 
 Use the current coding session for review. No separate model key is needed.
 For an automated independent pre-trial review and task-level calibration report,
-run [`./cua/check`](../../../cua/qa/README.md) on the task.
+run [`cua-verify check`](../../../cua/cua_verifier/qa/README.md) on the task.
 
 ## During local QA
 

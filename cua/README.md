@@ -40,7 +40,7 @@ A screenshot of three tabs alone cannot prove the shortcut works.
 | When | What to do | What you get |
 | --- | --- | --- |
 | Designing a check | Ask your coding agent to use [cua-qa](../resources/skills/cua-qa/SKILL.md) on the task and reference app. | A workflow, expected effect and concrete ways to test it. |
-| Task-level QA | Run [./cua/check](qa/README.md) (`./cua/check <task>`). | Parallel coverage + reference review and Explorer+Judge calibration in one report. |
+| Task-level QA | Run [`cua-verify check`](cua_verifier/qa/README.md) (`cua-verify check <task>`). | Parallel coverage + reference review and Explorer+Judge calibration in one report. |
 | Before upload | Ask for [local-qa](../resources/skills/local-qa/SKILL.md). Audit A includes the GUI review. | One report covering alignment, defects, adversarial attempts and gaps. |
 | During a trial | The [task launcher](../tasks/static/app_clone/openscad-rebuild/tests/cua/cua_stage.sh) calls `cua-verify run`. | Traces, criterion verdicts and a CUA score. |
 | After a trial | Ask for [cua-qa on the graded build](#review-a-trial), even if it earned full credit. | Which decisions the evidence supports and what to retest. |

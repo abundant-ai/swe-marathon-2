@@ -1,6 +1,13 @@
-# Task-level CUA QA (`./cua/check`)
+# Task-level CUA QA (`cua-verify check`)
 
-`./cua/check` runs an independent pre-trial review and task-level calibration for a CUA task. The implementation lives in `cua/qa/` outside the `cua_verifier` eval wheel and imports the production Explorer, Judge and executor directly.
+`cua-verify check` runs an independent pre-trial review and task-level calibration for a CUA task using the production Explorer, Judge and executor directly.
+
+```text
+cua-verify lint      # Validate rubric syntax
+cua-verify check     # Review and calibrate a task
+cua-verify run       # Grade a submission
+cua-verify rejudge   # Regrade saved evidence
+```
 
 ## Quick start
 
@@ -14,27 +21,27 @@ export CUA_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<mod
 export CUA_QA_IMAGE="gmsh-verifier"
 ```
 
-Then run one command repeatedly while iterating on your task (pass `--params FILE` if the task's rubric uses `{P:...}` placeholders):
+With the CLI installed (`uv tool install -e ./cua`), run `cua-verify check "$task"` from anywhere (or from this checkout without installing, prefix with `uv run --project cua --frozen`):
 
 ```bash
 # Full gate: parallel reference review + coverage discovery + Explorer/Judge calibration
-./cua/check "$task" --params /path/to/params.json
+cua-verify check "$task" --params /path/to/params.json
 
 # Or without --params for tasks with static rubrics
-./cua/check "$task"
+cua-verify check "$task"
 ```
 
 Common options:
 
 ```bash
-./cua/check "$task" --review-only                   # Stage A only (fast check without calibration)
-./cua/check "$task" --calibrate-only                # Stage B only (rerun calibration or score --cases)
-./cua/check "$task" --criterion onelab_parameters   # Scope to one criterion while debugging
-./cua/check "$task" --fresh                         # Ignore cached sessions/variants for a clean pass
-./cua/check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
+cua-verify check "$task" --review-only                   # Stage A only (fast check without calibration)
+cua-verify check "$task" --calibrate-only                # Stage B only (rerun calibration or score --cases)
+cua-verify check "$task" --criterion onelab_parameters   # Scope to one criterion while debugging
+cua-verify check "$task" --fresh                         # Ignore cached sessions/variants for a clean pass
+cua-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
 
-All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). From inside a task directory, call `../../../../cua/check .`. For Claude Code subscriptions, run `uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' python -m cua.qa check ...`.
+All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). For Claude Code subscriptions, run `uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' cua-verify check ...`.
 
 ## How the two stages work
 
@@ -48,12 +55,12 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
 
 ## Gate rules and exit codes
 
-`Review` and `Calibration` report independent statuses (and `review_mode: static | desktop`). Running without `--reference-image` can only pass static review (`Review: PASS (static)`, `Calibration: INCOMPLETE`) and never clears a desktop gate; full task validation requires the desktop review and calibration pass (locally with `--reference-image` or on Oddish).
+`Review` and `Calibration` report independent statuses (and `review_mode: static | desktop`). Running without `--reference-image` can only pass `--review-only` (`STATIC REVIEW PASS`) and never clears a full task gate (`OVERALL PASS` requires desktop evidence and passing calibration, locally with `--reference-image` or on Oddish).
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |
-| `0` | `PASS` | All active stages passed. Warnings stay visible without blocking `PASS`. Scoped `--criterion` runs are explicitly labeled as partial scope. |
+| `0` | `PASS` | All active stages passed (with desktop evidence for full runs). Warnings stay visible without blocking `PASS`. Scoped `--criterion` runs are explicitly labeled as partial scope. |
 | `1` | `FAIL` | Invalid rubric, open `must_fix` finding, missing/unsupported workflow, calibration FP/FN or injection shift. |
-| `2` | `INCOMPLETE` | Missing `--params`, timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
+| `2` | `INCOMPLETE` | Missing `--params`, missing desktop evidence on a full run, timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
 
 Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence.

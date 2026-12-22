@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from cua.qa.agents import (
+from cua_verifier.qa.agents import (
     discover_coverage,
     load_coverage_result,
     load_session_result,
     session_complete,
     visit_session,
 )
-from cua.qa.challenge import (
+from cua_verifier.qa.challenge import (
     compare_baseline,
     exercise,
     metrics,
@@ -18,7 +18,7 @@ from cua.qa.challenge import (
     source_counts,
     summarize_calibration,
 )
-from cua.qa.models import (
+from cua_verifier.qa.models import (
     Challenges,
     Control,
     CoverageOutput,
@@ -33,8 +33,8 @@ from cua.qa.models import (
     Variant,
     WorkflowItem,
 )
-from cua.qa.report import render
-from cua.qa.review import run_qa
+from cua_verifier.qa.report import render
+from cua_verifier.qa.review import run_qa
 
 __all__ = [
     "Challenges",

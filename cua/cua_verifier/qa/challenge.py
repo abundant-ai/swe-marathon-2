@@ -18,12 +18,8 @@ from cua_verifier.desktop import DesktopSession
 from cua_verifier.executor import CuaInfraError, Policy, run_cua, write_reward_outputs
 from cua_verifier.explorer import PydanticAiExplorer
 from cua_verifier.judge import MultimodalJudge
-from cua_verifier.schema import CuaReport, Rubric, SessionSpec, lint_task
-from cua_verifier.session import BashPolicy, BashResult
-from cua_verifier.target import AppTarget
-
-from cua.qa.desktop import CAPTURE, DISPLAY, DISPLAY_START, desktop
-from cua.qa.models import (
+from cua_verifier.qa.desktop import CAPTURE, DISPLAY, DISPLAY_START, desktop
+from cua_verifier.qa.models import (
     Challenges,
     Control,
     Label,
@@ -31,6 +27,9 @@ from cua.qa.models import (
     SourceMeasure,
     Variant,
 )
+from cua_verifier.schema import CuaReport, Rubric, SessionSpec, lint_task
+from cua_verifier.session import BashPolicy, BashResult
+from cua_verifier.target import AppTarget
 
 
 def observed_grade(

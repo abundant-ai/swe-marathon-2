@@ -1,21 +1,18 @@
-"""Unit and regression tests for task-level CUA QA (`cua.qa`)."""
+"""Unit and regression tests for task-level CUA QA (`cua-verify check`)."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
-import subprocess
 import tarfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
-from cua_verifier.schema import CriterionVerdict, CuaReport, Rubric, lint_task
-from cua_verifier.session import BashPolicy, BashResult, run_guarded_bash
-
-from cua.qa import (
+from cua_verifier.cli import main as qa_main
+from cua_verifier.qa import (
     Challenges,
     CoverageOutput,
     CoverageResult,
@@ -29,8 +26,9 @@ from cua.qa import (
     render,
     source_counts,
 )
-from cua.qa.__main__ import main as qa_main
-from cua.qa.desktop import write_snapshot
+from cua_verifier.qa.desktop import write_snapshot
+from cua_verifier.schema import CriterionVerdict, CuaReport, Rubric, lint_task
+from cua_verifier.session import BashPolicy, BashResult, run_guarded_bash
 
 PNG_BYTES = (
     b"\x89PNG\r\n\x1a\n"
@@ -193,17 +191,9 @@ def test_snapshot_bash_runner_and_launcher(sample_task: Path, tmp_path: Path) ->
             )
         )
 
-    launcher = Path(__file__).resolve().parents[1] / "check"
-    proc = subprocess.run(
-        [str(launcher), "--help"],
-        cwd=tmp_path,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert proc.returncode == 0
-    assert "usage: ./cua/check" in proc.stdout
+    with pytest.raises(SystemExit) as exc:
+        qa_main(["check", "--help"])
+    assert exc.value.code == 0
 
 
 def test_workflow_gating_fairness_and_finding_guards(
@@ -211,7 +201,7 @@ def test_workflow_gating_fairness_and_finding_guards(
 ) -> None:
     """Missing/unsupported workflows fail programmatically; must_fix cannot downgrade unverified."""
     out = tmp_path / "qa-guards"
-    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
     turn = 0
 
     async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
@@ -271,7 +261,7 @@ def test_workflow_gating_fairness_and_finding_guards(
             ]
         )
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_discover)
     args = [
         "check",
         str(sample_task),
@@ -332,7 +322,7 @@ def test_workflow_gating_fairness_and_finding_guards(
 def test_parallel_finding_collision_namespacing(
     sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
 
     async def fake_discover(*args, **kwargs):
         return _cov()
@@ -358,8 +348,8 @@ def test_parallel_finding_collision_namespacing(
             actions=[_frame(directory)],
         )
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
-    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua_verifier.qa.review.visit_session", fake_visit)
     out = tmp_path / "collide"
     assert (
         qa_main(
@@ -391,7 +381,7 @@ def test_review_only_caching_model_switch_and_invalidation(
 ) -> None:
     """Covers --review-only -> full check, model cache isolation, per-session vs shared invalidation, and short budget."""
     out = tmp_path / "loop"
-    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
     visited: list[tuple[str, bool]] = []
     graded: list[str] = []
 
@@ -433,10 +423,10 @@ def test_review_only_caching_model_switch_and_invalidation(
             (directory / "reward-details.json").read_bytes()
         )
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
-    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
-    monkeypatch.setattr("cua.qa.challenge.desktop", _fake_desktop)
-    monkeypatch.setattr("cua.qa.challenge.grade_variant", fake_grade)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua_verifier.qa.review.visit_session", fake_visit)
+    monkeypatch.setattr("cua_verifier.qa.challenge.desktop", _fake_desktop)
+    monkeypatch.setattr("cua_verifier.qa.challenge.grade_variant", fake_grade)
 
     common = [
         "check",
@@ -498,7 +488,7 @@ def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
         '[cua]\ndescription = "Editor"\n\n[[criterion]]\nid = "save"\ndescription = "Save"\n\n'
         '[[criterion]]\nid = "undo"\ndescription = "Undo"\n'
     )
-    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
     calls: list[list[str]] = []
     setups: list[str] = []
 
@@ -541,10 +531,10 @@ def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
             (directory / "reward-details.json").read_bytes()
         )
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
-    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
-    monkeypatch.setattr("cua.qa.challenge.desktop", _fake_desktop)
-    monkeypatch.setattr("cua.qa.challenge.grade_variant", fake_grade)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua_verifier.qa.review.visit_session", fake_visit)
+    monkeypatch.setattr("cua_verifier.qa.challenge.desktop", _fake_desktop)
+    monkeypatch.setattr("cua_verifier.qa.challenge.grade_variant", fake_grade)
 
     out = tmp_path / "recover"
     args = [
@@ -647,7 +637,7 @@ def test_saved_cases_baseline_injection_pairs_and_fail_fast_params(
     async def fake_cov(*args, **kwargs):
         return _cov()
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_cov)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_cov)
     out_static_full = tmp_path / "static_full"
     assert (
         qa_main(
@@ -786,7 +776,7 @@ def test_saved_cases_baseline_injection_pairs_and_fail_fast_params(
         nonlocal called
         called = True
 
-    monkeypatch.setattr("cua.qa.review.discover_coverage", boom)
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", boom)
     assert (
         qa_main(
             [

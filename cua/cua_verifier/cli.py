@@ -1,10 +1,11 @@
-"""Lint CUA rubrics, run verification and rejudge saved evidence."""
+"""Lint, check, run and rejudge CUA rubrics and saved evidence."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -220,6 +221,73 @@ def _cmd_lint(rubric: Rubric, *, as_json: bool) -> int:
     return 0
 
 
+def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Run task-level QA review and calibration (lazy-imports cua_verifier.qa)."""
+    if args.review_only and args.calibrate_only:
+        parser.error("Use at most one of --review-only and --calibrate-only")
+    if not 1 <= args.minutes <= 240:
+        parser.error("--minutes must be between 1 and 240")
+    if not 1 <= args.concurrency <= 16:
+        parser.error("--concurrency must be between 1 and 16")
+    if args.review_only and (args.cases or args.challenges or args.baseline):
+        parser.error(
+            "--review-only cannot be combined with --cases, --challenges or --baseline"
+        )
+
+    from cua_verifier.qa import render, run_qa
+
+    report_dir = args.report or (args.task / "experiment/cua-qa")
+    try:
+        params = _parse_params(args.params) if args.params else {}
+        rubric = lint_task(args.task, params=params or None)
+        lint_error = None
+    except (OSError, TypeError, ValueError) as exc:
+        params = {}
+        rubric = None
+        lint_error = str(exc)
+
+    try:
+        report = asyncio.run(
+            run_qa(
+                args.task,
+                rubric,
+                report_dir,
+                lint_error=lint_error,
+                model=args.model,
+                image=args.reference_image,
+                params=params,
+                cases=args.cases,
+                challenges_path=args.challenges,
+                baseline=args.baseline,
+                selected=set(args.criterion) if args.criterion else None,
+                review_only=args.review_only,
+                calibrate_only=args.calibrate_only,
+                minutes=args.minutes,
+                concurrency=args.concurrency,
+                fresh=args.fresh,
+            )
+        )
+        (report_dir / "report.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+        (report_dir / "report.md").write_text(
+            render(report, markdown=True), encoding="utf-8"
+        )
+    except (OSError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"overall": "INCOMPLETE", "error": str(exc)}))
+        else:
+            print(exc, file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(report))
+    else:
+        print(render(report), end="")
+        print(f"Full report  {report_dir / 'report.md'}")
+    return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[report["overall"]]
+
+
 def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> None:
     p.add_argument(
         "--unmeasured",
@@ -417,6 +485,83 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit lint result as JSON",
     )
 
+    check_p = sub.add_parser(
+        "check",
+        help="Review a task and run Explorer+Judge calibration.",
+    )
+    check_p.add_argument("task", type=Path, help="Path to the task or step directory")
+    check_p.add_argument(
+        "--model",
+        default=os.environ.get("CUA_QA_MODEL"),
+        help="Pydantic AI model ID (or set CUA_QA_MODEL), e.g. openai-codex:MODEL",
+    )
+    check_p.add_argument(
+        "--reference-image",
+        default=os.environ.get("CUA_QA_IMAGE"),
+        help="Local Docker image for isolated reference desktop & challenges (or set CUA_QA_IMAGE)",
+    )
+    check_p.add_argument(
+        "--review-only",
+        action="store_true",
+        help="Run Stage A (review + coverage) only without Stage B calibration",
+    )
+    check_p.add_argument(
+        "--calibrate-only",
+        action="store_true",
+        help="Run Stage B (calibration) only using --cases, --challenges or cached plans",
+    )
+    check_p.add_argument(
+        "--cases",
+        type=Path,
+        help="JSONL file of labeled controls pointing to saved reward-details.json reports",
+    )
+    check_p.add_argument(
+        "--challenges",
+        type=Path,
+        help="JSON file with pinned working/defective variant setups for Explorer+Judge runs",
+    )
+    check_p.add_argument(
+        "--baseline",
+        type=Path,
+        help="Prior report.json to compare calibration metrics against on the same labels",
+    )
+    check_p.add_argument(
+        "--criterion",
+        action="append",
+        metavar="ID",
+        help="Limit review sessions and calibration to this criterion (repeatable)",
+    )
+    check_p.add_argument(
+        "--params",
+        help="Static rubric parameters as JSON string or path to a JSON file",
+    )
+    check_p.add_argument(
+        "--concurrency",
+        type=int,
+        default=3,
+        help="Max parallel desktop containers (default 3)",
+    )
+    check_p.add_argument(
+        "--minutes",
+        type=int,
+        default=30,
+        help="Total time budget in minutes (1–240, default 30)",
+    )
+    check_p.add_argument(
+        "--report",
+        type=Path,
+        metavar="DIR",
+        help="Directory for report.md, report.json and session caches (default TASK/experiment/cua-qa)",
+    )
+    check_p.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Ignore cached sessions, coverage and variants for a clean full pass",
+    )
+    check_p.add_argument(
+        "--json", action="store_true", help="Print the full report as JSON on stdout"
+    )
+
     for command in (run_p, rej_p, lint_p):
         command.add_argument(
             "--context-file",
@@ -434,6 +579,8 @@ def main(argv: list[str] | None = None) -> int:
     """Validate CLI inputs before starting any model calls and return the exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "check":
+        return _cmd_check(parser, args)
     if args.command == "run":
         if args.judge_bash_output and not args.enable_bash:
             parser.error("--judge-bash-output requires --enable-bash")

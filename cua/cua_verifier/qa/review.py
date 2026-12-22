@@ -12,10 +12,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from cua_verifier.schema import Rubric, SessionSpec
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UserError
 
-from cua.qa.agents import (
+from cua_verifier.qa.agents import (
     COVERAGE_INSTRUCTIONS,
     SESSION_INSTRUCTIONS,
     discover_coverage,
@@ -25,14 +24,19 @@ from cua.qa.agents import (
     session_complete,
     visit_session,
 )
-from cua.qa.challenge import (
+from cua_verifier.qa.challenge import (
     compare_baseline,
     exercise,
     read_controls,
     summarize_calibration,
 )
-from cua.qa.desktop import digest_paths, image_id, shared_exec_digest, write_snapshot
-from cua.qa.models import (
+from cua_verifier.qa.desktop import (
+    digest_paths,
+    image_id,
+    shared_exec_digest,
+    write_snapshot,
+)
+from cua_verifier.qa.models import (
     Challenges,
     CoverageResult,
     Finding,
@@ -40,6 +44,7 @@ from cua.qa.models import (
     SessionResult,
     WorkflowItem,
 )
+from cua_verifier.schema import Rubric, SessionSpec
 
 
 @dataclass
